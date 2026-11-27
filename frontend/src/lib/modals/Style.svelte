@@ -1,8 +1,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
-  import { library, record, Register, workspace, type StyleProfile } from '../api/workspace'
-  import { editor } from '../stores/editor.svelte'
+  import { library, record, Register, type StyleProfile } from '../api/workspace'
   import { studio } from '../stores/workspace.svelte'
 
   import { registerLabels } from '../editor/registers'
@@ -15,23 +14,6 @@
   let scope = $state('')
   let busy = $state(false)
   let error = $state('')
-  let active = $derived(editor.draft?.document.projectId === studio.projectId ? editor.draft?.document : undefined)
-
-  async function setDefault(id: string) {
-    if (!studio.project) return
-    const project = studio.project
-    busy = true
-    error = ''
-    try {
-      await workspace.UpdateProject({ ...project, defaultStyleId: id || null }, project.version)
-      await studio.refresh()
-    } catch (cause) {
-      error = errorMessage(cause)
-    } finally {
-      busy = false
-    }
-  }
-
   function edit(item: StyleProfile | null) {
     editing = true
     profile = item
@@ -60,25 +42,7 @@
   }
 </script>
 
-{#if studio.project}
-  <label>{t('projectDefault')}
-    <select dir="auto" disabled={busy} value={studio.project.defaultStyleId ?? ''}
-      onchange={event => void setDefault(event.currentTarget.value)}>
-      <option value="">{t('noProfile')}</option>
-      {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
-    </select>
-  </label>
-{/if}
-{#if active}
-  <label>{t('documentRegister')}
-    <select dir="auto" disabled={editor.locked} value={active.styleId ?? ''}
-      onchange={event => editor.editDocument({ styleId: event.currentTarget.value || null })}>
-      <option value="">{t('useProjectDefault')}</option>
-      {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
-    </select>
-  </label>
-{/if}
-<div class="toolbar profile-tools">
+<div class="toolbar">
   <label class="sr-only" for="profile-edit">{t('profileToEdit')}</label>
   <select id="profile-edit" dir="auto" value={profile?.id ?? ''} disabled={busy}
     onchange={event => {
@@ -108,5 +72,4 @@
     <button class="primary" disabled={busy || !name.trim()}>{t('save')}</button>
   </form>
 {/if}
-{#if editor.error && active}<p role="alert" class="error">{editor.error}</p>{/if}
 {#if error}<p role="alert" class="error">{error}</p>{/if}

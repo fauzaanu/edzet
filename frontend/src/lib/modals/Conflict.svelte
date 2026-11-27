@@ -14,7 +14,6 @@
   let error = $state('')
   let confirm = $state(false)
   let local = $derived(editor.draft)
-  const preview = ({ document, ...details }: Draft) => ({ ...document, ...details })
 
   async function review() {
     loading = true
@@ -48,8 +47,8 @@
   {#if missing}<p>{t('missingSaved')}</p>
   {:else}<p>{t('conflictInstructions')}</p>{/if}
   <div class="two-columns conflict-preview">
-    {#if local}<section><h3>{t('yourDraft')}</h3><SnapshotPreview snapshot={preview(local)} /></section>{/if}
-    {#if remote}<section><h3>{t('savedVersion')} {remote.document.version}</h3><SnapshotPreview snapshot={preview(remote)} /></section>{/if}
+    {#if local}<section><h3>{t('yourDraft')}</h3><SnapshotPreview snapshot={local.document} /></section>{/if}
+    {#if remote}<section><h3>{t('savedVersion')} {remote.document.version}</h3><SnapshotPreview snapshot={remote.document} /></section>{/if}
   </div>
   <div class="toolbar">
     {#if remote}<button class="primary" onclick={() => resolve(true)}>{t('keepChanges')}</button>{/if}

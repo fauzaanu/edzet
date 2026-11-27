@@ -4,7 +4,7 @@
   let { onreview }: { onreview: () => void } = $props()
   const words = new Intl.Segmenter('dv', { granularity: 'word' })
   const graphemes = new Intl.Segmenter('dv', { granularity: 'grapheme' })
-  let text = $derived(editor.section?.body ?? editor.draft?.document.body ?? '')
+  let text = $derived(editor.draft?.document.body ?? '')
   let wordCount = $derived([...words.segment(text)].filter(word => word.isWordLike).length)
   let characterCount = $derived([...graphemes.segment(text)].length)
 </script>

@@ -1,11 +1,9 @@
-import { t } from '../i18n.svelte'
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
-import { RevisionSource, SectionKind, type Document, type LetterMetadata, type Revision, type Section, type StoryOutline } from '../api/workspace'
+import { RevisionSource, type Document, type Revision } from '../api/workspace'
 
 const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
 const documentFields = ({ title, body, styleId }: Document) => ({ title, body, styleId })
-const sectionFields = ({ title, body }: Section) => ({ title, body })
 
 class Editor {
   draft = $state<Draft | null>(null)
@@ -16,26 +14,15 @@ class Editor {
   locked = $state(false)
   revisions = $state<Revision[]>([])
   revisionDocumentId: string | null = null
-  sectionId = $state<string | null>(null)
-  section = $derived(this.draft?.sections.find(item => item.id === this.sectionId))
-  dirty = $derived.by(() => {
-    if (!this.draft || !this.saved) return false
-    return changed(documentFields(this.draft.document), documentFields(this.saved.document))
-      || changed(this.draft.letter, this.saved.letter)
-      || changed(this.draft.outline, this.saved.outline)
-      || changed(this.draft.sections.map(sectionFields), this.saved.sections.map(sectionFields))
-  })
+  dirty = $derived(!!this.draft && !!this.saved && changed(documentFields(this.draft.document), documentFields(this.saved.document)))
 
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined
   private generation = 0
 
   private load(draft: Draft | null) {
-    const sameDocument = draft?.document.id === this.draft?.document.id
-    const sectionId = sameDocument ? this.sectionId : null
     this.saved = draft
     this.draft = structuredClone(draft)
-    this.sectionId = draft?.sections.some(section => section.id === sectionId) ? sectionId : null
     this.conflict = false
     this.error = ''
     this.generation++
@@ -58,24 +45,6 @@ class Editor {
     this.schedule()
   }
 
-  editLetter(patch: Partial<LetterMetadata>) {
-    if (!this.draft?.letter || this.locked) return
-    Object.assign(this.draft.letter, patch)
-    this.schedule()
-  }
-
-  editOutline(patch: Partial<StoryOutline>) {
-    if (!this.draft?.outline || this.locked) return
-    Object.assign(this.draft.outline, patch)
-    this.schedule()
-  }
-
-  editSection(patch: Partial<Pick<Section, 'title' | 'body'>>) {
-    if (!this.section || this.locked) return
-    Object.assign(this.section, patch)
-    this.schedule()
-  }
-
   private schedule() {
     clearTimeout(this.timer)
     if (!this.conflict) this.timer = setTimeout(() => void this.flush(), 550)
@@ -89,28 +58,9 @@ class Editor {
     return this.run(async () => {
       while (this.dirty && this.draft && this.saved) {
         const next = $state.snapshot(this.draft) as Draft
-        let base = this.saved
-        if (changed(documentFields(next.document), documentFields(base.document))) {
-          const document = await writing.UpdateDocument(next.document, base.document.version)
-          base = this.accept({ ...base, document }, next)
-        }
-        if (next.letter && changed(next.letter, base.letter)) {
-          const document = await writing.UpdateLetter(next.letter, base.document.version)
-          base = this.accept({ ...base, document, letter: next.letter }, base)
-        }
-        if (next.outline && changed(next.outline, base.outline)) {
-          const document = await writing.UpdateOutline(next.outline, base.document.version)
-          base = this.accept({ ...base, document, outline: next.outline }, base)
-        }
-        for (const section of next.sections) {
-          const previous = base.sections.find(item => item.id === section.id)
-          if (!previous || !changed(sectionFields(section), sectionFields(previous))) continue
-          const document = await writing.UpdateSection(section, base.document.version)
-          base = this.accept({
-            ...base, document,
-            sections: base.sections.map(item => item.id === section.id ? section : item),
-          }, base)
-        }
+        const base = this.saved
+        const document = await writing.UpdateDocument(next.document, base.document.version)
+        this.accept({ ...base, document }, next)
       }
     })
   }
@@ -183,30 +133,19 @@ class Editor {
     if (!remote || !this.draft || !this.saved) return
     const local = $state.snapshot(this.draft) as Draft
     const base = this.saved
-    if (local.sections.some(section => {
-      const original = base.sections.find(item => item.id === section.id)
-      return original && changed(sectionFields(original), sectionFields(section))
-        && !remote.sections.some(item => item.id === section.id)
-    })) {
-      throw new Error(t('deletedEditedChapter'))
-    }
     this.load(remote)
-    const patch = <T extends object>(current: T, original: T): Partial<T> =>
-      Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== original[key as keyof T])) as Partial<T>
-
-    this.editDocument(patch(documentFields(local.document), documentFields(base.document)))
-    if (local.letter && base.letter) this.editLetter(patch(local.letter, base.letter))
-    if (local.outline && base.outline) this.editOutline(patch(local.outline, base.outline))
-    for (const section of local.sections) {
-      const target = this.draft?.sections.find(item => item.id === section.id)
-      const original = base.sections.find(item => item.id === section.id)
-      if (target && original) Object.assign(target, patch(sectionFields(section), sectionFields(original)))
-    }
-    this.schedule()
+    const current = documentFields(local.document)
+    const previous = documentFields(base.document)
+    this.editDocument({
+      ...(current.title !== previous.title && { title: current.title }),
+      ...(current.body !== previous.body && { body: current.body }),
+      ...(current.styleId !== previous.styleId && { styleId: current.styleId }),
+    })
   }
 
   async mutate(action: (document: Document) => Promise<Document | void>, refresh = false) {
-    if (!await this.flush() || !this.saved || this.pending) return false
+    const id = this.draft?.document.id
+    if (!await this.flush() || !id || this.saved?.document.id !== id || this.pending || this.locked) return false
     const base = this.saved
     this.locked = true
     try {
@@ -220,20 +159,6 @@ class Editor {
     }
   }
 
-  async addSection(title: string, kind = SectionKind.SectionChapter) {
-    let id = ''
-    const added = await this.mutate(async document => {
-      const { section, document: updated } = await writing.CreateSection({
-        id: '', documentId: document.id, kind, title, body: '', createdAt: '', updatedAt: '',
-        deletedAt: null, position: Math.max(-1, ...(this.draft?.sections.map(item => item.position) ?? [])) + 1,
-      }, document.version)
-      id = section.id
-      return updated
-    }, true)
-    if (added) this.sectionId = id
-    return added
-  }
-
   async listRevisions() {
     const id = this.draft?.document.id
     if (!id) return
@@ -243,15 +168,16 @@ class Editor {
   }
 
   async snapshot(label: string) {
-    await this.mutate(async ({ id, version }) => {
+    const saved = await this.mutate(async ({ id, version }) => {
       await writing.CreateSnapshot({ id, version, label, source: RevisionSource.RevisionUser })
     })
-    await this.listRevisions()
+    if (saved) await this.listRevisions()
+    return saved
   }
 
   async restore(revisionId: string) {
     const restored = await this.mutate(({ id, version }) => writing.RestoreRevision({ id, version, revisionId }), true)
-    await this.listRevisions()
+    if (restored) await this.listRevisions()
     return restored
   }
 }

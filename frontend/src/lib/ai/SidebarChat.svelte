@@ -140,10 +140,11 @@
     display: grid;
     gap: 8px;
     padding: 8px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--bezel);
     border-radius: 12px;
-    background: var(--paper);
-    box-shadow: 0 1px 4px rgb(0 0 0 / 6%);
+    background: var(--glass);
+    backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: var(--glass-shadow);
   }
   .composer:focus-within { border-color: var(--field-line); }
   .input { font-family: var(--writing-font); line-height: 1.55; max-block-size: 5lh; margin: 1px 3px 0; }

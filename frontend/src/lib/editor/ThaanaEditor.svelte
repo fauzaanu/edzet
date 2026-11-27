@@ -267,10 +267,11 @@
     gap: 1px;
     max-inline-size: calc(100vw - 16px);
     padding: 4px;
-    background: var(--paper);
-    border: 1px solid var(--line);
+    background: var(--glass);
+    backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid var(--bezel);
     border-radius: 8px;
-    box-shadow: 0 3px 14px #0002;
+    box-shadow: var(--glass-shadow);
   }
   .format-bubble button { inline-size: 27px; min-block-size: 27px; }
   .format-bubble button:nth-child(7) { margin-inline-start: 4px; }

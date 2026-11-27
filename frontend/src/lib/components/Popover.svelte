@@ -1,0 +1,122 @@
+<script lang="ts">
+  import { type Snippet } from 'svelte'
+
+  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', trigger, children }: {
+    label: string
+    title?: string
+    triggerClass?: string
+    disabled?: boolean
+    width?: string
+    trigger: Snippet
+    children: Snippet<[close: () => void]>
+  } = $props()
+
+  const id = $props.id()
+  let anchor: HTMLButtonElement
+  let surface = $state<HTMLDivElement>()
+  let open = $state(false)
+
+  function close(restoreFocus = true) {
+    if (!open) return
+    open = false
+    surface?.hidePopover()
+    if (restoreFocus) anchor.focus({ preventScroll: true })
+  }
+
+  $effect(() => {
+    if (!surface) return
+    const panel: HTMLDivElement = surface
+    panel.showPopover()
+
+    function position() {
+      const rect = anchor.getBoundingClientRect()
+      const edge = 8
+      const gap = 4
+      const bottom = document.documentElement.clientHeight - edge
+      const right = document.documentElement.clientWidth - edge
+      if (rect.bottom <= 0 || rect.top >= bottom + edge || rect.right <= 0 || rect.left >= right + edge) {
+        close(false)
+        return
+      }
+
+      const below = bottom - rect.bottom - gap
+      const above = rect.top - gap - edge
+      const needed = panel.scrollHeight + 2
+      const placeAbove = needed > below && above > below
+      panel.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px'
+      const { width, height } = panel.getBoundingClientRect()
+      const rtl = getComputedStyle(anchor).direction === 'rtl'
+      const left = rtl ? rect.right - width : rect.left
+      panel.style.left = Math.max(edge, Math.min(left, right - width)) + 'px'
+      const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
+      panel.style.top = Math.max(edge, Math.min(top, bottom - height)) + 'px'
+    }
+
+    function outside(event: Event) {
+      const path = event.composedPath()
+      if (path.includes(panel) || path.includes(anchor)) return
+      close(event.type === 'pointerdown')
+    }
+
+    function escape(event: KeyboardEvent) {
+      if (!open || event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+
+    position()
+    const first = [...panel.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')]
+      .find(element => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length)
+    const initialFocus = first ?? panel
+    initialFocus.focus({ preventScroll: true })
+
+    const observer = new ResizeObserver(position)
+    observer.observe(anchor)
+    observer.observe(panel)
+    if (panel.firstElementChild) observer.observe(panel.firstElementChild)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', position, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', position, true)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
+      document.removeEventListener('keydown', escape, true)
+    }
+  })
+</script>
+
+<button bind:this={anchor} type="button" class={triggerClass} {disabled} {title} aria-label={label}
+  aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+  onclick={() => { if (open) close(); else open = true }}>
+  {@render trigger()}
+</button>
+{#if open}
+  <div bind:this={surface} {id} popover="manual" role="dialog" aria-label={label} tabindex="-1" style:--popover-width={width}>
+    <div class="popover-content">{@render children(close)}</div>
+  </div>
+{/if}
+
+<style>
+  [popover] {
+    position: fixed;
+    min-block-size: 0;
+    inset: auto;
+    margin: 0;
+    padding: 5px;
+    inline-size: min(var(--popover-width), calc(100vw - 16px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: var(--ink);
+    background: var(--glass, var(--surface));
+    backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid var(--bezel);
+    border-radius: 10px;
+    box-shadow: var(--glass-shadow);
+  }
+</style>

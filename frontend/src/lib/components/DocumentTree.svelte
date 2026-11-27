@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, BookOpen, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Mail, Newspaper, Pencil, Plus, StickyNote, Trash2 } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Pencil, Plus, Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, listTree, record, workspace, type Document, type Folder, type Project } from '../api/workspace'
   import { writing } from '../api/writing'
@@ -9,9 +9,7 @@
   import { tick } from 'svelte'
   import Modal from './Modal.svelte'
 
-  let { onselected, oncreated, renameId, onrenamestart }: {
-    onselected?: () => void
-    oncreated?: (id: string) => void
+  let { renameId, onrenamestart }: {
     renameId?: string
     onrenamestart?: () => void
   } = $props()
@@ -42,14 +40,6 @@
     folder: t('manageFolder'),
     document: t('manageDocument'),
   })
-
-  const documentIcons: Partial<Record<DocumentKind, typeof FileText>> = {
-    [DocumentKind.DocumentLetter]: Mail,
-    [DocumentKind.DocumentStory]: BookOpen,
-    [DocumentKind.DocumentEssay]: FileText,
-    [DocumentKind.DocumentArticle]: Newspaper,
-    [DocumentKind.DocumentNote]: StickyNote,
-  }
 
   function open(next: Action, item: Target | null = null, parent = '') {
     target = item
@@ -146,8 +136,7 @@
     })
     const item = result.item
     if (!item || studio.projectId !== projectId) return
-    if (item.type === 'document' && oncreated && editor.draft?.document.id === item.row.id) oncreated(item.row.id)
-    else await beginRename(item)
+    await beginRename(item)
   }
 
   async function beginRename(item: NonNullable<typeof renaming>) {
@@ -191,7 +180,6 @@
   async function select(id: string) {
     if (studio.switching) return
     await studio.selectDocument(id)
-    if (editor.draft?.document.id === id) onselected?.()
   }
 
   async function move() {
@@ -311,7 +299,6 @@
       </li>
     {/each}
     {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
-      {@const DocumentIcon = documentIcons[document.kind] ?? FileText}
       <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
         {#if renaming?.row.id === document.id}
           {@render inlineRename(document.title)}
@@ -319,7 +306,7 @@
         <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <DocumentIcon size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
+          <FileText size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
         </button>
         {/if}
         <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}

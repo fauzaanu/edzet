@@ -23,7 +23,9 @@ class Settings {
     }
     return preferences
   })
-  fontStack = $derived(fontStack(this.preferences.fontFamily))
+  private pending = $state<Partial<Preferences>>({})
+  appearance = $derived({ ...this.preferences, ...this.pending })
+  fontStack = $derived(fontStack(this.appearance.fontFamily))
   error = $state('')
   saving = $state(false)
 
@@ -46,17 +48,14 @@ class Settings {
     }
   }
 
-  versions() {
-    return Object.fromEntries(Object.entries(this.values).map(([key, row]) => [key, row.version]))
-  }
-
-  async save(patch: Partial<Preferences>, versions = this.versions()) {
+  async save(patch: Partial<Preferences>) {
     if (this.saving) return false
     this.saving = true
     this.error = ''
+    this.pending = patch
     try {
       const updates = Object.entries(patch).map(([key, value]) => ({
-        key: key as SettingKey, value, version: versions[key] ?? 0,
+        key: key as SettingKey, value, version: this.values[key as Preference]?.version ?? 0,
       }))
       if (updates.length) this.merge(await workspace.UpdateSettings(updates) ?? [])
       return true
@@ -65,6 +64,7 @@ class Settings {
       await this.load()
       return false
     } finally {
+      this.pending = {}
       this.saving = false
     }
   }

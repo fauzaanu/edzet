@@ -1,10 +1,9 @@
 <script lang="ts">
   import { i18n, t } from './lib/i18n.svelte'
-  import { BookOpen, Columns2, Eye, Files, Keyboard, LibraryBig, PenLine, Settings2, Tags, Terminal } from '@lucide/svelte'
+  import { Columns2, Eye, Keyboard, PenLine } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
   import ChatResize from './lib/components/ChatResize.svelte'
-  import { registerLabels } from './lib/editor/registers'
   import SidebarChat from './lib/ai/SidebarChat.svelte'
   import type { InlineSelection } from './lib/api/ai'
   import { importedFonts } from './lib/editor/fonts.svelte'
@@ -12,33 +11,24 @@
   import { readSelection } from './lib/editor/selection'
   import Setup from './lib/modals/Setup.svelte'
   import { chat as assistant } from './lib/stores/chat.svelte'
-  import { DocumentKind, Register } from './lib/api/workspace'
-  import ContentTypePicker from './lib/components/ContentTypePicker.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
   import Status from './lib/components/Status.svelte'
-  import EssayView from './lib/editor/EssayView.svelte'
-  import LetterView from './lib/editor/LetterView.svelte'
-  import NoteView from './lib/editor/NoteView.svelte'
-  import StoryView from './lib/editor/StoryView.svelte'
-  import ContentTypes from './lib/modals/ContentTypes.svelte'
+  import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
+  import RegisterPicker from './lib/popovers/RegisterPicker.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
-  import Export from './lib/modals/Export.svelte'
   import Glossary from './lib/modals/Glossary.svelte'
   import References from './lib/modals/References.svelte'
-  import Revision from './lib/modals/Revision.svelte'
-  import Settings from './lib/modals/Settings.svelte'
   import Style from './lib/modals/Style.svelte'
   import Templates from './lib/modals/Templates.svelte'
-  import Typography from './lib/modals/Typography.svelte'
   import { editor } from './lib/stores/editor.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
 
   let panel = $state<Panel | 'conflict' | null>(null)
   let instantRenameId = $state<string>()
-  let initialContentTypeId = $state<string>()
+  let sidebar = $state<HTMLElement>()
   let tree = $state(true)
   let chat = $state(false)
   const chatWidthKey = 'dives:chat-width'
@@ -54,24 +44,14 @@
     documentId: editor.draft?.document.projectId === studio.projectId ? editor.draft.document.id : '',
   } : null)
   const titles = $derived({
-    project: t('workspace'), typography: t('typography'), style: t('register'), glossary: t('glossary'),
-    references: t('references'), templates: t('templates'), export: t('export'), revision: t('history'),
-    contentTypes: t('contentTypes'), settings: t('settings'), setup: t('setup'), more: t('moreTools'), conflict: t('reviewChanges'),
+    style: t('manageStyles'), glossary: t('glossary'), references: t('references'),
+    templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
   })
   const writingModes = $derived([
     { mode: 'edit', icon: PenLine, label: t('edit'), title: t('switchToEdit') },
     { mode: 'preview', icon: Eye, label: t('preview'), title: t('previewMarkdown') },
     { mode: 'split', icon: Columns2, label: t('split'), title: t('splitView') },
   ] as const)
-  const moreTools = $derived([
-    { id: 'contentTypes', label: t('types'), icon: Tags },
-    { id: 'templates', label: t('templates'), icon: Files },
-    { id: 'glossary', label: t('glossary'), icon: BookOpen },
-    { id: 'references', label: t('references'), icon: LibraryBig },
-    { id: 'settings', label: t('settings'), icon: Settings2 },
-    { id: 'setup', label: t('setup'), icon: Terminal },
-  ] as const)
-
   $effect(() => {
     document.documentElement.lang = i18n.language
     document.documentElement.dir = i18n.direction
@@ -100,7 +80,7 @@
 
   async function togglePhonetic() {
     phoneticError = ''
-    if (!await settings.save({ phoneticTyping: !settings.preferences.phoneticTyping })) {
+    if (!await settings.save({ phoneticTyping: !settings.appearance.phoneticTyping })) {
       phoneticError = settings.error
     }
   }
@@ -112,9 +92,15 @@
     const selected = textarea && writingView.mode !== 'preview' ? readSelection(textarea) : null
     const selection = selected && selected.start !== selected.end
       ? { start: selected.start, end: selected.end, text: selected.text } : null
-    inline = { documentId, sectionId: editor.sectionId ?? '', selection, initialAction }
+    inline = { documentId, sectionId: '', selection, initialAction }
   }
-  const close = () => { panel = null; initialContentTypeId = undefined }
+  const close = () => { panel = null }
+
+  async function openWorkspace() {
+    tree = true
+    await tick()
+    sidebar?.querySelector<HTMLElement>('.tree-project select:not(:disabled), .tree-project button')?.focus()
+  }
 
   function renameNewDocument(id: string) {
     tree = true
@@ -143,16 +129,16 @@
 
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="app" lang={i18n.language} dir={i18n.direction} data-theme={settings.preferences.theme}
+<div class="app" lang={i18n.language} dir={i18n.direction} data-theme={settings.appearance.theme}
   style:--writing-font={settings.fontStack}
-  style:--writing-size={settings.preferences.fontSize + 'px'}
-  style:--writing-leading={String(settings.preferences.lineHeight)}>
+  style:--writing-size={settings.appearance.fontSize + 'px'}
+  style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {tree} {chat} ontree={() => { tree = !tree }} onchat={() => { chat = !chat }}
-    active={!!editor.draft} onopen={value => { panel = value }} />
+    active={!!editor.draft} onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
 
   <div class="workspace" class:with-tree={tree} class:with-chat={chat} style:--chat-width={chatWidth + 'px'}>
     {#if tree}
-      <aside class="sidebar" aria-label={t('workspace')}>
+      <aside class="sidebar" bind:this={sidebar} aria-label={t('workspace')}>
         <DocumentTree renameId={instantRenameId} onrenamestart={() => { instantRenameId = undefined }} />
       </aside>
     {/if}
@@ -167,17 +153,12 @@
       {#if editor.draft}
         {@const document = editor.draft.document}
         {#key document.id}
-          {@const styleId = document.styleId ?? studio.project?.defaultStyleId}
-          {@const register = studio.styles.find(item => item.id === styleId)?.register}
           <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
             <div class="quiet-bar">
               <div class="canvas-tools">
-                <ContentTypePicker {document} onmanage={id => { initialContentTypeId = id; panel = 'contentTypes' }} />
-                <button class="ghost" type="button" title={t('changeRegister')} onclick={() => { panel = 'style' }}>
-                  {t(registerLabels[register ?? Register.RegisterOrdinary] ?? 'ordinaryRegister')}
-                </button>
+                <RegisterPicker onmanage={() => { panel = 'style' }} />
                 <button class="ghost" type="button" title={t('phoneticWorkspace')}
-                  aria-pressed={settings.preferences.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
+                  aria-pressed={settings.appearance.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
                   <Keyboard size={15} strokeWidth={1.75} /> {t('phonetic')}
                 </button>
                 <div class="writing-modes" role="group" aria-label={t('writingView')}>
@@ -198,12 +179,7 @@
               </div>
               {#if phoneticError}<p class="error" role="alert">{phoneticError}</p>{/if}
             </div>
-            {#if document.kind === DocumentKind.DocumentLetter}<LetterView />
-            {:else if document.kind === DocumentKind.DocumentStory}<StoryView />
-            {:else if document.kind === DocumentKind.DocumentEssay || document.kind === DocumentKind.DocumentArticle}<EssayView />
-            {:else if document.kind === DocumentKind.DocumentKindCustom}
-              <NoteView label={studio.contentTypes.find(type => type.id === document.customTypeId)?.name ?? t('writingCanvas')} />
-            {:else}<NoteView />{/if}
+            <ThaanaEditor value={document.body} oninput={body => editor.editDocument({ body })} />
           </fieldset>
         {/key}
         <Status onreview={() => { panel = 'conflict' }} />
@@ -213,7 +189,7 @@
             <p role="status">{t('openingWorkspace')}</p>
           {:else}
             <p>{studio.project ? t('chooseDocument') : t('createFirstProject')}</p>
-            <button class="primary" onclick={() => { panel = 'project' }}>{t('workspace')}</button>
+            <button class="primary" onclick={() => void openWorkspace()}>{t('workspace')}</button>
           {/if}
         </div>
       {/if}
@@ -231,30 +207,12 @@
     <InlineReview {...inline} onclose={() => { inline = null }} />
   {/if}
 
-  {#if panel === 'contentTypes'}
-    <ContentTypes onclose={close} initialId={initialContentTypeId} />
-  {:else if panel}
+  {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'project'}<DocumentTree onselected={close} oncreated={renameNewDocument} />
-      {:else if panel === 'typography'}<Typography ondone={close} />
-      {:else if panel === 'style'}<Style />
+      {#if panel === 'style'}<Style />
       {:else if panel === 'glossary'}<Glossary />
       {:else if panel === 'references'}<References />
       {:else if panel === 'templates'}<Templates ondone={close} oncreated={renameNewDocument} />
-      {:else if panel === 'export'}<Export />
-      {:else if panel === 'revision'}<Revision />
-      {:else if panel === 'more'}
-        <div class="toolbar">
-          {#each moreTools as tool}
-            <button class="ghost" onclick={event => {
-              event.currentTarget.closest('dialog')?.querySelector<HTMLElement>('.dialog-heading button')?.focus()
-              panel = tool.id
-            }}>
-              <tool.icon size={16} strokeWidth={1.75} />{tool.label}
-            </button>
-          {/each}
-        </div>
-      {:else if panel === 'settings'}<Settings ondone={close} />
       {:else if panel === 'setup'}<Setup />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>

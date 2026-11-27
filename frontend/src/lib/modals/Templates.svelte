@@ -69,7 +69,7 @@
     <select lang="dv" dir="auto" bind:value={templateId} required>
       <option value="" disabled>{t('chooseTemplate')}</option>
       {#each studio.templates as item (item.id)}
-        <option value={item.id}>{item.name} · {item.kind}{item.projectId ? " " + t('projectSuffix') : ''}</option>
+        <option value={item.id}>{item.name}{item.projectId ? " " + t('projectSuffix') : ''}</option>
       {/each}
     </select>
   </label>
