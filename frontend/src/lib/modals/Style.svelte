@@ -60,51 +60,51 @@
 </script>
 
 {#if studio.project}
-  <label>Project default
+  <label>ޕްރޮޖެކްޓްގެ ޑީފޯލްޓް
     <select dir="auto" disabled={busy} value={studio.project.defaultStyleId ?? ''}
       onchange={event => void setDefault(event.currentTarget.value)}>
-      <option value="">No profile</option>
+      <option value="">ޕްރޮފައިލެއް ނެތް</option>
       {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>
 {/if}
 {#if active}
-  <label>Document override
+  <label>މި ލިޔުމުގެ ބަހުރުވަ
     <select dir="auto" disabled={editor.locked} value={active.styleId ?? ''}
       onchange={event => editor.editDocument({ styleId: event.currentTarget.value || null })}>
-      <option value="">Use project default</option>
+      <option value="">ޕްރޮޖެކްޓްގެ ޑީފޯލްޓް ބޭނުންކުރޭ</option>
       {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>
 {/if}
 <div class="toolbar profile-tools">
-  <label class="sr-only" for="profile-edit">Profile to edit</label>
+  <label class="sr-only" for="profile-edit">އެޑިޓްކުރާ ޕްރޮފައިލް</label>
   <select id="profile-edit" dir="auto" value={profile?.id ?? ''} disabled={busy}
     onchange={event => {
       const item = studio.styles.find(entry => entry.id === event.currentTarget.value)
       if (item) edit(item)
     }}>
-    <option value="" disabled>Edit profile</option>
+    <option value="" disabled>ޕްރޮފައިލް އެޑިޓްކުރޭ</option>
     {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
   </select>
-  <button disabled={busy} onclick={() => edit(null)}>+ Profile</button>
+  <button disabled={busy} onclick={() => edit(null)}>+ ޕްރޮފައިލް</button>
 </div>
 {#if editing}
   <form class="form" onsubmit={save}>
-    <label>Name <input lang="dv" dir="auto" required bind:value={name} /></label>
-    <label>Register
+    <label>ނަން <input lang="dv" dir="auto" required bind:value={name} /></label>
+    <label>ބަހުރުވަ
       <select lang="dv" dir="rtl" bind:value={register}>
         {#each Object.entries(registerLabels) as [value, label]}<option {value}>{label}</option>{/each}
       </select>
     </label>
-    <label>Scope
+    <label>ދާއިރާ
       <select bind:value={scope} disabled={!!profile}>
-        <option value="">Shared</option>
-        {#if studio.project}<option value={studio.project.id}>Project · {studio.project.name}</option>{/if}
+        <option value="">އާންމު</option>
+        {#if studio.project}<option value={studio.project.id}>ޕްރޮޖެކްޓް · {studio.project.name}</option>{/if}
       </select>
     </label>
-    <label>Writing instructions <textarea rows="4" lang="dv" dir="auto" bind:value={instructions}></textarea></label>
-    <button class="primary" disabled={busy || !name.trim()}>Save</button>
+    <label>ލިޔުމުގެ އިރުޝާދު <textarea rows="4" lang="dv" dir="auto" bind:value={instructions}></textarea></label>
+    <button class="primary" disabled={busy || !name.trim()}>ރައްކާކުރޭ</button>
   </form>
 {/if}
 {#if editor.error && active}<p role="alert" class="error">{editor.error}</p>{/if}

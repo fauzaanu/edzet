@@ -12,46 +12,46 @@
     onchat: () => void
     active: boolean
   } = $props()
-  let saveLabel = $derived(editor.conflict || editor.error ? 'Save needs attention'
-    : editor.saving ? 'Saving…' : editor.dirty ? 'Unsaved changes' : 'Saved')
+  let saveLabel = $derived(editor.conflict || editor.error ? 'ރައްކާކުރުމުގައި މައްސަލައެއް'
+    : editor.saving ? 'ރައްކާކުރަނީ…' : editor.dirty ? 'ރައްކާނުކުރެވޭ' : 'ރައްކާކުރެވިއްޖެ')
   const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
 </script>
 
 <header class="masthead">
-  <button class="icon ghost" onclick={ontree} aria-label="Workspace sidebar" title="Workspace sidebar" aria-pressed={tree}>
+  <button class="icon ghost" onclick={ontree} aria-label="މަސައްކަތު ޖާގައިގެ ސައިޑްބާ" title="މަސައްކަތު ޖާގައިގެ ސައިޑްބާ" aria-pressed={tree}>
     <PanelRight size={16} strokeWidth={1.75} />
   </button>
   <div class="breadcrumb">
-    <button class="ghost" onclick={() => onopen('project')} title="Switch projects or documents" aria-label="Switch projects or documents">
-      <bdi>{studio.project?.name ?? 'Dives'}</bdi>
+    <button class="ghost" onclick={() => onopen('project')} title="ޕްރޮޖެކްޓް ނުވަތަ ލިޔުން ބަދަލުކުރޭ" aria-label="ޕްރޮޖެކްޓް ނުވަތަ ލިޔުން ބަދަލުކުރޭ">
+      <bdi>{studio.project?.name ?? 'ދިވެސް'}</bdi>
     </button>
     {#if active}
       <span class="crumb-divider" aria-hidden="true">/</span>
-      <bdi class="document-crumb">{studio.document?.title || 'Untitled'}</bdi>
+      <bdi class="document-crumb">{studio.document?.title || 'ސުރުޚީއެއް ނެތް'}</bdi>
     {/if}
   </div>
-  <nav class="masthead-actions" aria-label="Studio tools">
+  <nav class="masthead-actions" aria-label="ސްޓޫޑިއޯ އާލާތްތައް">
     {#if active}
       <span class="save-status" title={saveLabel} role="status">
         <SaveIcon size={15} strokeWidth={1.75} />
         <span class="sr-only">{saveLabel}</span>
       </span>
     {/if}
-    <button class="ghost" title="Writing register and style" onclick={() => onopen('style')}>Style</button>
-    <button class="icon ghost" title="Typography" aria-label="Typography" onclick={() => onopen('typography')}>
+    <button class="ghost" title="ލިޔުމުގެ ބަހުރުވަ" onclick={() => onopen('style')}>ބަހުރުވަ</button>
+    <button class="icon ghost" title="އަކުރުގެ ސިފަ" aria-label="އަކުރުގެ ސިފަ" onclick={() => onopen('typography')}>
       <Type size={16} strokeWidth={1.75} />
     </button>
-    <button class="ghost" title="Save as Markdown, Word, PDF or HTML, or print" aria-label="Save or export" disabled={!active} onclick={() => onopen('export')}>
-      <FileDown size={16} strokeWidth={1.75} /><span class="action-label">Export</span>
+    <button class="ghost" title="Markdown، Word، PDF ނުވަތަ HTML އަށް ރައްކާކުރުން ނުވަތަ ޕްރިންޓްކުރުން" aria-label="ރައްކާކުރުން ނުވަތަ އެކްސްޕޯޓް" disabled={!active} onclick={() => onopen('export')}>
+      <FileDown size={16} strokeWidth={1.75} /><span class="action-label">އެކްސްޕޯޓް</span>
     </button>
-    <button class="icon ghost" title="Revision history" aria-label="Revision history" disabled={!active} onclick={() => onopen('revision')}>
+    <button class="icon ghost" title="ބަދަލުތަކުގެ ތާރީޚު" aria-label="ބަދަލުތަކުގެ ތާރީޚު" disabled={!active} onclick={() => onopen('revision')}>
       <History size={16} strokeWidth={1.75} />
     </button>
-    <button class="icon ghost" title="More studio tools" aria-label="More studio tools" onclick={() => onopen('more')}>
+    <button class="icon ghost" title="އިތުރު އާލާތްތައް" aria-label="އިތުރު އާލާތްތައް" onclick={() => onopen('more')}>
       <Ellipsis size={16} strokeWidth={1.75} />
     </button>
-    <button class="ghost" title="Toggle chat sidebar" aria-label="Chat sidebar" onclick={onchat} aria-pressed={chat}>
-      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">Chat</span>
+    <button class="ghost" title="ޗެޓް ސައިޑްބާ ދައްކާ/ފޮރުވާ" aria-label="ޗެޓް ސައިޑްބާ" onclick={onchat} aria-pressed={chat}>
+      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">ޗެޓް</span>
     </button>
   </nav>
 </header>

@@ -19,7 +19,7 @@
     error = ''
     try {
       await operation()
-      if (editor.error || editor.conflict) error = editor.error || 'Resolve the document conflict first.'
+      if (editor.error || editor.conflict) error = editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -35,17 +35,17 @@
     if (!editor.error && !editor.conflict) label = ''
   })
 }}>
-  <label>Snapshot name <input lang="dv" dir="auto" required bind:value={label} /></label>
-  <button class="primary" disabled={busy || !label.trim()}>Snapshot</button>
+  <label>ސްނެޕްޝޮޓްގެ ނަން <input lang="dv" dir="auto" required bind:value={label} /></label>
+  <button class="primary" disabled={busy || !label.trim()}>ސްނެޕްޝޮޓް</button>
 </form>
-{#if loading}<p role="status">Loading history…</p>
-{:else if !editor.revisions.length}<p>No revisions</p>
+{#if loading}<p role="status">ތާރީޚު ލޯޑުކުރަނީ…</p>
+{:else if !editor.revisions.length}<p>އެއްވެސް ބަދަލެއް ނެތް</p>
 {:else}
   <div class="library-layout">
-    <nav class="library-list" aria-label="Revisions">
+    <nav class="library-list" aria-label="ބަދަލުތައް">
       {#each editor.revisions as item (item.id)}
         <button aria-pressed={selected?.id === item.id} disabled={busy} onclick={() => { selected = item; confirm = false }}>
-          <bdi>{item.label || 'Version ' + item.version}</bdi>
+          <bdi>{item.label || 'ވާޝަން ' + item.version}</bdi>
           <small>{new Date(item.createdAt).toLocaleString()}</small>
         </button>
       {/each}
@@ -55,15 +55,15 @@
       <div>
         <SnapshotPreview snapshot={revision.snapshot} />
         {#if confirm}
-          <p>Restore this revision as the current document?</p>
+          <p>މި ވާޝަން މިހާރުގެ ލިޔުމަށް އަނބުރާ ގެންނަންވީތަ؟</p>
           <div class="toolbar">
-            <button disabled={busy} onclick={() => { confirm = false }}>Cancel</button>
+            <button disabled={busy} onclick={() => { confirm = false }}>ކެންސަލް</button>
             <button class="primary" disabled={busy} onclick={() => void run(async () => {
               if (await editor.restore(revision.id)) confirm = false
-            })}>Restore</button>
+            })}>އަނބުރާ ގެނޭ</button>
           </div>
         {:else}
-          <button disabled={busy} onclick={() => { confirm = true }}>Restore</button>
+          <button disabled={busy} onclick={() => { confirm = true }}>އަނބުރާ ގެނޭ</button>
         {/if}
       </div>
     {/if}

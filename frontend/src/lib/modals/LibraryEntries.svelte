@@ -55,20 +55,20 @@
 </script>
 
 <div class="library-layout">
-  <nav aria-label="Entries" class="library-list">
-    <button disabled={busy} onclick={() => select(null)} title="Create a new entry">+ New</button>
+  <nav aria-label="ލިސްޓު" class="library-list">
+    <button disabled={busy} onclick={() => select(null)} title="އައު އެއްޗެއް ހަދާ">+ އައު</button>
     {#each entries as item (item.id)}
       <button disabled={busy} aria-pressed={entry?.id === item.id} onclick={() => select(item)}>
         <bdi>{read(item)[fields[0].key]}</bdi>
-        <small>{item.projectId ? 'Project' : 'Shared'}</small>
+        <small>{item.projectId ? 'ޕްރޮޖެކްޓް' : 'އާންމު'}</small>
       </button>
     {/each}
   </nav>
   <form class="form" onsubmit={submit}>
-    <label>Scope
+    <label>ދާއިރާ
       <select bind:value={scope} disabled={busy || !!entry}>
-        <option value="">Shared</option>
-        {#if studio.project}<option value={studio.project.id}>Project · {studio.project.name}</option>{/if}
+        <option value="">އާންމު</option>
+        {#if studio.project}<option value={studio.project.id}>ޕްރޮޖެކްޓް · {studio.project.name}</option>{/if}
       </select>
     </label>
     {#each fields as field (field.key)}
@@ -81,16 +81,16 @@
       </label>
     {/each}
     <div class="toolbar">
-      <button class="primary" disabled={busy}>Save</button>
+      <button class="primary" disabled={busy}>ރައްކާކުރޭ</button>
       {#if entry && !deleting}
-        <button type="button" class="danger" disabled={busy} onclick={() => { deleting = true }}>Delete</button>
+        <button type="button" class="danger" disabled={busy} onclick={() => { deleting = true }}>ފުހެލާ</button>
       {/if}
     </div>
     {#if entry && deleting}
       <div class="toolbar">
-        <span>Delete this entry?</span>
-        <button type="button" disabled={busy} onclick={() => { deleting = false }}>Cancel</button>
-        <button type="button" class="danger" disabled={busy} onclick={() => void deleteEntry()}>Delete</button>
+        <span>މިއީ ފުހެލަންވީތަ؟</span>
+        <button type="button" disabled={busy} onclick={() => { deleting = false }}>ކެންސަލް</button>
+        <button type="button" class="danger" disabled={busy} onclick={() => void deleteEntry()}>ފުހެލާ</button>
       </div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

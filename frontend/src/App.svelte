@@ -47,9 +47,9 @@
     documentId: editor.draft?.document.projectId === studio.projectId ? editor.draft.document.id : '',
   } : null)
   const titles = {
-    project: 'Workspace', typography: 'Typography', style: 'Register', glossary: 'Glossary',
-    references: 'References', templates: 'Templates', export: 'Export', revision: 'Revision history',
-    settings: 'Settings', setup: 'Setup', more: 'Studio tools', conflict: 'Review changes',
+    project: 'މަސައްކަތު ޖާގަ', typography: 'އަކުރުގެ ސިފަ', style: 'ބަހުރުވަ', glossary: 'ބަސްފޮތް',
+    references: 'މަރުޖިޢު', templates: 'ނަމޫނާތައް', export: 'އެކްސްޕޯޓް', revision: 'ބަދަލުތަކުގެ ތާރީޚު',
+    settings: 'ސެޓިންގްސް', setup: 'ސެޓަޕް', more: 'އިތުރު އާލާތްތައް', conflict: 'ބަދަލުތައް މުރާޖަޢާ',
   }
   const labels: Partial<Record<DocumentKind, string>> = {
     [DocumentKind.DocumentLetter]: 'ސިޓީ',
@@ -60,11 +60,11 @@
   }
 
   const moreTools = [
-    { id: 'templates', label: 'Templates', icon: Files },
-    { id: 'glossary', label: 'Glossary', icon: BookOpen },
-    { id: 'references', label: 'References', icon: LibraryBig },
-    { id: 'settings', label: 'Settings', icon: Settings2 },
-    { id: 'setup', label: 'Setup', icon: Terminal },
+    { id: 'templates', label: 'ނަމޫނާތައް', icon: Files },
+    { id: 'glossary', label: 'ބަސްފޮތް', icon: BookOpen },
+    { id: 'references', label: 'މަރުޖިޢު', icon: LibraryBig },
+    { id: 'settings', label: 'ސެޓިންގްސް', icon: Settings2 },
+    { id: 'setup', label: 'ސެޓަޕް', icon: Terminal },
   ] as const
 
   onMount(() => {
@@ -115,7 +115,7 @@
 
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="app" lang="en" dir="rtl" data-theme={settings.preferences.theme}
+<div class="app" lang="dv" dir="rtl" data-theme={settings.preferences.theme}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.preferences.fontSize + 'px'}
   style:--writing-leading={String(settings.preferences.lineHeight)}>
@@ -124,7 +124,7 @@
 
   <div class="workspace" class:with-tree={tree} class:with-chat={chat} style:--chat-width={chatWidth + 'px'}>
     {#if tree}
-      <aside class="sidebar" aria-label="Workspace">
+      <aside class="sidebar" aria-label="މަސައްކަތު ޖާގަ">
         <DocumentTree />
       </aside>
     {/if}
@@ -133,7 +133,7 @@
       {#if studio.error}
         <div class="workspace-error">
           <p role="alert">{studio.error}</p>
-          <button onclick={() => { studio.error = ''; void studio.refresh() }}>Retry</button>
+          <button onclick={() => { studio.error = ''; void studio.refresh() }}>އަލުން މަސައްކަތްކުރޭ</button>
         </div>
       {/if}
       {#if editor.draft}
@@ -141,20 +141,20 @@
         {#key document.id}
           {@const styleId = document.styleId ?? studio.project?.defaultStyleId}
           {@const register = studio.styles.find(item => item.id === styleId)?.register}
-          <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label="Document">
+          <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label="ލިޔުން">
             <div class="document-heading">
-              <input class="document-title" aria-label="Document title" lang="dv" dir="auto" value={document.title}
+              <input class="document-title" aria-label="ލިޔުމުގެ ސުރުޚީ" lang="dv" dir="auto" value={document.title}
                 placeholder="ސުރުޚީ" oninput={event => editor.editDocument({ title: event.currentTarget.value })} />
               <div class="canvas-tools">
                 <span class="document-kind" lang="dv" dir="rtl">{labels[document.kind]}</span>
-                <button class="ghost" type="button" title="Change the document register" onclick={() => { panel = 'style' }}>
+                <button class="ghost" type="button" title="ލިޔުމުގެ ބަހުރުވަ ބަދަލުކުރޭ" onclick={() => { panel = 'style' }}>
                   <span lang="dv" dir="rtl">{(register && registerLabels[register]) || registerLabels[Register.RegisterOrdinary]}</span>
                 </button>
-                <button class="ghost" type="button" title="Toggle workspace-wide Latin-to-Thaana typing"
+                <button class="ghost" type="button" title="މުޅި ޖާގައިގައި ލެޓިން-ތާނަ ޓައިޕްކުރުން"
                   aria-pressed={settings.preferences.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
-                  <Keyboard size={15} strokeWidth={1.75} /> Phonetic
+                  <Keyboard size={15} strokeWidth={1.75} /> ފޮނެޓިކް
                 </button>
-                <div class="inline-actions" role="group" aria-label="AI writing actions">
+                <div class="inline-actions" role="group" aria-label="އޭއައި ލިޔުމުގެ އާލާތްތައް">
                   {#each inlineActions as action}
                     <button class="ghost" type="button" title={action.title} onclick={() => openInline(action.id)}>
                       <action.icon size={15} strokeWidth={1.75} /> {action.label}
@@ -174,17 +174,17 @@
       {:else}
         <div class="empty-canvas">
           {#if studio.loading}
-            <p role="status">Opening workspace…</p>
+            <p role="status">މަސައްކަތު ޖާގަ ހުޅުވަނީ…</p>
           {:else}
-            <p>{studio.project ? 'Select or create a document.' : 'Create a project to start writing.'}</p>
-            <button class="primary" onclick={() => { panel = 'project' }}>Workspace</button>
+            <p>{studio.project ? 'ލިޔުމެއް ޚިޔާރުކުރޭ ނުވަތަ އައު ލިޔުމެއް ހަދާ.' : 'ލިޔަން ފެށުމަށް ޕްރޮޖެކްޓެއް ހަދާ.'}</p>
+            <button class="primary" onclick={() => { panel = 'project' }}>މަސައްކަތު ޖާގަ</button>
           {/if}
         </div>
       {/if}
     </main>
 
     {#if chat}
-      <aside id="workspace-chat" class="chat-panel" aria-label="Chat">
+      <aside id="workspace-chat" class="chat-panel" aria-label="ޗެޓް">
         <ChatResize width={chatWidth} min={chatMin} max={chatMax} onresize={resizeChat} oncommit={saveChatWidth} />
         <SidebarChat {scope} onclose={() => { chat = false }} onsetup={() => { panel = 'setup' }} />
       </aside>

@@ -44,27 +44,27 @@
 
 <div class="chat">
   <header>
-    <h2>Chat</h2>
+    <h2>ޗެޓް</h2>
     <div class="toolbar">
-      <button class="icon ghost" aria-label="New chat" title="Start a new chat in this scope" disabled={!key || turn?.pending} onclick={() => chat.reset(key)}><Plus size={16} strokeWidth={1.75} /></button>
-      <button class="icon ghost" title="Close chat" aria-label="Close chat" onclick={onclose}><X size={16} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label="އައު ޗެޓް" title="މި ޖާގައިގައި އައު ޗެޓެއް ފަށާ" disabled={!key || turn?.pending} onclick={() => chat.reset(key)}><Plus size={16} strokeWidth={1.75} /></button>
+      <button class="icon ghost" title="ޗެޓް ލައްޕާ" aria-label="ޗެޓް ލައްޕާ" onclick={onclose}><X size={16} strokeWidth={1.75} /></button>
     </div>
   </header>
 
   <ModelPicker disabled={turn?.pending} />
   {#if !ready}
     <div class="toolbar">
-      <span>{chat.harnesses ? 'CLI unavailable' : chat.detectionError ? 'Detection failed' : 'Detecting CLIs…'}</span>
-      <button onclick={onsetup}>Setup</button>
+      <span>{chat.harnesses ? 'CLI ލިބެން ނެތް' : chat.detectionError ? 'ދެނެގަތުން ފެއިލްވި' : 'CLI ތައް ހޯދަނީ…'}</span>
+      <button onclick={onsetup}>ސެޓަޕް</button>
     </div>
   {/if}
 
-  <div class="timeline" aria-label="Chat transcript" bind:this={timeline}
+  <div class="timeline" aria-label="ޗެޓް ލިޔުންތައް" bind:this={timeline}
     onscroll={() => { follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48 }}>
-    {#if !scope}<p>Open a project to use chat.</p>{/if}
+    {#if !scope}<p>ޗެޓް ބޭނުންކުރުމަށް ޕްރޮޖެކްޓެއް ހުޅުވާ.</p>{/if}
     {#each messages as message}
       {#if message.role === 'user'}
-        <div class="user" lang="dv" dir="auto" aria-label="Your message">{message.text}</div>
+        <div class="user" lang="dv" dir="auto" aria-label="ތިބާގެ މެސެޖު">{message.text}</div>
       {:else}
         {@const completed = chat.runs[message.runId ?? '']}
         {#if completed}<RunActivity items={completed.activity} live={false} />{/if}
@@ -75,23 +75,23 @@
       <RunActivity items={run.activity} live={activeRun(run.status) && !run.text} />
       {#if run.text}<MarkdownMessage text={run.text} />{/if}
     {/if}
-    {#if turn?.pending && !run}<p role="status">Starting…</p>{/if}
-    {#if run?.status === 'cancelled'}<p role="status">Stopped.</p>{/if}
-    {#if run?.settled && run.status === 'done' && !run.text}<p role="status">No reply returned.</p>{/if}
+    {#if turn?.pending && !run}<p role="status">ފަށަނީ…</p>{/if}
+    {#if run?.status === 'cancelled'}<p role="status">ހުއްޓާލެވިއްޖެ.</p>{/if}
+    {#if run?.settled && run.status === 'done' && !run.text}<p role="status">ޖަވާބެއް ނުލިބުނު.</p>{/if}
     {#if turn?.error || run?.error || run?.connectionError}
       <p role="alert">{turn?.error || run?.error || run?.connectionError}</p>
     {/if}
   </div>
 
   <form onsubmit={event => { event.preventDefault(); send() }}>
-    <textarea aria-label="Chat message" lang="dv" dir="auto" rows="3" placeholder="Message"
+    <textarea aria-label="ޗެޓް މެސެޖު" lang="dv" dir="auto" rows="3" placeholder="މެސެޖު ލިޔޭ..."
       value={chat.drafts[key] ?? ''} disabled={!key} onkeydown={enter}
       oninput={event => { chat.drafts[key] = event.currentTarget.value }}></textarea>
     {#if turn?.pending}
-      <button type="button" class="icon" aria-label="Stop" title="Stop the current AI run" disabled={!run || run.stopRequested || !activeRun(run.status)}
+      <button type="button" class="icon" aria-label="ހުއްޓާލާ" title="މިހާރު ހިނގާ އޭއައި ރަން ހުއްޓާލާ" disabled={!run || run.stopRequested || !activeRun(run.status)}
         onclick={() => run && void chat.stop(run.id)}><Square size={15} strokeWidth={1.75} /></button>
     {:else}
-      <button class="primary icon" aria-label="Send" title="Send message (Enter)" disabled={!key || !ready || !chat.drafts[key]?.trim()}><ArrowUp size={16} strokeWidth={1.75} /></button>
+      <button class="primary icon" aria-label="ފޮނުވާ" title="މެސެޖު ފޮނުވާ (Enter)" disabled={!key || !ready || !chat.drafts[key]?.trim()}><ArrowUp size={16} strokeWidth={1.75} /></button>
     {/if}
   </form>
 </div>

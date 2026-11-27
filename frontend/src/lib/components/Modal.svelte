@@ -42,7 +42,7 @@
   onclick={backdrop} onkeydown={trap}>
   <header class="dialog-heading">
     <h2 id={heading}>{title}</h2>
-    <button class="icon ghost" onclick={onclose} aria-label="Close dialog" title="Close dialog"><X size={16} strokeWidth={1.75} /></button>
+    <button class="icon ghost" onclick={onclose} aria-label="މޯޑަލް ލައްޕާ" title="މޯޑަލް ލައްޕާ"><X size={16} strokeWidth={1.75} /></button>
   </header>
   <div class="dialog-content">
     {@render children()}

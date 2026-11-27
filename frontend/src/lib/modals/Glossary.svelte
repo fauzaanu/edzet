@@ -4,10 +4,10 @@
   import LibraryEntries from './LibraryEntries.svelte'
 
   const fields = [
-    { key: 'term', label: 'Term', required: true },
-    { key: 'preferredSpelling', label: 'Preferred spelling' },
-    { key: 'definition', label: 'Definition', multiline: true },
-    { key: 'example', label: 'Example', multiline: true },
+    { key: 'term', label: 'ލަފުޒު', required: true },
+    { key: 'preferredSpelling', label: 'އިސްކަންދޭ އިމްލާ' },
+    { key: 'definition', label: 'މާނަ', multiline: true },
+    { key: 'example', label: 'މިސާލު', multiline: true },
   ]
   function save(entry: GlossaryEntry | null, projectId: string | null, values: Record<string, string>) {
     const item = { ...(entry ?? record()), projectId, term: values.term ?? '',

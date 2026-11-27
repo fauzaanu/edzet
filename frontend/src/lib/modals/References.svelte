@@ -4,9 +4,9 @@
   import LibraryEntries from './LibraryEntries.svelte'
 
   const fields = [
-    { key: 'title', label: 'Title', required: true },
-    { key: 'sourceLabel', label: 'Source' },
-    { key: 'excerpt', label: 'Excerpt', multiline: true },
+    { key: 'title', label: 'ސުރުޚީ', required: true },
+    { key: 'sourceLabel', label: 'މަޞްދަރު' },
+    { key: 'excerpt', label: 'ނަކަލު', multiline: true },
   ]
   function save(entry: ReferenceNote | null, projectId: string | null, values: Record<string, string>) {
     const item = { ...(entry ?? record()), projectId, title: values.title ?? '',

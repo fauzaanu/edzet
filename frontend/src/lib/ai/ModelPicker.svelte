@@ -15,19 +15,19 @@
 </script>
 
 <div class="picker">
-  <select aria-label="AI harness" title="Choose a local AI harness" {disabled} value={chat.harness}
+  <select aria-label="އޭއައި ހާނަސް" title="ލޯކަލް އޭއައި ހާނަސްއެއް ޚިޔާރުކުރޭ" {disabled} value={chat.harness}
     onchange={event => { chat.harness = event.currentTarget.value as HarnessId }}>
     {#each harnesses as harness (harness.id)}
       {@const detected = chat.harnesses?.some(item => item.id === harness.id && item.available)}
-      <option value={harness.id} title={harness.label + (chat.harnesses ? detected ? ' · Installed' : ' · Unavailable' : '')}>
-        {harness.id === 'claude' ? 'Claude' : harness.label}{chat.harnesses && !detected ? ' · Missing' : ''}
+      <option value={harness.id} title={harness.label + (chat.harnesses ? detected ? ' · އިންސްޓޯލްވެފައި' : ' · ލިބެން ނެތް' : '')}>
+        {harness.id === 'claude' ? 'Claude' : harness.label}{chat.harnesses && !detected ? ' · ނެތް' : ''}
       </option>
     {/each}
   </select>
-  <select aria-label={selected ? 'AI model ' + selected : 'AI model Default'} title={selected || 'Use the CLI default model'}
+  <select aria-label={selected ? 'އޭއައި މޮޑެލް ' + selected : 'އޭއައި މޮޑެލް ޑީފޯލްޓް'} title={selected || 'CLI ގެ ޑީފޯލްޓް މޮޑެލް ބޭނުންކުރޭ'}
     {disabled} value={selected}
     onchange={event => chat.setModel(chat.harness, event.currentTarget.value)}>
-    <option value="">Default</option>
+    <option value="">ޑީފޯލްޓް</option>
     {#each models as model (model.id)}
       <option value={model.id} title={model.id}>{shortLabel(model.label)}</option>
     {/each}

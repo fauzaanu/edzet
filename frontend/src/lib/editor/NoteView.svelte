@@ -4,5 +4,5 @@
 </script>
 
 {#if editor.draft}
-  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="Note" />
+  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="ނޯޓު" />
 {/if}

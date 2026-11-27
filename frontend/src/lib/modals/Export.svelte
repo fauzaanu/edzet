@@ -16,12 +16,12 @@
     error = status = ''
     try {
       if (!await editor.flush()) {
-        error = editor.error || 'Resolve the document conflict before exporting.'
+        error = editor.error || 'އެކްސްޕޯޓްކުރުމުގެ ކުރިން ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
         return
       }
       if (format) {
         const result = await exportDocument(id, format)
-        if (!result.cancelled) status = 'Exported ' + result.filename
+        if (!result.cancelled) status = result.filename + ' ރައްކާކުރެވިއްޖެ'
       } else {
         await printDocument(id)
       }
@@ -33,26 +33,26 @@
   }
 </script>
 
-<p class="export-title" dir="auto" lang="dv">{editor.draft?.document.title || 'Untitled'}</p>
-<div class="save-formats" role="group" aria-label="Save document">
-  <button disabled={busy} onclick={() => void run(ExportFormat.ExportMarkdown)} title="Save as Markdown">
+<p class="export-title" dir="auto" lang="dv">{editor.draft?.document.title || 'ސުރުޚީއެއް ނެތް'}</p>
+<div class="save-formats" role="group" aria-label="ލިޔުން ރައްކާކުރުން">
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportMarkdown)} title="Markdown (.md) އަށް ރައްކާކުރޭ">
     <FileDown size={16} strokeWidth={1.75} />
-    <span>Save .md <small>Markdown</small></span>
+    <span>.md ރައްކާކުރޭ <small>Markdown</small></span>
   </button>
-  <button disabled={busy} onclick={() => void run(ExportFormat.ExportDOCX)} title="Save as Microsoft Word">
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportDOCX)} title="Microsoft Word (.docx) އަށް ރައްކާކުރޭ">
     <FileText size={16} strokeWidth={1.75} />
-    <span>Save .docx <small>Word</small></span>
+    <span>.docx ރައްކާކުރޭ <small>Word</small></span>
   </button>
 </div>
 <div class="toolbar">
-  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportPDF)} title="Save as PDF">
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportPDF)} title="PDF އަށް ރައްކާކުރޭ">
     <FileText size={15} strokeWidth={1.75} /> PDF
   </button>
-  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportHTML)} title="Save as HTML">
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportHTML)} title="HTML އަށް ރައްކާކުރޭ">
     <Code size={15} strokeWidth={1.75} /> HTML
   </button>
-  <button class="ghost" disabled={busy} onclick={() => void run()} title="Print the document">
-    <Printer size={15} strokeWidth={1.75} /> Print
+  <button class="ghost" disabled={busy} onclick={() => void run()} title="ލިޔުން ޕްރިންޓްކުރޭ">
+    <Printer size={15} strokeWidth={1.75} /> ޕްރިންޓް
   </button>
 </div>
 {#if status}<p role="status" dir="auto">{status}</p>{/if}

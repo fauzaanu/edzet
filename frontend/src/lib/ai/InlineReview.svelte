@@ -2,11 +2,11 @@
   import { ArrowRightToLine, Languages, ListChecks, PenLine, Sparkles } from '@lucide/svelte'
 
   export const inlineActions = [
-    { id: 'draft', label: 'Draft', title: 'Draft text', icon: Sparkles },
-    { id: 'rewrite', label: 'Rewrite', title: 'Rewrite or polish the text', icon: PenLine },
-    { id: 'translate', label: 'Translate', title: 'Translate into Dhivehi or English', icon: Languages },
-    { id: 'grammar', label: 'Grammar', title: 'Improve grammar, spelling and flow', icon: ListChecks },
-    { id: 'continue', label: 'Continue', title: 'Continue writing', icon: ArrowRightToLine },
+    { id: 'draft', label: 'ޑްރާފްޓް', title: 'އައު ލިޔުމެއް ޑްރާފްޓްކުރޭ', icon: Sparkles },
+    { id: 'rewrite', label: 'ރީރައިޓް', title: 'ލިޔުން އަލުން ލިޔެ ރީތިކުރޭ', icon: PenLine },
+    { id: 'translate', label: 'ތަރުޖަމާ', title: 'ދިވެހި ނުވަތަ އިނގިރޭސިއަށް ތަރުޖަމާކުރޭ', icon: Languages },
+    { id: 'grammar', label: 'ގްރެމަރ', title: 'ގްރެމަރާއި އިމްލާ އަދި އޮމާންކަން ރަނގަޅުކުރޭ', icon: ListChecks },
+    { id: 'continue', label: 'ކުރިއަށް', title: 'ލިޔުން ކުރިއަށް ގެންދޭ', icon: ArrowRightToLine },
   ] as const
   export type InlineAction = typeof inlineActions[number]['id']
 </script>
@@ -60,17 +60,17 @@
     error = ''
     starting = true
     try {
-      if (!await editor.flush()) throw new Error(editor.error || 'Resolve the document conflict before generating.')
+      if (!await editor.flush()) throw new Error(editor.error || 'އުފެއްދުމުގެ ކުރިން ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.')
       if (disposed) return
       const document = editor.draft?.document
       const section = editor.draft?.sections.find(item => item.id === sectionId)
       if (!document || document.id !== documentId || (sectionId && !section)) {
-        throw new Error('The writing target changed. Open AI again.')
+        throw new Error('ލިޔުމުގެ އަމާޒު ބަދަލުވެއްޖެ. އޭއައި އަލުން ހުޅުވާ.')
       }
       const selected = whole ? null : selection
       const source = section?.body ?? document.body
       if (selected && source.replace(/\r\n?/g, '\n').slice(selected.start, selected.end) !== selected.text) {
-        throw new Error('The selected text changed. Select it again or choose the whole text.')
+        throw new Error('ޚިޔާރުކުރި ލިޔުން ބަދަލުވެއްޖެ. އަލުން ޚިޔާރުކުރޭ ނުވަތަ މުޅި ލިޔުން ނަގާ.')
       }
       const captured = { documentId, sectionId, version: document.version, selection: selected }
       const id = await chat.startInline({
@@ -98,12 +98,12 @@
     try {
       const applied = await editor.mutate(document => {
         if (document.id !== captured.documentId || document.version !== captured.version) {
-          throw new Error('The document changed after this review was generated. Generate a new review before applying.')
+          throw new Error('މުރާޖަޢާ އުފެއްދި ފަހުން ލިޔުން ބަދަލުވެއްޖެ. ލުމުގެ ކުރިން އައު މުރާޖަޢާއެއް އުފައްދާ.')
         }
         return ai.ApplyInlineAction({ runId, text })
       }, true)
       if (applied) onclose()
-      else error = editor.error || 'Resolve the document conflict before applying.'
+      else error = editor.error || 'ބަދަލު ލުމުގެ ކުރިން ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
     } finally {
       applying = false
     }
@@ -118,11 +118,11 @@
   }
 </script>
 
-<Modal title="Inline AI" onclose={() => { if (!applying) onclose() }}>
+<Modal title="އިންލައިން އޭއައި" onclose={() => { if (!applying) onclose() }}>
   {#if !runId}
     <form class="form" onsubmit={start}>
       <ModelPicker disabled={starting} />
-      <label>Action
+      <label>ކުރާ ކަންތައް
         <select bind:value={action} disabled={starting}>
           {#each inlineActions as item}
             <option value={item.id} title={item.title}>{item.label}</option>
@@ -130,69 +130,69 @@
         </select>
       </label>
       {#if action === 'translate'}
-        <label>Translate into
+        <label>ތަރުޖަމާކުރާ ބަސް
           <select bind:value={language} disabled={starting}>
-            <option>Dhivehi</option>
-            <option>English</option>
+            <option value="Dhivehi">ދިވެހި</option>
+            <option value="English">އިނގިރޭސި</option>
           </select>
         </label>
       {/if}
       {#if selection}
-        <label>Target
+        <label>އަމާޒު
           <select bind:value={whole} disabled={starting}>
-            <option value={false}>Selection</option>
-            <option value={true}>{sectionId ? 'Whole section' : 'Whole body'}</option>
+            <option value={false}>ޚިޔާރުކުރި ބައި</option>
+            <option value={true}>{sectionId ? 'މުޅި ބައި' : 'މުޅި ލިޔުން'}</option>
           </select>
         </label>
       {:else}
-        <p>Target {sectionId ? 'whole section' : 'whole body'}</p>
+        <p>އަމާޒު: {sectionId ? 'މުޅި ބައި' : 'މުޅި ލިޔުން'}</p>
       {/if}
-      <label>Instructions
-        <textarea lang="dv" dir="auto" rows="3" bind:value={instruction} placeholder="Optional" disabled={starting}></textarea>
+      <label>އިރުޝާދު
+        <textarea lang="dv" dir="auto" rows="3" bind:value={instruction} placeholder="އިޚްތިޔާރީ" disabled={starting}></textarea>
       </label>
-      {#if !ready}<p>Choose an installed CLI in the harness picker.</p>{/if}
-      {#if editor.dirty}<p>Unsaved edits will be saved before generation.</p>{/if}
+      {#if !ready}<p>އިންސްޓޯލްވެފައިވާ CLI އެއް ޚިޔާރުކުރޭ.</p>{/if}
+      {#if editor.dirty}<p>އޭއައި އިން ލިޔުމުގެ ކުރިން ރައްކާނުކުރެވޭ ބަދަލުތައް ރައްކާކުރެވޭނެ.</p>{/if}
       <div class="toolbar">
-        <button class="primary" disabled={starting || !ready}>{starting ? 'Starting…' : 'Generate'}</button>
+        <button class="primary" disabled={starting || !ready}>{starting ? 'ފަށަނީ…' : 'އުފައްދާ'}</button>
       </div>
     </form>
   {:else if run}
     <div class="review">
       <RunActivity items={run.activity} live={activeRun(run.status) && !run.text} />
-      {#if run.status === 'cancelled'}<p role="status">Stopped.</p>{/if}
+      {#if run.status === 'cancelled'}<p role="status">ހުއްޓާލެވިއްޖެ.</p>{/if}
       {#if run.error || run.connectionError}<p role="alert">{run.error || run.connectionError}</p>{/if}
       {#if reviewable || run.text || edited !== null}
         <div class="toolbar">
-          <button aria-pressed={showingDiff} title="Compare the original and proposed text" disabled={applying}
-            onclick={() => { showingDiff = !showingDiff }}>Diff</button>
+          <button aria-pressed={showingDiff} title="އަސްލާއި ހުށަހެޅި ލިޔުން އަޅާކިޔާ" disabled={applying}
+            onclick={() => { showingDiff = !showingDiff }}>ތަފާތު</button>
           {#if edited !== null}
-            <button title="Reset to the latest generated text" disabled={applying} onclick={() => { edited = null }}>Reset</button>
+            <button title="އެންމެ ފަހުން އުފެއްދި ލިޔުމަށް އަނބުރާ ގެނޭ" disabled={applying} onclick={() => { edited = null }}>ރީސެޓް</button>
           {/if}
         </div>
         {#if showingDiff}
-          <div class="diff" aria-label="Changes">
+          <div class="diff" aria-label="ބަދަލުތައް">
             {#each diff as part}
-              {#if part.added}<ins dir="auto" aria-label="Added">{part.value}</ins>
-              {:else if part.removed}<del dir="auto" aria-label="Removed">{part.value}</del>
+              {#if part.added}<ins dir="auto" aria-label="އިތުރުކުރި">{part.value}</ins>
+              {:else if part.removed}<del dir="auto" aria-label="ފުހެލި">{part.value}</del>
               {:else}<div dir="auto">{part.value}</div>{/if}
             {/each}
           </div>
         {:else}
-          <label>Proposed text
+          <label>ހުށަހެޅި ލިޔުން
             <textarea lang="dv" dir="auto" rows="9" value={replacement} disabled={applying}
               oninput={event => { edited = event.currentTarget.value }}></textarea>
           </label>
         {/if}
-        {#if reviewable && !run.text && edited === null}<p role="status">No replacement returned. Edit the proposal or generate again.</p>{/if}
+        {#if reviewable && !run.text && edited === null}<p role="status">ބަދަލެއް ނުލިބުނު. ލިޔުން އެޑިޓްކުރޭ ނުވަތަ އަލުން އުފައްދާ.</p>{/if}
       {/if}
       <div class="toolbar">
         {#if activeRun(run.status)}
-          <button disabled={run.stopRequested} onclick={() => void chat.stop(runId)}>Stop</button>
+          <button disabled={run.stopRequested} onclick={() => void chat.stop(runId)}>ހުއްޓާލާ</button>
         {:else if run.settled}
-          <button disabled={applying} onclick={retry}>Retry</button>
+          <button disabled={applying} onclick={retry}>އަލުން</button>
           {#if reviewable}
             <button class="primary" disabled={applying || (!run.text && edited === null)} onclick={() => void apply()}>
-              {applying ? 'Applying…' : 'Apply'}
+              {applying ? 'ލަނީ…' : 'ބަދަލު ލާ'}
             </button>
           {/if}
         {/if}

@@ -3,7 +3,7 @@
 </script>
 
 <div class="thinking">
-  <span class:live>Thinking{live ? '…' : ''}</span>
+  <span class:live>ވިސްނަނީ{live ? '…' : ''}</span>
   {#if text}<p dir="auto">{text}</p>{/if}
 </div>
 

@@ -4,23 +4,23 @@
   import ThaanaEditor from './ThaanaEditor.svelte'
 
   const fields = [
-    { key: 'sender', label: 'Sender' },
-    { key: 'recipient', label: 'Recipient' },
-    { key: 'subject', label: 'Subject' },
-    { key: 'closing', label: 'Closing' },
+    { key: 'sender', label: 'ފޮނުވާ ފަރާތް' },
+    { key: 'recipient', label: 'ލިބޭ ފަރާތް' },
+    { key: 'subject', label: 'މައުޟޫޢު' },
+    { key: 'closing', label: 'ނިންމުން' },
   ] as const
 </script>
 
 {#if editor.draft?.letter}
   {@const letter = editor.draft.letter}
   <div class="letter-fields">
-    <label>Variant
+    <label>ބާވަތް
       <select value={letter.variant} onchange={event => editor.editLetter({ variant: event.currentTarget.value as LetterVariant })}>
-        <option value={LetterVariant.LetterOfficial}>Official</option>
-        <option value={LetterVariant.LetterPersonal}>Personal</option>
+        <option value={LetterVariant.LetterOfficial}>ރަސްމީ</option>
+        <option value={LetterVariant.LetterPersonal}>އަމިއްލަ</option>
       </select>
     </label>
-    <label>Date
+    <label>ތާރީޚު
       <input type="date" value={letter.letterDate} oninput={event => editor.editLetter({ letterDate: event.currentTarget.value })} />
     </label>
     {#each fields as { key, label }}
@@ -29,5 +29,5 @@
       </label>
     {/each}
   </div>
-  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="Letter body" />
+  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="ސިޓީގެ މައިގަނޑު" />
 {/if}

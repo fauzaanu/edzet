@@ -12,13 +12,13 @@
   event.preventDefault()
   if (await settings.save(theme !== initial.theme ? { theme } : {}, versions)) ondone()
 }}>
-  <label>Appearance
+  <label>ސިފަ
     <select bind:value={theme}>
-      <option value="system">System</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
+      <option value="system">ސިސްޓަމް</option>
+      <option value="light">އަލި</option>
+      <option value="dark">އަނދިރި</option>
     </select>
   </label>
-  <button class="primary" disabled={settings.saving}>Save</button>
+  <button class="primary" disabled={settings.saving}>ރައްކާކުރޭ</button>
   {#if settings.error}<p role="alert" class="error">{settings.error}</p>{/if}
 </form>

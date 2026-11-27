@@ -42,22 +42,22 @@
   }
 </script>
 
-{#if loading}<p role="status">Loading saved version…</p>{/if}
+{#if loading}<p role="status">ރައްކާކުރެވިފައިވާ ވާޝަން ލޯޑުކުރަނީ…</p>{/if}
 {#if remote || missing}
-  {#if missing}<p>The saved document is unavailable. Copy your draft before closing it.</p>
-  {:else}<p>Keep edits to apply your changed fields to the saved version, or reload to discard your edits.</p>{/if}
+  {#if missing}<p>ރައްކާކުރެވިފައިވާ ލިޔުން ލިބެން ނެތް. ލެއްޕުމުގެ ކުރިން ޑްރާފްޓް ކޮޕީކުރޭ.</p>
+  {:else}<p>ރައްކާކުރެވިފައިވާ ވާޝަނަށް ބަދަލުތައް ލާން ބޭނުންނަމަ "ބަދަލުތައް ހިފަހައްޓާ" އަށް ފިތާ، ނުވަތަ އަލުން ލޯޑުކުރޭ.</p>{/if}
   <div class="two-columns conflict-preview">
-    {#if local}<section><h3>Your draft</h3><SnapshotPreview snapshot={preview(local)} /></section>{/if}
-    {#if remote}<section><h3>Saved version {remote.document.version}</h3><SnapshotPreview snapshot={preview(remote)} /></section>{/if}
+    {#if local}<section><h3>ތިބާގެ ޑްރާފްޓް</h3><SnapshotPreview snapshot={preview(local)} /></section>{/if}
+    {#if remote}<section><h3>ރައްކާކުރެވިފައިވާ ވާޝަން {remote.document.version}</h3><SnapshotPreview snapshot={preview(remote)} /></section>{/if}
   </div>
   <div class="toolbar">
-    {#if remote}<button class="primary" onclick={() => resolve(true)}>Keep Edits</button>{/if}
+    {#if remote}<button class="primary" onclick={() => resolve(true)}>ބަދަލުތައް ހިފަހައްޓާ</button>{/if}
     {#if confirm}
-      <span>Discard draft changes?</span>
-      <button class="danger" onclick={() => resolve(false)}>Discard Draft</button>
+      <span>ޑްރާފްޓްގެ ބަދަލުތައް ދޫކޮށްލަންވީތަ؟</span>
+      <button class="danger" onclick={() => resolve(false)}>ޑްރާފްޓް ދޫކޮށްލާ</button>
     {:else}
-      <button onclick={() => { confirm = true }}>{missing ? 'Close Draft' : 'Reload'}</button>
+      <button onclick={() => { confirm = true }}>{missing ? 'ޑްރާފްޓް ލައްޕާ' : 'އަލުން ލޯޑުކުރޭ'}</button>
     {/if}
   </div>
-{:else if !loading}<button onclick={() => void review()}>Retry</button>{/if}
+{:else if !loading}<button onclick={() => void review()}>އަލުން</button>{/if}
 {#if error}<p role="alert" class="error">{error}</p>{/if}

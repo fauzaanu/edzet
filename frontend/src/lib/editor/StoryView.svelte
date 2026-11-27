@@ -32,70 +32,70 @@
 
 {#if editor.draft}
   <div>
-    <div class="chapter-tabs" role="group" aria-label="Writing section">
-      <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>Story body</button>
+    <div class="chapter-tabs" role="group" aria-label="ލިޔުމުގެ ބައި">
+      <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>މައިގަނޑު</button>
       {#each sections as section (section.id)}
-        <button class="ghost" aria-pressed={editor.sectionId === section.id} title={section.title || 'Untitled section'}
-          onclick={() => { editor.sectionId = section.id }}><bdi>{section.title || 'Untitled section'}</bdi></button>
+        <button class="ghost" aria-pressed={editor.sectionId === section.id} title={section.title || 'ސުރުޚީއެއް ނެތް ބައެއް'}
+          onclick={() => { editor.sectionId = section.id }}><bdi>{section.title || 'ސުރުޚީއެއް ނެތް ބައެއް'}</bdi></button>
       {/each}
     </div>
     <div class="story-tools">
-      <button class="icon ghost" aria-label="Add chapter or section" title="Add chapter or section"
+      <button class="icon ghost" aria-label="ބާބު ނުވަތަ ބައެއް އިތުރުކުރޭ" title="ބާބު ނުވަތަ ބައެއް އިތުރުކުރޭ"
         onclick={() => { title = ''; kind = SectionKind.SectionChapter; panel = 'add' }}><Plus size={16} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="Move section earlier" title="Move section earlier"
+      <button class="icon ghost" aria-label="ކުރިއަށް ޖައްސާ" title="ކުރިއަށް ޖައްސާ"
         disabled={index <= 0} onclick={() => void reorder(-1)}><ArrowRight size={15} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="Move section later" title="Move section later" disabled={index < 0 || index >= sections.length - 1}
+      <button class="icon ghost" aria-label="ފަހަތަށް ޖައްސާ" title="ފަހަތަށް ޖައްސާ" disabled={index < 0 || index >= sections.length - 1}
         onclick={() => void reorder(1)}><ArrowLeft size={15} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="Delete section" title="Delete section" disabled={index < 0}
+      <button class="icon ghost" aria-label="ބައި ފުހެލާ" title="ބައި ފުހެލާ" disabled={index < 0}
         onclick={() => { panel = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /></button>
-      <button class="ghost" title="Edit plot and outline" onclick={() => { panel = 'outline' }}>
-        <ListTree size={15} strokeWidth={1.75} /> Outline
+      <button class="ghost" title="ޕްލޮޓާއި ޚުލާޞާ އެޑިޓްކުރޭ" onclick={() => { panel = 'outline' }}>
+        <ListTree size={15} strokeWidth={1.75} /> ޚުލާޞާ
       </button>
     </div>
   </div>
 
   {#if editor.section}
-    <input class="section-title" lang="dv" dir="auto" aria-label="Section title" value={editor.section.title}
+    <input class="section-title" lang="dv" dir="auto" aria-label="ބައިގެ ސުރުޚީ" placeholder="ބައިގެ ސުރުޚީ" value={editor.section.title}
       oninput={event => editor.editSection({ title: event.currentTarget.value })} />
   {/if}
   {#key editor.sectionId}
-    <ThaanaEditor value={editor.section?.body ?? editor.draft.document.body} label={editor.section ? 'Section body' : 'Story body'}
+    <ThaanaEditor value={editor.section?.body ?? editor.draft.document.body} label={editor.section ? 'ބައިގެ ލިޔުން' : 'ވާހަކައިގެ މައިގަނޑު'}
       oninput={body => editor.section ? editor.editSection({ body }) : editor.editDocument({ body })} />
   {/key}
 
   {#if panel === 'outline' && editor.draft.outline}
-    <Modal title="Plot and outline" onclose={() => { panel = null }}>
-      <label>Plot
+    <Modal title="ޕްލޮޓާއި ޚުލާޞާ" onclose={() => { panel = null }}>
+      <label>ޕްލޮޓް
         <textarea lang="dv" dir="auto" rows="6" value={editor.draft.outline.plot}
           oninput={event => editor.editOutline({ plot: event.currentTarget.value })}></textarea>
       </label>
-      <label>Outline
+      <label>ޚުލާޞާ
         <textarea lang="dv" dir="auto" rows="6" value={editor.draft.outline.outline}
           oninput={event => editor.editOutline({ outline: event.currentTarget.value })}></textarea>
       </label>
     </Modal>
   {:else if panel === 'add'}
-    <Modal title="Add section" onclose={() => { panel = null }}>
+    <Modal title="އައު ބާބެއް / ބައެއް" onclose={() => { panel = null }}>
       <form class="form" onsubmit={async event => {
         event.preventDefault()
         if (await editor.addSection(title.trim(), kind)) panel = null
       }}>
-        <label>Type
+        <label>ބާވަތް
           <select bind:value={kind}>
-            <option value={SectionKind.SectionChapter}>Chapter</option>
-            <option value={SectionKind.SectionPlain}>Section</option>
+            <option value={SectionKind.SectionChapter}>ބާބު</option>
+            <option value={SectionKind.SectionPlain}>ބައި</option>
           </select>
         </label>
-        <label>Title <input required dir="auto" bind:value={title} /></label>
-        <button class="primary" disabled={editor.locked || !title.trim()}>Add</button>
-        {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'Resolve the document conflict first.'}</p>{/if}
+        <label>ސުރުޚީ <input required lang="dv" dir="auto" bind:value={title} /></label>
+        <button class="primary" disabled={editor.locked || !title.trim()}>އިތުރުކުރޭ</button>
+        {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'}</p>{/if}
       </form>
     </Modal>
   {:else if panel === 'delete'}
-    <Modal title="Delete section" onclose={() => { panel = null }}>
-      <p>Delete <bdi>{editor.section?.title}</bdi>?</p>
-      <button class="danger" disabled={editor.locked} onclick={() => void remove()}>Delete</button>
-      {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'Resolve the document conflict first.'}</p>{/if}
+    <Modal title="ބައި ފުހެލުން" onclose={() => { panel = null }}>
+      <p><bdi>{editor.section?.title}</bdi> ފުހެލަންވީތަ؟</p>
+      <button class="danger" disabled={editor.locked} onclick={() => void remove()}>ފުހެލާ</button>
+      {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'}</p>{/if}
     </Modal>
   {/if}
 {/if}

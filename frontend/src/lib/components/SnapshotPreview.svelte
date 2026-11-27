@@ -4,20 +4,20 @@
 </script>
 
 <div class="snapshot" lang="dv">
-  <h3 dir="auto">{snapshot.title || 'Untitled'}</h3>
+  <h3 dir="auto">{snapshot.title || 'ސުރުޚީއެއް ނެތް'}</h3>
   {#if snapshot.letter}
     <dl>
-      <dt>Letter</dt><dd>{snapshot.letter.variant}</dd>
-      <dt>Sender</dt><dd dir="auto">{snapshot.letter.sender}</dd>
-      <dt>Recipient</dt><dd dir="auto">{snapshot.letter.recipient}</dd>
-      <dt>Date</dt><dd>{snapshot.letter.letterDate}</dd>
-      <dt>Subject</dt><dd dir="auto">{snapshot.letter.subject}</dd>
+      <dt>ސިޓީގެ ބާވަތް</dt><dd>{snapshot.letter.variant === 'official' ? 'ރަސްމީ' : snapshot.letter.variant === 'personal' ? 'އަމިއްލަ' : snapshot.letter.variant}</dd>
+      <dt>ފޮނުވާ ފަރާތް</dt><dd dir="auto">{snapshot.letter.sender}</dd>
+      <dt>ލިބޭ ފަރާތް</dt><dd dir="auto">{snapshot.letter.recipient}</dd>
+      <dt>ތާރީޚު</dt><dd>{snapshot.letter.letterDate}</dd>
+      <dt>މައުޟޫޢު</dt><dd dir="auto">{snapshot.letter.subject}</dd>
     </dl>
   {/if}
   {#if snapshot.outline}
     <dl>
-      <dt>Plot</dt><dd class="text-preview" dir="auto">{snapshot.outline.plot}</dd>
-      <dt>Outline</dt><dd class="text-preview" dir="auto">{snapshot.outline.outline}</dd>
+      <dt>ޕްލޮޓް</dt><dd class="text-preview" dir="auto">{snapshot.outline.plot}</dd>
+      <dt>ޚުލާޞާ</dt><dd class="text-preview" dir="auto">{snapshot.outline.outline}</dd>
     </dl>
   {/if}
   <p class="text-preview" dir="auto">{snapshot.body}</p>

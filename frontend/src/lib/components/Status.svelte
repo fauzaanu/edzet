@@ -10,11 +10,11 @@
 
 <footer class="studio-status">
   {#if editor.conflict || editor.error}
-    <span role="status">{editor.conflict ? 'Saved document changed. Draft retained.' : editor.error}</span>
+    <span role="status">{editor.conflict ? 'ރައްކާކުރެވިފައިވާ ލިޔުން ބަދަލުވެއްޖެ. ޑްރާފްޓް ރައްކާތެރިކުރެވިފައި.' : editor.error}</span>
   {/if}
-  {#if editor.conflict}<button onclick={onreview} title="Review saved version and resolve conflict">Review</button>
-  {:else if editor.error && editor.dirty}<button onclick={() => void editor.flush()}>Retry</button>{/if}
+  {#if editor.conflict}<button onclick={onreview} title="ރައްކާކުރެވިފައިވާ ލިޔުން މުރާޖަޢާކޮށް ތަފާތު ހައްލުކުރޭ">މުރާޖަޢާ</button>
+  {:else if editor.error && editor.dirty}<button onclick={() => void editor.flush()}>އަލުން</button>{/if}
   <span class="counts">
-    {wordCount} {wordCount === 1 ? 'word' : 'words'} · {characterCount} {characterCount === 1 ? 'character' : 'characters'}
+    {wordCount} ލަފުޒު · {characterCount} އަކުރު
   </span>
 </footer>

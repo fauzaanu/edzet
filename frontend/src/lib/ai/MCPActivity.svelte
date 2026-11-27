@@ -11,7 +11,9 @@
 <div class="call">
   <div class="heading">
     <code dir="ltr">{call.toolName}</code>
-    <span class:failed={call.status === 'Failed'} class:running={call.status === 'Running'}>{call.status}</span>
+    <span class:failed={call.status === 'Failed'} class:running={call.status === 'Running'}>
+      {call.status === 'Running' ? 'ހިނގަނީ' : call.status === 'Done' ? 'ނިމިއްޖެ' : 'ފެއިލްވި'}
+    </span>
   </div>
   {#if call.arguments}<pre dir="ltr">{format(call.arguments)}</pre>{/if}
 </div>

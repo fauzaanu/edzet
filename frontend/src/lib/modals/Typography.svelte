@@ -23,19 +23,19 @@
   }
   if (await settings.save(patch, versions)) ondone()
 }}>
-  <label>Font
+  <label>ފޮންޓު
     <select bind:value={fontFamily}>
-      {#each fonts as font}<option value={font}>{font === 'system-ui' ? 'System' : font}</option>{/each}
+      {#each fonts as font}<option value={font}>{font === 'system-ui' ? 'ސިސްޓަމް' : font}</option>{/each}
     </select>
   </label>
   <div class="two-columns">
-    <label>Size (px) <input type="number" min="12" max="48" step="1" required bind:value={fontSize} /></label>
-    <label>Line height <input type="number" min="1" max="3" step="0.01" required bind:value={lineHeight} /></label>
+    <label>ސައިޒު (px) <input type="number" min="12" max="48" step="1" required bind:value={fontSize} /></label>
+    <label>ފޮޅުވަތުގެ ދުރުމިން <input type="number" min="1" max="3" step="0.01" required bind:value={lineHeight} /></label>
   </div>
   <div class="type-sample" lang="dv" dir="rtl" style:font-family={stack} style:font-size={fontSize + 'px'} style:line-height={lineHeight}>
     ދިވެހި ބަހުން ލިޔުން
   </div>
-  <label class="checkbox"><input type="checkbox" bind:checked={phoneticTyping} /> Latin-to-Thaana typing</label>
-  <button class="primary" disabled={settings.saving}>Save</button>
+  <label class="checkbox"><input type="checkbox" bind:checked={phoneticTyping} /> ލެޓިން-ތާނަ ޓައިޕްކުރުން</label>
+  <button class="primary" disabled={settings.saving}>ރައްކާކުރޭ</button>
   {#if settings.error}<p role="alert" class="error">{settings.error}</p>{/if}
 </form>

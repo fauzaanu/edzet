@@ -4,7 +4,7 @@
   import { toThaana } from './phonetic'
   import { readSelection, type TextSelection } from './selection'
 
-  let { value, oninput, label = 'Writing canvas' }: {
+  let { value, oninput, label = 'ލިޔުމުގެ ސަފުޙާ' }: {
     value: string
     oninput: (value: string) => void
     label?: string
