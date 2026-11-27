@@ -1,3 +1,4 @@
+import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type GlossaryEntry, type OpenFolder, type ReferenceNote, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { editor } from './editor.svelte'
@@ -18,6 +19,7 @@ class Workspace {
   loading = $state(true)
   switching = $state(false)
   error = $state('')
+  importError = $state('')
   private refreshId = 0
 
   connect() {
@@ -70,6 +72,7 @@ class Workspace {
   async openFolder(path = '') {
     if (this.switching || (path && path === this.folder?.path)) return
     this.switching = true
+    this.importError = ''
     const previous = this.folder?.path
     try {
       if (!await editor.flush()) return
@@ -89,6 +92,46 @@ class Workspace {
       await this.refresh(await workspace.RefreshVault())
     } catch (cause) {
       this.error = errorMessage(cause)
+    }
+  }
+
+  async importDocuments(files?: File[], folderId = '') {
+    if (this.switching || !this.folder) return false
+    this.switching = true
+    this.importError = ''
+    let imported: Document | null = null
+    try {
+      if (!await editor.flush()) return false
+      if (!files) {
+        imported = await workspace.ImportDocument(folderId, '')
+      } else {
+        for (const file of files) {
+          try {
+            if (!/\.(pdf|docx?|rtf|odt|webarchive|html?|md|markdown|txt)$/i.test(file.name)) {
+              throw new Error(t('importFileType'))
+            }
+            if (file.size > 16 * 1024 * 1024) throw new Error(t('importFileTooLarge'))
+            const encoded = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve(String(reader.result).split(',', 2)[1])
+              reader.onerror = () => reject(new Error(t('importReadFailed')))
+              reader.onabort = () => reject(new Error(t('importReadFailed')))
+              reader.readAsDataURL(file)
+            })
+            imported = await workspace.ImportDocumentBytes(folderId, file.name, encoded)
+          } catch (cause) {
+            this.importError = file.name + ' · ' + errorMessage(cause)
+          }
+        }
+      }
+      if (!imported || !await editor.open(imported.id)) return false
+      await this.refresh()
+      return true
+    } catch (cause) {
+      this.importError = errorMessage(cause)
+      return false
+    } finally {
+      this.switching = false
     }
   }
 

@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"strings"
 
 	"dives/internal/app"
 	"dives/internal/model"
@@ -117,6 +119,18 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 		Position     int                `json:"position,omitempty"`
 	}) (model.Document, error) {
 		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, StyleID: in.StyleID, Position: in.Position})
+	})
+	tool(s, readOnly, "import_document", "Convert a file of up to 2 MiB to a Dives note in the open vault. Pass standard base64 for PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
+		Filename   string `json:"filename" jsonschema:"Filename with its extension"`
+		DataBase64 string `json:"dataBase64" jsonschema:"Base64-encoded bytes, up to 2 MiB decoded"`
+	}) (model.Document, error) {
+		const limit = 2 << 20
+		if len(in.DataBase64) > base64.StdEncoding.EncodedLen(limit) ||
+			base64.StdEncoding.DecodedLen(len(in.DataBase64))-(len(in.DataBase64)-len(strings.TrimRight(in.DataBase64, "="))) > limit {
+			return model.Document{}, &model.Error{Code: model.ErrValidation, Message: "MCP document import exceeds 2 MiB"}
+		}
+		return w.ImportDocumentBytes(ctx, in.FolderID, in.Filename, in.DataBase64)
 	})
 	tool(s, readOnly, "update_document", "Update document fields at the expected version. Set customTypeId with a custom kind or clear it with null when switching to a built-in kind.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID

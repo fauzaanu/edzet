@@ -16,7 +16,7 @@ func NewToken() string {
 }
 
 var bearer = regexp.MustCompile(`(?i)\bbearer[ \t]+[a-z0-9._~+/-]+=*`)
-var secretField = regexp.MustCompile(`(?i)(token|secret|password|passphrase|authorization|credential|apikey|privatekey|cookie)`)
+var secretField = regexp.MustCompile(`(?i)(token|secret|password|passphrase|authorization|credential|apikey|privatekey|cookie|database64)`)
 var inlineSecret = regexp.MustCompile(`(?i)(["']?[\w_-]*(?:token|secret|password|authorization|credential|api[_-]?key|private[_-]?key|cookie)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^,\s}\]]+)`)
 
 func TextRedactor(secrets ...string) func(string) string {

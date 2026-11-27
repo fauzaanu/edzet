@@ -1,0 +1,178 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"dives/internal/convert"
+	"dives/internal/model"
+	"dives/internal/store"
+	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
+)
+
+// ImportDocument reads a user-selected desktop file. expectedVault is captured
+// before showing the picker so a vault switch cannot redirect the import.
+func (w *Workspace) ImportDocument(ctx context.Context, folderID, sourcePath, expectedVault string) (model.Document, error) {
+	opened, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		return model.Document{}, err
+	}
+	if expectedVault != "" && opened.Path != expectedVault {
+		return model.Document{}, importConflict()
+	}
+	filename := filepath.Base(sourcePath)
+	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath || !convert.Supported(filename) {
+		return model.Document{}, invalid("select a supported document file")
+	}
+	data, err := readImportSource(sourcePath)
+	if err != nil {
+		return model.Document{}, err
+	}
+	return w.importDocument(ctx, opened, folderID, filename, data)
+}
+
+func readImportSource(path string) ([]byte, error) {
+	// Open the selected path once. O_NOFOLLOW rejects a substituted symlink,
+	// while O_NONBLOCK ensures a substituted FIFO cannot hang the application.
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, invalid("could not open the selected document as a regular file")
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, invalid("select a regular document file")
+	}
+	if info.Size() > convert.MaxSourceBytes {
+		return nil, invalid("document exceeds 16 MiB")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, convert.MaxSourceBytes+1))
+	if err != nil {
+		return nil, invalid("could not read the selected document")
+	}
+	return data, nil
+}
+
+func (w *Workspace) ImportDocumentBytes(ctx context.Context, folderID, filename, dataBase64 string) (model.Document, error) {
+	opened, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		return model.Document{}, err
+	}
+	if len(dataBase64) > base64.StdEncoding.EncodedLen(convert.MaxSourceBytes) {
+		return model.Document{}, invalid("document exceeds 16 MiB")
+	}
+	if strings.ContainsAny(dataBase64, "\r\n") {
+		return model.Document{}, invalid("document data must be standard base64")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(dataBase64)
+	if err != nil {
+		return model.Document{}, invalid("document data must be standard base64")
+	}
+	return w.importDocument(ctx, opened, folderID, filename, data)
+}
+
+func importConflict() error {
+	return &model.Error{Code: model.ErrConflict, Message: "the active vault changed during document import"}
+}
+
+func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder, folderID, filename string, data []byte) (model.Document, error) {
+	if len(folderID) > 128 {
+		return model.Document{}, invalid("invalid destination folder ID")
+	}
+	type asset struct {
+		path string
+		data []byte
+	}
+	var assets []asset
+	file, err := convert.Document(ctx, filename, data, func(name string, data []byte) (string, error) {
+		relative := "assets/" + uuid.NewString() + filepath.Ext(name)
+		assets = append(assets, asset{relative, data})
+		return relative, nil
+	})
+	if err != nil {
+		return model.Document{}, invalid("could not import document: %s", err)
+	}
+	// These fields belong to the new workspace row. Keep unrelated YAML
+	// properties and use the new row's identity on future vault scans.
+	for _, key := range []string{"kind", "style_id", "custom_type_id", "dives_details"} {
+		if file.Has(key) {
+			if err := file.Set(key, nil); err != nil {
+				return model.Document{}, err
+			}
+		}
+	}
+	event := change("import_document")
+	var result model.Document
+	err = w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
+		if files == nil || w.opened != opened.Path || w.activeProject != opened.Workspace.ID {
+			return importConflict()
+		}
+		disk, err := files.open(opened.Path)
+		if err != nil {
+			return vaultFailure(err)
+		}
+		entries, err := tx.VaultEntries(ctx, w.activeProject)
+		if err != nil {
+			return err
+		}
+		index := make(map[string]store.VaultEntry, len(entries))
+		for _, entry := range entries {
+			index[entry.ID] = entry
+		}
+		if folderID != "" {
+			entry := index[folderID]
+			if !entry.Directory || filepath.Dir(entry.Path) != "." {
+				return invalid("choose a direct subfolder of the active vault")
+			}
+			if _, err := checkedBytes(disk, entry); err != nil {
+				return err
+			}
+		}
+		siblings, err := tx.ListDocuments(ctx, w.activeProject, optionalString(folderID))
+		if err != nil {
+			return err
+		}
+		position := 0
+		if len(siblings) > 0 {
+			position = siblings[len(siblings)-1].Position + 1
+		}
+		result, err = tx.CreateDocument(ctx, model.Document{
+			ProjectID: w.activeProject, FolderID: optionalString(folderID), Kind: model.DocumentNote,
+			Title: file.Title(filename), Body: file.Body, Position: position,
+		})
+		if err != nil {
+			return err
+		}
+		if len(assets) > 0 {
+			if err := files.mkdir(disk, "assets"); err != nil && !errors.Is(err, fs.ErrExist) {
+				return vaultFailure(err)
+			}
+			for _, item := range assets {
+				if err := files.write(disk, item.path, item.data, nil); err != nil {
+					return vaultFailure(err)
+				}
+			}
+		}
+		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+			return vaultFailure(err)
+		}
+		if folderID != "" {
+			files.populatedFolders = append(files.populatedFolders, folderID)
+		}
+		event.document(result)
+		return nil
+	})
+	if err != nil {
+		return model.Document{}, err
+	}
+	w.emit(event)
+	return result, nil
+}

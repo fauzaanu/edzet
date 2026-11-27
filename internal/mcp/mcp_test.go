@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -152,7 +154,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	actual := catalog(t, httpSession)
 	const expected = `get_workspace list_projects get_project create_project update_project delete_project
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
- list_documents get_document create_document update_document move_document reorder_documents delete_document
+ list_documents get_document create_document import_document update_document move_document reorder_documents delete_document
  get_letter update_letter get_outline update_outline
  list_sections get_section create_section update_section move_section reorder_sections delete_section
  list_templates get_template create_template update_template delete_template apply_template
@@ -219,6 +221,29 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	successful(t, httpSession, "list_folders", `{"projectId":"`+project.ID+`","limit":1}`)
 	if got := call(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"name":"Stale"}`); !got.IsError {
 		t.Fatal("stale update succeeded")
+	}
+
+	if _, err := w.OpenFolder(t.Context(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	oversized := `{"filename":"too-large.txt","dataBase64":"` + base64.StdEncoding.EncodeToString(make([]byte, 2<<20+1)) + `"}`
+	for i, session := range []*sdk.ClientSession{httpSession, proxySession, standaloneSession} {
+		filename := fmt.Sprintf("MCP import %d.txt", i)
+		args := fmt.Sprintf(`{"filename":%q,"dataBase64":"Qm9keSBmcm9tIE1DUA=="}`, filename)
+		var imported model.Document
+		if err := json.Unmarshal(successful(t, session, "import_document", args), &imported); err != nil {
+			t.Fatal(err)
+		}
+		if imported.Body != "Body from MCP" || imported.ID == "" {
+			t.Fatalf("unexpected import result: %#v", imported)
+		}
+		bad := call(t, session, "import_document", `{"filename":"../restricted.txt","dataBase64":"YQ=="}`)
+		if !bad.IsError {
+			t.Fatal("MCP import accepted a traversal path")
+		}
+		if got := call(t, session, "import_document", oversized); !got.IsError {
+			t.Fatal("MCP import accepted more than 2 MiB")
+		}
 	}
 
 	for _, tt := range []struct {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -166,9 +167,12 @@ func SafeName(name, fallback string) string {
 	if name == "" {
 		return fallback
 	}
-	for len(name) > 200 {
-		runes := []rune(name)
-		name = string(runes[:len(runes)-1])
+	if len(name) > 200 {
+		end := 200
+		for !utf8.RuneStart(name[end]) {
+			end--
+		}
+		name = name[:end]
 	}
 	return name
 }

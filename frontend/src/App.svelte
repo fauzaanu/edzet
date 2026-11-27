@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { FileUp } from '@lucide/svelte'
   import { i18n, t } from './lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
@@ -138,7 +139,21 @@
     return { side, offset: (side === 'left' ? surface.left + 7 : surface.right - 7) - surface.left }
   }
 
+  async function importDocuments(files?: File[], folderId = '') {
+    if (await studio.importDocuments(files, folderId)) await created()
+  }
+
+  function importTarget(event: DragEvent) {
+    if (!event.dataTransfer?.types.includes('Files') || !(event.target instanceof Element)) return null
+    return event.target.closest('[data-import-zone], [data-dock="files"]')
+  }
+
   function dragOver(event: DragEvent) {
+    if (importTarget(event)) {
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = studio.switching || !studio.folder ? 'none' : 'copy'
+      return
+    }
     if (!dragging) return
     drop = locateDrop(event)
     if (!drop) return
@@ -147,6 +162,13 @@
   }
 
   function dropPanel(event: DragEvent) {
+    if (importTarget(event)) {
+      event.preventDefault()
+      const folder = (event.target as Element).closest<HTMLElement>('[data-import-folder]')
+      const files = Array.from(event.dataTransfer?.files ?? [])
+      if (files.length) void importDocuments(files, folder?.dataset.importFolder)
+      return
+    }
     if (!dragging) return
     event.preventDefault()
     const destination = locateDrop(event)
@@ -185,6 +207,12 @@
                 <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
               </div>
             {/if}
+            {#if studio.importError}
+              <div class="workspace-error">
+                <p role="alert" dir="auto">{studio.importError}</p>
+                <button onclick={() => { studio.importError = '' }}>{t('close')}</button>
+              </div>
+            {/if}
             {#if editor.draft}
               {@const document = editor.draft.document}
               {#key document.id}
@@ -197,11 +225,19 @@
               <Status onreview={() => { panel = 'conflict' }} />
             {:else}
               <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }}
-                onusage={() => layout.show('usage', true)} />
+                onusage={() => layout.show('usage', true)} onimport={() => void importDocuments()} />
             {/if}
           </main>
         {:else}
           <DockPanel id={item.id} side={item.side} width={item.width} ondrag={startDrag} ondragend={endDrag}>
+            {#snippet headerAction()}
+              {#if item.id === 'files'}
+                <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder}
+                  title={t('importDocument')} aria-label={t('importDocument')} onclick={() => void importDocuments()}>
+                  <FileUp size={15} />
+                </button>
+              {/if}
+            {/snippet}
             {#if item.id === 'files'}
               <DocumentTree />
             {:else if item.id === 'outline'}

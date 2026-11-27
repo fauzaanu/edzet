@@ -143,7 +143,7 @@ func (f *fileChanges) materialize(ctx context.Context, tx *store.Store, disk *va
 		return err
 	}
 	for _, document := range documents {
-		if err := f.syncDocument(ctx, tx, disk, document, store.VaultEntry{}, nil, index); err != nil {
+		if err := f.syncDocument(ctx, tx, disk, document, store.VaultEntry{}, nil, index, vault.File{}); err != nil {
 			return err
 		}
 	}
@@ -218,12 +218,11 @@ func checkedBytes(disk *vault.Disk, entry store.VaultEntry) ([]byte, error) {
 	return nil, &model.Error{Code: model.ErrConflict, Message: "file or folder changed on disk: " + entry.Path}
 }
 
-func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *vault.Disk, document model.Document, old store.VaultEntry, oldDisk *vault.Disk, index map[string]store.VaultEntry) error {
+func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *vault.Disk, document model.Document, old store.VaultEntry, oldDisk *vault.Disk, index map[string]store.VaultEntry, file vault.File) error {
 	parent, err := parentPath(index, document.FolderID)
 	if err != nil {
 		return err
 	}
-	var file vault.File
 	var prior []byte
 	path := old.Path
 	if old.ID != "" {
@@ -439,7 +438,7 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 				return err
 			}
 		}
-		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID]); err != nil {
+		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID], vault.File{}); err != nil {
 			return err
 		}
 		if row.FolderID != nil && row.ProjectID == active {

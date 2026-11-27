@@ -1,19 +1,19 @@
 <script lang="ts">
-  import { ChartNoAxesColumnIncreasing, FileText, FolderOpen, Settings2 } from '@lucide/svelte'
+  import { ChartNoAxesColumnIncreasing, FileText, FileUp, FolderOpen, Settings2 } from '@lucide/svelte'
   import { i18n, t } from '../i18n.svelte'
   import { providers } from '../ai/providers'
   import { assistant } from '../stores/assistant.svelte'
   import { studio } from '../stores/workspace.svelte'
   import StarterCards from './StarterCards.svelte'
 
-  let { onsetup, oncreated, onusage }: { onsetup: () => void; oncreated: () => void; onusage: () => void } = $props()
+  let { onsetup, oncreated, onusage, onimport }: { onsetup: () => void; oncreated: () => void; onusage: () => void; onimport: () => void } = $props()
   const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3))
   const date = $derived(new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric' }))
   const activeProvider = $derived(providers.find(provider => provider.id === assistant.defaultProvider))
   const activeModel = $derived(activeProvider ? assistant.selectedModel(activeProvider.id) || t('defaultModel') : '')
 </script>
 
-<div class="start-screen">
+<div class="start-screen" data-import-zone>
   <div class="start-content">
     {#if studio.loading}
       <p role="status">{t('openingWorkspace')}</p>
@@ -37,7 +37,12 @@
         </section>
       {/if}
       <section>
-        <h2>{t('startDocument')}</h2>
+        <div class="start-heading">
+          <h2>{t('startDocument')}</h2>
+          <button type="button" disabled={studio.switching || !studio.folder} onclick={onimport}>
+            <FileUp size={15} />{t('importDocument')}
+          </button>
+        </div>
         <StarterCards blank {oncreated} />
       </section>
     {/if}
@@ -69,7 +74,8 @@
 </div>
 
 <style>
-  .start-screen { container-type: inline-size; }
+  .start-screen { container-type: inline-size; min-block-size: 100%; }
+  .start-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .start-content {
     display: grid;
     gap: 26px;

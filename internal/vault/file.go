@@ -70,6 +70,8 @@ func (f File) index(key string) int {
 	return -1
 }
 
+func (f File) Has(key string) bool { return f.index(key) >= 0 }
+
 func (f File) Decode(key string, value any) (bool, error) {
 	i := f.index(key)
 	if i < 0 {

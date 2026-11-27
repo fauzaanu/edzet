@@ -4,12 +4,13 @@
   import { i18n, t } from '../i18n.svelte'
   import { layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
-  let { id, side, width, ondrag, ondragend, children }: {
+  let { id, side, width, ondrag, ondragend, headerAction, children }: {
     id: PanelId
     side: DockSide
     width: number
     ondrag: (id: PanelId, event: DragEvent) => void
     ondragend: () => void
+    headerAction?: Snippet
     children: Snippet
   } = $props()
 
@@ -65,6 +66,7 @@
   <div class="dock-header" role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
     <GripHorizontal size={15} aria-hidden="true" />
     <span>{title}</span>
+    {@render headerAction?.()}
     <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
       bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={14} /></button>
     <button class="ghost icon" type="button" disabled={side === 'right'} aria-label={t('dockRight')} title={t('dockRight')}

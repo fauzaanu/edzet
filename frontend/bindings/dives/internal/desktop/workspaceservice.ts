@@ -37,6 +37,14 @@ export function GetWorkspace(): $CancellablePromise<model$0.Workspace> {
     return $Call.ByID(1769046394);
 }
 
+export function ImportDocument(folderID: string, sourcePath: string): $CancellablePromise<model$0.Document | null> {
+    return $Call.ByID(3869528835, folderID, sourcePath);
+}
+
+export function ImportDocumentBytes(folderID: string, filename: string, dataBase64: string): $CancellablePromise<model$0.Document> {
+    return $Call.ByID(2881050966, folderID, filename, dataBase64);
+}
+
 export function ImportMediaBytes(filename: string, dataBase64: string): $CancellablePromise<string> {
     return $Call.ByID(1031782981, filename, dataBase64);
 }

@@ -231,7 +231,7 @@
 {#snippet tree()}
   <ul class="tree-branch">
     {#each studio.folders as folder (folder.id)}
-      <li>
+      <li data-import-folder={folder.id}>
         <div class="tree-row">
           {#if renaming?.row.id === folder.id}
             {@render inlineRename(folder.name)}

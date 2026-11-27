@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"dives/internal/app"
+	"dives/internal/convert"
 	"dives/internal/model"
 	"dives/internal/vault"
 )
@@ -11,11 +12,11 @@ import (
 type WorkspaceService struct {
 	workspace  *app.Workspace
 	pickFolder func() (string, error)
-	pickMedia  func(kind, pattern string) (string, error)
+	pickFile   func(kind, pattern string) (string, error)
 }
 
-func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error), pickMedia func(kind, pattern string) (string, error)) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder, pickMedia: pickMedia}
+func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
+	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder, pickFile: pickFile}
 }
 
 func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
@@ -42,18 +43,45 @@ func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, 
 	if pattern == "" {
 		return "", &model.Error{Code: model.ErrValidation, Message: "unsupported media kind"}
 	}
-	if s.pickMedia == nil {
+	if s.pickFile == nil {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "media picker is unavailable"}
 	}
 	folder, err := s.workspace.GetOpenFolder(ctx)
 	if err != nil {
 		return "", err
 	}
-	filename, err := s.pickMedia(kind, pattern)
+	filename, err := s.pickFile(kind, pattern)
 	if err != nil || filename == "" {
 		return "", err
 	}
 	return s.workspace.ImportMediaFile(folder.Path, filename, kind)
+}
+
+func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourcePath string) (*model.Document, error) {
+	var expectedVault string
+	if sourcePath == "" {
+		if s.pickFile == nil {
+			return nil, &model.Error{Code: model.ErrUnavailable, Message: "document picker is unavailable"}
+		}
+		folder, err := s.workspace.GetOpenFolder(ctx)
+		if err != nil {
+			return nil, err
+		}
+		expectedVault = folder.Path
+		sourcePath, err = s.pickFile("Documents", convert.FileFilter())
+		if err != nil || sourcePath == "" {
+			return nil, err
+		}
+	}
+	document, err := s.workspace.ImportDocument(ctx, folderID, sourcePath, expectedVault)
+	if err != nil {
+		return nil, err
+	}
+	return &document, nil
+}
+
+func (s *WorkspaceService) ImportDocumentBytes(ctx context.Context, folderID, filename, dataBase64 string) (model.Document, error) {
+	return s.workspace.ImportDocumentBytes(ctx, folderID, filename, dataBase64)
 }
 
 func (s *WorkspaceService) ImportMediaBytes(filename, dataBase64 string) (string, error) {
