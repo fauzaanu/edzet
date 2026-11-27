@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { library, record } from '../api/workspace'
   import { editor } from '../stores/editor.svelte'
@@ -10,7 +11,7 @@
   let customName = $state('')
   let busy = $state(false)
   let error = $state('')
-  let { ondone }: { ondone: () => void } = $props()
+  let { ondone, oncreated }: { ondone: () => void; oncreated: (id: string) => void } = $props()
   let template = $derived(studio.templates.find(item => item.id === templateId))
 
   async function apply(event: SubmitEvent) {
@@ -18,19 +19,22 @@
     if (!studio.projectId || !template || busy) return
     const projectId = studio.projectId
     const folderId = folder || null
+    const explicitTitle = title.trim()
     busy = true
     error = ''
     try {
       if (!await editor.flush()) {
-        error = editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
+        error = editor.error || t('resolveFirst')
         return
       }
       const document = await library.ApplyTemplate({ templateId: template.id, projectId, folderId,
-        title: title.trim() || template.content?.title || template.name,
+        title: explicitTitle || template.content?.title || template.name,
         position: Math.max(-1, ...studio.documents.filter(item => item.folderId === folderId).map(item => item.position)) + 1 })
       await studio.selectDocument(document.id)
-      if (editor.draft?.document.id === document.id) ondone()
-      else error = studio.error || 'ލިޔުން ހެދިއްޖެ. މަސައްކަތު ޖާގައިން ހުޅުވާ.'
+      if (editor.draft?.document.id === document.id) {
+        if (explicitTitle) ondone()
+        else oncreated(document.id)
+      } else error = studio.error || t('documentCreated')
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -59,32 +63,32 @@
   }
 </script>
 
-{#if !studio.project}<p>ނަމޫނާ ބޭނުންކުރުމަށް ޕްރޮޖެކްޓެއް ހަދާ.</p>{/if}
+{#if !studio.project}<p>{t('projectForTemplates')}</p>{/if}
 <form class="form" onsubmit={apply}>
-  <label>ނަމޫނާ
+  <label>{t('template')}
     <select lang="dv" dir="auto" bind:value={templateId} required>
-      <option value="" disabled>ނަމޫނާއެއް ޚިޔާރުކުރޭ</option>
+      <option value="" disabled>{t('chooseTemplate')}</option>
       {#each studio.templates as item (item.id)}
-        <option value={item.id}>{item.name} · {item.kind}{item.projectId ? ' · ޕްރޮޖެކްޓް' : ''}</option>
+        <option value={item.id}>{item.name} · {item.kind}{item.projectId ? " " + t('projectSuffix') : ''}</option>
       {/each}
     </select>
   </label>
   {#if template?.content?.body}<p class="text-preview" lang="dv" dir="auto">{template.content.body}</p>{/if}
-  <label>ލިޔުމުގެ ސުރުޚީ <input lang="dv" dir="auto" bind:value={title} placeholder={template?.name ?? ''} /></label>
-  <label>ފޯލްޑަރ
+  <label>{t('documentTitle')} <input lang="dv" dir="auto" bind:value={title} placeholder={template?.name ?? ''} /></label>
+  <label>{t('folder')}
     <select dir="auto" bind:value={folder}>
-      <option value="">ޕްރޮޖެކްޓްގެ މައި ޖާގަ</option>
+      <option value="">{t('projectRoot')}</option>
       {#each studio.folders as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>
-  <button class="primary" disabled={!studio.project || !template || busy}>ހަދާ</button>
+  <button class="primary" disabled={!studio.project || !template || busy}>{t('create')}</button>
 </form>
 {#if studio.project && editor.draft?.document.projectId === studio.projectId}
   <form class="form separated" onsubmit={saveTemplate}>
-    <label>މި ޑްރާފްޓް ޕްރޮޖެކްޓް ނަމޫނާއަކަށް ރައްކާކުރޭ
-      <input lang="dv" dir="auto" required bind:value={customName} placeholder="ނަމޫނާގެ ނަން" />
+    <label>{t('saveDraftAsTemplate')}
+      <input lang="dv" dir="auto" required bind:value={customName} placeholder={t('templateName')} />
     </label>
-    <button disabled={busy || !customName.trim()}>ނަމޫނާ ރައްކާކުރޭ</button>
+    <button disabled={busy || !customName.trim()}>{t('saveTemplate')}</button>
   </form>
 {/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}

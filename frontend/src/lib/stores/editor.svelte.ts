@@ -1,3 +1,4 @@
+import { t } from '../i18n.svelte'
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
 import { RevisionSource, SectionKind, type Document, type LetterMetadata, type Revision, type Section, type StoryOutline } from '../api/workspace'
@@ -187,7 +188,7 @@ class Editor {
       return original && changed(sectionFields(original), sectionFields(section))
         && !remote.sections.some(item => item.id === section.id)
     })) {
-      throw new Error('An edited chapter was deleted. Copy your text before reloading.')
+      throw new Error(t('deletedEditedChapter'))
     }
     this.load(remote)
     const patch = <T extends object>(current: T, original: T): Partial<T> =>

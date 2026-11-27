@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from './lib/i18n.svelte'
   import { BookOpen, Columns2, Eye, Files, Keyboard, LibraryBig, PenLine, Settings2, Tags, Terminal } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
@@ -6,6 +7,7 @@
   import { registerLabels } from './lib/editor/registers'
   import SidebarChat from './lib/ai/SidebarChat.svelte'
   import type { InlineSelection } from './lib/api/ai'
+  import { importedFonts } from './lib/editor/fonts.svelte'
   import { writingView } from './lib/editor/viewMode.svelte'
   import { readSelection } from './lib/editor/selection'
   import Setup from './lib/modals/Setup.svelte'
@@ -51,30 +53,36 @@
     projectId: studio.projectId,
     documentId: editor.draft?.document.projectId === studio.projectId ? editor.draft.document.id : '',
   } : null)
-  const titles = {
-    project: 'މަސައްކަތު ޖާގަ', typography: 'އަކުރުގެ ސިފަ', style: 'ބަހުރުވަ', glossary: 'ބަސްފޮތް',
-    references: 'މަރުޖިޢު', templates: 'ނަމޫނާތައް', export: 'އެކްސްޕޯޓް', revision: 'ބަދަލުތަކުގެ ތާރީޚު',
-    contentTypes: 'ލިޔުމުގެ ބާވަތްތައް', settings: 'ސެޓިންގްސް', setup: 'ސެޓަޕް', more: 'އިތުރު އާލާތްތައް', conflict: 'ބަދަލުތައް މުރާޖަޢާ',
-  }
-  const writingModes = [
-    { mode: 'edit', icon: PenLine, label: 'ލިޔޭ', title: 'ލިޔުމަށް ބަދަލުކުރޭ' },
-    { mode: 'preview', icon: Eye, label: 'ދައްކާ', title: 'މާކްޑައުން ބަލާލާ' },
-    { mode: 'split', icon: Columns2, label: 'ދެބައި', title: 'ލިޔުމާއި ދައްކާ ގޮތް އެކުގައި' },
-  ] as const
-  const moreTools = [
-    { id: 'contentTypes', label: 'ބާވަތްތައް', icon: Tags },
-    { id: 'templates', label: 'ނަމޫނާތައް', icon: Files },
-    { id: 'glossary', label: 'ބަސްފޮތް', icon: BookOpen },
-    { id: 'references', label: 'މަރުޖިޢު', icon: LibraryBig },
-    { id: 'settings', label: 'ސެޓިންގްސް', icon: Settings2 },
-    { id: 'setup', label: 'ސެޓަޕް', icon: Terminal },
-  ] as const
+  const titles = $derived({
+    project: t('workspace'), typography: t('typography'), style: t('register'), glossary: t('glossary'),
+    references: t('references'), templates: t('templates'), export: t('export'), revision: t('history'),
+    contentTypes: t('contentTypes'), settings: t('settings'), setup: t('setup'), more: t('moreTools'), conflict: t('reviewChanges'),
+  })
+  const writingModes = $derived([
+    { mode: 'edit', icon: PenLine, label: t('edit'), title: t('switchToEdit') },
+    { mode: 'preview', icon: Eye, label: t('preview'), title: t('previewMarkdown') },
+    { mode: 'split', icon: Columns2, label: t('split'), title: t('splitView') },
+  ] as const)
+  const moreTools = $derived([
+    { id: 'contentTypes', label: t('types'), icon: Tags },
+    { id: 'templates', label: t('templates'), icon: Files },
+    { id: 'glossary', label: t('glossary'), icon: BookOpen },
+    { id: 'references', label: t('references'), icon: LibraryBig },
+    { id: 'settings', label: t('settings'), icon: Settings2 },
+    { id: 'setup', label: t('setup'), icon: Terminal },
+  ] as const)
+
+  $effect(() => {
+    document.documentElement.lang = i18n.language
+    document.documentElement.dir = i18n.direction
+  })
 
   onMount(() => {
     try {
       const stored = Number(localStorage.getItem(chatWidthKey))
       if (Number.isFinite(stored) && stored >= 280 && stored <= 560) preferredChatWidth = stored
     } catch { /* Chat remains resizable without storage. */ }
+    void importedFonts.load().catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
@@ -108,30 +116,17 @@
   }
   const close = () => { panel = null; initialContentTypeId = undefined }
 
-  async function focusNewTitle() {
-    instantRenameId = editor.draft?.document.id
+  function renameNewDocument(id: string) {
+    tree = true
+    instantRenameId = id
     close()
-    await tick()
-    const title = document.querySelector<HTMLInputElement>('.document-title')
-    title?.focus()
-    title?.select()
-  }
-
-  function finishInstantRename(input: HTMLInputElement, cancel = false) {
-    if (!instantRenameId) return
-    const active = editor.draft?.document
-    const pending = instantRenameId
-    instantRenameId = undefined
-    if (active?.id !== pending) return
-    const title = input.value.trim()
-    if (cancel || !title) input.value = active.title
-    else editor.editDocument({ title })
   }
 
   async function shortcuts(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 'e' && (event.metaKey || event.ctrlKey) &&
         !event.altKey && !event.shiftKey && !event.isComposing && editor.draft &&
-        !panel && !inline && !editor.locked && !studio.switching) {
+        !panel && !inline && !editor.locked && !studio.switching &&
+        !(event.target instanceof HTMLInputElement)) {
       event.preventDefault()
       if (event.repeat) return
       writingView.mode = writingView.mode === 'preview' ? 'edit' : 'preview'
@@ -148,7 +143,7 @@
 
 <svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
 
-<div class="app" lang="dv" dir="rtl" data-theme={settings.preferences.theme}
+<div class="app" lang={i18n.language} dir={i18n.direction} data-theme={settings.preferences.theme}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.preferences.fontSize + 'px'}
   style:--writing-leading={String(settings.preferences.lineHeight)}>
@@ -157,8 +152,8 @@
 
   <div class="workspace" class:with-tree={tree} class:with-chat={chat} style:--chat-width={chatWidth + 'px'}>
     {#if tree}
-      <aside class="sidebar" aria-label="މަސައްކަތު ޖާގަ">
-        <DocumentTree />
+      <aside class="sidebar" aria-label={t('workspace')}>
+        <DocumentTree renameId={instantRenameId} onrenamestart={() => { instantRenameId = undefined }} />
       </aside>
     {/if}
 
@@ -166,7 +161,7 @@
       {#if studio.error}
         <div class="workspace-error">
           <p role="alert">{studio.error}</p>
-          <button onclick={() => { studio.error = ''; void studio.refresh() }}>އަލުން މަސައްކަތްކުރޭ</button>
+          <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
         </div>
       {/if}
       {#if editor.draft}
@@ -174,28 +169,18 @@
         {#key document.id}
           {@const styleId = document.styleId ?? studio.project?.defaultStyleId}
           {@const register = studio.styles.find(item => item.id === styleId)?.register}
-          <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label="ލިޔުން">
-            <div class="document-heading">
-              <input class="document-title" aria-label="ލިޔުމުގެ ސުރުޚީ" lang="dv" dir="auto" value={document.title}
-                placeholder="ސުރުޚީ" oninput={event => {
-                  if (instantRenameId !== document.id) editor.editDocument({ title: event.currentTarget.value })
-                }} onblur={event => {
-                  if (instantRenameId === document.id) finishInstantRename(event.currentTarget)
-                }} onkeydown={event => {
-                  if (instantRenameId !== document.id || event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
-                  event.preventDefault()
-                  finishInstantRename(event.currentTarget, event.key === 'Escape')
-                }} />
+          <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
+            <div class="quiet-bar">
               <div class="canvas-tools">
                 <ContentTypePicker {document} onmanage={id => { initialContentTypeId = id; panel = 'contentTypes' }} />
-                <button class="ghost" type="button" title="ލިޔުމުގެ ބަހުރުވަ ބަދަލުކުރޭ" onclick={() => { panel = 'style' }}>
-                  <span lang="dv" dir="rtl">{(register && registerLabels[register]) || registerLabels[Register.RegisterOrdinary]}</span>
+                <button class="ghost" type="button" title={t('changeRegister')} onclick={() => { panel = 'style' }}>
+                  {t(registerLabels[register ?? Register.RegisterOrdinary] ?? 'ordinaryRegister')}
                 </button>
-                <button class="ghost" type="button" title="މުޅި ޖާގައިގައި ލެޓިން-ތާނަ ޓައިޕްކުރުން"
+                <button class="ghost" type="button" title={t('phoneticWorkspace')}
                   aria-pressed={settings.preferences.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
-                  <Keyboard size={15} strokeWidth={1.75} /> ފޮނެޓިކް
+                  <Keyboard size={15} strokeWidth={1.75} /> {t('phonetic')}
                 </button>
-                <div class="writing-modes" role="group" aria-label="ލިޔުން ދައްކާ ގޮތް">
+                <div class="writing-modes" role="group" aria-label={t('writingView')}>
                   {#each writingModes as { mode, icon: Icon, label, title }}
                     <button class="ghost" type="button" {title} aria-pressed={writingView.mode === mode}
                       onclick={() => { writingView.mode = mode }}>
@@ -203,10 +188,10 @@
                     </button>
                   {/each}
                 </div>
-                <div class="inline-actions" lang="en" dir="ltr" role="group" aria-label="AI writing tools">
+                <div class="inline-actions" role="group" aria-label={t('writingTools')}>
                   {#each inlineActions as action}
-                    <button class="ghost" type="button" title={action.title} onclick={() => openInline(action.id)}>
-                      {action.label}
+                    <button class="ghost" type="button" title={t(action.title)} onclick={() => openInline(action.id)}>
+                      {t(action.label)}
                     </button>
                   {/each}
                 </div>
@@ -216,6 +201,8 @@
             {#if document.kind === DocumentKind.DocumentLetter}<LetterView />
             {:else if document.kind === DocumentKind.DocumentStory}<StoryView />
             {:else if document.kind === DocumentKind.DocumentEssay || document.kind === DocumentKind.DocumentArticle}<EssayView />
+            {:else if document.kind === DocumentKind.DocumentKindCustom}
+              <NoteView label={studio.contentTypes.find(type => type.id === document.customTypeId)?.name ?? t('writingCanvas')} />
             {:else}<NoteView />{/if}
           </fieldset>
         {/key}
@@ -223,10 +210,10 @@
       {:else}
         <div class="empty-canvas">
           {#if studio.loading}
-            <p role="status">މަސައްކަތު ޖާގަ ހުޅުވަނީ…</p>
+            <p role="status">{t('openingWorkspace')}</p>
           {:else}
-            <p>{studio.project ? 'ލިޔުމެއް ޚިޔާރުކުރޭ ނުވަތަ އައު ލިޔުމެއް ހަދާ.' : 'ލިޔަން ފެށުމަށް ޕްރޮޖެކްޓެއް ހަދާ.'}</p>
-            <button class="primary" onclick={() => { panel = 'project' }}>މަސައްކަތު ޖާގަ</button>
+            <p>{studio.project ? t('chooseDocument') : t('createFirstProject')}</p>
+            <button class="primary" onclick={() => { panel = 'project' }}>{t('workspace')}</button>
           {/if}
         </div>
       {/if}
@@ -248,12 +235,12 @@
     <ContentTypes onclose={close} initialId={initialContentTypeId} />
   {:else if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'project'}<DocumentTree onselected={close} oncreated={() => void focusNewTitle()} />
+      {#if panel === 'project'}<DocumentTree onselected={close} oncreated={renameNewDocument} />
       {:else if panel === 'typography'}<Typography ondone={close} />
       {:else if panel === 'style'}<Style />
       {:else if panel === 'glossary'}<Glossary />
       {:else if panel === 'references'}<References />
-      {:else if panel === 'templates'}<Templates ondone={close} />
+      {:else if panel === 'templates'}<Templates ondone={close} oncreated={renameNewDocument} />
       {:else if panel === 'export'}<Export />
       {:else if panel === 'revision'}<Revision />
       {:else if panel === 'more'}

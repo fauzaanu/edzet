@@ -222,14 +222,39 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	}
 
 	settings := must[[]model.Setting](t)(w.GetSettings(ctx))
-	if len(settings) != 6 {
+	if len(settings) != 7 {
 		t.Fatal(settings)
 	}
 	_, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingFontSize, Value: json.RawMessage(`22`)}, {Key: "token", Value: json.RawMessage(`"private"`)}})
 	checkError(t, err, model.ErrValidation)
-	current := must[[]model.Setting](t)(w.GetSettings(ctx))
-	if string(current[2].Value) != "20" || current[2].Version != 0 {
-		t.Fatal(current)
+	readSetting := func(key model.SettingKey) model.Setting {
+		for _, setting := range must[[]model.Setting](t)(w.GetSettings(ctx)) {
+			if setting.Key == key {
+				return setting
+			}
+		}
+		t.Fatalf("missing setting %s", key)
+		return model.Setting{}
+	}
+	if size := readSetting(model.SettingFontSize); string(size.Value) != "20" || size.Version != 0 {
+		t.Fatal(size)
+	}
+	_, err = w.UpdateSettings(ctx, []model.SettingUpdate{
+		{Key: model.SettingFontFamily, Value: json.RawMessage(`"A_Waheed"`)},
+		{Key: model.SettingCustomFonts, Value: json.RawMessage(`["A_Waheed","Georgia"]`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.UpdateSettings(ctx, []model.SettingUpdate{
+		{Key: model.SettingFontFamily, Value: json.RawMessage(`"Georgia; color: red"`), Version: 1},
+	})
+	checkError(t, err, model.ErrValidation)
+	if font := readSetting(model.SettingFontFamily); string(font.Value) != `"A_Waheed"` || font.Version != 1 {
+		t.Fatal(font)
+	}
+	if fonts := readSetting(model.SettingCustomFonts); string(fonts.Value) != `["A_Waheed","Georgia"]` || fonts.Version != 1 {
+		t.Fatal(fonts)
 	}
 
 	before := len(*events)

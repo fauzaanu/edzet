@@ -6,6 +6,7 @@ type SettingKey string
 
 const (
 	SettingFontFamily     SettingKey = "fontFamily"
+	SettingCustomFonts    SettingKey = "customFonts"
 	SettingFontSize       SettingKey = "fontSize"
 	SettingLineHeight     SettingKey = "lineHeight"
 	SettingPhoneticTyping SettingKey = "phoneticTyping"

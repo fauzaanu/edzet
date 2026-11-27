@@ -1,6 +1,40 @@
-import { marked, Renderer, type Tokens } from 'marked'
+import { Lexer, Marked, Renderer, type Token, type Tokens } from 'marked'
 
-export type MarkdownDirection = 'rtl' | 'auto'
+export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
+
+function highlightEnd(source: string) {
+  if (!/^==(?!=|\s)/u.test(source)) return -1
+  const runs = /\\[^\n]|`+|=+/g
+  runs.lastIndex = 2
+  for (let match = runs.exec(source); match; match = runs.exec(source)) {
+    if (match[0][0] === '`') {
+      const code = Lexer.rules.inline.gfm.code.exec(source.slice(match.index))
+      if (code) runs.lastIndex = match.index + code[0].length
+    } else if (match[0] === '==' && match.index > 2 && !/\s/u.test(source[match.index - 1])) {
+      return match.index
+    }
+  }
+  return -1
+}
+
+const markdown = new Marked({
+  extensions: [{
+    name: 'highlight',
+    level: 'inline',
+    start(src) {
+      const index = src.search(/(?<!=)==(?!=|\s)/u)
+      return index < 0 ? undefined : index
+    },
+    tokenizer(src) {
+      const end = highlightEnd(src)
+      if (end < 0) return
+      return { type: 'highlight', raw: src.slice(0, end + 2), tokens: this.lexer.inlineTokens(src.slice(2, end)) }
+    },
+    renderer(token) {
+      return '<mark>' + this.parser.parseInline(token.tokens as Token[]) + '</mark>'
+    },
+  }],
+})
 
 export function safeMarkdownLink(url: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(url)
@@ -22,6 +56,11 @@ class MarkdownRenderer extends Renderer {
   html(token: Tokens.HTML | Tokens.Tag): string {
     const escaped = escapeHtml(token.text)
     return token.block ? `<p class="literal-html"${this.blockDirection}>${escaped}</p>\n` : escaped
+  }
+
+  text(token: Tokens.Text | Tokens.Escape): string {
+    // Marked treats text inside raw HTML as already escaped.
+    return token.type === 'text' && token.escaped ? escapeHtml(token.text) : super.text(token)
   }
 
   link(token: Tokens.Link): string {
@@ -68,7 +107,7 @@ class MarkdownRenderer extends Renderer {
 }
 
 export function renderMarkdown(text: string, direction: MarkdownDirection): string {
-  return marked.parse(text, {
+  return markdown.parse(text, {
     async: false,
     gfm: true,
     breaks: true,

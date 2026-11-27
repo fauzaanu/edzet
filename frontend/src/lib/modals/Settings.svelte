@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { untrack } from 'svelte'
   import { settings } from '../stores/settings.svelte'
 
@@ -12,13 +13,13 @@
   event.preventDefault()
   if (await settings.save(theme !== initial.theme ? { theme } : {}, versions)) ondone()
 }}>
-  <label>ސިފަ
+  <label>{t('theme')}
     <select bind:value={theme}>
-      <option value="system">ސިސްޓަމް</option>
-      <option value="light">އަލި</option>
-      <option value="dark">އަނދިރި</option>
+      <option value="system">{t('system')}</option>
+      <option value="light">{t('light')}</option>
+      <option value="dark">{t('dark')}</option>
     </select>
   </label>
-  <button class="primary" disabled={settings.saving}>ރައްކާކުރޭ</button>
+  <button class="primary" disabled={settings.saving}>{t('save')}</button>
   {#if settings.error}<p role="alert" class="error">{settings.error}</p>{/if}
 </form>

@@ -11,8 +11,24 @@ function savedMode(): ViewMode {
 }
 
 let mode = $state<ViewMode>(savedMode())
+const directionKey = 'dives:writing-direction'
+
+function savedDirection(): 'ltr' | 'rtl' {
+  try {
+    if (localStorage.getItem(directionKey) === 'ltr') return 'ltr'
+  } catch { /* The preference also works in memory. */ }
+  return 'rtl'
+}
+
+let direction = $state(savedDirection())
 
 export const writingView = {
+  get direction() { return direction },
+  toggleDirection() {
+    direction = direction === 'rtl' ? 'ltr' : 'rtl'
+    try { localStorage.setItem(directionKey, direction) }
+    catch { /* The preference also works in memory. */ }
+  },
   get mode() { return mode },
   set mode(value: ViewMode) {
     mode = value

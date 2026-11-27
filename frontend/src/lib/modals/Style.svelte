@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { library, record, Register, workspace, type StyleProfile } from '../api/workspace'
   import { editor } from '../stores/editor.svelte'
@@ -60,51 +61,51 @@
 </script>
 
 {#if studio.project}
-  <label>ޕްރޮޖެކްޓްގެ ޑީފޯލްޓް
+  <label>{t('projectDefault')}
     <select dir="auto" disabled={busy} value={studio.project.defaultStyleId ?? ''}
       onchange={event => void setDefault(event.currentTarget.value)}>
-      <option value="">ޕްރޮފައިލެއް ނެތް</option>
+      <option value="">{t('noProfile')}</option>
       {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>
 {/if}
 {#if active}
-  <label>މި ލިޔުމުގެ ބަހުރުވަ
+  <label>{t('documentRegister')}
     <select dir="auto" disabled={editor.locked} value={active.styleId ?? ''}
       onchange={event => editor.editDocument({ styleId: event.currentTarget.value || null })}>
-      <option value="">ޕްރޮޖެކްޓްގެ ޑީފޯލްޓް ބޭނުންކުރޭ</option>
+      <option value="">{t('useProjectDefault')}</option>
       {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>
 {/if}
 <div class="toolbar profile-tools">
-  <label class="sr-only" for="profile-edit">އެޑިޓްކުރާ ޕްރޮފައިލް</label>
+  <label class="sr-only" for="profile-edit">{t('profileToEdit')}</label>
   <select id="profile-edit" dir="auto" value={profile?.id ?? ''} disabled={busy}
     onchange={event => {
       const item = studio.styles.find(entry => entry.id === event.currentTarget.value)
       if (item) edit(item)
     }}>
-    <option value="" disabled>ޕްރޮފައިލް އެޑިޓްކުރޭ</option>
+    <option value="" disabled>{t('editProfile')}</option>
     {#each studio.styles as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
   </select>
-  <button disabled={busy} onclick={() => edit(null)}>+ ޕްރޮފައިލް</button>
+  <button disabled={busy} onclick={() => edit(null)}>{t('newProfile')}</button>
 </div>
 {#if editing}
   <form class="form" onsubmit={save}>
-    <label>ނަން <input lang="dv" dir="auto" required bind:value={name} /></label>
-    <label>ބަހުރުވަ
-      <select lang="dv" dir="rtl" bind:value={register}>
-        {#each Object.entries(registerLabels) as [value, label]}<option {value}>{label}</option>{/each}
+    <label>{t('name')} <input lang="dv" dir="auto" required bind:value={name} /></label>
+    <label>{t('register')}
+      <select bind:value={register}>
+        {#each Object.entries(registerLabels) as [value, label]}<option {value}>{t(label)}</option>{/each}
       </select>
     </label>
-    <label>ދާއިރާ
+    <label>{t('scope')}
       <select bind:value={scope} disabled={!!profile}>
-        <option value="">އާންމު</option>
-        {#if studio.project}<option value={studio.project.id}>ޕްރޮޖެކްޓް · {studio.project.name}</option>{/if}
+        <option value="">{t('shared')}</option>
+        {#if studio.project}<option value={studio.project.id}>{t('projectPrefix')} {studio.project.name}</option>{/if}
       </select>
     </label>
-    <label>ލިޔުމުގެ އިރުޝާދު <textarea rows="4" lang="dv" dir="auto" bind:value={instructions}></textarea></label>
-    <button class="primary" disabled={busy || !name.trim()}>ރައްކާކުރޭ</button>
+    <label>{t('writingInstructions')} <textarea rows="4" lang="dv" dir="auto" bind:value={instructions}></textarea></label>
+    <button class="primary" disabled={busy || !name.trim()}>{t('save')}</button>
   </form>
 {/if}
 {#if editor.error && active}<p role="alert" class="error">{editor.error}</p>{/if}

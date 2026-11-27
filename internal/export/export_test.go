@@ -122,9 +122,9 @@ func TestNativePDF(t *testing.T) {
 		}
 		requireMarkup(t, string(text), []string{
 			"Field Report", "English", "ދ", "Research", "removed", "Finished", "Ledger",
-			"Code Sample & Text", "<script>literal sample</script>",
+			"Code Sample & Text", "<script>literal sample</script>", "Highlighted sample",
 		}, []string{
-			"## Research", "~~removed~~", "[x] Finished", "| Translation |", "```go",
+			"## Research", "~~removed~~", "[x] Finished", "| Translation |", "```go", "==Highlighted sample==",
 		})
 	}
 }
@@ -168,6 +168,8 @@ func TestCustomContentTypeExport(t *testing.T) {
 
 const richManuscript = "# ދިވެހި\n\n## Research\n\n### Three\n\n#### Four\n\n##### Five\n\n###### Six\n\n" +
 	"**އަކުރު** and _italic_ and ~~removed~~ and `inline<&`.  \nNext line.\n\n" +
+	"==Highlighted sample== and ==**ދިވެހި** <span> & English==.\n" +
+	"Code `==literal code==`, \\==escaped==, ===triple=== and ==unclosed.\n\n" +
 	"---\n\n- [x] Finished\n- [ ] Pending\n  1. Nested\n  2. Ordered\n\n7. Restarted\n\n" +
 	"> މިސާލު & English\n>\n> Quoted paragraph.\n\n" +
 	"| ބަސް | Translation |\n| ---: | :--- |\n| ފޮތް | Ledger |\n\n" +
@@ -193,12 +195,14 @@ func TestMarkdownManuscriptExports(t *testing.T) {
 		"<h1>ދިވެހި</h1>", "<h2>Research</h2>", "<h3>Three</h3>",
 		"<h4>Four</h4>", "<h5>Five</h5>", "<h6>Six</h6>",
 		"<strong>އަކުރު</strong>", "<em>italic</em>", "<del>removed</del>",
+		"<mark>Highlighted sample</mark>", "<mark><strong>ދިވެހި</strong> &lt;span&gt; &amp; English</mark>",
+		"<code>==literal code==</code>", "==escaped==", "===triple===", "==unclosed",
 		"<code>inline&lt;&amp;</code>", "<br>", "<hr>", "<ul>", "<ol>",
 		`<ol start="7">`, "<input", "checked", "Pending", "<blockquote>",
 		"<table>", "text-align:right", "<td", "Ledger", `<pre dir="ltr"><code>if x &lt; y {`,
 		"\n\n\tfmt.Println", `href="https://example.com/?x=1&amp;y=2"`,
 		"Image alt", "&lt;script&gt;literal sample&lt;/script&gt;",
-	}, []string{"<script>", "<img", "javascript:", `href="/secret"`, "private.png"})
+	}, []string{"<script>", "<span>", "<img", "javascript:", `href="/secret"`, "private.png", "<mark>literal code"})
 
 	docx, err := Render(t.Context(), d, model.ExportDOCX)
 	if err != nil {
@@ -221,13 +225,34 @@ func TestMarkdownManuscriptExports(t *testing.T) {
 			}
 		}
 	}
-	requireMarkup(t, readWordPart(t, archive, "word/document.xml"), []string{
+	documentXML := readWordPart(t, archive, "word/document.xml")
+	requireMarkup(t, documentXML, []string{
 		"<w:bidi/>", "<w:rtl/>", `<w:outlineLvl w:val="5"/>`, "<w:b/>", "<w:i/>", "<w:strike/>",
 		"<w:numPr>", "☑ ", "☐ ", "<w:pBdr><w:right", "<w:pBdr><w:bottom",
 		"<w:tbl>", "<w:tblHeader/>", "Ledger", `<w:bidi w:val="0"/>`,
 		`w:ascii="Menlo"`, "if x &lt; y", "<w:tab/>", "<w:r><w:br/></w:r>",
 		"inline&lt;&amp;", "&lt;script&gt;literal sample&lt;/script&gt;", "<w:hyperlink",
-	}, []string{"**އަކުރު**", "~~removed~~", "<script>", "private.png"})
+		`<w:highlight w:val="yellow"/><w:lang w:val="en" w:bidi="dv-MV"/></w:rPr><w:t xml:space="preserve">Highlighted sample</w:t>`,
+	}, []string{"**އަކުރު**", "~~removed~~", "<script>", "private.png", "==Highlighted sample=="})
+	decoder := xml.NewDecoder(strings.NewReader(documentXML))
+	var wordText strings.Builder
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if element, ok := token.(xml.StartElement); ok && element.Name.Local == "t" {
+			var text string
+			if err := decoder.DecodeElement(&text, &element); err != nil {
+				t.Fatal(err)
+			}
+			wordText.WriteString(text)
+		}
+	}
+	requireMarkup(t, wordText.String(), []string{"==literal code==", "==escaped==", "===triple===", "==unclosed"}, nil)
 	requireMarkup(t, readWordPart(t, archive, "word/numbering.xml"), []string{
 		`w:val="bullet"`, `w:val="decimal"`, `<w:start w:val="7"/>`, `w:right="720"`,
 	}, nil)

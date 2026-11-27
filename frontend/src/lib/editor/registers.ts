@@ -1,8 +1,9 @@
+import type { Message } from '../i18n.svelte'
 import { Register } from '../api/workspace'
 
-export const registerLabels: Partial<Record<Register, string>> = {
-  [Register.RegisterHighest]: 'އެންމެ މާތް',
-  [Register.RegisterFormal]: 'މާތް',
-  [Register.RegisterOrdinary]: 'އާދައިގެ',
-  [Register.RegisterLiterary]: 'އަދަބީ',
+export const registerLabels: Partial<Record<Register, Message>> = {
+  [Register.RegisterHighest]: 'highestRegister',
+  [Register.RegisterFormal]: 'formalRegister',
+  [Register.RegisterOrdinary]: 'ordinaryRegister',
+  [Register.RegisterLiterary]: 'literaryRegister',
 }

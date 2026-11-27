@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { onMount } from 'svelte'
   import type { Revision } from '../api/workspace'
@@ -19,7 +20,7 @@
     error = ''
     try {
       await operation()
-      if (editor.error || editor.conflict) error = editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
+      if (editor.error || editor.conflict) error = editor.error || t('resolveFirst')
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -35,18 +36,18 @@
     if (!editor.error && !editor.conflict) label = ''
   })
 }}>
-  <label>ސްނެޕްޝޮޓްގެ ނަން <input lang="dv" dir="auto" required bind:value={label} /></label>
-  <button class="primary" disabled={busy || !label.trim()}>ސްނެޕްޝޮޓް</button>
+  <label>{t('snapshotName')} <input lang="dv" dir="auto" required bind:value={label} /></label>
+  <button class="primary" disabled={busy || !label.trim()}>{t('snapshot')}</button>
 </form>
-{#if loading}<p role="status">ތާރީޚު ލޯޑުކުރަނީ…</p>
-{:else if !editor.revisions.length}<p>އެއްވެސް ބަދަލެއް ނެތް</p>
+{#if loading}<p role="status">{t('loadingHistory')}</p>
+{:else if !editor.revisions.length}<p>{t('noRevisions')}</p>
 {:else}
   <div class="library-layout">
-    <nav class="library-list" aria-label="ބަދަލުތައް">
+    <nav class="library-list" aria-label={t('revisions')}>
       {#each editor.revisions as item (item.id)}
         <button aria-pressed={selected?.id === item.id} disabled={busy} onclick={() => { selected = item; confirm = false }}>
-          <bdi>{item.label || 'ވާޝަން ' + item.version}</bdi>
-          <small>{new Date(item.createdAt).toLocaleString()}</small>
+          <bdi>{item.label || t('version') + " " + item.version}</bdi>
+          <small>{new Date(item.createdAt).toLocaleString(i18n.language)}</small>
         </button>
       {/each}
     </nav>
@@ -55,15 +56,15 @@
       <div>
         <SnapshotPreview snapshot={revision.snapshot} />
         {#if confirm}
-          <p>މި ވާޝަން މިހާރުގެ ލިޔުމަށް އަނބުރާ ގެންނަންވީތަ؟</p>
+          <p>{t('confirmRestore')}</p>
           <div class="toolbar">
-            <button disabled={busy} onclick={() => { confirm = false }}>ކެންސަލް</button>
+            <button disabled={busy} onclick={() => { confirm = false }}>{t('cancel')}</button>
             <button class="primary" disabled={busy} onclick={() => void run(async () => {
               if (await editor.restore(revision.id)) confirm = false
-            })}>އަނބުރާ ގެނޭ</button>
+            })}>{t('restore')}</button>
           </div>
         {:else}
-          <button disabled={busy} onclick={() => { confirm = true }}>އަނބުރާ ގެނޭ</button>
+          <button disabled={busy} onclick={() => { confirm = true }}>{t('restore')}</button>
         {/if}
       </div>
     {/if}

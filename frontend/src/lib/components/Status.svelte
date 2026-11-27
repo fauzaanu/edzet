@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { editor } from '../stores/editor.svelte'
   let { onreview }: { onreview: () => void } = $props()
   const words = new Intl.Segmenter('dv', { granularity: 'word' })
@@ -10,11 +11,11 @@
 
 <footer class="studio-status">
   {#if editor.conflict || editor.error}
-    <span role="status">{editor.conflict ? 'ރައްކާކުރެވިފައިވާ ލިޔުން ބަދަލުވެއްޖެ. ޑްރާފްޓް ރައްކާތެރިކުރެވިފައި.' : editor.error}</span>
+    <span role="status">{editor.conflict ? t('conflictNotice') : editor.error}</span>
   {/if}
-  {#if editor.conflict}<button onclick={onreview} title="ރައްކާކުރެވިފައިވާ ލިޔުން މުރާޖަޢާކޮށް ތަފާތު ހައްލުކުރޭ">މުރާޖަޢާ</button>
-  {:else if editor.error && editor.dirty}<button onclick={() => void editor.flush()}>އަލުން</button>{/if}
+  {#if editor.conflict}<button onclick={onreview} title={t('resolveConflict')}>{t('review')}</button>
+  {:else if editor.error && editor.dirty}<button onclick={() => void editor.flush()}>{t('retry')}</button>{/if}
   <span class="counts">
-    {wordCount} ލަފުޒު · {characterCount} އަކުރު
+    {wordCount} {t(wordCount === 1 ? 'word' : 'words')} · {characterCount} {t(characterCount === 1 ? 'character' : 'characters')}
   </span>
 </footer>

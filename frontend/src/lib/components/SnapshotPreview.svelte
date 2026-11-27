@@ -1,23 +1,24 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import type { DocumentSnapshot } from '../api/workspace'
   let { snapshot }: { snapshot: DocumentSnapshot } = $props()
 </script>
 
-<div class="snapshot" lang="dv">
-  <h3 dir="auto">{snapshot.title || 'ސުރުޚީއެއް ނެތް'}</h3>
+<div class="snapshot">
+  <h3 dir="auto">{snapshot.title || t('untitled')}</h3>
   {#if snapshot.letter}
     <dl>
-      <dt>ސިޓީގެ ބާވަތް</dt><dd>{snapshot.letter.variant === 'official' ? 'ރަސްމީ' : snapshot.letter.variant === 'personal' ? 'އަމިއްލަ' : snapshot.letter.variant}</dd>
-      <dt>ފޮނުވާ ފަރާތް</dt><dd dir="auto">{snapshot.letter.sender}</dd>
-      <dt>ލިބޭ ފަރާތް</dt><dd dir="auto">{snapshot.letter.recipient}</dd>
-      <dt>ތާރީޚު</dt><dd>{snapshot.letter.letterDate}</dd>
-      <dt>މައުޟޫޢު</dt><dd dir="auto">{snapshot.letter.subject}</dd>
+      <dt>{t('letterType')}</dt><dd>{snapshot.letter.variant === 'official' ? t('official') : snapshot.letter.variant === 'personal' ? t('personal') : snapshot.letter.variant}</dd>
+      <dt>{t('sender')}</dt><dd dir="auto">{snapshot.letter.sender}</dd>
+      <dt>{t('recipient')}</dt><dd dir="auto">{snapshot.letter.recipient}</dd>
+      <dt>{t('date')}</dt><dd>{snapshot.letter.letterDate}</dd>
+      <dt>{t('subject')}</dt><dd dir="auto">{snapshot.letter.subject}</dd>
     </dl>
   {/if}
   {#if snapshot.outline}
     <dl>
-      <dt>ޕްލޮޓް</dt><dd class="text-preview" dir="auto">{snapshot.outline.plot}</dd>
-      <dt>ޚުލާޞާ</dt><dd class="text-preview" dir="auto">{snapshot.outline.outline}</dd>
+      <dt>{t('plot')}</dt><dd class="text-preview" dir="auto">{snapshot.outline.plot}</dd>
+      <dt>{t('outline')}</dt><dd class="text-preview" dir="auto">{snapshot.outline.outline}</dd>
     </dl>
   {/if}
   <p class="text-preview" dir="auto">{snapshot.body}</p>

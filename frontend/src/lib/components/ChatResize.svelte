@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { i18n } from '../i18n.svelte'
+
   let { width, min, max, onresize, oncommit }: {
     width: number
     min: number
@@ -17,7 +19,7 @@
   }
 
   function move(event: PointerEvent) {
-    if (drag?.pointer === event.pointerId) onresize(drag.width + event.clientX - drag.x)
+    if (drag?.pointer === event.pointerId) onresize(drag.width + (event.clientX - drag.x) * (i18n.direction === 'rtl' ? 1 : -1))
   }
 
   function finish(event: PointerEvent) {
@@ -27,7 +29,7 @@
   }
 
   function adjust(event: KeyboardEvent) {
-    const step = event.shiftKey ? 40 : 16
+    const step = (event.shiftKey ? 40 : 16) * (i18n.direction === 'rtl' ? 1 : -1)
     switch (event.key) {
       case 'ArrowLeft': onresize(width - step); break
       case 'ArrowRight': onresize(width + step); break

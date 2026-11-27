@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"dives/internal/model"
 )
@@ -19,7 +22,7 @@ func scanSetting(row scanner) (model.Setting, error) {
 
 func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
 	return list(ctx, s.reader(), scanSetting, `SELECT key, value_json, version, updated_at FROM settings
-  WHERE key IN ('fontFamily','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
+  WHERE key IN ('fontFamily','customFonts','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
 }
 
 func (s *Store) GetSetting(ctx context.Context, key model.SettingKey) (model.Setting, error) {
@@ -63,8 +66,19 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 	}
 	switch key {
 	case model.SettingFontFamily:
-		switch value {
-		case "MV Faseyha", "Faruma", "Noto Sans Thaana", "system-ui":
+		if name, ok := value.(string); ok && validFontName(name) {
+			return nil
+		}
+	case model.SettingCustomFonts:
+		if names, ok := value.([]any); ok && len(names) <= 100 {
+			seen := make(map[string]bool, len(names))
+			for _, item := range names {
+				name, ok := item.(string)
+				if !ok || !validFontName(name) || seen[name] {
+					return failure(model.ErrValidation, "invalid custom font name")
+				}
+				seen[name] = true
+			}
 			return nil
 		}
 	case model.SettingFontSize:
@@ -93,4 +107,9 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		return failure(model.ErrValidation, "unknown setting key")
 	}
 	return failure(model.ErrValidation, "invalid setting value")
+}
+
+func validFontName(name string) bool {
+	return name != "" && name == strings.TrimSpace(name) && utf8.RuneCountInString(name) <= 120 &&
+		!strings.ContainsAny(name, `;{}<>"'\`) && strings.IndexFunc(name, unicode.IsControl) == -1
 }

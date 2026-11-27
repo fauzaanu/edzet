@@ -9,6 +9,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
 	markhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
@@ -17,6 +18,7 @@ import (
 
 var manuscriptMarkdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(highlightParser{}, 500))),
 	goldmark.WithRendererOptions(markhtml.WithHardWraps(),
 		renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{}, 100))),
 )
@@ -60,6 +62,16 @@ func (safeMarkdownHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindHTMLBlock, renderLiteralHTML)
 	reg.Register(ast.KindCodeBlock, renderMarkdownCode)
 	reg.Register(ast.KindFencedCodeBlock, renderMarkdownCode)
+	reg.Register(kindHighlight, renderMarkdownHighlight)
+}
+
+func renderMarkdownHighlight(w util.BufWriter, _ []byte, _ ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		w.WriteString("<mark>")
+	} else {
+		w.WriteString("</mark>")
+	}
+	return ast.WalkContinue, nil
 }
 
 func renderMarkdownLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, BookOpen, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Mail, Newspaper, Pencil, Plus, StickyNote, Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, listTree, record, workspace, type Document, type Folder, type Project } from '../api/workspace'
@@ -8,7 +9,12 @@
   import { tick } from 'svelte'
   import Modal from './Modal.svelte'
 
-  let { onselected, oncreated }: { onselected?: () => void; oncreated?: () => void } = $props()
+  let { onselected, oncreated, renameId, onrenamestart }: {
+    onselected?: () => void
+    oncreated?: (id: string) => void
+    renameId?: string
+    onrenamestart?: () => void
+  } = $props()
   type Target = { type: 'project'; row: Project } | { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
   type Action = 'new_project' | 'manage' | 'delete'
   let action = $state<Action | null>(null)
@@ -16,7 +22,7 @@
   let name = $state('')
   let renaming = $state<Extract<Target, { type: 'folder' | 'document' }> | null>(null)
   let renameInput = $state<HTMLInputElement>()
-  const renameLabel = 'ނަން ބަދަލުކުރޭ'
+  const renameLabel = $derived(t('rename'))
   let destination = $state('')
   let destinationProject = $state('')
   let collapsed = $state<Record<string, boolean>>({})
@@ -25,17 +31,17 @@
   let moveFolders = $state<Folder[]>([])
   let folderRequest = 0
 
-  const actionTitles: Record<Action, string> = {
-    new_project: 'އައު ޕްރޮޖެކްޓް',
-    manage: 'ބެލެހެއްޓުން',
-    delete: 'ފުހެލުން',
-  }
+  const actionTitles = $derived({
+    new_project: t('newProject'),
+    manage: t('manage'),
+    delete: t('deleteItem'),
+  })
 
-  const manageTitles: Record<Target['type'], string> = {
-    project: 'ޕްރޮޖެކްޓް ބެލެހެއްޓުން',
-    folder: 'ފޯލްޑަރ ބެލެހެއްޓުން',
-    document: 'ލިޔުން ބެލެހެއްޓުން',
-  }
+  const manageTitles = $derived({
+    project: t('manageProject'),
+    folder: t('manageFolder'),
+    document: t('manageDocument'),
+  })
 
   const documentIcons: Partial<Record<DocumentKind, typeof FileText>> = {
     [DocumentKind.DocumentLetter]: Mail,
@@ -87,7 +93,7 @@
     error = ''
     try {
       if (!await editor.flush()) {
-        error = editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
+        error = editor.error || t('resolveFirst')
         return
       }
       if (await operation() === false) return
@@ -126,12 +132,12 @@
       if (type === 'folder') {
         const siblings = studio.folders.filter(item => item.parentId === parent)
         const row = await workspace.CreateFolder({ ...record(), projectId, parentId: parent,
-          name: uniqueName('އައު ފޯލްޑަރ', siblings.map(item => item.name)), position: atEnd(siblings) })
+          name: uniqueName(t('newFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
         result.item = { type, row }
       } else {
         const siblings = studio.documents.filter(item => item.folderId === parent)
         const row = await writing.CreateDocument({ ...record(), projectId, folderId: parent,
-          title: uniqueName('އައު ލިޔުން', siblings.map(item => item.title)), position: atEnd(siblings),
+          title: uniqueName(t('newDocument'), siblings.map(item => item.title)), position: atEnd(siblings),
           body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
         result.item = { type, row }
         await studio.selectDocument(row.id)
@@ -140,7 +146,7 @@
     })
     const item = result.item
     if (!item || studio.projectId !== projectId) return
-    if (item.type === 'document' && oncreated && editor.draft?.document.id === item.row.id) oncreated()
+    if (item.type === 'document' && oncreated && editor.draft?.document.id === item.row.id) oncreated(item.row.id)
     else await beginRename(item)
   }
 
@@ -152,6 +158,18 @@
     renameInput?.focus()
     renameInput?.select()
   }
+
+  $effect(() => {
+    if (!renameId || busy) return
+    const row = studio.documents.find(item => item.id === renameId)
+    if (!row) return
+    for (let parent = row.folderId; parent;) {
+      collapsed[parent] = false
+      parent = studio.folders.find(folder => folder.id === parent)?.parentId ?? null
+    }
+    onrenamestart?.()
+    void beginRename({ type: 'document', row })
+  })
 
   function finishRename(value: string, cancel = false) {
     const item = renaming
@@ -171,6 +189,7 @@
   }
 
   async function select(id: string) {
+    if (studio.switching) return
     await studio.selectDocument(id)
     if (editor.draft?.document.id === id) onselected?.()
   }
@@ -193,7 +212,7 @@
         if (active) {
           const moved = await editor.mutate(moveDocument)
           if (!moved) {
-            error = editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
+            error = editor.error || t('resolveFirst')
             return false
           }
           if (destinationProject !== studio.projectId) {
@@ -281,11 +300,11 @@
           {/if}
           <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
             onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={14} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" disabled={busy} title="މި ފޯލްޑަރުގައި ލިޔުމެއް ހަދާ" aria-label={folder.name + ' ގައި ލިޔުމެއް ހަދާ'}
+          <button class="icon tree-menu" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
             onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" disabled={busy} title="މި ފޯލްޑަރުގައި ފޯލްޑަރެއް ހަދާ" aria-label={folder.name + ' ގައި ފޯލްޑަރެއް ހަދާ'}
+          <button class="icon tree-menu" disabled={busy} title={t('folderInFolder')} aria-label={t('folderInFolder') + ' · ' + folder.name}
             onclick={() => void createInTree('folder', folder.id)}><FolderPlus size={15} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" title="ފޯލްޑަރ ބެލެހެއްޓުން" aria-label={folder.name + ' ބެލެހެއްޓުން'}
+          <button class="icon tree-menu" title={t('manageFolder')} aria-label={t('manageFolder') + ' · ' + folder.name}
             onclick={() => open('manage', { type: 'folder', row: folder }, folder.parentId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
         </div>
         {#if !collapsed[folder.id]}{@render branch(folder.id)}{/if}
@@ -298,13 +317,14 @@
           {@render inlineRename(document.title)}
         {:else}
         <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
-          disabled={studio.switching} onclick={() => void select(document.id)}>
-          <DocumentIcon size={15} strokeWidth={1.75} /><bdi>{document.title || 'ސުރުޚީއެއް ނެތް'}</bdi>
+          onclick={() => void select(document.id)}
+          ondblclick={() => void beginRename({ type: 'document', row: document })}>
+          <DocumentIcon size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
         </button>
         {/if}
         <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
           onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={14} strokeWidth={1.75} /></button>
-        <button class="icon tree-menu" title="ލިޔުން ބެލެހެއްޓުން" aria-label={(document.title || 'ސުރުޚީއެއް ނެތް') + ' ބެލެހެއްޓުން'}
+        <button class="icon tree-menu" title={t('manageDocument')} aria-label={t('manageDocument') + ' · ' + (document.title || t('untitled'))}
           onclick={() => open('manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
       </li>
     {/each}
@@ -313,22 +333,22 @@
 
 <div class="tree-project">
   <FolderIcon size={16} strokeWidth={1.75} />
-  <select aria-label="މިހާރުގެ ޕްރޮޖެކްޓް" title={studio.project?.name} value={studio.projectId ?? ''} dir="auto"
+  <select aria-label={t('currentProject')} title={studio.project?.name} value={studio.projectId ?? ''} dir="auto"
     disabled={studio.switching || !studio.projects.length}
     onchange={event => void studio.selectProject(event.currentTarget.value)}>
-    {#if !studio.projects.length}<option value="">ޕްރޮޖެކްޓްތައް</option>{/if}
+    {#if !studio.projects.length}<option value="">{t('projects')}</option>{/if}
     {#each studio.projects as project (project.id)}<option dir="auto" value={project.id}>{project.name}</option>{/each}
   </select>
-  <button class="icon ghost" aria-label="އައު ޕްރޮޖެކްޓް" title="އައު ޕްރޮޖެކްޓް" onclick={() => open('new_project')}><Plus size={16} strokeWidth={1.75} /></button>
+  <button class="icon ghost" aria-label={t('newProject')} title={t('newProject')} onclick={() => open('new_project')}><Plus size={16} strokeWidth={1.75} /></button>
   {#if studio.project}
     {@const project = studio.project}
-    <button class="icon ghost" aria-label="ޕްރޮޖެކްޓް ބެލެހެއްޓުން" title="ޕްރޮޖެކްޓް ބެލެހެއްޓުން" onclick={() => open('manage', { type: 'project', row: project })}><Ellipsis size={16} strokeWidth={1.75} /></button>
+    <button class="icon ghost" aria-label={t('manageProject')} title={t('manageProject')} onclick={() => open('manage', { type: 'project', row: project })}><Ellipsis size={16} strokeWidth={1.75} /></button>
   {/if}
 </div>
 {#if studio.project}
   <div class="tree-add">
-    <button disabled={busy} onclick={() => void createInTree('document', null)} title="އައު ލިޔުމެއް ހަދާ"><Plus size={15} strokeWidth={1.75} /> ލިޔުން</button>
-    <button disabled={busy} onclick={() => void createInTree('folder', null)} title="އައު ފޯލްޑަރެއް ހަދާ"><FolderPlus size={15} strokeWidth={1.75} /> ފޯލްޑަރ</button>
+    <button disabled={busy} onclick={() => void createInTree('document', null)} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
+    <button disabled={busy} onclick={() => void createInTree('folder', null)} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
   </div>
   {@render branch(null)}
 {/if}
@@ -339,13 +359,13 @@
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
     {#if action === 'new_project'}
       <form class="form" onsubmit={createProject}>
-        <label>ނަން <input required lang="dv" dir="auto" bind:value={name} /></label>
-        <button class="primary" disabled={busy || !name.trim()}>ހަދާ</button>
+        <label>{t('name')} <input required lang="dv" dir="auto" bind:value={name} /></label>
+        <button class="primary" disabled={busy || !name.trim()}>{t('create')}</button>
       </form>
     {:else if action === 'manage' && target}
       <p dir="auto">{targetName}</p>
       {#if target.type === 'document'}
-        <label>ގެންދާ ޕްރޮޖެކްޓް
+        <label>{t('destinationProject')}
           <select dir="auto" value={destinationProject} onchange={event => void changeDestination(event.currentTarget.value)}>
             {#each studio.projects as project (project.id)}<option value={project.id}>{project.name}</option>{/each}
           </select>
@@ -353,9 +373,9 @@
       {/if}
       {#if target.type !== 'project'}
         {@const item = target}
-        <label>ގެންދާ ފޯލްޑަރ
+        <label>{t('destinationFolder')}
           <select dir="auto" bind:value={destination}>
-            <option value="">ޕްރޮޖެކްޓްގެ މައި ޖާގަ</option>
+            <option value="">{t('projectRoot')}</option>
             {#each moveFolders.filter(folder => item.type !== 'folder' || !isDescendant(folder, item.row.id)) as folder (folder.id)}
               <option value={folder.id}>{folderPath(folder)}</option>
             {/each}
@@ -363,17 +383,17 @@
         </label>
         <div class="toolbar">
           <button disabled={busy || (destinationProject === studio.projectId && (destination || null) === (item.type === 'folder' ? item.row.parentId : item.row.folderId))}
-            onclick={() => void move()}>ބަދަލުކުރޭ</button>
-          <button class="icon" title="މައްޗަށް ޖައްސާ" aria-label="މައްޗަށް ޖައްސާ" disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
-          <button class="icon" title="ތިރިއަށް ޖައްސާ" aria-label="ތިރިއަށް ޖައްސާ" disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
+            onclick={() => void move()}>{t('move')}</button>
+          <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
+          <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
         </div>
       {/if}
-      <button class="danger" disabled={busy} onclick={() => { action = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /> ފުހެލާ</button>
+      <button class="danger" disabled={busy} onclick={() => { action = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
     {:else if action === 'delete'}
-      <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' އަދި އޭގެ ތެރޭގައިވާ ތަކެތި' : ''} ފުހެލަންވީތަ؟</p>
+      <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' ' + t('andContents') : ''} · {t('confirmDelete')}</p>
       <div class="toolbar">
-        <button disabled={busy} onclick={() => { action = 'manage' }}>ފަހަތަށް</button>
-        <button class="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> ފުހެލާ</button>
+        <button disabled={busy} onclick={() => { action = 'manage' }}>{t('back')}</button>
+        <button class="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
       </div>
     {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}

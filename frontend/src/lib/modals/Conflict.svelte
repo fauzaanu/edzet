@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { onMount } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { studio } from '../stores/workspace.svelte'
@@ -42,22 +43,22 @@
   }
 </script>
 
-{#if loading}<p role="status">ރައްކާކުރެވިފައިވާ ވާޝަން ލޯޑުކުރަނީ…</p>{/if}
+{#if loading}<p role="status">{t('loadingSaved')}</p>{/if}
 {#if remote || missing}
-  {#if missing}<p>ރައްކާކުރެވިފައިވާ ލިޔުން ލިބެން ނެތް. ލެއްޕުމުގެ ކުރިން ޑްރާފްޓް ކޮޕީކުރޭ.</p>
-  {:else}<p>ރައްކާކުރެވިފައިވާ ވާޝަނަށް ބަދަލުތައް ލާން ބޭނުންނަމަ "ބަދަލުތައް ހިފަހައްޓާ" އަށް ފިތާ، ނުވަތަ އަލުން ލޯޑުކުރޭ.</p>{/if}
+  {#if missing}<p>{t('missingSaved')}</p>
+  {:else}<p>{t('conflictInstructions')}</p>{/if}
   <div class="two-columns conflict-preview">
-    {#if local}<section><h3>ތިބާގެ ޑްރާފްޓް</h3><SnapshotPreview snapshot={preview(local)} /></section>{/if}
-    {#if remote}<section><h3>ރައްކާކުރެވިފައިވާ ވާޝަން {remote.document.version}</h3><SnapshotPreview snapshot={preview(remote)} /></section>{/if}
+    {#if local}<section><h3>{t('yourDraft')}</h3><SnapshotPreview snapshot={preview(local)} /></section>{/if}
+    {#if remote}<section><h3>{t('savedVersion')} {remote.document.version}</h3><SnapshotPreview snapshot={preview(remote)} /></section>{/if}
   </div>
   <div class="toolbar">
-    {#if remote}<button class="primary" onclick={() => resolve(true)}>ބަދަލުތައް ހިފަހައްޓާ</button>{/if}
+    {#if remote}<button class="primary" onclick={() => resolve(true)}>{t('keepChanges')}</button>{/if}
     {#if confirm}
-      <span>ޑްރާފްޓްގެ ބަދަލުތައް ދޫކޮށްލަންވީތަ؟</span>
-      <button class="danger" onclick={() => resolve(false)}>ޑްރާފްޓް ދޫކޮށްލާ</button>
+      <span>{t('discardPrompt')}</span>
+      <button class="danger" onclick={() => resolve(false)}>{t('discardDraft')}</button>
     {:else}
-      <button onclick={() => { confirm = true }}>{missing ? 'ޑްރާފްޓް ލައްޕާ' : 'އަލުން ލޯޑުކުރޭ'}</button>
+      <button onclick={() => { confirm = true }}>{missing ? t('closeDraft') : t('reload')}</button>
     {/if}
   </div>
-{:else if !loading}<button onclick={() => void review()}>އަލުން</button>{/if}
+{:else if !loading}<button onclick={() => void review()}>{t('retry')}</button>{/if}
 {#if error}<p role="alert" class="error">{error}</p>{/if}

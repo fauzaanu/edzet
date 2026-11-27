@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends { id: string; version: number; projectId: string | null }">
+  import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { studio } from '../stores/workspace.svelte'
 
@@ -59,20 +60,20 @@
 </script>
 
 <div class="library-layout">
-  <nav aria-label="ލިސްޓު" class="library-list">
-    <button disabled={busy} onclick={() => select(null)} title="އައު އެއްޗެއް ހަދާ">+ އައު</button>
+  <nav aria-label={t('list')} class="library-list">
+    <button disabled={busy} onclick={() => select(null)} title={t('createEntry')}>{t('newEntry')}</button>
     {#each entries as item (item.id)}
       <button disabled={busy} aria-pressed={entry?.id === item.id} onclick={() => select(item)}>
         <bdi>{read(item)[fields[0].key]}</bdi>
-        <small>{item.projectId ? 'ޕްރޮޖެކްޓް' : 'އާންމު'}</small>
+        <small>{item.projectId ? t('project') : t('shared')}</small>
       </button>
     {/each}
   </nav>
   <form class="form" onsubmit={submit}>
-    <label>ދާއިރާ
+    <label>{t('scope')}
       <select bind:value={scope} disabled={busy || (!!entry && !editableScope)}>
-        <option value="">އާންމު</option>
-        {#if studio.project}<option value={studio.project.id}>ޕްރޮޖެކްޓް · {studio.project.name}</option>{/if}
+        <option value="">{t('shared')}</option>
+        {#if studio.project}<option value={studio.project.id}>{t('projectPrefix')} {studio.project.name}</option>{/if}
       </select>
     </label>
     {#each fields as field (field.key)}
@@ -85,16 +86,16 @@
       </label>
     {/each}
     <div class="toolbar">
-      <button class="primary" disabled={busy}>ރައްކާކުރޭ</button>
+      <button class="primary" disabled={busy}>{t('save')}</button>
       {#if entry && !deleting}
-        <button type="button" class="danger" disabled={busy} onclick={() => { deleting = true }}>ފުހެލާ</button>
+        <button type="button" class="danger" disabled={busy} onclick={() => { deleting = true }}>{t('delete')}</button>
       {/if}
     </div>
     {#if entry && deleting}
       <div class="toolbar">
-        <span>މިއީ ފުހެލަންވީތަ؟</span>
-        <button type="button" disabled={busy} onclick={() => { deleting = false }}>ކެންސަލް</button>
-        <button type="button" class="danger" disabled={busy} onclick={() => void deleteEntry()}>ފުހެލާ</button>
+        <span>{t('confirmDeleteEntry')}</span>
+        <button type="button" disabled={busy} onclick={() => { deleting = false }}>{t('cancel')}</button>
+        <button type="button" class="danger" disabled={busy} onclick={() => void deleteEntry()}>{t('delete')}</button>
       </div>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

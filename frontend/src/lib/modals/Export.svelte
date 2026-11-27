@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { Code, FileDown, FileText, Printer } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument, printDocument } from '../api/exports'
@@ -16,12 +17,12 @@
     error = status = ''
     try {
       if (!await editor.flush()) {
-        error = editor.error || 'އެކްސްޕޯޓްކުރުމުގެ ކުރިން ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'
+        error = editor.error || t('resolveBeforeExport')
         return
       }
       if (format) {
         const result = await exportDocument(id, format)
-        if (!result.cancelled) status = result.filename + ' ރައްކާކުރެވިއްޖެ'
+        if (!result.cancelled) status = result.filename + " " + t('saved')
       } else {
         await printDocument(id)
       }
@@ -33,26 +34,26 @@
   }
 </script>
 
-<p class="export-title" dir="auto" lang="dv">{editor.draft?.document.title || 'ސުރުޚީއެއް ނެތް'}</p>
-<div class="save-formats" role="group" aria-label="ލިޔުން ރައްކާކުރުން">
-  <button disabled={busy} onclick={() => void run(ExportFormat.ExportMarkdown)} title="Markdown (.md) އަށް ރައްކާކުރޭ">
+<p class="export-title" dir="auto" lang="dv">{editor.draft?.document.title || t('untitled')}</p>
+<div class="save-formats" role="group" aria-label={t('saveDocument')}>
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportMarkdown)} title={t('saveMarkdownTitle')}>
     <FileDown size={16} strokeWidth={1.75} />
-    <span>.md ރައްކާކުރޭ <small>Markdown</small></span>
+    <span>{t('saveMarkdown')} <small>Markdown</small></span>
   </button>
-  <button disabled={busy} onclick={() => void run(ExportFormat.ExportDOCX)} title="Microsoft Word (.docx) އަށް ރައްކާކުރޭ">
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportDOCX)} title={t('saveWordTitle')}>
     <FileText size={16} strokeWidth={1.75} />
-    <span>.docx ރައްކާކުރޭ <small>Word</small></span>
+    <span>{t('saveWord')} <small>Word</small></span>
   </button>
 </div>
 <div class="toolbar">
-  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportPDF)} title="PDF އަށް ރައްކާކުރޭ">
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportPDF)} title={t('savePDF')}>
     <FileText size={15} strokeWidth={1.75} /> PDF
   </button>
-  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportHTML)} title="HTML އަށް ރައްކާކުރޭ">
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportHTML)} title={t('saveHTML')}>
     <Code size={15} strokeWidth={1.75} /> HTML
   </button>
-  <button class="ghost" disabled={busy} onclick={() => void run()} title="ލިޔުން ޕްރިންޓްކުރޭ">
-    <Printer size={15} strokeWidth={1.75} /> ޕްރިންޓް
+  <button class="ghost" disabled={busy} onclick={() => void run()} title={t('printDocument')}>
+    <Printer size={15} strokeWidth={1.75} /> {t('print')}
   </button>
 </div>
 {#if status}<p role="status" dir="auto">{status}</p>{/if}

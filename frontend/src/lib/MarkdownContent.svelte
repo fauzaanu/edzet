@@ -21,6 +21,6 @@
   })
 </script>
 
-<div class="markdown" dir={direction} lang={direction === 'rtl' ? 'dv' : undefined} bind:this={container}>
+<div class="markdown" dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
   {@html html}
 </div>

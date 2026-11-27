@@ -37,6 +37,7 @@ type wordRunStyle struct {
 	heading            int
 	bold, italic       bool
 	strike, code, link bool
+	highlight          bool
 }
 
 func (w *wordMarkdown) write(body string) {
@@ -179,6 +180,9 @@ func (w *wordMarkdown) inline(node ast.Node, style wordRunStyle) {
 		w.inlines(node, style)
 	case *gfm.Strikethrough:
 		style.strike = true
+		w.inlines(node, style)
+	case *markdownHighlight:
+		style.highlight = true
 		w.inlines(node, style)
 	case *ast.CodeSpan:
 		style.code = true

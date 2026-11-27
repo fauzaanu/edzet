@@ -168,6 +168,9 @@ func wordRun(out *bytes.Buffer, text string, style wordRunStyle, rtl bool) {
 		size := [...]int{36, 30, 27, 24, 22, 20}[min(style.heading, 6)-1]
 		fmt.Fprintf(out, `<w:sz w:val="%d"/><w:szCs w:val="%d"/>`, size, size)
 	}
+	if style.highlight {
+		out.WriteString(`<w:highlight w:val="yellow"/>`)
+	}
 	if style.link {
 		out.WriteString(`<w:u w:val="single"/>`)
 	}

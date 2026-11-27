@@ -298,6 +298,7 @@ export enum SettingKey {
     $zero = "",
 
     SettingFontFamily = "fontFamily",
+    SettingCustomFonts = "customFonts",
     SettingFontSize = "fontSize",
     SettingLineHeight = "lineHeight",
     SettingPhoneticTyping = "phoneticTyping",

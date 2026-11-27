@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { contentTypes, record } from '../api/workspace'
   import Modal from '../components/Modal.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -9,14 +10,14 @@
     initialId?: string
   } = $props()
 
-  const fields = [
-    { key: 'name', label: 'ނަން', required: true },
-    { key: 'description', label: 'ތަފްޞީލު', multiline: true },
-  ]
+  const fields = $derived([
+    { key: 'name', label: t('name'), required: true },
+    { key: 'description', label: t('description'), multiline: true },
+  ])
 </script>
 
-<Modal title="ލިޔުމުގެ ބާވަތްތައް" {onclose}>
-  <p>މި ބާވަތުގެ ލިޔުން ކޮން ކަމަކާ ބެހޭކަމާއި ލިޔަންވީ ގޮތް ތަފްޞީލުގައި ލިޔޭ.</p>
+<Modal title={t('contentTypes')} {onclose}>
+  <p>{t('typeDescription')}</p>
   <LibraryEntries entries={studio.contentTypes} initial={studio.contentTypes.find(item => item.id === initialId)}
     editableScope {fields}
     read={item => ({ name: item.name, description: item.description })}

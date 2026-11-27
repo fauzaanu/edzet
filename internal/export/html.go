@@ -29,6 +29,7 @@ var page = template.Must(template.New("document").Funcs(template.FuncMap{"markdo
   th, td { border: 1px solid #ccc; padding: .25em .55em; }
   pre { white-space: pre-wrap; text-align: left; padding: .5em; background: #f5f5f5; }
   code { font-family: monospace; }
+  mark { color: inherit; background: #fde7a1; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   dl { margin-block: 1em 1.5em; }
   dt { font-weight: bold; }
   dd { margin: 0 0 .5em; }

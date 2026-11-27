@@ -1,27 +1,28 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { LetterVariant } from '../api/workspace'
   import { editor } from '../stores/editor.svelte'
   import ThaanaEditor from './ThaanaEditor.svelte'
 
-  const fields = [
-    { key: 'sender', label: 'ފޮނުވާ ފަރާތް' },
-    { key: 'recipient', label: 'ލިބޭ ފަރާތް' },
-    { key: 'letterDate', label: 'ތާރީޚު' },
-    { key: 'subject', label: 'މައުޟޫޢު' },
-    { key: 'closing', label: 'ނިންމުން' },
-  ] as const
-  const variants = [
-    { value: LetterVariant.LetterOfficial, label: 'ރަސްމީ' },
-    { value: LetterVariant.LetterPersonal, label: 'އަމިއްލަ' },
-  ] as const
+  const fields = $derived([
+    { key: 'sender', label: t('sender') },
+    { key: 'recipient', label: t('recipient') },
+    { key: 'letterDate', label: t('date') },
+    { key: 'subject', label: t('subject') },
+    { key: 'closing', label: t('closing') },
+  ] as const)
+  const variants = $derived([
+    { value: LetterVariant.LetterOfficial, label: t('official') },
+    { value: LetterVariant.LetterPersonal, label: t('personal') },
+  ] as const)
 </script>
 
 {#if editor.draft?.letter}
   {@const letter = editor.draft.letter}
   <div class="letter-fields">
     <div class="letter-property">
-      <span class="property-name">ބާވަތް</span>
-      <div class="property-options" role="group" aria-label="ބާވަތް">
+      <span class="property-name">{t('type')}</span>
+      <div class="property-options" role="group" aria-label={t('type')}>
         {#each variants as { value, label }}
           <button type="button" class="ghost" aria-pressed={letter.variant === value}
             onclick={() => editor.editLetter({ variant: value })}>{label}</button>
@@ -38,5 +39,5 @@
       </label>
     {/each}
   </div>
-  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="ސިޓީގެ މައިގަނޑު" />
+  <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label={t('letterBody')} />
 {/if}

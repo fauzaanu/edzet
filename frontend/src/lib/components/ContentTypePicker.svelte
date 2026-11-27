@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, type Message } from '../i18n.svelte'
   import { Pencil, Plus } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { DocumentKind, type Document } from '../api/workspace'
@@ -8,14 +9,14 @@
 
   let { document, onmanage }: { document: Document; onmanage: (id?: string) => void } = $props()
   const labels = {
-    [DocumentKind.DocumentNote]: 'ނޯޓު',
-    [DocumentKind.DocumentLetter]: 'ސިޓީ',
-    [DocumentKind.DocumentStory]: 'ވާހަކަ',
-    [DocumentKind.DocumentEssay]: 'މަޒުމޫނު',
-    [DocumentKind.DocumentArticle]: 'ލިޔުން',
-  }
+    [DocumentKind.DocumentNote]: 'note',
+    [DocumentKind.DocumentLetter]: 'letter',
+    [DocumentKind.DocumentStory]: 'story',
+    [DocumentKind.DocumentEssay]: 'essay',
+    [DocumentKind.DocumentArticle]: 'article',
+  } satisfies Partial<Record<DocumentKind, Message>>
   let current = $derived(studio.contentTypes.find(item => item.id === document.customTypeId))
-  let label = $derived(current?.name ?? labels[document.kind as keyof typeof labels] ?? 'ބާވަތް')
+  let label = $derived(current?.name ?? t(labels[document.kind as keyof typeof labels] ?? 'customType'))
   let open = $state(false)
   let root: HTMLDivElement
   let trigger: HTMLButtonElement
@@ -61,21 +62,21 @@
   onfocusout={event => {
     if (event.relatedTarget instanceof Node && !root.contains(event.relatedTarget)) open = false
   }}>
-  <button class="document-kind ghost" type="button" bind:this={trigger} dir="auto" title={current?.description || 'ބާވަތް ބަދަލުކުރޭ'}
+  <button class="document-kind ghost" type="button" bind:this={trigger} dir="auto" title={current?.description || t('changeType')}
     aria-expanded={open} aria-controls={open ? pickerId : undefined} onclick={() => void toggle()}>{label}</button>
   {#if open}
-    <div class="type-options" id={pickerId} role="group" aria-label="ލިޔުމުގެ ބާވަތް">
+    <div class="type-options" id={pickerId} role="group" aria-label={t('documentType')}>
       {#each Object.entries(labels) as [kind, name] (kind)}
-        <button type="button" aria-pressed={document.kind === kind} onclick={() => void change(kind as DocumentKind, null)}>{name}</button>
+        <button type="button" aria-pressed={document.kind === kind} onclick={() => void change(kind as DocumentKind, null)}>{t(name)}</button>
       {/each}
       {#each studio.contentTypes as type (type.id)}
         <button type="button" dir="auto" title={type.description} aria-pressed={document.customTypeId === type.id}
           onclick={() => void change(DocumentKind.DocumentKindCustom, type.id)}>{type.name}</button>
       {/each}
       {#if current}
-        <button type="button" onclick={() => manage(current?.id)}><Pencil size={14} /> ބާވަތް އުނިއިތުރު</button>
+        <button type="button" onclick={() => manage(current?.id)}><Pencil size={14} /> {t('editType')}</button>
       {/if}
-      <button type="button" onclick={() => manage()}><Plus size={14} /> އައު ބާވަތެއް</button>
+      <button type="button" onclick={() => manage()}><Plus size={14} /> {t('newType')}</button>
     </div>
   {/if}
 </div>

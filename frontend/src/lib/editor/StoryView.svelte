@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from '../i18n.svelte'
   import { ArrowLeft, ArrowRight, ListTree, Plus, Trash2 } from '@lucide/svelte'
   import { SectionKind } from '../api/workspace'
   import { writing } from '../api/writing'
@@ -6,13 +7,15 @@
   import { editor } from '../stores/editor.svelte'
   import ThaanaEditor from './ThaanaEditor.svelte'
 
+  const Earlier = $derived(i18n.direction === 'rtl' ? ArrowRight : ArrowLeft)
+  const Later = $derived(i18n.direction === 'rtl' ? ArrowLeft : ArrowRight)
   let panel = $state<'add' | 'delete' | null>(null)
   let outlineOpen = $state(false)
   const outlineId = $props.id()
-  const outlineFields = [
-    { key: 'plot', label: 'ޕްލޮޓް' },
-    { key: 'outline', label: 'ޚުލާޞާ' },
-  ] as const
+  const outlineFields = $derived([
+    { key: 'plot', label: t('plot') },
+    { key: 'outline', label: t('outline') },
+  ] as const)
   let title = $state('')
   let kind = $state(SectionKind.SectionChapter)
   let sections = $derived(editor.draft?.sections ?? [])
@@ -38,26 +41,26 @@
 
 {#if editor.draft}
   <div class="story-bar">
-    <div class="chapter-tabs" role="group" aria-label="ލިޔުމުގެ ބައި">
-      <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>މައިގަނޑު</button>
+    <div class="chapter-tabs" role="group" aria-label={t('sections')}>
+      <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>{t('mainBody')}</button>
       {#each sections as section (section.id)}
-        <button class="ghost" aria-pressed={editor.sectionId === section.id} title={section.title || 'ސުރުޚީއެއް ނެތް ބައެއް'}
-          onclick={() => { editor.sectionId = section.id }}><bdi>{section.title || 'ސުރުޚީއެއް ނެތް ބައެއް'}</bdi></button>
+        <button class="ghost" aria-pressed={editor.sectionId === section.id} title={section.title || t('untitledSection')}
+          onclick={() => { editor.sectionId = section.id }}><bdi>{section.title || t('untitledSection')}</bdi></button>
       {/each}
     </div>
     <div class="story-tools">
-      <button class="icon ghost" aria-label="ބާބު ނުވަތަ ބައެއް އިތުރުކުރޭ" title="ބާބު ނުވަތަ ބައެއް އިތުރުކުރޭ"
+      <button class="icon ghost" aria-label={t('addSection')} title={t('addSection')}
         onclick={() => { title = ''; kind = SectionKind.SectionChapter; panel = 'add' }}><Plus size={16} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="ކުރިއަށް ޖައްސާ" title="ކުރިއަށް ޖައްސާ"
-        disabled={index <= 0} onclick={() => void reorder(-1)}><ArrowRight size={15} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="ފަހަތަށް ޖައްސާ" title="ފަހަތަށް ޖައްސާ" disabled={index < 0 || index >= sections.length - 1}
-        onclick={() => void reorder(1)}><ArrowLeft size={15} strokeWidth={1.75} /></button>
-      <button class="icon ghost" aria-label="ބައި ފުހެލާ" title="ބައި ފުހެލާ" disabled={index < 0}
+      <button class="icon ghost" aria-label={t('moveEarlier')} title={t('moveEarlier')}
+        disabled={index <= 0} onclick={() => void reorder(-1)}><Earlier size={15} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label={t('moveLater')} title={t('moveLater')} disabled={index < 0 || index >= sections.length - 1}
+        onclick={() => void reorder(1)}><Later size={15} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label={t('deleteSection')} title={t('deleteSection')} disabled={index < 0}
         onclick={() => { panel = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /></button>
       {#if editor.draft.outline}
-        <button class="ghost" title="ޕްލޮޓާއި ޚުލާޞާ އެޑިޓްކުރޭ" aria-expanded={outlineOpen}
+        <button class="ghost" title={t('editOutline')} aria-expanded={outlineOpen}
           aria-controls={outlineId} onclick={() => { outlineOpen = !outlineOpen }}>
-          <ListTree size={15} strokeWidth={1.75} /> ޕްލޮޓް / ޚުލާޞާ
+          <ListTree size={15} strokeWidth={1.75} /> {t('plotAndOutline')}
         </button>
       {/if}
     </div>
@@ -79,36 +82,36 @@
   {/if}
 
   {#if editor.section}
-    <input class="section-title" lang="dv" dir="auto" aria-label="ބައިގެ ސުރުޚީ" placeholder="ބައިގެ ސުރުޚީ" value={editor.section.title}
+    <input class="section-title" lang="dv" dir="auto" aria-label={t('sectionTitle')} placeholder={t('sectionTitle')} value={editor.section.title}
       oninput={event => editor.editSection({ title: event.currentTarget.value })} />
   {/if}
   {#key editor.sectionId}
-    <ThaanaEditor value={editor.section?.body ?? editor.draft.document.body} label={editor.section ? 'ބައިގެ ލިޔުން' : 'ވާހަކައިގެ މައިގަނޑު'}
+    <ThaanaEditor value={editor.section?.body ?? editor.draft.document.body} label={editor.section ? t('sectionBody') : t('storyBody')}
       oninput={body => editor.section ? editor.editSection({ body }) : editor.editDocument({ body })} />
   {/key}
 
   {#if panel === 'add'}
-    <Modal title="އައު ބާބެއް / ބައެއް" onclose={() => { panel = null }}>
+    <Modal title={t('newSection')} onclose={() => { panel = null }}>
       <form class="form" onsubmit={async event => {
         event.preventDefault()
         if (await editor.addSection(title.trim(), kind)) panel = null
       }}>
-        <label>ބާވަތް
+        <label>{t('type')}
           <select bind:value={kind}>
-            <option value={SectionKind.SectionChapter}>ބާބު</option>
-            <option value={SectionKind.SectionPlain}>ބައި</option>
+            <option value={SectionKind.SectionChapter}>{t('chapter')}</option>
+            <option value={SectionKind.SectionPlain}>{t('section')}</option>
           </select>
         </label>
-        <label>ސުރުޚީ <input required lang="dv" dir="auto" bind:value={title} /></label>
-        <button class="primary" disabled={editor.locked || !title.trim()}>އިތުރުކުރޭ</button>
-        {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'}</p>{/if}
+        <label>{t('title')} <input required lang="dv" dir="auto" bind:value={title} /></label>
+        <button class="primary" disabled={editor.locked || !title.trim()}>{t('add')}</button>
+        {#if editor.error || editor.conflict}<p role="alert">{editor.error || t('resolveFirst')}</p>{/if}
       </form>
     </Modal>
   {:else if panel === 'delete'}
-    <Modal title="ބައި ފުހެލުން" onclose={() => { panel = null }}>
-      <p><bdi>{editor.section?.title}</bdi> ފުހެލަންވީތަ؟</p>
-      <button class="danger" disabled={editor.locked} onclick={() => void remove()}>ފުހެލާ</button>
-      {#if editor.error || editor.conflict}<p role="alert">{editor.error || 'ފުރަތަމަ ލިޔުމުގެ ތަފާތު ހައްލުކުރޭ.'}</p>{/if}
+    <Modal title={t('deleteSection')} onclose={() => { panel = null }}>
+      <p><bdi>{editor.section?.title}</bdi> {t('confirmDelete')}</p>
+      <button class="danger" disabled={editor.locked} onclick={() => void remove()}>{t('delete')}</button>
+      {#if editor.error || editor.conflict}<p role="alert">{editor.error || t('resolveFirst')}</p>{/if}
     </Modal>
   {/if}
 {/if}

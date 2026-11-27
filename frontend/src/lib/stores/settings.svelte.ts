@@ -1,9 +1,10 @@
 import { errorMessage } from '../api/errors'
 import { SettingKey, workspace, type Setting } from '../api/workspace'
+import { fonts, fontStack } from '../editor/fonts.svelte'
 
-export const fonts = ['MV Faseyha', 'Faruma', 'Noto Sans Thaana', 'system-ui']
 const defaults = {
   [SettingKey.SettingFontFamily]: fonts[0],
+  [SettingKey.SettingCustomFonts]: [] as string[],
   [SettingKey.SettingFontSize]: 20,
   [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingPhoneticTyping]: false,
@@ -22,8 +23,7 @@ class Settings {
     }
     return preferences
   })
-  fontStack = $derived([...new Set([this.preferences.fontFamily, ...fonts])].map(font =>
-    font === 'system-ui' ? font : '"' + font + '"').join(', ') + ', sans-serif')
+  fontStack = $derived(fontStack(this.preferences.fontFamily))
   error = $state('')
   saving = $state(false)
 
