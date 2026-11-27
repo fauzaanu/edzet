@@ -13,10 +13,22 @@ export function ExportDocument(request: model$0.ExportRequest): $CancellableProm
     return $Call.ByID(695009686, request);
 }
 
+export function OpenExportedFile(path: string): $CancellablePromise<void> {
+    return $Call.ByID(1455662920, path);
+}
+
+export function Platform(): $CancellablePromise<string> {
+    return $Call.ByID(1765966754);
+}
+
 export function PreviewHTML(documentID: string, overrideCSS: string | null): $CancellablePromise<string> {
     return $Call.ByID(2764984698, documentID, overrideCSS);
 }
 
 export function PrintDocument(documentID: string): $CancellablePromise<boolean> {
     return $Call.ByID(1888127825, documentID);
+}
+
+export function RevealExportedFile(path: string): $CancellablePromise<void> {
+    return $Call.ByID(2479701625, path);
 }

@@ -16,7 +16,7 @@
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat, htmlView, ontogglehtml }: {
+  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
@@ -25,6 +25,7 @@
     ontogglechat: () => void
     htmlView: boolean
     ontogglehtml: () => void
+    onexported: (file: { path: string; filename: string }) => void
   } = $props()
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
@@ -62,7 +63,7 @@
         report(editor.error || t('resolveBeforeExport'), true)
       } else if (format) {
         const result = await exportDocument(id, format)
-        if (!result.cancelled) report(result.filename + ' · ' + t('saved'))
+        if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
       } else if (await printDocument(id)) {
         report(t('printed'))
       }

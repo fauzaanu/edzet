@@ -7,3 +7,7 @@ export const exportDocument = (documentId: string, format: ExportFormat) =>
 export const previewHTML = ExportService.PreviewHTML
 
 export const printDocument = ExportService.PrintDocument
+
+export const openExportedFile = ExportService.OpenExportedFile
+export const revealExportedFile = ExportService.RevealExportedFile
+export const exportPlatform = ExportService.Platform

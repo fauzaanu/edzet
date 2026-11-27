@@ -36,7 +36,22 @@ func (s *Exports) ExportDocument(ctx context.Context, request model.ExportReques
 
 // ExportWithDialog grants a path directly from the desktop's native chooser.
 func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {
-	return s.export(ctx, request, choose)
+	if request.Destination == "" {
+		return s.export(ctx, request, choose)
+	}
+	dir, err := filepath.Abs(s.workspaceDir)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	dir, err = filepath.EvalSymlinks(dir)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	result, err := s.export(ctx, request, choose)
+	if err == nil {
+		result.Path = filepath.Join(dir, "exports", request.Destination)
+	}
+	return result, err
 }
 
 func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {

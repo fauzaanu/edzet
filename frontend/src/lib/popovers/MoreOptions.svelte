@@ -1,15 +1,13 @@
 <script lang="ts">
-  import { BookOpen, LayoutGrid, LibraryBig, SlidersHorizontal, Terminal } from '@lucide/svelte'
+  import { LayoutGrid, SlidersHorizontal, Terminal } from '@lucide/svelte'
   import { i18n, languages, t, type Language } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
 
-  export type ToolPanel = 'style' | 'templates' | 'glossary' | 'references' | 'setup'
+  export type ToolPanel = 'style' | 'templates' | 'setup'
   let { onselect }: { onselect: (panel: ToolPanel) => void } = $props()
   const tools = [
     { id: 'style', label: 'stylesAndRegisters', icon: SlidersHorizontal },
     { id: 'templates', label: 'templates', icon: LayoutGrid },
-    { id: 'glossary', label: 'glossary', icon: BookOpen },
-    { id: 'references', label: 'references', icon: LibraryBig },
     { id: 'setup', label: 'aiSetup', icon: Terminal },
   ] as const
   const themes = ['light', 'dark', 'system'] as const

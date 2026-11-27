@@ -1,4 +1,4 @@
-export const panelIds = ['files', 'outline', 'context', 'usage'] as const
+export const panelIds = ['files', 'outline', 'usage'] as const
 export type PanelId = typeof panelIds[number]
 export type DockSide = 'left' | 'right'
 type Dock = { id: PanelId; side: DockSide; width: number; visible: boolean }
@@ -6,14 +6,14 @@ type Layout = Dock[]
 type SavedLayout = { name: string; panels: Layout }
 type LayoutState = { version: 1; active: Layout; saved: SavedLayout[]; startup: string | null }
 
-export const panelLabels = { files: 'files', outline: 'outlinePanel', context: 'notesPanel', usage: 'aiUsage' } as const
+export const panelLabels = { files: 'files', outline: 'outlinePanel', usage: 'aiUsage' } as const
 export const minPanelWidth = 200
 export const maxPanelWidth = 480
 export const clampWidth = (width: number) => Math.round(Math.min(maxPanelWidth, Math.max(minPanelWidth, width)))
 
 export const presetLabels = {
   studio: 'studioLayout', focus: 'focusLayout', editorial: 'editorialLayout',
-  research: 'researchLayout', left: 'leftSidebarLayout',
+  left: 'leftSidebarLayout',
 } as const
 export type Preset = keyof typeof presetLabels
 
@@ -21,7 +21,6 @@ function preset(name: Preset): Layout {
   return [
     { id: 'files', side: name === 'left' ? 'left' : 'right', width: 244, visible: name !== 'focus' },
     { id: 'outline', side: 'left', width: 224, visible: name === 'editorial' },
-    { id: 'context', side: 'left', width: 244, visible: name === 'research' },
     { id: 'usage', side: 'right', width: 292, visible: false },
   ]
 }
@@ -30,6 +29,7 @@ function readPanels(value: unknown): Layout | undefined {
   if (!Array.isArray(value)) return
   const panels: Layout = []
   for (const item of value) {
+    if (item?.id === 'context') continue
     if (!item || !panelIds.includes(item.id) || panels.some(panel => panel.id === item.id) ||
         (item.side !== 'left' && item.side !== 'right') || typeof item.visible !== 'boolean' ||
         !Number.isFinite(item.width)) return

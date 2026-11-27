@@ -6,9 +6,10 @@
   import Setup from './lib/modals/Setup.svelte'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
-  import ContextPanel from './lib/components/ContextPanel.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
+  import ExportToast from './lib/components/ExportToast.svelte'
+  import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
@@ -18,8 +19,6 @@
   import HTMLDesign from './lib/components/HTMLDesign.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
-  import Glossary from './lib/modals/Glossary.svelte'
-  import References from './lib/modals/References.svelte'
   import Style from './lib/modals/Style.svelte'
   import Templates from './lib/modals/Templates.svelte'
   import type { OutlineHeading } from './lib/markdown'
@@ -34,6 +33,8 @@
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
+  let exported = $state.raw<{ path: string; filename: string } | null>(null)
+  let platform = $state('')
   let workspaceSurface: HTMLDivElement
   let writingSurface = $state<HTMLElement>()
   let livePreview = $state<ReturnType<typeof ThaanaEditor>>()
@@ -52,7 +53,7 @@
     ...docks.filter(item => item.side === 'right'),
   ])
   const titles = $derived({
-    style: t('stylesAndRegisters'), glossary: t('glossary'), references: t('references'),
+    style: t('stylesAndRegisters'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
   })
   $effect(() => {
@@ -91,6 +92,7 @@
     } catch { /* New reading positions will replace invalid storage. */ }
     window.addEventListener('pagehide', savePosition)
     void importedFonts.load().catch(() => undefined)
+    void exportPlatform().then(value => { platform = value }).catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
@@ -235,68 +237,74 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {htmlView} ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
-    onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
+    onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
-  <div class="workspace-scroll" dir="ltr">
-    <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
-      ondragleave={event => {
-        if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
-      }}>
-      {#each workspaceItems as item (item.id)}
-        {#if item.id === 'canvas'}
-          <main class="writing-pane" bind:this={writingSurface} dir={i18n.direction}>
-            {#if studio.error}
-              <div class="workspace-error">
-                <p role="alert">{studio.error}</p>
-                <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
-              </div>
-            {/if}
-            {#if studio.importError}
-              <div class="workspace-error">
-                <p role="alert" dir="auto">{studio.importError}</p>
-                <button onclick={() => { studio.importError = '' }}>{t('close')}</button>
-              </div>
-            {/if}
-            {#if editor.draft}
-              {@const document = editor.draft.document}
-              {#key document.id}
-                <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
-                  <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
-                    disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
-                    oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
-                </fieldset>
-                <HTMLDesign documentId={document.id} visible={htmlView} onsetup={() => { panel = 'setup' }} />
-              {/key}
-              <Status onreview={() => { panel = 'conflict' }} />
-            {:else}
-              <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }}
-                onusage={() => layout.show('usage', true)} onimport={() => void importDocuments()} />
-            {/if}
-          </main>
-        {:else}
-          <DockPanel id={item.id} side={item.side} width={item.width} ondrag={startDrag} ondragend={endDrag}>
-            {#snippet headerAction()}
-              {#if item.id === 'files'}
-                <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder}
-                  title={t('importDocument')} aria-label={t('importDocument')} onclick={() => void importDocuments()}>
-                  <FileUp size={15} />
-                </button>
+  <div class="workspace-region">
+    {#if exported}
+      {#key exported}
+        <ExportToast file={exported} {platform} onclose={() => { exported = null }} />
+      {/key}
+    {/if}
+
+    <div class="workspace-scroll" dir="ltr">
+      <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
+        ondragleave={event => {
+          if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
+        }}>
+        {#each workspaceItems as item (item.id)}
+          {#if item.id === 'canvas'}
+            <main class="writing-pane" bind:this={writingSurface} dir={i18n.direction}>
+              {#if studio.error}
+                <div class="workspace-error">
+                  <p role="alert">{studio.error}</p>
+                  <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
+                </div>
               {/if}
-            {/snippet}
-            {#if item.id === 'files'}
-              <DocumentTree />
-            {:else if item.id === 'outline'}
-              <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
-            {:else if item.id === 'usage'}
-              <UsagePanel />
-            {:else}
-              <ContextPanel onedit={section => { panel = section }} />
-            {/if}
-          </DockPanel>
-        {/if}
-      {/each}
+              {#if studio.importError}
+                <div class="workspace-error">
+                  <p role="alert" dir="auto">{studio.importError}</p>
+                  <button onclick={() => { studio.importError = '' }}>{t('close')}</button>
+                </div>
+              {/if}
+              {#if editor.draft}
+                {@const document = editor.draft.document}
+                {#key document.id}
+                  <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
+                    <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
+                      disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
+                      oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
+                  </fieldset>
+                  <HTMLDesign documentId={document.id} visible={htmlView} onsetup={() => { panel = 'setup' }} />
+                {/key}
+                <Status onreview={() => { panel = 'conflict' }} />
+              {:else}
+                <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }}
+                  onusage={() => layout.show('usage', true)} onimport={() => void importDocuments()} />
+              {/if}
+            </main>
+          {:else}
+            <DockPanel id={item.id} side={item.side} width={item.width} ondrag={startDrag} ondragend={endDrag}>
+              {#snippet headerAction()}
+                {#if item.id === 'files'}
+                  <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder}
+                    title={t('importDocument')} aria-label={t('importDocument')} onclick={() => void importDocuments()}>
+                    <FileUp size={15} />
+                  </button>
+                {/if}
+              {/snippet}
+              {#if item.id === 'files'}
+                <DocumentTree />
+              {:else if item.id === 'outline'}
+                <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+              {:else if item.id === 'usage'}
+                <UsagePanel />
+              {/if}
+            </DockPanel>
+          {/if}
+        {/each}
 
-      {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
+        {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
+      </div>
     </div>
   </div>
 
@@ -305,8 +313,6 @@
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
       {#if panel === 'style'}<Style />
-      {:else if panel === 'glossary'}<Glossary />
-      {:else if panel === 'references'}<References />
       {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
       {:else if panel === 'setup'}<Setup />
       {:else}<Conflict ondone={close} />{/if}
@@ -315,7 +321,8 @@
 </div>
 
 <style>
-  .workspace-scroll { min-block-size: 0; overflow-x: auto; }
+  .workspace-region { position: relative; min-inline-size: 0; }
+  .workspace-scroll { block-size: 100%; overflow-x: auto; }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
   .writing-pane { flex: 1 0 320px; overflow-wrap: anywhere; }
   .dock-indicator {
