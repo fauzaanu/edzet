@@ -100,7 +100,7 @@ func TestNativePDF(t *testing.T) {
 		t.Skip("requires macOS WebKit")
 	}
 	const sentence = "ދިވެހި English 2026."
-	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Field Report", Title: "ސިޓީ", Body: strings.Repeat(sentence+"\n\n", 90)})
+	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Field Report", Title: "ސިޓީ", Body: richManuscript + "\n\n" + strings.Repeat(sentence+"\n\n", 90)})
 	data, err := Render(t.Context(), d, model.ExportPDF)
 	if err != nil {
 		t.Fatal(err)
@@ -120,9 +120,12 @@ func TestNativePDF(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(text, []byte("Field Report")) || !bytes.Contains(text, []byte("English")) || !bytes.Contains(text, []byte("ދ")) {
-			t.Fatalf("selectable English and Thaana expected, extracted %.100q", text)
-		}
+		requireMarkup(t, string(text), []string{
+			"Field Report", "English", "ދ", "Research", "removed", "Finished", "Ledger",
+			"Code Sample & Text", "<script>literal sample</script>",
+		}, []string{
+			"## Research", "~~removed~~", "[x] Finished", "| Translation |", "```go",
+		})
 	}
 }
 
@@ -160,5 +163,103 @@ func TestCustomContentTypeExport(t *testing.T) {
 				t.Fatalf("export missing type name or body")
 			}
 		})
+	}
+}
+
+const richManuscript = "# ދިވެހި\n\n## Research\n\n### Three\n\n#### Four\n\n##### Five\n\n###### Six\n\n" +
+	"**އަކުރު** and _italic_ and ~~removed~~ and `inline<&`.  \nNext line.\n\n" +
+	"---\n\n- [x] Finished\n- [ ] Pending\n  1. Nested\n  2. Ordered\n\n7. Restarted\n\n" +
+	"> މިސާލު & English\n>\n> Quoted paragraph.\n\n" +
+	"| ބަސް | Translation |\n| ---: | :--- |\n| ފޮތް | Ledger |\n\n" +
+	"```go\nif x < y {\n\n\tfmt.Println(\"Code Sample & Text\")\n}\n```\n\n" +
+	"[Source](https://example.com/?x=1&y=2) [Relative](/secret) [Blocked](javascript:alert%281%29)\n" +
+	"![Image alt](https://example.com/private.png)\n\n<script>literal sample</script>"
+
+func TestMarkdownManuscriptExports(t *testing.T) {
+	d := FromSnapshot(model.DocumentSnapshot{Title: "A *literal* title", Body: richManuscript})
+	md, err := Render(t.Context(), d, model.ExportMarkdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(md, []byte(richManuscript)) || !bytes.Contains(md, []byte(`# A \*literal\* title`)) {
+		t.Fatalf("Markdown source or title escaping changed: %s", md)
+	}
+
+	html, err := Render(t.Context(), d, model.ExportHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, string(html), []string{
+		"<h1>ދިވެހި</h1>", "<h2>Research</h2>", "<h3>Three</h3>",
+		"<h4>Four</h4>", "<h5>Five</h5>", "<h6>Six</h6>",
+		"<strong>އަކުރު</strong>", "<em>italic</em>", "<del>removed</del>",
+		"<code>inline&lt;&amp;</code>", "<br>", "<hr>", "<ul>", "<ol>",
+		`<ol start="7">`, "<input", "checked", "Pending", "<blockquote>",
+		"<table>", "text-align:right", "<td", "Ledger", `<pre dir="ltr"><code>if x &lt; y {`,
+		"\n\n\tfmt.Println", `href="https://example.com/?x=1&amp;y=2"`,
+		"Image alt", "&lt;script&gt;literal sample&lt;/script&gt;",
+	}, []string{"<script>", "<img", "javascript:", `href="/secret"`, "private.png"})
+
+	docx, err := Render(t.Context(), d, model.ExportDOCX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(docx), int64(len(docx)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range archive.File {
+		payload := readWordPart(t, archive, part.Name)
+		parser := xml.NewDecoder(strings.NewReader(payload))
+		for {
+			_, err := parser.Token()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatalf("invalid %s: %v", part.Name, err)
+			}
+		}
+	}
+	requireMarkup(t, readWordPart(t, archive, "word/document.xml"), []string{
+		"<w:bidi/>", "<w:rtl/>", `<w:outlineLvl w:val="5"/>`, "<w:b/>", "<w:i/>", "<w:strike/>",
+		"<w:numPr>", "☑ ", "☐ ", "<w:pBdr><w:right", "<w:pBdr><w:bottom",
+		"<w:tbl>", "<w:tblHeader/>", "Ledger", `<w:bidi w:val="0"/>`,
+		`w:ascii="Menlo"`, "if x &lt; y", "<w:tab/>", "<w:r><w:br/></w:r>",
+		"inline&lt;&amp;", "&lt;script&gt;literal sample&lt;/script&gt;", "<w:hyperlink",
+	}, []string{"**އަކުރު**", "~~removed~~", "<script>", "private.png"})
+	requireMarkup(t, readWordPart(t, archive, "word/numbering.xml"), []string{
+		`w:val="bullet"`, `w:val="decimal"`, `<w:start w:val="7"/>`, `w:right="720"`,
+	}, nil)
+	requireMarkup(t, readWordPart(t, archive, "word/_rels/document.xml.rels"), []string{
+		`Target="numbering.xml"`, `Target="https://example.com/?x=1&amp;y=2"`,
+	}, []string{"javascript:", "/secret", "private.png"})
+}
+
+func readWordPart(t *testing.T, archive *zip.Reader, name string) string {
+	t.Helper()
+	part, err := archive.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer part.Close()
+	data, err := io.ReadAll(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func requireMarkup(t *testing.T, markup string, present, absent []string) {
+	t.Helper()
+	for _, term := range present {
+		if !strings.Contains(markup, term) {
+			t.Errorf("missing %q", term)
+		}
+	}
+	for _, term := range absent {
+		if strings.Contains(markup, term) {
+			t.Errorf("unexpected %q", term)
+		}
 	}
 }

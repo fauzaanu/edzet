@@ -1,0 +1,118 @@
+package export
+
+import (
+	"bytes"
+	"fmt"
+	"html/template"
+	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/renderer"
+	markhtml "github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
+)
+
+var manuscriptMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithRendererOptions(markhtml.WithHardWraps(),
+		renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{}, 100))),
+)
+
+func parseMarkdown(source []byte) ast.Node {
+	return manuscriptMarkdown.Parser().Parse(text.NewReader(source))
+}
+
+func markdownHTML(body string) (template.HTML, error) {
+	source := []byte(body)
+	var out bytes.Buffer
+	err := manuscriptMarkdown.Renderer().Render(&out, source, parseMarkdown(source))
+	// Goldmark escapes text and the overrides below emit only escaped data and fixed tags.
+	return template.HTML(out.String()), err
+}
+
+func safeLink(destination []byte, resolveReferences bool) string {
+	url := string(util.URLEscape(destination, resolveReferences))
+	lower := strings.ToLower(url)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "mailto:") {
+		return url
+	}
+	return ""
+}
+
+func autolinkURL(link *ast.AutoLink, source []byte) string {
+	url := link.URL(source)
+	if link.AutoLinkType == ast.AutoLinkEmail && !bytes.HasPrefix(bytes.ToLower(url), []byte("mailto:")) {
+		url = append([]byte("mailto:"), url...)
+	}
+	return safeLink(url, false)
+}
+
+type safeMarkdownHTML struct{}
+
+func (safeMarkdownHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	reg.Register(ast.KindLink, renderMarkdownLink)
+	reg.Register(ast.KindAutoLink, renderMarkdownAutoLink)
+	reg.Register(ast.KindImage, renderMarkdownImage)
+	reg.Register(ast.KindRawHTML, renderLiteralHTML)
+	reg.Register(ast.KindHTMLBlock, renderLiteralHTML)
+	reg.Register(ast.KindCodeBlock, renderMarkdownCode)
+	reg.Register(ast.KindFencedCodeBlock, renderMarkdownCode)
+}
+
+func renderMarkdownLink(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	link := node.(*ast.Link)
+	if url := safeLink(link.Destination, true); url != "" {
+		if entering {
+			fmt.Fprintf(w, `<a href="%s">`, util.EscapeHTML([]byte(url)))
+		} else {
+			w.WriteString("</a>")
+		}
+	}
+	return ast.WalkContinue, nil
+}
+
+func renderMarkdownAutoLink(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		link := node.(*ast.AutoLink)
+		label := util.EscapeHTML(link.Label(source))
+		if url := autolinkURL(link, source); url != "" {
+			fmt.Fprintf(w, `<a href="%s">%s</a>`, util.EscapeHTML([]byte(url)), label)
+		} else {
+			w.Write(label)
+		}
+	}
+	return ast.WalkContinue, nil
+}
+
+func renderMarkdownImage(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		markhtml.NewWriter().Write(w, node.Text(source))
+		return ast.WalkSkipChildren, nil
+	}
+	return ast.WalkContinue, nil
+}
+
+func renderLiteralHTML(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		if node.Kind() == ast.KindHTMLBlock {
+			w.WriteString(`<p class="literal-html">`)
+		}
+		w.Write(util.EscapeHTML(node.Text(source)))
+		if node.Kind() == ast.KindHTMLBlock {
+			w.WriteString("</p>\n")
+		}
+	}
+	return ast.WalkContinue, nil
+}
+
+func renderMarkdownCode(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		w.WriteString(`<pre dir="ltr"><code>`)
+		w.Write(util.EscapeHTML(node.Lines().Value(source)))
+		w.WriteString("</code></pre>\n")
+	}
+	return ast.WalkContinue, nil
+}

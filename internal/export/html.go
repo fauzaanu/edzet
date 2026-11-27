@@ -5,7 +5,7 @@ import (
 	"html/template"
 )
 
-var page = template.Must(template.New("document").Parse(`<!doctype html>
+var page = template.Must(template.New("document").Funcs(template.FuncMap{"markdown": markdownHTML}).Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
 <head>
 <meta charset="utf-8">
@@ -18,7 +18,17 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
   h1, h2 { line-height: 1.4; break-after: avoid; }
   h1 { font-size: 1.65em; }
   h2 { font-size: 1.25em; }
-  p, dd { white-space: pre-wrap; orphans: 2; widows: 2; }
+  p, dd { orphans: 2; widows: 2; }
+  dd, .closing, .literal-html { white-space: pre-wrap; }
+  h3, h4, h5, h6 { line-height: 1.4; break-after: avoid; }
+  ul, ol { padding-inline-start: 1.5em; }
+  ul > li:has(> input[type="checkbox"]), ul > li:has(> p > input[type="checkbox"]) { list-style: none; }
+  blockquote { border-inline-start: 2px solid #aaa; margin-inline: 0; padding-inline-start: .75em; }
+  hr { border: 0; border-block-start: 1px solid #aaa; }
+  table { border-collapse: collapse; max-width: 100%; }
+  th, td { border: 1px solid #ccc; padding: .25em .55em; }
+  pre { white-space: pre-wrap; text-align: left; padding: .5em; background: #f5f5f5; }
+  code { font-family: monospace; }
   dl { margin-block: 1em 1.5em; }
   dt { font-weight: bold; }
   dd { margin: 0 0 .5em; }
@@ -30,7 +40,7 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 <body><main class="{{.Variant}}">
 <header>{{if .Title}}<h1 dir="auto">{{.Title}}</h1>{{end}}
 {{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd dir="auto">{{.Text}}</dd>{{end}}</dl>{{end}}</header>
-{{range .Blocks}}{{if .Heading}}<h2 dir="auto">{{.Text}}</h2>{{else}}<p dir="auto"{{if .Closing}} class="closing"{{end}}>{{.Text}}</p>{{end}}
+{{range .Blocks}}{{if .Heading}}<h2 dir="auto">{{.Text}}</h2>{{else if .Closing}}<p dir="auto" class="closing">{{.Text}}</p>{{else}}{{markdown .Text}}{{end}}
 {{end}}</main></body>
 </html>
 `))

@@ -32,8 +32,10 @@ func Markdown(d Document) []byte {
 		if block.Heading != 0 {
 			out.WriteString(strings.Repeat("#", block.Heading) + " ")
 			out.WriteString(markdownText(strings.Join(strings.Fields(block.Text), " ")))
-		} else {
+		} else if block.Closing {
 			out.WriteString(markdownText(block.Text))
+		} else {
+			out.WriteString(strings.TrimRight(block.Text, "\n"))
 		}
 		out.WriteString("\n\n")
 	}

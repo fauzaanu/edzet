@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import MarkdownContent from '../MarkdownContent.svelte'
+  import { writingView } from './viewMode.svelte'
   import { settings } from '../stores/settings.svelte'
   import { toThaana } from './phonetic'
   import { readSelection, type TextSelection } from './selection'
@@ -69,22 +71,38 @@
     await tick()
     canvas.setSelectionRange(selection.start, selection.end, selection.direction)
   }
+
+  async function editPreview(event: MouseEvent) {
+    if (writingView.mode !== 'preview' || canvas.matches(':disabled') ||
+        (event.target instanceof Element && event.target.closest('a'))) return
+    writingView.mode = 'edit'
+    await tick()
+    canvas.focus()
+  }
 </script>
 
-<div class="grow-text writing-input" lang="dv" dir="rtl">
-  <div class="text-measure" aria-hidden="true">{displayed}</div>
-  <textarea
-    bind:this={canvas}
-    class="thaana-canvas"
-    aria-label={label}
-    lang="dv"
-    dir="rtl"
-    spellcheck="false"
-    value={displayed}
-    onbeforeinput={beforeInput}
-    oninput={input}
-    onkeydown={undoFallback}
-    oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true }}
-    oncompositionend={() => { composing = false; oninput(canvas.value) }}
-  ></textarea>
+<div class="writing-body" class:split={writingView.mode === 'split'} lang="dv" dir="rtl">
+  <div class="grow-text writing-input" hidden={writingView.mode === 'preview'}>
+    <div class="text-measure" aria-hidden="true">{displayed}</div>
+    <textarea
+      bind:this={canvas}
+      class="thaana-canvas"
+      aria-label={label}
+      lang="dv"
+      dir="rtl"
+      spellcheck="false"
+      value={displayed}
+      onbeforeinput={beforeInput}
+      oninput={input}
+      onkeydown={undoFallback}
+      oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true }}
+      oncompositionend={() => { composing = false; oninput(canvas.value) }}
+    ></textarea>
+  </div>
+  {#if writingView.mode !== 'edit'}
+    <div class="writing-preview" role="region" aria-label="ލިޔުން ދައްކާ ގޮތް"
+      ondblclick={editPreview}>
+      <MarkdownContent text={displayed} direction="rtl" />
+    </div>
+  {/if}
 </div>

@@ -394,3 +394,51 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 @media (prefers-reduced-motion: reduce) {
   button, .chat-resize::after { transition: none; }
 }
+
+.writing-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface);
+}
+.writing-modes button[aria-pressed="true"] { background: var(--pill); color: var(--ink); }
+.writing-body { flex: 1 0 auto; display: grid; min-inline-size: 0; }
+.writing-body.split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.writing-preview { min-inline-size: 0; }
+.writing-body.split .writing-preview {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 18px;
+}
+.markdown {
+  min-inline-size: 0;
+  font-family: var(--writing-font);
+  line-height: 1.6;
+  font-synthesis: weight style;
+  overflow-wrap: anywhere;
+}
+.markdown[dir="auto"]:dir(ltr), .markdown [dir="auto"]:dir(ltr) { font-family: var(--ui-font); }
+.markdown [dir="auto"]:dir(rtl) { font-family: var(--writing-font); }
+.writing-preview .markdown { font-size: var(--writing-size); line-height: var(--writing-leading); }
+.markdown > :first-child { margin-block-start: 0; }
+.markdown p { margin-block: .55em; }
+.markdown .literal-html { white-space: pre-wrap; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { margin-block: 1em .35em; line-height: 1.35; }
+.markdown h1 { font-size: 1.6em; }
+.markdown h2 { font-size: 1.4em; }
+.markdown h3 { font-size: 1.25em; }
+.markdown h4 { font-size: 1.12em; }
+.markdown h5, .markdown h6 { font-size: 1em; }
+.markdown blockquote { border-inline-start: 2px solid var(--line); margin-inline: 0; padding-inline-start: .75em; }
+.markdown ul, .markdown ol { padding-inline-start: 1.5em; }
+.markdown ul > .task-list-item { list-style: none; }
+.markdown .task-list-item input { margin-inline: 0 .35em; vertical-align: middle; }
+.markdown hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 1em; }
+.markdown-table { overflow-x: auto; margin-block: .8em; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: .25em .55em; }
+.markdown th { background: var(--surface); }
+.markdown pre { overflow: auto; background: var(--chrome); border-radius: 6px; padding: .65em; text-align: left; }
+.markdown code { font-family: monospace; }
+.markdown :not(pre) > code { background: var(--surface); border-radius: 3px; padding: .08em .25em; }
+.markdown a { color: var(--accent); }

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { BookOpen, Files, Keyboard, LibraryBig, Settings2, Tags, Terminal } from '@lucide/svelte'
+  import { BookOpen, Columns2, Eye, Files, Keyboard, LibraryBig, PenLine, Settings2, Tags, Terminal } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
   import ChatResize from './lib/components/ChatResize.svelte'
   import { registerLabels } from './lib/editor/registers'
   import SidebarChat from './lib/ai/SidebarChat.svelte'
   import type { InlineSelection } from './lib/api/ai'
+  import { writingView } from './lib/editor/viewMode.svelte'
   import { readSelection } from './lib/editor/selection'
   import Setup from './lib/modals/Setup.svelte'
   import { chat as assistant } from './lib/stores/chat.svelte'
@@ -55,6 +56,11 @@
     references: 'މަރުޖިޢު', templates: 'ނަމޫނާތައް', export: 'އެކްސްޕޯޓް', revision: 'ބަދަލުތަކުގެ ތާރީޚު',
     contentTypes: 'ލިޔުމުގެ ބާވަތްތައް', settings: 'ސެޓިންގްސް', setup: 'ސެޓަޕް', more: 'އިތުރު އާލާތްތައް', conflict: 'ބަދަލުތައް މުރާޖަޢާ',
   }
+  const writingModes = [
+    { mode: 'edit', icon: PenLine, label: 'ލިޔޭ', title: 'ލިޔުމަށް ބަދަލުކުރޭ' },
+    { mode: 'preview', icon: Eye, label: 'ދައްކާ', title: 'މާކްޑައުން ބަލާލާ' },
+    { mode: 'split', icon: Columns2, label: 'ދެބައި', title: 'ލިޔުމާއި ދައްކާ ގޮތް އެކުގައި' },
+  ] as const
   const moreTools = [
     { id: 'contentTypes', label: 'ބާވަތްތައް', icon: Tags },
     { id: 'templates', label: 'ނަމޫނާތައް', icon: Files },
@@ -95,7 +101,7 @@
     const documentId = editor.draft?.document.id
     if (!documentId) return
     const textarea = document.querySelector<HTMLTextAreaElement>('.canvas .thaana-canvas')
-    const selected = textarea ? readSelection(textarea) : null
+    const selected = textarea && writingView.mode !== 'preview' ? readSelection(textarea) : null
     const selection = selected && selected.start !== selected.end
       ? { start: selected.start, end: selected.end, text: selected.text } : null
     inline = { documentId, sectionId: editor.sectionId ?? '', selection, initialAction }
@@ -122,7 +128,17 @@
     else editor.editDocument({ title })
   }
 
-  function shortcuts(event: KeyboardEvent) {
+  async function shortcuts(event: KeyboardEvent) {
+    if (event.key.toLowerCase() === 'e' && (event.metaKey || event.ctrlKey) &&
+        !event.altKey && !event.shiftKey && !event.isComposing && editor.draft &&
+        !panel && !inline && !editor.locked && !studio.switching) {
+      event.preventDefault()
+      if (event.repeat) return
+      writingView.mode = writingView.mode === 'preview' ? 'edit' : 'preview'
+      await tick()
+      document.querySelector<HTMLElement>(writingView.mode === 'edit'
+        ? '.canvas .thaana-canvas' : '.writing-modes button[aria-pressed="true"]')?.focus()
+    }
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
       event.preventDefault()
       void editor.flush()
@@ -179,6 +195,14 @@
                   aria-pressed={settings.preferences.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
                   <Keyboard size={15} strokeWidth={1.75} /> ފޮނެޓިކް
                 </button>
+                <div class="writing-modes" role="group" aria-label="ލިޔުން ދައްކާ ގޮތް">
+                  {#each writingModes as { mode, icon: Icon, label, title }}
+                    <button class="ghost" type="button" {title} aria-pressed={writingView.mode === mode}
+                      onclick={() => { writingView.mode = mode }}>
+                      <Icon size={14} strokeWidth={1.75} /> {label}
+                    </button>
+                  {/each}
+                </div>
                 <div class="inline-actions" lang="en" dir="ltr" role="group" aria-label="AI writing tools">
                   {#each inlineActions as action}
                     <button class="ghost" type="button" title={action.title} onclick={() => openInline(action.id)}>

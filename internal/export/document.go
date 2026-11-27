@@ -51,7 +51,7 @@ func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 			}
 		}
 	}
-	d.paragraphs(snapshot.Body)
+	d.markdown(snapshot.Body)
 	if story := snapshot.Outline; story != nil {
 		d.section("ވާހަކައިގެ ހުލާސާ", story.Plot)
 		d.section("ވާހަކައިގެ އޮނިގަނޑު", story.Outline)
@@ -60,7 +60,7 @@ func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 		if section.Title != "" {
 			d.Blocks = append(d.Blocks, Block{Text: section.Title, Heading: 2})
 		}
-		d.paragraphs(section.Body)
+		d.markdown(section.Body)
 	}
 	if snapshot.Letter != nil && snapshot.Letter.Closing != "" {
 		d.Blocks = append(d.Blocks, Block{Text: snapshot.Letter.Closing, Closing: true})
@@ -73,15 +73,13 @@ func (d *Document) section(title, body string) {
 		return
 	}
 	d.Blocks = append(d.Blocks, Block{Text: title, Heading: 2})
-	d.paragraphs(body)
+	d.markdown(body)
 }
 
-func (d *Document) paragraphs(body string) {
+// Keep each body intact so Markdown containers can span blank lines.
+func (d *Document) markdown(body string) {
 	body = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(body)
-	paragraphs := strings.Split(body, "\n\n")
-	for _, paragraph := range paragraphs {
-		if strings.TrimSpace(paragraph) != "" {
-			d.Blocks = append(d.Blocks, Block{Text: paragraph})
-		}
+	if strings.TrimSpace(body) != "" {
+		d.Blocks = append(d.Blocks, Block{Text: body})
 	}
 }
