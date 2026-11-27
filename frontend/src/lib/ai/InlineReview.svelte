@@ -3,7 +3,7 @@
 
   export type SelectionAction = { action: 'rewrite'; instruction: string } |
     { action: 'translate'; language: string }
-  export type InlineCommand = AIChoice & (SelectionAction | { action: 'insert'; instruction: string })
+  export type InlineCommand = AIChoice & (SelectionAction | { action: 'insert' | 'imagine'; instruction: string })
 </script>
 
 <script lang="ts">
@@ -55,13 +55,18 @@
   let notice = $derived(error || run?.error || run?.connectionError || (!running && !reviewable
     ? (run?.status === 'cancelled' ? t('stopped') : t('noGeneratedText')) : ''))
 
-  $effect(() => { editable = reviewable && !applying })
+  $effect(() => { editable = command.action !== 'imagine' && reviewable && !applying })
 
   $effect(() => {
     const text = run?.text
     if (!prepared || !text) return
-    const replacement = text.replace(/\r\n?/g, '\n')
     const { prefix, suffix } = prepared
+    let replacement = text.replace(/\r\n?/g, '\n')
+    if (command.action === 'imagine') {
+      const before = prefix.trim() ? '\n'.repeat(Math.max(0, 2 - (prefix.match(/\n+$/)?.[0].length ?? 0))) : ''
+      const after = suffix.trim() ? '\n'.repeat(Math.max(0, 2 - (suffix.match(/^\n+/)?.[0].length ?? 0))) : ''
+      replacement = before + replacement + after
+    }
     untrack(() => onstream(prefix + replacement + suffix, prefix.length + replacement.length))
   })
 

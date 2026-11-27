@@ -19,8 +19,10 @@ type Harness struct {
 }
 
 type Model struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Image     bool   `json:"image,omitempty"`
+	ImageOnly bool   `json:"imageOnly,omitempty"`
 }
 
 var executables = map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy"}
@@ -77,11 +79,11 @@ func ListModels(ctx context.Context, id string) []Model {
 		}
 		for _, m := range catalog.Models {
 			if m.Visibility == "list" && safeModel.MatchString(m.Slug) {
-				result = append(result, Model{m.Slug, bounded(m.Label, 100)})
+				result = append(result, Model{ID: m.Slug, Label: bounded(m.Label, 100)})
 			}
 		}
 	case "claude":
-		result = append(result, Model{"sonnet", "Sonnet"}, Model{"opus", "Opus"}, Model{"haiku", "Haiku"})
+		result = append(result, Model{ID: "sonnet", Label: "Sonnet"}, Model{ID: "opus", Label: "Opus"}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
 		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
@@ -93,7 +95,7 @@ func ListModels(ctx context.Context, id string) []Model {
 			for _, line := range strings.Split(string(output), "\n") {
 				fields := strings.Fields(line)
 				if len(fields) > 0 && strings.Contains(fields[0], "-") && safeModel.MatchString(fields[0]) {
-					result = append(result, Model{fields[0], fields[0]})
+					result = append(result, Model{ID: fields[0], Label: fields[0]})
 				}
 			}
 		}

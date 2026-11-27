@@ -1,11 +1,12 @@
 <script module lang="ts">
   import {
-    CheckSquare, Code, Film, Heading1, Heading2, Heading3, Highlighter, Image, List, ListOrdered,
+    CheckSquare, Code, Film, Heading1, Heading2, Heading3, Highlighter, Image, ImagePlus, List, ListOrdered,
     Minus, Music, Quote, Sparkles, Table, Terminal,
   } from '@lucide/svelte'
 
   export const commands = [
     { token: 'ai', label: 'inlineAI', icon: Sparkles, text: '/ai ' },
+    { token: 'imagine', label: 'imagine', icon: ImagePlus, text: '/imagine ' },
     { token: 'h1', label: 'heading1', icon: Heading1, text: '# ' },
     { token: 'h2', label: 'heading2', icon: Heading2, text: '## ' },
     { token: 'h3', label: 'heading3', icon: Heading3, text: '### ' },

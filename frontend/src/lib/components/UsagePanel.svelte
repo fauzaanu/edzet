@@ -57,10 +57,13 @@
   </div>
   {#if failed}<p class="error" role="alert">{t('usageError')}</p>{/if}
   {#each usage as entry (entry.harness)}
+    {@const status = entry.harness === 'openrouter'
+      ? t(entry.available ? 'configured' : 'notConfigured')
+      : t(entry.available ? 'ready' : 'unavailable')}
     <article class="provider">
       <header>
         <span class="dot" class:ready={entry.available} role="img"
-          aria-label={t(entry.available ? 'ready' : 'unavailable')} title={t(entry.available ? 'ready' : 'unavailable')}></span>
+          aria-label={status} title={status}></span>
         <h3><bdi>{entry.label}{entry.harness === 'agy' ? ' (agy)' : ''}</bdi></h3>
         {#if entry.plan}
           <span class="badge plan" title={t('plan')}><bdi>{entry.plan === 'Local CLI' ? t('localCLI') : entry.plan}</bdi></span>

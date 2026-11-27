@@ -39,14 +39,16 @@ func usageHarness(id string) string {
 }
 
 func (r *Runner) Usage(ctx context.Context, db *store.Store) ([]HarnessUsage, error) {
-	harnesses := ListHarnesses()
+	harnesses := r.ListHarnesses()
 	usage := make([]HarnessUsage, len(harnesses))
 	var probes sync.WaitGroup
 	for i, harness := range harnesses {
 		entry := &usage[i]
 		*entry = HarnessUsage{Harness: usageHarness(harness.ID), Label: harness.Label, Available: harness.Available,
 			FiveHour: UsageWindow{Source: "local"}, Weekly: UsageWindow{Source: "local"}}
-		if harness.Available {
+		if harness.ID == openRouterID {
+			entry.Plan = "API"
+		} else if harness.Available {
 			entry.Plan = "Local CLI"
 			probes.Go(func() {
 				r.probeUsage(ctx, harness.ID, entry)

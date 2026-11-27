@@ -33,6 +33,7 @@ type Request struct {
 	Harness, Model, SessionID, Prompt string
 	ReadOnly                          bool
 	ReviewTarget                      any
+	SaveImage                         generatedImageWriter
 }
 
 type runState struct {
@@ -44,40 +45,76 @@ type runState struct {
 }
 
 type Runner struct {
-	dir      string
-	grant    Grant
-	publish  func(Event)
-	usage    *store.Store
-	mu       sync.Mutex
-	emitMu   sync.Mutex
-	runs     map[string]*runState
-	sessions map[string]Scope
-	active   map[string]*runState
-	root     context.Context
-	stop     context.CancelFunc
-	wg       sync.WaitGroup
+	dir        string
+	openRouter *openRouter
+	grant      Grant
+	publish    func(Event)
+	usage      *store.Store
+	mu         sync.Mutex
+	emitMu     sync.Mutex
+	runs       map[string]*runState
+	sessions   map[string]Scope
+	active     map[string]*runState
+	root       context.Context
+	stop       context.CancelFunc
+	wg         sync.WaitGroup
 }
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{dir: dir, grant: grant, publish: publish, runs: make(map[string]*runState),
+	return &Runner{dir: dir, openRouter: newOpenRouter(dir), grant: grant, publish: publish, runs: make(map[string]*runState),
 		sessions: make(map[string]Scope), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 }
 
+func (r *Runner) SetOpenRouterKey(key string) error { return r.openRouter.setKey(key) }
+func (r *Runner) HasOpenRouterKey() bool            { return r.openRouter.key() != "" }
+
+func (r *Runner) ListHarnesses() []Harness {
+	return append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
+}
+
+func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
+	if harness == openRouterID {
+		return r.openRouter.listModels(ctx)
+	}
+	return ListModels(ctx, harness)
+}
+
 func (r *Runner) Start(req Request) (string, error) {
-	if _, ok := executables[req.Harness]; !ok || (req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
+	_, cli := executables[req.Harness]
+	isOpenRouter := req.Harness == openRouterID
+	if (!cli && !isOpenRouter) || (req.SaveImage != nil && !isOpenRouter) ||
+		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
 	}
-	path, err := executable(req.Harness)
-	if err != nil {
-		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI CLI is not installed"}
+	var path, key string
+	if isOpenRouter {
+		key = r.openRouter.key()
+		if key == "" {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "configure an OpenRouter API key in AI Setup"}
+		}
+		if req.Model == "" || req.Model == "Default" {
+			req.Model = openRouterModel
+			if req.SaveImage != nil {
+				req.Model = openRouterImageModel
+			}
+		}
+		if strings.Contains(req.Model, key) {
+			return "", &model.Error{Code: model.ErrValidation, Message: "invalid OpenRouter model"}
+		}
+	} else {
+		var err error
+		path, err = executable(req.Harness)
+		if err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "AI CLI is not installed"}
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.root.Err() != nil || r.grant == nil {
+	if r.root.Err() != nil || (cli && r.grant == nil) {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
 	}
 	id := uuid.NewString()
@@ -95,7 +132,12 @@ func (r *Runner) Start(req Request) (string, error) {
 	go func() {
 		defer r.wg.Done()
 		defer cancel()
-		failure := r.execute(ctx, path, id, req)
+		var failure string
+		if isOpenRouter {
+			failure = r.openRouter.execute(ctx, req, key, func(event Event) { r.emit(id, event) })
+		} else {
+			failure = r.execute(ctx, path, id, req)
+		}
 		terminal := Event{Kind: "status", Status: "done"}
 		if ctx.Err() != nil {
 			terminal.Status = "cancelled"
@@ -150,6 +192,7 @@ func (r *Runner) Close() {
 	r.stop()
 	r.mu.Unlock()
 	r.wg.Wait()
+	r.openRouter.client.CloseIdleConnections()
 }
 
 func (r *Runner) emit(id string, event Event) {

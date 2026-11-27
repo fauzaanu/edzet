@@ -18,11 +18,12 @@ export function showInTopLayer(node: HTMLElement) {
 
 export function slashAt(value: string, caret: number) {
   const before = value.slice(caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1, caret)
-  const ai = /(?:^|\s)(\/ai[ \t]+)$/i.exec(before)
+  const ai = /(?:^|\s)(\/(ai|imagine)[ \t]+)$/i.exec(before)
   const command = /(?:^|\s)(\/[a-z0-9]*)$/i.exec(before)
   const match = ai ?? command
   if (!match || (value[caret] && !/\s/.test(value[caret]))) return null
-  return { start: caret - match[1].length, end: caret, text: match[1], ai: !!ai }
+  return { start: caret - match[1].length, end: caret, text: match[1],
+    action: ai ? ai[2].toLowerCase() === 'imagine' ? 'imagine' as const : 'insert' as const : null }
 }
 
 export function matchingModels<T extends { id: string }>(models: readonly T[], query: string) {

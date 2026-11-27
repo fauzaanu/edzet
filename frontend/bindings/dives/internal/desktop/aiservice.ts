@@ -31,12 +31,20 @@ export function GetUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
     return $Call.ByID(236784845);
 }
 
+export function HasOpenRouterKey(): $CancellablePromise<boolean> {
+    return $Call.ByID(1775120254);
+}
+
 export function ListHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
     return $Call.ByID(1666182242);
 }
 
 export function ListModels(harness: string): $CancellablePromise<ai$0.Model[] | null> {
     return $Call.ByID(2310957444, harness);
+}
+
+export function SetOpenRouterKey(key: string): $CancellablePromise<void> {
+    return $Call.ByID(752248534, key);
 }
 
 export function StartChat(request: app$0.ChatRequest): $CancellablePromise<string> {

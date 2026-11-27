@@ -20,7 +20,7 @@ interface LiveRun {
   settled: boolean
 }
 
-type Preference = { provider: HarnessId | ''; models: Partial<Record<HarnessId, string>> }
+type Preference = { provider: HarnessId | ''; models: Partial<Record<HarnessId, string>>; imageModel: string }
 const storageKey = 'dives.ai-defaults.v1'
 
 function readPreference(): Preference {
@@ -30,9 +30,10 @@ function readPreference(): Preference {
       provider: providers.find(item => item.id === saved?.provider)?.id ?? '',
       models: Object.fromEntries(providers.flatMap(({ id }) => typeof saved?.models?.[id] === 'string'
         ? [[id, saved.models[id]]] : [])),
+      imageModel: typeof saved?.imageModel === 'string' ? saved.imageModel : '',
     }
   } catch {
-    return { provider: '', models: {} }
+    return { provider: '', models: {}, imageModel: '' }
   }
 }
 
@@ -120,8 +121,14 @@ class Assistant {
   }
 
   modelChoices(id: HarnessId) {
-    const models = this.models[id] ?? []
+    const models = (this.models[id] ?? []).filter(model => !model.imageOnly)
     const saved = this.selectedModel(id)
+    return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
+  }
+
+  imageModelChoices() {
+    const models = (this.models.openrouter ?? []).filter(model => model.image)
+    const saved = this.preference.imageModel
     return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
   }
 
@@ -134,6 +141,11 @@ class Assistant {
   async startInline(request: InlineRequest) {
     const id = await ai.StartInlineAction(request)
     this.track(id)
+    if (request.action === 'imagine') {
+      this.preference.imageModel = request.model
+      this.savePreference()
+      return id
+    }
     const provider = providers.find(item => item.id === request.harness)
     if (provider) this.rememberChoice({ harness: provider.id, model: request.model })
     return id

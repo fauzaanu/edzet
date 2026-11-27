@@ -1,6 +1,6 @@
 <script lang="ts">
   import { i18n, t } from '../i18n.svelte'
-  import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
+  import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
@@ -53,6 +53,7 @@
   let commandDraft = $state<{
     text: string; offset: number; source: string; anchor: CaretAnchor
     harness: HarnessId | null; model: string | null
+    action: 'insert' | 'imagine'
   } | null>(null)
   let promptInput: HTMLInputElement
   let picking = $state<'provider' | 'model' | null>(null)
@@ -61,10 +62,12 @@
   let inlineBody = $state<string | null>(null)
   let inlineEditable = $state(false)
   let readOnly = $derived(!!inline && !inlineEditable)
+  let imagine = $derived(commandDraft?.action === 'imagine')
+  let imagePreview = $derived(inline?.command.action === 'imagine' && inlineBody !== null && inlineBody !== inline.source)
   let provider = $derived(providers.find(item => item.id === commandDraft?.harness))
   let defaultProvider = $derived(providers.find(item => item.id === assistant.defaultProvider))
   let models = $derived(provider ? [{ id: '', label: t('defaultModel') },
-    ...assistant.modelChoices(provider.id)] : [])
+    ...(imagine ? assistant.imageModelChoices() : assistant.modelChoices(provider.id))] : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
   let items = $derived.by((): SlashItem[] => {
     if (!commandDraft) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) })) : []
@@ -78,7 +81,9 @@
     return providers.filter(item => item.token.startsWith(query.toLowerCase())).map(item => ({
       token: item.token, label: item.label,
       detail: assistant.defaultProvider === item.id ? t('defaultModel') :
-        t(!assistant.harnesses ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing'),
+        t(!assistant.harnesses ? 'checking' : item.id === 'openrouter'
+          ? assistant.available(item.id) ? 'configured' : 'notConfigured'
+          : assistant.available(item.id) ? 'installed' : 'missing'),
       disabled: !assistant.available(item.id),
     }))
   })
@@ -310,7 +315,7 @@
     }
     acceptInput(canvas.value)
     syncSlash(true)
-    if (slash?.ai && inputType === 'insertText' && data === ' ') beginCommand(slash)
+    if (slash?.action && inputType === 'insertText' && data === ' ') beginCommand(slash, slash.action)
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     queuePosition()
   }
@@ -505,8 +510,8 @@
     const { start, end } = slash
     const block = commandMatches[index]
     if (!block) return
-    if (block.token === 'ai') {
-      beginCommand(slash)
+    if (block.token === 'ai' || block.token === 'imagine') {
+      beginCommand(slash, block.token === 'imagine' ? 'imagine' : 'insert')
       return
     }
     if ('media' in block) {
@@ -638,12 +643,19 @@
     return false
   }
 
-  function beginCommand(trigger: NonNullable<typeof slash>) {
+  function beginCommand(trigger: NonNullable<typeof slash>, action: 'insert' | 'imagine') {
     const { start, end } = trigger
     const position = caretAnchor(start) ?? slashAnchor
     if (!position) return
+    const image = action === 'imagine'
+    if (image && !assistant.available('openrouter')) {
+      replaceText({ start, end, text: '', from: 0, to: 0 })
+      onsetup()
+      return
+    }
     const before = canvas.value
-    commandDraft = { text: '', offset: start, harness: null, model: null,
+    commandDraft = { action, text: '', offset: start, harness: image ? 'openrouter' : null,
+      model: image ? assistant.preference.imageModel : null,
       source: before.slice(0, start) + before.slice(end), anchor: position }
     picking = null
     active = -1
@@ -666,7 +678,7 @@
     }
     if (draft.harness && draft.model === null) {
       const token = /^(\S+)\s+/.exec(input)?.[1]
-      const model = token && typedModel(draft.harness, token)
+      const model = token && typedModel(draft.harness, token, draft.action === 'imagine')
       if (model) {
         draft.model = model.id
         input = input.slice(token.length).trimStart()
@@ -676,10 +688,14 @@
     if (promptInput.value !== input) promptInput.value = input
   }
 
-  function typedModel(harness: HarnessId, token: string) {
-    const choices = [{ id: '' }, ...assistant.modelChoices(harness)]
+  function typedModel(harness: HarnessId, token: string, image: boolean) {
+    const choices = [{ id: '' }, ...(image ? assistant.imageModelChoices() : assistant.modelChoices(harness))]
     const discovered = choices.find(item => (item.id || 'default').toLowerCase() === token.toLowerCase())
     if (discovered) return discovered
+    if (harness === 'openrouter') {
+      if (!image && /^[a-z\d][a-z\d._-]*\/[a-z\d][a-z\d._:-]*$/i.test(token)) return { id: token }
+      return
+    }
     // A model can be used before the CLI catalog refreshes.
     const modelName = /^(?:gemini-|gpt-|claude-|o[1-9](?:-|$))[a-z0-9._:/-]*(?:\[1m\])?$/i
     if (modelName.test(token)) return { id: token }
@@ -687,6 +703,7 @@
 
   function changeChoice(choice: 'provider' | 'model') {
     if (!commandDraft) return
+    if (choice === 'provider' && commandDraft.action === 'imagine') return
     if (choice === 'provider') commandDraft.harness = null
     commandDraft.model = null
     picking = choice
@@ -759,7 +776,7 @@
       let model = draft.model
       if (model === null && (draft.harness || typedProvider)) {
         const token = /^\S+/.exec(prompt)?.[0]
-        const match = token && typedModel(harness, token)
+        const match = token && typedModel(harness, token, draft.action === 'imagine')
         if (match) {
           model = match.id
           prompt = prompt.slice(token.length).trimStart()
@@ -774,8 +791,9 @@
       if (!editing) return
       const offset = editing.start + draft.offset
       const caret: TextSelection = { start: offset, end: offset, text: '', direction: 'none' }
-      inline = { command: { action: 'insert', harness, instruction: prompt,
-        model: model ?? assistant.selectedModel(harness) }, source: body, caret }
+      inline = { command: { action: draft.action, harness, instruction: prompt,
+        model: model ?? (draft.action === 'imagine' ? assistant.preference.imageModel : assistant.selectedModel(harness)) },
+        source: body, caret }
       closeCommand(true)
     } finally {
       launching = false
@@ -850,13 +868,14 @@
     inlineBody = next
     const local = offset - editing.start
     await tick()
-    if (inlineBody !== next || !canvas?.isConnected) return
+    if (imagePreview || inlineBody !== next || !canvas?.isConnected) return
     canvas.setSelectionRange(local, local)
     revealCaret()
   }
 
   async function closeInline(kept: boolean) {
     if (!inline || !editing) return
+    const imageOffset = inline.command.action === 'imagine' ? inline.caret.start : null
     const local = readSelection(canvas)
     const caret = kept
       ? { ...local, start: editing.start + local.start, end: editing.start + local.end }
@@ -865,6 +884,11 @@
     inline = null
     inlineBody = null
     inlineEditable = false
+    if (kept && imageOffset !== null) {
+      const imageStart = imageOffset + (body.slice(imageOffset).match(/^\s*/)?.[0].length ?? 0)
+      await focusBlock(imageStart)
+      return
+    }
     const block = markdownBlocks(body, references).find(item => item.start <= caret.start && item.end >= caret.end)
     if (block) await editBlock(block, caret.start - block.start, caret.end - block.start, caret.direction)
     else await startEmptyBlock(Math.min(caret.end, body.length))
@@ -950,7 +974,7 @@
 
 
 {#snippet activeBlock()}
-  <div class="grow-text writing-input">
+  <div class="grow-text writing-input" hidden={imagePreview}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
     <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
     <textarea
@@ -1010,6 +1034,11 @@
       </div>
     {/if}
   </div>
+  {#if imagePreview}
+    <div class="writing-preview">
+      <MarkdownContent text={displayed} direction={writingView.direction} vaultMedia />
+    </div>
+  {/if}
 {/snippet}
 
 <div class="writing-body" bind:this={writingBody} lang={language} dir={writingView.direction}>
@@ -1046,11 +1075,21 @@
 
 
 {#snippet commandBar()}
-  <div class="slash-command" dir={i18n.direction} lang={i18n.language} role="group" aria-label={t('aiCommand')} onfocusout={event => {
+  <div class="slash-command" dir={imagine ? 'ltr' : i18n.direction} lang={imagine ? 'en' : i18n.language}
+    role="group" aria-label={imagine ? 'Generate image' : t('aiCommand')} onfocusout={event => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) closeCommand(false)
   }}>
-    <span class="chip ai-chip"><Sparkles size={13} strokeWidth={1.75} /> AI</span>
-    {#if provider}
+    {#if imagine}
+      <button class="chip model-chip" type="button"
+        title={'OpenRouter image model · ' + (commandDraft?.model || 'Default')}
+        aria-label="Change image model" onmousedown={event => event.preventDefault()}
+        onkeydown={closeCommandOnEscape} onclick={() => changeChoice('model')}>
+        <ImagePlus size={13} strokeWidth={1.75} /> OpenRouter · {commandDraft?.model || 'Default'}
+      </button>
+    {:else}
+      <span class="chip ai-chip"><Sparkles size={13} strokeWidth={1.75} /> AI</span>
+    {/if}
+    {#if provider && !imagine}
       <button class="chip" type="button" title={t('changeProvider')} onmousedown={event => event.preventDefault()}
         onkeydown={closeCommandOnEscape} onclick={() => changeChoice('provider')}>
         {provider.token}
@@ -1063,20 +1102,22 @@
           {commandDraft.model || 'Default'}
         </button>
       {/if}
-    {:else if defaultProvider && picking !== 'provider'}
+    {:else if !imagine && defaultProvider && picking !== 'provider'}
       <button class="chip implicit" type="button" title={t('chooseProvider')}
         onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
         onclick={() => changeChoice('provider')}>
         {defaultProvider.token} · {assistant.selectedModel(defaultProvider.id) || 'Default'}
       </button>
     {/if}
-    <input bind:this={promptInput} aria-label={t('aiPrompt')} placeholder={t('writePrompt')}
-      dir="auto" spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
+    <input bind:this={promptInput} aria-label={imagine ? 'Image prompt' : t('aiPrompt')}
+      placeholder={imagine ? 'Describe an image' : t('writePrompt')}
+      dir={imagine ? 'ltr' : 'auto'} spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
       role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
       aria-controls={items.length ? menuId : undefined}
       aria-activedescendant={activeItem >= 0 ? menuId + '-' + activeItem : undefined}
       use:focusCommand oninput={event => updateCommand(event.currentTarget.value)} onkeydown={commandKey} />
-    <button type="button" class="primary send" aria-label={t('sendPrompt')} title={t('sendPrompt')}
+    <button type="button" class="primary send" aria-label={imagine ? 'Generate image' : t('sendPrompt')}
+      title={imagine ? 'Generate image' : t('sendPrompt')}
       onmousedown={event => event.preventDefault()} disabled={!commandDraft?.text.trim()}
       onkeydown={closeCommandOnEscape} onclick={() => void launchAI()}>↵</button>
   </div>
@@ -1153,4 +1194,5 @@
   .slash-command input:focus-visible { outline-offset: -2px; }
   .send { flex: none; inline-size: 28px; min-block-size: 28px; padding: 0; }
   .command-error { margin: 4px 8px; }
+  .writing-input[hidden] { display: none; }
 </style>

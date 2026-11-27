@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { onMount } from 'svelte'
-  import { providers, type HarnessId } from '../ai/providers'
+  import { localProviders, providers, type HarnessId } from '../ai/providers'
+  import { ai } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { workspace } from '../api/workspace'
   import { assistant } from '../stores/assistant.svelte'
@@ -10,6 +11,10 @@
   let ready = $state<boolean | null>(null)
   let error = $state('')
   let checking = $state(false)
+  let key = $state('')
+  let configured = $state<boolean | null>(null)
+  let savingKey = $state(false)
+  let keyError = $state('')
 
   let modelProvider = $derived(assistant.preference.provider || assistant.defaultProvider)
   let models = $derived(modelProvider ? assistant.modelChoices(modelProvider) : [])
@@ -21,8 +26,9 @@
     checking = true
     error = ''
     try {
-      const [result] = await Promise.all([workspace.GetWorkspace(), assistant.detect()])
+      const [result, hasKey] = await Promise.all([workspace.GetWorkspace(), ai.HasOpenRouterKey(), assistant.detect()])
       ready = result.ready
+      configured = hasKey
       if (refreshModels && modelProvider && assistant.available(modelProvider)) {
         await assistant.discover(modelProvider, true)
       }
@@ -30,6 +36,22 @@
       error = errorMessage(cause)
     } finally {
       checking = false
+    }
+  }
+
+  async function saveKey(clear = false) {
+    if (savingKey || (!clear && !key.trim())) return
+    savingKey = true
+    keyError = ''
+    try {
+      await ai.SetOpenRouterKey(clear ? '' : key)
+      key = ''
+      configured = await ai.HasOpenRouterKey()
+      await assistant.detect()
+    } catch {
+      keyError = t('openRouterKeyError')
+    } finally {
+      savingKey = false
     }
   }
 
@@ -41,6 +63,19 @@
     <h3>{t('workspace')}</h3>
     <p role="status">{checking ? t('checking') : ready ? t('ready') : t('unavailable')}</p>
     {#if error}<p role="alert">{error}</p>{/if}
+  </section>
+  <section>
+    <h3>OpenRouter</h3>
+    <p role="status">{t(configured === null ? 'checking' : configured ? 'configured' : 'notConfigured')}</p>
+    <form class="key-form" onsubmit={event => { event.preventDefault(); void saveKey() }}>
+      <label>{t('apiKey')}
+        <input type="password" dir="ltr" autocomplete="new-password" spellcheck="false"
+          maxlength="4096" bind:value={key} disabled={savingKey} />
+      </label>
+      <button type="submit" disabled={savingKey || !key.trim()}>{t('save')}</button>
+      <button type="button" disabled={savingKey || !configured} onclick={() => void saveKey(true)}>{t('clearKey')}</button>
+    </form>
+    {#if keyError}<p role="alert">{keyError}</p>{/if}
   </section>
   <div class="defaults">
     <label>{t('defaultProvider')}
@@ -68,7 +103,7 @@
   <section>
     <h3>{t('localCLIs')}</h3>
     <ul>
-      {#each providers as provider (provider.id)}
+      {#each localProviders as provider (provider.id)}
         <li>
           <bdi>{provider.label} <code>{provider.token}</code></bdi>
           <span>{t(!assistant.harnesses ? 'unknown' : assistant.available(provider.id) ? 'installed' : 'missing')}</span>
@@ -95,6 +130,9 @@
   .setup { display: grid; gap: 12px; }
   h3 { margin: 0 0 6px; font-size: 1rem; }
   .defaults { display: grid; gap: 8px; }
+  .key-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+  .key-form label { flex: 1 1 12rem; }
+  .key-form input { display: block; inline-size: 100%; }
   select { inline-size: 100%; }
   ul { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
   li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }

@@ -12,12 +12,14 @@ type AIService struct{ service *app.AI }
 
 func NewAIService(service *app.AI) *AIService { return &AIService{service: service} }
 
-func (s *AIService) ListHarnesses() []ai.Harness { return ai.ListHarnesses() }
+func (s *AIService) ListHarnesses() []ai.Harness       { return s.service.ListHarnesses() }
+func (s *AIService) HasOpenRouterKey() bool            { return s.service.HasOpenRouterKey() }
+func (s *AIService) SetOpenRouterKey(key string) error { return s.service.SetOpenRouterKey(key) }
 func (s *AIService) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	return s.service.GetUsage(ctx)
 }
 func (s *AIService) ListModels(ctx context.Context, harness string) []ai.Model {
-	return ai.ListModels(ctx, harness)
+	return s.service.ListModels(ctx, harness)
 }
 func (s *AIService) StartChat(ctx context.Context, request app.ChatRequest) (string, error) {
 	return s.service.StartChat(ctx, request)

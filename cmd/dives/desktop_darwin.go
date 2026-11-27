@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 
@@ -85,7 +86,9 @@ func runDesktop() error {
 	})
 	defer closeWorkspace()
 	desktopApp = application.New(application.Options{
-		Name:         "Dives",
+		Name: "Dives",
+		// Wails debug logs include binding arguments such as the OpenRouter key.
+		LogLevel:     slog.LevelInfo,
 		MarshalError: marshalWorkspaceError,
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{

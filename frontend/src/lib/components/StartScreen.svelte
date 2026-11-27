@@ -46,7 +46,9 @@
       <div class="status-row" role="group" aria-label={t('aiSetup')}>
         {#each providers as item (item.id)}
           {@const status = t(!assistant.harnesses && !assistant.detectionError
-            ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing')}
+            ? 'checking' : item.id === 'openrouter'
+              ? assistant.available(item.id) ? 'configured' : 'notConfigured'
+              : assistant.available(item.id) ? 'installed' : 'missing')}
           <span class="provider" title={status}>
             <span class="dot" class:ready={assistant.available(item.id)} aria-hidden="true"></span>
             <bdi>{item.label}{item.id === 'antigravity' ? ' (agy)' : ''}</bdi><span class="sr-only"> {status}</span>

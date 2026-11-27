@@ -9,6 +9,7 @@ import (
 	"dives/internal/ai"
 	"dives/internal/model"
 	"dives/internal/store"
+	"dives/internal/vault"
 )
 
 type ChatRequest struct {
@@ -63,6 +64,13 @@ func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
 }
 
+func (a *AI) SetOpenRouterKey(key string) error { return a.runner.SetOpenRouterKey(key) }
+func (a *AI) HasOpenRouterKey() bool            { return a.runner.HasOpenRouterKey() }
+func (a *AI) ListHarnesses() []ai.Harness       { return a.runner.ListHarnesses() }
+func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
+	return a.runner.ListModels(ctx, harness)
+}
+
 func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error) {
 	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
 		return "", invalid("enter a chat message up to 1 MiB")
@@ -88,7 +96,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		if selection == nil || selection.Start >= selection.End || strings.TrimSpace(selection.Text) == "" {
 			return "", invalid("select text to translate")
 		}
-	case "insert":
+	case "insert", "imagine":
 		selection := request.Target.Selection
 		if selection == nil || selection.Start != selection.End || selection.Text != "" {
 			return "", invalid("inline insertion requires a caret position")
@@ -110,27 +118,44 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	if request.Scope.ProjectID != "" && request.Scope.ProjectID != scope.ProjectID {
 		return "", invalid("inline target belongs to a different project")
 	}
-	writingContext, err := a.writingContext(ctx, scope)
-	if err != nil {
-		return "", err
-	}
-	if request.Action == "insert" {
-		body := d.Body
-		if section != nil {
-			body = section.Body
-		}
-		offset, _, _ := selectionBounds(body, request.Target.Selection.Start, request.Target.Selection.End)
-		source = body[:offset] + "\n[Insert here]\n" + body[offset:]
-	}
 	// Copy the selection before retaining it as the review target.
 	target := request.Target
 	if target.Selection != nil {
 		selection := *target.Selection
 		target.Selection = &selection
 	}
-	return a.runner.Start(ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
-		Prompt:       ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source),
-		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}})
+	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
+		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
+	if request.Action == "imagine" {
+		folder, err := a.workspace.GetOpenFolder(ctx)
+		if err != nil || folder.Path == "" || folder.Workspace.ID != scope.ProjectID {
+			return "", invalid("open the document's vault to generate an image")
+		}
+		run.Prompt = strings.TrimSpace(request.Instruction)
+		run.SaveImage = func(ctx context.Context, filename, encoded string) (string, error) {
+			return a.workspace.importMedia(folder.Path, func(disk *vault.Disk) (string, error) {
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				return disk.ImportMediaBytes(filename, encoded)
+			})
+		}
+	} else {
+		writingContext, err := a.writingContext(ctx, scope)
+		if err != nil {
+			return "", err
+		}
+		if request.Action == "insert" {
+			body := d.Body
+			if section != nil {
+				body = section.Body
+			}
+			offset, _, _ := selectionBounds(body, request.Target.Selection.Start, request.Target.Selection.End)
+			source = body[:offset] + "\n[Insert here]\n" + body[offset:]
+		}
+		run.Prompt = ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source)
+	}
+	return a.runner.Start(run)
 }
 
 func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
@@ -149,8 +174,13 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 	if !ok {
 		return model.Document{}, invalid("AI run has no inline review")
 	}
-	if request.ReplaceBody && reviewed.action == "translate" {
-		return model.Document{}, invalid("translation can replace only the selected text")
+	if request.ReplaceBody {
+		switch reviewed.action {
+		case "translate":
+			return model.Document{}, invalid("translation can replace only the selected text")
+		case "imagine":
+			return model.Document{}, invalid("image generation can only insert at the reviewed position")
+		}
 	}
 	return a.workspace.applyInline(ctx, reviewed.target, request.Text, request.ReplaceBody)
 }

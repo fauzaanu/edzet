@@ -35,6 +35,8 @@ export interface HarnessUsage {
 export interface Model {
     "id": string;
     "label": string;
+    "image"?: boolean;
+    "imageOnly"?: boolean;
 }
 
 export interface Run {
