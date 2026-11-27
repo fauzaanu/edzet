@@ -29,11 +29,11 @@ func getDocument(ctx context.Context, db reader, id string) (model.Document, err
 }
 
 func (s *Store) GetDocument(ctx context.Context, id string) (model.Document, error) {
-	return getDocument(ctx, s.db, id)
+	return getDocument(ctx, s.reader(), id)
 }
 
 func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
-	return list(ctx, s.db, scanDocument, visibleDocuments+"SELECT "+documentColumns+
+	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+
 		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? ORDER BY position, id", projectID, folderID)
 }
 
@@ -122,7 +122,7 @@ func getLetter(ctx context.Context, db reader, id string) (model.LetterMetadata,
 }
 
 func (s *Store) GetLetter(ctx context.Context, id string) (model.LetterMetadata, error) {
-	return getLetter(ctx, s.db, id)
+	return getLetter(ctx, s.reader(), id)
 }
 
 func saveLetter(ctx context.Context, tx *sql.Tx, m model.LetterMetadata) error {
@@ -155,7 +155,7 @@ func getOutline(ctx context.Context, db reader, id string) (model.StoryOutline, 
 }
 
 func (s *Store) GetOutline(ctx context.Context, id string) (model.StoryOutline, error) {
-	return getOutline(ctx, s.db, id)
+	return getOutline(ctx, s.reader(), id)
 }
 
 func (s *Store) UpdateOutline(ctx context.Context, o model.StoryOutline, expected int) (model.Document, error) {
@@ -181,11 +181,11 @@ func listSections(ctx context.Context, db reader, id string) ([]model.Section, e
 }
 
 func (s *Store) ListSections(ctx context.Context, id string) ([]model.Section, error) {
-	return listSections(ctx, s.db, id)
+	return listSections(ctx, s.reader(), id)
 }
 
 func (s *Store) GetSection(ctx context.Context, id string) (model.Section, error) {
-	return scanSection(s.db.QueryRowContext(ctx, visibleDocuments+"SELECT "+sectionColumns+` FROM sections
+	return scanSection(s.reader().QueryRowContext(ctx, visibleDocuments+"SELECT "+sectionColumns+` FROM sections
 		WHERE id = ? AND deleted_at IS NULL AND document_id IN (SELECT id FROM visible_documents)`, id))
 }
 
@@ -292,9 +292,9 @@ func scanRevision(row scanner) (model.Revision, error) {
 }
 
 func (s *Store) GetRevision(ctx context.Context, id string) (model.Revision, error) {
-	return scanRevision(s.db.QueryRowContext(ctx, "SELECT "+revisionColumns+" FROM revisions WHERE id = ?", id))
+	return scanRevision(s.reader().QueryRowContext(ctx, "SELECT "+revisionColumns+" FROM revisions WHERE id = ?", id))
 }
 
 func (s *Store) ListRevisions(ctx context.Context, documentID string) ([]model.Revision, error) {
-	return list(ctx, s.db, scanRevision, "SELECT "+revisionColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at, id", documentID)
+	return list(ctx, s.reader(), scanRevision, "SELECT "+revisionColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at, id", documentID)
 }

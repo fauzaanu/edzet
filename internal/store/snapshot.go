@@ -1,0 +1,127 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"dives/internal/model"
+)
+
+// SavedSnapshot reads the complete aggregate inside one SQLite transaction.
+func (s *Store) SavedSnapshot(ctx context.Context, id string) (model.DocumentSnapshot, error) {
+	var snapshot model.DocumentSnapshot
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		d, err := getDocument(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		snapshot, err = captureSnapshot(ctx, tx, d)
+		return err
+	})
+	return snapshot, err
+}
+
+func (s *Store) ApplyTemplate(ctx context.Context, request model.TemplateApplication) (model.Document, error) {
+	var result model.Document
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		scoped := &Store{tx: tx}
+		template, err := scoped.Templates().Get(ctx, request.TemplateID)
+		if err != nil {
+			return err
+		}
+		if template.ProjectID != nil && *template.ProjectID != request.ProjectID {
+			return failure(model.ErrValidation, "template must be shared or belong to the project")
+		}
+		var snapshot model.DocumentSnapshot
+		if err := json.Unmarshal(template.Content, &snapshot); err != nil {
+			return err
+		}
+		if request.Title != nil {
+			snapshot.Title = *request.Title
+		}
+		result, err = scoped.CreateDocument(ctx, model.Document{
+			ProjectID: request.ProjectID, FolderID: request.FolderID, Position: request.Position,
+			Kind: snapshot.Kind, Title: snapshot.Title, Body: snapshot.Body, StyleID: snapshot.StyleID,
+		})
+		if err != nil {
+			return err
+		}
+		return applySnapshotDetails(ctx, tx, result.ID, snapshot, false)
+	})
+	return result, err
+}
+
+func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreRequest) (model.Document, [2]string, error) {
+	var result model.Document
+	var revisionIDs [2]string
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		scoped := &Store{tx: tx}
+		revision, err := scoped.GetRevision(ctx, request.RevisionID)
+		if err != nil {
+			return err
+		}
+		if revision.DocumentID != request.ID {
+			return failure(model.ErrValidation, "revision belongs to a different document")
+		}
+		before, err := scoped.CreateSnapshot(ctx, request.ID, request.Version, "Before restore", model.RevisionRestore)
+		if err != nil {
+			return err
+		}
+		revisionIDs[0] = before.ID
+		err = scoped.editDocument(ctx, request.ID, request.Version, revision.Snapshot.Kind, func(tx *sql.Tx, current model.Document) error {
+			snapshot := revision.Snapshot
+			if err := validateStyle(ctx, tx, current.ProjectID, snapshot.StyleID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, style_id = ? WHERE id = ?",
+				snapshot.Title, snapshot.Body, snapshot.StyleID, current.ID); err != nil {
+				return err
+			}
+			return applySnapshotDetails(ctx, tx, current.ID, snapshot, true)
+		}, &result)
+		if err != nil {
+			return err
+		}
+		after, err := scoped.CreateSnapshot(ctx, result.ID, result.Version, "Restored revision", model.RevisionRestore)
+		revisionIDs[1] = after.ID
+		return err
+	})
+	return result, revisionIDs, err
+}
+
+func applySnapshotDetails(ctx context.Context, tx *sql.Tx, id string, snapshot model.DocumentSnapshot, restore bool) error {
+	switch snapshot.Kind {
+	case model.DocumentLetter:
+		letter := *snapshot.Letter
+		letter.DocumentID = id
+		return saveLetter(ctx, tx, letter)
+	case model.DocumentStory:
+		if _, err := tx.ExecContext(ctx, "UPDATE story_outlines SET plot = ?, outline = ? WHERE document_id = ?", snapshot.Outline.Plot, snapshot.Outline.Outline, id); err != nil {
+			return err
+		}
+		now := timestamp()
+		if restore {
+			if _, err := tx.ExecContext(ctx, "UPDATE sections SET deleted_at = ?, updated_at = ? WHERE document_id = ? AND deleted_at IS NULL", now, now, id); err != nil {
+				return err
+			}
+		}
+		for position, section := range snapshot.Sections {
+			if restore {
+				result, err := tx.ExecContext(ctx, `UPDATE sections SET kind = ?, title = ?, body = ?, position = ?,
+     updated_at = ?, deleted_at = NULL WHERE id = ? AND document_id = ?`,
+					section.Kind, section.Title, section.Body, position, now, section.ID, id)
+				if err := requireRow(result, err); err != nil {
+					return err
+				}
+			} else {
+				record := newRecord()
+				if _, err := tx.ExecContext(ctx, "INSERT INTO sections ("+sectionColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+					record.ID, id, section.Kind, section.Title, section.Body, position, now, now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}

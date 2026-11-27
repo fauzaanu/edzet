@@ -9,6 +9,66 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
+export function Batch(commands: model$0.Command[] | null): $CancellablePromise<model$0.WorkspaceChangedEvent> {
+    return $Call.ByID(4258508353, commands);
+}
+
+export function CreateFolder(item: model$0.Folder): $CancellablePromise<model$0.Folder> {
+    return $Call.ByID(2054532835, item);
+}
+
+export function CreateProject(item: model$0.Project): $CancellablePromise<model$0.Project> {
+    return $Call.ByID(1076106660, item);
+}
+
+export function DeleteFolder(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
+    return $Call.ByID(2979611384, id, version);
+}
+
+export function DeleteProject(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
+    return $Call.ByID(2880029409, id, version);
+}
+
+export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
+    return $Call.ByID(2983090729, id);
+}
+
+export function GetProject(id: string): $CancellablePromise<model$0.Project> {
+    return $Call.ByID(2143656962, id);
+}
+
+export function GetSettings(): $CancellablePromise<model$0.Setting[] | null> {
+    return $Call.ByID(3204160148);
+}
+
 export function GetWorkspace(): $CancellablePromise<model$0.Workspace> {
     return $Call.ByID(1769046394);
+}
+
+export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
+    return $Call.ByID(2048822800, projectID, parentID);
+}
+
+export function ListProjects(): $CancellablePromise<model$0.Project[] | null> {
+    return $Call.ByID(4170904405);
+}
+
+export function MoveFolder(move: model$0.FolderMove): $CancellablePromise<model$0.Folder> {
+    return $Call.ByID(1490999798, move);
+}
+
+export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise<model$0.Folder[] | null> {
+    return $Call.ByID(4099589831, order);
+}
+
+export function UpdateFolder(item: model$0.Folder, version: number): $CancellablePromise<model$0.Folder> {
+    return $Call.ByID(3736132334, item, version);
+}
+
+export function UpdateProject(item: model$0.Project, version: number): $CancellablePromise<model$0.Project> {
+    return $Call.ByID(3379067679, item, version);
+}
+
+export function UpdateSettings(updates: model$0.SettingUpdate[] | null): $CancellablePromise<model$0.Setting[] | null> {
+    return $Call.ByID(4215175755, updates);
 }

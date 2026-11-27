@@ -24,7 +24,26 @@ var initialMigration string
 
 const schemaVersion = 1
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	tx *sql.Tx
+}
+
+func (s *Store) reader() reader {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}
+
+// Atomic provides a transaction-scoped store. The callback must return any
+// command error and must not retain the scoped store after returning.
+func (s *Store) Atomic(ctx context.Context, fn func(*Store) error) error {
+	if s.tx != nil {
+		return failure(model.ErrValidation, "nested workspace transactions are unavailable")
+	}
+	return s.write(ctx, func(tx *sql.Tx) error { return fn(&Store{db: s.db, tx: tx}) })
+}
 
 func DefaultDirectory() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -99,7 +118,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 	var workspace model.Workspace
-	err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&workspace.SchemaVersion)
+	err := s.reader().QueryRowContext(ctx, "PRAGMA user_version").Scan(&workspace.SchemaVersion)
 	workspace.Ready = err == nil && workspace.SchemaVersion == schemaVersion
 	return workspace, err
 }
@@ -206,6 +225,9 @@ func list[T any](ctx context.Context, db reader, scan func(scanner) (T, error), 
 }
 
 func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
+	if s.tx != nil {
+		return classify(fn(s.tx))
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return classify(err)

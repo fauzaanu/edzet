@@ -59,10 +59,18 @@ func validateTemplate(template model.Template) error {
 		if snapshot.Letter == nil || (snapshot.Letter.Variant != model.LetterOfficial && snapshot.Letter.Variant != model.LetterPersonal) {
 			return failure(model.ErrValidation, "letter templates require a letter variant")
 		}
+	case model.DocumentEssay, model.DocumentArticle, model.DocumentNote:
 	case model.DocumentStory:
+		for _, section := range snapshot.Sections {
+			if section.Kind != model.SectionChapter && section.Kind != model.SectionPlain {
+				return failure(model.ErrValidation, "invalid template section kind")
+			}
+		}
 		if snapshot.Outline == nil {
 			return failure(model.ErrValidation, "story templates require a story outline")
 		}
+	default:
+		return failure(model.ErrValidation, "invalid template document kind")
 	}
 	if (snapshot.Kind != model.DocumentLetter && snapshot.Letter != nil) ||
 		(snapshot.Kind != model.DocumentStory && (snapshot.Outline != nil || len(snapshot.Sections) != 0)) {
@@ -90,12 +98,12 @@ func (l Library[T]) get(ctx context.Context, db reader, id string) (T, error) {
 }
 
 func (l Library[T]) Get(ctx context.Context, id string) (T, error) {
-	return l.get(ctx, l.store.db, id)
+	return l.get(ctx, l.store.reader(), id)
 }
 
 // List includes shared records and, if specified, records for projectID.
 func (l Library[T]) List(ctx context.Context, projectID *string) ([]T, error) {
-	return list(ctx, l.store.db, l.scan, l.selectVisible()+" AND (project_id IS NULL OR project_id = ?) ORDER BY "+
+	return list(ctx, l.store.reader(), l.scan, l.selectVisible()+" AND (project_id IS NULL OR project_id = ?) ORDER BY "+
 		l.fields[0]+", id", projectID)
 }
 
@@ -173,4 +181,29 @@ func (l Library[T]) Delete(ctx context.Context, id string, expected int) error {
 		record, _, _ := l.values(&item)
 		return markDeleted(ctx, tx, l.table, id, record.Version, expected)
 	})
+}
+
+// DeleteStyle clears active assignments so documents and project defaults remain
+// editable. Snapshots retain their historical style ID.
+func (s *Store) DeleteStyle(ctx context.Context, id string, version int) ([]model.Project, []model.Document, error) {
+	var projects []model.Project
+	var documents []model.Document
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		scoped := &Store{tx: tx}
+		if err := scoped.Styles().Delete(ctx, id, version); err != nil {
+			return err
+		}
+		var err error
+		projects, err = list(ctx, tx, scanProject, `UPDATE projects SET default_style_id = NULL,
+   version = version + 1, updated_at = ? WHERE default_style_id = ? AND deleted_at IS NULL
+   RETURNING `+projectColumns, timestamp(), id)
+		if err != nil {
+			return err
+		}
+		documents, err = list(ctx, tx, scanDocument, visibleDocuments+`UPDATE documents SET style_id = NULL,
+   version = version + 1, updated_at = ? WHERE style_id = ? AND id IN (SELECT id FROM visible_documents)
+   RETURNING `+documentColumns, timestamp(), id)
+		return err
+	})
+	return projects, documents, err
 }

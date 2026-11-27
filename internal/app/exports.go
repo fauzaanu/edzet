@@ -1,0 +1,238 @@
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"dives/internal/export"
+	"dives/internal/model"
+
+	"github.com/google/uuid"
+)
+
+const MaxInlineExport = 8 << 20
+
+type Exports struct {
+	workspace    *Workspace
+	workspaceDir string
+}
+
+type SaveDialog func(filename string, format export.FormatInfo) (string, error)
+
+func NewExports(workspace *Workspace, workspaceDir string) *Exports {
+	return &Exports{workspace: workspace, workspaceDir: workspaceDir}
+}
+
+// ExportDocument returns bounded inline content or writes a new artifact to
+// the workspace-owned exports directory.
+func (s *Exports) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
+	return s.export(ctx, request, nil)
+}
+
+// ExportWithDialog grants a path directly from the desktop's native chooser.
+func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {
+	return s.export(ctx, request, choose)
+}
+
+func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {
+	format, err := export.Format(request.Format)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	destination := request.Destination
+	if destination != "" && (!safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), format.Extension)) {
+		return model.ExportResult{}, invalid("destination must be a relative export filename with extension %s", format.Extension)
+	}
+	snapshot, err := s.workspace.store.SavedSnapshot(ctx, request.DocumentID)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	result := model.ExportResult{Format: request.Format, Filename: suggestedName(snapshot.Title) + format.Extension, MediaType: format.MediaType}
+	selected := destination == "" && choose != nil
+	if selected {
+		destination, err = choose(result.Filename, format)
+		if err != nil {
+			return model.ExportResult{}, err
+		}
+		if destination == "" {
+			result.Cancelled = true
+			return result, nil
+		}
+		if !strings.EqualFold(filepath.Ext(destination), format.Extension) {
+			return model.ExportResult{}, invalid("selected filename must use extension %s", format.Extension)
+		}
+	}
+	data, err := export.Render(ctx, export.FromSnapshot(snapshot), request.Format)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	switch {
+	case selected:
+		err = writeSelectedExport(destination, data)
+	case destination != "":
+		err = s.writeWorkspaceExport(destination, data)
+	default:
+		if len(data) > MaxInlineExport {
+			return model.ExportResult{}, invalid("export is too large to return inline")
+		}
+		result.Encoding = "utf-8"
+		result.Content = string(data)
+		if format.Binary {
+			result.Encoding = "base64"
+			result.Content = base64.StdEncoding.EncodeToString(data)
+		}
+	}
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	result.Path = destination
+	if destination != "" {
+		result.Filename = filepath.Base(destination)
+	}
+	return result, nil
+}
+
+func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
+	snapshot, err := s.workspace.store.SavedSnapshot(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	markup, err := export.HTML(export.FromSnapshot(snapshot))
+	if err != nil {
+		return false, err
+	}
+	return export.PrintHTML(markup)
+}
+
+func suggestedName(title string) string {
+	var name strings.Builder
+	for _, r := range title {
+		if strings.ContainsRune("/\\:*?\"<>|", r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if name.Len() > 150 {
+			break
+		}
+		name.WriteRune(r)
+	}
+	result := strings.Trim(name.String(), " .")
+	if result == "" {
+		return "Dives"
+	}
+	return result
+}
+
+func safeRelative(path string) bool {
+	return filepath.IsLocal(path) && path == filepath.Clean(path) && path != "." &&
+		!strings.ContainsAny(path, "\\:\x00")
+}
+
+func (s *Exports) writeWorkspaceExport(path string, data []byte) error {
+	// The workspace owner supplied this trusted base at startup.
+	workspace, err := os.OpenRoot(s.workspaceDir)
+	if err != nil {
+		return err
+	}
+	defer workspace.Close()
+	if err := workspace.Mkdir("exports", 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	root, err := openExportDirectory(workspace, "exports")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := openExportDirectory(root, filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return writeExportFile(dir, filepath.Base(path), data, false)
+}
+
+func writeSelectedExport(path string, data []byte) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return invalid("invalid native save path")
+	}
+	volume := filepath.VolumeName(path)
+	rootPath := volume + string(os.PathSeparator)
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	relative, err := filepath.Rel(rootPath, filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	dir, err := openExportDirectory(root, relative)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return writeExportFile(dir, filepath.Base(path), data, true)
+}
+
+func openExportDirectory(root *os.Root, relative string) (*os.Root, error) {
+	dir, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	if relative == "." {
+		return dir, nil
+	}
+	for _, component := range strings.Split(relative, string(os.PathSeparator)) {
+		info, err := dir.Lstat(component)
+		if err != nil {
+			dir.Close()
+			return nil, err
+		}
+		if !info.IsDir() {
+			dir.Close()
+			return nil, invalid("export directory must be a real directory")
+		}
+		next, err := dir.OpenRoot(component)
+		dir.Close()
+		if err != nil {
+			return nil, err
+		}
+		dir = next
+	}
+	return dir, nil
+}
+
+func writeExportFile(dir *os.Root, name string, data []byte, overwrite bool) error {
+	info, err := dir.Lstat(name)
+	switch {
+	case err == nil && (!overwrite || !info.Mode().IsRegular()):
+		return invalid("export destination already exists or is not a regular file")
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	temporary := ".dives-" + uuid.NewString()
+	file, err := dir.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer dir.Remove(temporary)
+	_, writeErr := file.Write(data)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	if overwrite {
+		return dir.Rename(temporary, name)
+	}
+	if err := dir.Link(temporary, name); errors.Is(err, os.ErrExist) {
+		return invalid("export destination already exists")
+	} else {
+		return err
+	}
+}

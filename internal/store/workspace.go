@@ -20,11 +20,11 @@ func getProject(ctx context.Context, db reader, id string) (model.Project, error
 }
 
 func (s *Store) GetProject(ctx context.Context, id string) (model.Project, error) {
-	return getProject(ctx, s.db, id)
+	return getProject(ctx, s.reader(), id)
 }
 
 func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
-	return list(ctx, s.db, scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
+	return list(ctx, s.reader(), scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
 }
 
 func validateStyle(ctx context.Context, db reader, projectID string, styleID *string) error {
@@ -120,11 +120,11 @@ func getFolder(ctx context.Context, db reader, id string) (model.Folder, error) 
 }
 
 func (s *Store) GetFolder(ctx context.Context, id string) (model.Folder, error) {
-	return getFolder(ctx, s.db, id)
+	return getFolder(ctx, s.reader(), id)
 }
 
 func (s *Store) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {
-	return list(ctx, s.db, scanFolder, visibleFolders+"SELECT "+folderColumns+
+	return list(ctx, s.reader(), scanFolder, visibleFolders+"SELECT "+folderColumns+
 		" FROM visible_folders WHERE project_id = ? AND parent_id IS ? ORDER BY position, id", projectID, parentID)
 }
 
@@ -201,4 +201,22 @@ func (s *Store) DeleteFolder(ctx context.Context, id string, expected int) error
 		}
 		return markDeleted(ctx, tx, "folders", id, f.Version, expected)
 	})
+}
+
+// DescendantIDs reports visible descendants before a folder or project is hidden.
+// A nil root includes the entire project.
+func (s *Store) DescendantIDs(ctx context.Context, projectID string, root *string) ([]string, []string, error) {
+	const subtree = visibleDocuments + `, subtree(id) AS (
+  SELECT id FROM visible_folders WHERE project_id = ? AND (? IS NULL OR id = ?)
+  UNION SELECT f.id FROM visible_folders f JOIN subtree parent ON f.parent_id = parent.id
+ ) `
+	scanID := func(row scanner) (string, error) { var id string; err := row.Scan(&id); return id, err }
+	folders, err := list(ctx, s.reader(), scanID, subtree+"SELECT id FROM subtree ORDER BY id", projectID, root, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	documents, err := list(ctx, s.reader(), scanID, subtree+`SELECT id FROM visible_documents
+  WHERE project_id = ? AND ((? IS NULL AND folder_id IS NULL) OR folder_id IN (SELECT id FROM subtree))
+  ORDER BY id`, projectID, root, root, projectID, root)
+	return folders, documents, err
 }

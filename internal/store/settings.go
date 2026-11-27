@@ -18,11 +18,12 @@ func scanSetting(row scanner) (model.Setting, error) {
 }
 
 func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
-	return list(ctx, s.db, scanSetting, "SELECT key, value_json, version, updated_at FROM settings ORDER BY key")
+	return list(ctx, s.reader(), scanSetting, `SELECT key, value_json, version, updated_at FROM settings
+  WHERE key IN ('fontFamily','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
 }
 
 func (s *Store) GetSetting(ctx context.Context, key model.SettingKey) (model.Setting, error) {
-	return getSetting(ctx, s.db, key)
+	return getSetting(ctx, s.reader(), key)
 }
 
 func getSetting(ctx context.Context, db reader, key model.SettingKey) (model.Setting, error) {
@@ -76,6 +77,16 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		}
 	case model.SettingPhoneticTyping:
 		if _, ok := value.(bool); ok {
+			return nil
+		}
+	case model.SettingTheme:
+		switch value {
+		case "system", "light", "dark":
+			return nil
+		}
+	case model.SettingDefaultHarness:
+		switch value {
+		case "codex", "claude", "agy":
 			return nil
 		}
 	default:

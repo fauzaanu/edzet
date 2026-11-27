@@ -1,0 +1,66 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+
+	"dives/internal/model"
+	"dives/internal/store"
+)
+
+var settingDefaults = []model.Setting{
+	{Key: model.SettingDefaultHarness, Value: json.RawMessage(`"codex"`)},
+	{Key: model.SettingFontFamily, Value: json.RawMessage(`"MV Faseyha"`)},
+	{Key: model.SettingFontSize, Value: json.RawMessage(`20`)},
+	{Key: model.SettingLineHeight, Value: json.RawMessage(`1.8`)},
+	{Key: model.SettingPhoneticTyping, Value: json.RawMessage(`false`)},
+	{Key: model.SettingTheme, Value: json.RawMessage(`"system"`)},
+}
+
+func (w *Workspace) GetSettings(ctx context.Context) ([]model.Setting, error) {
+	saved, err := w.store.ListSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byKey := make(map[model.SettingKey]model.Setting, len(saved))
+	for _, setting := range saved {
+		byKey[setting.Key] = setting
+	}
+	result := make([]model.Setting, 0, len(settingDefaults))
+	for _, setting := range settingDefaults {
+		if value, ok := byKey[setting.Key]; ok {
+			result = append(result, value)
+		} else {
+			setting.Value = append(json.RawMessage(nil), setting.Value...)
+			result = append(result, setting)
+		}
+	}
+	return result, nil
+}
+
+func (w *Workspace) UpdateSettings(ctx context.Context, updates []model.SettingUpdate) ([]model.Setting, error) {
+	if len(updates) == 0 || len(updates) > len(settingDefaults) {
+		return nil, invalid("invalid number of settings")
+	}
+	result := make([]model.Setting, 0, len(updates))
+	err := w.mutate(ctx, "update_settings", func(tx *store.Store, event *changeSet) error {
+		seen := make(map[model.SettingKey]bool, len(updates))
+		for _, update := range updates {
+			if seen[update.Key] {
+				return invalid("duplicate setting key")
+			}
+			seen[update.Key] = true
+			setting, err := tx.UpdateSetting(ctx, update.Key, update.Value, update.Version)
+			if err != nil {
+				return err
+			}
+			result = append(result, setting)
+			event.entity(string(setting.Key), setting.Version)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}

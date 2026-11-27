@@ -1,0 +1,138 @@
+package app
+
+import (
+	"context"
+	"slices"
+
+	"dives/internal/model"
+	"dives/internal/store"
+)
+
+const WorkspaceChanged = "workspace:changed"
+
+type WorkspaceChangedEvent = model.WorkspaceChangedEvent
+
+type changeSet struct{ WorkspaceChangedEvent }
+
+type EventBus interface {
+	Publish(WorkspaceChangedEvent)
+}
+
+type EventPublisher func(WorkspaceChangedEvent)
+
+func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
+
+type Workspace struct {
+	store   *store.Store
+	events  EventBus
+	pending *changeSet
+}
+
+func NewWorkspace(s *store.Store, events EventBus) *Workspace {
+	return &Workspace{store: s, events: events}
+}
+
+func change(operation string) changeSet {
+	return changeSet{WorkspaceChangedEvent{Operation: operation, ProjectIDs: []string{}, DocumentIDs: []string{},
+		EntityIDs: []string{}, Versions: map[string]int{}}}
+}
+
+func addID(ids *[]string, id string) {
+	if id != "" && !slices.Contains(*ids, id) {
+		*ids = append(*ids, id)
+	}
+}
+
+func (w *Workspace) emit(event changeSet) {
+	if w.events != nil {
+		w.events.Publish(event.WorkspaceChangedEvent)
+	}
+}
+
+func (w *Workspace) record(event changeSet) {
+	for _, id := range event.ProjectIDs {
+		addID(&w.pending.ProjectIDs, id)
+	}
+	for _, id := range event.DocumentIDs {
+		addID(&w.pending.DocumentIDs, id)
+	}
+	for _, id := range event.EntityIDs {
+		addID(&w.pending.EntityIDs, id)
+	}
+	for id, version := range event.Versions {
+		w.pending.Versions[id] = version
+	}
+}
+
+func (w *Workspace) mutate(ctx context.Context, operation string, fn func(*store.Store, *changeSet) error) error {
+	_, err := w.mutateWithChange(ctx, operation, fn)
+	return err
+}
+
+func (w *Workspace) mutateWithChange(ctx context.Context, operation string, fn func(*store.Store, *changeSet) error) (WorkspaceChangedEvent, error) {
+	event := change(operation)
+	if w.pending != nil {
+		if err := fn(w.store, &event); err != nil {
+			return WorkspaceChangedEvent{}, err
+		}
+		w.record(event)
+		return event.WorkspaceChangedEvent, nil
+	}
+	if err := w.store.Atomic(ctx, func(tx *store.Store) error { return fn(tx, &event) }); err != nil {
+		return WorkspaceChangedEvent{}, err
+	}
+	w.emit(event)
+	return event.WorkspaceChangedEvent, nil
+}
+
+func (e *changeSet) entity(id string, version int) {
+	addID(&e.EntityIDs, id)
+	if version > 0 {
+		e.Versions[id] = version
+	}
+}
+
+func (e *changeSet) project(id string) { addID(&e.ProjectIDs, id) }
+
+func (e *changeSet) scope(id *string) {
+	if id != nil {
+		e.project(*id)
+	}
+}
+
+func (e *changeSet) document(d model.Document) {
+	e.project(d.ProjectID)
+	addID(&e.DocumentIDs, d.ID)
+	e.entity(d.ID, d.Version)
+}
+
+func (e *changeSet) folder(f model.Folder) {
+	e.project(f.ProjectID)
+	e.entity(f.ID, f.Version)
+}
+
+func (e *changeSet) descendants(ctx context.Context, tx *store.Store, project string, root *string) error {
+	folders, documents, err := tx.DescendantIDs(ctx, project, root)
+	if err != nil {
+		return err
+	}
+	for _, id := range folders {
+		e.entity(id, 0)
+	}
+	for _, id := range documents {
+		addID(&e.DocumentIDs, id)
+		e.entity(id, 0)
+	}
+	return nil
+}
+
+func (e *changeSet) sections(ctx context.Context, tx *store.Store, document string) error {
+	sections, err := tx.ListSections(ctx, document)
+	if err != nil {
+		return err
+	}
+	for _, s := range sections {
+		e.entity(s.ID, 0)
+	}
+	return nil
+}

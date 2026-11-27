@@ -1,0 +1,84 @@
+// Package export renders complete, saved writing snapshots.
+package export
+
+import (
+	"strings"
+
+	"dives/internal/model"
+)
+
+const (
+	fontStack = "'MV Faseyha', Faruma, 'Noto Sans Thaana', system-ui, sans-serif"
+)
+
+type Document struct {
+	Title     string
+	Language  string
+	Direction string
+	Kind      model.DocumentKind
+	Variant   model.LetterVariant
+	Metadata  []Field
+	Blocks    []Block
+}
+
+type Field struct {
+	Label string
+	Text  string
+}
+
+type Block struct {
+	Text    string
+	Heading int
+	Closing bool
+}
+
+// FromSnapshot preserves the order of sections captured by the workspace.
+func FromSnapshot(snapshot model.DocumentSnapshot) Document {
+	d := Document{Title: snapshot.Title, Language: "dv", Direction: "rtl", Kind: snapshot.Kind}
+	if letter := snapshot.Letter; letter != nil {
+		d.Variant = letter.Variant
+		for _, field := range []Field{
+			{"ފޮނުވާ ފަރާތް", letter.Sender},
+			{"ލިބޭ ފަރާތް", letter.Recipient},
+			{"ތާރީޚު", letter.LetterDate},
+			{"މައުޟޫޢު", letter.Subject},
+		} {
+			if field.Text != "" {
+				d.Metadata = append(d.Metadata, field)
+			}
+		}
+	}
+	d.paragraphs(snapshot.Body)
+	if story := snapshot.Outline; story != nil {
+		d.section("ވާހަކައިގެ ހުލާސާ", story.Plot)
+		d.section("ވާހަކައިގެ އޮނިގަނޑު", story.Outline)
+	}
+	for _, section := range snapshot.Sections {
+		if section.Title != "" {
+			d.Blocks = append(d.Blocks, Block{Text: section.Title, Heading: 2})
+		}
+		d.paragraphs(section.Body)
+	}
+	if snapshot.Letter != nil && snapshot.Letter.Closing != "" {
+		d.Blocks = append(d.Blocks, Block{Text: snapshot.Letter.Closing, Closing: true})
+	}
+	return d
+}
+
+func (d *Document) section(title, body string) {
+	if body == "" {
+		return
+	}
+	d.Blocks = append(d.Blocks, Block{Text: title, Heading: 2})
+	d.paragraphs(body)
+}
+
+func (d *Document) paragraphs(body string) {
+	body = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(body)
+	paragraphs := strings.Split(body, "\n\n")
+	for _, paragraph := range paragraphs {
+		if strings.TrimSpace(paragraph) != "" {
+			d.Blocks = append(d.Blocks, Block{Text: paragraph})
+		}
+	}
+}

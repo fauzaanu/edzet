@@ -9,6 +9,8 @@ const (
 	SettingFontSize       SettingKey = "fontSize"
 	SettingLineHeight     SettingKey = "lineHeight"
 	SettingPhoneticTyping SettingKey = "phoneticTyping"
+	SettingTheme          SettingKey = "theme"
+	SettingDefaultHarness SettingKey = "defaultHarness"
 )
 
 type Setting struct {
