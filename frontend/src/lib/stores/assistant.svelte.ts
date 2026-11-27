@@ -1,6 +1,6 @@
 import { ai, onRunEvent, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
-import { providers, type HarnessId } from '../ai/providers'
+import { providers, type AIChoice, type HarnessId } from '../ai/providers'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -116,13 +116,26 @@ class Assistant {
   }
 
   selectedModel(id: HarnessId) {
-    const stored = this.preference.models[id]
-    return this.models[id]?.some(item => item.id === stored) ? stored ?? '' : ''
+    return this.preference.models[id] ?? ''
+  }
+
+  modelChoices(id: HarnessId) {
+    const models = this.models[id] ?? []
+    const saved = this.selectedModel(id)
+    return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
+  }
+
+  rememberChoice({ harness, model }: AIChoice) {
+    this.preference.provider = harness
+    this.preference.models[harness] = model
+    this.savePreference()
   }
 
   async startInline(request: InlineRequest) {
     const id = await ai.StartInlineAction(request)
     this.track(id)
+    const provider = providers.find(item => item.id === request.harness)
+    if (provider) this.rememberChoice({ harness: provider.id, model: request.model })
     return id
   }
 

@@ -1,16 +1,23 @@
 <script lang="ts">
   import { ArrowDownLeft, Languages, Sparkles } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { providers, type AIChoice, type HarnessId } from '../ai/providers'
+  import { assistant } from '../stores/assistant.svelte'
   import type { SelectionAction } from '../ai/InlineReview.svelte'
   import { t } from '../i18n.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { registerLabels } from './registers'
 
-  let { pending, onrun }: { pending: boolean; onrun: (action: SelectionAction) => void } = $props()
+  let { pending, onrun }: { pending: boolean; onrun: (action: SelectionAction, choice?: AIChoice) => void } = $props()
 
   const languages = ['Dhivehi', 'English'] as const
   let prompt = $state('')
   let input: HTMLInputElement
+  let provider = $state<HarnessId>()
+  let model = $state<string>()
+  let harness = $derived(provider ?? assistant.defaultProvider)
+  let selected = $derived(model ?? (harness ? assistant.selectedModel(harness) : ''))
+  $effect(() => { if (harness) void assistant.discover(harness) })
   const profiles = $derived(studio.styles.filter(profile => {
     const label = registerLabels[profile.register]
     return !label || profile.name !== t(label, 'dv') || !!profile.instructions.trim()
@@ -18,8 +25,12 @@
 
   onMount(() => input.focus({ preventScroll: true }))
 
+  function run(action: SelectionAction) {
+    if (!pending) onrun(action, harness ? { harness, model: selected } : undefined)
+  }
+
   function rewrite(instruction: string) {
-    onrun({ action: 'rewrite', instruction })
+    run({ action: 'rewrite', instruction })
   }
 
   function submit(event: SubmitEvent) {
@@ -37,6 +48,22 @@
     <ArrowDownLeft size={14} />
   </button>
 </form>
+<div class="ai-choices" role="group" aria-label="Provider and model">
+  <select aria-label="Provider" value={harness ?? ''} disabled={pending || !harness}
+    onchange={event => { provider = event.currentTarget.value as HarnessId; model = undefined }}>
+    {#if !harness}<option value="">Provider</option>{/if}
+    {#each providers.filter(item => assistant.available(item.id)) as item (item.id)}
+      <option value={item.id}>{item.label}</option>
+    {/each}
+  </select>
+  <select aria-label="Model" value={selected} disabled={pending || !harness}
+    onchange={event => { model = event.currentTarget.value }}>
+    <option value="">Default</option>
+    {#each harness ? assistant.modelChoices(harness) : [] as item (item.id)}
+      <option value={item.id}>{item.id}</option>
+    {/each}
+  </select>
+</div>
 <div class="quick-actions">
   <div class="action-group" role="group" aria-label="Rewrite in style">
     <span>Rewrite in style</span>
@@ -65,7 +92,7 @@
     <div class="choices">
       {#each languages as language (language)}
         <button class="ghost" type="button" aria-disabled={pending} onmousedown={event => event.preventDefault()}
-          onclick={() => onrun({ action: 'translate', language, instruction: 'Translate the selection to ' + language + '.' })}>
+          onclick={() => run({ action: 'translate', language, instruction: 'Translate the selection to ' + language + '.' })}>
           <Languages size={14} strokeWidth={1.75} /> To {language}
         </button>
       {/each}
@@ -80,6 +107,8 @@
   .prompt input { flex: 1; inline-size: 100%; background: var(--paper); font-size: .875rem; }
   .prompt input:focus-visible { outline-offset: -2px; }
   .prompt button { inline-size: 27px; min-block-size: 27px; }
+  .ai-choices { display: flex; gap: 6px; padding: 2px 6px; }
+  .ai-choices select { min-inline-size: 0; max-inline-size: 60%; font-size: .8125rem; }
   .quick-actions { display: grid; gap: 8px; padding: 6px; overflow: auto; overscroll-behavior: contain; }
   .action-group { display: grid; gap: 4px; min-inline-size: 0; }
   .action-group > span { color: var(--quiet); font-size: .75rem; }

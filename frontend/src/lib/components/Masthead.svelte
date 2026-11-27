@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Columns2, Ellipsis, Eye, FileDown, History, PanelLeft, PanelRight, PenLine, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, PanelLeft, PanelRight, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -35,12 +35,6 @@
     { value: 'en', label: 'EN', name: 'english' },
     { value: 'dv', label: 'ދވ', name: 'dhivehi' },
   ] as const
-  const writingModes = $derived([
-    { mode: 'edit', icon: PenLine, label: t('edit'), title: t('switchToEdit') },
-    { mode: 'preview', icon: Eye, label: t('preview'), title: t('previewMarkdown') },
-    { mode: 'split', icon: Columns2, label: t('split'), title: t('splitView') },
-  ] as const)
-
   let exporting = false
   let notice = $state('')
   let exportFailed = $state(false)
@@ -96,14 +90,6 @@
         <SaveIcon size={15} strokeWidth={1.75} />
         <span class="sr-only">{saveLabel}</span>
       </span>
-      <div class="segmented writing-modes" role="group" aria-label={t('writingView')}>
-        {#each writingModes as { mode, icon: Icon, label, title }}
-          <button class="ghost" type="button" {title} aria-label={label} aria-pressed={writingView.mode === mode}
-            onclick={() => { writingView.mode = mode }}>
-            <Icon size={14} strokeWidth={1.75} /><span>{label}</span>
-          </button>
-        {/each}
-      </div>
     {/if}
     <div class="segmented" dir="ltr" role="group" aria-label={t('writingDirection')}>
       {#each directions as { value, label, title } (value)}
@@ -163,9 +149,6 @@
     background: light-dark(#fff, rgb(255 255 255 / 16%));
     color: var(--ink);
     box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  }
-  @media (max-width: 760px) {
-    .writing-modes button span { display: none; }
   }
 
   .export-notice {

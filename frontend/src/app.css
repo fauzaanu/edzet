@@ -334,13 +334,30 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 }
 
 /* Match the masthead alignment while leaving room for Thaana vowel overhangs. */
-.writing-body { flex: 1 0 auto; display: grid; min-inline-size: 0; margin-inline: -8px; }
-.writing-body.split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.writing-preview { min-inline-size: 0; }
-.writing-body.split .writing-preview {
-  border-inline-start: 1px solid var(--line);
-  padding-inline-start: 18px;
+.writing-body {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+  min-inline-size: 0;
+  margin-inline: -8px;
 }
+.writing-preview {
+  min-inline-size: 0;
+  border-radius: 6px;
+  cursor: text;
+  user-select: text;
+}
+.writing-append.ghost {
+  display: block;
+  flex: 1 0 2em;
+  border: 0;
+  box-shadow: none;
+  cursor: text;
+}
+.writing-append.ghost:hover { background: transparent; }
+.writing-input { flex: none; }
+.writing-input > textarea, .writing-input > .text-measure { padding-block: 2px; }
 .markdown-content {
   min-inline-size: 0;
   font-family: var(--writing-font);
@@ -356,6 +373,9 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   font-size: var(--writing-size);
   line-height: var(--writing-leading);
 }
+.writing-preview .markdown-content { padding-block: 2px; }
+.writing-preview .markdown-content > :last-child { margin-block-end: 0; }
+.writing-preview .markdown-content:empty { min-block-size: 1lh; }
 .markdown-content > :first-child { margin-block-start: 0; }
 .markdown-content p { margin-block: .55em; }
 .markdown-content .literal-html { white-space: pre-wrap; }
@@ -402,7 +422,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .markdown-content :not(pre) > code { background: var(--surface); border-radius: 3px; padding: .08em .25em; }
 .markdown-content a { color: var(--accent); }
 .markdown-content mark {
-  background: light-dark(#fde7a1, #624b26);
+  background: var(--tree-active);
   color: inherit;
   border-radius: 2px;
 }

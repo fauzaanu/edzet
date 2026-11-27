@@ -1,12 +1,13 @@
 <script lang="ts">
+  import type { Token } from 'marked'
   import { Browser } from '@wailsio/runtime'
   import { onMount } from 'svelte'
   import { renderMarkdown, safeMarkdownLink, type MarkdownDirection } from './markdown'
 
-  let { text, direction = 'auto', vaultMedia = false }: {
-    text: string; direction?: MarkdownDirection; vaultMedia?: boolean
+  let { text, direction = 'auto', vaultMedia = false, token }: {
+    text: string; direction?: MarkdownDirection; vaultMedia?: boolean; token?: Token
   } = $props()
-  let html = $derived(renderMarkdown(text, direction, vaultMedia))
+  let html = $derived(renderMarkdown(text, direction, vaultMedia, token))
   let container: HTMLDivElement
 
   onMount(() => {

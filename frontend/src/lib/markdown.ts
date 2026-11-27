@@ -1,4 +1,4 @@
-import { Lexer, Marked, Renderer, type Token, type Tokens } from 'marked'
+import { Lexer, Marked, Renderer, type Token, type Tokens, type Links } from 'marked'
 import { localMarkdownMedia } from './media'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
@@ -19,6 +19,8 @@ function highlightEnd(source: string) {
 }
 
 const markdown = new Marked({
+  gfm: true,
+  breaks: true,
   extensions: [{
     name: 'highlight',
     level: 'inline',
@@ -130,11 +132,26 @@ class MarkdownRenderer extends Renderer {
   }
 }
 
-export function renderMarkdown(text: string, direction: MarkdownDirection, vaultMedia = false): string {
-  return markdown.parse(text, {
-    async: false,
-    gfm: true,
-    breaks: true,
-    renderer: new MarkdownRenderer(direction, vaultMedia),
+export function markdownReferences(text: string): Links | undefined {
+  if (/^ {0,3}\[[^\n]+\]:/m.test(text)) return markdown.lexer(text).links
+}
+
+export function markdownBlocks(text: string, links?: Links) {
+  let offset = 0
+  const lexer = new Lexer({ ...markdown.defaults })
+  if (links) Object.assign(lexer.tokens.links, links)
+  return lexer.lex(text).flatMap(token => {
+    const start = offset
+    offset += token.raw.length
+    if (token.type === 'space') return []
+    // Keep the source's separators outside the editable range.
+    const raw = token.raw.replace(/\n+$/, '')
+    return [{ start, end: start + raw.length, raw, token }]
   })
+}
+
+export function renderMarkdown(text: string, direction: MarkdownDirection, vaultMedia = false, token?: Token): string {
+  const options = { ...markdown.defaults, async: false as const, gfm: true, breaks: true,
+    renderer: new MarkdownRenderer(direction, vaultMedia) }
+  return token ? markdown.parser([token], options) : markdown.parse(text, options)
 }

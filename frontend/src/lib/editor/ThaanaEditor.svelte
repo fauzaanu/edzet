@@ -1,8 +1,9 @@
 <script lang="ts">
   import { i18n, t } from '../i18n.svelte'
   import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
+  import { markdownBlocks, markdownReferences } from '../markdown'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { writingView } from './viewMode.svelte'
@@ -10,21 +11,29 @@
   import { toThaana } from './phonetic'
   import { readSelection, type TextSelection } from './selection'
   import { formatSelection, type Format } from './formatting'
-  import { providers, type HarnessId } from '../ai/providers'
+  import { providers, type AIChoice, type HarnessId } from '../ai/providers'
   import InlineReview, { type InlineCommand, type SelectionAction } from '../ai/InlineReview.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
   import SelectionAI from './SelectionAI.svelte'
   import { matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
 
-  let { documentId, value, oninput, onsetup, label }: {
+  let { documentId, value, oninput, onsetup, label, disabled = false }: {
     documentId: string
     onsetup: () => void
     value: string
     oninput: (value: string) => void
     label?: string
+    disabled?: boolean
   } = $props()
 
+  type BlockRange = { start: number; end: number }
+  type ActiveBlock = BlockRange & { padding?: { before: string; after: string } }
+  let editing = $state.raw<ActiveBlock | null>(null)
+  let editSession = $state(0)
+  let movingFocus = false
+  let documentText = $state(untrack(() => value))
+  let writingBody: HTMLDivElement
   let canvas: HTMLTextAreaElement
   let measure: HTMLDivElement
   let bubble = $state<HTMLDivElement>()
@@ -54,7 +63,7 @@
   let provider = $derived(providers.find(item => item.id === commandDraft?.harness))
   let defaultProvider = $derived(providers.find(item => item.id === assistant.defaultProvider))
   let models = $derived(provider ? [{ id: '', label: t('defaultModel', 'en') },
-    ...(assistant.models[provider.id] ?? [])] : [])
+    ...assistant.modelChoices(provider.id)] : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
   let items = $derived.by((): SlashItem[] => {
     if (!commandDraft) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label, 'en') })) : []
@@ -77,7 +86,7 @@
   let hint = $derived(provider && commandDraft?.model === null && !assistant.models[provider.id] ? t('checking', 'en') : '')
   let menuAnchor = $derived(commandDraft?.anchor ?? slashAnchor)
   let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline && !importingMedia &&
-    !composing && writingView.mode !== 'preview')
+    !composing)
   let viewportWidth = $state(window.innerWidth)
   let viewportHeight = $state(window.innerHeight)
 
@@ -110,33 +119,166 @@
     b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', k: 'link',
   }
   let composingValue = $state('')
-  let displayed = $derived(composing ? composingValue : inlineBody ?? value)
-  let previewText = $derived(slash && (slash.ai || commandMatches.length) &&
-    displayed.slice(slash.start, slash.end) === slash.text
-    ? displayed.slice(0, slash.start) + displayed.slice(slash.end) : displayed)
+  let body = $derived(inlineBody ?? documentText.replace(/\r\n?/g, '\n'))
+  let prefix = $derived(editing ? body.slice(0, editing.start) : body)
+  let suffix = $derived(editing ? body.slice(editing.end) : '')
+  let references = $derived(markdownReferences(body))
+  let previousBlocks = $derived(markdownBlocks(prefix, references))
+  let nextBlocks = $derived(markdownBlocks(suffix, references))
+  let blocks = $derived([
+    ...previousBlocks,
+    ...(editing ? [null] : []),
+    ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
+  ])
+  let displayed = $derived(composing ? composingValue : editing ? body.slice(editing.start, editing.end) : '')
 
-  function acceptInput(body: string) {
-    if (!inline) oninput(body)
-    else if (inlineEditable) {
-      if (inline.command.action !== 'insert') {
-        const prefix = inline.source.slice(0, inline.caret.start)
-        const suffix = inline.source.slice(inline.caret.end)
-        if (body.length < prefix.length + suffix.length || !body.startsWith(prefix) || !body.endsWith(suffix)) {
-          const previous = inlineBody ?? inline.source
-          const caret = Math.max(prefix.length, Math.min(canvas.selectionStart, previous.length - suffix.length))
-          canvas.value = previous
-          canvas.setSelectionRange(caret, caret)
-          return
-        }
+  $effect(() => {
+    const next = value
+    untrack(() => {
+      if (next === documentText) return
+      documentText = next
+      if (!inline) endEdit()
+    })
+  })
+
+  function updateDocument(text: string) {
+    documentText = text
+    oninput(text)
+  }
+
+  function acceptInput(text: string) {
+    if (!editing || readOnly) return
+    const padding = text ? editing.padding : undefined
+    const start = editing.start + (padding?.before.length ?? 0)
+    const next = prefix + (padding?.before ?? '') + text + (padding?.after ?? '') + suffix
+    if (inline && inline.command.action !== 'insert') {
+      const before = inline.source.slice(0, inline.caret.start)
+      const after = inline.source.slice(inline.caret.end)
+      if (next.length < before.length + after.length || !next.startsWith(before) || !next.endsWith(after)) {
+        const caret = Math.max(before.length - start, Math.min(canvas.selectionStart, displayed.length))
+        canvas.value = displayed
+        canvas.setSelectionRange(caret, caret)
+        return
       }
-      inlineBody = body
     }
+    if (text || !editing.padding) editing = { start, end: start + text.length }
+    if (inline) inlineBody = next
+    else updateDocument(next)
+  }
+
+  function startEmptyBlock(offset = body.length) {
+    const left = body.slice(0, offset)
+    const right = body.slice(offset)
+    const before = left.trim() ? '\n'.repeat(Math.max(0, 2 - (left.match(/\n+$/)?.[0].length ?? 0))) : ''
+    const after = right.trim() ? '\n'.repeat(Math.max(0, 2 - (right.match(/^\n+/)?.[0].length ?? 0))) : ''
+    return editBlock({ start: offset, end: offset, padding: { before, after } }, 0)
+  }
+
+  async function editBlock(block: ActiveBlock, start: number, end = start, direction: TextSelection['direction'] = 'none') {
+    if (disabled || inline || composing || importingMedia) return
+    closeCommand(false)
+    closeSelectionAI(false)
+    anchor = slashAnchor = slash = null
+    undo = typed = null
+    dismissed = true
+    movingFocus = true
+    editing = block
+    editSession++
+    await tick()
+    if (editing === block && canvas?.isConnected) {
+      canvas.focus({ preventScroll: true })
+      canvas.setSelectionRange(start, end, direction)
+      revealCaret()
+    }
+    movingFocus = false
+  }
+
+  function endEdit() {
+    closeSelectionAI(false)
+    anchor = slashAnchor = slash = null
+    editing = null
+    undo = typed = null
+  }
+
+  async function exitBlock() {
+    const start = editing?.start
+    endEdit()
+    await tick()
+    const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
+      ?? writingBody?.querySelector<HTMLElement>('.writing-append')
+    target?.focus({ preventScroll: true })
+  }
+
+  async function checkBlur() {
+    await tick()
+    const focus = document.activeElement
+    if (!movingFocus && !composing && !importingMedia && !inline && !commandDraft &&
+      focus !== canvas && !bubble?.contains(focus)) endEdit()
+    queuePosition()
+  }
+
+  function interactive(target: EventTarget | null) {
+    return target instanceof Element && !!target.closest('a, audio, video')
+  }
+
+  function clickBlock(event: MouseEvent, block: BlockRange) {
+    if (interactive(event.target) || window.getSelection()?.isCollapsed === false) return
+    // Use the clicked glyph for plain text, with the end as a fallback for formatted content.
+    const range = document.caretRangeFromPoint(event.clientX, event.clientY)
+    const raw = body.slice(block.start, block.end)
+    const text = range?.startContainer
+    const index = text instanceof Text && text.length ? raw.indexOf(text.data) : -1
+    void editBlock(block, index >= 0 && range ? index + range.startOffset : raw.length)
+  }
+
+  function blockKey(event: KeyboardEvent) {
+    if (!editing || inline || event.shiftKey || event.altKey) return false
+    const { selectionStart: start, selectionEnd: end, value: text } = canvas
+    if (start !== end) return false
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const up = event.key === 'ArrowUp'
+      const neighbor = up ? previousBlocks.at(-1) : nextBlocks[0]
+      const current = caretRect(start)
+      const edge = caretRect(up ? 0 : text.length)
+      if (!neighbor || !current || !edge || Math.abs(current.top - edge.top) > 2) return false
+      event.preventDefault()
+      const offset = up ? 0 : editing.end
+      void editBlock({ start: offset + neighbor.start, end: offset + neighbor.end }, up ? neighbor.raw.length : 0)
+      return true
+    }
+    if (event.key === 'Enter' && !event.repeat) {
+      const token = markdownBlocks(text).at(-1)?.token
+      const singleLineBlock = token?.type === 'heading' || token?.type === 'hr'
+      const paragraphBreak = (token?.type === 'paragraph' || token?.type === 'list' || token?.type === 'blockquote')
+        && start === text.length && text.endsWith('\n')
+      if (singleLineBlock || paragraphBreak) {
+        event.preventDefault()
+        void startEmptyBlock(editing.end)
+        return true
+      }
+    }
+    if (event.key === 'Backspace' && start === 0) {
+      const previous = previousBlocks.at(-1)
+      if (!previous) return false
+      event.preventDefault()
+      if (editing.padding) void editBlock(previous, previous.raw.length)
+      else {
+        const start = previous.start
+        const end = previous.end + text.length
+        updateDocument(body.slice(0, previous.end) + text + suffix)
+        void editBlock({ start, end }, previous.raw.length)
+      }
+      return true
+    }
+    return false
   }
   let typed: { latin: string; start: number; end: number; value: string } | null = null
   let undo: { before: string; after: string; selection: TextSelection } | null = null
   let performingConversion = false
+  let replacing = false
 
   function input(event: Event) {
+    if (replacing) return
     const { data, inputType, isComposing } = event as InputEvent
     if (composing || isComposing) {
       composingValue = canvas.value
@@ -149,13 +291,26 @@
     acceptInput(canvas.value)
     syncSlash(true)
     if (slash?.ai && inputType === 'insertText' && data === ' ') beginCommand(slash)
+    if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     queuePosition()
+  }
+
+  function alignBlockToCaret() {
+    if (!editing || inline || !canvas || document.activeElement !== canvas) return
+    const { start, end, direction } = readSelection(canvas)
+    if (start !== end && !canvas.value.includes('\n')) return
+    const parts = markdownBlocks(canvas.value)
+    if (!parts.length || parts.length === 1 && parts[0].end === canvas.value.length) return
+    const offset = editing.start
+    const block = parts.find(item => item.start <= start && item.end >= end)
+    if (block) void editBlock({ start: offset + block.start, end: offset + block.end }, start - block.start, end - block.start, direction)
+    else if (start === end) void startEmptyBlock(offset + start)
   }
 
   function beforeInput(event: InputEvent) {
     if (inlineEditable && inline && inline.command.action !== 'insert' && (
-      canvas.selectionStart < inline.caret.start ||
-      canvas.selectionEnd > canvas.value.length - (inline.source.length - inline.caret.end)
+      (editing?.start ?? 0) + canvas.selectionStart < inline.caret.start ||
+      (editing?.start ?? 0) + canvas.selectionEnd > body.length - (inline.source.length - inline.caret.end)
     )) {
       event.preventDefault()
       return
@@ -205,18 +360,17 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.isComposing || composing || readOnly) return
-    if (event.key === 'Escape') {
-      anchor = null
-      if (slash) {
-        event.preventDefault()
-        dismissed = true
-        slash = null
-      }
+    if (event.key === 'Escape' && !inline) {
+      event.preventDefault()
+      void exitBlock()
+      return
     }
-    if (slash && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-      if (slashKey(event)) return
+    if (!(event.metaKey || event.ctrlKey || event.altKey)) {
+      if (slash && !event.shiftKey && slashKey(event)) return
+      blockKey(event)
+      return
     }
-    if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+    if (event.altKey) return
     const key = event.key.toLowerCase()
     if (key === 'j' && !event.shiftKey && !inline && canvas.selectionStart !== canvas.selectionEnd) {
       event.preventDefault()
@@ -244,20 +398,17 @@
   function replaceText(edit: ReturnType<typeof formatSelection>) {
     const selection = readSelection(canvas)
     const before = canvas.value
-    typed = null
-    // End WebKit's typing group before replacing the selection.
-    canvas.blur()
+    undo = typed = null
     canvas.focus({ preventScroll: true })
     canvas.setSelectionRange(edit.start, edit.end)
-    if (edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete')) {
-      // Keep subsequent typing in its own undo step.
-      canvas.blur()
-      canvas.focus({ preventScroll: true })
-    } else {
+    replacing = true
+    const inserted = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete')
+    replacing = false
+    if (!inserted) {
       canvas.setRangeText(edit.text, edit.start, edit.end, 'end')
       undo = { before, after: canvas.value, selection }
-      acceptInput(canvas.value)
     }
+    acceptInput(canvas.value)
     canvas.setSelectionRange(edit.start + edit.from, edit.start + edit.to, selection.direction)
     syncSlash(true)
     queuePosition()
@@ -265,8 +416,8 @@
 
   function syncSlash(edited = false) {
     if (edited) dismissed = false
-    const next = !dismissed && !commandDraft && !inline && !composing && document.activeElement === canvas
-      && writingView.mode !== 'preview' && !canvas.matches(':disabled')
+    const next = !!canvas && !dismissed && !commandDraft && !inline && !composing && document.activeElement === canvas
+      && !canvas.matches(':disabled')
       && canvas.selectionStart === canvas.selectionEnd ? slashAt(canvas.value, canvas.selectionEnd) : null
     if ((next || slash) && (next?.start !== slash?.start || next?.text !== slash?.text)) {
       slash = next
@@ -274,8 +425,8 @@
     }
   }
 
-  function caretAnchor(offset: number) {
-    const node = measure.firstChild
+  function caretRect(offset: number) {
+    const node = measure?.firstChild
     if (!(node instanceof Text) || node.length < offset) return null
     const range = document.createRange()
     range.setStart(node, offset)
@@ -289,6 +440,24 @@
       rect = range.getBoundingClientRect()
       node.deleteData(offset, 1)
     }
+    return rect.height ? rect : null
+  }
+
+  function revealCaret() {
+    const rect = caretRect(canvas.selectionEnd)
+    const pane = canvas.closest('.writing-pane')
+    if (!rect || !pane) return
+    const bounds = pane.getBoundingClientRect()
+    const dock = pane.querySelector('.inline-pill')?.getBoundingClientRect()
+    const top = bounds.top + 10
+    const bottom = (dock?.top ?? bounds.bottom) - 12
+    if (rect.bottom > bottom) pane.scrollTop += rect.bottom - bottom
+    else if (rect.top < top) pane.scrollTop -= top - rect.top
+  }
+
+  function caretAnchor(offset: number) {
+    const rect = caretRect(offset)
+    if (!canvas || !rect) return null
     const top = rect.top - canvas.scrollTop
     const bottom = rect.bottom - canvas.scrollTop
     const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
@@ -331,14 +500,16 @@
       const column = writingView.direction === 'rtl' ? 'ކޮލަމް' : 'Column'
       const table = `| ${column} 1 | ${column} 2 | ${column} 3 |\n| --- | --- | --- |\n|  |  |  |`
       insertBlock(start, end, table, 2, 2 + column.length + 2)
+      alignBlockToCaret()
       return
     }
     // Markdown blocks need their own line when invoked after prose.
     const line = canvas.value.slice(start === 0 ? 0 : canvas.value.lastIndexOf('\n', start - 1) + 1, start)
-    const prefix = block.token !== 'highlight' && line.trim() ? '\n' : ''
+    const prefix = block.token !== 'highlight' && line.trim() ? '\n\n' : ''
     const text = prefix + block.text
     const from = 'from' in block ? prefix.length + block.from : text.length
     replaceText({ start, end, text, from, to: 'to' in block ? prefix.length + block.to : from })
+    if (prefix || block.token === 'divider') alignBlockToCaret()
   }
 
   function insertBlock(start: number, end: number, block: string, from = block.length, to = from) {
@@ -352,7 +523,7 @@
   }
 
   function canImportMedia() {
-    return canvas.isConnected && !canvas.matches(':disabled') && !composing && !inline
+    return !!canvas?.isConnected && !canvas.matches(':disabled') && !composing && !inline
   }
 
   async function insertMedia(start: number, end: number, load: () => Promise<string[]>) {
@@ -360,26 +531,22 @@
     const source = canvas.value
     importingMedia = true
     mediaError = null
+    let inserted = false
     try {
       const paths = await load()
-      if (!paths.length || !canvas.isConnected) return
+      if (!paths.length || !canvas?.isConnected) return
       if (canvas.value !== source || !canImportMedia()) {
         mediaError = 'mediaEditChanged'
         return
       }
-      if (writingView.mode === 'preview') {
-        writingView.mode = 'edit'
-        await tick()
-        if (!canImportMedia() || canvas.value !== source) {
-          mediaError = 'mediaEditChanged'
-          return
-        }
-      }
       insertBlock(start, end, paths.map(mediaMarkdown).join('\n\n'))
+      inserted = true
     } catch {
       mediaError = 'mediaImportError'
     } finally {
       importingMedia = false
+      if (inserted) alignBlockToCaret()
+      void checkBlur()
     }
   }
 
@@ -404,15 +571,17 @@
     const transfer = event.dataTransfer
     if (transfer?.types.includes('Files')) {
       event.preventDefault()
-      transfer.dropEffect = canImportMedia() && !importingMedia ? 'copy' : 'none'
+      transfer.dropEffect = !disabled && !inline && !composing && !importingMedia ? 'copy' : 'none'
     }
   }
 
-  function dropFiles(event: DragEvent) {
+  async function dropFiles(event: DragEvent, block?: BlockRange, append = false) {
     const files = Array.from(event.dataTransfer?.files ?? [])
     if (!files.length) return
     event.preventDefault()
-    importFiles(files)
+    if (block) await editBlock(block, block.end - block.start)
+    else if (append || !editing) await startEmptyBlock()
+    if (canvas) importFiles(files)
   }
 
   function pasteImage(event: ClipboardEvent) {
@@ -488,10 +657,12 @@
   }
 
   function typedModel(harness: HarnessId, token: string) {
-    const choices = [{ id: '' }, ...(assistant.models[harness] ?? [])]
-    token = token.toLowerCase()
-    return choices.find(item => (item.id || 'default').toLowerCase() === token)
-      ?? (/[-_.:/]/.test(token) ? matchingModels(choices, token)[0] : undefined)
+    const choices = [{ id: '' }, ...assistant.modelChoices(harness)]
+    const discovered = choices.find(item => (item.id || 'default').toLowerCase() === token.toLowerCase())
+    if (discovered) return discovered
+    // A model can be used before the CLI catalog refreshes.
+    const modelName = /^(?:gemini-|gpt-|claude-|o[1-9](?:-|$))[a-z0-9._:/-]*(?:\[1m\])?$/i
+    if (modelName.test(token)) return { id: token }
   }
 
   function changeChoice(choice: 'provider' | 'model') {
@@ -507,10 +678,11 @@
     if (!commandDraft) return
     const { offset, source } = commandDraft
     commandDraft = null
-    if (restoreFocus && canvas.isConnected && !canvas.matches(':disabled')) {
+    if (restoreFocus && canvas?.isConnected && !canvas.matches(':disabled')) {
       canvas.focus({ preventScroll: true })
       if (canvas.value === source) canvas.setSelectionRange(offset, offset)
     }
+    void checkBlur()
   }
 
   function focusCommand(node: HTMLInputElement) {
@@ -544,7 +716,7 @@
   async function launchAI() {
     const draft = commandDraft
     if (!draft || launching || inline || !draft.text.trim()) return
-    if (canvas.value !== draft.source) {
+    if (!editing || canvas?.value !== draft.source) {
       commandError = t('inlineSelectionChanged', 'en')
       return
     }
@@ -579,22 +751,24 @@
         draft.text = ''
         return
       }
-      const caret: TextSelection = { start: draft.offset, end: draft.offset, text: '', direction: 'none' }
+      if (!editing) return
+      const offset = editing.start + draft.offset
+      const caret: TextSelection = { start: offset, end: offset, text: '', direction: 'none' }
       inline = { command: { action: 'insert', harness, instruction: prompt,
-        model: model ?? (draft.harness ? '' : assistant.selectedModel(harness)) }, source, caret }
+        model: model ?? assistant.selectedModel(harness) }, source: body, caret }
       closeCommand(true)
     } finally {
       launching = false
     }
 
     function sameTrigger() {
-      return canvas.isConnected && commandDraft === draft && commandDraft?.text === text &&
-        writingView.mode !== 'preview' && !canvas.matches(':disabled') && canvas.value === source
+      return !!canvas?.isConnected && commandDraft === draft && commandDraft?.text === text &&
+        !canvas.matches(':disabled') && canvas.value === source
     }
   }
 
   function openSelectionAI() {
-    if (inline || launching || composing || importingMedia || writingView.mode === 'preview' || canvas.matches(':disabled')) return
+    if (inline || launching || composing || importingMedia || canvas.matches(':disabled')) return
     const caret = readSelection(canvas)
     if (caret.start === caret.end) return
     positionBubble()
@@ -605,24 +779,24 @@
     if (!selectionAI) return
     const { caret, source } = selectionAI
     selectionAI = null
-    if (restoreFocus && canvas.isConnected && !canvas.hidden && !canvas.matches(':disabled')) {
+    if (restoreFocus && canvas?.isConnected && !canvas.hidden && !canvas.matches(':disabled')) {
       canvas.focus({ preventScroll: true })
       if (canvas.value === source) canvas.setSelectionRange(caret.start, caret.end, caret.direction)
     }
     queuePosition()
   }
 
-  async function runSelectionAI(action: SelectionAction) {
+  async function runSelectionAI(action: SelectionAction, choice?: AIChoice) {
     const target = selectionAI
     if (!target || launching || inline) return
-    const isCurrent = () => selectionAI === target && canvas.isConnected && writingView.mode !== 'preview'
+    const isCurrent = () => selectionAI === target && !!canvas?.isConnected
       && !canvas.matches(':disabled') && canvas.value === target.source
     launching = selectionPending = true
     try {
       if (!assistant.defaultProvider) await assistant.detect()
-      const harness = assistant.defaultProvider
+      const harness = choice?.harness ?? assistant.defaultProvider
       if (!isCurrent()) return
-      if (!harness) {
+      if (!harness || !assistant.available(harness)) {
         closeSelectionAI(true)
         onsetup()
         return
@@ -630,7 +804,10 @@
       if (assistant.preference.models[harness]) await assistant.discover(harness)
       if (!isCurrent()) return
       closeSelectionAI(true)
-      inline = { command: { ...action, harness, model: assistant.selectedModel(harness) }, ...target }
+      if (!editing) return
+      const { caret } = target
+      inline = { command: { ...action, harness, model: choice?.model ?? assistant.selectedModel(harness) }, source: body,
+        caret: { ...caret, start: editing.start + caret.start, end: editing.start + caret.end } }
     } finally {
       launching = selectionPending = false
     }
@@ -647,36 +824,37 @@
     }
   }
 
-  function streamInline(body: string, offset?: number) {
-    if (!inline) return
-    inlineBody = body
-    if (canvas.value !== body) canvas.value = body
-    if (offset === undefined) {
-      const { start, end, direction } = inline.caret
-      canvas.setSelectionRange(start, end, direction)
-    } else canvas.setSelectionRange(offset, offset)
+  async function streamInline(next: string, offset: number) {
+    if (!inline || !editing) return
+    editing = { start: editing.start, end: editing.end + next.length - body.length }
+    inlineBody = next
+    const local = offset - editing.start
+    await tick()
+    if (inlineBody !== next || !canvas?.isConnected) return
+    canvas.setSelectionRange(local, local)
+    revealCaret()
   }
 
   async function closeInline(kept: boolean) {
-    if (!inline) return
-    const caret = kept ? readSelection(canvas) : inline.caret
+    if (!inline || !editing) return
+    const local = readSelection(canvas)
+    const caret = kept
+      ? { ...local, start: editing.start + local.start, end: editing.start + local.end }
+      : inline.caret
+    documentText = value
     inline = null
     inlineBody = null
     inlineEditable = false
-    undo = typed = null
-    dismissed = true
-    await tick()
-    if (canvas.isConnected && writingView.mode !== 'preview' && !canvas.matches(':disabled')) {
-      canvas.focus({ preventScroll: true })
-      canvas.setSelectionRange(caret.start, caret.end, caret.direction)
-    }
+    const block = markdownBlocks(body, references).find(item => item.start <= caret.start && item.end >= caret.end)
+    if (block) await editBlock(block, caret.start - block.start, caret.end - block.start, caret.direction)
+    else await startEmptyBlock(Math.min(caret.end, body.length))
   }
 
   function positionBubble() {
     const start = selectionAI?.caret.start ?? canvas?.selectionStart
     const end = selectionAI?.caret.end ?? canvas?.selectionEnd
     const focus = document.activeElement
-    if (!canvas || canvas.hidden || writingView.mode === 'preview' || canvas.matches(':disabled') || composing || importingMedia || inline
+    if (!canvas || canvas.hidden || canvas.matches(':disabled') || composing || importingMedia || inline
         || (focus !== canvas && !bubble?.contains(focus)) || start === end || (selectionAI && canvas.value !== selectionAI.source)) {
       closeSelectionAI(false)
       anchor = null
@@ -737,32 +915,19 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [writingView.mode, writingView.direction, displayed, settings.fontStack, settings.appearance.fontSize,
+    void [writingView.direction, displayed, settings.fontStack, settings.appearance.fontSize,
       settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
 
-  async function editPreview(event: MouseEvent) {
-    if (writingView.mode !== 'preview' || canvas.matches(':disabled') ||
-        (event.target instanceof Element && event.target.closest('a, audio, video'))) return
-    writingView.mode = 'edit'
-    await tick()
-    canvas.focus()
-  }
 </script>
 
 <svelte:document onselectionchange={queuePosition} onkeydown={selectionEscape} />
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 
-{#if inline}
-  <InlineReview {documentId} command={inline.command} selection={inline.caret}
-    source={inline.source} preview={inlineBody} bind:editable={inlineEditable}
-    onstream={streamInline} onclose={closeInline} />
-{/if}
-
-<div class="writing-body" class:split={writingView.mode === 'split'} lang={language} dir={writingView.direction}>
-  <div class="grow-text writing-input" hidden={writingView.mode === 'preview'}>
+{#snippet activeBlock()}
+  <div class="grow-text writing-input">
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
     <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
     <textarea
@@ -785,17 +950,17 @@
       onselect={queuePosition}
       onscroll={queuePosition}
       onfocus={queuePosition}
-      onblur={queuePosition}
+      onblur={checkBlur}
       onpointerup={queuePosition}
       oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true; anchor = null }}
       oncompositionend={() => {
         composing = false
         acceptInput(canvas.value)
         syncSlash(true)
-        queuePosition()
+        void checkBlur()
       }}
     ></textarea>
-    {#if anchor && writingView.mode !== 'preview' && !inline}
+    {#if anchor && !inline}
       <div class="format-bubble" class:selection-ai={selectionAI} dir="ltr"
         lang={selectionAI ? 'en' : i18n.language} role="group" aria-label={selectionAI ? 'Selection AI' : t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
@@ -803,9 +968,9 @@
         style:top={Math.max(8, Math.min(
           anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
-        onfocusout={queuePosition}>
+        onfocusout={checkBlur}>
         {#if selectionAI}
-          <SelectionAI pending={selectionPending} onrun={action => void runSelectionAI(action)} />
+          <SelectionAI pending={selectionPending} onrun={(action, choice) => void runSelectionAI(action, choice)} />
         {:else}
           {#each tools as tool (tool.id)}
             {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
@@ -822,13 +987,38 @@
       </div>
     {/if}
   </div>
-  {#if writingView.mode !== 'edit'}
-    <div class="writing-preview" role="region" aria-label={t('preview')}
-      ondblclick={editPreview} ondragover={dragOver} ondrop={dropFiles}>
-      <MarkdownContent text={previewText} direction={writingView.direction} vaultMedia />
-    </div>
-  {/if}
+{/snippet}
+
+<div class="writing-body" bind:this={writingBody} lang={language} dir={writingView.direction}>
+  {#each blocks as block, index (block ? index : 'active-' + editSession)}
+    {#if block}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
+      <div class="writing-preview" data-block-start={block.start} role="group" tabindex={disabled || inline ? -1 : 0}
+        aria-label={t('editBlock')} onpointerdown={event => {
+          if (editing && !interactive(event.target)) event.preventDefault()
+        }}
+        onclick={event => clickBlock(event, block)} onkeydown={event => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            void editBlock(block, block.raw.length)
+          }
+        }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
+        <MarkdownContent text={block.raw} token={block.token} direction={writingView.direction} vaultMedia />
+      </div>
+    {:else}
+      {@render activeBlock()}
+    {/if}
+  {/each}
+  <button class="writing-append ghost" type="button" aria-label={t('appendBlock')}
+    disabled={disabled || !!inline} onclick={() => void startEmptyBlock()}
+    ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>
 </div>
+
+{#if inline}
+  <InlineReview {documentId} command={inline.command} selection={inline.caret}
+    source={inline.source} preview={inlineBody} bind:editable={inlineEditable}
+    onstream={streamInline} onclose={closeInline} />
+{/if}
 {#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
 
 

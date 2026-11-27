@@ -8,6 +8,8 @@
 
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
+  import { slide } from 'svelte/transition'
+  import { cubicInOut } from 'svelte/easing'
   import { Sparkles } from '@lucide/svelte'
   import { ai, type InlineRequest, type InlineSelection } from '../api/ai'
   import { errorMessage } from '../api/errors'
@@ -24,7 +26,7 @@
     source: string
     preview: string | null
     editable: boolean
-    onstream: (body: string, caret?: number) => void
+    onstream: (body: string, caret: number) => void
     onclose: (kept: boolean) => void
   } = $props()
 
@@ -36,13 +38,20 @@
   let disposed = false
   let paused = false
   let run = $derived(assistant.runs[runId])
-  let running = $derived(starting || !!run && !run.settled)
+  let running = $derived(starting || (run ? !run.settled : !error))
   let reviewable = $derived(!!run?.settled && !!run.text.trim() &&
     (run.status === 'done' || run.status === 'cancelled'))
   let provider = $derived(providers.find(item => item.id === command.harness))
   let choiceLabel = $derived([provider?.label, command.model || t('defaultModel', 'en')].join(' · '))
+  let thoughts = $derived(run?.activity.filter(item => item.kind === 'thinking') ?? [])
   let calls = $derived(run?.activity.filter(item => item.kind === 'mcp') ?? [])
-  let badge = $derived(calls.filter(item => item.status === 'Running').at(-1) ?? calls.at(-1))
+  let feed = $state<HTMLDivElement>()
+  let followThinking = true
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  $effect(() => {
+    if (feed && run?.thinking && followThinking) feed.scrollTop = feed.scrollHeight
+  })
   let notice = $derived(error || run?.error || run?.connectionError || (!running && !reviewable
     ? (run?.status === 'cancelled' ? t('stopped', 'en') : 'No text was generated.') : ''))
 
@@ -135,8 +144,14 @@
   function retry() {
     if (runId) assistant.discardInline(runId)
     runId = ''
-    onstream(source)
+    followThinking = true
+    onstream(source, selection.end)
     void start()
+  }
+
+  function formatArguments(value: string) {
+    try { return JSON.stringify(JSON.parse(value), null, 2) }
+    catch { return value }
   }
 
   function shortcuts(event: KeyboardEvent) {
@@ -154,37 +169,57 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="inline-pill" dir="ltr" lang="en" role="group" aria-label="Inline AI">
-  <Sparkles size={14} strokeWidth={1.75} />
+<div class="inline-pill" class:running dir="ltr" lang="en" role="group" aria-label="Inline AI">
+  <div class="controls">
+    {#if running}
+      <span class="pulse" aria-hidden="true"></span>
+      <span class="provider" title={choiceLabel}>{choiceLabel}</span>
+      <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
+        onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>Stop</button>
+    {:else}
+      <Sparkles size={14} strokeWidth={1.75} />
+      {#if reviewable}
+        <button type="button" class="primary" disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
+          title="Keep (⌘Enter)" onclick={() => void keep()}>{applying ? 'Keeping…' : 'Keep'}</button>
+      {/if}
+      <button type="button" class="ghost" disabled={applying} onclick={retry}>Retry</button>
+      <button type="button" class="ghost" disabled={applying} aria-keyshortcuts="Escape"
+        title="Discard (Esc)" onclick={() => onclose(false)}>Discard</button>
+    {/if}
+    {#if notice}<span class="notice" role="status" title={notice}>{notice}</span>{/if}
+  </div>
   {#if running}
-    <span class="phase" role="status">{run?.text ? 'Writing…' : 'Thinking…'}</span>
-    <span class="provider" title={choiceLabel}>{choiceLabel}</span>
-    {#if badge?.kind === 'mcp'}
-      <span class="badge" title={badge.arguments}>{badge.toolName} · {badge.status}</span>
-    {/if}
-    <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
-      onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>Stop</button>
-  {:else}
-    {#if reviewable}
-      <button type="button" class="primary" disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter" onclick={() => void keep()}>
-        {applying ? 'Keeping…' : 'Keep'}
-      </button>
-    {/if}
-    <button type="button" class="ghost" disabled={applying} onclick={retry}>Retry</button>
-    <button type="button" class="ghost" disabled={applying} aria-keyshortcuts="Escape" onclick={() => onclose(false)}>Discard</button>
+    <div class="progress" transition:slide={{ duration: reduceMotion ? 0 : 220, easing: cubicInOut }}>
+      <div class="thinking-heading">Thinking</div>
+      <div class="thinking-feed" role="log" aria-label="Thinking" aria-live="off" bind:this={feed}
+        onscroll={event => {
+          const node = event.currentTarget
+          followThinking = node.scrollHeight - node.scrollTop - node.clientHeight < 8
+        }}>
+        {#if thoughts.length}
+          {#each thoughts as thought}<p dir="auto">{thought.text}</p>{/each}
+        {:else}<p class="waiting" role="status">{run?.text ? 'Writing…' : 'Waiting for the provider…'}</p>{/if}
+      </div>
+      {#if calls.length}
+        <ul class="calls" aria-label="MCP activity">
+          {#each calls as call (call.callId)}
+            <li title={formatArguments(call.arguments)}><code>{call.toolName}</code> <span>{call.status}</span></li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
   {/if}
-  {#if notice}<span class="notice" role="status" title={notice}>{notice}</span>{/if}
 </div>
 
 <style>
   .inline-pill {
     position: sticky;
-    inset-block-start: 6px;
+    inset-block-end: 12px;
     z-index: 2;
     align-self: center;
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    display: grid;
+    gap: 4px;
+    inline-size: fit-content;
     max-inline-size: 100%;
     padding: 3px 6px 3px 9px;
     border: 1px solid var(--bezel);
@@ -193,12 +228,39 @@
     backdrop-filter: blur(20px) saturate(160%);
     box-shadow: var(--glass-shadow);
     font-size: 12px;
-    white-space: nowrap;
+    transition: border-radius 180ms ease;
   }
-  .inline-pill :is(button, .phase) { flex: none; }
-  .inline-pill button { min-block-size: 24px; padding-inline: 8px; border-radius: 999px; }
-  .inline-pill :global(svg) { flex: none; color: var(--accent); }
-  .provider, .badge, .notice { overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
-  .badge { padding: 2px 6px; border-radius: 999px; background: var(--pill); }
+  .inline-pill:is(.running, :has(.progress)) { inline-size: min(24rem, 100%); border-radius: 12px; }
+  .controls { display: flex; align-items: center; gap: 6px; min-inline-size: 0; white-space: nowrap; }
+  .controls button { flex: none; min-block-size: 24px; padding-inline: 8px; border-radius: 999px; }
+  .controls :global(svg) { flex: none; color: var(--accent); }
+  .provider, .notice { overflow: hidden; text-overflow: ellipsis; color: var(--quiet); }
+  .provider { flex: 1; font-weight: 600; color: var(--ink); }
   .notice { max-inline-size: 18rem; }
+  .pulse {
+    flex: none;
+    inline-size: 7px;
+    block-size: 7px;
+    margin-inline: 2px 3px;
+    border-radius: 50%;
+    background: var(--quiet);
+    animation: pulse 1.7s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { opacity: .4; transform: scale(.8); } }
+  .progress { min-inline-size: 0; padding: 4px 5px 6px; border-block-start: 1px solid var(--line); }
+  .thinking-heading { font-weight: 600; color: var(--quiet); margin-block-end: 3px; }
+  .thinking-feed {
+    min-block-size: 3lh;
+    max-block-size: 4lh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .thinking-feed p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+  .waiting { color: var(--quiet); }
+  .calls { display: flex; flex-wrap: wrap; gap: 3px; max-block-size: 4lh; overflow: auto; list-style: none; margin: 5px 0 0; padding: 0; }
+  .calls li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; border-radius: 8px; background: var(--pill); padding: 2px 6px; }
+  .calls code { overflow-wrap: anywhere; }
+  .calls span { color: var(--quiet); }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } .inline-pill { transition: none; } }
 </style>

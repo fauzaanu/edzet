@@ -12,7 +12,7 @@
   let checking = $state(false)
 
   let modelProvider = $derived(assistant.preference.provider || assistant.defaultProvider)
-  let models = $derived(modelProvider ? assistant.models[modelProvider] ?? [] : [])
+  let models = $derived(modelProvider ? assistant.modelChoices(modelProvider) : [])
   let model = $derived(modelProvider ? assistant.selectedModel(modelProvider) : '')
 
   $effect(() => { if (modelProvider && assistant.available(modelProvider)) void assistant.discover(modelProvider) })

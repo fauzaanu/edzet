@@ -2,7 +2,6 @@
   import { i18n, t } from './lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
-  import { writingView } from './lib/editor/viewMode.svelte'
   import Setup from './lib/modals/Setup.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
@@ -54,18 +53,7 @@
     close()
   }
 
-  async function shortcuts(event: KeyboardEvent) {
-    if (event.key.toLowerCase() === 'e' && (event.metaKey || event.ctrlKey) &&
-        !event.altKey && !event.shiftKey && !event.isComposing && editor.draft &&
-        !panel && !editor.inlinePaused && !editor.locked && !studio.switching &&
-        !(event.target instanceof HTMLInputElement)) {
-      event.preventDefault()
-      if (event.repeat) return
-      writingView.mode = writingView.mode === 'preview' ? 'edit' : 'preview'
-      await tick()
-      document.querySelector<HTMLElement>(writingView.mode === 'edit'
-        ? '.canvas .thaana-canvas' : '.writing-modes button[aria-pressed="true"]')?.focus()
-    }
+  function shortcuts(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
       event.preventDefault()
       void editor.flush()
@@ -100,7 +88,7 @@
         {@const document = editor.draft.document}
         {#key document.id}
           <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
-            <ThaanaEditor documentId={document.id} value={document.body}
+            <ThaanaEditor documentId={document.id} value={document.body} disabled={editor.locked || studio.switching}
               oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
           </fieldset>
         {/key}
