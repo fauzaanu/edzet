@@ -25,8 +25,7 @@ body { margin: 0; }
   --primary: #176fbe;
   --on-accent: #fff;
   --shadow: 0 2px 8px #0001, 0 22px 68px #0003;
-  --page-width: 760px;
-  --page-gutter: clamp(20px, 4vw, 54px);
+  --page-gutter: clamp(24px, 3vw, 48px);
   --tree-width: clamp(172px, 20vw, 244px);
   color-scheme: light;
   color: var(--ink);
@@ -147,17 +146,16 @@ label input, label select, label textarea { color: var(--ink); }
   .tree-row:hover .tree-menu, .tree-row:focus-within .tree-menu { opacity: 1; }
 }
 
-.writing-pane { min-inline-size: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; }
+.writing-pane { min-inline-size: 0; min-block-size: 0; overflow: auto; display: flex; flex-direction: column; }
 .canvas {
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   gap: 22px;
   inline-size: 100%;
-  max-inline-size: var(--page-width);
   min-inline-size: 0;
   margin: 0;
-  padding-block: clamp(32px, 8vh, 84px) 20px;
+  padding-block: clamp(20px, 4vh, 40px) 20px;
   padding-inline: var(--page-gutter);
   border: 0;
 }
@@ -180,9 +178,10 @@ label input, label select, label textarea { color: var(--ink); }
 .document-title::placeholder { color: var(--muted); opacity: .72; }
 .thaana-canvas {
   display: block;
-  flex: 1 0 auto;
+  flex: 1;
   inline-size: 100%;
-  min-block-size: clamp(230px, 45vh, 600px);
+  min-block-size: 0;
+  resize: none;
   padding: 0;
   border: 0;
   background: transparent;
@@ -202,7 +201,7 @@ label input, label select, label textarea { color: var(--ink); }
 .letter-fields input, .letter-fields select { background: transparent; border-color: transparent; }
 .letter-fields input:hover, .letter-fields select:hover { background: var(--chrome); }
 .story-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-.chapter-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 3px; }
+.chapter-tabs { min-inline-size: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 3px; }
 .chapter-tabs button { max-inline-size: 165px; flex: none; }
 .chapter-tabs bdi { overflow: hidden; text-overflow: ellipsis; }
 .section-title { font-size: 1.24rem; font-weight: 650; padding-inline: 0; }
@@ -210,6 +209,7 @@ label input, label select, label textarea { color: var(--ink); }
 .empty-canvas { margin: auto; text-align: center; padding: 20px; color: var(--muted); }
 .empty-canvas p { margin-block-end: 12px; }
 .studio-status {
+  flex: none;
   position: sticky;
   inset-block-end: 0;
   display: flex;
@@ -217,7 +217,6 @@ label input, label select, label textarea { color: var(--ink); }
   align-items: center;
   gap: 8px;
   inline-size: 100%;
-  max-inline-size: var(--page-width);
   min-block-size: 38px;
   padding: 5px var(--page-gutter);
   background: var(--paper);
