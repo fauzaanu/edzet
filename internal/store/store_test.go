@@ -35,7 +35,7 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "workspace #1")
 	s := openTestStore(t, dir)
 	workspace, err := s.GetWorkspace(ctx)
-	if err != nil || !workspace.Ready || workspace.SchemaVersion != 2 {
+	if err != nil || !workspace.Ready || workspace.SchemaVersion != schemaVersion {
 		t.Fatalf("workspace = %+v, err = %v", workspace, err)
 	}
 
@@ -50,7 +50,7 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 		}
 	}
 	var tables int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 13 {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 15 {
 		t.Fatalf("schema has %d tables, err = %v", tables, err)
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
@@ -78,7 +78,7 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 func TestRejectsUnknownSchemaAndRollsBackBrokenMigration(t *testing.T) {
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
-	if _, err := s.db.ExecContext(t.Context(), "PRAGMA user_version = 3"); err != nil {
+	if _, err := s.db.ExecContext(t.Context(), "PRAGMA user_version = 99"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

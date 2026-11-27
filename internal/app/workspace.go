@@ -11,7 +11,17 @@ func (w *Workspace) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 }
 
 func (w *Workspace) ListProjects(ctx context.Context) ([]model.Project, error) {
-	return w.store.ListProjects(ctx)
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	projects, err := w.store.ListProjects(ctx)
+	for i, project := range projects {
+		if project.ID == w.activeProject && i > 0 {
+			copy(projects[1:i+1], projects[:i])
+			projects[0] = project
+			break
+		}
+	}
+	return projects, err
 }
 
 func (w *Workspace) GetProject(ctx context.Context, id string) (model.Project, error) {
@@ -90,7 +100,10 @@ func (w *Workspace) CreateFolder(ctx context.Context, item model.Folder) (model.
 		event.folder(result)
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	return w.GetFolder(ctx, result.ID)
 }
 
 func (w *Workspace) UpdateFolder(ctx context.Context, item model.Folder, version int) (model.Folder, error) {
@@ -105,7 +118,10 @@ func (w *Workspace) UpdateFolder(ctx context.Context, item model.Folder, version
 		event.folder(result)
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	return w.GetFolder(ctx, result.ID)
 }
 
 func (w *Workspace) DeleteFolder(ctx context.Context, id string, version int) (WorkspaceChangedEvent, error) {
@@ -143,7 +159,10 @@ func (w *Workspace) MoveFolder(ctx context.Context, move model.FolderMove) (mode
 		}
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	return w.GetFolder(ctx, result.ID)
 }
 
 func (w *Workspace) ReorderFolders(ctx context.Context, order model.SiblingOrder) ([]model.Folder, error) {

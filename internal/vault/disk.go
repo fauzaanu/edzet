@@ -1,0 +1,262 @@
+package vault
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unicode"
+
+	"github.com/google/uuid"
+)
+
+type Disk struct {
+	Path string
+	root *os.Root
+}
+
+func Open(path string) (*Disk, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(canonical)
+	if err != nil {
+		return nil, err
+	}
+	return &Disk{Path: canonical, root: root}, nil
+}
+
+func (d *Disk) SameRoot(path string) bool {
+	if path == d.Path {
+		return true
+	}
+	opened, err := d.root.Stat(".")
+	if err != nil {
+		return false
+	}
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(opened, other)
+}
+
+func (d *Disk) Close() error { return d.root.Close() }
+
+// checked rejects traversal and symlinks even if they resolve inside the root.
+func (d *Disk) checked(path string) (fs.FileInfo, error) {
+	if !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("invalid vault path %q", path)
+	}
+	var name string
+	var info fs.FileInfo
+	for _, part := range strings.Split(path, string(filepath.Separator)) {
+		name = filepath.Join(name, part)
+		var err error
+		info, err = d.root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("symlink in vault path %q", name)
+		}
+	}
+	return info, nil
+}
+
+func (d *Disk) Read(path string) ([]byte, error) {
+	info, err := d.checked(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("expected a regular file: %s", path)
+	}
+	return d.root.ReadFile(path)
+}
+
+func (d *Disk) Write(path string, data []byte, create bool) error {
+	mode := fs.FileMode(0600)
+	info, err := d.checked(path)
+	switch {
+	case err == nil && create:
+		return fs.ErrExist
+	case err == nil && info.Mode().IsRegular():
+		mode = info.Mode().Perm()
+	case create && errors.Is(err, fs.ErrNotExist):
+	default:
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("expected a regular file: %s", path)
+	}
+	temp := filepath.Join(filepath.Dir(path), ".dives-write-"+uuid.NewString())
+	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer d.root.Remove(temp)
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if create {
+		// A hard link publishes a new name atomically without replacing a file
+		// created by another editor since the name was selected.
+		return d.root.Link(temp, path)
+	}
+	return d.root.Rename(temp, path)
+}
+
+func (d *Disk) Mkdir(path string) error {
+	if _, err := d.checked(path); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			return fs.ErrExist
+		}
+		return err
+	}
+	return d.root.Mkdir(path, 0755)
+}
+
+func (d *Disk) Rename(from, to string) error {
+	source, err := d.checked(from)
+	if err != nil {
+		return err
+	}
+	if target, err := d.checked(to); err == nil {
+		// Case-only renames on case-insensitive volumes resolve to the same
+		// entry. Distinct hard links still count as occupied destinations.
+		if !strings.EqualFold(from, to) || !os.SameFile(source, target) {
+			return fs.ErrExist
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return d.root.Rename(from, to)
+}
+
+func (d *Disk) Remove(path string) error {
+	if _, err := d.checked(path); err != nil {
+		return err
+	}
+	return d.root.Remove(path)
+}
+
+func (d *Disk) PurgeStaged(path string) error {
+	if filepath.Base(path) != path || !strings.HasPrefix(path, ".dives-delete-") {
+		return fmt.Errorf("invalid staged removal path")
+	}
+	return d.root.RemoveAll(path)
+}
+
+func SafeName(name, fallback string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || unicode.IsControl(r) {
+			return '-'
+		}
+		return r
+	}, name)
+	name = strings.Trim(name, ". ")
+	if name == "" {
+		return fallback
+	}
+	for len(name) > 200 {
+		runes := []rune(name)
+		name = string(runes[:len(runes)-1])
+	}
+	return name
+}
+
+func (d *Disk) Available(parent, base, extension, current string) (string, error) {
+	for suffix := 1; ; suffix++ {
+		name := base + extension
+		if suffix > 1 {
+			name = fmt.Sprintf("%s %d%s", base, suffix, extension)
+		}
+		path := filepath.Join(parent, name)
+		info, err := d.checked(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			// An occupied symlink is never a destination.
+			if link, statErr := d.root.Lstat(path); statErr == nil && link.Mode()&fs.ModeSymlink != 0 {
+				continue
+			}
+			return "", err
+		}
+		if current != "" && strings.EqualFold(path, current) {
+			if old, err := d.checked(current); err == nil && os.SameFile(old, info) {
+				return path, nil
+			}
+		}
+	}
+}
+
+type Entry struct {
+	Path      string
+	Key       string
+	Directory bool
+	Hash      string
+	File      File
+}
+
+func Hash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func (d *Disk) Key(path string) (string, error) {
+	info, err := d.checked(path)
+	if err != nil {
+		return "", err
+	}
+	return diskKey(info), nil
+}
+
+func diskKey(info fs.FileInfo) string {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+	}
+	return ""
+}
+
+func (d *Disk) Scan() ([]Entry, error) {
+	var entries []Entry
+	err := fs.WalkDir(d.root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == "." {
+			return err
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if entry.IsDir() && (entry.Name() == ".git" || strings.HasPrefix(entry.Name(), ".dives-")) {
+			return fs.SkipDir
+		}
+		result := Entry{Path: path, Directory: entry.IsDir()}
+		if !result.Directory && (!entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), Extension)) {
+			return nil
+		}
+		result.Key, err = d.Key(path)
+		if err != nil {
+			return err
+		}
+		if !result.Directory {
+			data, err := d.Read(path)
+			if err != nil {
+				return err
+			}
+			result.Hash = Hash(data)
+			result.File, err = Parse(path, data)
+			if err != nil {
+				return err
+			}
+		}
+		entries = append(entries, result)
+		return nil
+	})
+	return entries, err
+}

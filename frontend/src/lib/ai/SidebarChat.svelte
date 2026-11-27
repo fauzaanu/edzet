@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte'
   import { ArrowUp, Plus, Square, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import type { Scope } from '../api/ai'
@@ -61,7 +62,7 @@
 
   <div class="timeline" aria-label="Chat messages" bind:this={timeline}
     onscroll={() => { follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48 }}>
-    {#if !scope}<p>Open a project to start a chat.</p>{/if}
+    {#if !scope}<p>{t('openFolderForChat')}</p>{/if}
     {#each messages as message}
       {#if message.role === 'user'}
         <div class="user" dir="auto" aria-label="Your message">{message.text}</div>

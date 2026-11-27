@@ -65,7 +65,7 @@
     <label>{t('scope')}
       <select bind:value={scope} disabled={!!profile}>
         <option value="">{t('shared')}</option>
-        {#if studio.project}<option value={studio.project.id}>{t('projectPrefix')} {studio.project.name}</option>{/if}
+        {#if studio.project}<option value={studio.project.id}>{t('workspacePrefix')} {studio.project.name}</option>{/if}
       </select>
     </label>
     <label>{t('writingInstructions')} <textarea rows="4" lang="dv" dir="auto" bind:value={instructions}></textarea></label>

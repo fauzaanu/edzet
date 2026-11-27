@@ -17,24 +17,16 @@ export function CreateFolder(item: model$0.Folder): $CancellablePromise<model$0.
     return $Call.ByID(2054532835, item);
 }
 
-export function CreateProject(item: model$0.Project): $CancellablePromise<model$0.Project> {
-    return $Call.ByID(1076106660, item);
-}
-
 export function DeleteFolder(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
     return $Call.ByID(2979611384, id, version);
-}
-
-export function DeleteProject(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(2880029409, id, version);
 }
 
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(2983090729, id);
 }
 
-export function GetProject(id: string): $CancellablePromise<model$0.Project> {
-    return $Call.ByID(2143656962, id);
+export function GetOpenFolder(): $CancellablePromise<model$0.OpenFolder> {
+    return $Call.ByID(3280759789);
 }
 
 export function GetSettings(): $CancellablePromise<model$0.Setting[] | null> {
@@ -49,12 +41,20 @@ export function ListFolders(projectID: string, parentID: string | null): $Cancel
     return $Call.ByID(2048822800, projectID, parentID);
 }
 
-export function ListProjects(): $CancellablePromise<model$0.Project[] | null> {
-    return $Call.ByID(4170904405);
+export function ListRecentFolders(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2297653385);
 }
 
 export function MoveFolder(move: model$0.FolderMove): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(1490999798, move);
+}
+
+export function OpenFolder(path: string): $CancellablePromise<model$0.OpenFolder | null> {
+    return $Call.ByID(3966079575, path);
+}
+
+export function RefreshVault(): $CancellablePromise<model$0.WorkspaceChangedEvent> {
+    return $Call.ByID(2646350686);
 }
 
 export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise<model$0.Folder[] | null> {

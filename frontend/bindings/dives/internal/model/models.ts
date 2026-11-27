@@ -176,6 +176,12 @@ export enum LetterVariant {
     LetterPersonal = "personal",
 };
 
+export interface OpenFolder {
+    "path": string;
+    "name": string;
+    "workspace": Project;
+}
+
 export interface Project {
     "id": string;
     "version": number;

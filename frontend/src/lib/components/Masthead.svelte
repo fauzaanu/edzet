@@ -72,8 +72,8 @@
     <SidebarIcon size={16} strokeWidth={1.75} />
   </button>
   <div class="breadcrumb">
-    <button class="ghost" onclick={onworkspace} title={t('switchProjectDocument')} aria-label={t('switchProjectDocument')}>
-      <bdi>{studio.project?.name ?? t('brand')}</bdi>
+    <button class="ghost" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
+      <bdi>{studio.folder?.name ?? t('brand')}</bdi>
     </button>
     {#if active}
       <span class="crumb-divider" aria-hidden="true">/</span>

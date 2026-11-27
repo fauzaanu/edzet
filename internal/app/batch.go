@@ -16,8 +16,8 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 		return WorkspaceChangedEvent{}, invalid("batch must contain 1 to %d commands", MaxBatchCommands)
 	}
 	event := change("batch")
-	err := w.store.Atomic(ctx, func(tx *store.Store) error {
-		scoped := &Workspace{store: tx, pending: &event}
+	err := w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
+		scoped := &Workspace{store: tx, pending: &event, files: files, activeProject: w.activeProject}
 		for index, command := range commands {
 			if err := scoped.execute(ctx, command); err != nil {
 				var domain *model.Error

@@ -99,7 +99,7 @@
   async function openWorkspace() {
     tree = true
     await tick()
-    sidebar?.querySelector<HTMLElement>('.tree-project select:not(:disabled), .tree-project button')?.focus()
+    sidebar?.querySelector<HTMLElement>('.tree-workspace button')?.focus()
   }
 
   function renameNewDocument(id: string) {
@@ -188,7 +188,7 @@
           {#if studio.loading}
             <p role="status">{t('openingWorkspace')}</p>
           {:else}
-            <p>{studio.project ? t('chooseDocument') : t('createFirstProject')}</p>
+            <p>{studio.project ? t('chooseDocument') : t('openFolderFirst')}</p>
             <button class="primary" onclick={() => void openWorkspace()}>{t('workspace')}</button>
           {/if}
         </div>

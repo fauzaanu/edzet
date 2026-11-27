@@ -25,7 +25,10 @@ var initialMigration string
 //go:embed migrations/002_custom_types.sql
 var customTypesMigration string
 
-const schemaVersion = 2
+//go:embed migrations/003_vault.sql
+var vaultMigration string
+
+const schemaVersion = 3
 
 type Store struct {
 	db *sql.DB
@@ -168,6 +171,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, customTypesMigration); err != nil {
 			return err
 		}
+		fallthrough
+	case 2:
+		if _, err := tx.ExecContext(ctx, vaultMigration); err != nil {
+			return err
+		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 	}
@@ -182,7 +190,7 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()

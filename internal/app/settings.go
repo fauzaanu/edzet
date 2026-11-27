@@ -47,6 +47,9 @@ func (w *Workspace) UpdateSettings(ctx context.Context, updates []model.SettingU
 	err := w.mutate(ctx, "update_settings", func(tx *store.Store, event *changeSet) error {
 		seen := make(map[model.SettingKey]bool, len(updates))
 		for _, update := range updates {
+			if update.Key == vaultPathKey || update.Key == recentVaultsKey {
+				return invalid("use Open Folder to change the active folder")
+			}
 			if seen[update.Key] {
 				return invalid("duplicate setting key")
 			}

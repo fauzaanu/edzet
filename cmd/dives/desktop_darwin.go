@@ -52,8 +52,15 @@ func runDesktop() error {
 	var desktopApp *application.App
 	var window *application.WebviewWindow
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
-		desktopApp.Event.Emit(app.WorkspaceChanged, event)
+		if desktopApp != nil {
+			desktopApp.Event.Emit(app.WorkspaceChanged, event)
+		}
 	}))
+	if err := domain.InitVault(context.Background()); err != nil {
+		_ = workspace.Close()
+		_ = lease.Close()
+		return err
+	}
 	exports := app.NewExports(domain, dir)
 	loopback, err := mcp.StartLoopback(domain, exports)
 	if err != nil {
@@ -64,7 +71,11 @@ func runDesktop() error {
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) })
 	// AppKit can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
+	watchCtx, stopWatching := context.WithCancel(context.Background())
+	watchDone := make(chan struct{})
 	closeWorkspace := sync.OnceFunc(func() {
+		stopWatching()
+		<-watchDone
 		runner.Close()
 		_ = loopback.Close()
 		_ = workspace.Close()
@@ -76,7 +87,10 @@ func runDesktop() error {
 		MarshalError: marshalWorkspaceError,
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
-			application.NewService(desktop.NewWorkspaceService(domain)),
+			application.NewService(desktop.NewWorkspaceService(domain, func() (string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
+					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
+			})),
 			application.NewService(desktop.NewAIService(app.NewAI(domain, runner))),
 			application.NewService(desktop.NewWritingService(domain)),
 			application.NewService(desktop.NewLibraryService(domain)),
@@ -96,6 +110,10 @@ func runDesktop() error {
 		MinHeight: 480,
 		URL:       "/",
 	})
+	go func() {
+		defer close(watchDone)
+		domain.WatchVault(watchCtx)
+	}()
 	if err := lease.Publish(loopback.URL, loopback.Token); err != nil {
 		return err
 	}

@@ -1,42 +1,37 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Pencil, Plus, Trash2 } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
-  import { DocumentKind, listTree, record, workspace, type Document, type Folder, type Project } from '../api/workspace'
+  import { DocumentKind, record, workspace, type Document, type Folder } from '../api/workspace'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { tick } from 'svelte'
   import Modal from './Modal.svelte'
+  import Popover from './Popover.svelte'
 
   let { renameId, onrenamestart }: {
     renameId?: string
     onrenamestart?: () => void
   } = $props()
-  type Target = { type: 'project'; row: Project } | { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
-  type Action = 'new_project' | 'manage' | 'delete'
+  type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
+  type Action = 'manage' | 'delete'
   let action = $state<Action | null>(null)
   let target = $state<Target | null>(null)
-  let name = $state('')
   let renaming = $state<Extract<Target, { type: 'folder' | 'document' }> | null>(null)
   let renameInput = $state<HTMLInputElement>()
   const renameLabel = $derived(t('rename'))
   let destination = $state('')
-  let destinationProject = $state('')
   let collapsed = $state<Record<string, boolean>>({})
   let busy = $state(false)
   let error = $state('')
-  let moveFolders = $state<Folder[]>([])
-  let folderRequest = 0
 
   const actionTitles = $derived({
-    new_project: t('newProject'),
     manage: t('manage'),
     delete: t('deleteItem'),
   })
 
   const manageTitles = $derived({
-    project: t('manageProject'),
     folder: t('manageFolder'),
     document: t('manageDocument'),
   })
@@ -44,24 +39,8 @@
   function open(next: Action, item: Target | null = null, parent = '') {
     target = item
     destination = parent
-    destinationProject = studio.projectId ?? ''
-    moveFolders = studio.folders
-    name = ''
     error = ''
     action = next
-  }
-
-  async function changeDestination(projectId: string) {
-    destinationProject = projectId
-    destination = ''
-    moveFolders = []
-    const request = ++folderRequest
-    try {
-      const tree = await listTree(projectId)
-      if (request === folderRequest) moveFolders = tree.folders
-    } catch (cause) {
-      if (request === folderRequest) error = errorMessage(cause)
-    }
   }
 
   function isDescendant(folder: Folder, ancestor: string): boolean {
@@ -71,7 +50,7 @@
   }
 
   function folderPath(folder: Folder): string {
-    const parent = moveFolders.find(item => item.id === folder.parentId)
+    const parent = studio.folders.find(item => item.id === folder.parentId)
     return parent ? folderPath(parent) + ' / ' + folder.name : folder.name
   }
 
@@ -94,16 +73,6 @@
     } finally {
       busy = false
     }
-  }
-
-  function createProject(event: SubmitEvent) {
-    event.preventDefault()
-    const title = name.trim()
-    if (!title) return
-    void run(async () => {
-      const project = await workspace.CreateProject({ ...record(), name: title, defaultStyleId: null })
-      await studio.selectProject(project.id)
-    })
   }
 
   function uniqueName(base: string, names: string[]) {
@@ -183,7 +152,8 @@
   }
 
   async function move() {
-    if (!target || target.type === 'project') return
+    if (!target || !studio.projectId) return
+    const projectId = studio.projectId
     const item = target
     const parentId = destination || null
     await run(async () => {
@@ -193,8 +163,8 @@
       } else {
         const active = editor.draft?.document.id === item.row.id
         const moveDocument = async (document: Document) => {
-          const siblings = await writing.ListDocuments(destinationProject, parentId)
-          return writing.MoveDocument({ id: document.id, version: document.version, projectId: destinationProject,
+          const siblings = await writing.ListDocuments(projectId, parentId)
+          return writing.MoveDocument({ id: document.id, version: document.version, projectId,
             folderId: parentId, position: atEnd(siblings ?? []) })
         }
         if (active) {
@@ -202,10 +172,6 @@
           if (!moved) {
             error = editor.error || t('resolveFirst')
             return false
-          }
-          if (destinationProject !== studio.projectId) {
-            await studio.selectProject(destinationProject)
-            await studio.selectDocument(item.row.id)
           }
         } else await moveDocument(item.row)
       }
@@ -220,7 +186,7 @@
   }
 
   async function reorder(offset: number) {
-    if (!target || target.type === 'project' || !studio.projectId) return
+    if (!target || !studio.projectId) return
     const item = target
     const parentId = item.type === 'folder' ? item.row.parentId : item.row.folderId
     const projectId = studio.projectId
@@ -245,8 +211,7 @@
     const item = target
     await run(async () => {
       const { id, version } = item.row
-      if (item.type === 'project') await workspace.DeleteProject(id, version)
-      else if (item.type === 'folder') await workspace.DeleteFolder(id, version)
+      if (item.type === 'folder') await workspace.DeleteFolder(id, version)
       else if (editor.draft?.document.id === id) {
         if (!await editor.mutate(async document => { await writing.DeleteDocument(id, document.version) })) {
           error = editor.error
@@ -318,19 +283,32 @@
   </ul>
 {/snippet}
 
-<div class="tree-project">
-  <FolderIcon size={16} strokeWidth={1.75} />
-  <select aria-label={t('currentProject')} title={studio.project?.name} value={studio.projectId ?? ''} dir="auto"
-    disabled={studio.switching || !studio.projects.length}
-    onchange={event => void studio.selectProject(event.currentTarget.value)}>
-    {#if !studio.projects.length}<option value="">{t('projects')}</option>{/if}
-    {#each studio.projects as project (project.id)}<option dir="auto" value={project.id}>{project.name}</option>{/each}
-  </select>
-  <button class="icon ghost" aria-label={t('newProject')} title={t('newProject')} onclick={() => open('new_project')}><Plus size={16} strokeWidth={1.75} /></button>
-  {#if studio.project}
-    {@const project = studio.project}
-    <button class="icon ghost" aria-label={t('manageProject')} title={t('manageProject')} onclick={() => open('manage', { type: 'project', row: project })}><Ellipsis size={16} strokeWidth={1.75} /></button>
-  {/if}
+<div class="tree-workspace">
+  <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
+    triggerClass="ghost vault-trigger" width="17rem" disabled={busy || studio.switching}>
+    {#snippet trigger()}
+      <FolderIcon size={16} strokeWidth={1.75} /><bdi>{studio.folder?.name ?? t('folder')}</bdi>
+    {/snippet}
+    {#snippet children(close)}
+      <div class="vault-menu">
+        <button class="ghost" onclick={() => { close(); void studio.openFolder() }}>
+          <FolderOpen size={16} strokeWidth={1.75} /> {t('openFolder')}
+        </button>
+        {#if studio.recentFolders.length}
+          <span class="vault-label">{t('recentFolders')}</span>
+          {#each studio.recentFolders as path (path)}
+            <button class="ghost" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
+              onclick={() => { close(); void studio.openFolder(path) }}>
+              <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
+            </button>
+          {/each}
+        {/if}
+        <button class="ghost" onclick={() => { close(); void studio.refreshFolder() }}>
+          <RefreshCw size={16} strokeWidth={1.75} /> {t('refreshFolder')}
+        </button>
+      </div>
+    {/snippet}
+  </Popover>
 </div>
 {#if studio.project}
   <div class="tree-add">
@@ -344,37 +322,23 @@
 
 {#if action}
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
-    {#if action === 'new_project'}
-      <form class="form" onsubmit={createProject}>
-        <label>{t('name')} <input required lang="dv" dir="auto" bind:value={name} /></label>
-        <button class="primary" disabled={busy || !name.trim()}>{t('create')}</button>
-      </form>
-    {:else if action === 'manage' && target}
+    {#if action === 'manage' && target}
       <p dir="auto">{targetName}</p>
-      {#if target.type === 'document'}
-        <label>{t('destinationProject')}
-          <select dir="auto" value={destinationProject} onchange={event => void changeDestination(event.currentTarget.value)}>
-            {#each studio.projects as project (project.id)}<option value={project.id}>{project.name}</option>{/each}
-          </select>
-        </label>
-      {/if}
-      {#if target.type !== 'project'}
-        {@const item = target}
-        <label>{t('destinationFolder')}
-          <select dir="auto" bind:value={destination}>
-            <option value="">{t('projectRoot')}</option>
-            {#each moveFolders.filter(folder => item.type !== 'folder' || !isDescendant(folder, item.row.id)) as folder (folder.id)}
-              <option value={folder.id}>{folderPath(folder)}</option>
-            {/each}
-          </select>
-        </label>
-        <div class="toolbar">
-          <button disabled={busy || (destinationProject === studio.projectId && (destination || null) === (item.type === 'folder' ? item.row.parentId : item.row.folderId))}
-            onclick={() => void move()}>{t('move')}</button>
-          <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
-          <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
-        </div>
-      {/if}
+      {@const item = target}
+      <label>{t('destinationFolder')}
+        <select dir="auto" bind:value={destination}>
+          <option value="">{t('workspaceRoot')}</option>
+          {#each studio.folders.filter(folder => item.type !== 'folder' || !isDescendant(folder, item.row.id)) as folder (folder.id)}
+            <option value={folder.id}>{folderPath(folder)}</option>
+          {/each}
+        </select>
+      </label>
+      <div class="toolbar">
+        <button disabled={busy || (destination || null) === (item.type === 'folder' ? item.row.parentId : item.row.folderId)}
+          onclick={() => void move()}>{t('move')}</button>
+        <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
+        <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
+      </div>
       <button class="danger" disabled={busy} onclick={() => { action = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
     {:else if action === 'delete'}
       <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' ' + t('andContents') : ''} · {t('confirmDelete')}</p>
@@ -388,5 +352,11 @@
 {/if}
 
 <style>
+  .tree-workspace :global(.vault-trigger) { inline-size: 100%; justify-content: start; min-inline-size: 0; font-weight: 650; }
+  .vault-menu { display: grid; gap: 2px; }
+  .vault-menu button { inline-size: 100%; justify-content: start; min-inline-size: 0; }
+  .vault-menu button[aria-current] { background: var(--hover); }
+  .vault-label { padding: 6px 8px 2px; color: var(--quiet); font-size: 0.8rem; }
+  .vault-menu bdi, .tree-workspace :global(bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tree-rename { flex: 1; min-inline-size: 0; padding-inline: 6px; }
 </style>

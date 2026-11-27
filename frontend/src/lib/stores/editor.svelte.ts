@@ -95,17 +95,18 @@ class Editor {
     return this.pending
   }
 
-  async reconcile(id: string, listedVersion?: number) {
+  async reconcile(id: string, listedVersion?: number, projectId?: string) {
     if (this.draft?.document.id !== id) return
     await this.pending
     const base = this.saved
     const generation = this.generation
     if (!base || base.document.id !== id) return
     if (listedVersion !== undefined && listedVersion <= base.document.version) return
-    const remote = await this.review()
+    const saved = await this.review()
+    const remote = projectId && saved?.document.projectId !== projectId ? null : saved
     if (generation !== this.generation) return
     if (base !== this.saved || this.pending) {
-      await this.reconcile(id, listedVersion)
+      await this.reconcile(id, listedVersion, projectId)
       return
     }
     if (remote && remote.document.version <= base.document.version) return

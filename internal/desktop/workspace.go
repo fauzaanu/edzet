@@ -6,34 +6,48 @@ import (
 	"dives/internal/model"
 )
 
-type WorkspaceService struct{ workspace *app.Workspace }
+type WorkspaceService struct {
+	workspace  *app.Workspace
+	pickFolder func() (string, error)
+}
 
-func NewWorkspaceService(workspace *app.Workspace) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace}
+func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error)) *WorkspaceService {
+	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder}
+}
+
+func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
+	return s.workspace.GetOpenFolder(ctx)
+}
+
+func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.OpenFolder, error) {
+	if path == "" {
+		if s.pickFolder == nil {
+			return nil, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
+		}
+		var err error
+		path, err = s.pickFolder()
+		if err != nil || path == "" {
+			return nil, err
+		}
+	}
+	folder, err := s.workspace.OpenFolder(ctx, path)
+	return &folder, err
+}
+
+func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, error) {
+	return s.workspace.ListRecentFolders(ctx)
+}
+
+func (s *WorkspaceService) RefreshVault(ctx context.Context) (model.WorkspaceChangedEvent, error) {
+	return s.workspace.RefreshVault(ctx)
 }
 
 func (s *WorkspaceService) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 	return s.workspace.GetWorkspace(ctx)
 }
 
-func (s *WorkspaceService) ListProjects(ctx context.Context) ([]model.Project, error) {
-	return s.workspace.ListProjects(ctx)
-}
-
-func (s *WorkspaceService) GetProject(ctx context.Context, id string) (model.Project, error) {
-	return s.workspace.GetProject(ctx, id)
-}
-
-func (s *WorkspaceService) CreateProject(ctx context.Context, item model.Project) (model.Project, error) {
-	return s.workspace.CreateProject(ctx, item)
-}
-
 func (s *WorkspaceService) UpdateProject(ctx context.Context, item model.Project, version int) (model.Project, error) {
 	return s.workspace.UpdateProject(ctx, item, version)
-}
-
-func (s *WorkspaceService) DeleteProject(ctx context.Context, id string, version int) (model.WorkspaceChangedEvent, error) {
-	return s.workspace.DeleteProject(ctx, id, version)
 }
 
 func (s *WorkspaceService) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {

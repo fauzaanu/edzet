@@ -117,6 +117,8 @@ func successful(t *testing.T, s *sdk.ClientSession, name, args string) []byte {
 }
 
 func TestCatalogAuthAndOwnerProxy(t *testing.T) {
+	vaultDir := t.TempDir()
+	t.Setenv("DIVES_VAULT_DIR", vaultDir)
 	dir := t.TempDir()
 	lease, err := app.AcquireOwner(dir)
 	if err != nil {
@@ -175,6 +177,20 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 			t.Fatal("workspace result differs")
 		}
 	}
+	var standaloneWorkspaces page[model.Project]
+	if err := json.Unmarshal(successful(t, standaloneSession, "list_projects", "{}"), &standaloneWorkspaces); err != nil {
+		t.Fatal(err)
+	}
+	if len(standaloneWorkspaces.Items) != 1 {
+		t.Fatalf("expected one open workspace, got %d", len(standaloneWorkspaces.Items))
+	}
+	id := standaloneWorkspaces.Items[0].ID
+	successful(t, standaloneSession, "create_document", `{"projectId":"`+id+`","kind":"note","title":"From MCP","body":"# Standalone"}`)
+	raw, err := os.ReadFile(filepath.Join(vaultDir, "From MCP.dives"))
+	if err != nil || !strings.Contains(string(raw), "# Standalone") {
+		t.Fatalf("standalone write did not reach the vault: %v", err)
+	}
+
 	var project model.Project
 	if err := json.Unmarshal(successful(t, proxySession, "create_project", `{"name":"MCP project"}`), &project); err != nil {
 		t.Fatal(err)

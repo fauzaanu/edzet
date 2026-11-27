@@ -167,16 +167,12 @@ label input, label select, label textarea { color: var(--ink); }
 }
 .chat-resize:hover::after, .chat-resize:focus-visible::after, .chat-resize.dragging::after { background: var(--accent); }
 
-.tree-project, .tree-add { display: flex; align-items: center; gap: 3px; }
-.tree-project { padding-inline: 4px; margin-block-end: 10px; }
-.tree-project > svg { color: var(--quiet); flex: none; }
-.tree-project select { flex: 1; inline-size: 0; font-weight: 650; text-overflow: ellipsis; }
-.tree-project select, .tree-add button { background-color: transparent; }
-.tree-project select:hover:not(:disabled) { background-color: var(--hover); }
+.tree-workspace, .tree-add { display: flex; align-items: center; gap: 3px; }
+.tree-workspace { padding-inline: 4px; margin-block-end: 10px; }
 .tree-add { margin-block-end: 8px; flex-wrap: wrap; }
 .tree-add button { padding-inline: 6px; color: var(--quiet); }
-.tree-project button, .tree-add button, .tree-row button { min-block-size: 30px; }
-.tree-project .icon, .tree-row .icon { inline-size: 26px; }
+.tree-workspace button, .tree-add button, .tree-row button { min-block-size: 30px; }
+.tree-row .icon { inline-size: 26px; }
 .tree-branch { list-style: none; margin: 0; padding: 0; }
 .tree-branch .tree-branch { padding-inline-start: 6px; margin-inline-start: 8px; border-inline-start: 1px solid var(--line); }
 .tree-row { display: flex; align-items: center; margin-block: 2px; border-radius: 6px; }

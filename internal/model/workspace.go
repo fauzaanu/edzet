@@ -27,3 +27,9 @@ type Workspace struct {
 	Ready         bool `json:"ready"`
 	SchemaVersion int  `json:"schemaVersion"`
 }
+
+type OpenFolder struct {
+	Path      string  `json:"path"`
+	Name      string  `json:"name"`
+	Workspace Project `json:"workspace"`
+}

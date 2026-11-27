@@ -23,6 +23,7 @@ export type {
     FolderMove,
     GlossaryEntry,
     LetterMetadata,
+    OpenFolder,
     Project,
     ReferenceNote,
     RestoreRequest,

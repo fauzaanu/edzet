@@ -63,13 +63,13 @@
   }
 </script>
 
-{#if !studio.project}<p>{t('projectForTemplates')}</p>{/if}
+{#if !studio.project}<p>{t('folderForTemplates')}</p>{/if}
 <form class="form" onsubmit={apply}>
   <label>{t('template')}
     <select lang="dv" dir="auto" bind:value={templateId} required>
       <option value="" disabled>{t('chooseTemplate')}</option>
       {#each studio.templates as item (item.id)}
-        <option value={item.id}>{item.name}{item.projectId ? " " + t('projectSuffix') : ''}</option>
+        <option value={item.id}>{item.name}{item.projectId ? " " + t('workspaceSuffix') : ''}</option>
       {/each}
     </select>
   </label>
@@ -77,7 +77,7 @@
   <label>{t('documentTitle')} <input lang="dv" dir="auto" bind:value={title} placeholder={template?.name ?? ''} /></label>
   <label>{t('folder')}
     <select dir="auto" bind:value={folder}>
-      <option value="">{t('projectRoot')}</option>
+      <option value="">{t('workspaceRoot')}</option>
       {#each studio.folders as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
     </select>
   </label>

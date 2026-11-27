@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"slices"
+	"sync"
 
 	"dives/internal/model"
 	"dives/internal/store"
@@ -23,9 +24,13 @@ type EventPublisher func(WorkspaceChangedEvent)
 func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
 
 type Workspace struct {
-	store   *store.Store
-	events  EventBus
-	pending *changeSet
+	store         *store.Store
+	events        EventBus
+	pending       *changeSet
+	vaultMu       sync.Mutex
+	opened        string
+	activeProject string
+	files         *fileChanges
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
@@ -75,10 +80,20 @@ func (w *Workspace) mutateWithChange(ctx context.Context, operation string, fn f
 		if err := fn(w.store, &event); err != nil {
 			return WorkspaceChangedEvent{}, err
 		}
+		if w.files != nil {
+			if err := w.files.sync(ctx, w.store, w.activeProject, &event); err != nil {
+				return WorkspaceChangedEvent{}, vaultFailure(err)
+			}
+		}
 		w.record(event)
 		return event.WorkspaceChangedEvent, nil
 	}
-	if err := w.store.Atomic(ctx, func(tx *store.Store) error { return fn(tx, &event) }); err != nil {
+	if err := w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
+		if err := fn(tx, &event); err != nil || files == nil {
+			return err
+		}
+		return vaultFailure(files.sync(ctx, tx, w.activeProject, &event))
+	}); err != nil {
 		return WorkspaceChangedEvent{}, err
 	}
 	w.emit(event)
@@ -134,5 +149,24 @@ func (e *changeSet) sections(ctx context.Context, tx *store.Store, document stri
 	for _, s := range sections {
 		e.entity(s.ID, 0)
 	}
+	return nil
+}
+
+func (w *Workspace) atomic(ctx context.Context, fn func(*store.Store, *fileChanges) error) error {
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	var files *fileChanges
+	if w.opened != "" {
+		files = newFileChanges()
+		defer files.close()
+	}
+	err := w.store.Atomic(ctx, func(tx *store.Store) error { return fn(tx, files) })
+	if files == nil {
+		return err
+	}
+	if err != nil {
+		return files.rollback(err)
+	}
+	files.commit()
 	return nil
 }

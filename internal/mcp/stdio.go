@@ -34,6 +34,19 @@ func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
+	if err := workspace.InitVault(ctx); err != nil {
+		return errors.New("could not open Dives folder")
+	}
+	watchCtx, stopWatching := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		workspace.WatchVault(watchCtx)
+	}()
+	defer func() {
+		stopWatching()
+		<-done
+	}()
 	return runProtocol(ctx, NewServer(workspace, app.NewExports(workspace, dir)), transport)
 }
 

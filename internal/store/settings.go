@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -65,6 +66,21 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		return failure(model.ErrValidation, "setting must be valid JSON")
 	}
 	switch key {
+	case "vaultPath":
+		if path, ok := value.(string); ok && filepath.IsAbs(path) {
+			return nil
+		}
+	case "recentVaults":
+		if paths, ok := value.([]any); ok && len(paths) <= 10 {
+			for _, value := range paths {
+				path, ok := value.(string)
+				if !ok || !filepath.IsAbs(path) {
+					return failure(model.ErrValidation, "invalid recent folder path")
+				}
+			}
+			return nil
+		}
+
 	case model.SettingFontFamily:
 		if name, ok := value.(string); ok && validFontName(name) {
 			return nil

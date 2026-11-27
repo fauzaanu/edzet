@@ -48,7 +48,7 @@
   }
 </script>
 
-<Popover label={active ? t('changeRegister') : t('projectRegister')} disabled={studio.switching} width="19rem">
+<Popover label={active ? t('changeRegister') : t('workspaceRegister')} disabled={studio.switching} width="19rem">
   {#snippet trigger()}{active ? label : t('register')}{/snippet}
   {#snippet children(close)}
     {#if active}
@@ -56,14 +56,14 @@
         <button type="button" class="ghost" aria-pressed={!projectScope} aria-disabled={busy}
           onclick={() => changeScope(false)}>{t('documentRegister')}</button>
         <button type="button" class="ghost" aria-pressed={projectScope} aria-disabled={busy}
-          onclick={() => changeScope(true)}>{t('projectDefault')}</button>
+          onclick={() => changeScope(true)}>{t('workspaceDefault')}</button>
       </div>
     {/if}
     {#if studio.project}
       <button type="button" class="ghost popover-row" aria-pressed={!selection} aria-disabled={busy}
         onclick={() => void choose('', close)}>
         <span class="profile">
-          {t(projectScope ? 'noProfile' : 'useProjectDefault')}
+          {t(projectScope ? 'noProfile' : 'useWorkspaceDefault')}
           {#if !projectScope}<small><bdi>{defaultProfile?.name ?? t('noProfile')}</bdi></small>{/if}
         </span>
         {#if !selection}<Check size={15} />{/if}

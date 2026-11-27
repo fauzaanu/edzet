@@ -1,0 +1,372 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"dives/internal/model"
+	"dives/internal/store"
+	"dives/internal/vault"
+	"github.com/google/uuid"
+)
+
+const (
+	vaultPathKey     model.SettingKey = "vaultPath"
+	recentVaultsKey  model.SettingKey = "recentVaults"
+	compatibilityDir                  = ".dives-workspaces"
+)
+
+func (w *Workspace) InitVault(ctx context.Context) error {
+	path, err := readVaultSetting[string](ctx, w.store, vaultPathKey)
+	if err != nil {
+		return err
+	}
+	if override := os.Getenv("DIVES_VAULT_DIR"); override != "" {
+		path = override
+	}
+	if path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(home, "Documents", "Dives")
+	}
+	if err := os.MkdirAll(path, 0755); err != nil {
+		return err
+	}
+	_, err = w.openFolder(ctx, path, true)
+	return err
+}
+
+func (w *Workspace) WatchVault(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, _ = w.RefreshVault(ctx)
+		}
+	}
+}
+
+func (w *Workspace) OpenFolder(ctx context.Context, path string) (model.OpenFolder, error) {
+	return w.openFolder(ctx, path, false)
+}
+
+func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (model.OpenFolder, error) {
+	if strings.TrimSpace(path) == "" {
+		return model.OpenFolder{}, invalid("folder path is required")
+	}
+	event := change("open_folder")
+	publish := false
+	w.vaultMu.Lock()
+	defer func() {
+		w.vaultMu.Unlock()
+		if publish {
+			w.emit(event)
+		}
+	}()
+
+	disk, err := vault.Open(path)
+	if err != nil {
+		return model.OpenFolder{}, vaultFailure(err)
+	}
+	defer disk.Close()
+	files := newFileChanges()
+	defer files.close()
+	var opened model.OpenFolder
+	var migrated []string
+	err = w.store.Atomic(ctx, func(tx *store.Store) error {
+		roots, err := tx.VaultRoots(ctx)
+		if err != nil {
+			return err
+		}
+		var project model.Project
+		for id, path := range roots {
+			if disk.SameRoot(path) {
+				project, err = tx.GetProject(ctx, id)
+				if err != nil {
+					return err
+				}
+				break
+			}
+		}
+		if migrate && len(roots) == 0 {
+			legacy, err := tx.ListProjects(ctx)
+			if err != nil {
+				return err
+			}
+			if len(legacy) > 0 {
+				project = legacy[0]
+				for _, old := range legacy[1:] {
+					child, err := files.createCompatibilityRoot(disk, old.Name)
+					if err != nil {
+						return err
+					}
+					if err := tx.SetVaultRoot(ctx, old.ID, child, true); err != nil {
+						return err
+					}
+					migrated = append(migrated, child)
+					childDisk, err := files.open(child)
+					if err != nil {
+						return err
+					}
+					if err := files.materialize(ctx, tx, childDisk, old.ID, nil); err != nil {
+						return err
+					}
+				}
+				if err := files.materialize(ctx, tx, disk, project.ID, nil); err != nil {
+					return err
+				}
+			}
+		}
+		name := filepath.Base(disk.Path)
+		if project.ID == "" {
+			project, err = tx.CreateProject(ctx, model.Project{Name: name})
+			if err != nil {
+				return err
+			}
+		}
+		if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
+			return err
+		}
+		if err := resyncVault(ctx, tx, disk, project.ID, &event); err != nil {
+			return err
+		}
+		recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
+		if err != nil {
+			return err
+		}
+		recent = slices.DeleteFunc(recent, disk.SameRoot)
+		recent = append(append([]string{disk.Path}, migrated...), recent...)
+		if len(recent) > 10 {
+			recent = recent[:10]
+		}
+		if err := writeVaultSetting(ctx, tx, vaultPathKey, disk.Path); err != nil {
+			return err
+		}
+		if err := writeVaultSetting(ctx, tx, recentVaultsKey, recent); err != nil {
+			return err
+		}
+		opened = model.OpenFolder{Path: disk.Path, Name: name, Workspace: project}
+		return nil
+	})
+	if err != nil {
+		return model.OpenFolder{}, vaultFailure(files.rollback(err))
+	}
+	w.opened = opened.Path
+	w.activeProject = opened.Workspace.ID
+	event.project(w.activeProject)
+	publish = true
+	return opened, nil
+}
+
+func (w *Workspace) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	project, err := w.store.GetProject(ctx, w.activeProject)
+	if err != nil {
+		return model.OpenFolder{}, err
+	}
+	return model.OpenFolder{Path: w.opened, Name: filepath.Base(w.opened), Workspace: project}, nil
+}
+
+func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
+	return readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
+}
+
+func (w *Workspace) RefreshVault(ctx context.Context) (WorkspaceChangedEvent, error) {
+	event := change("refresh_vault")
+	publish := false
+	w.vaultMu.Lock()
+	defer func() {
+		w.vaultMu.Unlock()
+		if publish {
+			w.emit(event)
+		}
+	}()
+	if w.opened == "" {
+		return event.WorkspaceChangedEvent, nil
+	}
+	disk, err := vault.Open(w.opened)
+	if err != nil {
+		return event.WorkspaceChangedEvent, vaultFailure(err)
+	}
+	defer disk.Close()
+	if disk.Path != w.opened {
+		return event.WorkspaceChangedEvent, invalid("open folder now resolves to a different location")
+	}
+	err = w.store.Atomic(ctx, func(tx *store.Store) error {
+		return resyncVault(ctx, tx, disk, w.activeProject, &event)
+	})
+	if err != nil {
+		return WorkspaceChangedEvent{}, vaultFailure(err)
+	}
+	publish = len(event.EntityIDs) > 0
+	return event.WorkspaceChangedEvent, nil
+}
+
+func readVaultSetting[T any](ctx context.Context, db *store.Store, key model.SettingKey) (T, error) {
+	var value T
+	saved, err := db.GetSetting(ctx, key)
+	if errors.Is(err, model.ErrNotFound) {
+		return value, nil
+	}
+	if err != nil {
+		return value, err
+	}
+	err = json.Unmarshal(saved.Value, &value)
+	return value, err
+}
+
+func writeVaultSetting(ctx context.Context, tx *store.Store, key model.SettingKey, value any) error {
+	current, err := tx.GetSetting(ctx, key)
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
+		return err
+	}
+	data, err := json.Marshal(value)
+	if err != nil || string(data) == string(current.Value) {
+		return err
+	}
+	_, err = tx.UpdateSetting(ctx, key, data, current.Version)
+	return err
+}
+
+func vaultFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	var domain *model.Error
+	if errors.As(err, &domain) {
+		return domain
+	}
+	return &model.Error{Code: model.ErrUnavailable, Message: err.Error()}
+}
+
+func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet) error {
+	scanned, err := disk.Scan()
+	if err != nil {
+		return err
+	}
+	saved, err := tx.VaultEntries(ctx, project)
+	if err != nil {
+		return err
+	}
+	byPath, byKey, byID := map[string]store.VaultEntry{}, map[string]store.VaultEntry{}, map[string]store.VaultEntry{}
+	for _, entry := range saved {
+		byPath[entry.Path], byID[entry.ID] = entry, entry
+		if entry.Key != "" {
+			byKey[entry.Key] = entry
+		}
+	}
+	present := make(map[string]bool, len(scanned))
+	for _, entry := range scanned {
+		present[entry.Path] = true
+	}
+	used, parents := map[string]bool{}, map[string]string{}
+	for _, item := range scanned {
+		old := byPath[item.Path]
+		preferred := item.File.String("id")
+		if old.ID == "" && preferred != "" && !present[byID[preferred].Path] {
+			old = byID[preferred]
+		}
+		if old.ID == "" && !present[byKey[item.Key].Path] {
+			old = byKey[item.Key]
+		}
+		if used[old.ID] || old.Directory != item.Directory {
+			old = store.VaultEntry{}
+		}
+		if old.ID != "" && old.Path == item.Path && old.Hash == item.Hash {
+			used[old.ID] = true
+			if item.Directory {
+				parents[item.Path] = old.ID
+			}
+			if item.Key != old.Key {
+				old.Key = item.Key
+				if err := tx.SetVaultEntry(ctx, old); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		parent := optionalString(parents[filepath.Dir(item.Path)])
+		entry := store.VaultEntry{ProjectID: project, Path: item.Path, Key: item.Key, Hash: item.Hash, Directory: item.Directory}
+		if item.Directory {
+			folder, err := tx.ImportVaultFolder(ctx, model.Folder{Record: model.Record{ID: old.ID}, ProjectID: project,
+				ParentID: parent, Name: filepath.Base(item.Path)})
+			if err != nil {
+				return err
+			}
+			event.folder(folder)
+			entry.ID, parents[item.Path] = folder.ID, folder.ID
+		} else {
+			row := model.Document{Record: model.Record{ID: old.ID, CreatedAt: item.File.String("created"), UpdatedAt: item.File.String("updated")},
+				ProjectID: project, FolderID: parent, Title: item.File.Title(item.Path), Body: item.File.Body,
+				Kind: model.DocumentKind(item.File.String("kind")), StyleID: optionalString(item.File.String("style_id")),
+				CustomTypeID: optionalString(item.File.String("custom_type_id"))}
+			switch row.Kind {
+			case model.DocumentLetter, model.DocumentStory, model.DocumentArticle, model.DocumentEssay, model.DocumentKindCustom:
+			default:
+				row.Kind = model.DocumentNote
+			}
+			if old.ID != "" {
+				row.Version = 1 // identifies an existing indexed row
+			}
+			var details vaultDetails
+			var snapshot *model.DocumentSnapshot
+			if found, err := item.File.Decode("dives_details", &details); err != nil {
+				return fmt.Errorf("%s: invalid writing details: %w", item.Path, err)
+			} else if found {
+				snapshot = &model.DocumentSnapshot{Letter: details.Letter, Outline: details.Outline, Sections: details.Sections}
+			}
+			document, err := tx.ImportVaultDocument(ctx, row, preferred, snapshot)
+			if err != nil {
+				return err
+			}
+			entry.ID = document.ID
+			event.document(document)
+		}
+		used[entry.ID] = true
+		if err := tx.SetVaultEntry(ctx, entry); err != nil {
+			return err
+		}
+	}
+	for _, old := range saved {
+		if used[old.ID] {
+			continue
+		}
+		if err := tx.HideVaultEntry(ctx, old); err != nil {
+			return err
+		}
+		event.project(project)
+		event.entity(old.ID, 0)
+		if !old.Directory {
+			addID(&event.DocumentIDs, old.ID)
+		}
+	}
+	return nil
+}
+
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+type vaultDetails struct {
+	Letter   *model.LetterMetadata `yaml:"letter,omitempty"`
+	Outline  *model.StoryOutline   `yaml:"outline,omitempty"`
+	Sections []model.Section       `yaml:"sections,omitempty"`
+}
+
+func stagedName() string { return ".dives-delete-" + uuid.NewString() }

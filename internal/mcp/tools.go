@@ -44,7 +44,7 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 	tool(s, readOnly, "get_project", "Get a project by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Project, error) {
 		return w.GetProject(ctx, in.ID)
 	})
-	tool(s, readOnly, "list_projects", "List projects with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.Project], error) {
+	tool(s, readOnly, "list_projects", "List registered workspaces with the open folder first.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.Project], error) {
 		items, err := w.ListProjects(ctx)
 		return paginate(items, in, err)
 	})

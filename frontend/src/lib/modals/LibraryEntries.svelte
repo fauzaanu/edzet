@@ -65,7 +65,7 @@
     {#each entries as item (item.id)}
       <button disabled={busy} aria-pressed={entry?.id === item.id} onclick={() => select(item)}>
         <bdi>{read(item)[fields[0].key]}</bdi>
-        <small>{item.projectId ? t('project') : t('shared')}</small>
+        <small>{item.projectId ? t('workspaceScope') : t('shared')}</small>
       </button>
     {/each}
   </nav>
@@ -73,7 +73,7 @@
     <label>{t('scope')}
       <select bind:value={scope} disabled={busy || (!!entry && !editableScope)}>
         <option value="">{t('shared')}</option>
-        {#if studio.project}<option value={studio.project.id}>{t('projectPrefix')} {studio.project.name}</option>{/if}
+        {#if studio.project}<option value={studio.project.id}>{t('workspacePrefix')} {studio.project.name}</option>{/if}
       </select>
     </label>
     {#each fields as field (field.key)}
