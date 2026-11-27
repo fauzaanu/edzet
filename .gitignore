@@ -1,0 +1,26 @@
+# Go and native build output
+/build/bin/
+/bin/
+/dives
+*.test
+*.out
+*.exe
+*.dSYM/
+
+# Frontend dependencies and embedded build output
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# Packaged applications
+/release/
+
+# Local workspace data and credentials
+*.db*
+*.sqlite*
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
