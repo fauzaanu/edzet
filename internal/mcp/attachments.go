@@ -3,8 +3,8 @@ package mcp
 import (
 	"context"
 
-	"dives/internal/ai"
-	"dives/internal/model"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/model"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -26,7 +26,7 @@ func registerAttachments(server *sdk.Server, files []ai.AttachedFile) {
 	for _, file := range files {
 		allowed[file.Path] = file
 	}
-	sdk.AddTool(server, &sdk.Tool{Name: "dives_read_attachment",
+	sdk.AddTool(server, &sdk.Tool{Name: "fusedocs_read_attachment",
 		Description: "Read an explicitly attached image or extract Markdown from an attached document. Use nextOffset to continue reading.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, _ *sdk.CallToolRequest, in attachmentInput) (*sdk.CallToolResult, attachmentText, error) {

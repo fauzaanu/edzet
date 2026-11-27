@@ -20,7 +20,7 @@ let load: Promise<void> | undefined
 
 function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('dives-fonts', 1)
+    const request = indexedDB.open('fusedocs.fonts', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('fonts', { keyPath: 'name' })
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)

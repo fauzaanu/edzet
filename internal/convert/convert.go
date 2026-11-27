@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 	maxMarkupDepth    = 64
 )
 
-var extensions = []string{".pdf", ".docx", ".doc", ".rtf", ".odt", ".webarchive", ".html", ".htm", ".md", ".markdown", ".txt"}
+var extensions = []string{".pdf", ".docx", ".doc", ".rtf", ".odt", ".webarchive", ".html", ".htm", ".md", ".markdown", ".txt", vault.Extension, vault.LegacyExtension}
 
 func FileFilter() string { return "*" + strings.Join(extensions, ";*") }
 
@@ -55,7 +55,7 @@ func Document(ctx context.Context, filename string, data []byte, saveAsset Asset
 	var file vault.File
 	var err error
 	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".md", ".markdown", ".txt":
+	case ".md", ".markdown", ".txt", vault.Extension, vault.LegacyExtension:
 		file, err = textFile(filename, data)
 	case ".docx":
 		file.Body, err = docx(data, saveAsset)

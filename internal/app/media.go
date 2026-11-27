@@ -1,8 +1,8 @@
 package app
 
 import (
-	"dives/internal/model"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/vault"
 )
 
 // OpenMediaVault captures the active vault for an operation without holding

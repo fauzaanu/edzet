@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"dives/internal/ai"
-	"dives/internal/app"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -98,7 +98,7 @@ func catalog(t *testing.T, s *sdk.ClientSession) map[string]string {
 
 func call(t *testing.T, s *sdk.ClientSession, name, args string) *sdk.CallToolResult {
 	t.Helper()
-	result, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "dives_" + name, Arguments: json.RawMessage(args)})
+	result, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "fusedocs_" + name, Arguments: json.RawMessage(args)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func successful(t *testing.T, s *sdk.ClientSession, name, args string) []byte {
 
 func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	vaultDir := t.TempDir()
-	t.Setenv("DIVES_VAULT_DIR", vaultDir)
+	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
 	dir := t.TempDir()
 	lease, err := app.AcquireOwner(dir)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("got %d tools", len(actual))
 	}
 	for _, name := range strings.Fields(expected) {
-		if _, ok := actual["dives_"+name]; !ok {
+		if _, ok := actual["fusedocs_"+name]; !ok {
 			t.Errorf("missing tool %s", name)
 		}
 	}
@@ -188,7 +188,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	}
 	id := standaloneWorkspaces.Items[0].ID
 	successful(t, standaloneSession, "create_document", `{"projectId":"`+id+`","kind":"note","title":"From MCP","body":"# Standalone"}`)
-	raw, err := os.ReadFile(filepath.Join(vaultDir, "From MCP.dives"))
+	raw, err := os.ReadFile(filepath.Join(vaultDir, "From MCP.fuse"))
 	if err != nil || !strings.Contains(string(raw), "# Standalone") {
 		t.Fatalf("standalone write did not reach the vault: %v", err)
 	}
@@ -311,13 +311,13 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	access, revoke := loop.Grant(t.Context(), true, nil, func(e ai.Event) { events <- e })
 	defer revoke()
 	session := overHTTP(t, access.URL, access.Token)
-	if _, ok := catalog(t, session)["dives_create_project"]; ok {
+	if _, ok := catalog(t, session)["fusedocs_create_project"]; ok {
 		t.Fatal("inline catalog advertises writes")
 	}
 	successful(t, session, "get_workspace", "{}")
 	for _, status := range []string{"Running", "Done"} {
 		e := <-events
-		if e.ToolName != "dives_get_workspace" || e.Status != status || e.CallID == "" {
+		if e.ToolName != "fusedocs_get_workspace" || e.Status != status || e.CallID == "" {
 			t.Fatalf("unexpected activity %#v", e)
 		}
 	}

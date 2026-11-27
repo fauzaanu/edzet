@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	"dives/internal/app"
-	"dives/internal/model"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -16,7 +16,7 @@ func NewServer(workspace *app.Workspace, exports *app.Exports) *sdk.Server {
 }
 
 func newServer(workspace *app.Workspace, exports *app.Exports, readOnly bool) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "Dives", Version: "1.0.0"}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "FuseDocs", Version: "1.0.0"}, nil)
 	registerTools(server, workspace, exports, readOnly)
 	return server
 }
@@ -38,7 +38,7 @@ func tool[In, Out any](s *sdk.Server, readOnly bool, name, description string, f
 	if readOnly && !readTool(name) {
 		return
 	}
-	sdk.AddTool(s, &sdk.Tool{Name: "dives_" + name, Description: description, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: readTool(name)}},
+	sdk.AddTool(s, &sdk.Tool{Name: "fusedocs_" + name, Description: description, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: readTool(name)}},
 		func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 			out, err := fn(ctx, req, in)
 			if err != nil {

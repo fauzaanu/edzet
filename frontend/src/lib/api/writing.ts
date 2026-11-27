@@ -1,5 +1,5 @@
-import { WritingService as writing } from '../../../bindings/dives/internal/desktop'
-import { DocumentKind, type Document, type LetterMetadata, type Section, type StoryOutline } from '../../../bindings/dives/internal/model'
+import { WritingService as writing } from '../../../bindings/fusedocs/internal/desktop'
+import { DocumentKind, type Document, type LetterMetadata, type Section, type StoryOutline } from '../../../bindings/fusedocs/internal/model'
 
 export { writing }
 

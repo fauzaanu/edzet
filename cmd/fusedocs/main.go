@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
-	"dives/internal/mcp"
-	"dives/internal/store"
 	"fmt"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"fusedocs/internal/mcp"
+	"fusedocs/internal/store"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func main() {
@@ -25,7 +27,7 @@ func run(args []string) error {
 	if args[0] == "mcp" {
 		dir, err := store.DefaultDirectory()
 		if err != nil {
-			return fmt.Errorf("could not resolve Dives data directory")
+			return fmt.Errorf("could not resolve FuseDocs data directory")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

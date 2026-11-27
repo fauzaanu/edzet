@@ -97,7 +97,7 @@ func (d *Disk) Write(path string, data []byte, create bool) error {
 		}
 		return fmt.Errorf("expected a regular file: %s", path)
 	}
-	temp := filepath.Join(filepath.Dir(path), ".dives-write-"+uuid.NewString())
+	temp := filepath.Join(filepath.Dir(path), ".fusedocs-write-"+uuid.NewString())
 	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func (d *Disk) Remove(path string) error {
 }
 
 func (d *Disk) PurgeStaged(path string) error {
-	if filepath.Base(path) != path || !strings.HasPrefix(path, ".dives-delete-") {
+	if filepath.Base(path) != path || !strings.HasPrefix(path, ".fusedocs-delete-") {
 		return fmt.Errorf("invalid staged removal path")
 	}
 	return d.root.RemoveAll(path)
@@ -244,7 +244,7 @@ func (d *Disk) Scan() ([]Entry, error) {
 			}
 			continue
 		}
-		if name == ".git" || strings.HasPrefix(name, ".dives-") {
+		if name == ".git" || strings.HasPrefix(name, ".fusedocs-") || strings.HasPrefix(name, ".dives-") {
 			continue
 		}
 		files, err := fs.ReadDir(root, name)
@@ -272,7 +272,7 @@ func (d *Disk) Scan() ([]Entry, error) {
 }
 
 func (d *Disk) scanDocument(entries []Entry, path string, entry fs.DirEntry) ([]Entry, error) {
-	if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), Extension) {
+	if !entry.Type().IsRegular() || !IsDocument(path) {
 		return entries, nil
 	}
 	data, err := d.Read(path)

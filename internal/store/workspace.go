@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 const projectColumns = recordColumns + ", name, default_style_id"

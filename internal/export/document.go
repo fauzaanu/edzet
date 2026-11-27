@@ -4,8 +4,8 @@ package export
 import (
 	"strings"
 
-	"dives/internal/model"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/vault"
 )
 
 const (

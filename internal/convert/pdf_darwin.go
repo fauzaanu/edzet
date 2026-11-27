@@ -131,10 +131,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const pdfHelper = "--dives-pdfkit-import"
+const pdfHelper = "--fusedocs-pdfkit-import"
 
 func init() {
-	if len(os.Args) != 2 || os.Args[1] != pdfHelper || os.Getenv("DIVES_PDFKIT_IMPORT") != "1" {
+	if len(os.Args) != 2 || os.Args[1] != pdfHelper || os.Getenv("FUSEDOCS_PDFKIT_IMPORT") != "1" {
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, MaxSourceBytes+1))
@@ -155,7 +155,7 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, pdfHelper)
-	cmd.Env = []string{"DIVES_PDFKIT_IMPORT=1"}
+	cmd.Env = []string{"FUSEDOCS_PDFKIT_IMPORT=1"}
 	cmd.Stdin = bytes.NewReader(data)
 	var out limitedOutput
 	cmd.Stdout = &out

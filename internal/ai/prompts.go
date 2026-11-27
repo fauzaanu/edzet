@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 type WritingContext struct {
@@ -23,7 +23,7 @@ var registers = map[model.Register]string{
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	return fmt.Sprintf("%s\nCurrent project ID: %s\nCurrent document ID: %s\n"+
-		"Use Dives MCP for workspace access. Reply in the language of the latest user message unless the user requests another language. "+
+		"Use FuseDocs MCP for workspace access. Reply in the language of the latest user message unless the user requests another language. "+
 		"Draft and edit document content in Dhivehi Thaana unless the user requests a different language for the document. "+
 		"Use the active Dhivehi register, glossary, and references for Thaana writing.\n\nUser message:\n%s",
 		writingContext(c), scope.ProjectID, scope.DocumentID, message)
@@ -50,7 +50,7 @@ func InlinePrompt(c WritingContext, action, language, instruction, source string
 }
 
 func HTMLDesignPrompt(kind model.DocumentKind, title, instruction string) string {
-	return fmt.Sprintf(`Design a publication stylesheet for Dives, a Dhivehi writing studio.
+	return fmt.Sprintf(`Design a publication stylesheet for FuseDocs, a Dhivehi writing studio.
 Return only self-contained CSS. Do not include HTML, a Markdown fence, or an explanation.
 Use local fonts and CSS colors, borders, gradients and typography. Do not use external assets, imports, URL values, scripts or CSS escapes.
 The document uses html[lang="dv"][dir="rtl"], body, main, header, headings h1 through h6, p, blockquote, table, hr, mark, lists, figure and images (.vault-image, .media-caption). Style article if present. Letters may use main.official or main.personal with dl, dt, dd, and .closing.
@@ -95,5 +95,5 @@ func writingContext(c WritingContext) string {
 	if custom != nil {
 		customInstruction = " Follow the custom content type description when drafting and editing this document."
 	}
-	return "You are the Dives Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material." + customInstruction + "\nWriting context: " + string(context)
+	return "You are the FuseDocs Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material." + customInstruction + "\nWriting context: " + string(context)
 }

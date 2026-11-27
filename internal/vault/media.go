@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	MediaPrefix = "/dives-media/"
+	MediaPrefix = "/fusedocs-media/"
 	// Keep the base64 Wails call below its maximum request size.
 	MaxMediaBytes = 16 << 20
 )
@@ -117,7 +117,7 @@ func (d *Disk) importMedia(filename string, source io.Reader, limit int64) (stri
 		return "", errors.New("assets directory changed")
 	}
 
-	temp := ".dives-media-" + uuid.NewString()
+	temp := ".fusedocs-media-" + uuid.NewString()
 	file, err := assets.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err

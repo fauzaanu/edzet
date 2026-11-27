@@ -1,4 +1,4 @@
-// Package vault implements Dives' portable YAML and Markdown files and confined
+// Package vault implements FuseDocs' portable YAML and Markdown files and confined
 // filesystem operations. SQLite indexes those files in the application layer.
 package vault
 
@@ -13,7 +13,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const Extension = ".dives"
+const (
+	Extension       = ".fuse"
+	LegacyExtension = ".dives"
+	VersionKey      = "fuse"
+	DetailsKey      = "fuse_details"
+)
+
+func IsDocument(name string) bool {
+	ext := filepath.Ext(name)
+	return strings.EqualFold(ext, Extension) || strings.EqualFold(ext, LegacyExtension)
+}
 
 // File retains the YAML syntax tree so fields owned by other tools survive saves.
 type File struct {
@@ -45,6 +55,10 @@ func Parse(name string, data []byte) (File, error) {
 			if len(result.front.Content) > 0 && result.front.Content[0].Kind != yaml.MappingNode {
 				return File{}, fmt.Errorf("%s: frontmatter must be a mapping", name)
 			}
+			if IsDocument(name) {
+				result.renameLegacyKey("dives", VersionKey)
+				result.renameLegacyKey("dives_details", DetailsKey)
+			}
 			body := rest[next:]
 			if bytes.HasPrefix(body, []byte("\r\n")) {
 				body = body[2:]
@@ -71,6 +85,17 @@ func (f File) index(key string) int {
 }
 
 func (f File) Has(key string) bool { return f.index(key) >= 0 }
+
+func (f *File) renameLegacyKey(old, current string) {
+	if i := f.index(old); i >= 0 {
+		mapping := f.front.Content[0]
+		if f.Has(current) {
+			mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+		} else {
+			mapping.Content[i].Value = current
+		}
+	}
+}
 
 func (f File) Decode(key string, value any) (bool, error) {
 	i := f.index(key)

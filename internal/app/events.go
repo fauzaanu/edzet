@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 const WorkspaceChanged = "workspace:changed"

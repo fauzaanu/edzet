@@ -1,10 +1,10 @@
 import { Events } from '@wailsio/runtime'
-import { LibraryService, WorkspaceService } from '../../../bindings/dives/internal/desktop'
-import type { Document, Folder, WorkspaceChangedEvent } from '../../../bindings/dives/internal/model'
+import { LibraryService, WorkspaceService } from '../../../bindings/fusedocs/internal/desktop'
+import type { Document, Folder, WorkspaceChangedEvent } from '../../../bindings/fusedocs/internal/model'
 import { writing } from './writing'
 
 export { LibraryService as library, WorkspaceService as workspace }
-export * from '../../../bindings/dives/internal/model'
+export * from '../../../bindings/fusedocs/internal/model'
 
 export function onWorkspaceChanged(listener: (change: WorkspaceChangedEvent) => void) {
   return Events.On('workspace:changed', event => listener(event.data))

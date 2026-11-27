@@ -6,11 +6,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"dives/internal/ai"
-	"dives/internal/export"
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/export"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 )
 
 type ChatRequest struct {

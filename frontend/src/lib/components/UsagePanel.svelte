@@ -27,7 +27,7 @@
   <section class="window">
     <div class="metric-heading">
       <strong>{t(caption)}</strong>
-      <span class="badge">{t(window.source === 'cli' ? 'cliQuota' : 'divesLocal')}</span>
+      <span class="badge">{t(window.source === 'cli' ? 'cliQuota' : 'fusedocsLocal')}</span>
     </div>
     {#if window.usedPercent != null}
       <div class="quota">

@@ -1,17 +1,17 @@
-# Dives implementation plan
+# FuseDocs implementation plan
 
 ## Scope and baseline
 
-Dives is a local desktop writing studio for Dhivehi letters, stories, essays, articles and notes. The writing workspace and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs. Phase 0 establishes the repository and implementation contracts. Wave 1 is the first runnable build.
+FuseDocs is a local desktop writing studio for Dhivehi letters, stories, essays, articles and notes. The writing workspace and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs. Phase 0 establishes the repository and implementation contracts. Wave 1 is the first runnable build.
 
 Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite v1.63.0, MCP Go SDK v1.8.0, Svelte 5.59.2, Vite 7.3.8, Svelte Vite plugin 6.2.4, TypeScript 5.9.3, svelte-check 4.7.8 and @wailsio/runtime 3.1.0 as initial pins. The development machine reports Darwin arm64, macOS 27.2.1, Go 1.26.2, Node 26.0.0 and npm 11.12.1. Vite and Svelte versions were checked in Spinoff's installed dependencies. Use macOS 15.0 as the initial deployment target, matching Spinoff's build configuration. Treat support on an actual macOS 15 host as a separate verification claim.
 
-Spinoff's source patterns are useful for Wails asset embedding and service registration, reproducible binding generation, one SQLite connection, authenticated Streamable HTTP and stdio, per-CLI model discovery and stream parsing, and temporary app staging with rollback. Its modal, sidebar chat and activity components are design references. Inspect only relevant source and manifests. Use fresh Dives runtime state and credentials.
+Spinoff's source patterns are useful for Wails asset embedding and service registration, reproducible binding generation, one SQLite connection, authenticated Streamable HTTP and stdio, per-CLI model discovery and stream parsing, and temporary app staging with rollback. Its modal, sidebar chat and activity components are design references. Inspect only relevant source and manifests. Use fresh FuseDocs runtime state and credentials.
 
 ## Repository layout
 
 ```text
-dives/
+<checkout>/
   AGENTS.md
   GEMINI.md
   PLAN.md
@@ -21,7 +21,7 @@ dives/
   build/
     bin/                            # generated Wails CLI and Go executable
     macos/{Info.plist,package.sh}
-  cmd/dives/{main.go,desktop_darwin.go,desktop_other.go}
+  cmd/fusedocs/{main.go,desktop_darwin.go,desktop_other.go}
   internal/
     model/{workspace.go,writing.go,settings.go,errors.go}
     store/{store.go,workspace.go,writing.go,settings.go,migrations/001_initial.sql}
@@ -52,7 +52,7 @@ dives/
         modals/{Typography,Settings,Setup,Templates,Style,Glossary,References,Export,Revision}.svelte
         ai/{SidebarChat,ModelPicker,Thinking,MCPActivity,MarkdownMessage,InlineReview}.svelte
         ai/{context.ts,diff.ts,chatStorage.ts}
-  release/dives.app                  # verified local artifact
+  release/FuseDocs.app                  # verified local artifact
 ```
 
 Keep domain types in `model`, SQL and migrations in `store`, authorization-independent application invariants in `app`, transport adapters in `desktop` and `mcp`, renderers in `export`, and process management in `ai`. Avoid imports from the core into desktop or MCP. Start Wails with `application.New`, generated services and the production asset handler. Dispatch the `mcp` subcommand before desktop initialization. Compile a headless command path for non-macOS Go tests.
@@ -61,7 +61,7 @@ Pin the Wails CLI in Make. Generate TypeScript bindings from the same Go version
 
 ## SQLite
 
-Default workspace location is `~/Library/Application Support/Dives/`. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. Use one connection per workspace owner, `journal_mode=WAL`, `foreign_keys=ON` and a bounded busy timeout. Apply versioned migrations transactionally and check the version at open. All IDs below are application-generated UUID strings. JSON columns are UTF-8 TEXT checked with `json_valid`. Timestamps are UTC RFC 3339 strings. Fields are required unless marked nullable.
+Default workspace data location is `~/Library/Application Support/FuseDocs/`, with a `FUSEDOCS_DATA_DIR` override. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. The default vault is `~/Documents/FuseDocs`, with a `FUSEDOCS_VAULT_DIR` override. It stores portable `.fuse` files. Use one connection per workspace owner, `journal_mode=WAL`, `foreign_keys=ON` and a bounded busy timeout. Apply versioned migrations transactionally and check the version at open. All IDs below are application-generated UUID strings. JSON columns are UTF-8 TEXT checked with `json_valid`. Timestamps are UTC RFC 3339 strings. Fields are required unless marked nullable.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -94,15 +94,15 @@ Register the following Wails services in `internal/desktop` using `application.N
 | ExportService | `ExportDocument, PrintDocument`. Native dialog grants the desktop-selected destination. |
 | AIService | `ListHarnesses, ListModels, StartChat, StartInlineAction, CancelRun, GetRun, ApplyInlineAction`. Start methods return a run ID. `GetRun` reconciles missed events. |
 
-Export from a consistent saved document snapshot. Build a shared document representation with language, heading hierarchy, paragraphs and directional metadata. Escape HTML and insert `lang="dv"`, `dir="rtl"` or `dir="auto"` as applicable. Markdown uses UTF-8 text and supports RTL-aware rendering in compatible readers. DOCX uses OOXML paragraph bidi and run RTL properties, consistent font declarations and XML escaping. Use a local macOS WebKit print rendering path for shaped, paginated PDF and native print from the same escaped HTML. Verify selectable Thaana and mixed-direction layout with real exports. Keep print dialogs in the desktop only. Stdio and HTTP exports return bounded inline content or a relative artifact in a Dives-owned export directory. Reject traversal, symlinks and overwrite attempts outside that contract.
+Export from a consistent saved document snapshot. Build a shared document representation with language, heading hierarchy, paragraphs and directional metadata. Escape HTML and insert `lang="dv"`, `dir="rtl"` or `dir="auto"` as applicable. Markdown uses UTF-8 text and supports RTL-aware rendering in compatible readers. DOCX uses OOXML paragraph bidi and run RTL properties, consistent font declarations and XML escaping. Use a local macOS WebKit print rendering path for shaped, paginated PDF and native print from the same escaped HTML. Verify selectable Thaana and mixed-direction layout with real exports. Keep print dialogs in the desktop only. Stdio and HTTP exports return bounded inline content or a relative artifact in a FuseDocs-owned export directory. Reject traversal, symlinks and overwrite attempts outside that contract.
 
 ## MCP transport and tools
 
-Use one server registration for desktop Streamable HTTP and standalone stdio. Bind TCP4 on `127.0.0.1:0` and protect `/mcp` with a 32-byte random desktop-session bearer. Compare credentials in constant time, validate Host/Origin, avoid browser CORS grants, and bound body size and request lifetime. Shut down active requests before closing storage. Keep the desktop endpoint and token private to Dives.
+Use one server registration for desktop Streamable HTTP and standalone stdio. Bind TCP4 on `127.0.0.1:0` and protect `/mcp` with a 32-byte random desktop-session bearer. Compare credentials in constant time, validate Host/Origin, avoid browser CORS grants, and bound body size and request lifetime. Shut down active requests before closing storage. Keep the desktop endpoint and token private to FuseDocs.
 
-Use an exclusive workspace owner lease. When the desktop owns the DB, `dives mcp` proxies tool requests over its authenticated loopback endpoint. Resolve that endpoint through an owner-only runtime descriptor with stale-owner detection and atomic replacement. When no owner exists, stdio can acquire the lease and open the DB directly. If standalone stdio owns it, desktop startup reports that the workspace is busy. Use stdout for MCP protocol only and stderr for redacted diagnostics. Never open a second connection to the desktop workspace through stdio. Test races between desktop startup and standalone stdio.
+Use an exclusive workspace owner lease. When the desktop owns the DB, `fusedocs mcp` proxies tool requests over its authenticated loopback endpoint. Resolve that endpoint through an owner-only runtime descriptor with stale-owner detection and atomic replacement. When no owner exists, stdio can acquire the lease and open the DB directly. If standalone stdio owns it, desktop startup reports that the workspace is busy. Use stdout for MCP protocol only and stderr for redacted diagnostics. Never open a second connection to the desktop workspace through stdio. Test races between desktop startup and standalone stdio.
 
-All tool names begin with `dives_`. The following are exact suffixes. Use typed schemas, bounded list pagination, and explicit expected versions on mutation inputs. Create and list results return stable IDs. Update inputs omit unchanged fields and distinguish explicit clears from absent values. Publish mutation events after commit, including proxied stdio mutations. Keep external writes and sidebar writes subject to the same domain validation.
+All tool names begin with `fusedocs_`. The following are exact suffixes. Use typed schemas, bounded list pagination, and explicit expected versions on mutation inputs. Create and list results return stable IDs. Update inputs omit unchanged fields and distinguish explicit clears from absent values. Publish mutation events after commit, including proxied stdio mutations. Keep external writes and sidebar writes subject to the same domain validation.
 
 | Resource | Tool suffixes |
 | --- | --- |
@@ -122,9 +122,9 @@ Batch is a bounded ordered list of typed domain commands executed atomically, fo
 
 ## AI runtime and frontend
 
-Start each CLI through an argument array using its installed binary and native login. Give the model only scoped Dives MCP workspace access. For Codex, set `default_tools_approval_mode="approve"` on `mcp_servers.dives` with the token in a dedicated child environment variable, read-only sandboxing and shell tool disabled. For Claude Code, use strict isolated MCP configuration and the Dives tool allowlist. For Antigravity, set a Dives-owned data directory and allow model reads of its spill and Dives MCP schema files while denying writes, shell and token-bearing config reads. Validate installed CLI flags and behavior against real runs. Discover models per provider, keep `Default` available when discovery fails and omit the model flag for that choice.
+Start each CLI through an argument array using its installed binary and native login. Give the model only scoped FuseDocs MCP workspace access. For Codex, set `default_tools_approval_mode="approve"` on `mcp_servers.fusedocs` with the token in a dedicated child environment variable, read-only sandboxing and shell tool disabled. For Claude Code, use strict isolated MCP configuration and the FuseDocs tool allowlist. For Antigravity, set a FuseDocs-owned data directory and allow model reads of its spill and FuseDocs MCP schema files while denying writes, shell and token-bearing config reads. Validate installed CLI flags and behavior against real runs. Discover models per provider, keep `Default` available when discovery fails and omit the model flag for that choice.
 
-Normalize CLI streams into `ai:run` events with `runId, sequence, scope, harness, kind, status, text, callId, toolName, arguments, sessionId` as applicable. Deliver provider-exposed Thinking or activity and stream response deltas. Use server-observed MCP calls for exact `dives_*` names and status, correlated to the owning run. Merge starts and completions by call ID, format bounded redacted arguments and drop duplicate AGY wrappers and empty process rows. Use a redacted bounded event buffer for reconnect and sanitize errors before display. Cancel subprocesses and their outstanding requests on explicit cancellation or workspace shutdown. Keep session identity scoped by project/document and harness. Serialize runs that share a provider session.
+Normalize CLI streams into `ai:run` events with `runId, sequence, scope, harness, kind, status, text, callId, toolName, arguments, sessionId` as applicable. Deliver provider-exposed Thinking or activity and stream response deltas. Use server-observed MCP calls for exact `fusedocs_*` names and status, correlated to the owning run. Merge starts and completions by call ID, format bounded redacted arguments and drop duplicate AGY wrappers and empty process rows. Use a redacted bounded event buffer for reconnect and sanitize errors before display. Cancel subprocesses and their outstanding requests on explicit cancellation or workspace shutdown. Keep session identity scoped by project/document and harness. Serialize runs that share a provider session.
 
 Use a persistent Svelte 5 app shell with a compact masthead, project/folder tree, central writing canvas and collapsible sidebar. Use `$state` and `$derived` in workspace, editor, settings and chat stores. Subscribe at app scope and reconcile mutations by ID and version. Share `Modal.svelte` for focus handling, Escape, accessible labels and focus return. Keep secondary features in the relevant modal. Use keyboard operable tree and section ordering controls.
 
@@ -140,7 +140,7 @@ The lead assigns one writer per file, freezes shared interfaces before parallel 
 
 | Wave | Delegates and write ownership | Integrated exit criteria |
 | --- | --- | --- |
-| 1. Scaffold, store and package | One foundation delegate owns `go.mod`, `go.sum`, `cmd/dives/`, `internal/model/`, `internal/store/`, `Makefile`, `build/macos/` and the minimal frontend boot, manifest and embedding. Lead verifies the initial binding and event decisions. | A clean checkout migrates a workspace, starts an empty desktop and produces a strictly verified Apple Silicon bundle. |
+| 1. Scaffold, store and package | One foundation delegate owns `go.mod`, `go.sum`, `cmd/fusedocs/`, `internal/model/`, `internal/store/`, `Makefile`, `build/macos/` and the minimal frontend boot, manifest and embedding. Lead verifies the initial binding and event decisions. | A clean checkout migrates a workspace, starts an empty desktop and produces a strictly verified Apple Silicon bundle. |
 | 2. Writing workspace | Go delegate owns `internal/model/`, `internal/store/`, the non-AI files in `internal/app/` and `internal/desktop/`, and `internal/export/`. Frontend delegate owns `frontend/src/` and reads the agreed DTOs and generated bindings. Lead owns composition, build files and generated bindings. | Create and reopen each document type, edit letters and story chapters, exercise project/folder moves, history, type and style controls, and inspect real print/PDF/DOCX/Markdown/HTML exports. |
 | 3. MCP and AI | Go delegate owns `internal/mcp/`, `internal/ai/`, `internal/app/{ai.go,owner.go,events.go}` and `internal/desktop/ai.go`. Frontend delegate owns `frontend/src/` including sidebar, inline review and style/glossary/reference/template modals. Lead owns command wiring, other shared Go files, dependency pins and generated bindings. | HTTP and stdio expose the same catalog, real mutations refresh the desktop, and CLI tests verify prompts, redacted activity, persistence, session resume and inline apply. |
 | 4. Integration and polish | Lead owns integration and package. For parallel fixes, backend delegate owns `internal/` and its tests. Frontend delegate owns `frontend/src/` and frontend tests. Lead owns command wiring, dependencies, build and bindings. | Run packaged app end to end with native Thaana input, mixed RTL/LTR, exports, an external stdio client and all available logged-in harnesses. Record any missing login as an unverified acceptance case. |
@@ -154,8 +154,8 @@ npm ci --prefix frontend
 npm run check --prefix frontend
 npm run build --prefix frontend
 make package
-file release/dives.app/Contents/MacOS/dives
-codesign --verify --strict release/dives.app
+file release/FuseDocs.app/Contents/MacOS/fusedocs
+codesign --verify --strict release/FuseDocs.app
 cmp -s AGENTS.md GEMINI.md
 git diff --check
 ```
@@ -164,4 +164,4 @@ Require Svelte Check to report zero errors and zero warnings and `file` to ident
 
 For asynchronous waves, the lead records delegate/task IDs, owners and the wave's exit criteria. Schedule a one-shot T3 watchdog for each check that requires waiting, with the lead thread and wave context, the verification commands and the credential isolation rule. Process normal delegate completion notifications as they arrive. When a watchdog fires while work is active, schedule the next required check. When work has settled, run the gate, report results to the lead and retire outstanding watchdogs for that wave. Keep short local checks in the active turn.
 
-Final acceptance covers installed bundle launch and relaunch, durable WAL writes, rollback and version conflicts, authenticated vs. rejected MCP requests, stdio parity while the desktop owns the workspace, prompt context and per-harness session resume, exact redacted tool progress and error states, chat survival across navigation, inline review before apply, and readable/exported Thaana. Verify real installed CLI behavior where a Dives-authorized login exists. Keep unavailable login cases explicit in the release report.
+Final acceptance covers installed bundle launch and relaunch, durable WAL writes, rollback and version conflicts, authenticated vs. rejected MCP requests, stdio parity while the desktop owns the workspace, prompt context and per-harness session resume, exact redacted tool progress and error states, chat survival across navigation, inline review before apply, and readable/exported Thaana. Verify real installed CLI behavior where a FuseDocs-authorized login exists. Keep unavailable login cases explicit in the release report.

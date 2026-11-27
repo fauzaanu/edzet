@@ -3,7 +3,7 @@ package export
 import (
 	"context"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 type FormatInfo struct {

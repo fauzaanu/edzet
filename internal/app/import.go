@@ -10,9 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dives/internal/convert"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/convert"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
@@ -102,7 +103,7 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 	}
 	// These fields belong to the new workspace row. Keep unrelated YAML
 	// properties and use the new row's identity on future vault scans.
-	for _, key := range []string{"kind", "style_id", "custom_type_id", "dives_details"} {
+	for _, key := range []string{"kind", "style_id", "custom_type_id", vault.DetailsKey} {
 		if file.Has(key) {
 			if err := file.Set(key, nil); err != nil {
 				return model.Document{}, err

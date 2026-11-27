@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func TestHarnessIsolation(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexCommand(access, "test-session", nil), " ")
-	for _, want := range []string{`mcp_servers.dives={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="DIVES_MCP_TOKEN",default_tools_approval_mode="approve"}`,
+	for _, want := range []string{`mcp_servers.fusedocs={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="FUSEDOCS_MCP_TOKEN",default_tools_approval_mode="approve"}`,
 		`sandbox_mode="read-only"`, "--disable shell_tool", "--ignore-user-config", "exec resume", "test-session -- -"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)
@@ -34,7 +34,7 @@ func TestHarnessIsolation(t *testing.T) {
 			if harness == "claude" {
 				args, err = claudeCommand(dir, access, "", nil)
 				joined := strings.Join(args, " ")
-				for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__dives__*", "--restricted"} {
+				for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__fusedocs__*", "--restricted"} {
 					if !strings.Contains(joined, want) {
 						t.Errorf("Claude argument missing %q", want)
 					}
@@ -46,7 +46,7 @@ func TestHarnessIsolation(t *testing.T) {
 				path = filepath.Join(agents, "mcp_config.json")
 				joined := strings.Join(args, " ")
 				for _, want := range []string{"--sandbox", "--mode auto", "--app_data_dir=", "--model gemini-4-hydrogen-low", "read_file(" + filepath.Join(dataDir, "brain") + ")",
-					"read_file(" + filepath.Join(dataDir, "mcp", "dives") + ")", "read_file(" + agents + ")", "write_file(*)", "command(*)", "mcp(dives/*)"} {
+					"read_file(" + filepath.Join(dataDir, "mcp", "fusedocs") + ")", "read_file(" + agents + ")", "write_file(*)", "command(*)", "mcp(fusedocs/*)"} {
 					if !strings.Contains(joined, want) {
 						t.Errorf("AGY argument missing %q", want)
 					}
@@ -76,7 +76,7 @@ func TestHarnessIsolation(t *testing.T) {
 			if err := json.Unmarshal(data, &config); err != nil {
 				t.Fatal(err)
 			}
-			server := config.MCPServers["dives"]
+			server := config.MCPServers["fusedocs"]
 			if len(config.MCPServers) != 1 || server.URL+server.ServerURL != access.URL || server.Headers["Authorization"] != "Bearer "+access.Token {
 				t.Fatal("wrong local server configuration")
 			}
@@ -116,7 +116,7 @@ func TestAntigravityStreamAndSplitToken(t *testing.T) {
 	token := "a" + strings.Repeat("b", 62) + "a"
 	stream := newStream("antigravity", token, func(event Event) { events = append(events, event) })
 	for _, line := range []string{
-		`{"event":"tool_call","tool_call":{"name":"call_mcp_tool","arguments":{"tool_name":"dives_get_document"}}}`,
+		`{"event":"tool_call","tool_call":{"name":"call_mcp_tool","arguments":{"tool_name":"fusedocs_get_document"}}}`,
 		`{"event":"step_update","step_update":{"step_type":"tool","tool_name":"call_mcp_tool","state":"DONE"}}`,
 		`{"event":"step_update","step_update":{"step_type":"other","state":"DONE"}}`,
 	} {

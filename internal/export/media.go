@@ -8,7 +8,7 @@ import (
 	"path"
 	"strings"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 
 	"github.com/yuin/goldmark/util"
 )

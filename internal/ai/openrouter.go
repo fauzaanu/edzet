@@ -23,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -93,7 +93,7 @@ func (p *openRouter) setKey(key string) error {
 		return errors.New("invalid OpenRouter API key")
 	}
 	if err := p.writeKey(key); err != nil {
-		return errors.New("could not update the Dives OpenRouter key file")
+		return errors.New("could not update the FuseDocs OpenRouter key file")
 	}
 	return nil
 }
@@ -159,6 +159,12 @@ func (p *openRouter) listModels(ctx context.Context) []Model {
 	return slices.Clone(p.models)
 }
 
+func (p *openRouter) do(req *http.Request) (*http.Response, error) {
+	req.Header.Set("HTTP-Referer", "https://fusedocs.local")
+	req.Header.Set("X-Title", "FuseDocs")
+	return p.client.Do(req)
+}
+
 func (p *openRouter) fetchModels(ctx context.Context) []Model {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -167,7 +173,7 @@ func (p *openRouter) fetchModels(ctx context.Context) []Model {
 	if err != nil {
 		return nil
 	}
-	resp, err := p.client.Do(req)
+	resp, err := p.do(req)
 	if err != nil {
 		return nil
 	}
@@ -324,7 +330,7 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("Content-Type", "application/json")
-	resp, err := p.client.Do(request)
+	resp, err := p.do(request)
 	if err != nil {
 		return "Could not connect to OpenRouter"
 	}

@@ -26,7 +26,7 @@
   }
 
   let { open, onclose, onsetup }: { open: boolean; onclose: () => void; onsetup: () => void } = $props()
-  const heightKey = 'dives.chat.height'
+  const heightKey = 'fusedocs.chat.height'
   const minHeight = 190
   const fileLimit = 8
   let viewportHeight = $state(window.innerHeight)
@@ -44,7 +44,7 @@
     projectId: studio.document?.projectId ?? studio.projectId ?? '',
     documentId: studio.document?.id ?? '',
   })
-  const key = $derived('dives.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
+  const key = $derived('fusedocs.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
   const conversation = $derived(conversations[key])
   const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
   const provider = $derived(providers.find(item => item.id === assistant.defaultProvider))

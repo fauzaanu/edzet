@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func TestUpgradeV1DocumentsAndDependents(t *testing.T) {

@@ -10,15 +10,15 @@ import (
 	"net/http"
 	"sync"
 
-	"dives/frontend"
-	"dives/internal/ai"
-	"dives/internal/app"
-	"dives/internal/desktop"
-	"dives/internal/export"
-	"dives/internal/mcp"
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/frontend"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/app"
+	"fusedocs/internal/desktop"
+	"fusedocs/internal/export"
+	"fusedocs/internal/mcp"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -86,7 +86,7 @@ func runDesktop() error {
 	})
 	defer closeWorkspace()
 	desktopApp = application.New(application.Options{
-		Name: "Dives",
+		Name: "FuseDocs",
 		// Wails debug logs include binding arguments such as the OpenRouter key.
 		LogLevel:     slog.LevelInfo,
 		MarshalError: marshalWorkspaceError,
@@ -119,7 +119,7 @@ func runDesktop() error {
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 	window = desktopApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:     "Dives",
+		Title:     "FuseDocs",
 		Width:     1080,
 		Height:    760,
 		MinWidth:  640,

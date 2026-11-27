@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -93,7 +93,7 @@ func setMetadata(file *vault.File, filename string) error {
 			return err
 		}
 	}
-	return file.Set("dives", 1)
+	return file.Set(vault.VersionKey, 1)
 }
 
 var markdownDestination = regexp.MustCompile(`\]\((?:<[^>]*>|[^()\s]*)\)`)

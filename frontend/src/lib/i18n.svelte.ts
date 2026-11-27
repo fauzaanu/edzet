@@ -104,7 +104,7 @@ const messages = {
   newDocument: ["އައު ލިޔުން", "New document"],
   workspaceSidebar: ["މަސައްކަތު ޖާގައިގެ ސައިޑްބާ", "Workspace sidebar"],
   showWorkspace: ["ފޯލްޑަރ ދައްކާ", "Show workspace"],
-  brand: ["ދިވެސް", "Dives"],
+  brand: ["FuseDocs", "FuseDocs"],
   studioTools: ["ސްޓޫޑިއޯ އާލާތްތައް", "Studio tools"],
   exportFormats: ["Markdown، Word، PDF ނުވަތަ HTML އަށް ރައްކާކުރުން ނުވަތަ ޕްރިންޓްކުރުން", "Save as Markdown, Word, PDF, or HTML, or print"],
   saveError: ["ރައްކާކުރުމުގައި މައްސަލައެއް", "Could not save"],
@@ -187,7 +187,7 @@ const messages = {
   unknown: ["ނޭނގޭ", "Unknown"],
   cliSignIn: ["CLI ގެ އަމިއްލަ ލޮގިން ކޮމާންޑުން ސައިން-އިން ކުރޭ.", "Sign in using each CLI's own login command."],
   externalMCP: ["ބޭރުގެ MCP", "External MCP"],
-  mcpSetup: ["ތިރީގައިވާ ކޮމާންޑުން stdio ސާވަރެއް ސެޓްއަޕްކުރޭ. PATH ގައި Dives ނެތްނަމަ ފުރިހަމަ ޕާތު ބޭނުންކުރޭ.", "Set up a stdio server with the command below. Use the full path if Dives is outside PATH."],
+  mcpSetup: ["ތިރީގައިވާ ކޮމާންޑުން stdio ސާވަރެއް ސެޓްއަޕްކުރޭ. PATH ގައި FuseDocs ނެތްނަމަ ފުރިހަމަ ޕާތު ބޭނުންކުރޭ.", "Set up a stdio server with the command below. Use the full path if FuseDocs is outside PATH."],
   refresh: ["ރިފްރެޝް", "Refresh"],
   workspaceDefault: ["ފޯލްޑަރުގެ ޑީފޯލްޓް", "Workspace default"],
   noProfile: ["ޕްރޮފައިލެއް ނެތް", "No profile"],
@@ -281,7 +281,7 @@ const messages = {
   fiveHour: ["5 ގަޑިއިރު", "5-Hour"],
   weekly: ["ހަފްތާ (7 ދުވަސް)", "Weekly (7d)"],
   cliQuota: ["CLI ލިމިޓް", "CLI quota"],
-  divesLocal: ["ޑައިވްސް ލޯކަލް", "Dives local"],
+  fusedocsLocal: ["FuseDocs ލޯކަލް", "FuseDocs local"],
   quotaReset: ["ރީސެޓް", "Resets"],
   localRuns: ["ލޯކަލް ރަންތައް", "Local runs"],
   localEstTokens: ["ޓޯކަން (އަންދާޒާ)", "Est. tokens"],
@@ -324,7 +324,7 @@ export type Language = typeof languages[number]['id']
 const extraIndexes = { ar: 0, ur: 1, fr: 2, es: 3 } as const
 const translations: Record<Message, readonly [string, string, string, string]> = extraMessages
 
-const storageKey = 'dives:interface-language'
+const storageKey = 'fusedocs.interface-language'
 function savedLanguage(): Language {
   try {
     const stored = localStorage.getItem(storageKey)

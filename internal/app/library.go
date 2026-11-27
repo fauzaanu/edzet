@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 func (w *Workspace) ListTemplates(ctx context.Context, projectID *string) ([]model.Template, error) {

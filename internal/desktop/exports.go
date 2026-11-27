@@ -3,8 +3,8 @@ package desktop
 import (
 	"context"
 
-	"dives/internal/app"
-	"dives/internal/model"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
 )
 
 type ExportService struct {

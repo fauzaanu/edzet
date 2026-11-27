@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 )
 
 func TestImportDocumentIntoVault(t *testing.T) {
@@ -62,16 +62,16 @@ func TestImportDocumentIntoVault(t *testing.T) {
 	if event.Operation != "import_document" || event.Versions[result.ID] != result.Version {
 		t.Fatalf("unexpected event: %#v", event)
 	}
-	raw, err := os.ReadFile(filepath.Join(opened.Path, folder.Name, "Draft.dives"))
+	raw, err := os.ReadFile(filepath.Join(opened.Path, folder.Name, "Draft.fuse"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := vault.Parse("Draft.dives", raw)
+	file, err := vault.Parse("Draft.fuse", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if file.String("lang") != "ar" || file.String("dir") != "rtl" || file.String("id") != result.ID || !file.Has("tags") || file.Body != result.Body {
-		t.Fatalf("unexpected .dives contents: %s", raw)
+		t.Fatalf("unexpected .fuse contents: %s", raw)
 	}
 	if _, err := w.RefreshVault(ctx); err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestImportDocumentIntoVault(t *testing.T) {
 	if err != nil || duplicate.ID == result.ID {
 		t.Fatalf("duplicate import reused document ID: %#v, %v", duplicate, err)
 	}
-	if _, err := os.Stat(filepath.Join(opened.Path, folder.Name, "Draft 2.dives")); err != nil {
+	if _, err := os.Stat(filepath.Join(opened.Path, folder.Name, "Draft 2.fuse")); err != nil {
 		t.Fatal(err)
 	}
 }

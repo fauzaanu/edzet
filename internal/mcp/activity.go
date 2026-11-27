@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"dives/internal/ai"
+	"fusedocs/internal/ai"
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -14,7 +14,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
 			call, ok := request.(*sdk.CallToolRequest)
-			if !ok || method != "tools/call" || !strings.HasPrefix(call.Params.Name, "dives_") {
+			if !ok || method != "tools/call" || !strings.HasPrefix(call.Params.Name, "fusedocs_") {
 				return next(ctx, method, request)
 			}
 			event := ai.Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: redact(call.Params.Name), Status: "Running",

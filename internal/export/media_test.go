@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/model"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/vault"
 )
 
 func TestVaultMediaExport(t *testing.T) {

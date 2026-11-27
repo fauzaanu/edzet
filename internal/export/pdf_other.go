@@ -5,7 +5,7 @@ package export
 import (
 	"context"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func renderPDF(context.Context, []byte) ([]byte, error) {

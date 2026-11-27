@@ -1,4 +1,4 @@
-const directionKey = 'dives:writing-direction'
+const directionKey = 'fusedocs.writing-direction'
 
 function savedDirection(): 'ltr' | 'rtl' {
   try {

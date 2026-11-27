@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func TestSanitizeCSS(t *testing.T) {

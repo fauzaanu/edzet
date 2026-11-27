@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func scanSetting(row scanner) (model.Setting, error) {

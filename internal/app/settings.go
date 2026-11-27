@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 var settingDefaults = []model.Setting{

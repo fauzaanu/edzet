@@ -14,7 +14,7 @@ $(FRONTEND_DEPS): frontend/package.json frontend/package-lock.json
 	npm ci --prefix frontend
 
 bindings: $(WAILS)
-	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/dives
+	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/fusedocs
 
 test:
 	go test ./...
@@ -24,7 +24,7 @@ frontend: bindings $(FRONTEND_DEPS)
 
 build: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
-		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/dives ./cmd/dives
+		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/fusedocs ./cmd/fusedocs
 
 package: build
 	sh build/macos/package.sh

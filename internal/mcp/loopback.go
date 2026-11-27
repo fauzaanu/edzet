@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"dives/internal/ai"
-	"dives/internal/app"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/app"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

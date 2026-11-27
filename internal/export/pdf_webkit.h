@@ -1,14 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 
-@interface DivesPrintNavigation : NSObject <WKNavigationDelegate>
+@interface FuseDocsPrintNavigation : NSObject <WKNavigationDelegate>
 @property BOOL finished;
 @property BOOL failed;
 @property BOOL printFinished;
 @property BOOL printSucceeded;
 @end
 
-@implementation DivesPrintNavigation
+@implementation FuseDocsPrintNavigation
 - (void)printOperationDidRun:(NSPrintOperation *)operation success:(BOOL)success contextInfo:(void *)contextInfo {
     self.printSucceeded = success;
     self.printFinished = YES;
@@ -38,7 +38,7 @@ static int renderOnMainThread(const char *html, const char *destination) {
             configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
             WKWebView *view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 700, 950)
                                                  configuration:configuration];
-            DivesPrintNavigation *navigation = [[DivesPrintNavigation alloc] init];
+            FuseDocsPrintNavigation *navigation = [[FuseDocsPrintNavigation alloc] init];
             NSWindow *activeWindow = NSApp.keyWindow ?: NSApp.mainWindow;
             NSWindow *host = [[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
             host.contentView = view;
@@ -84,7 +84,7 @@ static int renderOnMainThread(const char *html, const char *destination) {
     }
 }
 
-static int divesRenderDocument(const char *html, const char *destination) {
+static int fusedocsRenderDocument(const char *html, const char *destination) {
     if ([NSThread isMainThread]) return renderOnMainThread(html, destination);
     __block int result;
     dispatch_sync(dispatch_get_main_queue(), ^{

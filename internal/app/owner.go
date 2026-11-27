@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 	"golang.org/x/sys/unix"
 )
 
@@ -38,7 +38,7 @@ func AcquireOwner(dir string) (*OwnerLease, error) {
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		lock.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, &model.Error{Code: model.ErrBusy, Message: "Dives workspace is already open in another process"}
+			return nil, &model.Error{Code: model.ErrBusy, Message: "FuseDocs workspace is already open in another process"}
 		}
 		return nil, err
 	}

@@ -10,13 +10,13 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as model$0 from "../model/models.js";
 
 export function ExportDocument(request: model$0.ExportRequest): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1606271609, request);
+    return $Call.ByID(695009686, request);
 }
 
 export function PreviewHTML(documentID: string, overrideCSS: string | null): $CancellablePromise<string> {
-    return $Call.ByID(2595673939, documentID, overrideCSS);
+    return $Call.ByID(2764984698, documentID, overrideCSS);
 }
 
 export function PrintDocument(documentID: string): $CancellablePromise<boolean> {
-    return $Call.ByID(819835348, documentID);
+    return $Call.ByID(1888127825, documentID);
 }

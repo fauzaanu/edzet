@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 )
 
 // The file journal reverses side effects if a domain command, a later batch
@@ -237,19 +237,17 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	}
 	sameRoot := oldDisk == disk
 	titleChanged := old.ID == "" || file.Title(old.Path) != document.Title
-	if titleChanged || !sameRoot || filepath.Dir(old.Path) != filepath.Clean(parent) {
-		base := filepath.Base(old.Path)
-		ext := filepath.Ext(base)
-		base = strings.TrimSuffix(base, ext)
+	ext := filepath.Ext(old.Path)
+	if titleChanged || !sameRoot || filepath.Dir(old.Path) != filepath.Clean(parent) || strings.EqualFold(ext, vault.LegacyExtension) {
+		base := strings.TrimSuffix(filepath.Base(old.Path), ext)
 		if titleChanged {
 			base = vault.SafeName(document.Title, "Untitled")
-			ext = vault.Extension
 		}
 		current := ""
 		if sameRoot {
 			current = old.Path
 		}
-		path, err = disk.Available(parent, base, ext, current)
+		path, err = disk.Available(parent, base, vault.Extension, current)
 		if err != nil {
 			return err
 		}
@@ -268,7 +266,7 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		key   string
 		value any
 	}{
-		{"dives", 1}, {"id", document.ID}, {"title", document.Title},
+		{vault.VersionKey, 1}, {"id", document.ID}, {"title", document.Title},
 		{"created", document.CreatedAt}, {"updated", document.UpdatedAt},
 	}
 	if document.StyleID != nil || file.String("style_id") != "" {
@@ -297,7 +295,7 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		}
 	}
 	if details.Letter != nil || details.Outline != nil {
-		if err := file.Set("dives_details", details); err != nil {
+		if err := file.Set(vault.DetailsKey, details); err != nil {
 			return err
 		}
 	}

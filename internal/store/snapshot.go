@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 // SavedSnapshot reads the complete aggregate inside one SQLite transaction.

@@ -10,7 +10,7 @@ func antigravitySettings(dataDir, agents string) string {
 	settings, _ := json.Marshal(map[string]any{
 		"toolPermission": "request-review", "allowNonWorkspaceAccess": false,
 		"permissions": map[string][]string{
-			"allow": {"mcp(dives/*)", "read_file(" + filepath.Join(dataDir, "brain") + ")", "read_file(" + filepath.Join(dataDir, "mcp", "dives") + ")"},
+			"allow": {"mcp(fusedocs/*)", "read_file(" + filepath.Join(dataDir, "brain") + ")", "read_file(" + filepath.Join(dataDir, "mcp", "fusedocs") + ")"},
 			"deny":  {"read_file(" + agents + ")", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)"},
 		},
 	})

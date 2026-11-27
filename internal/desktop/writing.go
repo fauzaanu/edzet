@@ -2,8 +2,8 @@ package desktop
 
 import (
 	"context"
-	"dives/internal/app"
-	"dives/internal/model"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
 )
 
 type WritingService struct{ workspace *app.Workspace }

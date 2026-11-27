@@ -40,7 +40,7 @@ function readPanels(value: unknown): Layout | undefined {
   return [...panels, ...missing]
 }
 
-const key = 'dives.workspace-layout'
+const key = 'fusedocs.workspace-layout'
 function load(): LayoutState {
   const defaults: LayoutState = { version: 1, active: preset('studio'), saved: [], startup: null }
   try {

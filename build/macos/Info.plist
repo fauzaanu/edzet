@@ -6,22 +6,24 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Dives Document</string>
+      <string>FuseDocs Document</string>
+      <key>CFBundleTypeExtensions</key>
+      <array><string>fuse</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
       <string>Owner</string>
       <key>LSItemContentTypes</key>
-      <array><string>mv.dives.document</string></array>
+      <array><string>app.fusedocs.document</string></array>
     </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>mv.dives.document</string>
+      <string>app.fusedocs.document</string>
       <key>UTTypeDescription</key>
-      <string>Dives Document</string>
+      <string>FuseDocs Document</string>
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.plain-text</string>
@@ -30,22 +32,22 @@
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key>
-        <array><string>dives</string></array>
+        <array><string>fuse</string></array>
       </dict>
     </dict>
   </array>
   <key>CFBundleDevelopmentRegion</key>
   <string>dv</string>
   <key>CFBundleDisplayName</key>
-  <string>Dives</string>
+  <string>FuseDocs</string>
   <key>CFBundleExecutable</key>
-  <string>dives</string>
+  <string>fusedocs</string>
   <key>CFBundleIdentifier</key>
-  <string>mv.dives.studio</string>
+  <string>app.fusedocs.studio</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Dives</string>
+  <string>FuseDocs</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

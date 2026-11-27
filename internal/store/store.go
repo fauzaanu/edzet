@@ -1,4 +1,4 @@
-// Package store owns the SQLite connection and persistence for a Dives workspace.
+// Package store owns the SQLite connection and persistence for a FuseDocs workspace.
 package store
 
 import (
@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 	"github.com/google/uuid"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -61,11 +61,14 @@ func (s *Store) Atomic(ctx context.Context, fn func(*Store) error) error {
 }
 
 func DefaultDirectory() (string, error) {
+	if dir := os.Getenv("FUSEDOCS_DATA_DIR"); dir != "" {
+		return dir, nil
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "Dives"), nil
+	return filepath.Join(dir, "FuseDocs"), nil
 }
 
 // Open takes a dedicated workspace directory, creating it if needed. The
@@ -221,6 +224,9 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 }
 
 func seed(ctx context.Context, tx *sql.Tx) error {
+	// Keep the seed namespace stable so existing vault style IDs still resolve.
+	const seedNamespace = "mv.dives.studio/"
+
 	now := timestamp()
 	styles := []struct {
 		name     string
@@ -232,7 +238,7 @@ func seed(ctx context.Context, tx *sql.Tx) error {
 		{"އަދަބީ", model.RegisterLiterary},
 	}
 	for _, style := range styles {
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("mv.dives.studio/style/"+string(style.register))).String()
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(seedNamespace+"style/"+string(style.register))).String()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO style_profiles
 			(id, name, register, instructions, version, created_at, updated_at)
 			VALUES (?, ?, ?, '', 1, ?, ?)`, id, style.name, style.register, now, now); err != nil {
@@ -263,7 +269,7 @@ func seed(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("mv.dives.studio/template/"+template.key)).String()
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(seedNamespace+"template/"+template.key)).String()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO templates
 			(id, name, kind, content_json, version, created_at, updated_at)
 			VALUES (?, ?, ?, ?, 1, ?, ?)`, id, template.name, template.kind, string(content), now, now); err != nil {

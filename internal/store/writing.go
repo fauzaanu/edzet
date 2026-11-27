@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 	"github.com/google/uuid"
 )
 

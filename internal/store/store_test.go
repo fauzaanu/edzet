@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 	"github.com/google/uuid"
 )
 
@@ -144,9 +144,9 @@ func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
 	}
 
 	doc := createDocument(t, s, p.ID, &child.ID, model.DocumentNote)
-	doc.Body = "ދިވެހި (Dives)"
+	doc.Body = "ދިވެހި (FuseDocs)"
 	doc, err = s.UpdateDocument(ctx, doc, 1)
-	if err != nil || doc.Version != 2 || doc.Body != "ދިވެހި (Dives)" {
+	if err != nil || doc.Version != 2 || doc.Body != "ދިވެހި (FuseDocs)" {
 		t.Fatalf("document = %+v, err = %v", doc, err)
 	}
 	_, err = s.UpdateDocument(ctx, doc, 1)

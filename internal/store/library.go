@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 // Library persists records that can be shared or scoped to a single project.

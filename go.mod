@@ -1,4 +1,4 @@
-module dives
+module fusedocs
 
 go 1.26.2
 

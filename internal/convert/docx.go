@@ -135,7 +135,7 @@ func readNumbering(root *wordNode) map[string]map[int]numberingLevel {
 				continue
 			}
 			depth := index
-			// Dives exports nested lists as individual single-level sequences
+			// FuseDocs exports nested lists as individual single-level sequences
 			// with a right indent measured in 360-twip steps.
 			if n.val("multiLevelType") == "singleLevel" {
 				right := nonnegative(level.child("pPr").child("ind").attr("right"), 0, 3240)

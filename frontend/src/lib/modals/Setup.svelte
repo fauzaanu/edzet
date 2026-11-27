@@ -121,7 +121,7 @@
   <section>
     <h3>{t('externalMCP')}</h3>
     <p>{t('mcpSetup')}</p>
-    <pre dir="ltr"><code>dives mcp</code></pre>
+    <pre dir="ltr"><code>fusedocs mcp</code></pre>
   </section>
   <div><button disabled={checking} onclick={() => void check(true)}>{t('refresh')}</button></div>
 </div>

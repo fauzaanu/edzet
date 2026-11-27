@@ -1,7 +1,7 @@
 # Go and native build output
 /build/bin/
 /bin/
-/dives
+/fusedocs
 *.test
 *.out
 *.exe
@@ -25,5 +25,6 @@
 # macOS
 .DS_Store
 
-# Local Dives workspace vaults
+# Local FuseDocs workspace vaults
+/.fusedocs-workspaces/
 /.dives-workspaces/

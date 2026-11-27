@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"dives/internal/ai"
-	"dives/internal/export"
-	"dives/internal/model"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/export"
+	"fusedocs/internal/model"
 )
 
 func TestRunScopedReadAttachment(t *testing.T) {
@@ -81,11 +81,11 @@ func TestRunScopedReadAttachment(t *testing.T) {
 	}
 	session := overHTTP(t, access.URL, access.Token)
 	tools := catalog(t, session)
-	if !strings.Contains(tools["dives_read_attachment"], `"readOnlyHint":true`) || tools["dives_update_document"] != "" {
+	if !strings.Contains(tools["fusedocs_read_attachment"], `"readOnlyHint":true`) || tools["fusedocs_update_document"] != "" {
 		t.Fatal("unexpected read-only run catalog")
 	}
 	root := overHTTP(t, loop.URL, loop.Token)
-	if catalog(t, root)["dives_read_attachment"] != "" {
+	if catalog(t, root)["fusedocs_read_attachment"] != "" {
 		t.Fatal("attachment tool appeared in the external catalog")
 	}
 	for _, pointer := range pointers {

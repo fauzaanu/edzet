@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"dives/internal/app"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -25,17 +25,17 @@ func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
 		return runProtocol(ctx, proxy, transport)
 	}
 	if err != nil {
-		return errors.New("could not acquire Dives workspace")
+		return errors.New("could not acquire FuseDocs workspace")
 	}
 	defer lease.Close()
 	db, err := store.Open(ctx, dir)
 	if err != nil {
-		return errors.New("could not open Dives workspace")
+		return errors.New("could not open FuseDocs workspace")
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
 	if err := workspace.InitVault(ctx); err != nil {
-		return errors.New("could not open Dives folder")
+		return errors.New("could not open FuseDocs folder")
 	}
 	watchCtx, stopWatching := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -52,7 +52,7 @@ func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {
 	if err := server.Run(ctx, transport); err != nil && ctx.Err() == nil {
-		return errors.New("Dives stdio MCP session ended with a transport error")
+		return errors.New("FuseDocs stdio MCP session ended with a transport error")
 	}
 	return nil
 }

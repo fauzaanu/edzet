@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/app"
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 )
 
 func require[T any](t *testing.T) func(T, error) T {
@@ -33,42 +33,42 @@ func check(t *testing.T, err error) {
 }
 
 func TestFileRoundTrip(t *testing.T) {
-	input := "---\r\ndives: 1\r\ntitle: ލިޔުން\r\ncustom: {labels: [draft, 3], nested: {ready: true}}\r\n---\r\n\r\n\r\n# Thaana\r\n\r\n- [x] Done\r\n"
-	file := require[vault.File](t)(vault.Parse("fallback.dives", []byte(input)))
-	if file.Title("fallback.dives") != "ލިޔުން" || file.Body != "\r\n# Thaana\r\n\r\n- [x] Done\r\n" {
-		t.Fatalf("incorrect parsed file: %q, %q", file.Title("fallback.dives"), file.Body)
+	input := "---\r\nfuse: 1\r\ntitle: ލިޔުން\r\ncustom: {labels: [draft, 3], nested: {ready: true}}\r\n---\r\n\r\n\r\n# Thaana\r\n\r\n- [x] Done\r\n"
+	file := require[vault.File](t)(vault.Parse("fallback.fuse", []byte(input)))
+	if file.Title("fallback.fuse") != "ލިޔުން" || file.Body != "\r\n# Thaana\r\n\r\n- [x] Done\r\n" {
+		t.Fatalf("incorrect parsed file: %q, %q", file.Title("fallback.fuse"), file.Body)
 	}
 	var before, after map[string]any
 	require[bool](t)(file.Decode("custom", &before))
 	check(t, file.Set("title", "Updated"))
-	roundTrip := require[vault.File](t)(vault.Parse("fallback.dives", require[[]byte](t)(file.Bytes())))
+	roundTrip := require[vault.File](t)(vault.Parse("fallback.fuse", require[[]byte](t)(file.Bytes())))
 	require[bool](t)(roundTrip.Decode("custom", &after))
-	if !reflect.DeepEqual(before, after) || roundTrip.Title("fallback.dives") != "Updated" || roundTrip.Body != file.Body {
-		t.Fatalf("round trip lost data: %#v, %q, %q", after, roundTrip.Title("fallback.dives"), roundTrip.Body)
+	if !reflect.DeepEqual(before, after) || roundTrip.Title("fallback.fuse") != "Updated" || roundTrip.Body != file.Body {
+		t.Fatalf("round trip lost data: %#v, %q, %q", after, roundTrip.Title("fallback.fuse"), roundTrip.Body)
 	}
 	for _, body := range []string{"# GFM\n\n| a | b |\n| - | - |\n", "---\n\n# Heading\n", ""} {
-		plain := require[vault.File](t)(vault.Parse("notes/My Journal.dives", []byte(body)))
-		if plain.Title("notes/My Journal.dives") != "My Journal" || plain.Body != body || string(require[[]byte](t)(plain.Bytes())) != body {
+		plain := require[vault.File](t)(vault.Parse("notes/My Journal.fuse", []byte(body)))
+		if plain.Title("notes/My Journal.fuse") != "My Journal" || plain.Body != body || string(require[[]byte](t)(plain.Bytes())) != body {
 			t.Fatalf("plain file mismatch: %q", plain.Body)
 		}
 	}
-	if _, err := vault.Parse("invalid.dives", []byte("---\n[a, b]\n---\n")); err == nil {
+	if _, err := vault.Parse("invalid.fuse", []byte("---\n[a, b]\n---\n")); err == nil {
 		t.Fatal("accepted invalid frontmatter")
 	}
-	if _, err := vault.Parse("invalid.dives", []byte{0xff}); err == nil {
+	if _, err := vault.Parse("invalid.fuse", []byte{0xff}); err == nil {
 		t.Fatal("accepted invalid UTF-8")
 	}
 }
 
 func TestConfinement(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
-	external := filepath.Join(outside, "external.dives")
+	external := filepath.Join(outside, "external.fuse")
 	check(t, os.WriteFile(external, []byte("outside"), 0600))
 	check(t, os.Symlink(outside, filepath.Join(root, "escape")))
-	check(t, os.Symlink(external, filepath.Join(root, "link.dives")))
+	check(t, os.Symlink(external, filepath.Join(root, "link.fuse")))
 	disk := require[*vault.Disk](t)(vault.Open(root))
 	defer disk.Close()
-	for _, path := range []string{external, "../external.dives", "valid/../external.dives", "link.dives", "escape/external.dives"} {
+	for _, path := range []string{external, "../external.fuse", "valid/../external.fuse", "link.fuse", "escape/external.fuse"} {
 		if _, err := disk.Read(path); err == nil {
 			t.Errorf("read accepted %q", path)
 		}
@@ -82,8 +82,8 @@ func TestConfinement(t *testing.T) {
 	if len(require[[]vault.Entry](t)(disk.Scan())) != 0 || string(require[[]byte](t)(os.ReadFile(external))) != "outside" {
 		t.Fatal("scan or writes crossed vault boundary")
 	}
-	check(t, disk.Write("valid.dives", []byte("inside"), true))
-	if err := disk.Rename("valid.dives", "escape/created.dives"); err == nil {
+	check(t, disk.Write("valid.fuse", []byte("inside"), true))
+	if err := disk.Rename("valid.fuse", "escape/created.fuse"); err == nil {
 		t.Fatal("rename crossed vault boundary")
 	}
 	if err := disk.Mkdir("escape/new"); err == nil {
@@ -110,25 +110,25 @@ func TestWorkspaceDiskOperations(t *testing.T) {
 	doc := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: id, FolderID: &a.ID, Kind: model.DocumentNote, Title: "Story", Body: "# Draft"}))
 	duplicate := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: id, FolderID: &a.ID, Kind: model.DocumentNote, Title: "Story", Body: "Second"}))
 	read := func(path string) string { return string(require[[]byte](t)(os.ReadFile(filepath.Join(root, path)))) }
-	if !strings.Contains(read("Drafts/Story.dives"), doc.ID) || !strings.Contains(read("Drafts/Story 2.dives"), duplicate.ID) {
-		t.Fatal("create did not allocate distinct .dives files")
+	if !strings.Contains(read("Drafts/Story.fuse"), doc.ID) || !strings.Contains(read("Drafts/Story 2.fuse"), duplicate.ID) {
+		t.Fatal("create did not allocate distinct .fuse files")
 	}
 
 	doc.Title, doc.Body = "Revised", "Updated **Markdown**"
 	doc = require[model.Document](t)(w.UpdateDocument(ctx, doc, doc.Version))
 	doc = require[model.Document](t)(w.MoveDocument(ctx, model.DocumentMove{VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version}, ProjectID: id, FolderID: &b.ID}))
-	if !strings.Contains(read("Archive/Revised.dives"), doc.Body) {
+	if !strings.Contains(read("Archive/Revised.fuse"), doc.Body) {
 		t.Fatal("document update or move did not reach disk")
 	}
 	b.Name = "Final"
 	b = require[model.Folder](t)(w.UpdateFolder(ctx, b, b.Version))
 	b = require[model.Folder](t)(w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: b.ID, Version: b.Version}, ParentID: &a.ID}))
-	if !strings.Contains(read("Drafts/Final/Revised.dives"), doc.Body) {
+	if !strings.Contains(read("Drafts/Final/Revised.fuse"), doc.Body) {
 		t.Fatal("folder rename or move did not carry descendants")
 	}
 	require[model.WorkspaceChangedEvent](t)(w.DeleteDocument(ctx, doc.ID, doc.Version))
 	require[model.WorkspaceChangedEvent](t)(w.DeleteFolder(ctx, a.ID, a.Version))
-	for _, path := range []string{"Archive", "Final", "Drafts", "Drafts/Final/Revised.dives"} {
+	for _, path := range []string{"Archive", "Final", "Drafts", "Drafts/Final/Revised.fuse"} {
 		if _, err := os.Stat(filepath.Join(root, path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("old path remains: %s: %v", path, err)
 		}
@@ -152,7 +152,7 @@ func TestWorkspaceDiskOperations(t *testing.T) {
 func TestExternalResyncAndSwitching(t *testing.T) {
 	w, db, root, opened, events := workspace(t)
 	ctx, id := t.Context(), opened.Workspace.ID
-	path := filepath.Join(root, "Inbox.dives")
+	path := filepath.Join(root, "Inbox.fuse")
 	check(t, os.WriteFile(path, []byte("# External draft"), 0600))
 	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
 	docs := require[[]model.Document](t)(w.ListDocuments(ctx, id, nil))
@@ -182,7 +182,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 	}
 	require[model.Revision](t)(w.CreateSnapshot(ctx, model.SnapshotRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version}, Label: "before move", Source: model.RevisionUser}))
 	check(t, os.Mkdir(filepath.Join(root, "Moved"), 0755))
-	check(t, os.Rename(path, filepath.Join(root, "Moved", "Renamed.dives")))
+	check(t, os.Rename(path, filepath.Join(root, "Moved", "Renamed.fuse")))
 	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
 	moved := require[model.Document](t)(w.GetDocument(ctx, doc.ID))
 	if moved.FolderID == nil || moved.Version <= doc.Version {
@@ -203,7 +203,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 		t.Fatal("switch mixed folder contents")
 	}
 	restarted := app.NewWorkspace(db, nil)
-	t.Setenv("DIVES_VAULT_DIR", "")
+	t.Setenv("FUSEDOCS_VAULT_DIR", "")
 	check(t, restarted.InitVault(ctx))
 	if got := require[model.OpenFolder](t)(restarted.GetOpenFolder(ctx)); got != other {
 		t.Fatalf("selected folder was not persisted: %+v", got)
@@ -215,7 +215,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 	if len(require[[]model.Revision](t)(w.ListRevisions(ctx, doc.ID))) != 1 || len(*events) < 7 {
 		t.Fatal("sidecar revision or change events were lost")
 	}
-	check(t, os.Remove(filepath.Join(root, "Renamed Folder", "Renamed.dives")))
+	check(t, os.Remove(filepath.Join(root, "Renamed Folder", "Renamed.fuse")))
 	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
 	if _, err := w.GetDocument(ctx, doc.ID); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("externally deleted file still visible: %v", err)
@@ -225,7 +225,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	t.Setenv("DIVES_VAULT_DIR", root)
+	t.Setenv("FUSEDOCS_VAULT_DIR", root)
 	db := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
 	defer db.Close()
 	w := app.NewWorkspace(db, nil)
@@ -242,24 +242,45 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 		t.Fatal("legacy workspace identity changed")
 	}
 	recent := require[[]string](t)(w.ListRecentFolders(ctx))
-	if len(recent) != 2 || !strings.Contains(string(require[[]byte](t)(os.ReadFile(filepath.Join(recent[1], "Second.dives")))), "# Portable") {
+	if len(recent) != 2 || !strings.Contains(string(require[[]byte](t)(os.ReadFile(filepath.Join(recent[1], "Second.fuse")))), "# Portable") {
 		t.Fatalf("secondary workspace migration missing: %v", recent)
 	}
-	path := filepath.Join(opened.Path, "Letters", "Invitation.dives")
+	path := filepath.Join(opened.Path, "Letters", "Invitation.fuse")
 	raw := require[[]byte](t)(os.ReadFile(path))
 	if !strings.Contains(string(raw), "މަރިޔަމް") || !strings.Contains(string(raw), "Join us") || len(require[[]model.Revision](t)(w.ListRevisions(ctx, doc.ID))) != 1 {
 		t.Fatalf("migration lost letter details or history: %s", raw)
 	}
 
-	// Copy only the file and verify another sidecar can reconstruct the letter.
+	// Open an older copy with a fresh sidecar and upgrade it on save.
 	portableRoot := t.TempDir()
-	check(t, os.WriteFile(filepath.Join(portableRoot, "Invitation.dives"), raw, 0600))
+	legacy := strings.NewReplacer("\nfuse: 1", "\ndives: 1", "\nfuse_details:", "\ndives_details:").Replace(string(raw))
+	legacyPath := filepath.Join(portableRoot, "Invitation.DIVES")
+	check(t, os.WriteFile(legacyPath, []byte(legacy), 0600))
+	check(t, os.WriteFile(filepath.Join(portableRoot, "Invitation.fuse"), []byte("An existing document"), 0600))
 	portableDB := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
 	defer portableDB.Close()
 	portable := app.NewWorkspace(portableDB, nil)
 	require[model.OpenFolder](t)(portable.OpenFolder(ctx, portableRoot))
 	if letter := require[model.LetterMetadata](t)(portable.GetLetter(ctx, doc.ID)); letter.Recipient != "މަރިޔަމް" || letter.Variant != model.LetterPersonal {
 		t.Fatalf("portable letter lost metadata: %+v", letter)
+	}
+	if got := string(require[[]byte](t)(os.ReadFile(legacyPath))); got != legacy {
+		t.Fatal("opening the vault rewrote the legacy file")
+	}
+	saved := require[model.Document](t)(portable.GetDocument(ctx, doc.ID))
+	saved.Body = "Join us tomorrow"
+	require[model.Document](t)(portable.UpdateDocument(ctx, saved, saved.Version))
+	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy path still exists after save: %v", err)
+	}
+	upgraded := string(require[[]byte](t)(os.ReadFile(filepath.Join(portableRoot, "Invitation 2.fuse"))))
+	if !strings.Contains(upgraded, "\nfuse: 1\n") || !strings.Contains(upgraded, "\nfuse_details:") ||
+		!strings.Contains(upgraded, "މަރިޔަމް") || !strings.Contains(upgraded, saved.Body) ||
+		strings.Contains(upgraded, "\ndives:") || strings.Contains(upgraded, "\ndives_details:") {
+		t.Fatalf("unexpected upgraded document: %s", upgraded)
+	}
+	if occupied := string(require[[]byte](t)(os.ReadFile(filepath.Join(portableRoot, "Invitation.fuse")))); occupied != "An existing document" {
+		t.Fatal("upgrading the legacy file replaced another document")
 	}
 }
 
@@ -270,8 +291,8 @@ func TestShallowVaultListing(t *testing.T) {
 		check(t, os.MkdirAll(filepath.Join(root, name), 0755))
 	}
 	for _, name := range []string{
-		"Root.dives", "Drafts/Direct.DIVES", "Drafts/Sub/Nested.dives", "Nested only/Sub/Deep.dives",
-		".git/Internal.dives", "assets/cover.png", "node_modules/package.json", "Root.md",
+		"Root.fuse", "Drafts/Direct.FUSE", "Drafts/Sub/Nested.fuse", "Nested only/Sub/Deep.fuse",
+		".git/Internal.fuse", "assets/cover.png", "node_modules/package.json", "Root.md",
 	} {
 		check(t, os.WriteFile(filepath.Join(root, name), []byte("# Draft"), 0600))
 	}
@@ -281,7 +302,7 @@ func TestShallowVaultListing(t *testing.T) {
 	for _, entry := range require[[]vault.Entry](t)(disk.Scan()) {
 		paths = append(paths, entry.Path)
 	}
-	if want := []string{"Drafts", "Drafts/Direct.DIVES", "Root.dives"}; !reflect.DeepEqual(paths, want) {
+	if want := []string{"Drafts", "Drafts/Direct.FUSE", "Root.fuse"}; !reflect.DeepEqual(paths, want) {
 		t.Fatalf("scan paths = %q, want %q", paths, want)
 	}
 
@@ -318,7 +339,7 @@ func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	css := "@page { margin: 20mm; }\nmain { color: teal; }\np::before { content: \"ދިވެހި: #---\"; }\n"
 	body := "# Report\n\nFirst draft."
-	filename := filepath.Join(root, "Report.dives")
+	filename := filepath.Join(root, "Report.fuse")
 	check(t, os.WriteFile(filename, []byte("---\ncustom: keep me\n---\n\n"+body), 0600))
 	require[app.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
 	docs := require[[]model.Document](t)(w.ListDocuments(ctx, opened.Workspace.ID, nil))

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 
 	"github.com/google/uuid"
 )
@@ -27,7 +27,7 @@ func codexOptions(session string) []string {
 
 func codexCommand(access Access, session string, models []string, files ...AttachedFile) []string {
 	args := append(codexOptions(session), "--disable", "image_generation",
-		"-c", fmt.Sprintf(`mcp_servers.dives={url=%q,bearer_token_env_var="DIVES_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL))
+		"-c", fmt.Sprintf(`mcp_servers.fusedocs={url=%q,bearer_token_env_var="FUSEDOCS_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL))
 	for _, file := range files {
 		if file.Kind == "image" {
 			args = append(args, "--image", file.Path)

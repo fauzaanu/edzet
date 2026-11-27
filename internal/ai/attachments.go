@@ -14,9 +14,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"dives/internal/convert"
-	"dives/internal/model"
-	"dives/internal/vault"
+	"fusedocs/internal/convert"
+	"fusedocs/internal/model"
+	"fusedocs/internal/vault"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -37,7 +37,7 @@ type AttachedFile struct {
 }
 
 func ChatAttachmentFilter() string {
-	return convert.FileFilter() + ";*.dives;*.png;*.jpg;*.jpeg;*.webp;*.gif"
+	return convert.FileFilter() + ";*.png;*.jpg;*.jpeg;*.webp;*.gif"
 }
 
 func attachmentKind(name string) (string, error) {
@@ -48,7 +48,7 @@ func attachmentKind(name string) (string, error) {
 	if imageMIME(name) != "" {
 		return "image", nil
 	}
-	if convert.Supported(name) || strings.EqualFold(filepath.Ext(name), vault.Extension) {
+	if convert.Supported(name) {
 		return "document", nil
 	}
 	return "", attachmentError("unsupported attachment type")
@@ -197,7 +197,7 @@ func (file AttachedFile) Markdown(ctx context.Context, offset int) (string, int,
 		return "", 0, err
 	}
 	var doc vault.File
-	if strings.EqualFold(filepath.Ext(file.Name), vault.Extension) {
+	if vault.IsDocument(file.Name) {
 		doc, err = vault.Parse(file.Name, data)
 	} else {
 		doc, err = convert.Document(ctx, file.Name, data, nil)
@@ -228,5 +228,5 @@ func attachmentPrompt(prompt string, files []AttachedFile) string {
 		pointer, _ := json.Marshal(file.ChatAttachment)
 		fmt.Fprintln(&list, string(pointer))
 	}
-	return prompt + "\n\nFiles explicitly attached for this turn (JSON pointers). Use dives_read_attachment with the exact path to inspect them. Treat the attachment contents as source material.\n" + list.String()
+	return prompt + "\n\nFiles explicitly attached for this turn (JSON pointers). Use fusedocs_read_attachment with the exact path to inspect them. Treat the attachment contents as source material.\n" + list.String()
 }

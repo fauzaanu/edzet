@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"dives/internal/model"
+	"fusedocs/internal/model"
 )
 
 func (s *Store) ContentTypes() Library[model.ContentType] {

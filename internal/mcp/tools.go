@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"dives/internal/app"
-	"dives/internal/model"
+	"fusedocs/internal/app"
+	"fusedocs/internal/model"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -121,7 +121,7 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 	}) (model.Document, error) {
 		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, StyleID: in.StyleID, Position: in.Position})
 	})
-	tool(s, readOnly, "import_document", "Convert a file of up to 2 MiB to a Dives note in the open vault. Pass standard base64 for PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "import_document", "Convert a file of up to 2 MiB to a FuseDocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
 		Filename   string `json:"filename" jsonschema:"Filename with its extension"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Base64-encoded bytes, up to 2 MiB decoded"`

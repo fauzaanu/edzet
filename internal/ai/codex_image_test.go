@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 )
 
 func TestCodexImageOutput(t *testing.T) {
@@ -61,7 +61,7 @@ func TestCodexImageOutput(t *testing.T) {
 }
 
 func TestLiveCodexImagine(t *testing.T) {
-	if os.Getenv("DIVES_TEST_LIVE_CODEX_IMAGE") != "1" {
+	if os.Getenv("FUSEDOCS_TEST_LIVE_CODEX_IMAGE") != "1" {
 		t.Skip("requires the native Codex login")
 	}
 	dir := t.TempDir()

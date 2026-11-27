@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 const MaxBatchCommands = 64

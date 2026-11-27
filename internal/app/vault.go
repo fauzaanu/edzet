@@ -12,16 +12,16 @@ import (
 	"strings"
 	"time"
 
-	"dives/internal/model"
-	"dives/internal/store"
-	"dives/internal/vault"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
+	"fusedocs/internal/vault"
 	"github.com/google/uuid"
 )
 
 const (
 	vaultPathKey     model.SettingKey = "vaultPath"
 	recentVaultsKey  model.SettingKey = "recentVaults"
-	compatibilityDir                  = ".dives-workspaces"
+	compatibilityDir                  = ".fusedocs-workspaces"
 )
 
 func (w *Workspace) InitVault(ctx context.Context) error {
@@ -29,7 +29,7 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if override := os.Getenv("DIVES_VAULT_DIR"); override != "" {
+	if override := os.Getenv("FUSEDOCS_VAULT_DIR"); override != "" {
 		path = override
 	}
 	if path == "" {
@@ -37,7 +37,7 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		path = filepath.Join(home, "Documents", "Dives")
+		path = filepath.Join(home, "Documents", "FuseDocs")
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return err
@@ -336,7 +336,7 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 			}
 			var details vaultDetails
 			var snapshot *model.DocumentSnapshot
-			if found, err := item.File.Decode("dives_details", &details); err != nil {
+			if found, err := item.File.Decode(vault.DetailsKey, &details); err != nil {
 				return fmt.Errorf("%s: invalid writing details: %w", item.Path, err)
 			} else if found {
 				snapshot = &model.DocumentSnapshot{Letter: details.Letter, Outline: details.Outline, Sections: details.Sections}
@@ -395,4 +395,4 @@ type vaultDetails struct {
 	Sections []model.Section       `yaml:"sections,omitempty"`
 }
 
-func stagedName() string { return ".dives-delete-" + uuid.NewString() }
+func stagedName() string { return ".fusedocs-delete-" + uuid.NewString() }

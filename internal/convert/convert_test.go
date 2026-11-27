@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/export"
+	"fusedocs/internal/export"
 )
 
 type fixturePart struct {
@@ -55,8 +55,8 @@ func assertContains(t *testing.T, text string, expected ...string) {
 	}
 }
 
-func TestDOCXFromDivesExport(t *testing.T) {
-	d := export.Document{Title: "Dives export", Blocks: []export.Block{{Text: "## Chapter\n\n**bold** *italic* ~~old~~ ==marked==\n\n3. Outer\n   - Nested\n\n| A | B |\n| --- | --- |\n| X | Y |\n\n[Safe](https://example.com)"}}}
+func TestDOCXFromFuseDocsExport(t *testing.T) {
+	d := export.Document{Title: "FuseDocs export", Blocks: []export.Block{{Text: "## Chapter\n\n**bold** *italic* ~~old~~ ==marked==\n\n3. Outer\n   - Nested\n\n| A | B |\n| --- | --- |\n| X | Y |\n\n[Safe](https://example.com)"}}}
 	data, err := export.DOCX(d)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestDOCXFromDivesExport(t *testing.T) {
 	if file.String("title") != d.Title {
 		t.Fatalf("DOCX title: %q", file.String("title"))
 	}
-	assertContains(t, file.Body, "# **Dives export**", "## **Chapter**", "**bold**", "*italic*", "~~old~~", "==marked==",
+	assertContains(t, file.Body, "# **FuseDocs export**", "## **Chapter**", "**bold**", "*italic*", "~~old~~", "==marked==",
 		"3. Outer\n   - Nested", "| **A** | **B** |\n| --- | --- |\n| X | Y |", "[Safe](<https://example.com>)")
 }
 

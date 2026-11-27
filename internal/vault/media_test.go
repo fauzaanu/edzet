@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"dives/internal/vault"
+	"fusedocs/internal/vault"
 )
 
 func TestImportMedia(t *testing.T) {

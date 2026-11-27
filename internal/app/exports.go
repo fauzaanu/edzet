@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode"
 
-	"dives/internal/export"
-	"dives/internal/model"
+	"fusedocs/internal/export"
+	"fusedocs/internal/model"
 
 	"github.com/google/uuid"
 )
@@ -168,7 +168,7 @@ func suggestedName(title string) string {
 	}
 	result := strings.Trim(name.String(), " .")
 	if result == "" {
-		return "Dives"
+		return "FuseDocs"
 	}
 	return result
 }
@@ -260,7 +260,7 @@ func writeExportFile(dir *os.Root, name string, data []byte, overwrite bool) err
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return err
 	}
-	temporary := ".dives-" + uuid.NewString()
+	temporary := ".fusedocs-" + uuid.NewString()
 	file, err := dir.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

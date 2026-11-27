@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 func (w *Workspace) GetWorkspace(ctx context.Context) (model.Workspace, error) {

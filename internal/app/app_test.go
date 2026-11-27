@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"dives/internal/ai"
-	"dives/internal/export"
-	"dives/internal/model"
-	"dives/internal/store"
+	"fusedocs/internal/ai"
+	"fusedocs/internal/export"
+	"fusedocs/internal/model"
+	"fusedocs/internal/store"
 )
 
 func workspaceFixture(t *testing.T) (*Workspace, *[]WorkspaceChangedEvent, string) {
@@ -56,7 +56,7 @@ func checkError(t *testing.T, got error, code model.ErrorCode) {
 func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Dives"}))
+	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "FuseDocs"}))
 	project.Name = "Writing"
 	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
 	p2 := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Elsewhere"}))
