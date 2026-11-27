@@ -41,7 +41,7 @@ body { margin: 0; }
   background: var(--frame);
   block-size: 100vh;
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-rows: 44px minmax(0, 1fr) auto;
   overflow: hidden;
 }
 

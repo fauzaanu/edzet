@@ -99,7 +99,10 @@ func runDesktop() error {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
 			})),
-			application.NewService(desktop.NewAIService(app.NewAI(domain, runner))),
+			application.NewService(desktop.NewAIService(app.NewAI(domain, runner), func() ([]string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
+			})),
 			application.NewService(desktop.NewWritingService(domain)),
 			application.NewService(desktop.NewLibraryService(domain)),
 			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {

@@ -43,8 +43,16 @@ export function ListModels(harness: string): $CancellablePromise<ai$0.Model[] | 
     return $Call.ByID(2310957444, harness);
 }
 
+export function PickChatAttachments(): $CancellablePromise<ai$0.ChatAttachment[] | null> {
+    return $Call.ByID(2238654413);
+}
+
 export function SetOpenRouterKey(key: string): $CancellablePromise<void> {
     return $Call.ByID(752248534, key);
+}
+
+export function StageChatAttachmentBytes(filename: string, dataBase64: string): $CancellablePromise<ai$0.ChatAttachment> {
+    return $Call.ByID(610310134, filename, dataBase64);
 }
 
 export function StartChat(request: app$0.ChatRequest): $CancellablePromise<string> {

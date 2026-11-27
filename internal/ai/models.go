@@ -16,6 +16,7 @@ type Harness struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 	Available bool   `json:"available"`
+	Image     bool   `json:"image,omitempty"`
 }
 
 type Model struct {
@@ -47,8 +48,16 @@ func executable(id string) (string, error) {
 func ListHarnesses() []Harness {
 	list := []Harness{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude Code"}, {ID: "antigravity", Label: "Antigravity"}}
 	for i := range list {
-		_, err := executable(list[i].ID)
+		path, err := executable(list[i].ID)
 		list[i].Available = err == nil
+		if err == nil && list[i].ID == "codex" {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			cmd := exec.CommandContext(ctx, path, "login", "status")
+			cmd.Env = childEnv()
+			cmd.Dir = os.TempDir()
+			list[i].Image = cmd.Run() == nil
+			cancel()
+		}
 	}
 	return list
 }

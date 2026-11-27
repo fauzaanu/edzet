@@ -8,9 +8,26 @@ import (
 	"dives/internal/model"
 )
 
-type AIService struct{ service *app.AI }
+type AIService struct {
+	service         *app.AI
+	pickAttachments func() ([]string, error)
+}
 
-func NewAIService(service *app.AI) *AIService { return &AIService{service: service} }
+func NewAIService(service *app.AI, pickAttachments func() ([]string, error)) *AIService {
+	return &AIService{service: service, pickAttachments: pickAttachments}
+}
+
+func (s *AIService) PickChatAttachments() ([]ai.ChatAttachment, error) {
+	paths, err := s.pickAttachments()
+	if err != nil {
+		return nil, err
+	}
+	return s.service.PickChatAttachments(paths)
+}
+
+func (s *AIService) StageChatAttachmentBytes(filename, dataBase64 string) (ai.ChatAttachment, error) {
+	return s.service.StageChatAttachmentBytes(filename, dataBase64)
+}
 
 func (s *AIService) ListHarnesses() []ai.Harness       { return s.service.ListHarnesses() }
 func (s *AIService) HasOpenRouterKey() bool            { return s.service.HasOpenRouterKey() }

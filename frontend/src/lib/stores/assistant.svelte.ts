@@ -1,4 +1,4 @@
-import { ai, onRunEvent, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
+import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
 import { providers, type AIChoice, type HarnessId } from '../ai/providers'
 
@@ -12,6 +12,7 @@ interface LiveRun {
   status: string
   sequence: number
   text: string
+  sessionId: string
   thinking: string
   activity: Activity[]
   error: string
@@ -52,6 +53,13 @@ class Assistant {
     (this.preference.provider && this.available(this.preference.provider) ? this.preference.provider : undefined)
     ?? providers.find(item => this.available(item.id))?.id
   )
+
+  defaultImageProvider = $derived(this.imageAvailable('codex') ? 'codex' as const
+    : this.imageAvailable('openrouter') ? 'openrouter' as const : undefined)
+
+  imageAvailable(id: HarnessId) {
+    return this.harnesses?.some(item => item.id === id && item.image) ?? false
+  }
 
   available(id: HarnessId) {
     return this.harnesses?.some(item => item.id === id && item.available) ?? false
@@ -126,7 +134,8 @@ class Assistant {
     return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
   }
 
-  imageModelChoices() {
+  imageModelChoices(harness: HarnessId) {
+    if (harness !== 'openrouter') return this.modelChoices(harness)
     const models = (this.models.openrouter ?? []).filter(model => model.image)
     const saved = this.preference.imageModel
     return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
@@ -138,11 +147,17 @@ class Assistant {
     this.savePreference()
   }
 
+  async startChat(request: ChatRequest) {
+    const id = await ai.StartChat(request)
+    this.track(id)
+    return id
+  }
+
   async startInline(request: InlineRequest) {
     const id = await ai.StartInlineAction(request)
     this.track(id)
     if (request.action === 'imagine') {
-      this.preference.imageModel = request.model
+      if (request.harness === 'openrouter') this.preference.imageModel = request.model
       this.savePreference()
       return id
     }
@@ -163,7 +178,7 @@ class Assistant {
 
   private track(id: string) {
     this.runs[id] = {
-      id, sequence: 0, status: 'queued', text: '', thinking: '', activity: [],
+      id, sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
       error: '', connectionError: '', stopRequested: false, settled: false,
     }
     void this.reconcile(id)
@@ -200,6 +215,7 @@ class Assistant {
       for (const event of events) if (event.sequence > run.sequence) this.consume(run, event)
       // Streaming snapshots can be truncated by the backend. GetRun returns the full reply.
       run.text = snapshot.text
+      run.sessionId = snapshot.sessionId
       run.status = snapshot.status
       run.connectionError = ''
       if (!activeRun(snapshot.status)) this.finish(run)
@@ -213,6 +229,8 @@ class Assistant {
     if (event.kind === 'status') {
       run.status = event.status ?? run.status
       if (event.status === 'failed') run.error = event.text ?? 'AI run failed.'
+    } else if (event.kind === 'session') {
+      run.sessionId = event.sessionId ?? run.sessionId
     } else if (event.kind === 'response') {
       const text = event.text ?? ''
       if (!event.truncated || !run.text.startsWith(text)) run.text = text

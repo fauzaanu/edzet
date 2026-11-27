@@ -26,7 +26,12 @@ const eventLimit = 256
 const responseLimit = 2 << 20
 
 type Access struct{ URL, Token string }
-type Grant func(context.Context, bool, func(Event)) (Access, func())
+type Grant func(context.Context, bool, []AttachedFile, func(Event)) (Access, func())
+
+type ChatMessage struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
 
 type Request struct {
 	Scope                             Scope
@@ -34,6 +39,9 @@ type Request struct {
 	ReadOnly                          bool
 	ReviewTarget                      any
 	SaveImage                         generatedImageWriter
+	Attachments                       []ChatAttachment
+	History                           []ChatMessage
+	attachmentFiles                   []AttachedFile
 }
 
 type runState struct {
@@ -45,19 +53,21 @@ type runState struct {
 }
 
 type Runner struct {
-	dir        string
-	openRouter *openRouter
-	grant      Grant
-	publish    func(Event)
-	usage      *store.Store
-	mu         sync.Mutex
-	emitMu     sync.Mutex
-	runs       map[string]*runState
-	sessions   map[string]Scope
-	active     map[string]*runState
-	root       context.Context
-	stop       context.CancelFunc
-	wg         sync.WaitGroup
+	dir           string
+	openRouter    *openRouter
+	grant         Grant
+	publish       func(Event)
+	usage         *store.Store
+	mu            sync.Mutex
+	emitMu        sync.Mutex
+	runs          map[string]*runState
+	sessions      map[string]Scope
+	attachments   map[string]AttachedFile
+	attachmentDir string
+	active        map[string]*runState
+	root          context.Context
+	stop          context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -65,14 +75,15 @@ var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runner{dir: dir, openRouter: newOpenRouter(dir), grant: grant, publish: publish, runs: make(map[string]*runState),
-		sessions: make(map[string]Scope), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
+		sessions: make(map[string]Scope), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 }
 
 func (r *Runner) SetOpenRouterKey(key string) error { return r.openRouter.setKey(key) }
 func (r *Runner) HasOpenRouterKey() bool            { return r.openRouter.key() != "" }
 
 func (r *Runner) ListHarnesses() []Harness {
-	return append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
+	configured := r.HasOpenRouterKey()
+	return append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured})
 }
 
 func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
@@ -85,10 +96,20 @@ func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 func (r *Runner) Start(req Request) (string, error) {
 	_, cli := executables[req.Harness]
 	isOpenRouter := req.Harness == openRouterID
-	if (!cli && !isOpenRouter) || (req.SaveImage != nil && !isOpenRouter) ||
+	if (!cli && !isOpenRouter) || (req.SaveImage != nil && !isOpenRouter && req.Harness != "codex") ||
 		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
+	}
+	if len(req.History) > 50 {
+		return "", attachmentError("chat history exceeds 50 messages")
+	}
+	total := 0
+	for _, message := range req.History {
+		total += len(message.Text)
+		if (message.Role != "user" && message.Role != "assistant") || total > 1<<20 {
+			return "", attachmentError("invalid chat history")
+		}
 	}
 	var path, key string
 	if isOpenRouter {
@@ -114,9 +135,14 @@ func (r *Runner) Start(req Request) (string, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.root.Err() != nil || (cli && r.grant == nil) {
+	if r.root.Err() != nil || (cli && req.SaveImage == nil && r.grant == nil) {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
 	}
+	files, err := r.resolveAttachments(req.Attachments)
+	if err != nil {
+		return "", err
+	}
+	req.attachmentFiles = files
 	id := uuid.NewString()
 	if r.usage != nil {
 		ctx, cancel := context.WithTimeout(r.root, 4*time.Second)
@@ -192,6 +218,9 @@ func (r *Runner) Close() {
 	r.stop()
 	r.mu.Unlock()
 	r.wg.Wait()
+	if r.attachmentDir != "" {
+		_ = os.RemoveAll(r.attachmentDir)
+	}
 	r.openRouter.client.CloseIdleConnections()
 }
 
@@ -268,17 +297,26 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		return "Could not prepare AI run"
 	}
 	defer os.RemoveAll(dir)
-	access, revoke := r.grant(ctx, req.ReadOnly, emit)
-	defer revoke()
+	var access Access
+	if req.SaveImage == nil {
+		var revoke func()
+		access, revoke = r.grant(ctx, req.ReadOnly, req.attachmentFiles, emit)
+		defer revoke()
+	}
 	var models []string
 	if req.Model != "" && req.Model != "Default" {
 		models = []string{"--model", req.Model}
 	}
 	var args []string
-	input := req.Prompt
+	input := attachmentPrompt(req.Prompt, req.attachmentFiles)
 	switch req.Harness {
 	case "codex":
-		args = codexCommand(access, req.SessionID, models)
+		if req.SaveImage != nil {
+			args = codexImageCommand(models)
+			input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Use no other tools. Reply briefly when it completes.\n\n" + req.Prompt
+		} else {
+			args = codexCommand(access, req.SessionID, models, req.attachmentFiles...)
+		}
 	case "claude":
 		args, err = claudeCommand(dir, access, req.SessionID, models)
 	case "antigravity":
@@ -293,7 +331,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	configureProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = childEnv()
-	if req.Harness == "codex" {
+	if access.Token != "" && req.Harness == "codex" {
 		cmd.Env = append(cmd.Env, "DIVES_MCP_TOKEN="+access.Token)
 	}
 	cmd.Stdin = strings.NewReader(input)
@@ -306,10 +344,21 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	defer stopReading()
 	emit(Event{Kind: "status", Status: "running"})
 	stream := newStream(req.Harness, access.Token, emit)
+	var generated codexImageOutput
+	if req.SaveImage != nil {
+		stream.emit = func(event Event) {
+			if event.Kind == "thinking" {
+				emit(event)
+			}
+		}
+	}
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 16<<10), responseLimit)
 	for scanner.Scan() {
 		stream.consume(scanner.Bytes())
+		if req.SaveImage != nil {
+			generated.consume(scanner.Bytes())
+		}
 	}
 	if scanner.Err() != nil && ctx.Err() == nil {
 		_ = cmd.Cancel()
@@ -319,7 +368,13 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if ctx.Err() != nil {
 		return ""
 	}
-	if waitErr != nil || scanner.Err() != nil || stream.failed || strings.TrimSpace(stream.reply) == "" {
+	if waitErr != nil || scanner.Err() != nil || stream.failed {
+		return "AI CLI returned no usable response. Check its installation and sign-in."
+	}
+	if req.SaveImage != nil {
+		return generated.save(ctx, req, emit)
+	}
+	if strings.TrimSpace(stream.reply) == "" {
 		return "AI CLI returned no usable response. Check its installation and sign-in."
 	}
 	stream.flush()

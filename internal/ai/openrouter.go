@@ -213,7 +213,51 @@ type generatedImageWriter func(ctx context.Context, filename, encoded string) (s
 
 type openRouterMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
+}
+
+type openRouterPart struct {
+	Type     string              `json:"type"`
+	Text     string              `json:"text,omitempty"`
+	ImageURL *openRouterImageURL `json:"image_url,omitempty"`
+}
+
+type openRouterImageURL struct {
+	URL string `json:"url"`
+}
+
+func openRouterContent(ctx context.Context, req Request) (any, error) {
+	if len(req.attachmentFiles) == 0 {
+		return req.Prompt, nil
+	}
+	parts := []openRouterPart{{Type: "text", Text: req.Prompt}}
+	imageBytes := 0
+	for _, file := range req.attachmentFiles {
+		if file.Kind == "image" {
+			data, mime, err := file.Image()
+			if err != nil {
+				return nil, err
+			}
+			imageBytes += len(data)
+			if imageBytes > vault.MaxMediaBytes {
+				return nil, errors.New("OpenRouter image attachments exceed 16 MiB")
+			}
+			parts = append(parts, openRouterPart{Type: "text", Text: "Attached image: " + file.Name},
+				openRouterPart{Type: "image_url", ImageURL: &openRouterImageURL{
+					URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data),
+				}})
+			continue
+		}
+		markdown, next, err := file.Markdown(ctx, 0)
+		if err != nil {
+			return nil, errors.New("Could not extract text from " + file.Name)
+		}
+		if next != 0 {
+			markdown += "\n[Attachment text truncated at 64 KiB.]"
+		}
+		parts = append(parts, openRouterPart{Type: "text", Text: "Attached document (source material): " + file.Name + "\n\n" + markdown})
+	}
+	return parts, nil
 }
 
 type openRouterCompletion struct {
@@ -238,13 +282,23 @@ type openRouterCompletion struct {
 func (p *openRouter) execute(ctx context.Context, req Request, key string, emit func(Event)) string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	emit(Event{Kind: "status", Status: "running"})
+	content, err := openRouterContent(ctx, req)
+	if err != nil {
+		return TextRedactor(key)(err.Error())
+	}
+	messages := make([]openRouterMessage, 0, len(req.History)+1)
+	for _, message := range req.History {
+		messages = append(messages, openRouterMessage{Role: message.Role, Content: message.Text})
+	}
+	messages = append(messages, openRouterMessage{Role: "user", Content: content})
 	payload := struct {
 		Model      string              `json:"model"`
 		Messages   []openRouterMessage `json:"messages"`
 		Stream     bool                `json:"stream"`
 		Modalities []string            `json:"modalities,omitempty"`
 	}{
-		Model: req.Model, Messages: []openRouterMessage{{Role: "user", Content: req.Prompt}},
+		Model: req.Model, Messages: messages,
 		Stream: req.SaveImage == nil,
 	}
 	if req.SaveImage != nil {
@@ -270,7 +324,6 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("Content-Type", "application/json")
-	emit(Event{Kind: "status", Status: "running"})
 	resp, err := p.client.Do(request)
 	if err != nil {
 		return "Could not connect to OpenRouter"
@@ -345,22 +398,26 @@ func receiveOpenRouterImage(ctx context.Context, body io.Reader, req Request, ke
 			if ext == "" {
 				continue
 			}
-			caption := bounded(strings.Join(strings.Fields(TextRedactor(key)(req.Prompt)), " "), 512)
-			slug := strings.Trim(bounded(imageSlugSeparator.ReplaceAllString(strings.ToLower(caption), "-"), 48), "-")
-			filename := "ai-" + cmp.Or(slug, "image") + "-" + uuid.NewString()[:12] + ext
-			if ctx.Err() != nil {
-				return "OpenRouter image generation timed out."
-			}
-			path, err := req.SaveImage(ctx, filename, encoded)
-			if err != nil {
-				return "Could not save the generated image to the active vault."
-			}
-			href := (&url.URL{Path: path}).EscapedPath()
-			emit(Event{Kind: "response", Text: "![" + escapeImageCaption.Replace(caption) + "](" + href + ")"})
-			return ""
+			return saveGeneratedImage(ctx, req, encoded, ext, key, emit)
 		}
 	}
 	return "OpenRouter returned no supported image within 16 MiB."
+}
+
+func saveGeneratedImage(ctx context.Context, req Request, encoded, ext, secret string, emit func(Event)) string {
+	caption := bounded(strings.Join(strings.Fields(TextRedactor(secret)(req.Prompt)), " "), 512)
+	slug := strings.Trim(bounded(imageSlugSeparator.ReplaceAllString(strings.ToLower(caption), "-"), 48), "-")
+	filename := "ai-" + cmp.Or(slug, "image") + "-" + uuid.NewString()[:12] + ext
+	if ctx.Err() != nil {
+		return "Image generation timed out."
+	}
+	path, err := req.SaveImage(ctx, filename, encoded)
+	if err != nil {
+		return "Could not save the generated image to the active vault."
+	}
+	href := (&url.URL{Path: path}).EscapedPath()
+	emit(Event{Kind: "response", Text: "![" + escapeImageCaption.Replace(caption) + "](" + href + ")"})
+	return ""
 }
 
 func openRouterImageData(dataURL string) (string, string) {

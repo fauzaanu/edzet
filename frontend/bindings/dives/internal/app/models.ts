@@ -21,6 +21,8 @@ export interface ChatRequest {
     "model": string;
     "sessionId": string;
     "message": string;
+    "attachments": ai$0.ChatAttachment[] | null;
+    "history": ai$0.ChatMessage[] | null;
 }
 
 export interface InlineRequest {

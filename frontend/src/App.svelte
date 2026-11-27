@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import Setup from './lib/modals/Setup.svelte'
+  import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextPanel from './lib/components/ContextPanel.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
@@ -27,6 +28,9 @@
   import { studio } from './lib/stores/workspace.svelte'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
+  let chatOpen = $state(false)
+  let chat = $state<ReturnType<typeof BottomChat>>()
+  let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
   let workspaceSurface: HTMLDivElement
   let writingSurface = $state<HTMLElement>()
@@ -176,7 +180,25 @@
     endDrag()
   }
 
+  function toggleChat() {
+    if (chatOpen) {
+      chatOpen = false
+      const target = chatReturnFocus?.isConnected ? chatReturnFocus : document.getElementById('chat-toggle')
+      target?.focus({ preventScroll: true })
+    } else {
+      chatReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      chatOpen = true
+      void chat?.focusComposer()
+    }
+  }
+
   function shortcuts(event: KeyboardEvent) {
+    if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
+        !event.altKey && !event.isComposing && !panel) {
+      event.preventDefault()
+      if (!event.repeat) toggleChat()
+      return
+    }
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
       event.preventDefault()
       void editor.flush()
@@ -190,7 +212,7 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
+  <Masthead {chatOpen} ontogglechat={toggleChat} active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
     onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
 
   <div class="workspace-scroll" dir="ltr">
@@ -254,6 +276,8 @@
       {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
     </div>
   </div>
+
+  <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={() => { panel = 'setup' }} />
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>

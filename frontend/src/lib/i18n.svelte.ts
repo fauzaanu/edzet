@@ -35,6 +35,7 @@ const messages = {
   blankPage: ["ހުސް ޞަފްޙާ", "Blank page"],
   emptyDocument: ["ހުސް ލިޔުން", "Empty document"],
 
+  chat: ["ޗެޓް", "Chat"],
   aiSetup: ["އޭއައި ސެޓަޕް", "AI Setup"],
   stylesAndRegisters: ["ސްޓައިލް އަދި ބަހުރުވަ", "Styles & registers"],
   increase: ["ބޮޑުކުރޭ", "Increase"],

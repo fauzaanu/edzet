@@ -34,6 +34,7 @@ export const extraMessages = {
   blankPage: ['صفحة فارغة', 'خالی صفحہ', 'Page blanche', 'Página en blanco'],
   emptyDocument: ['مستند فارغ', 'خالی دستاویز', 'Document vide', 'Documento vacío'],
 
+  chat: ["الدردشة", "چیٹ", "Discussion", "Chat"],
   aiSetup: ['إعداد الذكاء الاصطناعي', 'اے آئی سیٹ اپ', 'Configuration IA', 'Configuración de IA'],
   stylesAndRegisters: ['الأساليب والمستويات اللغوية', 'اسالیب اور لہجے', 'Styles et registres', 'Estilos y registros'],
   increase: ['زيادة', 'بڑھائیں', 'Augmenter', 'Aumentar'],

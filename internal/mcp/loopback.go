@@ -54,10 +54,11 @@ func StartLoopback(w *app.Workspace, exports *app.Exports) (*Loopback, error) {
 	return l, nil
 }
 
-func (l *Loopback) Grant(ctx context.Context, readOnly bool, emit func(ai.Event)) (ai.Access, func()) {
+func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.AttachedFile, emit func(ai.Event)) (ai.Access, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
 	server := newServer(l.workspace, l.exports, readOnly)
+	registerAttachments(server, files)
 	observeTools(server, emit, ai.TextRedactor(l.Token, token))
 	l.mu.Lock()
 	l.runs[token] = capability{handler: httpHandler(server), ctx: ctx}

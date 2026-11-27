@@ -17,7 +17,7 @@ func TestHarnessIsolation(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexCommand(access, "test-session", nil), " ")
 	for _, want := range []string{`mcp_servers.dives={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="DIVES_MCP_TOKEN",default_tools_approval_mode="approve"}`,
-		`sandbox_mode="read-only"`, "--disable shell_tool", "--ignore-user-config", "exec resume", "test-session -"} {
+		`sandbox_mode="read-only"`, "--disable shell_tool", "--ignore-user-config", "exec resume", "test-session -- -"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)
 		}
@@ -155,7 +155,7 @@ fi
 	t.Setenv("PATH", binaries+":/usr/bin:/bin")
 	events := make(chan Event, 16)
 	granted := make(chan bool, 2)
-	runner := NewRunner(t.TempDir(), func(context.Context, bool, func(Event)) (Access, func()) {
+	runner := NewRunner(t.TempDir(), func(context.Context, bool, []AttachedFile, func(Event)) (Access, func()) {
 		granted <- true
 		return Access{URL: "http://127.0.0.1:1/mcp", Token: NewToken()}, func() {}
 	}, func(event Event) { events <- event }, nil)

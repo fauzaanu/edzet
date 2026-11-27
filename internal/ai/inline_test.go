@@ -1,8 +1,12 @@
 package ai_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +81,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type"
 	<-workspaceEvents
 	<-workspaceEvents
 	runEvents := make(chan ai.Event, 16)
-	runner := ai.NewRunner(dir, func(_ context.Context, readOnly bool, _ func(ai.Event)) (ai.Access, func()) {
+	runner := ai.NewRunner(dir, func(_ context.Context, readOnly bool, _ []ai.AttachedFile, _ func(ai.Event)) (ai.Access, func()) {
 		if !readOnly {
 			t.Error("inline run granted write access")
 		}
@@ -188,11 +192,29 @@ func TestLiveHarnessMCP(t *testing.T) {
 	events := make(chan ai.Event, 512)
 	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e }, db)
 	defer runner.Close()
-	runID, err := runner.Start(ai.Request{Harness: harness, Prompt: "Call the Dives MCP tool dives_create_project with name equal to Dives live verification, then reply with the word READY. Use the MCP tool before responding."})
+	request := ai.Request{Harness: harness, Prompt: "Call the Dives MCP tool dives_create_project with name equal to Dives live verification, then reply with the word READY. Use the MCP tool before responding."}
+	if harness == "codex" {
+		var pngData bytes.Buffer
+		if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
+			t.Fatal(err)
+		}
+		picture, err := runner.StageAttachmentBytes("picture.png", base64.StdEncoding.EncodeToString(pngData.Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		note, err := runner.StageAttachmentBytes("note.html", base64.StdEncoding.EncodeToString([]byte("<p>Live verification marker: tulip</p>")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Attachments = []ai.ChatAttachment{picture, note}
+		request.Prompt += " Also use dives_read_attachment to read the attached note.html and include its marker word in the reply."
+	}
+	runID, err := runner.Start(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	completed := false
+	read := harness != "codex"
 	for {
 		select {
 		case event := <-events:
@@ -202,12 +224,16 @@ func TestLiveHarnessMCP(t *testing.T) {
 			if event.Kind == "mcp" && event.ToolName == "dives_create_project" && event.Status == "Done" {
 				completed = true
 			}
+			if event.Kind == "mcp" && event.ToolName == "dives_read_attachment" && event.Status == "Done" {
+				read = true
+			}
 			if event.Kind == "status" && event.Status == "failed" {
 				t.Fatal(event.Text)
 			}
 			if event.Kind == "status" && event.Status == "done" {
 				run, err := runner.Get(runID)
-				if err != nil || !completed || run.SessionID == "" || !strings.Contains(run.Text, "READY") {
+				if err != nil || !completed || !read || run.SessionID == "" || !strings.Contains(run.Text, "READY") ||
+					(harness == "codex" && !strings.Contains(strings.ToLower(run.Text), "tulip")) {
 					t.Fatal("missing successful tool activity, session, or confirmation")
 				}
 				projects, err := workspace.ListProjects(ctx)

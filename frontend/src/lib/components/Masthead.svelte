@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, House, LayoutPanelLeft, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, House, LayoutPanelLeft, MessageSquare, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -16,11 +16,13 @@
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, active }: {
+  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
     active: boolean
+    chatOpen: boolean
+    ontogglechat: () => void
   } = $props()
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
@@ -102,6 +104,10 @@
           aria-pressed={i18n.language === value} onclick={() => { i18n.language = value }}>{label}</button>
       {/each}
     </div>
+    <button id="chat-toggle" type="button" class="ghost" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
+      aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
+      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
+    </button>
     <Popover label={t('layouts')} triggerClass="ghost layouts-trigger" width="19rem">
       {#snippet trigger()}<LayoutPanelLeft size={16} strokeWidth={1.75} /><span class="action-label">{t('layouts')}</span>{/snippet}
       {#snippet children(close)}<LayoutOptions onapply={close} />{/snippet}

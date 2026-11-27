@@ -308,7 +308,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = loop.Close() })
 	events := make(chan ai.Event, 8)
-	access, revoke := loop.Grant(t.Context(), true, func(e ai.Event) { events <- e })
+	access, revoke := loop.Grant(t.Context(), true, nil, func(e ai.Event) { events <- e })
 	defer revoke()
 	session := overHTTP(t, access.URL, access.Token)
 	if _, ok := catalog(t, session)["dives_create_project"]; ok {

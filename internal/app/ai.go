@@ -13,11 +13,13 @@ import (
 )
 
 type ChatRequest struct {
-	Scope     ai.Scope `json:"scope"`
-	Harness   string   `json:"harness"`
-	Model     string   `json:"model"`
-	SessionID string   `json:"sessionId"`
-	Message   string   `json:"message"`
+	Scope       ai.Scope            `json:"scope"`
+	Harness     string              `json:"harness"`
+	Model       string              `json:"model"`
+	SessionID   string              `json:"sessionId"`
+	Message     string              `json:"message"`
+	Attachments []ai.ChatAttachment `json:"attachments"`
+	History     []ai.ChatMessage    `json:"history"`
 }
 
 type InlineTarget struct {
@@ -71,7 +73,29 @@ func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
 	return a.runner.ListModels(ctx, harness)
 }
 
+func (a *AI) PickChatAttachments(paths []string) ([]ai.ChatAttachment, error) {
+	if len(paths) > ai.MaxChatAttachments {
+		return nil, invalid("attach up to eight files per message")
+	}
+	files := make([]ai.ChatAttachment, 0, len(paths))
+	for _, path := range paths {
+		file, err := a.runner.StageAttachmentFile(path)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
+func (a *AI) StageChatAttachmentBytes(filename, dataBase64 string) (ai.ChatAttachment, error) {
+	return a.runner.StageAttachmentBytes(filename, dataBase64)
+}
+
 func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error) {
+	if strings.TrimSpace(request.Message) == "" && len(request.Attachments) != 0 {
+		request.Message = "Review the attached files."
+	}
 	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
 		return "", invalid("enter a chat message up to 1 MiB")
 	}
@@ -80,7 +104,7 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 		return "", err
 	}
 	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, SessionID: request.SessionID,
-		Prompt: ai.ChatPrompt(context, request.Scope, request.Message)})
+		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History})
 }
 
 func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
