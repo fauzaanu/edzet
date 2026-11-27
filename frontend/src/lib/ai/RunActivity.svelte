@@ -1,0 +1,13 @@
+<script lang="ts">
+  import type { Activity } from '../stores/chat.svelte'
+  import MCPActivity from './MCPActivity.svelte'
+  import Thinking from './Thinking.svelte'
+
+  let { items, live }: { items: Activity[]; live: boolean } = $props()
+</script>
+
+{#each items as item, index}
+  {#if item.kind === 'mcp'}<MCPActivity call={item} />
+  {:else}<Thinking text={item.text} live={live && index === items.length - 1} />{/if}
+{/each}
+{#if live && !items.length}<Thinking text="" live />{/if}

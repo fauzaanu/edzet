@@ -1,7 +1,7 @@
 <script lang="ts">
   import { studio } from '../stores/workspace.svelte'
 
-  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'export' | 'revision' | 'settings'
+  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'export' | 'revision' | 'settings' | 'setup'
   let { onopen, tree, chat, ontree, onchat, active }: {
     onopen: (panel: Panel) => void
     tree: boolean
@@ -34,6 +34,7 @@
       <button class="icon" title={action.label} aria-label={action.label} disabled={'document' in action && !active}
         onclick={() => onopen(action.panel)}>{action.icon}</button>
     {/each}
+    <button title="Local AI and MCP setup" onclick={() => onopen('setup')}>Setup</button>
     <button title="Toggle chat sidebar" onclick={onchat} aria-pressed={chat}>Chat</button>
   </nav>
 </header>

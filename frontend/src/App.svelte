@@ -1,5 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import InlineReview from './lib/ai/InlineReview.svelte'
+  import SidebarChat from './lib/ai/SidebarChat.svelte'
+  import type { InlineSelection } from './lib/api/ai'
+  import { readSelection } from './lib/editor/selection'
+  import Setup from './lib/modals/Setup.svelte'
+  import { chat as assistant } from './lib/stores/chat.svelte'
   import { DocumentKind } from './lib/api/workspace'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
@@ -25,10 +31,15 @@
   let panel = $state<Panel | 'conflict' | null>(null)
   let tree = $state(true)
   let chat = $state(false)
+  let inline = $state<{ documentId: string; sectionId: string; selection: InlineSelection | null } | null>(null)
+  let scope = $derived(studio.projectId ? {
+    projectId: studio.projectId,
+    documentId: editor.draft?.document.projectId === studio.projectId ? editor.draft.document.id : '',
+  } : null)
   const titles = {
     project: 'Workspace', typography: 'Typography', style: 'Register', glossary: 'Glossary',
     references: 'References', templates: 'Templates', export: 'Export', revision: 'Revision history',
-    settings: 'Settings', conflict: 'Review changes',
+    settings: 'Settings', setup: 'Setup', conflict: 'Review changes',
   }
   const labels: Partial<Record<DocumentKind, string>> = {
     [DocumentKind.DocumentLetter]: 'ސިޓީ',
@@ -38,7 +49,22 @@
     [DocumentKind.DocumentNote]: 'ނޯޓު',
   }
 
-  onMount(() => studio.connect())
+  onMount(() => {
+    const disconnectWorkspace = studio.connect()
+    const disconnectAI = assistant.connect()
+    void assistant.detect()
+    return () => { disconnectAI(); disconnectWorkspace() }
+  })
+
+  function openInline() {
+    const documentId = editor.draft?.document.id
+    if (!documentId) return
+    const textarea = document.querySelector<HTMLTextAreaElement>('.canvas .thaana-canvas')
+    const selected = textarea ? readSelection(textarea) : null
+    const selection = selected && selected.start !== selected.end
+      ? { start: selected.start, end: selected.end, text: selected.text } : null
+    inline = { documentId, sectionId: editor.sectionId ?? '', selection }
+  }
   const close = () => { panel = null }
 
   function shortcuts(event: KeyboardEvent) {
@@ -77,7 +103,10 @@
         {#key document.id}
           <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label="Document">
             <div class="document-heading">
-              <span class="document-kind" lang="dv" dir="rtl">{labels[document.kind]}</span>
+              <div class="canvas-tools">
+                <button title="Review an AI writing action" aria-label="AI writing actions" type="button" onclick={openInline}>AI</button>
+                <span class="document-kind" lang="dv" dir="rtl">{labels[document.kind]}</span>
+              </div>
               <input class="document-title" aria-label="Document title" lang="dv" dir="auto" value={document.title}
                 placeholder="ސުރުޚީ" oninput={event => editor.editDocument({ title: event.currentTarget.value })} />
             </div>
@@ -100,14 +129,16 @@
       {/if}
     </main>
 
-    <aside class="chat-panel" aria-label="Chat" hidden={!chat}>
-      <header>
-        <h2>Chat</h2>
-        <button class="icon" title="Close chat" aria-label="Close chat" onclick={() => { chat = false }}>×</button>
-      </header>
-      <p>{editor.draft ? 'Chat is unavailable in this build.' : 'Open a document to use chat.'}</p>
-    </aside>
+    {#if chat}
+      <aside class="chat-panel" aria-label="Chat">
+        <SidebarChat {scope} onclose={() => { chat = false }} onsetup={() => { panel = 'setup' }} />
+      </aside>
+    {/if}
   </div>
+
+  {#if inline}
+    <InlineReview {...inline} onclose={() => { inline = null }} />
+  {/if}
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
@@ -120,7 +151,13 @@
       {:else if panel === 'export'}<Export />
       {:else if panel === 'revision'}<Revision />
       {:else if panel === 'settings'}<Settings ondone={close} />
+      {:else if panel === 'setup'}<Setup />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>
   {/if}
 </div>
+
+<style>
+  .canvas-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .canvas-tools .document-kind { align-self: center; }
+</style>
