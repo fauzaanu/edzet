@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, Languages, PanelLeft, PanelRight, TextAlignStart, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, Columns2, Ellipsis, Eye, FileDown, History, PanelLeft, PanelRight, PenLine, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -12,10 +12,9 @@
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
-  import RegisterPicker from '../popovers/RegisterPicker.svelte'
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
-  export type Panel = ToolPanel | 'style'
+  export type Panel = ToolPanel
   let { onopen, onworkspace, tree, ontree, active }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
@@ -26,8 +25,21 @@
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
   const SidebarIcon = $derived(i18n.direction === 'rtl' ? PanelRight : PanelLeft)
-  const directionLabel = $derived(t(writingView.direction === 'rtl' ? 'switchToLTR' : 'switchToRTL'))
   const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
+
+  const directions = [
+    { value: 'rtl', label: 'RTL', title: 'switchToRTL' },
+    { value: 'ltr', label: 'LTR', title: 'switchToLTR' },
+  ] as const
+  const languages = [
+    { value: 'en', label: 'EN', name: 'english' },
+    { value: 'dv', label: 'ދވ', name: 'dhivehi' },
+  ] as const
+  const writingModes = $derived([
+    { mode: 'edit', icon: PenLine, label: t('edit'), title: t('switchToEdit') },
+    { mode: 'preview', icon: Eye, label: t('preview'), title: t('previewMarkdown') },
+    { mode: 'split', icon: Columns2, label: t('split'), title: t('splitView') },
+  ] as const)
 
   let exporting = false
   let notice = $state('')
@@ -84,20 +96,27 @@
         <SaveIcon size={15} strokeWidth={1.75} />
         <span class="sr-only">{saveLabel}</span>
       </span>
+      <div class="segmented writing-modes" role="group" aria-label={t('writingView')}>
+        {#each writingModes as { mode, icon: Icon, label, title }}
+          <button class="ghost" type="button" {title} aria-label={label} aria-pressed={writingView.mode === mode}
+            onclick={() => { writingView.mode = mode }}>
+            <Icon size={14} strokeWidth={1.75} /><span>{label}</span>
+          </button>
+        {/each}
+      </div>
     {/if}
-    {#if !active}
-      <RegisterPicker onmanage={() => onopen('style')} />
-    {/if}
-    <button class="ghost compact-toggle" type="button" aria-label={directionLabel} title={directionLabel}
-      onclick={() => writingView.toggleDirection()}>
-      <TextAlignStart size={15} strokeWidth={1.75} />
-      <span dir="ltr">{writingView.direction === 'rtl' ? 'RTL' : 'LTR'}</span>
-    </button>
-    <button class="ghost compact-toggle" type="button" aria-label={t('switchLanguage')} title={t('switchLanguage')}
-      onclick={() => i18n.toggle()}>
-      <Languages size={15} strokeWidth={1.75} />
-      <span lang={i18n.language === 'dv' ? 'en' : 'dv'}>{i18n.language === 'dv' ? 'EN' : 'ދވ'}</span>
-    </button>
+    <div class="segmented" dir="ltr" role="group" aria-label={t('writingDirection')}>
+      {#each directions as { value, label, title } (value)}
+        <button class="ghost" type="button" title={t(title)} aria-label={t(title)}
+          aria-pressed={writingView.direction === value} onclick={() => { writingView.direction = value }}>{label}</button>
+      {/each}
+    </div>
+    <div class="segmented" dir="ltr" role="group" aria-label={t('uiLanguage')}>
+      {#each languages as { value, label, name } (value)}
+        <button class="ghost" type="button" lang={value} title={t(name, value)} aria-label={t(name, value)}
+          aria-pressed={i18n.language === value} onclick={() => { i18n.language = value }}>{label}</button>
+      {/each}
+    </div>
     <Popover label={t('typography')} triggerClass="icon ghost" width="18rem">
       {#snippet trigger()}<Type size={16} strokeWidth={1.75} />{/snippet}
       {#snippet children()}<TypographyOptions />{/snippet}
@@ -126,6 +145,29 @@
 </header>
 
 <style>
+  .segmented {
+    display: inline-flex;
+    gap: 1px;
+    padding: 2px;
+    border-radius: 999px;
+    background: light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 8%));
+  }
+  .segmented button {
+    gap: 4px;
+    border-radius: 999px;
+    font-size: 12px;
+    min-block-size: 24px;
+    padding-inline: 6px;
+  }
+  .segmented button[aria-pressed="true"] {
+    background: light-dark(#fff, rgb(255 255 255 / 16%));
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  }
+  @media (max-width: 760px) {
+    .writing-modes button span { display: none; }
+  }
+
   .export-notice {
     position: absolute;
     z-index: 1;

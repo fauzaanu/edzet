@@ -5,6 +5,7 @@
   import { studio } from '../stores/workspace.svelte'
 
   import { registerLabels } from '../editor/registers'
+  import RegisterPicker from './RegisterPicker.svelte'
 
   let editing = $state(false)
   let profile = $state<StyleProfile | null>(null)
@@ -73,3 +74,5 @@
   </form>
 {/if}
 {#if error}<p role="alert" class="error">{error}</p>{/if}
+
+<RegisterPicker />

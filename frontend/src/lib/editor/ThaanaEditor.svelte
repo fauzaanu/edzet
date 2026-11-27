@@ -11,10 +11,11 @@
   import { readSelection, type TextSelection } from './selection'
   import { formatSelection, type Format } from './formatting'
   import { providers, type HarnessId } from '../ai/providers'
-  import InlineReview, { type InlineAction } from '../ai/InlineReview.svelte'
+  import InlineReview, { type InlineCommand, type SelectionAction } from '../ai/InlineReview.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
-  import { matchingModels, slashAt, type CaretAnchor, type SlashRequest } from './slash'
+  import SelectionAI from './SelectionAI.svelte'
+  import { matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
 
   let { documentId, value, oninput, onsetup, label }: {
     documentId: string
@@ -29,6 +30,8 @@
   let bubble = $state<HTMLDivElement>()
   let anchor = $state<CaretAnchor | null>(null)
   const menuId = $props.id()
+  let selectionAI = $state.raw<{ source: string; caret: TextSelection } | null>(null)
+  let selectionPending = $state(false)
   let slash = $state<ReturnType<typeof slashAt>>(null)
   let slashAnchor = $state<CaretAnchor | null>(null)
   let active = $state(0)
@@ -44,7 +47,7 @@
   let promptInput: HTMLInputElement
   let picking = $state<'provider' | 'model' | null>(null)
   let commandError = $state('')
-  let inline = $state.raw<{ action: InlineAction; request?: SlashRequest; source: string; caret: TextSelection } | null>(null)
+  let inline = $state.raw<{ command: InlineCommand; source: string; caret: TextSelection } | null>(null)
   let inlineBody = $state<string | null>(null)
   let inlineEditable = $state(false)
   let readOnly = $derived(!!inline && !inlineEditable)
@@ -114,7 +117,20 @@
 
   function acceptInput(body: string) {
     if (!inline) oninput(body)
-    else if (inlineEditable) inlineBody = body
+    else if (inlineEditable) {
+      if (inline.command.action !== 'insert') {
+        const prefix = inline.source.slice(0, inline.caret.start)
+        const suffix = inline.source.slice(inline.caret.end)
+        if (body.length < prefix.length + suffix.length || !body.startsWith(prefix) || !body.endsWith(suffix)) {
+          const previous = inlineBody ?? inline.source
+          const caret = Math.max(prefix.length, Math.min(canvas.selectionStart, previous.length - suffix.length))
+          canvas.value = previous
+          canvas.setSelectionRange(caret, caret)
+          return
+        }
+      }
+      inlineBody = body
+    }
   }
   let typed: { latin: string; start: number; end: number; value: string } | null = null
   let undo: { before: string; after: string; selection: TextSelection } | null = null
@@ -137,6 +153,13 @@
   }
 
   function beforeInput(event: InputEvent) {
+    if (inlineEditable && inline && inline.command.action !== 'insert' && (
+      canvas.selectionStart < inline.caret.start ||
+      canvas.selectionEnd > canvas.value.length - (inline.source.length - inline.caret.end)
+    )) {
+      event.preventDefault()
+      return
+    }
     const character = event.data
     if (readOnly || !settings.preferences.phoneticTyping || composing || event.isComposing
       || event.inputType !== 'insertText' || !character || !/^[a-z]$/i.test(character) || !event.cancelable) {
@@ -195,6 +218,11 @@
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return
     const key = event.key.toLowerCase()
+    if (key === 'j' && !event.shiftKey && !inline && canvas.selectionStart !== canvas.selectionEnd) {
+      event.preventDefault()
+      if (!event.repeat) openSelectionAI()
+      return
+    }
     if (key === 'z' && !event.shiftKey && undo && canvas.value === undo.after) {
       event.preventDefault()
       void undoFallback()
@@ -552,8 +580,8 @@
         return
       }
       const caret: TextSelection = { start: draft.offset, end: draft.offset, text: '', direction: 'none' }
-      inline = { action: 'draft', request: { harness, model: model ?? (draft.harness ? '' : assistant.selectedModel(harness)), prompt },
-        source, caret }
+      inline = { command: { action: 'insert', harness, instruction: prompt,
+        model: model ?? (draft.harness ? '' : assistant.selectedModel(harness)) }, source, caret }
       closeCommand(true)
     } finally {
       launching = false
@@ -565,15 +593,58 @@
     }
   }
 
-  export async function openInline(action: InlineAction) {
-    if (inline || launching || composing || canvas.matches(':disabled')) return
-    const source = canvas.value
+  function openSelectionAI() {
+    if (inline || launching || composing || importingMedia || writingView.mode === 'preview' || canvas.matches(':disabled')) return
     const caret = readSelection(canvas)
-    if (!assistant.harnesses) await assistant.detect()
-    if (!canvas.isConnected || canvas.value !== source || inline) return
-    if (!assistant.defaultProvider) { onsetup(); return }
-    if (writingView.mode === 'preview') writingView.mode = 'edit'
-    inline = { action, source, caret }
+    if (caret.start === caret.end) return
+    positionBubble()
+    if (anchor) selectionAI = { source: canvas.value, caret }
+  }
+
+  function closeSelectionAI(restoreFocus: boolean) {
+    if (!selectionAI) return
+    const { caret, source } = selectionAI
+    selectionAI = null
+    if (restoreFocus && canvas.isConnected && !canvas.hidden && !canvas.matches(':disabled')) {
+      canvas.focus({ preventScroll: true })
+      if (canvas.value === source) canvas.setSelectionRange(caret.start, caret.end, caret.direction)
+    }
+    queuePosition()
+  }
+
+  async function runSelectionAI(action: SelectionAction) {
+    const target = selectionAI
+    if (!target || launching || inline) return
+    const isCurrent = () => selectionAI === target && canvas.isConnected && writingView.mode !== 'preview'
+      && !canvas.matches(':disabled') && canvas.value === target.source
+    launching = selectionPending = true
+    try {
+      if (!assistant.defaultProvider) await assistant.detect()
+      const harness = assistant.defaultProvider
+      if (!isCurrent()) return
+      if (!harness) {
+        closeSelectionAI(true)
+        onsetup()
+        return
+      }
+      if (assistant.preference.models[harness]) await assistant.discover(harness)
+      if (!isCurrent()) return
+      closeSelectionAI(true)
+      inline = { command: { ...action, harness, model: assistant.selectedModel(harness) }, ...target }
+    } finally {
+      launching = selectionPending = false
+    }
+  }
+
+  function selectionEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing || !bubble?.contains(document.activeElement)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (selectionAI) closeSelectionAI(true)
+    else {
+      canvas.focus({ preventScroll: true })
+      anchor = null
+    }
   }
 
   function streamInline(body: string, offset?: number) {
@@ -602,25 +673,32 @@
   }
 
   function positionBubble() {
+    const start = selectionAI?.caret.start ?? canvas?.selectionStart
+    const end = selectionAI?.caret.end ?? canvas?.selectionEnd
     const focus = document.activeElement
-    if (!canvas || canvas.hidden || writingView.mode === 'preview' || canvas.matches(':disabled') || composing
-        || (focus !== canvas && !bubble?.contains(focus)) || canvas.selectionStart === canvas.selectionEnd) {
+    if (!canvas || canvas.hidden || writingView.mode === 'preview' || canvas.matches(':disabled') || composing || importingMedia || inline
+        || (focus !== canvas && !bubble?.contains(focus)) || start === end || (selectionAI && canvas.value !== selectionAI.source)) {
+      closeSelectionAI(false)
       anchor = null
       return
     }
     const node = measure.firstChild
-    if (!(node instanceof Text) || node.length < canvas.selectionEnd) {
+    if (!(node instanceof Text) || node.length < end) {
+      closeSelectionAI(false)
       anchor = null
       return
     }
     const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
     const range = document.createRange()
-    range.setStart(node, canvas.selectionStart)
-    range.setEnd(node, canvas.selectionEnd)
-    const rects = [...range.getClientRects()].filter(rect => rect.width > 0 &&
+    range.setStart(node, start)
+    range.setEnd(node, end)
+    const rects = [...range.getClientRects()].map(rect => new DOMRect(
+      rect.left - canvas.scrollLeft, rect.top - canvas.scrollTop, rect.width, rect.height,
+    )).filter(rect => rect.width > 0 &&
       rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight))
     const first = rects[0]
     if (!first) {
+      closeSelectionAI(false)
       anchor = null
       return
     }
@@ -645,8 +723,13 @@
   }
 
   onMount(() => {
+    function closeFromOutside(event: PointerEvent) {
+      if (selectionAI && (!bubble || !event.composedPath().includes(bubble))) closeSelectionAI(false)
+    }
+    window.addEventListener('pointerdown', closeFromOutside, true)
     window.addEventListener('scroll', queuePosition, true)
     return () => {
+      window.removeEventListener('pointerdown', closeFromOutside, true)
       window.removeEventListener('scroll', queuePosition, true)
       cancelAnimationFrame(frame)
     }
@@ -654,7 +737,8 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [writingView.mode, writingView.direction, displayed, settings.fontStack, viewportWidth, viewportHeight]
+    void [writingView.mode, writingView.direction, displayed, settings.fontStack, settings.appearance.fontSize,
+      settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
 
@@ -667,14 +751,13 @@
   }
 </script>
 
-<svelte:document onselectionchange={queuePosition} />
+<svelte:document onselectionchange={queuePosition} onkeydown={selectionEscape} />
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 
 {#if inline}
-  <InlineReview {documentId} initialAction={inline.action}
-    selection={inline.request || inline.caret.start !== inline.caret.end ? inline.caret : null}
-    source={inline.source} slashRequest={inline.request} preview={inlineBody} bind:editable={inlineEditable}
+  <InlineReview {documentId} command={inline.command} selection={inline.caret}
+    source={inline.source} preview={inlineBody} bind:editable={inlineEditable}
     onstream={streamInline} onclose={closeInline} />
 {/if}
 
@@ -713,23 +796,29 @@
       }}
     ></textarea>
     {#if anchor && writingView.mode !== 'preview' && !inline}
-      <div class="format-bubble" dir="ltr" lang={i18n.language} role="group" aria-label={t('formatText')}
-        bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
+      <div class="format-bubble" class:selection-ai={selectionAI} dir="ltr"
+        lang={selectionAI ? 'en' : i18n.language} role="group" aria-label={selectionAI ? 'Selection AI' : t('formatText')}
+        popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
           anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
         onfocusout={queuePosition}>
-        {#each tools as tool (tool.id)}
-          {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
-          <button class="ghost icon" type="button" aria-label={tool.label} title={description}
-            onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}
-            onkeydown={event => {
-              if (event.key !== 'Escape') return
-              canvas.focus({ preventScroll: true })
-              anchor = null
-            }}><tool.icon size={15} strokeWidth={1.8} /></button>
-        {/each}
+        {#if selectionAI}
+          <SelectionAI pending={selectionPending} onrun={action => void runSelectionAI(action)} />
+        {:else}
+          {#each tools as tool (tool.id)}
+            {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
+            <button class="ghost icon" type="button" aria-label={tool.label} title={description}
+              onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}>
+              <tool.icon size={15} strokeWidth={1.8} />
+            </button>
+          {/each}
+          <button class="ghost selection-ai-trigger" type="button" title={'Edit selection with AI (' + command + 'J)'}
+            aria-keyshortcuts="Meta+J Control+J" onpointerdown={event => event.preventDefault()} onclick={openSelectionAI}>
+            <Sparkles size={15} strokeWidth={1.8} /> AI
+          </button>
+        {/if}
       </div>
     {/if}
   </div>
@@ -789,9 +878,8 @@
 <style>
   .format-bubble {
     position: fixed;
-    z-index: 3;
-    display: flex;
-    flex-wrap: wrap;
+    inset: auto;
+    margin: 0;
     gap: 1px;
     inline-size: max-content;
     max-inline-size: calc(100vw - 16px);
@@ -802,8 +890,24 @@
     border-radius: 8px;
     box-shadow: var(--glass-shadow);
   }
-  .format-bubble button { inline-size: 27px; min-block-size: 27px; }
-  .format-bubble button:nth-child(7) { margin-inline-start: 4px; }
+  .format-bubble:popover-open { display: flex; flex-wrap: wrap; }
+  .format-bubble > button { inline-size: 27px; min-block-size: 27px; }
+  .format-bubble > .selection-ai-trigger {
+    inline-size: auto;
+    gap: 4px;
+    margin-inline-start: 4px;
+    padding-inline: 7px;
+    border-inline-start: 1px solid var(--bezel);
+    border-radius: 0 5px 5px 0;
+    color: var(--accent);
+    font-size: .8125rem;
+    font-weight: 600;
+  }
+  .format-bubble.selection-ai:popover-open {
+    flex-flow: column nowrap;
+    inline-size: min(24rem, calc(100vw - 16px));
+    max-block-size: min(21rem, calc(100vh - 16px));
+  }
 
   .slash-command {
     display: flex;

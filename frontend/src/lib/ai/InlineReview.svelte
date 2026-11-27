@@ -1,12 +1,9 @@
 <script module lang="ts">
-  export const inlineActions = [
-    { id: 'draft', label: 'draftAction', title: 'draftActionTitle' },
-    { id: 'rewrite', label: 'rewriteAction', title: 'rewriteActionTitle' },
-    { id: 'translate', label: 'translateAction', title: 'translateActionTitle' },
-    { id: 'grammar', label: 'grammarAction', title: 'grammarActionTitle' },
-    { id: 'continue', label: 'continueAction', title: 'continueActionTitle' },
-  ] as const
-  export type InlineAction = typeof inlineActions[number]['id']
+  import type { AIChoice } from './providers'
+
+  export type SelectionAction = { action: 'rewrite'; instruction: string } |
+    { action: 'translate'; language: 'Dhivehi' | 'English'; instruction: string }
+  export type InlineCommand = AIChoice & (SelectionAction | { action: 'insert'; instruction: string })
 </script>
 
 <script lang="ts">
@@ -14,31 +11,23 @@
   import { Sparkles } from '@lucide/svelte'
   import { ai, type InlineRequest, type InlineSelection } from '../api/ai'
   import { errorMessage } from '../api/errors'
-  import Modal from '../components/Modal.svelte'
-  import type { SlashRequest } from '../editor/slash'
   import { t } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { providers } from './providers'
 
-  let { documentId, selection, initialAction, source, slashRequest, preview, editable = $bindable(),
+  let { documentId, selection, command, source, preview, editable = $bindable(),
     onstream, onclose }: {
     documentId: string
-    selection: InlineSelection | null
-    initialAction: InlineAction
+    selection: InlineSelection
+    command: InlineCommand
     source: string
-    slashRequest?: SlashRequest
     preview: string | null
     editable: boolean
     onstream: (body: string, caret?: number) => void
     onclose: (kept: boolean) => void
   } = $props()
 
-  let action = $state(untrack(() => initialAction))
-  let configuring = $state(untrack(() => !slashRequest))
-  let language = $state('Dhivehi')
-  let instruction = $state('')
-  let whole = $state(false)
   let runId = $state('')
   let starting = $state(false)
   let applying = $state(false)
@@ -50,12 +39,8 @@
   let running = $derived(starting || !!run && !run.settled)
   let reviewable = $derived(!!run?.settled && !!run.text.trim() &&
     (run.status === 'done' || run.status === 'cancelled'))
-  let harness = $derived(prepared?.request.harness ?? slashRequest?.harness ?? assistant.defaultProvider)
-  let provider = $derived(providers.find(item => item.id === harness))
-  let ready = $derived(!!provider && assistant.available(provider.id))
-  let choiceLabel = $derived([provider?.label, prepared?.request.model ||
-    (slashRequest ? slashRequest.model : provider && assistant.selectedModel(provider.id)) ||
-    t('defaultModel', 'en')].filter(Boolean).join(' · '))
+  let provider = $derived(providers.find(item => item.id === command.harness))
+  let choiceLabel = $derived([provider?.label, command.model || t('defaultModel', 'en')].join(' · '))
   let calls = $derived(run?.activity.filter(item => item.kind === 'mcp') ?? [])
   let badge = $derived(calls.filter(item => item.status === 'Running').at(-1) ?? calls.at(-1))
   let notice = $derived(error || run?.error || run?.connectionError || (!running && !reviewable
@@ -72,8 +57,7 @@
   })
 
   onMount(() => {
-    if (slashRequest) void start()
-    else if (provider) void assistant.discover(provider.id)
+    void start()
     return () => {
       disposed = true
       if (runId) assistant.discardInline(runId)
@@ -81,11 +65,8 @@
     }
   })
 
-  async function start(event?: SubmitEvent) {
-    event?.preventDefault()
-    const selectedProvider = provider
-    if (!selectedProvider || !ready || starting || applying) return
-    configuring = false
+  async function start() {
+    if (starting || applying) return
     starting = true
     error = ''
     try {
@@ -102,23 +83,17 @@
         throw new Error(t('inlineSelectionChanged', 'en'))
       }
       if (!prepared) {
-        if (!slashRequest && assistant.preference.models[selectedProvider.id]) {
-          await assistant.discover(selectedProvider.id)
-          if (disposed) return
-        }
-        const selected = !whole && selection
-          ? { start: selection.start, end: selection.end, text: selection.text } : null
+        const { start, end, text } = selection
         const request = {
-          target: { documentId, sectionId: '', version: document.version, selection: selected },
+          target: { documentId, sectionId: '', version: document.version, selection: { start, end, text } },
           scope: { projectId: document.projectId, documentId },
-          action: slashRequest ? 'insert' : action,
-          language: action === 'translate' ? language : '',
-          instruction: slashRequest?.prompt ?? instruction,
-          harness: selectedProvider.id,
-          model: slashRequest?.model ?? assistant.selectedModel(selectedProvider.id),
+          action: command.action,
+          language: command.action === 'translate' ? command.language : '',
+          instruction: command.instruction,
+          harness: command.harness,
+          model: command.model,
         }
-        prepared = { request, prefix: source.slice(0, selected?.start ?? 0),
-          suffix: source.slice(selected?.end ?? source.length) }
+        prepared = { request, prefix: source.slice(0, start), suffix: source.slice(end) }
       }
       if (editor.conflict || document.version !== prepared.request.target.version) {
         throw new Error(t('inlinePreviewChanged', 'en'))
@@ -138,6 +113,7 @@
     const { request, prefix, suffix } = prepared
     const onlyRange = preview.length >= prefix.length + suffix.length &&
       preview.startsWith(prefix) && preview.endsWith(suffix)
+    if (!onlyRange && command.action !== 'insert') return
     const text = onlyRange ? preview.slice(prefix.length, preview.length - suffix.length) : preview
     applying = true
     error = ''
@@ -164,12 +140,12 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
-    if (configuring || applying || event.defaultPrevented || event.isComposing || event.repeat ||
+    if (applying || event.defaultPrevented || event.isComposing || event.repeat ||
         (event.target instanceof Element && event.target.closest('dialog'))) return
     if (event.key === 'Escape') {
       event.preventDefault()
       onclose(false)
-    } else if (event.key === 'Enter' && event.metaKey && reviewable) {
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && reviewable) {
       event.preventDefault()
       void keep()
     }
@@ -178,66 +154,27 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-{#if configuring}
-  <Modal title={t('inlineAI')} onclose={() => onclose(false)}>
-    <form class="form" onsubmit={start}>
-      <label>{t('action')}
-        <select bind:value={action}>
-          {#each inlineActions as item}
-            <option value={item.id} title={t(item.title)}>{t(item.label)}</option>
-          {/each}
-        </select>
-      </label>
-      {#if action === 'translate'}
-        <label>{t('translateTo')}
-          <select bind:value={language}>
-            <option value="Dhivehi">{t('dhivehi')}</option>
-            <option value="English">{t('english')}</option>
-          </select>
-        </label>
-      {/if}
-      {#if selection}
-        <label>{t('scope')}
-          <select bind:value={whole}>
-            <option value={false}>{t('selectedText')}</option>
-            <option value={true}>{t('entireDocument')}</option>
-          </select>
-        </label>
-      {:else}
-        <p>{t('entireDocument')}</p>
-      {/if}
-      <label>{t('instructions')}
-        <textarea dir="auto" rows="3" bind:value={instruction} placeholder={t('optional')}></textarea>
-      </label>
-      <div class="toolbar">
-        <button class="primary" disabled={!ready}>{t('generate')}</button>
-        <button type="button" class="ghost" onclick={() => onclose(false)}>{t('cancel')}</button>
-      </div>
-    </form>
-  </Modal>
-{:else}
-  <div class="inline-pill" dir="ltr" lang="en" role="group" aria-label="Inline AI">
-    <Sparkles size={14} strokeWidth={1.75} />
-    {#if running}
-      <span class="phase" role="status">{run?.text ? 'Writing…' : 'Thinking…'}</span>
-      <span class="provider" title={choiceLabel}>{choiceLabel}</span>
-      {#if badge?.kind === 'mcp'}
-        <span class="badge" title={badge.arguments}>{badge.toolName} · {badge.status}</span>
-      {/if}
-      <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
-        onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>Stop</button>
-    {:else}
-      {#if reviewable}
-        <button type="button" class="primary" disabled={applying} onclick={() => void keep()}>
-          {applying ? 'Keeping…' : 'Keep'}
-        </button>
-      {/if}
-      <button type="button" class="ghost" disabled={applying} onclick={retry}>Retry</button>
-      <button type="button" class="ghost" disabled={applying} onclick={() => onclose(false)}>Discard</button>
+<div class="inline-pill" dir="ltr" lang="en" role="group" aria-label="Inline AI">
+  <Sparkles size={14} strokeWidth={1.75} />
+  {#if running}
+    <span class="phase" role="status">{run?.text ? 'Writing…' : 'Thinking…'}</span>
+    <span class="provider" title={choiceLabel}>{choiceLabel}</span>
+    {#if badge?.kind === 'mcp'}
+      <span class="badge" title={badge.arguments}>{badge.toolName} · {badge.status}</span>
     {/if}
-    {#if notice}<span class="notice" role="status" title={notice}>{notice}</span>{/if}
-  </div>
-{/if}
+    <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
+      onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>Stop</button>
+  {:else}
+    {#if reviewable}
+      <button type="button" class="primary" disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter" onclick={() => void keep()}>
+        {applying ? 'Keeping…' : 'Keep'}
+      </button>
+    {/if}
+    <button type="button" class="ghost" disabled={applying} onclick={retry}>Retry</button>
+    <button type="button" class="ghost" disabled={applying} aria-keyshortcuts="Escape" onclick={() => onclose(false)}>Discard</button>
+  {/if}
+  {#if notice}<span class="notice" role="status" title={notice}>{notice}</span>{/if}
+</div>
 
 <style>
   .inline-pill {

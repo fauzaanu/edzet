@@ -1,5 +1,3 @@
-import type { AIChoice } from '../ai/providers'
-
 export type CaretAnchor = { x: number; top: number; bottom: number }
 
 export function popoverPosition(anchor: CaretAnchor, rtl: boolean, width: number, height: number,
@@ -48,5 +46,3 @@ export function matchingModels<T extends { id: string }>(models: readonly T[], q
     .sort((a, b) => a.score - b.score || a.item.id.localeCompare(b.item.id))
     .map(match => match.item)
 }
-
-export type SlashRequest = AIChoice & { prompt: string }

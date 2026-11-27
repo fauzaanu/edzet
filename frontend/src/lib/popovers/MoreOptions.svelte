@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { BookOpen, Files, LibraryBig, Terminal } from '@lucide/svelte'
+  import { BookOpen, Files, LibraryBig, SlidersHorizontal, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { settings } from '../stores/settings.svelte'
 
-  export type ToolPanel = 'templates' | 'glossary' | 'references' | 'setup'
+  export type ToolPanel = 'style' | 'templates' | 'glossary' | 'references' | 'setup'
   let { onselect }: { onselect: (panel: ToolPanel) => void } = $props()
   const tools = [
+    { id: 'style', label: 'stylesAndRegisters', icon: SlidersHorizontal },
     { id: 'templates', label: 'templates', icon: Files },
     { id: 'glossary', label: 'glossary', icon: BookOpen },
     { id: 'references', label: 'references', icon: LibraryBig },

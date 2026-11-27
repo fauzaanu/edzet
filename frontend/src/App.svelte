@@ -1,8 +1,6 @@
 <script lang="ts">
   import { i18n, t } from './lib/i18n.svelte'
-  import { Columns2, Eye, Keyboard, PenLine } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
-  import { inlineActions } from './lib/ai/InlineReview.svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import { writingView } from './lib/editor/viewMode.svelte'
   import Setup from './lib/modals/Setup.svelte'
@@ -12,7 +10,6 @@
   import Modal from './lib/components/Modal.svelte'
   import Status from './lib/components/Status.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
-  import RegisterPicker from './lib/popovers/RegisterPicker.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
   import Glossary from './lib/modals/Glossary.svelte'
   import References from './lib/modals/References.svelte'
@@ -26,17 +23,10 @@
   let instantRenameId = $state<string>()
   let sidebar = $state<HTMLElement>()
   let tree = $state(true)
-  let phoneticError = $state('')
-  let writingEditor: ReturnType<typeof ThaanaEditor> | undefined = $state()
   const titles = $derived({
-    style: t('manageStyles'), glossary: t('glossary'), references: t('references'),
+    style: t('stylesAndRegisters'), glossary: t('glossary'), references: t('references'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
   })
-  const writingModes = $derived([
-    { mode: 'edit', icon: PenLine, label: t('edit'), title: t('switchToEdit') },
-    { mode: 'preview', icon: Eye, label: t('preview'), title: t('previewMarkdown') },
-    { mode: 'split', icon: Columns2, label: t('split'), title: t('splitView') },
-  ] as const)
   $effect(() => {
     document.documentElement.lang = i18n.language
     document.documentElement.dir = i18n.direction
@@ -49,13 +39,6 @@
     void assistant.detect()
     return () => { disconnectAI(); disconnectWorkspace() }
   })
-
-  async function togglePhonetic() {
-    phoneticError = ''
-    if (!await settings.save({ phoneticTyping: !settings.appearance.phoneticTyping })) {
-      phoneticError = settings.error
-    }
-  }
 
   const close = () => { panel = null }
 
@@ -117,32 +100,7 @@
         {@const document = editor.draft.document}
         {#key document.id}
           <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
-            <div class="quiet-bar">
-              <div class="canvas-tools">
-                <RegisterPicker onmanage={() => { panel = 'style' }} />
-                <button class="ghost" type="button" title={t('phoneticWorkspace')}
-                  aria-pressed={settings.appearance.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
-                  <Keyboard size={15} strokeWidth={1.75} /> {t('phonetic')}
-                </button>
-                <div class="writing-modes" role="group" aria-label={t('writingView')}>
-                  {#each writingModes as { mode, icon: Icon, label, title }}
-                    <button class="ghost" type="button" {title} aria-pressed={writingView.mode === mode}
-                      onclick={() => { writingView.mode = mode }}>
-                      <Icon size={14} strokeWidth={1.75} /> {label}
-                    </button>
-                  {/each}
-                </div>
-                <div class="inline-actions" role="group" aria-label={t('writingTools')}>
-                  {#each inlineActions as action}
-                    <button class="ghost" type="button" title={t(action.title)} disabled={editor.inlinePaused} onclick={() => void writingEditor?.openInline(action.id)}>
-                      {t(action.label)}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-              {#if phoneticError}<p class="error" role="alert">{phoneticError}</p>{/if}
-            </div>
-            <ThaanaEditor bind:this={writingEditor} documentId={document.id} value={document.body}
+            <ThaanaEditor documentId={document.id} value={document.body}
               oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
           </fieldset>
         {/key}

@@ -24,8 +24,8 @@ let direction = $state(savedDirection())
 
 export const writingView = {
   get direction() { return direction },
-  toggleDirection() {
-    direction = direction === 'rtl' ? 'ltr' : 'rtl'
+  set direction(value: 'ltr' | 'rtl') {
+    direction = value
     try { localStorage.setItem(directionKey, direction) }
     catch { /* The preference also works in memory. */ }
   },

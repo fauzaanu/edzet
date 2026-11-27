@@ -109,7 +109,6 @@ label input, label select, label textarea { color: var(--ink); }
   box-shadow: var(--sheen), 0 2px 6px rgb(0 0 0 / 5%);
 }
 .masthead > button, .masthead-actions > button, .breadcrumb > button { min-block-size: 28px; }
-.masthead .compact-toggle { gap: 4px; padding-inline: 5px; font-size: 12px; }
 .masthead .icon { inline-size: 28px; }
 .masthead > button[aria-pressed="true"], .masthead-actions > button:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--ink); background: var(--pill); }
 .breadcrumb {
@@ -186,17 +185,6 @@ label input, label select, label textarea { color: var(--ink); }
   padding-inline: var(--page-gutter);
   border: 0;
 }
-.quiet-bar { display: grid; gap: 6px; }
-.canvas-tools, .inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
-.inline-actions { margin-inline-start: auto; }
-.canvas-tools > button, .inline-actions > button, .writing-modes > button {
-  border-radius: 6px;
-  font-size: 12px;
-  min-block-size: 27px;
-  padding-inline: 7px;
-}
-.canvas-tools > button:not([aria-pressed="true"]), .inline-actions > button { color: var(--quiet); }
-.canvas-tools > button:is(:hover, [aria-expanded="true"]):not(:disabled), .inline-actions > button:hover:not(:disabled) { background: var(--pill); }
 .grow-text > textarea {
   background: transparent;
   border: 0;
@@ -345,14 +333,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   button { transition: none; }
 }
 
-.writing-modes {
-  display: inline-flex;
-  gap: 1px;
-  padding: 1px;
-  border-radius: 7px;
-  background: var(--surface);
-}
-.writing-modes button[aria-pressed="true"] { background: var(--pill); color: var(--ink); }
 /* Match the masthead alignment while leaving room for Thaana vowel overhangs. */
 .writing-body { flex: 1 0 auto; display: grid; min-inline-size: 0; margin-inline: -8px; }
 .writing-body.split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
@@ -427,7 +407,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: 2px;
 }
 
-.slash-menu, .inline-ai-card {
+.slash-menu {
   position: fixed;
   inset: auto;
   margin: 0;
