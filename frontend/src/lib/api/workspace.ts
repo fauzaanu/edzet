@@ -10,15 +10,15 @@ export function onWorkspaceChanged(listener: (change: WorkspaceChangedEvent) => 
   return Events.On('workspace:changed', event => listener(event.data))
 }
 
-export async function listTree(projectId: string, parentId: string | null = null): Promise<{ folders: Folder[]; documents: Document[] }> {
+export async function listTree(projectId: string): Promise<{ folders: Folder[]; documents: Document[] }> {
   const [folders, documents] = await Promise.all([
-    WorkspaceService.ListFolders(projectId, parentId),
-    writing.ListDocuments(projectId, parentId),
+    WorkspaceService.ListFolders(projectId, null),
+    writing.ListDocuments(projectId, null),
   ])
-  const children = await Promise.all((folders ?? []).map(folder => listTree(projectId, folder.id)))
+  const children = await Promise.all((folders ?? []).map(folder => writing.ListDocuments(projectId, folder.id)))
   return {
-    folders: [...(folders ?? []), ...children.flatMap(child => child.folders)],
-    documents: [...(documents ?? []), ...children.flatMap(child => child.documents)],
+    folders: folders ?? [],
+    documents: [...(documents ?? []), ...children.flatMap(child => child ?? [])],
   }
 }
 

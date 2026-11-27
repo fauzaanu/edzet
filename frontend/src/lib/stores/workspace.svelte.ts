@@ -92,7 +92,7 @@ class Workspace {
     }
   }
 
-  async selectDocument(id: string) {
+  async selectDocument(id: string | null) {
     if (this.switching) return
     this.switching = true
     try {

@@ -36,7 +36,6 @@ body { margin: 0; }
   --on-accent: #fff;
   --shadow: 0 2px 8px #0001, 0 22px 68px #0003;
   --page-gutter: clamp(24px, 3vw, 48px);
-  --tree-width: clamp(172px, 20vw, 244px);
   color-scheme: light;
   color: var(--ink);
   background: var(--frame);
@@ -126,22 +125,18 @@ label input, label select, label textarea { color: var(--ink); }
 .save-status { color: var(--muted); display: inline-flex; align-items: center; margin-inline: 5px; }
 
 .workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   position: relative;
   min-block-size: 0;
   gap: 4px;
   padding: 4px;
 }
-.workspace.with-tree { grid-template-columns: var(--tree-width) minmax(0, 1fr); }
-.sidebar, .writing-pane {
+.writing-pane {
   min-inline-size: 0;
   min-block-size: 0;
   border: 1px solid var(--bezel);
   border-radius: 8px;
   box-shadow: var(--sheen);
 }
-.sidebar { background: var(--glass); overflow: auto; padding: 8px; }
 .tree-workspace, .tree-add { display: flex; align-items: center; gap: 3px; }
 .tree-workspace { padding-inline: 4px; margin-block-end: 10px; }
 .tree-add { margin-block-end: 8px; flex-wrap: wrap; }
@@ -236,8 +231,6 @@ label input, label select, label textarea { color: var(--ink); }
 .popover-note { padding: 4px 7px; font-size: .875rem; overflow-wrap: anywhere; }
 [popover] :focus-visible { outline-offset: -2px; }
 
-.empty-canvas { margin: auto; text-align: center; padding: 20px; color: var(--muted); }
-.empty-canvas p { margin-block-end: 12px; }
 .studio-status {
   flex: none;
   position: sticky;
@@ -319,15 +312,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 @media (max-width: 580px) {
   .masthead { padding-inline: 6px; gap: 3px; }
   .masthead-actions .action-label, .breadcrumb .crumb-divider, .breadcrumb .document-crumb { display: none; }
-  .workspace.with-tree { grid-template-columns: minmax(0, 1fr); }
-  .sidebar {
-    position: absolute;
-    inset-block: 4px;
-    inset-inline-start: 4px;
-    inline-size: min(244px, 68vw);
-    z-index: 1;
-    box-shadow: var(--shadow);
-  }
+
 }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none; }

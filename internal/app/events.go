@@ -24,13 +24,14 @@ type EventPublisher func(WorkspaceChangedEvent)
 func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
 
 type Workspace struct {
-	store         *store.Store
-	events        EventBus
-	pending       *changeSet
-	vaultMu       sync.Mutex
-	opened        string
-	activeProject string
-	files         *fileChanges
+	store          *store.Store
+	events         EventBus
+	pending        *changeSet
+	vaultMu        sync.Mutex
+	opened         string
+	activeProject  string
+	pendingFolders map[string]bool
+	files          *fileChanges
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
@@ -168,5 +169,14 @@ func (w *Workspace) atomic(ctx context.Context, fn func(*store.Store, *fileChang
 		return files.rollback(err)
 	}
 	files.commit()
+	if len(files.pendingFolders) > 0 && w.pendingFolders == nil {
+		w.pendingFolders = make(map[string]bool)
+	}
+	for _, id := range files.pendingFolders {
+		w.pendingFolders[id] = true
+	}
+	for _, id := range files.populatedFolders {
+		delete(w.pendingFolders, id)
+	}
 	return nil
 }

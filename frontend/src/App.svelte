@@ -4,9 +4,13 @@
   import { importedFonts } from './lib/editor/fonts.svelte'
   import Setup from './lib/modals/Setup.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
+  import ContextPanel from './lib/components/ContextPanel.svelte'
+  import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
+  import OutlinePanel from './lib/components/OutlinePanel.svelte'
+  import StartScreen from './lib/components/StartScreen.svelte'
   import Status from './lib/components/Status.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
@@ -14,14 +18,31 @@
   import References from './lib/modals/References.svelte'
   import Style from './lib/modals/Style.svelte'
   import Templates from './lib/modals/Templates.svelte'
+  import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
+  import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
 
+  type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let panel = $state<Panel | 'conflict' | null>(null)
-  let instantRenameId = $state<string>()
-  let sidebar = $state<HTMLElement>()
-  let tree = $state(true)
+  let workspaceSurface: HTMLDivElement
+  let writingSurface = $state<HTMLElement>()
+  let livePreview = $state<ReturnType<typeof ThaanaEditor>>()
+  let headings = $state.raw<OutlineHeading[]>([])
+  const positionKey = 'dives.reading-positions'
+  const positions = new Map<string, number>()
+  let visibleDocument: string | undefined
+  let dragging = $state<PanelId | null>(null)
+  let drop = $state<Drop | null>(null)
+  const docks = $derived(layout.active.filter(item => item.visible))
+  const canvasMinWidth = 320
+  const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width + 4, canvasMinWidth + 8))
+  const workspaceItems = $derived([
+    ...docks.filter(item => item.side === 'left'),
+    { id: 'canvas' as const },
+    ...docks.filter(item => item.side === 'right'),
+  ])
   const titles = $derived({
     style: t('stylesAndRegisters'), glossary: t('glossary'), references: t('references'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
@@ -31,26 +52,105 @@
     document.documentElement.dir = i18n.direction
   })
 
+  function savePosition() {
+    if (!visibleDocument || !writingSurface) return
+    positions.delete(visibleDocument)
+    positions.set(visibleDocument, writingSurface.scrollTop)
+    try { localStorage.setItem(positionKey, JSON.stringify([...positions].slice(-40))) } catch { /* Keep session positions. */ }
+  }
+
+  $effect.pre(() => {
+    const id = editor.draft?.document.id
+    if (id === visibleDocument) return
+    savePosition()
+    visibleDocument = id
+    void tick().then(() => {
+      if (id === visibleDocument && writingSurface) writingSurface.scrollTop = id ? positions.get(id) ?? 0 : 0
+    })
+  })
+
   onMount(() => {
+    try {
+      const entries: unknown = JSON.parse(localStorage.getItem(positionKey) ?? 'null')
+      if (Array.isArray(entries)) {
+        for (const entry of entries.slice(-40)) {
+          if (Array.isArray(entry) && typeof entry[0] === 'string' && Number.isFinite(entry[1])) {
+            positions.set(entry[0], entry[1])
+          }
+        }
+      }
+    } catch { /* New reading positions will replace invalid storage. */ }
+    window.addEventListener('pagehide', savePosition)
     void importedFonts.load().catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
-    return () => { disconnectAI(); disconnectWorkspace() }
+    return () => {
+      window.removeEventListener('pagehide', savePosition)
+      disconnectAI()
+      disconnectWorkspace()
+    }
   })
 
   const close = () => { panel = null }
+  const updateOutline = (value: OutlineHeading[]) => { headings = value }
 
   async function openWorkspace() {
-    tree = true
+    layout.show('files', true)
     await tick()
-    sidebar?.querySelector<HTMLElement>('.tree-workspace button')?.focus()
+    workspaceSurface.querySelector<HTMLElement>('.tree-workspace button')?.focus()
   }
 
-  function renameNewDocument(id: string) {
-    tree = true
-    instantRenameId = id
+  async function created() {
     close()
+    await tick()
+    await livePreview?.focusStart()
+  }
+
+  function startDrag(id: PanelId, event: DragEvent) {
+    if (!event.dataTransfer) return
+    event.dataTransfer.setData('application/x-dives-panel', id)
+    event.dataTransfer.effectAllowed = 'move'
+    dragging = id
+  }
+
+  function endDrag() {
+    dragging = null
+    drop = null
+  }
+
+  function locateDrop(event: DragEvent): Drop | null {
+    if (!(event.target instanceof Element)) return null
+    const surface = workspaceSurface.getBoundingClientRect()
+    const target = event.target.closest<HTMLElement>('[data-dock]')
+    const x = event.clientX
+    if (target?.dataset.side) {
+      if (target.dataset.dock === dragging) return null
+      const rect = target.getBoundingClientRect()
+      const after = x > (rect.left + rect.right) / 2
+      return { target: target.dataset.dock as PanelId, side: target.dataset.side as DockSide,
+        after, offset: (after ? rect.right : rect.left) - surface.left }
+    }
+    if (!writingSurface) return null
+    const canvas = writingSurface.getBoundingClientRect()
+    const side = x < (canvas.left + canvas.right) / 2 ? 'left' : 'right'
+    return { side, offset: (side === 'left' ? surface.left + 7 : surface.right - 7) - surface.left }
+  }
+
+  function dragOver(event: DragEvent) {
+    if (!dragging) return
+    drop = locateDrop(event)
+    if (!drop) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  }
+
+  function dropPanel(event: DragEvent) {
+    if (!dragging) return
+    event.preventDefault()
+    const destination = locateDrop(event)
+    if (destination) layout.dock(dragging, destination.side, destination.target, destination.after)
+    endDrag()
   }
 
   function shortcuts(event: KeyboardEvent) {
@@ -67,43 +167,52 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {tree} ontree={() => { tree = !tree }}
-    active={!!editor.draft} onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
+  <Masthead active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
+    onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
 
-  <div class="workspace" class:with-tree={tree}>
-    {#if tree}
-      <aside class="sidebar" bind:this={sidebar} aria-label={t('workspace')}>
-        <DocumentTree renameId={instantRenameId} onrenamestart={() => { instantRenameId = undefined }} />
-      </aside>
-    {/if}
+  <div class="workspace-scroll" dir="ltr">
+    <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
+      ondragleave={event => {
+        if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
+      }}>
+      {#each workspaceItems as item (item.id)}
+        {#if item.id === 'canvas'}
+          <main class="writing-pane" bind:this={writingSurface} dir={i18n.direction}>
+            {#if studio.error}
+              <div class="workspace-error">
+                <p role="alert">{studio.error}</p>
+                <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
+              </div>
+            {/if}
+            {#if editor.draft}
+              {@const document = editor.draft.document}
+              {#key document.id}
+                <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
+                  <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
+                    disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
+                    oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
+                </fieldset>
+              {/key}
+              <Status onreview={() => { panel = 'conflict' }} />
+            {:else}
+              <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }} />
+            {/if}
+          </main>
+        {:else}
+          <DockPanel id={item.id} side={item.side} width={item.width} ondrag={startDrag} ondragend={endDrag}>
+            {#if item.id === 'files'}
+              <DocumentTree />
+            {:else if item.id === 'outline'}
+              <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void livePreview?.focusBlock(start)} />
+            {:else}
+              <ContextPanel onedit={section => { panel = section }} />
+            {/if}
+          </DockPanel>
+        {/if}
+      {/each}
 
-    <main class="writing-pane">
-      {#if studio.error}
-        <div class="workspace-error">
-          <p role="alert">{studio.error}</p>
-          <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
-        </div>
-      {/if}
-      {#if editor.draft}
-        {@const document = editor.draft.document}
-        {#key document.id}
-          <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
-            <ThaanaEditor documentId={document.id} value={document.body} disabled={editor.locked || studio.switching}
-              oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
-          </fieldset>
-        {/key}
-        <Status onreview={() => { panel = 'conflict' }} />
-      {:else}
-        <div class="empty-canvas">
-          {#if studio.loading}
-            <p role="status">{t('openingWorkspace')}</p>
-          {:else}
-            <p>{studio.project ? t('chooseDocument') : t('openFolderFirst')}</p>
-            <button class="primary" onclick={() => void openWorkspace()}>{t('workspace')}</button>
-          {/if}
-        </div>
-      {/if}
-    </main>
+      {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
+    </div>
   </div>
 
   {#if panel}
@@ -111,9 +220,27 @@
       {#if panel === 'style'}<Style />
       {:else if panel === 'glossary'}<Glossary />
       {:else if panel === 'references'}<References />
-      {:else if panel === 'templates'}<Templates ondone={close} oncreated={renameNewDocument} />
+      {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
       {:else if panel === 'setup'}<Setup />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>
   {/if}
 </div>
+
+<style>
+  .workspace-scroll { min-block-size: 0; overflow-x: auto; }
+  .workspace { display: flex; inline-size: 100%; block-size: 100%; }
+  .writing-pane { flex: 1 0 320px; overflow-wrap: anywhere; }
+  .dock-indicator {
+    position: absolute;
+    z-index: 2;
+    inset-block: 5px;
+    inline-size: 14px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--selection);
+    backdrop-filter: blur(8px);
+  }
+</style>

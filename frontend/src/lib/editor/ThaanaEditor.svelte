@@ -3,7 +3,7 @@
   import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { markdownBlocks, markdownReferences } from '../markdown'
+  import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { writingView } from './viewMode.svelte'
@@ -18,10 +18,11 @@
   import SelectionAI from './SelectionAI.svelte'
   import { matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
 
-  let { documentId, value, oninput, onsetup, label, disabled = false }: {
+  let { documentId, value, oninput, onsetup, onoutline, label, disabled = false }: {
     documentId: string
     onsetup: () => void
     value: string
+    onoutline?: (headings: OutlineHeading[]) => void
     oninput: (value: string) => void
     label?: string
     disabled?: boolean
@@ -140,6 +141,25 @@
       if (!inline) endEdit()
     })
   })
+
+  $effect(() => {
+    if (onoutline) onoutline(markdownOutline(body))
+  })
+
+  export async function focusBlock(start: number) {
+    if (!inline && !composing && !importingMedia) endEdit()
+    await tick()
+    const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
+      ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
+
+  export function focusStart() {
+    const first = markdownBlocks(body, references)[0]
+    if (!first) return startEmptyBlock()
+    return focusBlock(first.start)
+  }
 
   function updateDocument(text: string) {
     documentText = text
@@ -904,11 +924,14 @@
     function closeFromOutside(event: PointerEvent) {
       if (selectionAI && (!bubble || !event.composedPath().includes(bubble))) closeSelectionAI(false)
     }
+    const observer = new ResizeObserver(queuePosition)
+    observer.observe(writingBody)
     window.addEventListener('pointerdown', closeFromOutside, true)
     window.addEventListener('scroll', queuePosition, true)
     return () => {
       window.removeEventListener('pointerdown', closeFromOutside, true)
       window.removeEventListener('scroll', queuePosition, true)
+      observer.disconnect()
       cancelAnimationFrame(frame)
     }
   })

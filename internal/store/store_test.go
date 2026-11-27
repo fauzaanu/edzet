@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"dives/internal/model"
@@ -238,6 +239,10 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 		}
 		if err := validateTemplate(template); err != nil {
 			t.Fatalf("invalid seed %s: %v", template.Name, err)
+		}
+		var snapshot model.DocumentSnapshot
+		if err := json.Unmarshal(template.Content, &snapshot); err != nil || !strings.HasPrefix(snapshot.Body, "# ") {
+			t.Fatalf("starter %s has no Markdown body: %q, %v", template.Name, snapshot.Body, err)
 		}
 	}
 	style := styles[0]

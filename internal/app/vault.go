@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,7 +54,7 @@ func (w *Workspace) WatchVault(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = w.RefreshVault(ctx)
+			_, _ = w.refreshVault(ctx, true)
 		}
 	}
 }
@@ -139,7 +140,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
 			return err
 		}
-		if err := resyncVault(ctx, tx, disk, project.ID, &event); err != nil {
+		if err := resyncVault(ctx, tx, disk, project.ID, &event, nil); err != nil {
 			return err
 		}
 		recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
@@ -163,6 +164,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	if err != nil {
 		return model.OpenFolder{}, vaultFailure(files.rollback(err))
 	}
+	w.pendingFolders = nil
 	w.opened = opened.Path
 	w.activeProject = opened.Workspace.ID
 	event.project(w.activeProject)
@@ -185,6 +187,10 @@ func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
 }
 
 func (w *Workspace) RefreshVault(ctx context.Context) (WorkspaceChangedEvent, error) {
+	return w.refreshVault(ctx, false)
+}
+
+func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (WorkspaceChangedEvent, error) {
 	event := change("refresh_vault")
 	publish := false
 	w.vaultMu.Lock()
@@ -205,12 +211,17 @@ func (w *Workspace) RefreshVault(ctx context.Context) (WorkspaceChangedEvent, er
 	if disk.Path != w.opened {
 		return event.WorkspaceChangedEvent, invalid("open folder now resolves to a different location")
 	}
+	var pending map[string]bool
+	if keepPending {
+		pending = maps.Clone(w.pendingFolders)
+	}
 	err = w.store.Atomic(ctx, func(tx *store.Store) error {
-		return resyncVault(ctx, tx, disk, w.activeProject, &event)
+		return resyncVault(ctx, tx, disk, w.activeProject, &event, pending)
 	})
 	if err != nil {
 		return WorkspaceChangedEvent{}, vaultFailure(err)
 	}
+	w.pendingFolders = pending
 	publish = len(event.EntityIDs) > 0
 	return event.WorkspaceChangedEvent, nil
 }
@@ -252,7 +263,7 @@ func vaultFailure(err error) error {
 	return &model.Error{Code: model.ErrUnavailable, Message: err.Error()}
 }
 
-func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet) error {
+func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet, pending map[string]bool) error {
 	scanned, err := disk.Scan()
 	if err != nil {
 		return err
@@ -340,7 +351,20 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 			return err
 		}
 	}
+	for id := range pending {
+		if byID[id].ID == "" {
+			delete(pending, id)
+		}
+	}
+	// Retain new top-level folders through background scans until they gain
+	// a document, disappear from disk, or the user explicitly refreshes.
 	for _, old := range saved {
+		if pending[old.ID] && old.Directory && !used[old.ID] && filepath.Dir(old.Path) == "." {
+			if _, err := checkedBytes(disk, old); err == nil {
+				continue
+			}
+		}
+		delete(pending, old.ID)
 		if used[old.ID] {
 			continue
 		}

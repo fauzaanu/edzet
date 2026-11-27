@@ -28,7 +28,10 @@ var customTypesMigration string
 //go:embed migrations/003_vault.sql
 var vaultMigration string
 
-const schemaVersion = 3
+//go:embed migrations/004_template_starters.sql
+var templateStartersMigration string
+
+const schemaVersion = 4
 
 type Store struct {
 	db *sql.DB
@@ -174,6 +177,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		fallthrough
 	case 2:
 		if _, err := tx.ExecContext(ctx, vaultMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 3:
+		if _, err := tx.ExecContext(ctx, templateStartersMigration); err != nil {
 			return err
 		}
 	default:

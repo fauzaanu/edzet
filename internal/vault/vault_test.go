@@ -262,3 +262,53 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 		t.Fatalf("portable letter lost metadata: %+v", letter)
 	}
 }
+
+func TestShallowVaultListing(t *testing.T) {
+	w, _, root, opened, _ := workspace(t)
+	ctx, project := t.Context(), opened.Workspace.ID
+	for _, name := range []string{"assets", ".git", "node_modules", "Empty", "Nested only/Sub", "Drafts/Sub"} {
+		check(t, os.MkdirAll(filepath.Join(root, name), 0755))
+	}
+	for _, name := range []string{
+		"Root.dives", "Drafts/Direct.DIVES", "Drafts/Sub/Nested.dives", "Nested only/Sub/Deep.dives",
+		".git/Internal.dives", "assets/cover.png", "node_modules/package.json", "Root.md",
+	} {
+		check(t, os.WriteFile(filepath.Join(root, name), []byte("# Draft"), 0600))
+	}
+	disk := require[*vault.Disk](t)(vault.Open(root))
+	defer disk.Close()
+	var paths []string
+	for _, entry := range require[[]vault.Entry](t)(disk.Scan()) {
+		paths = append(paths, entry.Path)
+	}
+	if want := []string{"Drafts", "Drafts/Direct.DIVES", "Root.dives"}; !reflect.DeepEqual(paths, want) {
+		t.Fatalf("scan paths = %q, want %q", paths, want)
+	}
+
+	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	folders := require[[]model.Folder](t)(w.ListFolders(ctx, project, nil))
+	if len(folders) != 1 || folders[0].Name != "Drafts" {
+		t.Fatalf("visible folders: %+v", folders)
+	}
+	drafts := folders[0].ID
+	if children := require[[]model.Folder](t)(w.ListFolders(ctx, project, &drafts)); len(children) != 0 {
+		t.Fatalf("nested folders are visible: %+v", children)
+	}
+	if docs := require[[]model.Document](t)(w.ListDocuments(ctx, project, &drafts)); len(docs) != 1 || docs[0].Title != "Direct" {
+		t.Fatalf("unexpected documents in Drafts: %+v", docs)
+	}
+
+	pending := require[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project, Name: "New folder"}))
+	pending.Name = "Renamed"
+	pending = require[model.Folder](t)(w.UpdateFolder(ctx, pending, pending.Version))
+	if folders := require[[]model.Folder](t)(w.ListFolders(ctx, project, nil)); len(folders) != 2 {
+		t.Fatalf("new folder unavailable for writing: %+v", folders)
+	}
+	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	if _, err := w.GetFolder(ctx, pending.ID); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("empty folder kept after explicit refresh: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, pending.Name)); err != nil || !info.IsDir() {
+		t.Fatalf("refresh did not preserve the new folder on disk: %v", err)
+	}
+}

@@ -16,9 +16,11 @@ import (
 // The file journal reverses side effects if a domain command, a later batch
 // command, or the SQLite commit fails. A staged removal stays on the same disk.
 type fileChanges struct {
-	disks map[string]*vault.Disk
-	undo  []func() error
-	purge []func() error
+	disks            map[string]*vault.Disk
+	undo             []func() error
+	purge            []func() error
+	pendingFolders   []string
+	populatedFolders []string
 }
 
 func newFileChanges() *fileChanges {
@@ -412,7 +414,13 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 				return err
 			}
 		}
-		return f.syncFolder(ctx, tx, disk, row, indexes[row.ProjectID])
+		if err := f.syncFolder(ctx, tx, disk, row, indexes[row.ProjectID]); err != nil {
+			return err
+		}
+		if event.Operation == "create_folder" && row.ProjectID == active && row.ParentID == nil {
+			f.pendingFolders = append(f.pendingFolders, row.ID)
+		}
+		return nil
 	}
 	for _, id := range event.DocumentIDs {
 		row, err := tx.GetDocument(ctx, id)
@@ -433,6 +441,9 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		}
 		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID]); err != nil {
 			return err
+		}
+		if row.FolderID != nil && row.ProjectID == active {
+			f.populatedFolders = append(f.populatedFolders, *row.FolderID)
 		}
 	}
 	return nil

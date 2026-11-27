@@ -10,15 +10,11 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
 
-  let { renameId, onrenamestart }: {
-    renameId?: string
-    onrenamestart?: () => void
-  } = $props()
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
   type Action = 'manage' | 'delete'
   let action = $state<Action | null>(null)
   let target = $state<Target | null>(null)
-  let renaming = $state<Extract<Target, { type: 'folder' | 'document' }> | null>(null)
+  let renaming = $state<Target | null>(null)
   let renameInput = $state<HTMLInputElement>()
   const renameLabel = $derived(t('rename'))
   let destination = $state('')
@@ -41,17 +37,6 @@
     destination = parent
     error = ''
     action = next
-  }
-
-  function isDescendant(folder: Folder, ancestor: string): boolean {
-    if (folder.id === ancestor) return true
-    const parent = studio.folders.find(item => item.id === folder.parentId)
-    return parent ? isDescendant(parent, ancestor) : false
-  }
-
-  function folderPath(folder: Folder): string {
-    const parent = studio.folders.find(item => item.id === folder.parentId)
-    return parent ? folderPath(parent) + ' / ' + folder.name : folder.name
   }
 
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
@@ -82,7 +67,7 @@
     return candidate
   }
 
-  async function createInTree(type: 'folder' | 'document', parent: string | null) {
+  async function createInTree(type: 'folder' | 'document', parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
     const result: { item?: NonNullable<typeof renaming> } = {}
@@ -117,18 +102,6 @@
     renameInput?.select()
   }
 
-  $effect(() => {
-    if (!renameId || busy) return
-    const row = studio.documents.find(item => item.id === renameId)
-    if (!row) return
-    for (let parent = row.folderId; parent;) {
-      collapsed[parent] = false
-      parent = studio.folders.find(folder => folder.id === parent)?.parentId ?? null
-    }
-    onrenamestart?.()
-    void beginRename({ type: 'document', row })
-  })
-
   function finishRename(value: string, cancel = false) {
     const item = renaming
     if (!item) return
@@ -157,24 +130,20 @@
     const item = target
     const parentId = destination || null
     await run(async () => {
-      if (item.type === 'folder') {
-        await workspace.MoveFolder({ id: item.row.id, version: item.row.version, parentId,
-          position: atEnd(studio.folders.filter(folder => folder.parentId === parentId)) })
-      } else {
-        const active = editor.draft?.document.id === item.row.id
-        const moveDocument = async (document: Document) => {
-          const siblings = await writing.ListDocuments(projectId, parentId)
-          return writing.MoveDocument({ id: document.id, version: document.version, projectId,
-            folderId: parentId, position: atEnd(siblings ?? []) })
-        }
-        if (active) {
-          const moved = await editor.mutate(moveDocument)
-          if (!moved) {
-            error = editor.error || t('resolveFirst')
-            return false
-          }
-        } else await moveDocument(item.row)
+      if (item.type !== 'document') return false
+      const active = editor.draft?.document.id === item.row.id
+      const moveDocument = async (document: Document) => {
+        const siblings = await writing.ListDocuments(projectId, parentId)
+        return writing.MoveDocument({ id: document.id, version: document.version, projectId,
+          folderId: parentId, position: atEnd(siblings ?? []) })
       }
+      if (active) {
+        const moved = await editor.mutate(moveDocument)
+        if (!moved) {
+          error = editor.error || t('resolveFirst')
+          return false
+        }
+      } else await moveDocument(item.row)
       if (parentId) collapsed[parentId] = false
     })
   }
@@ -239,9 +208,29 @@
     }} />
 {/snippet}
 
-{#snippet branch(parent: string | null)}
+{#snippet documents(parent: string | null)}
+  {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
+    <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
+      {#if renaming?.row.id === document.id}
+        {@render inlineRename(document.title)}
+      {:else}
+      <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
+        onclick={() => void select(document.id)}
+        ondblclick={() => void beginRename({ type: 'document', row: document })}>
+        <FileText size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
+      </button>
+      {/if}
+      <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
+        onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={14} strokeWidth={1.75} /></button>
+      <button class="icon tree-menu" title={t('manageDocument')} aria-label={t('manageDocument') + ' · ' + (document.title || t('untitled'))}
+        onclick={() => open('manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
+    </li>
+  {/each}
+{/snippet}
+
+{#snippet tree()}
   <ul class="tree-branch">
-    {#each studio.folders.filter(item => item.parentId === parent) as folder (folder.id)}
+    {#each studio.folders as folder (folder.id)}
       <li>
         <div class="tree-row">
           {#if renaming?.row.id === folder.id}
@@ -255,31 +244,15 @@
             onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={14} strokeWidth={1.75} /></button>
           <button class="icon tree-menu" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
             onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" disabled={busy} title={t('folderInFolder')} aria-label={t('folderInFolder') + ' · ' + folder.name}
-            onclick={() => void createInTree('folder', folder.id)}><FolderPlus size={15} strokeWidth={1.75} /></button>
           <button class="icon tree-menu" title={t('manageFolder')} aria-label={t('manageFolder') + ' · ' + folder.name}
             onclick={() => open('manage', { type: 'folder', row: folder }, folder.parentId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
         </div>
-        {#if !collapsed[folder.id]}{@render branch(folder.id)}{/if}
-      </li>
-    {/each}
-    {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
-      <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
-        {#if renaming?.row.id === document.id}
-          {@render inlineRename(document.title)}
-        {:else}
-        <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
-          onclick={() => void select(document.id)}
-          ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <FileText size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
-        </button>
+        {#if !collapsed[folder.id]}
+          <ul class="tree-branch">{@render documents(folder.id)}</ul>
         {/if}
-        <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
-          onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={14} strokeWidth={1.75} /></button>
-        <button class="icon tree-menu" title={t('manageDocument')} aria-label={t('manageDocument') + ' · ' + (document.title || t('untitled'))}
-          onclick={() => open('manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
       </li>
     {/each}
+    {@render documents(null)}
   </ul>
 {/snippet}
 
@@ -312,10 +285,10 @@
 </div>
 {#if studio.project}
   <div class="tree-add">
-    <button disabled={busy} onclick={() => void createInTree('document', null)} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
-    <button disabled={busy} onclick={() => void createInTree('folder', null)} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
+    <button disabled={busy} onclick={() => void createInTree('document')} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
+    <button disabled={busy} onclick={() => void createInTree('folder')} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
   </div>
-  {@render branch(null)}
+  {@render tree()}
 {/if}
 
 {#if error && !action}<p role="alert" class="error">{error}</p>{/if}
@@ -325,17 +298,21 @@
     {#if action === 'manage' && target}
       <p dir="auto">{targetName}</p>
       {@const item = target}
-      <label>{t('destinationFolder')}
-        <select dir="auto" bind:value={destination}>
-          <option value="">{t('workspaceRoot')}</option>
-          {#each studio.folders.filter(folder => item.type !== 'folder' || !isDescendant(folder, item.row.id)) as folder (folder.id)}
-            <option value={folder.id}>{folderPath(folder)}</option>
-          {/each}
-        </select>
-      </label>
+      {#if item.type === 'document'}
+        <label>{t('destinationFolder')}
+          <select dir="auto" bind:value={destination}>
+            <option value="">{t('workspaceRoot')}</option>
+            {#each studio.folders as folder (folder.id)}
+              <option value={folder.id}>{folder.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
       <div class="toolbar">
-        <button disabled={busy || (destination || null) === (item.type === 'folder' ? item.row.parentId : item.row.folderId)}
-          onclick={() => void move()}>{t('move')}</button>
+        {#if item.type === 'document'}
+          <button disabled={busy || (destination || null) === item.row.folderId}
+            onclick={() => void move()}>{t('move')}</button>
+        {/if}
         <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
         <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
       </div>

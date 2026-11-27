@@ -41,11 +41,11 @@ func TestHarnessIsolation(t *testing.T) {
 				}
 			} else {
 				dataDir := filepath.Join(t.TempDir(), "antigravity-data")
-				args, err = antigravityCommand(dir, dataDir, access, "", nil)
+				args, err = antigravityCommand(dir, dataDir, access, "", []string{"--model", "gemini-4-hydrogen-low"})
 				agents := filepath.Join(dir, ".agents")
 				path = filepath.Join(agents, "mcp_config.json")
 				joined := strings.Join(args, " ")
-				for _, want := range []string{"--sandbox", "--mode auto", "--app_data_dir=", "read_file(" + filepath.Join(dataDir, "brain") + ")",
+				for _, want := range []string{"--sandbox", "--mode auto", "--app_data_dir=", "--model gemini-4-hydrogen-low", "read_file(" + filepath.Join(dataDir, "brain") + ")",
 					"read_file(" + filepath.Join(dataDir, "mcp", "dives") + ")", "read_file(" + agents + ")", "write_file(*)", "command(*)", "mcp(dives/*)"} {
 					if !strings.Contains(joined, want) {
 						t.Errorf("AGY argument missing %q", want)

@@ -225,38 +225,63 @@ func diskKey(info fs.FileInfo) string {
 }
 
 func (d *Disk) Scan() ([]Entry, error) {
+	root := d.root.FS()
+	children, err := fs.ReadDir(root, ".")
+	if err != nil {
+		return nil, err
+	}
 	var entries []Entry
-	err := fs.WalkDir(d.root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || path == "." {
-			return err
+	for _, child := range children {
+		name := child.Name()
+		if !child.IsDir() {
+			entries, err = d.scanDocument(entries, name, child)
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
-		if entry.Type()&fs.ModeSymlink != 0 {
-			return nil
+		if name == ".git" || strings.HasPrefix(name, ".dives-") {
+			continue
 		}
-		if entry.IsDir() && (entry.Name() == ".git" || strings.HasPrefix(entry.Name(), ".dives-")) {
-			return fs.SkipDir
-		}
-		result := Entry{Path: path, Directory: entry.IsDir()}
-		if !result.Directory && (!entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), Extension)) {
-			return nil
-		}
-		result.Key, err = d.Key(path)
+		files, err := fs.ReadDir(root, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !result.Directory {
-			data, err := d.Read(path)
+		var documents []Entry
+		for _, file := range files {
+			documents, err = d.scanDocument(documents, filepath.Join(name, file.Name()), file)
 			if err != nil {
-				return err
-			}
-			result.Hash = Hash(data)
-			result.File, err = Parse(path, data)
-			if err != nil {
-				return err
+				return nil, err
 			}
 		}
-		entries = append(entries, result)
-		return nil
-	})
-	return entries, err
+		if len(documents) == 0 {
+			continue
+		}
+		key, err := d.Key(name)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, Entry{Path: name, Key: key, Directory: true})
+		entries = append(entries, documents...)
+	}
+	return entries, nil
+}
+
+func (d *Disk) scanDocument(entries []Entry, path string, entry fs.DirEntry) ([]Entry, error) {
+	if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), Extension) {
+		return entries, nil
+	}
+	data, err := d.Read(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := Parse(path, data)
+	if err != nil {
+		return nil, err
+	}
+	key, err := d.Key(path)
+	if err != nil {
+		return nil, err
+	}
+	return append(entries, Entry{Path: path, Key: key, Hash: Hash(data), File: file}), nil
 }

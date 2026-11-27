@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, PanelLeft, PanelRight, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, House, LayoutPanelLeft, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -12,19 +12,18 @@
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
+  import LayoutOptions from '../popovers/LayoutOptions.svelte'
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, tree, ontree, active }: {
+  let { onopen, onworkspace, onhome, active }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
-    tree: boolean
-    ontree: () => void
+    onhome: () => void
     active: boolean
   } = $props()
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
-  const SidebarIcon = $derived(i18n.direction === 'rtl' ? PanelRight : PanelLeft)
   const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
 
   const directions = [
@@ -72,8 +71,8 @@
 </script>
 
 <header class="masthead">
-  <button class="icon ghost" onclick={ontree} aria-label={t('workspaceSidebar')} title={t('workspaceSidebar')} aria-pressed={tree}>
-    <SidebarIcon size={16} strokeWidth={1.75} />
+  <button class="icon ghost" type="button" onclick={onhome} aria-label={t('startScreen')} title={t('startScreen')}>
+    <House size={16} strokeWidth={1.75} />
   </button>
   <div class="breadcrumb">
     <button class="ghost" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
@@ -103,6 +102,10 @@
           aria-pressed={i18n.language === value} onclick={() => { i18n.language = value }}>{label}</button>
       {/each}
     </div>
+    <Popover label={t('layouts')} triggerClass="ghost layouts-trigger" width="19rem">
+      {#snippet trigger()}<LayoutPanelLeft size={16} strokeWidth={1.75} /><span class="action-label">{t('layouts')}</span>{/snippet}
+      {#snippet children(close)}<LayoutOptions onapply={close} />{/snippet}
+    </Popover>
     <Popover label={t('typography')} triggerClass="icon ghost" width="18rem">
       {#snippet trigger()}<Type size={16} strokeWidth={1.75} />{/snippet}
       {#snippet children()}<TypographyOptions />{/snippet}

@@ -1,4 +1,4 @@
-import { Lexer, Marked, Renderer, type Token, type Tokens, type Links } from 'marked'
+import { Lexer, Marked, Parser, Renderer, type Token, type Tokens, type Links } from 'marked'
 import { localMarkdownMedia } from './media'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
@@ -147,6 +147,18 @@ export function markdownBlocks(text: string, links?: Links) {
     // Keep the source's separators outside the editable range.
     const raw = token.raw.replace(/\n+$/, '')
     return [{ start, end: start + raw.length, raw, token }]
+  })
+}
+
+export type OutlineHeading = { start: number; depth: number; label: string }
+
+export function markdownOutline(text: string): OutlineHeading[] {
+  const parser = new Parser(markdown.defaults)
+  return markdownBlocks(text).flatMap(({ token, start, raw }) => {
+    if (token.type !== 'heading' || !/^ {0,3}#{1,3}(?:[ \t]|$)/u.test(raw)) return []
+    const heading = token as Tokens.Heading
+    return [{ start, depth: heading.depth,
+      label: parser.parseInline(heading.tokens, parser.textRenderer).trim() || '#'.repeat(heading.depth) }]
   })
 }
 
