@@ -5,7 +5,7 @@ import (
 	"html/template"
 )
 
-var page = template.Must(template.New("document").Funcs(template.FuncMap{"markdown": markdownHTML}).Parse(`<!doctype html>
+var page = template.Must(template.New("document").Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
 <head>
 <meta charset="utf-8">
@@ -18,6 +18,8 @@ var page = template.Must(template.New("document").Funcs(template.FuncMap{"markdo
   h1, h2 { line-height: 1.4; break-after: avoid; }
   h1 { font-size: 1.65em; }
   h2 { font-size: 1.25em; }
+  .vault-image { display: block; max-width: 100%; max-height: 200mm; object-fit: contain; border-radius: 4px; break-inside: avoid; }
+  .media-caption { color: #555; font-size: .9em; }
   p, dd { orphans: 2; widows: 2; }
   dd, .closing, .literal-html { white-space: pre-wrap; }
   h3, h4, h5, h6 { line-height: 1.4; break-after: avoid; }
@@ -41,13 +43,36 @@ var page = template.Must(template.New("document").Funcs(template.FuncMap{"markdo
 <body><main class="{{.Variant}}">
 <header>{{if .Title}}<h1 dir="auto">{{.Title}}</h1>{{end}}
 {{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd dir="auto">{{.Text}}</dd>{{end}}</dl>{{end}}</header>
-{{range .Blocks}}{{if .Heading}}<h2 dir="auto">{{.Text}}</h2>{{else if .Closing}}<p dir="auto" class="closing">{{.Text}}</p>{{else}}{{markdown .Text}}{{end}}
+{{range .Blocks}}{{if .Heading}}<h2 dir="auto">{{.Text}}</h2>{{else if .Closing}}<p dir="auto" class="closing">{{.Text}}</p>{{else}}{{.HTML}}{{end}}
 {{end}}</main></body>
 </html>
 `))
 
 func HTML(d Document) ([]byte, error) {
+	markdownRenderer := manuscriptMarkdown.Renderer()
+	if d.Media != nil {
+		markdownRenderer = newManuscriptMarkdown(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia}).Renderer()
+	}
+	type htmlBlock struct {
+		Block
+		HTML template.HTML
+	}
+	data := struct {
+		Document
+		Blocks []htmlBlock
+	}{Document: d}
+	for _, block := range d.Blocks {
+		entry := htmlBlock{Block: block}
+		if block.Heading == 0 && !block.Closing {
+			var err error
+			entry.HTML, err = markdownHTML(markdownRenderer, block.Text)
+			if err != nil {
+				return nil, err
+			}
+		}
+		data.Blocks = append(data.Blocks, entry)
+	}
 	var out bytes.Buffer
-	err := page.Execute(&out, d)
+	err := page.Execute(&out, data)
 	return out.Bytes(), err
 }

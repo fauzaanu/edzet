@@ -2,17 +2,20 @@ package desktop
 
 import (
 	"context"
+
 	"dives/internal/app"
 	"dives/internal/model"
+	"dives/internal/vault"
 )
 
 type WorkspaceService struct {
 	workspace  *app.Workspace
 	pickFolder func() (string, error)
+	pickMedia  func(kind, pattern string) (string, error)
 }
 
-func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error)) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder}
+func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error), pickMedia func(kind, pattern string) (string, error)) *WorkspaceService {
+	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder, pickMedia: pickMedia}
 }
 
 func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
@@ -32,6 +35,29 @@ func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.
 	}
 	folder, err := s.workspace.OpenFolder(ctx, path)
 	return &folder, err
+}
+
+func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, error) {
+	pattern := vault.MediaFilter(kind)
+	if pattern == "" {
+		return "", &model.Error{Code: model.ErrValidation, Message: "unsupported media kind"}
+	}
+	if s.pickMedia == nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "media picker is unavailable"}
+	}
+	folder, err := s.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		return "", err
+	}
+	filename, err := s.pickMedia(kind, pattern)
+	if err != nil || filename == "" {
+		return "", err
+	}
+	return s.workspace.ImportMediaFile(folder.Path, filename, kind)
+}
+
+func (s *WorkspaceService) ImportMediaBytes(filename, dataBase64 string) (string, error) {
+	return s.workspace.ImportMediaBytes(filename, dataBase64)
 }
 
 func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, error) {

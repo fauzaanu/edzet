@@ -1,7 +1,7 @@
 <script module lang="ts">
   import {
-    CheckSquare, Code, Heading1, Heading2, Heading3, Highlighter, List, ListOrdered,
-    Minus, Quote, Sparkles, Table, Terminal,
+    CheckSquare, Code, Film, Heading1, Heading2, Heading3, Highlighter, Image, List, ListOrdered,
+    Minus, Music, Quote, Sparkles, Table, Terminal,
   } from '@lucide/svelte'
 
   export const commands = [
@@ -15,7 +15,10 @@
     { token: 'quote', label: 'blockquote', icon: Quote, text: '> ' },
     { token: 'divider', label: 'divider', icon: Minus, text: '---\n' },
     { token: 'code', label: 'codeBlock', icon: Code, text: '```\n\n```\n', from: 4 },
-    { token: 'table', label: 'tableBlock', icon: Table, text: '| Column | Column |\n| --- | --- |\n|  |  |\n', from: 2, to: 8 },
+    { token: 'table', label: 'tableBlock', icon: Table },
+    { token: 'image', label: 'mediaImage', icon: Image, media: 'image' },
+    { token: 'video', label: 'mediaVideo', icon: Film, media: 'video' },
+    { token: 'audio', label: 'mediaAudio', icon: Music, media: 'audio' },
     { token: 'highlight', label: 'highlight', icon: Highlighter, text: '==highlight==', from: 2, to: 11 },
   ] as const
 

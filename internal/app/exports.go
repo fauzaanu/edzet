@@ -48,11 +48,14 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	if destination != "" && (!safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), format.Extension)) {
 		return model.ExportResult{}, invalid("destination must be a relative export filename with extension %s", format.Extension)
 	}
-	snapshot, err := s.workspace.store.SavedSnapshot(ctx, request.DocumentID)
+	document, err := s.savedExport(ctx, request.DocumentID)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
-	result := model.ExportResult{Format: request.Format, Filename: suggestedName(snapshot.Title) + format.Extension, MediaType: format.MediaType}
+	if document.Media != nil {
+		defer document.Media.Close()
+	}
+	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}
 	selected := destination == "" && choose != nil
 	if selected {
 		destination, err = choose(result.Filename, format)
@@ -67,7 +70,7 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 			return model.ExportResult{}, invalid("selected filename must use extension %s", format.Extension)
 		}
 	}
-	data, err := export.Render(ctx, export.FromSnapshot(snapshot), request.Format)
+	data, err := export.Render(ctx, document, request.Format)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
@@ -98,15 +101,41 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 }
 
 func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
-	snapshot, err := s.workspace.store.SavedSnapshot(ctx, id)
+	document, err := s.savedExport(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	markup, err := export.HTML(export.FromSnapshot(snapshot))
+	if document.Media != nil {
+		defer document.Media.Close()
+	}
+	markup, err := export.HTML(document)
 	if err != nil {
 		return false, err
 	}
 	return export.PrintHTML(markup)
+}
+
+func (s *Exports) savedExport(ctx context.Context, id string) (export.Document, error) {
+	w := s.workspace
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	snapshot, err := w.store.SavedSnapshot(ctx, id)
+	if err != nil {
+		return export.Document{}, err
+	}
+	document := export.FromSnapshot(snapshot)
+	if w.opened != "" {
+		item, err := w.store.GetDocument(ctx, id)
+		if err != nil {
+			return export.Document{}, err
+		}
+		// An export of a document from a different project must not resolve
+		// relative paths against whoever opened this vault most recently.
+		if item.ProjectID == w.activeProject {
+			document.Media, _ = w.openMediaVault()
+		}
+	}
+	return document, nil
 }
 
 func suggestedName(title string) string {

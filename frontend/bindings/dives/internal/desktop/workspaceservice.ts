@@ -37,6 +37,10 @@ export function GetWorkspace(): $CancellablePromise<model$0.Workspace> {
     return $Call.ByID(1769046394);
 }
 
+export function ImportMediaBytes(filename: string, dataBase64: string): $CancellablePromise<string> {
+    return $Call.ByID(1031782981, filename, dataBase64);
+}
+
 export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
     return $Call.ByID(2048822800, projectID, parentID);
 }
@@ -51,6 +55,10 @@ export function MoveFolder(move: model$0.FolderMove): $CancellablePromise<model$
 
 export function OpenFolder(path: string): $CancellablePromise<model$0.OpenFolder | null> {
     return $Call.ByID(3966079575, path);
+}
+
+export function PickMedia(kind: string): $CancellablePromise<string> {
+    return $Call.ByID(670675778, kind);
 }
 
 export function RefreshVault(): $CancellablePromise<model$0.WorkspaceChangedEvent> {

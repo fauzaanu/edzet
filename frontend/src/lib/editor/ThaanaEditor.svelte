@@ -3,6 +3,8 @@
   import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
+  import { workspace } from '../api/workspace'
+  import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { writingView } from './viewMode.svelte'
   import { settings } from '../stores/settings.svelte'
   import { toThaana } from './phonetic'
@@ -33,6 +35,8 @@
   let dismissed = false
   let launching = false
   let composing = $state(false)
+  let importingMedia = $state(false)
+  let mediaError = $state<'mediaImportError' | 'mediaEditChanged' | null>(null)
   let commandDraft = $state<{
     text: string; offset: number; source: string; anchor: CaretAnchor
     harness: HarnessId | null; model: string | null
@@ -69,7 +73,7 @@
     commandDraft ? -1 : items.findIndex(item => !item.disabled))
   let hint = $derived(provider && commandDraft?.model === null && !assistant.models[provider.id] ? t('checking', 'en') : '')
   let menuAnchor = $derived(commandDraft?.anchor ?? slashAnchor)
-  let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline &&
+  let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline && !importingMedia &&
     !composing && writingView.mode !== 'preview')
   let viewportWidth = $state(window.innerWidth)
   let viewportHeight = $state(window.innerHeight)
@@ -288,12 +292,114 @@
       beginCommand(slash)
       return
     }
+    if ('media' in block) {
+      void insertMedia(start, end, async () => {
+        const path = await workspace.PickMedia(block.media)
+        return path ? [path] : []
+      })
+      return
+    }
+    if (block.token === 'table') {
+      const column = writingView.direction === 'rtl' ? 'ކޮލަމް' : 'Column'
+      const table = `| ${column} 1 | ${column} 2 | ${column} 3 |\n| --- | --- | --- |\n|  |  |  |`
+      insertBlock(start, end, table, 2, 2 + column.length + 2)
+      return
+    }
     // Markdown blocks need their own line when invoked after prose.
     const line = canvas.value.slice(start === 0 ? 0 : canvas.value.lastIndexOf('\n', start - 1) + 1, start)
     const prefix = block.token !== 'highlight' && line.trim() ? '\n' : ''
     const text = prefix + block.text
     const from = 'from' in block ? prefix.length + block.from : text.length
     replaceText({ start, end, text, from, to: 'to' in block ? prefix.length + block.to : from })
+  }
+
+  function insertBlock(start: number, end: number, block: string, from = block.length, to = from) {
+    const before = canvas.value.slice(0, start)
+    const after = canvas.value.slice(end)
+    const prefix = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+    const suffix = after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n'
+    const text = prefix + block + suffix
+    const caret = from === block.length ? text.length : prefix.length + from
+    replaceText({ start, end, text, from: caret, to: from === to ? caret : prefix.length + to })
+  }
+
+  function canImportMedia() {
+    return canvas.isConnected && !canvas.matches(':disabled') && !composing && !inline
+  }
+
+  async function insertMedia(start: number, end: number, load: () => Promise<string[]>) {
+    if (importingMedia || !canImportMedia()) return
+    const source = canvas.value
+    importingMedia = true
+    mediaError = null
+    try {
+      const paths = await load()
+      if (!paths.length || !canvas.isConnected) return
+      if (canvas.value !== source || !canImportMedia()) {
+        mediaError = 'mediaEditChanged'
+        return
+      }
+      if (writingView.mode === 'preview') {
+        writingView.mode = 'edit'
+        await tick()
+        if (!canImportMedia() || canvas.value !== source) {
+          mediaError = 'mediaEditChanged'
+          return
+        }
+      }
+      insertBlock(start, end, paths.map(mediaMarkdown).join('\n\n'))
+    } catch {
+      mediaError = 'mediaImportError'
+    } finally {
+      importingMedia = false
+    }
+  }
+
+  function importFiles(files: File[]) {
+    const { start, end } = readSelection(canvas)
+    void insertMedia(start, end, async () => {
+      const paths: string[] = []
+      for (const file of files) {
+        try {
+          const encoded = await readMediaBase64(file)
+          if (!canImportMedia()) break
+          paths.push(await workspace.ImportMediaBytes(file.name, encoded))
+        } catch {
+          mediaError = 'mediaImportError'
+        }
+      }
+      return paths
+    })
+  }
+
+  function dragOver(event: DragEvent) {
+    const transfer = event.dataTransfer
+    if (transfer?.types.includes('Files')) {
+      event.preventDefault()
+      transfer.dropEffect = canImportMedia() && !importingMedia ? 'copy' : 'none'
+    }
+  }
+
+  function dropFiles(event: DragEvent) {
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    if (!files.length) return
+    event.preventDefault()
+    importFiles(files)
+  }
+
+  function pasteImage(event: ClipboardEvent) {
+    if (!canImportMedia() || !event.clipboardData) return
+    const clipboard = event.clipboardData
+    const files = clipboard.files.length ? Array.from(clipboard.files)
+      : Array.from(clipboard.items).flatMap(item => item.getAsFile() ?? [])
+    const images = files.filter(file => file.type.startsWith('image/') || mediaKind(file.name) === 'image')
+    if (!images.length) return
+    event.preventDefault()
+    importFiles(images.map(file => {
+      if (mediaKind(file.name) === 'image') return file
+      const extension = file.type.slice('image/'.length).split('+')[0]
+      return new File([file], 'image.' + extension, { type: file.type })
+    }))
   }
 
   function slashKey(event: KeyboardEvent) {
@@ -554,7 +660,7 @@
 
   async function editPreview(event: MouseEvent) {
     if (writingView.mode !== 'preview' || canvas.matches(':disabled') ||
-        (event.target instanceof Element && event.target.closest('a'))) return
+        (event.target instanceof Element && event.target.closest('a, audio, video'))) return
     writingView.mode = 'edit'
     await tick()
     canvas.focus()
@@ -589,6 +695,9 @@
       value={displayed}
       onbeforeinput={beforeInput}
       oninput={input}
+      ondragover={dragOver}
+      ondrop={dropFiles}
+      onpaste={pasteImage}
       onkeydown={keydown}
       onselect={queuePosition}
       onscroll={queuePosition}
@@ -626,11 +735,12 @@
   </div>
   {#if writingView.mode !== 'edit'}
     <div class="writing-preview" role="region" aria-label={t('preview')}
-      ondblclick={editPreview}>
-      <MarkdownContent text={previewText} direction={writingView.direction} />
+      ondblclick={editPreview} ondragover={dragOver} ondrop={dropFiles}>
+      <MarkdownContent text={previewText} direction={writingView.direction} vaultMedia />
     </div>
   {/if}
 </div>
+{#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
 
 
 {#snippet commandBar()}

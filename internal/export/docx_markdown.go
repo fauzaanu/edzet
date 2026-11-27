@@ -12,10 +12,11 @@ import (
 )
 
 type wordMarkdown struct {
-	out    *bytes.Buffer
-	source []byte
-	lists  []wordList
-	links  []string
+	vaultMedia bool
+	out        *bytes.Buffer
+	source     []byte
+	lists      []wordList
+	links      []string
 }
 
 type wordList struct {
@@ -200,7 +201,13 @@ func (w *wordMarkdown) inline(node ast.Node, style wordRunStyle) {
 		}
 		wordRun(w.out, marker, style, false)
 	case *ast.Image:
-		writeWordRuns(w.out, string(node.Text(w.source)), style)
+		label := string(node.Text(w.source))
+		if w.vaultMedia {
+			if name, _ := markdownMedia(node.Destination); name != "" {
+				label = mediaCaption(name, label)
+			}
+		}
+		writeWordRuns(w.out, label, style)
 	case *ast.Link:
 		style.link = w.startLink(safeLink(node.Destination, true))
 		w.inlines(node, style)

@@ -1,4 +1,5 @@
 import { Lexer, Marked, Renderer, type Token, type Tokens } from 'marked'
+import { localMarkdownMedia } from './media'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
 
@@ -48,7 +49,7 @@ function escapeHtml(text: string): string {
 class MarkdownRenderer extends Renderer {
   private readonly blockDirection: string
 
-  constructor(direction: MarkdownDirection) {
+  constructor(direction: MarkdownDirection, private readonly vaultMedia: boolean) {
     super()
     this.blockDirection = direction === 'auto' ? ' dir="auto"' : ''
   }
@@ -69,7 +70,25 @@ class MarkdownRenderer extends Renderer {
   }
 
   image(token: Tokens.Image): string {
-    return escapeHtml(this.parser.parseInline(token.tokens, this.parser.textRenderer))
+    return this.renderImage(token, false) ?? ''
+  }
+
+  private renderImage(token: Tokens.Image, block: boolean): string | undefined {
+    const alt = escapeHtml(this.parser.parseInline(token.tokens, this.parser.textRenderer))
+    const media = this.vaultMedia && localMarkdownMedia(token.href)
+    if (!media) return block ? undefined : alt
+    const src = escapeHtml(media.url)
+    const label = alt || escapeHtml(media.name)
+    if (media.kind === 'image') {
+      const image = `<img src="${src}" alt="${label}" loading="lazy">`
+      return block ? `<figure class="markdown-media">${image}</figure>\n` : image
+    }
+    const player = media.kind === 'video'
+      ? `<video controls playsinline preload="metadata" src="${src}" aria-label="${label}"></video>`
+      : `<audio controls preload="metadata" src="${src}" aria-label="${label}"></audio>`
+    const caption = media.kind === 'audio' ? escapeHtml(media.name) : alt
+    if (block) return `<figure class="markdown-media">${player}${caption ? `<figcaption dir="auto">${caption}</figcaption>` : ''}</figure>\n`
+    return `<span class="markdown-inline-media">${player}${caption ? `<small dir="auto">${caption}</small>` : ''}</span>`
   }
 
   code(token: Tokens.Code): string {
@@ -81,6 +100,11 @@ class MarkdownRenderer extends Renderer {
   }
 
   paragraph(token: Tokens.Paragraph): string {
+    const image = token.tokens[0]
+    if (this.vaultMedia && token.tokens.length === 1 && image.type === 'image') {
+      const figure = this.renderImage(image as Tokens.Image, true)
+      if (figure !== undefined) return figure
+    }
     return super.paragraph(token).replace(/^<p>/, `<p${this.blockDirection}>`)
   }
 
@@ -106,11 +130,11 @@ class MarkdownRenderer extends Renderer {
   }
 }
 
-export function renderMarkdown(text: string, direction: MarkdownDirection): string {
+export function renderMarkdown(text: string, direction: MarkdownDirection, vaultMedia = false): string {
   return markdown.parse(text, {
     async: false,
     gfm: true,
     breaks: true,
-    renderer: new MarkdownRenderer(direction),
+    renderer: new MarkdownRenderer(direction, vaultMedia),
   })
 }

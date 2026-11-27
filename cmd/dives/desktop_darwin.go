@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 
 	"dives/frontend"
@@ -16,6 +17,7 @@ import (
 	"dives/internal/mcp"
 	"dives/internal/model"
 	"dives/internal/store"
+	"dives/internal/vault"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -90,6 +92,9 @@ func runDesktop() error {
 			application.NewService(desktop.NewWorkspaceService(domain, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
+			}, func(kind, pattern string) (string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+					AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
 			})),
 			application.NewService(desktop.NewAIService(app.NewAI(domain, runner))),
 			application.NewService(desktop.NewWritingService(domain)),
@@ -99,8 +104,13 @@ func runDesktop() error {
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 			})),
 		},
-		Assets: application.AssetOptions{Handler: application.BundledAssetFileServer(frontend.Assets)},
-		Mac:    application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Assets: application.AssetOptions{
+			Handler: application.BundledAssetFileServer(frontend.Assets),
+			Middleware: func(next http.Handler) http.Handler {
+				return vault.MediaMiddleware(domain.OpenMediaVault, next)
+			},
+		},
+		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 	window = desktopApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "Dives",

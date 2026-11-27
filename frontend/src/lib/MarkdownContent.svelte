@@ -3,8 +3,10 @@
   import { onMount } from 'svelte'
   import { renderMarkdown, safeMarkdownLink, type MarkdownDirection } from './markdown'
 
-  let { text, direction = 'auto' }: { text: string; direction?: MarkdownDirection } = $props()
-  let html = $derived(renderMarkdown(text, direction))
+  let { text, direction = 'auto', vaultMedia = false }: {
+    text: string; direction?: MarkdownDirection; vaultMedia?: boolean
+  } = $props()
+  let html = $derived(renderMarkdown(text, direction, vaultMedia))
   let container: HTMLDivElement
 
   onMount(() => {
@@ -21,6 +23,6 @@
   })
 </script>
 
-<div class="markdown" dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
+<div class="markdown-content" dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
   {@html html}
 </div>

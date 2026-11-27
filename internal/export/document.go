@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"dives/internal/model"
+	"dives/internal/vault"
 )
 
 const (
@@ -12,6 +13,7 @@ const (
 )
 
 type Document struct {
+	Media     *vault.Disk
 	Title     string
 	Language  string
 	Direction string

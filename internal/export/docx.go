@@ -18,7 +18,7 @@ const (
 func DOCX(d Document) ([]byte, error) {
 	var document bytes.Buffer
 	fmt.Fprintf(&document, `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="%s" xmlns:r="%s"><w:body>`, wordNS, relationshipNS)
-	markdown := wordMarkdown{out: &document}
+	markdown := wordMarkdown{out: &document, vaultMedia: d.Media != nil}
 	wordParagraph(&document, d.Title, 1)
 	for _, field := range d.Metadata {
 		wordParagraph(&document, field.Label+"\n"+field.Text, 0)

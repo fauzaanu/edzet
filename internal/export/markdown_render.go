@@ -16,21 +16,25 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-var manuscriptMarkdown = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(highlightParser{}, 500))),
-	goldmark.WithRendererOptions(markhtml.WithHardWraps(),
-		renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{}, 100))),
-)
+var manuscriptMarkdown = newManuscriptMarkdown(nil)
+
+func newManuscriptMarkdown(media *embeddedMedia) goldmark.Markdown {
+	return goldmark.New(
+		goldmark.WithExtensions(extension.GFM),
+		goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(highlightParser{}, 500))),
+		goldmark.WithRendererOptions(markhtml.WithHardWraps(),
+			renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{media: media}, 100))),
+	)
+}
 
 func parseMarkdown(source []byte) ast.Node {
 	return manuscriptMarkdown.Parser().Parse(text.NewReader(source))
 }
 
-func markdownHTML(body string) (template.HTML, error) {
+func markdownHTML(render renderer.Renderer, body string) (template.HTML, error) {
 	source := []byte(body)
 	var out bytes.Buffer
-	err := manuscriptMarkdown.Renderer().Render(&out, source, parseMarkdown(source))
+	err := render.Render(&out, source, parseMarkdown(source))
 	// Goldmark escapes text and the overrides below emit only escaped data and fixed tags.
 	return template.HTML(out.String()), err
 }
@@ -52,12 +56,12 @@ func autolinkURL(link *ast.AutoLink, source []byte) string {
 	return safeLink(url, false)
 }
 
-type safeMarkdownHTML struct{}
+type safeMarkdownHTML struct{ media *embeddedMedia }
 
-func (safeMarkdownHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+func (r safeMarkdownHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindLink, renderMarkdownLink)
 	reg.Register(ast.KindAutoLink, renderMarkdownAutoLink)
-	reg.Register(ast.KindImage, renderMarkdownImage)
+	reg.Register(ast.KindImage, r.renderMarkdownImage)
 	reg.Register(ast.KindRawHTML, renderLiteralHTML)
 	reg.Register(ast.KindHTMLBlock, renderLiteralHTML)
 	reg.Register(ast.KindCodeBlock, renderMarkdownCode)
@@ -99,9 +103,21 @@ func renderMarkdownAutoLink(w util.BufWriter, source []byte, node ast.Node, ente
 	return ast.WalkContinue, nil
 }
 
-func renderMarkdownImage(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+func (r safeMarkdownHTML) renderMarkdownImage(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	if entering {
-		markhtml.NewWriter().Write(w, node.Text(source))
+		label := node.Text(source)
+		if r.media != nil {
+			name, media := markdownMedia(node.(*ast.Image).Destination)
+			if name != "" {
+				if data := r.media.image(name, media); data != "" {
+					fmt.Fprintf(w, `<img class="vault-image" src="%s" alt="%s">`, data, util.EscapeHTML(label))
+				} else {
+					fmt.Fprintf(w, `<span class="media-caption" dir="auto">%s</span>`, util.EscapeHTML([]byte(mediaCaption(name, string(label)))))
+				}
+				return ast.WalkSkipChildren, nil
+			}
+		}
+		markhtml.NewWriter().Write(w, label)
 		return ast.WalkSkipChildren, nil
 	}
 	return ast.WalkContinue, nil
