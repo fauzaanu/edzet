@@ -8,9 +8,11 @@ import (
 	"errors"
 
 	"dives/frontend"
+	"dives/internal/ai"
 	"dives/internal/app"
 	"dives/internal/desktop"
 	"dives/internal/export"
+	"dives/internal/mcp"
 	"dives/internal/model"
 	"dives/internal/store"
 
@@ -19,6 +21,7 @@ import (
 
 func init() {
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
+	application.RegisterEvent[ai.Event](ai.RunEvent)
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -35,6 +38,11 @@ func runDesktop() error {
 	if err != nil {
 		return err
 	}
+	lease, err := app.AcquireOwner(dir)
+	if err != nil {
+		return err
+	}
+	defer lease.Close()
 	workspace, err := store.Open(context.Background(), dir)
 	if err != nil {
 		return err
@@ -47,11 +55,19 @@ func runDesktop() error {
 		desktopApp.Event.Emit(app.WorkspaceChanged, event)
 	}))
 	exports := app.NewExports(domain, dir)
+	loopback, err := mcp.StartLoopback(domain, exports)
+	if err != nil {
+		return err
+	}
+	defer loopback.Close()
+	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) })
+	defer runner.Close()
 	desktopApp = application.New(application.Options{
 		Name:         "Dives",
 		MarshalError: marshalWorkspaceError,
 		Services: []application.Service{
 			application.NewService(desktop.NewWorkspaceService(domain)),
+			application.NewService(desktop.NewAIService(app.NewAI(domain, runner))),
 			application.NewService(desktop.NewWritingService(domain)),
 			application.NewService(desktop.NewLibraryService(domain)),
 			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {
@@ -70,5 +86,8 @@ func runDesktop() error {
 		MinHeight: 480,
 		URL:       "/",
 	})
+	if err := lease.Publish(loopback.URL, loopback.Token); err != nil {
+		return err
+	}
 	return desktopApp.Run()
 }

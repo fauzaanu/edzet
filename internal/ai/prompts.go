@@ -1,0 +1,61 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"dives/internal/model"
+)
+
+type WritingContext struct {
+	Style      *model.StyleProfile
+	Glossary   []model.GlossaryEntry
+	References []model.ReferenceNote
+}
+
+var registers = map[model.Register]string{
+	model.RegisterHighest:  "އެންމެ މާތް",
+	model.RegisterFormal:   "މާތް",
+	model.RegisterOrdinary: "އާދައިގެ",
+	model.RegisterLiterary: "އަދަބީ",
+}
+
+func ChatPrompt(c WritingContext, scope Scope, message string) string {
+	return fmt.Sprintf("%s\nCurrent project ID: %s\nCurrent document ID: %s\nUse Dives MCP for workspace access. Default to Dhivehi.\n\nUser message:\n%s",
+		writingContext(c), scope.ProjectID, scope.DocumentID, message)
+}
+
+func InlinePrompt(c WritingContext, action, language, instruction, source string) string {
+	output := "Return only the replacement text, without a code fence or explanation. Preserve the source formatting where applicable."
+	if action == "continue" {
+		output = "Begin with the exact source text, then add the continuation. Return only the combined text, without an explanation."
+	}
+	return fmt.Sprintf("%s\nWriting action: %s\nTarget language: %s\nUser instructions: %s\n%s\n\nSource text:\n%s",
+		writingContext(c), action, language, instruction, output, source)
+}
+
+func writingContext(c WritingContext) string {
+	register := model.RegisterOrdinary
+	instructions := ""
+	if c.Style != nil {
+		register = c.Style.Register
+		instructions = c.Style.Instructions
+	}
+	type term struct{ Term, PreferredSpelling, Definition, Example string }
+	type reference struct{ Title, Source, Excerpt string }
+	terms := []term{}
+	refs := []reference{}
+	for _, entry := range c.Glossary {
+		terms = append(terms, term{entry.Term, entry.PreferredSpelling, entry.Definition, entry.Example})
+	}
+	for _, entry := range c.References {
+		refs = append(refs, reference{entry.Title, entry.SourceLabel, entry.Excerpt})
+	}
+	context, _ := json.Marshal(struct {
+		Register          string
+		StyleInstructions string
+		Glossary          []term
+		References        []reference
+	}{registers[register], instructions, terms, refs})
+	return "You are the Dives Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material.\nWriting context: " + string(context)
+}

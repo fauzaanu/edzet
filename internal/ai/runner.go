@@ -1,0 +1,296 @@
+package ai
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"dives/internal/model"
+	"github.com/google/uuid"
+)
+
+const eventLimit = 256
+const responseLimit = 2 << 20
+
+type Access struct{ URL, Token string }
+type Grant func(context.Context, bool, func(Event)) (Access, func())
+
+type Request struct {
+	Scope                             Scope
+	Harness, Model, SessionID, Prompt string
+	ReadOnly                          bool
+	ReviewTarget                      any
+}
+
+type runState struct {
+	Run
+	cancel   context.CancelFunc
+	sequence int
+	target   any
+	done     chan struct{}
+}
+
+type Runner struct {
+	dir      string
+	grant    Grant
+	publish  func(Event)
+	mu       sync.Mutex
+	emitMu   sync.Mutex
+	runs     map[string]*runState
+	sessions map[string]Scope
+	active   map[string]*runState
+	root     context.Context
+	stop     context.CancelFunc
+	wg       sync.WaitGroup
+}
+
+var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+func NewRunner(dir string, grant Grant, publish func(Event)) *Runner {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Runner{dir: dir, grant: grant, publish: publish, runs: make(map[string]*runState),
+		sessions: make(map[string]Scope), active: make(map[string]*runState), root: ctx, stop: cancel}
+}
+
+func (r *Runner) Start(req Request) (string, error) {
+	if _, ok := executables[req.Harness]; !ok || (req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
+		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
+	}
+	path, err := executable(req.Harness)
+	if err != nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI CLI is not installed"}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.root.Err() != nil || r.grant == nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
+	}
+	id := uuid.NewString()
+	ctx, cancel := context.WithCancel(r.root)
+	r.runs[id] = &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, target: req.ReviewTarget, done: make(chan struct{})}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer cancel()
+		failure := r.execute(ctx, path, id, req)
+		terminal := Event{Kind: "status", Status: "done"}
+		if ctx.Err() != nil {
+			terminal.Status = "cancelled"
+		} else if failure != "" {
+			terminal.Status, terminal.Text = "failed", failure
+		}
+		r.emit(id, terminal)
+		r.mu.Lock()
+		state := r.runs[id]
+		for session, active := range r.active {
+			if active == state {
+				delete(r.active, session)
+			}
+		}
+		close(state.done)
+		r.mu.Unlock()
+	}()
+	return id, nil
+}
+
+func (r *Runner) Get(id string) (Run, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.runs[id]
+	if state == nil {
+		return Run{}, &model.Error{Code: model.ErrNotFound, Message: "AI run not found"}
+	}
+	copy := state.Run
+	copy.Events = slices.Clone(state.Events)
+	return copy, nil
+}
+
+func (r *Runner) Cancel(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if state := r.runs[id]; state != nil {
+		state.cancel()
+		return nil
+	}
+	return &model.Error{Code: model.ErrNotFound, Message: "AI run not found"}
+}
+
+func (r *Runner) Close() {
+	r.mu.Lock()
+	r.stop()
+	r.mu.Unlock()
+	r.wg.Wait()
+}
+
+func (r *Runner) emit(id string, event Event) {
+	r.emitMu.Lock()
+	defer r.emitMu.Unlock()
+	r.mu.Lock()
+	state := r.runs[id]
+	state.sequence++
+	event.RunID, event.Scope, event.Harness, event.Sequence = id, state.Scope, state.Harness, state.sequence
+	switch event.Kind {
+	case "status":
+		state.Status = event.Status
+	case "response":
+		state.Text = event.Text
+	case "session":
+		state.SessionID = event.SessionID
+		key := state.Harness + "\x00" + event.SessionID
+		r.sessions[key] = state.Scope
+		if r.active[key] == nil {
+			r.active[key] = state
+		}
+	}
+	if event.Kind == "response" {
+		event.Text = bounded(event.Text, 16<<10)
+	}
+	if len(state.Events) == eventLimit {
+		copy(state.Events, state.Events[1:])
+		state.Events = state.Events[:eventLimit-1]
+	}
+	state.Events = append(state.Events, event)
+	r.mu.Unlock()
+	if r.publish != nil {
+		r.publish(event)
+	}
+}
+
+// A pending turn waits for the prior use of the same provider session.
+func (r *Runner) reserve(ctx context.Context, id string, req Request) error {
+	if req.SessionID == "" {
+		return ctx.Err()
+	}
+	key := req.Harness + "\x00" + req.SessionID
+	for ctx.Err() == nil {
+		r.mu.Lock()
+		if scope, ok := r.sessions[key]; ok && scope != req.Scope {
+			r.mu.Unlock()
+			return &model.Error{Code: model.ErrValidation, Message: "AI session belongs to a different writing scope"}
+		}
+		other := r.active[key]
+		if other == nil {
+			r.active[key] = r.runs[id]
+			r.sessions[key] = req.Scope
+			r.mu.Unlock()
+			return nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-other.done:
+		case <-ctx.Done():
+		}
+	}
+	return ctx.Err()
+}
+
+func (r *Runner) execute(ctx context.Context, path, id string, req Request) string {
+	emit := func(e Event) { r.emit(id, e) }
+	if err := r.reserve(ctx, id, req); err != nil {
+		return "AI session belongs to a different writing scope"
+	}
+	dir, err := os.MkdirTemp(r.dir, ".ai-run-")
+	if err != nil {
+		return "Could not prepare AI run"
+	}
+	defer os.RemoveAll(dir)
+	access, revoke := r.grant(ctx, req.ReadOnly, emit)
+	defer revoke()
+	var models []string
+	if req.Model != "" && req.Model != "Default" {
+		models = []string{"--model", req.Model}
+	}
+	var args []string
+	input := req.Prompt
+	switch req.Harness {
+	case "codex":
+		args = codexCommand(access, req.SessionID, models)
+	case "claude":
+		args, err = claudeCommand(dir, access, req.SessionID, models)
+	case "antigravity":
+		args, err = antigravityCommand(dir, filepath.Join(r.dir, "antigravity-data"), access, req.SessionID, models)
+		data, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": input}})
+		input = string(data) + "\n"
+	}
+	if err != nil {
+		return "Could not prepare isolated AI configuration"
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Dir = dir
+	cmd.Env = childEnv()
+	if req.Harness == "codex" {
+		cmd.Env = append(cmd.Env, "DIVES_MCP_TOKEN="+access.Token)
+	}
+	cmd.Stdin = strings.NewReader(input)
+	cmd.Stderr = io.Discard
+	stdout, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return "Could not start AI CLI"
+	}
+	stopReading := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopReading()
+	emit(Event{Kind: "status", Status: "running"})
+	stream := newStream(req.Harness, access.Token, emit)
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 16<<10), responseLimit)
+	for scanner.Scan() {
+		stream.consume(scanner.Bytes())
+	}
+	if scanner.Err() != nil && ctx.Err() == nil {
+		_ = cmd.Cancel()
+		_ = stdout.Close()
+	}
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return ""
+	}
+	if waitErr != nil || scanner.Err() != nil || stream.failed || strings.TrimSpace(stream.reply) == "" {
+		return "AI CLI returned no usable response. Check its installation and sign-in."
+	}
+	stream.flush()
+	return ""
+}
+
+func childEnv() []string {
+	allow := []string{"HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "TERM"}
+	env := make([]string, 0, len(allow))
+	for _, key := range allow {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
+}
+
+func (r *Runner) ReviewTarget(id string) (any, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.runs[id]
+	if state == nil {
+		return nil, &model.Error{Code: model.ErrNotFound, Message: "AI run not found"}
+	}
+	if state.Status != "done" || state.target == nil {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "a completed inline run is required"}
+	}
+	return state.target, nil
+}

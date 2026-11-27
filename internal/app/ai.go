@@ -1,0 +1,258 @@
+package app
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"dives/internal/ai"
+	"dives/internal/model"
+	"dives/internal/store"
+)
+
+type ChatRequest struct {
+	Scope     ai.Scope `json:"scope"`
+	Harness   string   `json:"harness"`
+	Model     string   `json:"model"`
+	SessionID string   `json:"sessionId"`
+	Message   string   `json:"message"`
+}
+
+type InlineTarget struct {
+	DocumentID string           `json:"documentId"`
+	SectionID  string           `json:"sectionId"`
+	Version    int              `json:"version"`
+	Selection  *InlineSelection `json:"selection"`
+}
+
+type InlineSelection struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Text  string `json:"text"`
+}
+
+type InlineRequest struct {
+	Scope       ai.Scope     `json:"scope"`
+	Harness     string       `json:"harness"`
+	Model       string       `json:"model"`
+	Action      string       `json:"action"`
+	Language    string       `json:"language"`
+	Instruction string       `json:"instruction"`
+	Target      InlineTarget `json:"target"`
+}
+
+type ApplyInlineRequest struct {
+	RunID string `json:"runId"`
+	Text  string `json:"text"`
+}
+
+type AI struct {
+	workspace *Workspace
+	runner    *ai.Runner
+}
+
+func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
+	return &AI{workspace: workspace, runner: runner}
+}
+
+func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error) {
+	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
+		return "", invalid("enter a chat message up to 1 MiB")
+	}
+	context, err := a.writingContext(ctx, request.Scope)
+	if err != nil {
+		return "", err
+	}
+	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, SessionID: request.SessionID,
+		Prompt: ai.ChatPrompt(context, request.Scope, request.Message)})
+}
+
+func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
+	switch request.Action {
+	case "draft", "rewrite", "polish", "translate", "grammar", "continue":
+	default:
+		return "", invalid("invalid inline action")
+	}
+	if request.Scope.DocumentID != "" && request.Scope.DocumentID != request.Target.DocumentID {
+		return "", invalid("inline target belongs to a different document")
+	}
+	d, _, source, err := inlineSource(ctx, a.workspace.store, request.Target)
+	if err != nil {
+		return "", err
+	}
+	scope := ai.Scope{ProjectID: d.ProjectID, DocumentID: d.ID}
+	if request.Scope.ProjectID != "" && request.Scope.ProjectID != scope.ProjectID {
+		return "", invalid("inline target belongs to a different project")
+	}
+	writingContext, err := a.writingContext(ctx, scope)
+	if err != nil {
+		return "", err
+	}
+	// Copy the selection before retaining it as the review target.
+	target := request.Target
+	if target.Selection != nil {
+		selection := *target.Selection
+		target.Selection = &selection
+	}
+	return a.runner.Start(ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
+		Prompt: ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source), ReviewTarget: target})
+}
+
+func (a *AI) CancelRun(id string) error        { return a.runner.Cancel(id) }
+func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }
+
+func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) (model.Document, error) {
+	target, err := a.runner.ReviewTarget(request.RunID)
+	if err != nil {
+		return model.Document{}, err
+	}
+	reviewed, ok := target.(InlineTarget)
+	if !ok {
+		return model.Document{}, invalid("AI run has no inline review")
+	}
+	return a.workspace.applyInline(ctx, reviewed, request.Text)
+}
+
+func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string) (model.Document, error) {
+	var result model.Document
+	if !utf8.ValidString(accepted) || len(accepted) > 2<<20 {
+		return result, invalid("invalid replacement text")
+	}
+	err := w.mutate(ctx, "apply_inline_action", func(tx *store.Store, event *changeSet) error {
+		doc, section, _, err := inlineSource(ctx, tx, target)
+		if err != nil {
+			return err
+		}
+		snapshot, err := tx.CreateSnapshot(ctx, doc.ID, target.Version, "Before inline AI edit", model.RevisionAI)
+		if err != nil {
+			return err
+		}
+		if section == nil {
+			doc.Body = replaceSelection(doc.Body, accepted, target.Selection)
+			result, err = tx.UpdateDocument(ctx, doc, target.Version)
+		} else {
+			section.Body = replaceSelection(section.Body, accepted, target.Selection)
+			result, err = tx.UpdateSection(ctx, *section, target.Version)
+			event.entity(section.ID, 0)
+		}
+		if err != nil {
+			return err
+		}
+		event.document(result)
+		event.entity(snapshot.ID, 0)
+		return nil
+	})
+	return result, err
+}
+
+func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingContext, error) {
+	var c ai.WritingContext
+	var styleID *string
+	if scope.DocumentID != "" {
+		doc, err := a.workspace.GetDocument(ctx, scope.DocumentID)
+		if err != nil {
+			return c, err
+		}
+		if doc.ProjectID != scope.ProjectID {
+			return c, invalid("document belongs to a different project")
+		}
+		styleID = doc.StyleID
+	}
+	var projectID *string
+	if scope.ProjectID != "" {
+		project, err := a.workspace.GetProject(ctx, scope.ProjectID)
+		if err != nil {
+			return c, err
+		}
+		if styleID == nil {
+			styleID = project.DefaultStyleID
+		}
+		projectID = &scope.ProjectID
+	}
+	if styleID != nil {
+		style, err := a.workspace.GetStyle(ctx, *styleID)
+		if err != nil {
+			return c, err
+		}
+		c.Style = &style
+	}
+	var err error
+	c.Glossary, err = a.workspace.ListGlossary(ctx, projectID)
+	if err != nil {
+		return c, err
+	}
+	c.References, err = a.workspace.ListReferences(ctx, projectID)
+	return c, err
+}
+
+func inlineSource(ctx context.Context, db *store.Store, target InlineTarget) (model.Document, *model.Section, string, error) {
+	doc, err := db.GetDocument(ctx, target.DocumentID)
+	if err != nil {
+		return doc, nil, "", err
+	}
+	if doc.Version != target.Version {
+		return doc, nil, "", &model.Error{Code: model.ErrConflict, Message: "document changed since the inline target was captured"}
+	}
+	body := doc.Body
+	var section *model.Section
+	if target.SectionID != "" {
+		s, err := db.GetSection(ctx, target.SectionID)
+		if err != nil {
+			return doc, nil, "", err
+		}
+		if s.DocumentID != doc.ID {
+			return doc, nil, "", invalid("section belongs to a different document")
+		}
+		body = s.Body
+		section = &s
+	}
+	if selection := target.Selection; selection != nil {
+		start, end, ok := selectionBounds(body, selection.Start, selection.End)
+		if !ok || textareaText(body[start:end]) != selection.Text {
+			return doc, nil, "", invalid("selection does not match the saved text")
+		}
+		body = body[start:end]
+	}
+	return doc, section, body, nil
+}
+
+func replaceSelection(body, text string, selection *InlineSelection) string {
+	if selection == nil {
+		return text
+	}
+	start, end, _ := selectionBounds(body, selection.Start, selection.End)
+	return body[:start] + text + body[end:]
+}
+
+// Textarea selection offsets are UTF-16 code units. Reject offsets that split a surrogate pair.
+func selectionBounds(text string, start, end int) (int, int, bool) {
+	if start < 0 || end < start {
+		return 0, 0, false
+	}
+	first, units := -1, 0
+	for index := 0; index <= len(text); {
+		if units == start {
+			first = index
+		}
+		if units == end {
+			return first, index, first >= 0
+		}
+		if index == len(text) {
+			break
+		}
+		r, size := utf8.DecodeRuneInString(text[index:])
+		if r == '\r' && index+size < len(text) && text[index+size] == '\n' {
+			size++
+		}
+		index += size
+		units++
+		if r > 0xffff {
+			units++
+		}
+	}
+	return 0, 0, false
+}
+
+var textareaNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func textareaText(text string) string { return textareaNewlines.Replace(text) }

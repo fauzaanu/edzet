@@ -1,0 +1,301 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"dives/internal/ai"
+	"dives/internal/app"
+	"dives/internal/model"
+	"dives/internal/store"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func testWorkspace(t *testing.T, dir string) (*app.Workspace, *app.Exports, <-chan app.WorkspaceChangedEvent) {
+	t.Helper()
+	db, err := store.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	changes := make(chan app.WorkspaceChangedEvent, 16)
+	w := app.NewWorkspace(db, app.EventPublisher(func(event app.WorkspaceChangedEvent) { changes <- event }))
+	return w, app.NewExports(w, dir), changes
+}
+
+func connect(t *testing.T, transport sdk.Transport) *sdk.ClientSession {
+	t.Helper()
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func stdio(t *testing.T, dir string) *sdk.ClientSession {
+	t.Helper()
+	clientInput, serverOutput := io.Pipe()
+	serverInput, clientOutput := io.Pipe()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStdio(ctx, dir, &sdk.IOTransport{Reader: serverInput, Writer: serverOutput})
+		_ = serverOutput.Close()
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = clientOutput.Close()
+		_ = clientInput.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("stdio did not stop")
+		}
+	})
+	return connect(t, &sdk.IOTransport{Reader: clientInput, Writer: clientOutput})
+}
+
+func overHTTP(t *testing.T, url, token string) *sdk.ClientSession {
+	t.Helper()
+	return connect(t, &sdk.StreamableClientTransport{Endpoint: url, DisableStandaloneSSE: true, MaxRetries: -1,
+		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: bearerTransport{token, &http.Transport{}}}})
+}
+
+func catalog(t *testing.T, s *sdk.ClientSession) map[string]string {
+	t.Helper()
+	result := map[string]string{}
+	cursor := ""
+	for {
+		tools, err := s.ListTools(t.Context(), &sdk.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range tools.Tools {
+			data, err := json.Marshal(tool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result[tool.Name] = string(data)
+		}
+		cursor = tools.NextCursor
+		if cursor == "" {
+			return result
+		}
+	}
+}
+
+func call(t *testing.T, s *sdk.ClientSession, name, args string) *sdk.CallToolResult {
+	t.Helper()
+	result, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "dives_" + name, Arguments: json.RawMessage(args)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func successful(t *testing.T, s *sdk.ClientSession, name, args string) []byte {
+	t.Helper()
+	result := call(t, s, name, args)
+	if result.IsError {
+		t.Fatalf("%s returned %v", name, result.Content[0].(*sdk.TextContent).Text)
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestCatalogAuthAndOwnerProxy(t *testing.T) {
+	dir := t.TempDir()
+	lease, err := app.AcquireOwner(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	w, exports, changes := testWorkspace(t, dir)
+	loop, err := StartLoopback(w, exports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	if err := lease.Publish(loop.URL, loop.Token); err != nil {
+		t.Fatal(err)
+	}
+	stat, err := os.Stat(filepath.Join(dir, "workspace-owner.json"))
+	if err != nil || stat.Mode().Perm() != 0600 {
+		t.Fatalf("unsafe descriptor permissions: %v", err)
+	}
+	if _, err := app.AcquireOwner(dir); !errors.Is(err, model.ErrBusy) {
+		t.Fatalf("second owner: %v", err)
+	}
+
+	httpSession := overHTTP(t, loop.URL, loop.Token)
+	proxySession := stdio(t, dir)
+	standaloneDir := t.TempDir()
+	standaloneSession := stdio(t, standaloneDir)
+	if _, err := app.AcquireOwner(standaloneDir); !errors.Is(err, model.ErrBusy) {
+		t.Fatalf("desktop could acquire standalone workspace: %v", err)
+	}
+	actual := catalog(t, httpSession)
+	const expected = `get_workspace list_projects get_project create_project update_project delete_project
+ list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
+ list_documents get_document create_document update_document move_document reorder_documents delete_document
+ get_letter update_letter get_outline update_outline
+ list_sections get_section create_section update_section move_section reorder_sections delete_section
+ list_templates get_template create_template update_template delete_template apply_template
+ list_styles get_style create_style update_style delete_style
+ list_glossary get_glossary_entry create_glossary_entry update_glossary_entry delete_glossary_entry
+ list_references get_reference create_reference update_reference delete_reference
+ list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch`
+	if len(actual) != len(strings.Fields(expected)) {
+		t.Fatalf("got %d tools", len(actual))
+	}
+	for _, name := range strings.Fields(expected) {
+		if _, ok := actual["dives_"+name]; !ok {
+			t.Errorf("missing tool %s", name)
+		}
+	}
+	for _, session := range []*sdk.ClientSession{proxySession, standaloneSession} {
+		if got := catalog(t, session); !reflect.DeepEqual(actual, got) {
+			t.Fatal("stdio catalog or schema differs from HTTP")
+		}
+		if got := successful(t, session, "get_workspace", "{}"); !reflect.DeepEqual(got, successful(t, httpSession, "get_workspace", "{}")) {
+			t.Fatal("workspace result differs")
+		}
+	}
+	var project model.Project
+	if err := json.Unmarshal(successful(t, proxySession, "create_project", `{"name":"MCP project"}`), &project); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-changes:
+		if event.Operation != "create_project" || event.Versions[project.ID] != project.Version {
+			t.Fatalf("unexpected workspace event %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("proxied mutation did not publish workspace change")
+	}
+	successful(t, httpSession, "get_project", `{"id":"`+project.ID+`"}`)
+	var style model.StyleProfile
+	if err := json.Unmarshal(successful(t, proxySession, "create_style", `{"name":"Shared style","register":"formal"}`), &style); err != nil {
+		t.Fatal(err)
+	}
+	successful(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"defaultStyleId":"`+style.ID+`"}`)
+	var cleared model.Project
+	if err := json.Unmarshal(successful(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":2,"defaultStyleId":null}`), &cleared); err != nil {
+		t.Fatal(err)
+	}
+	if cleared.DefaultStyleID != nil || cleared.Name != project.Name {
+		t.Fatal("nullable patch failed to clear only the supplied field")
+	}
+	successful(t, httpSession, "list_folders", `{"projectId":"`+project.ID+`","limit":1}`)
+	if got := call(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"name":"Stale"}`); !got.IsError {
+		t.Fatal("stale update succeeded")
+	}
+
+	for _, tt := range []struct {
+		name, host, origin, token string
+		status                    int
+	}{
+		{"missing", "", "", "", http.StatusUnauthorized},
+		{"invalid", "", "", strings.Repeat("a", 64), http.StatusUnauthorized},
+		{"host", "external.example", "", loop.Token, http.StatusForbidden},
+		{"origin", "", "https://external.example", loop.Token, http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, loop.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.host != "" {
+				req.Host = tt.host
+			}
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			if tt.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tt.token)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			if res.StatusCode != tt.status || res.Header.Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("unexpected status %d", res.StatusCode)
+			}
+		})
+	}
+}
+
+func TestScopedActivityAndStaleOwner(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "workspace-owner.json"), []byte(`{"pid":2147483647,"url":"stale"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ReadOwner(dir); err == nil {
+		t.Fatal("dead PID accepted")
+	}
+	lease, err := app.AcquireOwner(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Close() })
+	d, err := app.ReadOwner(dir)
+	if err != nil || d.PID != os.Getpid() || d.URL != "" {
+		t.Fatalf("stale descriptor was not replaced: %v", err)
+	}
+	if err := RunStdio(t.Context(), dir, nil); !errors.Is(err, model.ErrBusy) {
+		t.Fatalf("standalone busy: %v", err)
+	}
+	w, exports, _ := testWorkspace(t, dir)
+	loop, err := StartLoopback(w, exports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	events := make(chan ai.Event, 8)
+	access, revoke := loop.Grant(t.Context(), true, func(e ai.Event) { events <- e })
+	defer revoke()
+	session := overHTTP(t, access.URL, access.Token)
+	if _, ok := catalog(t, session)["dives_create_project"]; ok {
+		t.Fatal("inline catalog advertises writes")
+	}
+	successful(t, session, "get_workspace", "{}")
+	for _, status := range []string{"Running", "Done"} {
+		e := <-events
+		if e.ToolName != "dives_get_workspace" || e.Status != status || e.CallID == "" {
+			t.Fatalf("unexpected activity %#v", e)
+		}
+	}
+	result := call(t, session, "get_project", `{"id":"`+access.Token+`"}`)
+	if !result.IsError {
+		t.Fatal("expected failed lookup")
+	}
+	first, last := <-events, <-events
+	if first.CallID != last.CallID || last.Status != "Failed" || strings.Contains(first.Arguments, access.Token) {
+		t.Fatal("failed activity did not correlate or redact")
+	}
+	revoke()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, access.URL, nil)
+	req.Header.Set("Authorization", "Bearer "+access.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatal("revoked capability accepted")
+	}
+}
