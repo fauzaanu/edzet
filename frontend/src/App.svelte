@@ -2,11 +2,9 @@
   import { i18n, t } from './lib/i18n.svelte'
   import { Columns2, Eye, Keyboard, PenLine } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
-  import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
-  import type { InlineSelection } from './lib/api/ai'
+  import { inlineActions } from './lib/ai/InlineReview.svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import { writingView } from './lib/editor/viewMode.svelte'
-  import { readSelection } from './lib/editor/selection'
   import Setup from './lib/modals/Setup.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
@@ -29,7 +27,7 @@
   let sidebar = $state<HTMLElement>()
   let tree = $state(true)
   let phoneticError = $state('')
-  let inline = $state<{ documentId: string; sectionId: string; selection: InlineSelection | null; initialAction: InlineAction } | null>(null)
+  let writingEditor: ReturnType<typeof ThaanaEditor> | undefined = $state()
   const titles = $derived({
     style: t('manageStyles'), glossary: t('glossary'), references: t('references'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
@@ -59,18 +57,6 @@
     }
   }
 
-  async function openInline(initialAction: InlineAction) {
-    const documentId = editor.draft?.document.id
-    if (!documentId) return
-    const textarea = document.querySelector<HTMLTextAreaElement>('.canvas .thaana-canvas')
-    const selected = textarea && writingView.mode !== 'preview' ? readSelection(textarea) : null
-    const selection = selected && selected.start !== selected.end
-      ? { start: selected.start, end: selected.end, text: selected.text } : null
-    if (!assistant.harnesses) await assistant.detect()
-    if (editor.draft?.document.id !== documentId) return
-    if (assistant.defaultProvider) inline = { documentId, sectionId: '', selection, initialAction }
-    else panel = 'setup'
-  }
   const close = () => { panel = null }
 
   async function openWorkspace() {
@@ -88,7 +74,7 @@
   async function shortcuts(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 'e' && (event.metaKey || event.ctrlKey) &&
         !event.altKey && !event.shiftKey && !event.isComposing && editor.draft &&
-        !panel && !inline && !editor.locked && !studio.switching &&
+        !panel && !editor.inlinePaused && !editor.locked && !studio.switching &&
         !(event.target instanceof HTMLInputElement)) {
       event.preventDefault()
       if (event.repeat) return
@@ -148,7 +134,7 @@
                 </div>
                 <div class="inline-actions" role="group" aria-label={t('writingTools')}>
                   {#each inlineActions as action}
-                    <button class="ghost" type="button" title={t(action.title)} onclick={() => openInline(action.id)}>
+                    <button class="ghost" type="button" title={t(action.title)} disabled={editor.inlinePaused} onclick={() => void writingEditor?.openInline(action.id)}>
                       {t(action.label)}
                     </button>
                   {/each}
@@ -156,7 +142,7 @@
               </div>
               {#if phoneticError}<p class="error" role="alert">{phoneticError}</p>{/if}
             </div>
-            <ThaanaEditor documentId={document.id} value={document.body}
+            <ThaanaEditor bind:this={writingEditor} documentId={document.id} value={document.body}
               oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
           </fieldset>
         {/key}
@@ -173,10 +159,6 @@
       {/if}
     </main>
   </div>
-
-  {#if inline}
-    <InlineReview {...inline} onclose={() => { inline = null }} />
-  {/if}
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>

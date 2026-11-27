@@ -9,6 +9,7 @@ export interface Event {
     "kind": string;
     "status"?: string;
     "text"?: string;
+    "truncated"?: boolean;
     "callId"?: string;
     "toolName"?: string;
     "arguments"?: string;

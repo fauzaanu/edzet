@@ -12,6 +12,7 @@ class Editor {
   error = $state('')
   saving = $state(false)
   locked = $state(false)
+  inlinePaused = $state(false)
   revisions = $state<Revision[]>([])
   revisionDocumentId: string | null = null
   dirty = $derived(!!this.draft && !!this.saved && changed(documentFields(this.draft.document), documentFields(this.saved.document)))
@@ -47,13 +48,14 @@ class Editor {
 
   private schedule() {
     clearTimeout(this.timer)
-    if (!this.conflict) this.timer = setTimeout(() => void this.flush(), 550)
+    if (!this.conflict && !this.inlinePaused) this.timer = setTimeout(() => void this.flush(), 550)
   }
 
   flush(): Promise<boolean> {
     clearTimeout(this.timer)
     if (this.pending) return this.pending
     if (this.conflict) return Promise.resolve(false)
+    if (this.inlinePaused) return Promise.resolve(!this.dirty)
     if (!this.dirty) return Promise.resolve(true)
     return this.run(async () => {
       while (this.dirty && this.draft && this.saved) {
@@ -110,7 +112,7 @@ class Editor {
       return
     }
     if (remote && remote.document.version <= base.document.version) return
-    if (this.dirty || this.conflict) this.conflict = true
+    if (this.dirty || this.conflict || this.inlinePaused) this.conflict = true
     else this.load(remote)
   }
 
@@ -146,8 +148,30 @@ class Editor {
 
   async mutate(action: (document: Document) => Promise<Document | void>, refresh = false) {
     const id = this.draft?.document.id
-    if (!await this.flush() || !id || this.saved?.document.id !== id || this.pending || this.locked) return false
+    if (!await this.flush() || !id || this.saved?.document.id !== id || this.inlinePaused) return false
+    return this.mutateSaved(action, refresh)
+  }
+
+  async pauseForInline(documentId: string) {
+    if (!await this.flush() || this.draft?.document.id !== documentId ||
+        this.pending || this.locked || this.conflict || this.inlinePaused) return false
+    this.inlinePaused = true
+    return true
+  }
+
+  applyInline(action: (document: Document) => Promise<Document>) {
+    if (!this.inlinePaused || this.conflict) return Promise.resolve(false)
+    return this.mutateSaved(action, false)
+  }
+
+  resumeAfterInline() {
+    this.inlinePaused = false
+    if (this.dirty) this.schedule()
+  }
+
+  private async mutateSaved(action: (document: Document) => Promise<Document | void>, refresh: boolean) {
     const base = this.saved
+    if (!base || this.pending || this.locked) return false
     this.locked = true
     try {
       return await this.run(async () => {

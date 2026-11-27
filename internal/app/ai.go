@@ -44,6 +44,8 @@ type InlineRequest struct {
 type ApplyInlineRequest struct {
 	RunID string `json:"runId"`
 	Text  string `json:"text"`
+	// ReplaceBody includes manual canvas edits outside the original selection.
+	ReplaceBody bool `json:"replaceBody,omitempty"`
 }
 
 type AI struct {
@@ -126,10 +128,10 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 	if !ok {
 		return model.Document{}, invalid("AI run has no inline review")
 	}
-	return a.workspace.applyInline(ctx, reviewed, request.Text)
+	return a.workspace.applyInline(ctx, reviewed, request.Text, request.ReplaceBody)
 }
 
-func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string) (model.Document, error) {
+func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string, replaceBody bool) (model.Document, error) {
 	var result model.Document
 	if !utf8.ValidString(accepted) || len(accepted) > 2<<20 {
 		return result, invalid("invalid replacement text")
@@ -143,11 +145,15 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		if err != nil {
 			return err
 		}
+		selection := target.Selection
+		if replaceBody {
+			selection = nil
+		}
 		if section == nil {
-			doc.Body = replaceSelection(doc.Body, accepted, target.Selection)
+			doc.Body = replaceSelection(doc.Body, accepted, selection)
 			result, err = tx.UpdateDocument(ctx, doc, target.Version)
 		} else {
-			section.Body = replaceSelection(section.Body, accepted, target.Selection)
+			section.Body = replaceSelection(section.Body, accepted, selection)
 			result, err = tx.UpdateSection(ctx, *section, target.Version)
 			event.entity(section.ID, 0)
 		}

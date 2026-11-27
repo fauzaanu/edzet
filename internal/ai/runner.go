@@ -153,7 +153,8 @@ func (r *Runner) emit(id string, event Event) {
 			r.active[key] = state
 		}
 	}
-	if event.Kind == "response" {
+	if event.Kind == "response" && len(event.Text) > 16<<10 {
+		event.Truncated = true
 		event.Text = bounded(event.Text, 16<<10)
 	}
 	if len(state.Events) == eventLimit {
@@ -289,7 +290,8 @@ func (r *Runner) ReviewTarget(id string) (any, error) {
 	if state == nil {
 		return nil, &model.Error{Code: model.ErrNotFound, Message: "AI run not found"}
 	}
-	if state.Status != "done" || state.target == nil {
+	reviewable := state.Status == "done" || (state.Status == "cancelled" && strings.TrimSpace(state.Text) != "")
+	if !reviewable || state.target == nil {
 		return nil, &model.Error{Code: model.ErrValidation, Message: "a completed inline run is required"}
 	}
 	return state.target, nil

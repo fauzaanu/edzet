@@ -1,4 +1,4 @@
-import { providers, type AIChoice } from '../ai/providers'
+import type { AIChoice } from '../ai/providers'
 
 export type CaretAnchor = { x: number; top: number; bottom: number }
 
@@ -25,15 +25,6 @@ export function slashAt(value: string, caret: number) {
   const match = ai ?? command
   if (!match || (value[caret] && !/\s/.test(value[caret]))) return null
   return { start: caret - match[1].length, end: caret, text: match[1], ai: !!ai }
-}
-
-export function parseAI(text: string) {
-  const input = text.trimStart()
-  const first = /^\S+/.exec(input)?.[0] ?? ''
-  const provider = providers.find(item => item.token === first.toLowerCase())
-  if (!provider || input.length === first.length) return { input, provider: undefined, token: first }
-  const modelInput = input.slice(first.length).trimStart()
-  return { input: modelInput, provider, token: /^\S+/.exec(modelInput)?.[0] ?? '' }
 }
 
 export function matchingModels<T extends { id: string }>(models: readonly T[], query: string) {

@@ -21,6 +21,7 @@ type Event struct {
 	Kind      string `json:"kind"`
 	Status    string `json:"status,omitempty"`
 	Text      string `json:"text,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
 	CallID    string `json:"callId,omitempty"`
 	ToolName  string `json:"toolName,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
@@ -190,6 +191,7 @@ func (s *stream) updateThinking(text, delta string) {
 }
 
 func (s *stream) cleanPartial(text string) string {
+	text = s.redact(text)
 	// Hold back a trailing fragment of the bearer until later deltas identify it.
 	for n := min(len(s.token)-1, len(text)); n > 0; n-- {
 		if strings.HasSuffix(text, s.token[:n]) {
@@ -197,7 +199,7 @@ func (s *stream) cleanPartial(text string) string {
 			break
 		}
 	}
-	return s.redact(text)
+	return text
 }
 
 func (s *stream) flush() {

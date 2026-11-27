@@ -74,9 +74,9 @@ class Assistant {
   connect() {
     const unsubscribe = onRunEvent(event => {
       const run = this.runs[event.runId]
-      if (!run || event.sequence <= run.sequence) return
+      if (!run || run.settled || event.sequence <= run.sequence) return
       if (event.sequence === run.sequence + 1) this.consume(run, event)
-      if (event.sequence > run.sequence || !activeRun(run.status)) void this.reconcile(run.id)
+      if (event.sequence > run.sequence || event.truncated || !activeRun(run.status)) void this.reconcile(run.id)
     })
     // Recover a missed final event even if the CLI produces no further events.
     const timer = setInterval(() => {
@@ -189,7 +189,8 @@ class Assistant {
       run.status = event.status ?? run.status
       if (event.status === 'failed') run.error = event.text ?? 'AI run failed.'
     } else if (event.kind === 'response') {
-      run.text = event.text ?? ''
+      const text = event.text ?? ''
+      if (!event.truncated || !run.text.startsWith(text)) run.text = text
     } else if (event.kind === 'thinking' && event.text?.trim() && event.text.trim() !== 'Process step') {
       const previous = run.activity.at(-1)
       const extendsThinking = event.text.startsWith(run.thinking)

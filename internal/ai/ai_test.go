@@ -112,7 +112,8 @@ func TestPromptContextAndNestedRedaction(t *testing.T) {
 
 func TestAntigravityStreamAndSplitToken(t *testing.T) {
 	var events []Event
-	token := NewToken()
+	// The full token also ends in a prefix. Redact it before stripping suffix fragments.
+	token := "a" + strings.Repeat("b", 62) + "a"
 	stream := newStream("antigravity", token, func(event Event) { events = append(events, event) })
 	for _, line := range []string{
 		`{"event":"tool_call","tool_call":{"name":"call_mcp_tool","arguments":{"tool_name":"dives_get_document"}}}`,

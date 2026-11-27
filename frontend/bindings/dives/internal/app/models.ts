@@ -8,6 +8,11 @@ import * as ai$0 from "../ai/models.js";
 export interface ApplyInlineRequest {
     "runId": string;
     "text": string;
+
+    /**
+     * ReplaceBody includes manual canvas edits outside the original selection.
+     */
+    "replaceBody"?: boolean;
 }
 
 export interface ChatRequest {
