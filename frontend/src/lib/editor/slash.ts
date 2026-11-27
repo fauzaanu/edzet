@@ -5,22 +5,22 @@ export type CaretAnchor = { x: number; top: number; bottom: number }
 export function popoverPosition(anchor: CaretAnchor, rtl: boolean, width: number, height: number,
   viewportWidth: number, viewportHeight: number) {
   const margin = 8
-  const topEdge = Math.max(margin, Math.min(anchor.top, viewportHeight - margin))
-  const bottomEdge = Math.max(topEdge, Math.min(anchor.bottom, viewportHeight - margin))
-  const below = viewportHeight - bottomEdge - margin * 2
-  const above = topEdge - margin * 2
-  const opensBelow = below >= height || below >= above
+  const below = anchor.bottom + margin
+  const above = anchor.top - margin - height
+  const maxTop = viewportHeight - height - margin
   return {
     left: Math.max(margin, Math.min(anchor.x - (rtl ? width : 0), viewportWidth - width - margin)),
-    top: opensBelow ? bottomEdge + margin + 'px' : 'auto',
-    bottom: opensBelow ? 'auto' : viewportHeight - topEdge + margin + 'px',
-    maxHeight: Math.max(0, opensBelow ? below : above),
+    top: Math.max(margin, Math.min(below > maxTop && above >= margin ? above : below, maxTop)),
   }
+}
+
+export function showInTopLayer(node: HTMLElement) {
+  node.showPopover()
 }
 
 export function slashAt(value: string, caret: number) {
   const before = value.slice(caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1, caret)
-  const ai = /(?:^|\s)(\/ai[ \t]+[\s\S]*)$/i.exec(before)
+  const ai = /(?:^|\s)(\/ai[ \t]+)$/i.exec(before)
   const command = /(?:^|\s)(\/[a-z0-9]*)$/i.exec(before)
   const match = ai ?? command
   if (!match || (value[caret] && !/\s/.test(value[caret]))) return null
@@ -28,7 +28,7 @@ export function slashAt(value: string, caret: number) {
 }
 
 export function parseAI(text: string) {
-  const input = text.slice(3).trimStart()
+  const input = text.trimStart()
   const first = /^\S+/.exec(input)?.[0] ?? ''
   const provider = providers.find(item => item.token === first.toLowerCase())
   if (!provider || input.length === first.length) return { input, provider: undefined, token: first }

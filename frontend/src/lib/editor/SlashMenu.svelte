@@ -30,10 +30,10 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { tick } from 'svelte'
-  import { popoverPosition, type CaretAnchor } from './slash'
+  import { tick, type Snippet } from 'svelte'
+  import { popoverPosition, showInTopLayer, type CaretAnchor } from './slash'
 
-  let { id, items, active, anchor, rtl, viewportWidth, viewportHeight, hint, onpick }: {
+  let { id, items, active, anchor, rtl, viewportWidth, viewportHeight, hint, commandBar, onpick }: {
     id: string
     items: SlashItem[]
     active: number
@@ -42,18 +42,21 @@
     viewportWidth: number
     viewportHeight: number
     hint: string
+    commandBar?: Snippet
     onpick: (index: number) => void
   } = $props()
 
-  let width = $state(0)
-  let list: HTMLDivElement
-  let position = $derived(popoverPosition(anchor, rtl, width, 304, viewportWidth, viewportHeight))
+  let size = $state<readonly ResizeObserverSize[]>()
+  let list = $state<HTMLDivElement>()
+  let position = $derived(popoverPosition(anchor, rtl, size?.[0]?.inlineSize ?? 0,
+    size?.[0]?.blockSize ?? 0, viewportWidth, viewportHeight))
 
   $effect(() => {
     const index = active
+    const item = items[index]
     void tick().then(() => {
       const option = list?.children[index]
-      if (!(option instanceof HTMLElement)) return
+      if (!list || !item || !(option instanceof HTMLElement)) return
       const top = option.offsetTop
       if (top < list.scrollTop) list.scrollTop = top
       else if (top + option.offsetHeight > list.scrollTop + list.clientHeight) {
@@ -63,36 +66,35 @@
   })
 </script>
 
-<div class="slash-menu" bind:offsetWidth={width} style:left={position.left + 'px'}
-  style:top={position.top} style:bottom={position.bottom}
-  style:max-height={Math.min(304, position.maxHeight) + 'px'}>
-  <div class="options" {id} role="listbox" aria-label={t('slashCommands')} bind:this={list}>
-    {#each items as item, index (item.token)}
-      <button type="button" id={id + '-' + index} role="option" aria-selected={index === active}
-        aria-disabled={item.disabled || undefined} tabindex="-1" title={item.token}
-        onmousedown={event => event.preventDefault()} onclick={() => { if (!item.disabled) onpick(index) }}>
-        {#if item.icon}<item.icon size={16} strokeWidth={1.75} />{/if}
-        <span dir="auto">{item.label}</span>
-        {#if item.token !== item.label}<code dir="ltr">{item.token}</code>{/if}
-        {#if item.detail}<small>{item.detail}</small>{/if}
-      </button>
-    {/each}
-  </div>
+<div class="slash-menu" class:with-command={!!commandBar} dir="ltr" lang="en" popover="manual" use:showInTopLayer
+  bind:borderBoxSize={size} style:left={position.left + 'px'} style:top={position.top + 'px'}>
+  {@render commandBar?.()}
+  {#if items.length}
+    <div class="options" {id} role="listbox" aria-label={t('slashCommands', 'en')} bind:this={list}>
+      {#each items as item, index (item.token)}
+        <button type="button" id={id + '-' + index} role="option" aria-selected={index === active}
+          aria-disabled={item.disabled || undefined} tabindex="-1" title={item.token}
+          onmousedown={event => event.preventDefault()} onclick={() => { if (!item.disabled) onpick(index) }}>
+          {#if item.icon}<item.icon size={16} strokeWidth={1.75} />{/if}
+          <span dir="auto">{item.label}</span>
+          {#if item.token !== item.label}<code dir="ltr">{item.token}</code>{/if}
+          {#if item.detail}<small>{item.detail}</small>{/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if hint}<p>{hint}</p>{/if}
 </div>
 
 <style>
   .slash-menu {
-    position: fixed;
-    z-index: 5;
-    display: flex;
-    flex-direction: column;
     inline-size: min(21rem, calc(100vw - 16px));
-    min-block-size: 0;
-    overflow: hidden;
+    max-block-size: min(304px, calc(100vh - 16px));
     padding: 4px;
     font-size: .875rem;
   }
+  .slash-menu:popover-open { display: flex; flex-direction: column; }
+  .slash-menu.with-command { inline-size: min(29rem, calc(100vw - 16px)); }
   .options { position: relative; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
   button {
     display: flex;

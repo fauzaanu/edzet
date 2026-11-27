@@ -223,8 +223,6 @@ label input, label select, label textarea { color: var(--ink); }
   visibility: hidden;
   pointer-events: none;
 }
-/* Keep the final empty line in the measurement when the text ends with Enter. */
-.grow-text > .text-measure::after { content: "\200b"; }
 .writing-input {
   flex: 1 0 auto;
   font-family: var(--writing-font);
@@ -398,6 +396,11 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 }
 
 .slash-menu, .inline-ai-card {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-block-size: 0;
+  color: var(--ink);
   border: 1px solid var(--bezel);
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface) 90%, transparent);

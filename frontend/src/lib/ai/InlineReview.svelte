@@ -10,7 +10,7 @@
 </script>
 
 <script lang="ts">
-  import { t } from '../i18n.svelte'
+  import { t as translate } from '../i18n.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import { ai, type InlineSelection, type InlineTarget } from '../api/ai'
   import { errorMessage } from '../api/errors'
@@ -58,9 +58,17 @@
   const heading = $props.id()
   let reviewable = $derived(run?.settled && run.status === 'done')
 
+  function t(key: Parameters<typeof translate>[0]) {
+    return translate(key, slashRequest ? 'en' : undefined)
+  }
+
+  function focusHeading() {
+    void tick().then(() => reviewHeading?.focus({ preventScroll: true }))
+  }
+
   onMount(() => {
     if (slashRequest) {
-      reviewHeading?.focus({ preventScroll: true })
+      focusHeading()
       void start()
     } else if (harness) void assistant.discover(harness)
     return () => {
@@ -139,7 +147,7 @@
     showingDiff = false
     error = ''
     if (slashRequest) {
-      reviewHeading?.focus({ preventScroll: true })
+      focusHeading()
       void start()
     }
   }
@@ -152,7 +160,7 @@
 
 {#snippet review()}
   {#if !runId && slashRequest}
-    {#if starting}<RunActivity localized items={[]} live />{/if}
+    {#if starting}<RunActivity items={[]} live />{/if}
     <div class="toolbar">
       {#if !starting}<button onclick={retry}>{t('retry')}</button>{/if}
       <button class="ghost" onclick={() => onclose()}>{t('cancel')}</button>
@@ -197,7 +205,7 @@
     </form>
   {:else if run}
     <div class="review">
-      <RunActivity localized items={run.activity} live={activeRun(run.status) && !run.text} />
+      <RunActivity localized={!slashRequest} items={run.activity} live={activeRun(run.status) && !run.text} />
       {#if run.status === 'cancelled'}<p role="status">{t('stopped')}</p>{/if}
       {#if run.error || run.connectionError}<p role="alert">{run.error || run.connectionError}</p>{/if}
       {#if slashRequest || reviewable || run.text || edited !== null}

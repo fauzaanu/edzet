@@ -12,7 +12,7 @@
   import InlineReview from '../ai/InlineReview.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
-  import { matchingModels, parseAI, popoverPosition, slashAt, type CaretAnchor, type SlashRequest } from './slash'
+  import { matchingModels, parseAI, popoverPosition, showInTopLayer, slashAt, type CaretAnchor, type SlashRequest } from './slash'
 
   let { documentId, value, oninput, onsetup, label }: {
     documentId: string
@@ -32,34 +32,38 @@
   let active = $state(0)
   let dismissed = false
   let launching = false
+  let composing = $state(false)
+  let commandDraft = $state<{ text: string; offset: number; source: string; anchor: CaretAnchor } | null>(null)
+  let commandError = $state('')
   let inline = $state<{ request: SlashRequest; offset: number; source: string; anchor: CaretAnchor } | null>(null)
-  let parsed = $derived(slash?.ai ? parseAI(slash.text) : null)
-  let models = $derived(parsed?.provider ? [{ id: '', label: t('defaultModel') },
+  let parsed = $derived(commandDraft ? parseAI(commandDraft.text) : null)
+  let models = $derived(parsed?.provider ? [{ id: '', label: t('defaultModel', 'en') },
     ...(assistant.models[parsed.provider.id] ?? [])] : [])
   let filteredModels = $derived(parsed ? matchingModels(models, parsed.token) : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
   let items = $derived.by((): SlashItem[] => {
-    if (!slash || inline) return []
-    if (!parsed) return commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) }))
+    if (!parsed) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label, 'en') })) : []
     if (parsed.input.length > parsed.token.length) return []
     if (parsed.provider) return filteredModels.map(model => ({ token: model.id || 'default', label: model.label }))
     return providers.filter(item => item.token.startsWith(parsed.token.toLowerCase())).map(item => ({
       token: item.token, label: item.label,
-      detail: assistant.defaultProvider === item.id ? t('defaultModel') :
-        t(!assistant.harnesses ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing'),
+      detail: assistant.defaultProvider === item.id ? t('defaultModel', 'en') :
+        t(!assistant.harnesses ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing', 'en'),
       disabled: !assistant.available(item.id),
     }))
   })
   let activeItem = $derived(items[active] && !items[active].disabled ? active : items.findIndex(item => !item.disabled))
   let hint = $derived(parsed?.provider && assistant.available(parsed.provider.id) &&
-    !assistant.models[parsed.provider.id] ? t('checking') :
-    parsed && !parsed.provider && !parsed.token ? t('slashDefaultHint') : '')
-  let showSlash = $derived(!!slashAnchor && !!(items.length || hint) && !inline)
+    !assistant.models[parsed.provider.id] ? t('checking', 'en') :
+    parsed && !parsed.provider && !parsed.token ? t('slashDefaultHint', 'en') : '')
+  let menuAnchor = $derived(commandDraft?.anchor ?? slashAnchor)
+  let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline &&
+    !composing && writingView.mode !== 'preview')
   let viewportWidth = $state(window.innerWidth)
   let viewportHeight = $state(window.innerHeight)
-  let cardWidth = $state(0)
+  let cardSize = $state<readonly ResizeObserverSize[]>()
   let cardPosition = $derived(inline && popoverPosition(inline.anchor, writingView.direction === 'rtl',
-    cardWidth, 400, viewportWidth, viewportHeight))
+    cardSize?.[0]?.inlineSize ?? 0, cardSize?.[0]?.blockSize ?? 0, viewportWidth, viewportHeight))
 
   $effect(() => {
     const id = parsed?.provider?.id
@@ -89,7 +93,6 @@
   const shortcuts: Record<string, Format> = {
     b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', k: 'link',
   }
-  let composing = $state(false)
   let composingValue = $state('')
   let displayed = $derived(composing ? composingValue : value)
   let typed: { latin: string; start: number; end: number; value: string } | null = null
@@ -97,7 +100,8 @@
   let performingConversion = false
 
   function input(event: Event) {
-    if (composing || (event as InputEvent).isComposing) {
+    const { data, inputType, isComposing } = event as InputEvent
+    if (composing || isComposing) {
       composingValue = canvas.value
       return
     }
@@ -107,6 +111,7 @@
     }
     oninput(canvas.value)
     syncSlash(true)
+    if (slash?.ai && inputType === 'insertText' && data === ' ') beginCommand(slash)
     queuePosition()
   }
 
@@ -164,7 +169,7 @@
         slash = null
       }
     }
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+    if (slash && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       if (slashKey(event)) return
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return
@@ -211,7 +216,7 @@
 
   function syncSlash(edited = false) {
     if (edited) dismissed = false
-    const next = !dismissed && !inline && !composing && document.activeElement === canvas
+    const next = !dismissed && !commandDraft && !inline && !composing && document.activeElement === canvas
       && writingView.mode !== 'preview' && !canvas.matches(':disabled')
       && canvas.selectionStart === canvas.selectionEnd ? slashAt(canvas.value, canvas.selectionEnd) : null
     if ((next || slash) && (next?.start !== slash?.start || next?.text !== slash?.text)) {
@@ -226,40 +231,46 @@
     const range = document.createRange()
     range.setStart(node, offset)
     range.collapse(true)
-    const rect = range.getBoundingClientRect()
+    let rect = range.getBoundingClientRect()
+    if (!rect.height) {
+      // WebKit can omit a collapsed rectangle between bidi runs. Give the caret a measurable range.
+      node.insertData(offset, '\u200b')
+      range.setStart(node, offset)
+      range.setEnd(node, offset + 1)
+      rect = range.getBoundingClientRect()
+      node.deleteData(offset, 1)
+    }
+    const top = rect.top - canvas.scrollTop
+    const bottom = rect.bottom - canvas.scrollTop
     const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
-    if (!rect.height || rect.bottom < (pane?.top ?? 0) || rect.top > (pane?.bottom ?? viewportHeight)) return null
-    return { x: rect.x, top: rect.top, bottom: rect.bottom }
+    if (!rect.height || bottom < (pane?.top ?? 0) || top > (pane?.bottom ?? viewportHeight)) return null
+    return { x: rect.x - canvas.scrollLeft, top, bottom }
   }
 
   function pick(index: number) {
-    if (!slash || items[index]?.disabled) return
-    const { start, end } = slash
-    if (!parsed) {
-      const block = commandMatches[index]
-      if (!block) return
-      if (block.token === 'ai' && assistant.harnesses && !assistant.defaultProvider) {
-        dismissed = true
-        slash = null
-        onsetup()
-        return
-      }
-      // Markdown blocks need their own line when invoked after prose.
-      const line = canvas.value.slice(start === 0 ? 0 : canvas.value.lastIndexOf('\n', start - 1) + 1, start)
-      const prefix = block.token !== 'ai' && block.token !== 'highlight' && line.trim() ? '\n' : ''
-      const text = prefix + block.text
-      const from = 'from' in block ? prefix.length + block.from : text.length
-      replaceText({ start, end, text, from, to: 'to' in block ? prefix.length + block.to : from })
+    const item = items[index]
+    if (!item || item.disabled) return
+    if (commandDraft && parsed) {
+      updateCommand((parsed.provider ? parsed.provider.token + ' ' : '') + item.token + ' ')
       return
     }
-    const token = items[index]?.token
-    if (!token) return
-    const text = '/ai ' + (parsed.provider ? parsed.provider.token + ' ' : '') + token + ' '
-    replaceText({ start, end, text, from: text.length, to: text.length })
+    if (!slash) return
+    const { start, end } = slash
+    const block = commandMatches[index]
+    if (!block) return
+    if (block.token === 'ai') {
+      beginCommand(slash)
+      return
+    }
+    // Markdown blocks need their own line when invoked after prose.
+    const line = canvas.value.slice(start === 0 ? 0 : canvas.value.lastIndexOf('\n', start - 1) + 1, start)
+    const prefix = block.token !== 'highlight' && line.trim() ? '\n' : ''
+    const text = prefix + block.text
+    const from = 'from' in block ? prefix.length + block.from : text.length
+    replaceText({ start, end, text, from, to: 'to' in block ? prefix.length + block.to : from })
   }
 
   function slashKey(event: KeyboardEvent) {
-    if (!slash) return false
     const usable = items.map((item, index) => item.disabled ? -1 : index).filter(index => index >= 0)
     if (usable.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
@@ -275,26 +286,77 @@
       if (!event.repeat) pick(choice)
       return true
     }
-    if (event.key === 'Enter' && (parsed || slash.text.toLowerCase() === '/ai')) {
-      event.preventDefault()
-      if (!event.repeat) void launchAI(slash)
-      return true
-    }
     return false
   }
 
-  async function launchAI(trigger: NonNullable<typeof slash>) {
-    if (launching || inline) return
-    launching = true
+  function beginCommand(trigger: NonNullable<typeof slash>) {
+    const { start, end } = trigger
+    const position = caretAnchor(start) ?? slashAnchor
+    if (!position) return
     const before = canvas.value
+    commandDraft = { text: '', offset: start,
+      source: before.slice(0, start) + before.slice(end), anchor: position }
+    commandError = ''
+    replaceText({ start, end, text: '', from: 0, to: 0 })
+  }
+
+  function updateCommand(text: string) {
+    if (!commandDraft) return
+    commandDraft.text = text
+    commandError = ''
+    active = 0
+  }
+
+  function closeCommand(restoreFocus: boolean) {
+    if (!commandDraft) return
+    const { offset, source } = commandDraft
+    commandDraft = null
+    if (restoreFocus && canvas.isConnected && !canvas.matches(':disabled')) {
+      canvas.focus({ preventScroll: true })
+      if (canvas.value === source) canvas.setSelectionRange(offset, offset)
+    }
+  }
+
+  function focusCommand(node: HTMLInputElement) {
+    void tick().then(() => {
+      if (node.isConnected) {
+        node.focus({ preventScroll: true })
+        node.setSelectionRange(node.value.length, node.value.length)
+      }
+    })
+  }
+
+  function commandKey(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeCommand(true)
+      return
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || slashKey(event)) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (!event.repeat) void launchAI()
+    }
+  }
+
+  async function launchAI() {
+    const draft = commandDraft
+    if (!draft || launching || inline || !draft.text.trim()) return
+    if (canvas.value !== draft.source) {
+      commandError = t('inlineSelectionChanged', 'en')
+      return
+    }
+    launching = true
+    const text = draft.text
+    const source = draft.source
     try {
       if (!assistant.defaultProvider) await assistant.detect()
       if (!sameTrigger()) return
-      const input = parseAI(trigger.text)
+      const input = parseAI(text)
       const harness = input.provider?.id ?? assistant.defaultProvider
       if (!harness || !assistant.available(harness)) {
-        dismissed = true
-        slash = null
+        closeCommand(false)
         onsetup()
         return
       }
@@ -310,27 +372,21 @@
             ? matchingModels(modelChoices, token)[0] : undefined)
         : undefined
       if (input.provider && match && input.input.length === input.token.length) {
-        const text = '/ai ' + input.provider.token + ' ' + (match.id || 'default') + ' '
-        replaceText({ start: trigger.start, end: trigger.end, text, from: text.length, to: text.length })
+        updateCommand(input.provider.token + ' ' + (match.id || 'default') + ' ')
         return
       }
       const prompt = (match ? input.input.slice(input.token.length) : input.input).trim()
       if (!prompt) return
-      const position = caretAnchor(trigger.end) ?? slashAnchor
-      if (!position) return
-      const offset = trigger.start
       const model = match?.id ?? (input.provider ? '' : assistant.selectedModel(harness))
-      replaceText({ start: offset, end: trigger.end, text: '', from: 0, to: 0 })
-      inline = { request: { harness, model, prompt }, offset, source: canvas.value, anchor: position }
-      slash = null
+      inline = { request: { harness, model, prompt }, offset: draft.offset, source: draft.source, anchor: draft.anchor }
+      closeCommand(false)
     } finally {
       launching = false
     }
 
     function sameTrigger() {
-      return canvas.isConnected && document.activeElement === canvas && !canvas.matches(':disabled') &&
-        !dismissed && !composing && canvas.value === before &&
-        canvas.selectionStart === trigger.end && canvas.selectionEnd === trigger.end
+      return canvas.isConnected && commandDraft === draft && commandDraft?.text === text &&
+        writingView.mode !== 'preview' && !canvas.matches(':disabled') && canvas.value === source
     }
   }
 
@@ -379,6 +435,10 @@
       frame = 0
       syncSlash()
       slashAnchor = slash ? caretAnchor(slash.end) : null
+      if (commandDraft) {
+        const position = caretAnchor(commandDraft.offset)
+        if (position) commandDraft.anchor = position
+      }
       if (inline && writingView.mode !== 'preview') {
         const position = caretAnchor(inline.offset)
         if (position) inline.anchor = position
@@ -415,13 +475,14 @@
 
 <div class="writing-body" class:split={writingView.mode === 'split'} lang={language} dir={writingView.direction}>
   <div class="grow-text writing-input" hidden={writingView.mode === 'preview'}>
-    <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed}</div>
+    <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
+    <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
     <textarea
       bind:this={canvas}
       class="thaana-canvas"
       aria-label={label ?? t('writingCanvas')}
-      aria-controls={showSlash ? menuId : undefined}
-      aria-activedescendant={showSlash && activeItem >= 0 ? menuId + '-' + activeItem : undefined}
+      aria-controls={showSlash && !commandDraft ? menuId : undefined}
+      aria-activedescendant={showSlash && !commandDraft && activeItem >= 0 ? menuId + '-' + activeItem : undefined}
       lang={language}
       dir={writingView.direction}
       spellcheck="false"
@@ -430,11 +491,17 @@
       oninput={input}
       onkeydown={keydown}
       onselect={queuePosition}
+      onscroll={queuePosition}
       onfocus={queuePosition}
       onblur={queuePosition}
       onpointerup={queuePosition}
       oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true; anchor = null }}
-      oncompositionend={() => { composing = false; oninput(canvas.value); queuePosition() }}
+      oncompositionend={() => {
+        composing = false
+        oninput(canvas.value)
+        syncSlash(true)
+        queuePosition()
+      }}
     ></textarea>
     {#if anchor && writingView.mode !== 'preview' && !inline}
       <div class="format-bubble" dir="ltr" lang={i18n.language} role="group" aria-label={t('formatText')}
@@ -466,16 +533,28 @@
 </div>
 
 
-{#if showSlash && slashAnchor}
-  <SlashMenu id={menuId} {items} active={activeItem} anchor={slashAnchor} rtl={writingView.direction === 'rtl'}
-    {viewportWidth} {viewportHeight} {hint} onpick={pick} />
+{#snippet commandBar()}
+  <div class="slash-command">
+    <code>/ai</code>
+    <input aria-label="AI prompt" placeholder="[provider] [model] Prompt"
+      dir="ltr" lang="en" spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
+      role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
+      aria-controls={items.length ? menuId : undefined}
+      aria-activedescendant={activeItem >= 0 ? menuId + '-' + activeItem : undefined}
+      use:focusCommand oninput={event => updateCommand(event.currentTarget.value)} onkeydown={commandKey}
+      onblur={() => closeCommand(false)} />
+  </div>
+  {#if commandError}<p class="error command-error" role="alert">{commandError}</p>{/if}
+{/snippet}
+
+{#if showSlash && menuAnchor}
+  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor} rtl={writingView.direction === 'rtl'}
+    {viewportWidth} {viewportHeight} {hint} commandBar={commandDraft ? commandBar : undefined} onpick={pick} />
 {/if}
 
 {#if inline && cardPosition}
-  <div class="inline-ai-card" bind:offsetWidth={cardWidth}
-    style:left={cardPosition.left + 'px'}
-    style:top={cardPosition.top} style:bottom={cardPosition.bottom}
-    style:max-height={cardPosition.maxHeight + 'px'}>
+  <div class="inline-ai-card" dir="ltr" lang="en" popover="manual" use:showInTopLayer
+    bind:borderBoxSize={cardSize} style:left={cardPosition.left + 'px'} style:top={cardPosition.top + 'px'}>
     <InlineReview {documentId} sectionId="" selection={{ start: inline.offset, end: inline.offset, text: '' }}
       initialAction="draft" slashRequest={inline.request} slashSource={inline.source} onclose={closeInline} />
   </div>
@@ -488,6 +567,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 1px;
+    inline-size: max-content;
     max-inline-size: calc(100vw - 16px);
     padding: 4px;
     background: var(--glass);
@@ -499,10 +579,21 @@
   .format-bubble button { inline-size: 27px; min-block-size: 27px; }
   .format-bubble button:nth-child(7) { margin-inline-start: 4px; }
 
+  .slash-command {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 7px;
+    padding-inline-start: 8px;
+  }
+  .slash-command code { color: var(--accent); }
+  .slash-command input { flex: 1; background: transparent; }
+  .slash-command input:focus-visible { outline-offset: -2px; }
+  .command-error { margin: 4px 8px; }
+
   .inline-ai-card {
-    position: fixed;
-    z-index: 5;
     inline-size: min(32rem, calc(100vw - 16px));
+    max-block-size: calc(100vh - 16px);
     overflow: auto;
     overscroll-behavior: contain;
     padding: 14px;
