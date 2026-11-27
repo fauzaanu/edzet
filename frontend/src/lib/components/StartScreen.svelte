@@ -1,18 +1,51 @@
 <script lang="ts">
-  import { ChartNoAxesColumnIncreasing, FileText, FileUp, FolderOpen, Settings2 } from '@lucide/svelte'
+  import { Check, FileText, FileUp, FolderOpen, Minus, X } from '@lucide/svelte'
   import { i18n, t } from '../i18n.svelte'
   import { providers } from '../ai/providers'
+  import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
   import { assistant } from '../stores/assistant.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { stripMarkdownPreview } from '../markdown'
+  import Popover from './Popover.svelte'
   import StarterCards from './StarterCards.svelte'
 
-  let { onsetup, oncreated, onusage, onimport }: { onsetup: () => void; oncreated: () => void; onusage: () => void; onimport: () => void } = $props()
+  let { onopenSetup, oncreated, onimport }: {
+    onopenSetup: (harnessId?: string) => void
+    oncreated: () => void
+    onimport: () => void
+  } = $props()
   const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3))
   const date = $derived(new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric' }))
-  const activeProvider = $derived(providers.find(provider => provider.id === assistant.defaultProvider))
-  const activeModel = $derived(activeProvider ? assistant.selectedModel(activeProvider.id) || t('defaultModel') : '')
+  const number = $derived(new Intl.NumberFormat(i18n.language))
+  const percent = $derived(new Intl.NumberFormat(i18n.language, { style: 'percent' }))
+  const checking = $derived(!assistant.harnesses && !assistant.detectionError)
+  let usage = $state<HarnessUsage[]>()
+
+  $effect(() => {
+    usage = undefined
+    if (!assistant.harnesses?.some(harness => harness.available)) return
+    let current = true
+    void ai.GetUsage().then(result => {
+      if (current) usage = result ?? []
+    }, () => {
+      if (current) usage = []
+    })
+    return () => { current = false }
+  })
+
+  function usageValue(window: UsageWindow) {
+    return window.usedPercent == null
+      ? number.format(window.localRuns)
+      : percent.format(window.usedPercent / 100)
+  }
 </script>
+
+{#snippet usageStat(window: UsageWindow, label: string)}
+  <div>
+    <dt>{label} · {t(window.usedPercent == null ? 'localRuns' : 'cliQuota')}</dt>
+    <dd><bdi>{usageValue(window)}</bdi></dd>
+  </div>
+{/snippet}
 
 <div class="start-screen" data-import-zone>
   <div class="start-content">
@@ -50,22 +83,59 @@
     {/if}
 
     <div class="start-status">
-      <div class="status-row" role="group" aria-label={t('aiSetup')}>
+      <div class="status-row" role="group" aria-label={t('aiUsage')}>
         {#each providers as item (item.id)}
-          {@const status = t(!assistant.harnesses && !assistant.detectionError
-            ? 'checking' : item.id === 'openrouter'
-              ? assistant.available(item.id) ? 'configured' : 'notConfigured'
-              : assistant.available(item.id) ? 'installed' : 'missing')}
-          <span class="provider" title={status}>
-            <span class="dot" class:ready={assistant.available(item.id)} aria-hidden="true"></span>
-            <bdi>{item.label}{item.id === 'antigravity' ? ' (agy)' : ''}</bdi><span class="sr-only"> {status}</span>
-            {#if activeProvider?.id === item.id}<bdi class="model" title={activeModel}>{activeModel}</bdi>{/if}
-          </span>
+          {@const isAPI = item.id === 'openrouter'}
+          {@const entry = usage?.find(value => value.harness === item.token || value.harness === item.id)}
+          {#if assistant.available(item.id)}
+            {@const label = item.label + ' · ' + t(isAPI ? 'configured' : 'installed') + ' · ' + t('aiUsage')}
+            {@const summary = entry ? t('fiveHour') + ' / ' + t('weekly') : label}
+            <Popover {label} title={summary} triggerClass="provider ghost" width="17rem">
+              {#snippet trigger()}
+                <span class="ready"><Check size={15} aria-hidden="true" /></span>
+                <bdi>{item.label}</bdi>
+                {#if entry}
+                  <bdi class="stat" dir="ltr" aria-hidden="true">{usageValue(entry.fiveHour)} / {usageValue(entry.weekly)}</bdi>
+                {/if}
+              {/snippet}
+              {#snippet children(close)}
+                <div class="provider-details">
+                  {#if entry}
+                    <dl>
+                      {#if entry.plan}
+                        <div><dt>{t('plan')}</dt><dd><bdi>{entry.plan === 'Local CLI' ? t('localCLI') : entry.plan}</bdi></dd></div>
+                      {/if}
+                      {@render usageStat(entry.fiveHour, t('fiveHour'))}
+                      {@render usageStat(entry.weekly, t('weekly'))}
+                    </dl>
+                  {:else}
+                    <small role="status">{t(usage ? 'unavailable' : 'checking')}</small>
+                  {/if}
+                  <button class="ghost" type="button" onclick={() => { close(); onopenSetup(item.id) }}>
+                    {t(isAPI ? 'apiKey' : 'defaultModelSetting')}
+                  </button>
+                </div>
+              {/snippet}
+            </Popover>
+          {:else}
+            {@const hint = checking ? t('checking')
+              : assistant.detectionError ? t('unavailable')
+              : isAPI ? t('notConfigured') + ' · ' + t('apiKey')
+              : i18n.language === 'en' ? 'Not installed — click for install instructions'
+              : t('missing') + ' · ' + t('installCLI')}
+            <button class="provider ghost" type="button" title={hint} aria-label={item.label + ' · ' + hint}
+              disabled={checking} onclick={() => onopenSetup(item.id)}>
+              {#if checking || assistant.detectionError}
+                <Minus size={15} aria-hidden="true" />
+              {:else}
+                <span class="missing"><X size={15} aria-hidden="true" /></span>
+              {/if}
+              <bdi>{item.label}</bdi>
+            </button>
+          {/if}
         {/each}
-        <button class="ghost usage-link" type="button" onclick={onusage}><ChartNoAxesColumnIncreasing size={15} />{t('aiUsage')}</button>
-        <button class="ghost" type="button" onclick={onsetup}><Settings2 size={15} />{t('setup')}</button>
       </div>
-      <div class="status-row">
+      <div class="status-row folder-row">
         {#if studio.folder}<bdi class="folder-path" title={studio.folder.path}>{studio.folder.path}</bdi>{/if}
         <button class="ghost" type="button" disabled={studio.switching} onclick={() => void studio.openFolder()}>
           <FolderOpen size={15} />{t('openFolder')}
@@ -118,13 +188,33 @@
   .start-status { background: var(--glass); border: 1px solid var(--bezel); border-radius: 8px; box-shadow: var(--sheen); }
   .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 5px 8px; }
   .status-row + .status-row { border-block-start: 1px solid var(--bezel); }
-  .status-row button:first-of-type { margin-inline-start: auto; }
-  .usage-link { white-space: nowrap; }
-  .provider { display: inline-flex; align-items: center; min-inline-size: 0; gap: 5px; font-size: .8125rem; }
-  .dot { flex: none; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--field-line); }
-  .dot.ready { background: light-dark(#27734f, #68bd92); }
-  .model { max-inline-size: 135px; padding: 1px 5px; border-radius: 999px; background: var(--pill); }
-  .model, .folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .folder-path { flex: 1 1 120px; min-inline-size: 0; color: var(--muted); font-size: .8125rem; }
+  .folder-row button { margin-inline-start: auto; }
+  .status-row :global(button.provider) {
+    min-block-size: 28px;
+    gap: 5px;
+    padding-inline: 8px;
+    border: 1px solid var(--bezel);
+    border-radius: 999px;
+    font-size: .8125rem;
+  }
+  .ready, .missing { display: inline-flex; }
+  .ready { color: light-dark(#27734f, #68bd92); }
+  .missing { color: var(--muted); }
+  .stat { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .provider-details { display: grid; gap: 6px; padding: 5px; font-size: .8125rem; }
+  .provider-details dl, .provider-details dd { margin: 0; }
+  .provider-details dl { display: grid; gap: 5px; }
+  .provider-details dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .provider-details dt { color: var(--muted); }
+  .provider-details button { justify-self: start; }
+  .folder-path {
+    flex: 1 1 120px;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: .8125rem;
+  }
   @container (max-width: 470px) { .recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

@@ -9,6 +9,7 @@
   import { tick } from 'svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
+  import SidebarUsage from './SidebarUsage.svelte'
 
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
   type Action = 'manage' | 'delete'
@@ -256,42 +257,47 @@
   </ul>
 {/snippet}
 
-<div class="tree-workspace">
-  <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
-    triggerClass="ghost vault-trigger" width="17rem" disabled={busy || studio.switching}>
-    {#snippet trigger()}
-      <FolderIcon size={16} strokeWidth={1.75} /><bdi>{studio.folder?.name ?? t('folder')}</bdi>
-    {/snippet}
-    {#snippet children(close)}
-      <div class="vault-menu">
-        <button class="ghost" onclick={() => { close(); void studio.openFolder() }}>
-          <FolderOpen size={16} strokeWidth={1.75} /> {t('openFolder')}
-        </button>
-        {#if studio.recentFolders.length}
-          <span class="vault-label">{t('recentFolders')}</span>
-          {#each studio.recentFolders as path (path)}
-            <button class="ghost" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
-              onclick={() => { close(); void studio.openFolder(path) }}>
-              <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
-            </button>
-          {/each}
-        {/if}
-        <button class="ghost" onclick={() => { close(); void studio.refreshFolder() }}>
-          <RefreshCw size={16} strokeWidth={1.75} /> {t('refreshFolder')}
-        </button>
-      </div>
-    {/snippet}
-  </Popover>
-</div>
-{#if studio.project}
-  <div class="tree-add">
-    <button disabled={busy} onclick={() => void createInTree('document')} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
-    <button disabled={busy} onclick={() => void createInTree('folder')} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
+<div class="document-tree">
+  <div class="tree-workspace">
+    <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
+      triggerClass="ghost vault-trigger" width="17rem" disabled={busy || studio.switching}>
+      {#snippet trigger()}
+        <FolderIcon size={16} strokeWidth={1.75} /><bdi>{studio.folder?.name ?? t('folder')}</bdi>
+      {/snippet}
+      {#snippet children(close)}
+        <div class="vault-menu">
+          <button class="ghost" onclick={() => { close(); void studio.openFolder() }}>
+            <FolderOpen size={16} strokeWidth={1.75} /> {t('openFolder')}
+          </button>
+          {#if studio.recentFolders.length}
+            <span class="vault-label">{t('recentFolders')}</span>
+            {#each studio.recentFolders as path (path)}
+              <button class="ghost" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
+                onclick={() => { close(); void studio.openFolder(path) }}>
+                <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
+              </button>
+            {/each}
+          {/if}
+          <button class="ghost" onclick={() => { close(); void studio.refreshFolder() }}>
+            <RefreshCw size={16} strokeWidth={1.75} /> {t('refreshFolder')}
+          </button>
+        </div>
+      {/snippet}
+    </Popover>
   </div>
-  {@render tree()}
-{/if}
+  {#if studio.project}
+    <div class="tree-add">
+      <button disabled={busy} onclick={() => void createInTree('document')} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
+      <button disabled={busy} onclick={() => void createInTree('folder')} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
+    </div>
+  {/if}
 
-{#if error && !action}<p role="alert" class="error">{error}</p>{/if}
+  <div class="tree-scroll">
+    {#if studio.project}{@render tree()}{/if}
+    {#if error && !action}<p role="alert" class="error">{error}</p>{/if}
+  </div>
+  <SidebarUsage />
+</div>
 
 {#if action}
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
@@ -329,6 +335,9 @@
 {/if}
 
 <style>
+  .document-tree { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; }
+  .tree-workspace, .tree-add { flex: none; }
+  .tree-scroll { flex: 1; min-block-size: 0; overflow: auto; }
   .tree-workspace :global(.vault-trigger) { inline-size: 100%; justify-content: start; min-inline-size: 0; font-weight: 650; }
   .vault-menu { display: grid; gap: 2px; }
   .vault-menu button { inline-size: 100%; justify-content: start; min-inline-size: 0; }

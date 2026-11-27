@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, LayoutPanelLeft, MessageSquare, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, ListTree, MessageSquare, PanelRight, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { layout } from '../stores/layout.svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument, printDocument } from '../api/exports'
   import type { ExportFormat } from '../api/workspace'
@@ -12,7 +13,6 @@
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
-  import LayoutOptions from '../popovers/LayoutOptions.svelte'
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
@@ -79,6 +79,10 @@
   <button class="icon ghost" type="button" onclick={onhome} aria-label={t('startScreen')} title={t('startScreen')}>
     <House size={16} strokeWidth={1.75} />
   </button>
+  <button id="files-toggle" class="icon ghost" type="button" aria-label={t('files')} title={t('files')}
+    aria-pressed={layout.active.some(panel => panel.id === 'files' && panel.visible)} onclick={() => layout.toggle('files')}>
+    <PanelRight size={16} strokeWidth={1.75} />
+  </button>
   <div class="breadcrumb">
     <button class="ghost" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
       <bdi>{studio.folder?.name ?? t('brand')}</bdi>
@@ -90,6 +94,10 @@
   </div>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     {#if active}
+      <button id="outline-toggle" class="icon ghost" type="button" aria-label={t('outlinePanel')} title={t('outlinePanel')}
+        aria-pressed={layout.active.some(panel => panel.id === 'outline' && panel.visible)} onclick={() => layout.toggle('outline')}>
+        <ListTree size={16} strokeWidth={1.75} />
+      </button>
       <span class="save-status" title={saveLabel} role="status">
         <SaveIcon size={15} strokeWidth={1.75} />
         <span class="sr-only">{saveLabel}</span>
@@ -115,10 +123,6 @@
       aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
       <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
     </button>
-    <Popover label={t('layouts')} triggerClass="ghost layouts-trigger" width="19rem">
-      {#snippet trigger()}<LayoutPanelLeft size={16} strokeWidth={1.75} /><span class="action-label">{t('layouts')}</span>{/snippet}
-      {#snippet children(close)}<LayoutOptions onapply={close} />{/snippet}
-    </Popover>
     <Popover label={t('typography')} triggerClass="icon ghost" width="18rem">
       {#snippet trigger()}<Type size={16} strokeWidth={1.75} />{/snippet}
       {#snippet children()}<TypographyOptions />{/snippet}

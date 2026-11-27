@@ -14,7 +14,6 @@
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import StartScreen from './lib/components/StartScreen.svelte'
-  import UsagePanel from './lib/components/UsagePanel.svelte'
   import Status from './lib/components/Status.svelte'
   import HTMLDesign from './lib/components/HTMLDesign.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
@@ -33,6 +32,7 @@
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
+  let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
   let workspaceSurface: HTMLDivElement
@@ -44,7 +44,7 @@
   let visibleDocument: string | undefined
   let dragging = $state<PanelId | null>(null)
   let drop = $state<Drop | null>(null)
-  const docks = $derived(layout.active.filter(item => item.visible))
+  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || editor.draft)))
   const canvasMinWidth = 320
   const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width + 4, canvasMinWidth + 8))
   const workspaceItems = $derived([
@@ -103,7 +103,14 @@
     }
   })
 
-  const close = () => { panel = null }
+  const close = () => {
+    panel = null
+    setupFocusHarness = undefined
+  }
+  function openSetup(harnessId?: string) {
+    setupFocusHarness = harnessId
+    panel = 'setup'
+  }
   const updateOutline = (value: OutlineHeading[]) => { headings = value }
 
   async function openWorkspace() {
@@ -272,14 +279,14 @@
                   <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
                     <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
                       disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
-                      oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
+                      oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                   </fieldset>
-                  <HTMLDesign documentId={document.id} visible={htmlView} onsetup={() => { panel = 'setup' }} />
+                  <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
                 {/key}
                 <Status onreview={() => { panel = 'conflict' }} />
               {:else}
-                <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }}
-                  onusage={() => layout.show('usage', true)} onimport={() => void importDocuments()} />
+                <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
+                  onimport={() => void importDocuments()} />
               {/if}
             </main>
           {:else}
@@ -296,8 +303,6 @@
                 <DocumentTree />
               {:else if item.id === 'outline'}
                 <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
-              {:else if item.id === 'usage'}
-                <UsagePanel />
               {/if}
             </DockPanel>
           {/if}
@@ -308,13 +313,13 @@
     </div>
   </div>
 
-  <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={() => { panel = 'setup' }} />
+  <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
       {#if panel === 'style'}<Style />
       {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
-      {:else if panel === 'setup'}<Setup />
+      {:else if panel === 'setup'}<Setup focusHarness={setupFocusHarness} />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>
   {/if}

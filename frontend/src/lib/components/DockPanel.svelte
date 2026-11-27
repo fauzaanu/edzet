@@ -48,7 +48,7 @@
   async function closePanel() {
     layout.show(id, false)
     await tick()
-    document.querySelector<HTMLElement>('.layouts-trigger')?.focus()
+    document.getElementById(`${id}-toggle`)?.focus()
   }
 
   function resizeKey(event: KeyboardEvent) {

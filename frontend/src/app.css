@@ -160,6 +160,65 @@ label input, label select, label textarea { color: var(--ink); }
   .tree-row:hover .tree-menu, .tree-row:focus-within .tree-menu { opacity: 1; }
 }
 
+:is(.cli-badge, .start-status button.provider) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+  min-block-size: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--bezel);
+  border-radius: 999px;
+  background: var(--glass);
+  box-shadow: var(--sheen);
+  color: var(--ink);
+  font-size: .8125rem;
+  line-height: 1.25;
+  text-decoration: none;
+}
+:is(.cli-badge, .start-status button.provider) svg { flex: none; inline-size: 12px; block-size: 12px; }
+.cli-badge-ok svg, .start-status .provider .ready svg { color: light-dark(#286749, #83c6a0); }
+.cli-badge-missing, .start-status .provider:has(.missing) { color: var(--muted); }
+:is(button, a[href]).cli-badge-missing:hover:not(:disabled),
+.start-status button.provider:has(.missing):hover:not(:disabled) {
+  border-color: var(--field-line);
+  background: var(--hover);
+  color: var(--ink);
+}
+.cli-badge-usage, .start-status .provider .stat {
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--bezel);
+  color: var(--muted);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sidebar-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  flex: none;
+  min-inline-size: 0;
+  gap: 4px;
+  margin-block-start: auto;
+  padding: 4px 2px 0;
+  border-block-start: 1px solid var(--bezel);
+  background: var(--glass);
+  box-shadow: var(--sheen);
+  color: var(--muted);
+  font-size: .6875rem;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-usage progress {
+  flex: 1 1 32px;
+  inline-size: 32px;
+  min-inline-size: 12px;
+  block-size: 4px;
+  accent-color: var(--muted);
+}
+
 .writing-pane {
   background: var(--paper);
   overflow: auto;
@@ -291,10 +350,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .form > button, .dialog-content > button { justify-self: start; }
 .two-columns { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .checkbox { display: flex; align-items: center; }
-.library-layout { display: grid; grid-template-columns: minmax(112px, 1fr) minmax(0, 2fr); gap: 14px; }
-.library-list { display: flex; flex-direction: column; gap: 5px; max-block-size: 330px; overflow: auto; padding: 3px; }
-.library-list button { display: block; white-space: normal; text-align: start; }
-.library-list small { display: block; margin-block-start: 3px; color: var(--muted); }
 .snapshot {
   display: grid;
   gap: 8px;
