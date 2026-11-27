@@ -1,0 +1,204 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+
+	"dives/internal/model"
+)
+
+const projectColumns = recordColumns + ", name, default_style_id"
+
+func scanProject(row scanner) (model.Project, error) {
+	var p model.Project
+	err := row.Scan(append(recordFields(&p.Record), &p.Name, &p.DefaultStyleID)...)
+	return p, classify(err)
+}
+
+func getProject(ctx context.Context, db reader, id string) (model.Project, error) {
+	return scanProject(db.QueryRowContext(ctx, "SELECT "+projectColumns+" FROM projects WHERE id = ? AND deleted_at IS NULL", id))
+}
+
+func (s *Store) GetProject(ctx context.Context, id string) (model.Project, error) {
+	return getProject(ctx, s.db, id)
+}
+
+func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
+	return list(ctx, s.db, scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
+}
+
+func validateStyle(ctx context.Context, db reader, projectID string, styleID *string) error {
+	if styleID == nil {
+		return nil
+	}
+	var exists int
+	err := db.QueryRowContext(ctx, `SELECT 1 FROM style_profiles
+		WHERE id = ? AND deleted_at IS NULL AND (project_id IS NULL OR project_id = ?)`, *styleID, projectID).Scan(&exists)
+	if err == sql.ErrNoRows {
+		return failure(model.ErrValidation, "style must be shared or belong to the project")
+	}
+	return err
+}
+
+func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Project, error) {
+	p.Record = newRecord()
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := validateStyle(ctx, tx, p.ID, p.DefaultStyleID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO projects
+			(id, name, default_style_id, version, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)`,
+			p.ID, p.Name, p.DefaultStyleID, p.CreatedAt, p.UpdatedAt)
+		return err
+	})
+	return p, err
+}
+
+func (s *Store) UpdateProject(ctx context.Context, p model.Project, expected int) (model.Project, error) {
+	var updated model.Project
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		current, err := getProject(ctx, tx, p.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkVersion(current.Version, expected); err != nil {
+			return err
+		}
+		if err := validateStyle(ctx, tx, p.ID, p.DefaultStyleID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, default_style_id = ?,
+			version = version + 1, updated_at = ? WHERE id = ?`, p.Name, p.DefaultStyleID, timestamp(), p.ID); err != nil {
+			return err
+		}
+		updated, err = getProject(ctx, tx, p.ID)
+		return err
+	})
+	return updated, err
+}
+
+func (s *Store) DeleteProject(ctx context.Context, id string, expected int) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		p, err := getProject(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		return markDeleted(ctx, tx, "projects", id, p.Version, expected)
+	})
+}
+
+// Only internal table constants are passed to markDeleted.
+func markDeleted(ctx context.Context, tx *sql.Tx, table, id string, version, expected int) error {
+	if err := checkVersion(version, expected); err != nil {
+		return err
+	}
+	now := timestamp()
+	_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET deleted_at = ?, updated_at = ?, version = version + 1 WHERE id = ?", now, now, id)
+	return err
+}
+
+// A folder is visible only if the project and every ancestor are visible.
+// All reads of folders and folder-scoped documents use this same definition.
+const visibleFolders = `WITH RECURSIVE visible_folders AS (
+	SELECT f.* FROM folders f JOIN projects p ON p.id = f.project_id
+	WHERE f.parent_id IS NULL AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+	UNION ALL
+	SELECT child.* FROM folders child JOIN visible_folders parent ON child.parent_id = parent.id
+	WHERE child.deleted_at IS NULL
+) `
+
+const folderColumns = recordColumns + ", project_id, parent_id, name, position"
+
+func scanFolder(row scanner) (model.Folder, error) {
+	var f model.Folder
+	err := row.Scan(append(recordFields(&f.Record), &f.ProjectID, &f.ParentID, &f.Name, &f.Position)...)
+	return f, classify(err)
+}
+
+func getFolder(ctx context.Context, db reader, id string) (model.Folder, error) {
+	return scanFolder(db.QueryRowContext(ctx, visibleFolders+"SELECT "+folderColumns+" FROM visible_folders WHERE id = ?", id))
+}
+
+func (s *Store) GetFolder(ctx context.Context, id string) (model.Folder, error) {
+	return getFolder(ctx, s.db, id)
+}
+
+func (s *Store) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {
+	return list(ctx, s.db, scanFolder, visibleFolders+"SELECT "+folderColumns+
+		" FROM visible_folders WHERE project_id = ? AND parent_id IS ? ORDER BY position, id", projectID, parentID)
+}
+
+func validateFolder(ctx context.Context, db reader, projectID string, folderID *string) error {
+	if folderID == nil {
+		_, err := getProject(ctx, db, projectID)
+		return err
+	}
+	folder, err := getFolder(ctx, db, *folderID)
+	if err != nil {
+		return err
+	}
+	if folder.ProjectID != projectID {
+		return failure(model.ErrValidation, "folder must belong to the project")
+	}
+	return nil
+}
+
+func (s *Store) CreateFolder(ctx context.Context, f model.Folder) (model.Folder, error) {
+	f.Record = newRecord()
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := validateFolder(ctx, tx, f.ProjectID, f.ParentID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO folders
+			(id, project_id, parent_id, name, position, version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 1, ?, ?)`, f.ID, f.ProjectID, f.ParentID, f.Name, f.Position, f.CreatedAt, f.UpdatedAt)
+		return err
+	})
+	return f, err
+}
+
+func (s *Store) UpdateFolder(ctx context.Context, f model.Folder, expected int) (model.Folder, error) {
+	var updated model.Folder
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		current, err := getFolder(ctx, tx, f.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkVersion(current.Version, expected); err != nil {
+			return err
+		}
+		if err := validateFolder(ctx, tx, current.ProjectID, f.ParentID); err != nil {
+			return err
+		}
+		if f.ParentID != nil {
+			var cycle bool
+			err := tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors AS (
+				SELECT id, parent_id FROM folders WHERE id = ?
+				UNION ALL SELECT f.id, f.parent_id FROM folders f JOIN ancestors a ON f.id = a.parent_id
+			) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id = ?)`, *f.ParentID, f.ID).Scan(&cycle)
+			if err != nil {
+				return err
+			}
+			if cycle {
+				return failure(model.ErrValidation, "folder move would create a cycle")
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE folders SET parent_id = ?, name = ?, position = ?,
+			version = version + 1, updated_at = ? WHERE id = ?`, f.ParentID, f.Name, f.Position, timestamp(), f.ID); err != nil {
+			return err
+		}
+		updated, err = getFolder(ctx, tx, f.ID)
+		return err
+	})
+	return updated, err
+}
+
+func (s *Store) DeleteFolder(ctx context.Context, id string, expected int) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		f, err := getFolder(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		return markDeleted(ctx, tx, "folders", id, f.Version, expected)
+	})
+}

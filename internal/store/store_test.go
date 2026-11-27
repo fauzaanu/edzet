@@ -1,0 +1,335 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"dives/internal/model"
+	"github.com/google/uuid"
+)
+
+func openTestStore(t *testing.T, dir string) *Store {
+	t.Helper()
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func wantError(t *testing.T, expected model.ErrorCode, err error) {
+	t.Helper()
+	if !errors.Is(err, expected) {
+		t.Fatalf("wanted %s, got %v", expected, err)
+	}
+}
+
+func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "workspace #1")
+	s := openTestStore(t, dir)
+	workspace, err := s.GetWorkspace(ctx)
+	if err != nil || !workspace.Ready || workspace.SchemaVersion != 1 {
+		t.Fatalf("workspace = %+v, err = %v", workspace, err)
+	}
+
+	for pragma, want := range map[string]string{
+		"journal_mode": "wal",
+		"foreign_keys": "1",
+		"busy_timeout": "3000",
+	} {
+		var got string
+		if err := s.db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s = %q, want %q, err = %v", pragma, got, want, err)
+		}
+	}
+	var tables int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 12 {
+		t.Fatalf("schema has %d tables, err = %v", tables, err)
+	}
+	if got := s.db.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("max open connections = %d", got)
+	}
+	for path, mode := range map[string]os.FileMode{
+		dir:                                    0700,
+		filepath.Join(dir, "workspace.sqlite"): 0600,
+		filepath.Join(dir, "workspace.sqlite-wal"): 0600,
+		filepath.Join(dir, "workspace.sqlite-shm"): 0600,
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Fatalf("%s mode = %o, want %o", path, got, mode)
+		}
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO folders (id, project_id, name, position, version, created_at, updated_at)
+		VALUES ('folder', 'absent', '', 0, 1, '', '')`)
+	wantError(t, model.ErrValidation, classify(err))
+}
+
+func TestRejectsUnknownSchemaAndRollsBackBrokenMigration(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	if _, err := s.db.ExecContext(t.Context(), "PRAGMA user_version = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(t.Context(), dir)
+	if other != nil {
+		_ = other.Close()
+	}
+	wantError(t, model.ErrUnavailable, err)
+
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "workspace.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	broken := &Store{db: db}
+	if _, err := broken.db.Exec("CREATE TABLE templates (id TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	// The collision occurs after several tables were created inside the migration.
+	if err := broken.migrate(t.Context()); err == nil {
+		t.Fatal("expected migration collision")
+	}
+	var version int
+	if err := broken.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 0 {
+		t.Fatalf("version = %d, err = %v", version, err)
+	}
+	var tables int
+	if err := broken.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 1 {
+		t.Fatalf("expected only the original table, got %d, err = %v", tables, err)
+	}
+}
+
+func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	p := createProject(t, s, "މަޝްރޫޢު")
+	other := createProject(t, s, "Other")
+	p.Name = "Updated"
+	p, err := s.UpdateProject(ctx, p, 1)
+	if err != nil || p.Version != 2 {
+		t.Fatalf("project = %+v, err = %v", p, err)
+	}
+	_, err = s.UpdateProject(ctx, p, 1)
+	wantError(t, model.ErrConflict, err)
+	projects, err := s.ListProjects(ctx)
+	if err != nil || len(projects) != 2 {
+		t.Fatalf("projects = %+v, err = %v", projects, err)
+	}
+
+	parent := createFolder(t, s, p.ID, nil)
+	child := createFolder(t, s, p.ID, &parent.ID)
+	parent.ParentID = &child.ID
+	_, err = s.UpdateFolder(ctx, parent, 1)
+	wantError(t, model.ErrValidation, err)
+	_, err = s.CreateFolder(ctx, model.Folder{ProjectID: other.ID, ParentID: &parent.ID})
+	wantError(t, model.ErrValidation, err)
+	folders, err := s.ListFolders(ctx, p.ID, &parent.ID)
+	if err != nil || len(folders) != 1 || folders[0].ID != child.ID {
+		t.Fatalf("folders = %+v, err = %v", folders, err)
+	}
+
+	doc := createDocument(t, s, p.ID, &child.ID, model.DocumentNote)
+	doc.Body = "ދިވެހި (Dives)"
+	doc, err = s.UpdateDocument(ctx, doc, 1)
+	if err != nil || doc.Version != 2 || doc.Body != "ދިވެހި (Dives)" {
+		t.Fatalf("document = %+v, err = %v", doc, err)
+	}
+	_, err = s.UpdateDocument(ctx, doc, 1)
+	wantError(t, model.ErrConflict, err)
+	if err := s.DeleteFolder(ctx, parent.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.GetFolder(ctx, child.ID)
+	wantError(t, model.ErrNotFound, err)
+	_, err = s.GetDocument(ctx, doc.ID)
+	wantError(t, model.ErrNotFound, err)
+	var retained int
+	if err := s.db.QueryRow("SELECT count(*) FROM documents WHERE id = ? AND deleted_at IS NULL", doc.ID).Scan(&retained); err != nil || retained != 1 {
+		t.Fatalf("hidden document retained = %d, err = %v", retained, err)
+	}
+	if err := s.DeleteProject(ctx, p.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.GetProject(ctx, p.ID)
+	wantError(t, model.ErrNotFound, err)
+}
+
+func TestDocumentAggregateAndImmutableHistory(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	p := createProject(t, s, "Writing")
+	letter := createDocument(t, s, p.ID, nil, model.DocumentLetter)
+	m, err := s.GetLetter(ctx, letter.ID)
+	if err != nil || m.Variant != model.LetterOfficial {
+		t.Fatalf("letter = %+v, err = %v", m, err)
+	}
+	m.LetterDate = "2026-02-31"
+	_, err = s.UpdateLetter(ctx, m, 1)
+	wantError(t, model.ErrValidation, err)
+	m.LetterDate, m.Variant = "2026-11-27", model.LetterPersonal
+	letter, err = s.UpdateLetter(ctx, m, 1)
+	if err != nil || letter.Version != 2 {
+		t.Fatalf("version = %d, err = %v", letter.Version, err)
+	}
+	_, err = s.UpdateLetter(ctx, m, 1)
+	wantError(t, model.ErrConflict, err)
+
+	story := createDocument(t, s, p.ID, nil, model.DocumentStory)
+	story, err = s.UpdateOutline(ctx, model.StoryOutline{DocumentID: story.ID, Plot: "Plot"}, 1)
+	if err != nil || story.Version != 2 {
+		t.Fatalf("story = %+v, err = %v", story, err)
+	}
+	chapter, story, err := s.CreateSection(ctx, model.Section{DocumentID: story.ID, Kind: model.SectionChapter, Body: "First"}, 2)
+	if err != nil || story.Version != 3 {
+		t.Fatalf("story = %+v, err = %v", story, err)
+	}
+	revision, err := s.CreateSnapshot(ctx, story.ID, 3, "Before editing", model.RevisionUser)
+	if err != nil || len(revision.Snapshot.Sections) != 1 || revision.Snapshot.Outline.Plot != "Plot" {
+		t.Fatalf("revision = %+v, err = %v", revision, err)
+	}
+	chapter.Body = "Second"
+	story, err = s.UpdateSection(ctx, chapter, 3)
+	if err != nil || story.Version != 4 {
+		t.Fatalf("story = %+v, err = %v", story, err)
+	}
+	if _, err := s.DeleteSection(ctx, story.ID, chapter.ID, 4); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.GetSection(ctx, chapter.ID)
+	wantError(t, model.ErrNotFound, err)
+	if err := s.DeleteDocument(ctx, story.ID, 5); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.GetRevision(ctx, revision.ID)
+	if err != nil || len(stored.Snapshot.Sections) != 1 || stored.Snapshot.Sections[0].Body != "First" || stored.Version != 3 {
+		t.Fatalf("stored revision = %+v, err = %v", stored, err)
+	}
+}
+
+func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	ctx := t.Context()
+	styles, err := s.Styles().List(ctx, nil)
+	if err != nil || len(styles) != 4 {
+		t.Fatalf("styles = %+v, err = %v", styles, err)
+	}
+	templates, err := s.Templates().List(ctx, nil)
+	if err != nil || len(templates) != 6 {
+		t.Fatalf("templates = %+v, err = %v", templates, err)
+	}
+	for _, template := range templates {
+		if _, err := uuid.Parse(template.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateTemplate(template); err != nil {
+			t.Fatalf("invalid seed %s: %v", template.Name, err)
+		}
+	}
+	style := styles[0]
+	style.Instructions = "Custom style"
+	if _, err := s.Styles().Update(ctx, style, 1); err != nil {
+		t.Fatal(err)
+	}
+	template := templates[0]
+	template.Name = "Custom template"
+	if _, err := s.Templates().Update(ctx, template, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Templates().Delete(ctx, templates[1].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = s.UpdateSetting(ctx, "token", json.RawMessage(`"example"`), 0)
+	wantError(t, model.ErrValidation, err)
+	_, err = s.UpdateSetting(ctx, model.SettingFontSize, json.RawMessage(`200`), 0)
+	wantError(t, model.ErrValidation, err)
+	_, err = s.UpdateSetting(ctx, model.SettingFontSize, json.RawMessage(`22`), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.UpdateSetting(ctx, model.SettingFontSize, json.RawMessage(`24`), 0)
+	wantError(t, model.ErrConflict, err)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openTestStore(t, dir)
+	style, err = reopened.Styles().Get(ctx, style.ID)
+	if err != nil || style.Version != 2 || style.Instructions != "Custom style" {
+		t.Fatalf("reopened style = %+v, err = %v", style, err)
+	}
+	template, err = reopened.Templates().Get(ctx, template.ID)
+	if err != nil || template.Version != 2 || template.Name != "Custom template" {
+		t.Fatalf("reopened template = %+v, err = %v", template, err)
+	}
+	_, err = reopened.Templates().Get(ctx, templates[1].ID)
+	wantError(t, model.ErrNotFound, err)
+	setting, err := reopened.GetSetting(ctx, model.SettingFontSize)
+	if err != nil || setting.Version != 1 || string(setting.Value) != "22" {
+		t.Fatalf("reopened setting = %+v, err = %v", setting, err)
+	}
+}
+
+func createProject(t *testing.T, s *Store, name string) model.Project {
+	t.Helper()
+	p, err := s.CreateProject(t.Context(), model.Project{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func createFolder(t *testing.T, s *Store, projectID string, parentID *string) model.Folder {
+	t.Helper()
+	folder, err := s.CreateFolder(t.Context(), model.Folder{ProjectID: projectID, ParentID: parentID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+func createDocument(t *testing.T, s *Store, projectID string, folderID *string, kind model.DocumentKind) model.Document {
+	t.Helper()
+	doc, err := s.CreateDocument(t.Context(), model.Document{ProjectID: projectID, FolderID: folderID, Kind: kind})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestOneOfTwoConcurrentEditsWins(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	p := createProject(t, s, "Original")
+	results := make(chan error, 2)
+	for _, name := range []string{"First", "Second"} {
+		go func() {
+			candidate := p
+			candidate.Name = name
+			_, err := s.UpdateProject(context.Background(), candidate, 1)
+			results <- err
+		}()
+	}
+	first, second := <-results, <-results
+	if first == nil {
+		wantError(t, model.ErrConflict, second)
+	} else if second == nil {
+		wantError(t, model.ErrConflict, first)
+	} else {
+		t.Fatalf("both edits failed: %v, %v", first, second)
+	}
+}

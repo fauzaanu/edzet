@@ -1,0 +1,85 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"dives/internal/model"
+)
+
+func scanSetting(row scanner) (model.Setting, error) {
+	var setting model.Setting
+	var value string
+	err := row.Scan(&setting.Key, &value, &setting.Version, &setting.UpdatedAt)
+	setting.Value = json.RawMessage(value)
+	return setting, classify(err)
+}
+
+func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
+	return list(ctx, s.db, scanSetting, "SELECT key, value_json, version, updated_at FROM settings ORDER BY key")
+}
+
+func (s *Store) GetSetting(ctx context.Context, key model.SettingKey) (model.Setting, error) {
+	return getSetting(ctx, s.db, key)
+}
+
+func getSetting(ctx context.Context, db reader, key model.SettingKey) (model.Setting, error) {
+	return scanSetting(db.QueryRowContext(ctx, "SELECT key, value_json, version, updated_at FROM settings WHERE key = ?", key))
+}
+
+// UpdateSetting uses version zero for a key that has not been set.
+func (s *Store) UpdateSetting(ctx context.Context, key model.SettingKey, value json.RawMessage, expected int) (model.Setting, error) {
+	var updated model.Setting
+	if err := validateSetting(key, value); err != nil {
+		return updated, err
+	}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		current, err := getSetting(ctx, tx, key)
+		if err != nil && !errors.Is(err, model.ErrNotFound) {
+			return err
+		}
+		if err := checkVersion(current.Version, expected); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value_json, version, updated_at) VALUES (?, ?, 1, ?)
+			ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, version = version + 1, updated_at = excluded.updated_at`,
+			key, string(value), timestamp())
+		if err != nil {
+			return err
+		}
+		updated, err = getSetting(ctx, tx, key)
+		return err
+	})
+	return updated, err
+}
+
+func validateSetting(key model.SettingKey, raw json.RawMessage) error {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return failure(model.ErrValidation, "setting must be valid JSON")
+	}
+	switch key {
+	case model.SettingFontFamily:
+		switch value {
+		case "MV Faseyha", "Faruma", "Noto Sans Thaana", "system-ui":
+			return nil
+		}
+	case model.SettingFontSize:
+		if size, ok := value.(float64); ok && size >= 12 && size <= 48 {
+			return nil
+		}
+	case model.SettingLineHeight:
+		if height, ok := value.(float64); ok && height >= 1 && height <= 3 {
+			return nil
+		}
+	case model.SettingPhoneticTyping:
+		if _, ok := value.(bool); ok {
+			return nil
+		}
+	default:
+		return failure(model.ErrValidation, "unknown setting key")
+	}
+	return failure(model.ErrValidation, "invalid setting value")
+}

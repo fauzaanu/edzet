@@ -1,0 +1,59 @@
+:root {
+  font-family: "MV Faseyha", Faruma, "Noto Sans Thaana", system-ui, sans-serif;
+  color: #212d29;
+  background: #f5f6f3;
+  font-synthesis: none;
+}
+
+body {
+  margin: 0;
+}
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  padding-inline: 1.25rem;
+  border-block-end: 1px solid #d7ded8;
+  background: #fcfcfa;
+  font-family: system-ui, sans-serif;
+}
+
+[role="status"] {
+  color: #4b6056;
+  font-size: .8rem;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(10rem, 13rem) minmax(0, 1fr);
+  min-height: calc(100vh - 47px);
+}
+
+aside {
+  padding: 1rem;
+  border-inline-end: 1px solid #d7ded8;
+}
+
+.canvas {
+  margin: clamp(1rem, 4vw, 3rem);
+  padding: clamp(1rem, 4vw, 3rem);
+  border: 1px solid #d7ded8;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 20px;
+  line-height: 1.8;
+}
+
+h1, h2, p {
+  margin-block: 0 .5em;
+}
+
+h2 {
+  font-size: 1rem;
+}
+
+p {
+  color: #4b6056;
+}
