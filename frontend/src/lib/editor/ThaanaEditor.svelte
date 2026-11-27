@@ -13,6 +13,7 @@
   let canvas: HTMLTextAreaElement
   let composing = $state(false)
   let composingValue = $state('')
+  let displayed = $derived(composing ? composingValue : value)
   let typed: { latin: string; start: number; end: number; value: string } | null = null
   let undo: { before: string; after: string; selection: TextSelection } | null = null
   let performingConversion = false
@@ -70,17 +71,20 @@
   }
 </script>
 
-<textarea
-  bind:this={canvas}
-  class="thaana-canvas"
-  aria-label={label}
-  lang="dv"
-  dir="rtl"
-  spellcheck="false"
-  value={composing ? composingValue : value}
-  onbeforeinput={beforeInput}
-  oninput={input}
-  onkeydown={undoFallback}
-  oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true }}
-  oncompositionend={() => { composing = false; oninput(canvas.value) }}
-></textarea>
+<div class="grow-text writing-input" lang="dv" dir="rtl">
+  <div class="text-measure" aria-hidden="true">{displayed}</div>
+  <textarea
+    bind:this={canvas}
+    class="thaana-canvas"
+    aria-label={label}
+    lang="dv"
+    dir="rtl"
+    spellcheck="false"
+    value={displayed}
+    onbeforeinput={beforeInput}
+    oninput={input}
+    onkeydown={undoFallback}
+    oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true }}
+    oncompositionend={() => { composing = false; oninput(canvas.value) }}
+  ></textarea>
+</div>

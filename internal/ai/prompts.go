@@ -21,7 +21,10 @@ var registers = map[model.Register]string{
 }
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
-	return fmt.Sprintf("%s\nCurrent project ID: %s\nCurrent document ID: %s\nUse Dives MCP for workspace access. Default to Dhivehi.\n\nUser message:\n%s",
+	return fmt.Sprintf("%s\nCurrent project ID: %s\nCurrent document ID: %s\n"+
+		"Use Dives MCP for workspace access. Reply in the language of the latest user message unless the user requests another language. "+
+		"Draft and edit document content in Dhivehi Thaana unless the user requests a different language for the document. "+
+		"Use the active Dhivehi register, glossary, and references for Thaana writing.\n\nUser message:\n%s",
 		writingContext(c), scope.ProjectID, scope.DocumentID, message)
 }
 

@@ -154,10 +154,10 @@
                   aria-pressed={settings.preferences.phoneticTyping} disabled={settings.saving} onclick={() => void togglePhonetic()}>
                   <Keyboard size={15} strokeWidth={1.75} /> ފޮނެޓިކް
                 </button>
-                <div class="inline-actions" role="group" aria-label="އޭއައި ލިޔުމުގެ އާލާތްތައް">
+                <div class="inline-actions" lang="en" dir="ltr" role="group" aria-label="AI writing tools">
                   {#each inlineActions as action}
                     <button class="ghost" type="button" title={action.title} onclick={() => openInline(action.id)}>
-                      <action.icon size={15} strokeWidth={1.75} /> {action.label}
+                      {action.label}
                     </button>
                   {/each}
                 </div>
@@ -184,7 +184,7 @@
     </main>
 
     {#if chat}
-      <aside id="workspace-chat" class="chat-panel" aria-label="ޗެޓް">
+      <aside id="workspace-chat" class="chat-panel" lang="en" aria-label="AI Chat">
         <ChatResize width={chatWidth} min={chatMin} max={chatMax} onresize={resizeChat} oncommit={saveChatWidth} />
         <SidebarChat {scope} onclose={() => { chat = false }} onsetup={() => { panel = 'setup' }} />
       </aside>

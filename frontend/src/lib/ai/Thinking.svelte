@@ -3,13 +3,13 @@
 </script>
 
 <div class="thinking">
-  <span class:live>ވިސްނަނީ{live ? '…' : ''}</span>
+  <span class:live>Thinking{live ? '…' : ''}</span>
   {#if text}<p dir="auto">{text}</p>{/if}
 </div>
 
 <style>
-  .thinking { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; color: var(--muted); }
-  span { font-size: .8rem; font-weight: 600; }
+  .thinking { min-inline-size: 0; color: var(--muted); }
+  span { display: inline-block; background: var(--pill); border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 600; }
   span.live { color: var(--accent); }
-  p { font-family: var(--writing-font); white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 10rem; overflow: auto; margin: 3px 0; }
+  p { font-family: var(--writing-font); white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 10rem; overflow: auto; margin: 4px 0 0; font-size: 12px; }
 </style>

@@ -247,10 +247,11 @@
 
 <div class="tree-project">
   <FolderIcon size={16} strokeWidth={1.75} />
-  <select aria-label="މިހާރުގެ ޕްރޮޖެކްޓް" value={studio.projectId ?? ''} dir="auto" disabled={studio.switching || !studio.projects.length}
+  <select aria-label="މިހާރުގެ ޕްރޮޖެކްޓް" title={studio.project?.name} value={studio.projectId ?? ''} dir="auto"
+    disabled={studio.switching || !studio.projects.length}
     onchange={event => void studio.selectProject(event.currentTarget.value)}>
     {#if !studio.projects.length}<option value="">ޕްރޮޖެކްޓްތައް</option>{/if}
-    {#each studio.projects as project (project.id)}<option value={project.id}>{project.name}</option>{/each}
+    {#each studio.projects as project (project.id)}<option dir="auto" value={project.id}>{project.name}</option>{/each}
   </select>
   <button class="icon ghost" aria-label="އައު ޕްރޮޖެކްޓް" title="އައު ޕްރޮޖެކްޓް" onclick={() => open('new_project')}><Plus size={16} strokeWidth={1.75} /></button>
   {#if studio.project}

@@ -52,6 +52,7 @@
 
 <style>
   .markdown { font-family: var(--writing-font); line-height: 1.6; overflow-wrap: anywhere; }
+  .markdown:dir(ltr), .markdown :global([dir="auto"]:dir(ltr)) { font-family: var(--ui-font); }
   .markdown :global(p) { margin: .4em 0; }
   .markdown :global(h1), .markdown :global(h2), .markdown :global(h3) { font-size: 1.15em; }
   .markdown :global(blockquote) { border-inline-start: 2px solid var(--line); margin: .5em 0; padding-inline-start: .65em; }

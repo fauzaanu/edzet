@@ -42,7 +42,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable separator is focusable and keyboard operable.) -->
 <div class="chat-resize" class:dragging={drag !== null} role="separator" tabindex="0"
-  aria-label="ޗެޓް ސައިޑްބާގެ ފުޅާމިން" aria-controls="workspace-chat" aria-orientation="vertical"
-  aria-valuemin={min} aria-valuemax={max} aria-valuenow={width} aria-valuetext={width + ' ޕިކްސެލް'}
-  title="ޗެޓް ސައިޑްބާގެ ފުޅާމިން ބަދަލުކުރޭ"
+  aria-label="Chat panel width" aria-controls="workspace-chat" aria-orientation="vertical"
+  aria-valuemin={min} aria-valuemax={max} aria-valuenow={width} aria-valuetext={width + ' pixels'}
+  title="Resize chat panel"
   onpointerdown={start} onpointermove={move} onlostpointercapture={finish} onkeydown={adjust}></div>

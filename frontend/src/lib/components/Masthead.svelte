@@ -37,7 +37,9 @@
         <span class="sr-only">{saveLabel}</span>
       </span>
     {/if}
-    <button class="ghost" title="ލިޔުމުގެ ބަހުރުވަ" onclick={() => onopen('style')}>ބަހުރުވަ</button>
+    {#if !active}
+      <button class="ghost" title="ޕްރޮޖެކްޓުގެ ބަހުރުވަ" onclick={() => onopen('style')}>ބަހުރުވަ</button>
+    {/if}
     <button class="icon ghost" title="އަކުރުގެ ސިފަ" aria-label="އަކުރުގެ ސިފަ" onclick={() => onopen('typography')}>
       <Type size={16} strokeWidth={1.75} />
     </button>

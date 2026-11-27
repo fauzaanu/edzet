@@ -6,7 +6,13 @@
   import { editor } from '../stores/editor.svelte'
   import ThaanaEditor from './ThaanaEditor.svelte'
 
-  let panel = $state<'outline' | 'add' | 'delete' | null>(null)
+  let panel = $state<'add' | 'delete' | null>(null)
+  let outlineOpen = $state(false)
+  const outlineId = $props.id()
+  const outlineFields = [
+    { key: 'plot', label: 'ޕްލޮޓް' },
+    { key: 'outline', label: 'ޚުލާޞާ' },
+  ] as const
   let title = $state('')
   let kind = $state(SectionKind.SectionChapter)
   let sections = $derived(editor.draft?.sections ?? [])
@@ -31,7 +37,7 @@
 </script>
 
 {#if editor.draft}
-  <div>
+  <div class="story-bar">
     <div class="chapter-tabs" role="group" aria-label="ލިޔުމުގެ ބައި">
       <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>މައިގަނޑު</button>
       {#each sections as section (section.id)}
@@ -48,11 +54,29 @@
         onclick={() => void reorder(1)}><ArrowLeft size={15} strokeWidth={1.75} /></button>
       <button class="icon ghost" aria-label="ބައި ފުހެލާ" title="ބައި ފުހެލާ" disabled={index < 0}
         onclick={() => { panel = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /></button>
-      <button class="ghost" title="ޕްލޮޓާއި ޚުލާޞާ އެޑިޓްކުރޭ" onclick={() => { panel = 'outline' }}>
-        <ListTree size={15} strokeWidth={1.75} /> ޚުލާޞާ
-      </button>
+      {#if editor.draft.outline}
+        <button class="ghost" title="ޕްލޮޓާއި ޚުލާޞާ އެޑިޓްކުރޭ" aria-expanded={outlineOpen}
+          aria-controls={outlineId} onclick={() => { outlineOpen = !outlineOpen }}>
+          <ListTree size={15} strokeWidth={1.75} /> ޕްލޮޓް / ޚުލާޞާ
+        </button>
+      {/if}
     </div>
   </div>
+
+  {#if editor.draft.outline}
+    {@const outline = editor.draft.outline}
+    <div id={outlineId} class="story-outline" hidden={!outlineOpen}>
+      {#each outlineFields as { key, label }}
+        <label>{label}
+          <span class="grow-text">
+            <span class="text-measure" dir="auto" aria-hidden="true">{outline[key]}</span>
+            <textarea lang="dv" dir="auto" value={outline[key]}
+              oninput={event => editor.editOutline({ [key]: event.currentTarget.value })}></textarea>
+          </span>
+        </label>
+      {/each}
+    </div>
+  {/if}
 
   {#if editor.section}
     <input class="section-title" lang="dv" dir="auto" aria-label="ބައިގެ ސުރުޚީ" placeholder="ބައިގެ ސުރުޚީ" value={editor.section.title}
@@ -63,18 +87,7 @@
       oninput={body => editor.section ? editor.editSection({ body }) : editor.editDocument({ body })} />
   {/key}
 
-  {#if panel === 'outline' && editor.draft.outline}
-    <Modal title="ޕްލޮޓާއި ޚުލާޞާ" onclose={() => { panel = null }}>
-      <label>ޕްލޮޓް
-        <textarea lang="dv" dir="auto" rows="6" value={editor.draft.outline.plot}
-          oninput={event => editor.editOutline({ plot: event.currentTarget.value })}></textarea>
-      </label>
-      <label>ޚުލާޞާ
-        <textarea lang="dv" dir="auto" rows="6" value={editor.draft.outline.outline}
-          oninput={event => editor.editOutline({ outline: event.currentTarget.value })}></textarea>
-      </label>
-    </Modal>
-  {:else if panel === 'add'}
+  {#if panel === 'add'}
     <Modal title="އައު ބާބެއް / ބައެއް" onclose={() => { panel = null }}>
       <form class="form" onsubmit={async event => {
         event.preventDefault()

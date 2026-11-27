@@ -2,7 +2,9 @@
   import { X } from '@lucide/svelte'
   import { onMount, type Snippet } from 'svelte'
 
-  let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props()
+  let { title, onclose, children, english = false }: {
+    title: string; onclose: () => void; children: Snippet; english?: boolean
+  } = $props()
   let dialog: HTMLDialogElement
   const heading = $props.id()
 
@@ -38,11 +40,13 @@
   }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={heading} oncancel={event => { event.preventDefault(); onclose() }}
+<dialog bind:this={dialog} lang={english ? 'en' : undefined} dir={english ? 'ltr' : undefined}
+  aria-labelledby={heading} oncancel={event => { event.preventDefault(); onclose() }}
   onclick={backdrop} onkeydown={trap}>
   <header class="dialog-heading">
     <h2 id={heading}>{title}</h2>
-    <button class="icon ghost" onclick={onclose} aria-label="މޯޑަލް ލައްޕާ" title="މޯޑަލް ލައްޕާ"><X size={16} strokeWidth={1.75} /></button>
+    <button class="icon ghost" onclick={onclose} aria-label={english ? 'Close' : 'މޯޑަލް ލައްޕާ'}
+      title={english ? 'Close' : 'މޯޑަލް ލައްޕާ'}><X size={16} strokeWidth={1.75} /></button>
   </header>
   <div class="dialog-content">
     {@render children()}

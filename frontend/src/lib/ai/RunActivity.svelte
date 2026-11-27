@@ -6,8 +6,16 @@
   let { items, live }: { items: Activity[]; live: boolean } = $props()
 </script>
 
-{#each items as item, index}
-  {#if item.kind === 'mcp'}<MCPActivity call={item} />
-  {:else}<Thinking text={item.text} live={live && index === items.length - 1} />{/if}
-{/each}
-{#if live && !items.length}<Thinking text="" live />{/if}
+{#if live || items.length}
+  <div class="activity">
+    {#each items as item, index}
+      {#if item.kind === 'mcp'}<MCPActivity call={item} />
+      {:else}<Thinking text={item.text} live={live && index === items.length - 1} />{/if}
+    {/each}
+    {#if live && !items.length}<Thinking text="" live />{/if}
+  </div>
+{/if}
+
+<style>
+  .activity { display: grid; gap: 5px; min-inline-size: 0; }
+</style>
