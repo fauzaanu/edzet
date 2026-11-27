@@ -31,6 +31,7 @@ FuseDocs is a desktop Dhivehi Writing Studio. Use Wails v3, Go, SQLite with WAL,
 
 ## Delivery
 
+- Never launch visible macOS GUI windows, native WebKit smoke-test apps, Finder windows, or open commands during automated tests or verification so agents never steal focus or interrupt the user's desktop. Keep all automated verification strictly headless.
 - The lead owns contracts and integration. Assign disjoint Go and frontend paths to parallel delegates and put shared build, binding and contract files under explicit ownership. Include credential isolation and the no-remote-push rule in every handoff.
 - The lead coordinates asynchronous waves with a scheduled T3 watchdog for checks that require waiting. The watchdog tracks the wave, delegates and completion condition. Schedule a follow-up if work is still active and retire the watchdog after the wave is verified. The lead checks integration and records verification before advancing.
 - Run the post-wave checks after each delegate wave, including `go test ./...`, frontend `npm run check` with zero errors and warnings, `npm run build` and `make package`. Inspect the results from all owners before advancing. Keep Phase 0 limited to setup and planning.
