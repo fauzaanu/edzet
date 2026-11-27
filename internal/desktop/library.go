@@ -95,3 +95,23 @@ func (s *LibraryService) DeleteReference(ctx context.Context, id string, version
 func (s *LibraryService) ApplyTemplate(ctx context.Context, request model.TemplateApplication) (model.Document, error) {
 	return s.workspace.ApplyTemplate(ctx, request)
 }
+
+func (s *LibraryService) ListContentTypes(ctx context.Context, projectID *string) ([]model.ContentType, error) {
+	return s.workspace.ListContentTypes(ctx, projectID)
+}
+
+func (s *LibraryService) GetContentType(ctx context.Context, id string) (model.ContentType, error) {
+	return s.workspace.GetContentType(ctx, id)
+}
+
+func (s *LibraryService) CreateContentType(ctx context.Context, item model.ContentType) (model.ContentType, error) {
+	return s.workspace.CreateContentType(ctx, item)
+}
+
+func (s *LibraryService) UpdateContentType(ctx context.Context, item model.ContentType, version int) (model.ContentType, error) {
+	return s.workspace.UpdateContentType(ctx, item, version)
+}
+
+func (s *LibraryService) DeleteContentType(ctx context.Context, id string, version int) error {
+	return s.workspace.DeleteContentType(ctx, id, version)
+}

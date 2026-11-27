@@ -35,6 +35,9 @@ type Block struct {
 // FromSnapshot preserves the order of sections captured by the workspace.
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 	d := Document{Title: snapshot.Title, Language: "dv", Direction: "rtl", Kind: snapshot.Kind}
+	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
+		d.Metadata = append(d.Metadata, Field{"ބާވަތް", snapshot.CustomTypeName})
+	}
 	if letter := snapshot.Letter; letter != nil {
 		d.Variant = letter.Variant
 		for _, field := range []Field{

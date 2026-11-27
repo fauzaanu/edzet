@@ -1,19 +1,22 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, BookOpen, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Mail, Newspaper, Plus, StickyNote, Trash2 } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, BookOpen, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Mail, Newspaper, Pencil, Plus, StickyNote, Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, listTree, record, workspace, type Document, type Folder, type Project } from '../api/workspace'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { tick } from 'svelte'
   import Modal from './Modal.svelte'
 
-  let { onselected }: { onselected?: () => void } = $props()
+  let { onselected, oncreated }: { onselected?: () => void; oncreated?: () => void } = $props()
   type Target = { type: 'project'; row: Project } | { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
-  type Action = 'new_project' | 'new_folder' | 'new_document' | 'manage' | 'delete'
+  type Action = 'new_project' | 'manage' | 'delete'
   let action = $state<Action | null>(null)
   let target = $state<Target | null>(null)
   let name = $state('')
-  let kind = $state(DocumentKind.DocumentNote)
+  let renaming = $state<Extract<Target, { type: 'folder' | 'document' }> | null>(null)
+  let renameInput = $state<HTMLInputElement>()
+  const renameLabel = 'ނަން ބަދަލުކުރޭ'
   let destination = $state('')
   let destinationProject = $state('')
   let collapsed = $state<Record<string, boolean>>({})
@@ -22,18 +25,8 @@
   let moveFolders = $state<Folder[]>([])
   let folderRequest = 0
 
-  const kinds = [
-    [DocumentKind.DocumentLetter, 'ސިޓީ'],
-    [DocumentKind.DocumentStory, 'ވާހަކަ'],
-    [DocumentKind.DocumentEssay, 'މަޒުމޫނު'],
-    [DocumentKind.DocumentArticle, 'ލިޔުން'],
-    [DocumentKind.DocumentNote, 'ނޯޓު'],
-  ] as const
-
   const actionTitles: Record<Action, string> = {
     new_project: 'އައު ޕްރޮޖެކްޓް',
-    new_folder: 'އައު ފޯލްޑަރ',
-    new_document: 'އައު ލިޔުން',
     manage: 'ބެލެހެއްޓުން',
     delete: 'ފުހެލުން',
   }
@@ -58,7 +51,6 @@
     destinationProject = studio.projectId ?? ''
     moveFolders = studio.folders
     name = ''
-    kind = DocumentKind.DocumentNote
     error = ''
     action = next
   }
@@ -108,26 +100,73 @@
     }
   }
 
-  function create(event: SubmitEvent) {
+  function createProject(event: SubmitEvent) {
     event.preventDefault()
-    const projectId = studio.projectId
-    const folderId = destination || null
     const title = name.trim()
     if (!title) return
     void run(async () => {
-      if (action === 'new_project') {
-        const project = await workspace.CreateProject({ ...record(), name: title, defaultStyleId: null })
-        await studio.selectProject(project.id)
-      } else if (projectId && action === 'new_folder') {
-        await workspace.CreateFolder({ ...record(), projectId, parentId: folderId, name: title,
-          position: atEnd(studio.folders.filter(item => item.parentId === folderId)) })
-        if (folderId) collapsed[folderId] = false
-      } else if (projectId && action === 'new_document') {
-        const document = await writing.CreateDocument({ ...record(), projectId, folderId, kind, title,
-          body: '', styleId: null, position: atEnd(studio.documents.filter(item => item.folderId === folderId)) })
-        if (folderId) collapsed[folderId] = false
-        await select(document.id)
+      const project = await workspace.CreateProject({ ...record(), name: title, defaultStyleId: null })
+      await studio.selectProject(project.id)
+    })
+  }
+
+  function uniqueName(base: string, names: string[]) {
+    const taken = new Set(names)
+    let candidate = base
+    for (let index = 2; taken.has(candidate); index++) candidate = `${base} ${index}`
+    return candidate
+  }
+
+  async function createInTree(type: 'folder' | 'document', parent: string | null) {
+    const projectId = studio.projectId
+    if (!projectId) return
+    const result: { item?: NonNullable<typeof renaming> } = {}
+    await run(async () => {
+      if (projectId !== studio.projectId) return false
+      if (type === 'folder') {
+        const siblings = studio.folders.filter(item => item.parentId === parent)
+        const row = await workspace.CreateFolder({ ...record(), projectId, parentId: parent,
+          name: uniqueName('އައު ފޯލްޑަރ', siblings.map(item => item.name)), position: atEnd(siblings) })
+        result.item = { type, row }
+      } else {
+        const siblings = studio.documents.filter(item => item.folderId === parent)
+        const row = await writing.CreateDocument({ ...record(), projectId, folderId: parent,
+          title: uniqueName('އައު ލިޔުން', siblings.map(item => item.title)), position: atEnd(siblings),
+          body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
+        result.item = { type, row }
+        await studio.selectDocument(row.id)
       }
+      if (parent) collapsed[parent] = false
+    })
+    const item = result.item
+    if (!item || studio.projectId !== projectId) return
+    if (item.type === 'document' && oncreated && editor.draft?.document.id === item.row.id) oncreated()
+    else await beginRename(item)
+  }
+
+  async function beginRename(item: NonNullable<typeof renaming>) {
+    if (busy) return
+    renaming = item
+    error = ''
+    await tick()
+    renameInput?.focus()
+    renameInput?.select()
+  }
+
+  function finishRename(value: string, cancel = false) {
+    const item = renaming
+    if (!item) return
+    renaming = null
+    const label = value.trim()
+    if (cancel || !label || label === (item.type === 'folder' ? item.row.name : item.row.title)) return
+    void run(async () => {
+      if (item.type === 'folder') await workspace.UpdateFolder({ ...item.row, name: label }, item.row.version)
+      else if (item.row.id === editor.draft?.document.id) {
+        if (!await editor.mutate(row => writing.UpdateDocument({ ...row, title: label }, row.version))) {
+          error = editor.error
+          return false
+        }
+      } else await writing.UpdateDocument({ ...item.row, title: label }, item.row.version)
     })
   }
 
@@ -215,16 +254,37 @@
   let targetName = $derived(target?.type === 'document' ? target.row.title : target?.row.name)
 </script>
 
+{#snippet inlineRename(value: string)}
+  <input class="tree-rename" bind:this={renameInput} {value} lang="dv" dir="auto" aria-label={renameLabel}
+    onblur={event => finishRename(event.currentTarget.value)}
+    onkeydown={event => {
+      if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+      event.preventDefault()
+      event.stopPropagation()
+      const row = event.currentTarget.closest('.tree-row')
+      finishRename(event.currentTarget.value, event.key === 'Escape')
+      void tick().then(() => row?.querySelector<HTMLElement>('.tree-item')?.focus())
+    }} />
+{/snippet}
+
 {#snippet branch(parent: string | null)}
   <ul class="tree-branch">
     {#each studio.folders.filter(item => item.parentId === parent) as folder (folder.id)}
       <li>
         <div class="tree-row">
+          {#if renaming?.row.id === folder.id}
+            {@render inlineRename(folder.name)}
+          {:else}
           <button class="tree-item" aria-expanded={!collapsed[folder.id]} onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}>
             {#if collapsed[folder.id]}<FolderIcon size={15} strokeWidth={1.75} />{:else}<FolderOpen size={15} strokeWidth={1.75} />{/if}<bdi>{folder.name}</bdi>
           </button>
-          <button class="icon tree-menu" title="މި ފޯލްޑަރުގައި ލިޔުމެއް ހަދާ" aria-label={folder.name + ' ގައި ލިޔުމެއް ހަދާ'}
-            onclick={() => open('new_document', null, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+          {/if}
+          <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
+            onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={14} strokeWidth={1.75} /></button>
+          <button class="icon tree-menu" disabled={busy} title="މި ފޯލްޑަރުގައި ލިޔުމެއް ހަދާ" aria-label={folder.name + ' ގައި ލިޔުމެއް ހަދާ'}
+            onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+          <button class="icon tree-menu" disabled={busy} title="މި ފޯލްޑަރުގައި ފޯލްޑަރެއް ހަދާ" aria-label={folder.name + ' ގައި ފޯލްޑަރެއް ހަދާ'}
+            onclick={() => void createInTree('folder', folder.id)}><FolderPlus size={15} strokeWidth={1.75} /></button>
           <button class="icon tree-menu" title="ފޯލްޑަރ ބެލެހެއްޓުން" aria-label={folder.name + ' ބެލެހެއްޓުން'}
             onclick={() => open('manage', { type: 'folder', row: folder }, folder.parentId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
         </div>
@@ -234,10 +294,16 @@
     {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
       {@const DocumentIcon = documentIcons[document.kind] ?? FileText}
       <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
+        {#if renaming?.row.id === document.id}
+          {@render inlineRename(document.title)}
+        {:else}
         <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
           disabled={studio.switching} onclick={() => void select(document.id)}>
           <DocumentIcon size={15} strokeWidth={1.75} /><bdi>{document.title || 'ސުރުޚީއެއް ނެތް'}</bdi>
         </button>
+        {/if}
+        <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
+          onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={14} strokeWidth={1.75} /></button>
         <button class="icon tree-menu" title="ލިޔުން ބެލެހެއްޓުން" aria-label={(document.title || 'ސުރުޚީއެއް ނެތް') + ' ބެލެހެއްޓުން'}
           onclick={() => open('manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
       </li>
@@ -261,43 +327,23 @@
 </div>
 {#if studio.project}
   <div class="tree-add">
-    <button onclick={() => open('new_document')} title="އައު ލިޔުމެއް ހަދާ"><Plus size={15} strokeWidth={1.75} /> ލިޔުން</button>
-    <button onclick={() => open('new_folder')} title="އައު ފޯލްޑަރެއް ހަދާ"><FolderPlus size={15} strokeWidth={1.75} /> ފޯލްޑަރ</button>
+    <button disabled={busy} onclick={() => void createInTree('document', null)} title="އައު ލިޔުމެއް ހަދާ"><Plus size={15} strokeWidth={1.75} /> ލިޔުން</button>
+    <button disabled={busy} onclick={() => void createInTree('folder', null)} title="އައު ފޯލްޑަރެއް ހަދާ"><FolderPlus size={15} strokeWidth={1.75} /> ފޯލްޑަރ</button>
   </div>
   {@render branch(null)}
 {/if}
 
+{#if error && !action}<p role="alert" class="error">{error}</p>{/if}
+
 {#if action}
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
-    {#if action.startsWith('new_')}
-      <form class="form" onsubmit={create}>
-        <label>{action === 'new_document' ? 'ސުރުޚީ' : 'ނަން'} <input required lang="dv" dir="auto" bind:value={name} /></label>
-        {#if action === 'new_document'}
-          <label>ބާވަތް
-            <select bind:value={kind}>
-              {#each kinds as [id, thaana]}<option value={id}>{thaana}</option>{/each}
-            </select>
-          </label>
-        {/if}
-        {#if action !== 'new_project'}
-          <label>ފޯލްޑަރ
-            <select dir="auto" bind:value={destination}>
-              <option value="">ޕްރޮޖެކްޓްގެ މައި ޖާގަ</option>
-              {#each studio.folders as folder (folder.id)}<option value={folder.id}>{folder.name}</option>{/each}
-            </select>
-          </label>
-        {/if}
+    {#if action === 'new_project'}
+      <form class="form" onsubmit={createProject}>
+        <label>ނަން <input required lang="dv" dir="auto" bind:value={name} /></label>
         <button class="primary" disabled={busy || !name.trim()}>ހަދާ</button>
       </form>
     {:else if action === 'manage' && target}
       <p dir="auto">{targetName}</p>
-      {#if target.type === 'folder'}
-        {@const folderId = target.row.id}
-        <div class="toolbar">
-          <button onclick={() => open('new_document', null, folderId)}><Plus size={15} strokeWidth={1.75} /> ލިޔުން</button>
-          <button onclick={() => open('new_folder', null, folderId)}><FolderPlus size={15} strokeWidth={1.75} /> ފޯލްޑަރ</button>
-        </div>
-      {/if}
       {#if target.type === 'document'}
         <label>ގެންދާ ޕްރޮޖެކްޓް
           <select dir="auto" value={destinationProject} onchange={event => void changeDestination(event.currentTarget.value)}>
@@ -333,3 +379,7 @@
     {#if error}<p role="alert" class="error">{error}</p>{/if}
   </Modal>
 {/if}
+
+<style>
+  .tree-rename { flex: 1; min-inline-size: 0; padding-inline: 6px; }
+</style>

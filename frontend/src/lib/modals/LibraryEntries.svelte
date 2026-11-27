@@ -2,17 +2,21 @@
   import { errorMessage } from '../api/errors'
   import { studio } from '../stores/workspace.svelte'
 
-  let { entries, fields, read, save, remove }: {
+  let { entries, fields, read, save, remove, initial, editableScope = false }: {
     entries: T[]
+    initial?: T
+    editableScope?: boolean
     fields: readonly { key: string; label: string; multiline?: boolean; required?: boolean }[]
     read: (entry: T) => Record<string, string>
     save: (entry: T | null, projectId: string | null, values: Record<string, string>) => Promise<T>
     remove: (id: string, version: number) => Promise<void>
   } = $props()
 
-  let entry = $state<T | null>(null)
-  let values = $state<Record<string, string>>({})
-  let scope = $state('')
+  const starting = () => ({ entry: initial ?? null, values: initial ? read(initial) : {}, scope: initial?.projectId ?? '' })
+  const defaults = starting()
+  let entry = $state<T | null>(defaults.entry)
+  let values = $state<Record<string, string>>(defaults.values)
+  let scope = $state(defaults.scope)
   let busy = $state(false)
   let error = $state('')
   let deleting = $state(false)
@@ -66,7 +70,7 @@
   </nav>
   <form class="form" onsubmit={submit}>
     <label>ދާއިރާ
-      <select bind:value={scope} disabled={busy || !!entry}>
+      <select bind:value={scope} disabled={busy || (!!entry && !editableScope)}>
         <option value="">އާންމު</option>
         {#if studio.project}<option value={studio.project.id}>ޕްރޮޖެކްޓް · {studio.project.name}</option>{/if}
       </select>

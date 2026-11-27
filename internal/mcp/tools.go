@@ -99,30 +99,34 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 	})
 	tool(s, readOnly, "list_documents", "List documents with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
-		ProjectID string  `json:"projectId"`
-		FolderID  *string `json:"folderId,omitempty"`
+		ProjectID    string  `json:"projectId"`
+		FolderID     *string `json:"folderId,omitempty"`
+		CustomTypeID *string `json:"customTypeId,omitempty"`
 	}) (page[model.Document], error) {
-		items, err := w.ListDocuments(ctx, in.ProjectID, in.FolderID)
+		items, err := w.ListDocumentsByType(ctx, in.ProjectID, in.FolderID, in.CustomTypeID)
 		return paginate(items, in.pagination, err)
 	})
 	tool(s, readOnly, "create_document", "Create a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID string             `json:"projectId"`
-		FolderID  *string            `json:"folderId,omitempty"`
-		Kind      model.DocumentKind `json:"kind"`
-		Title     string             `json:"title,omitempty"`
-		Body      string             `json:"body,omitempty"`
-		StyleID   *string            `json:"styleId,omitempty"`
-		Position  int                `json:"position,omitempty"`
+		ProjectID    string             `json:"projectId"`
+		FolderID     *string            `json:"folderId,omitempty"`
+		CustomTypeID *string            `json:"customTypeId,omitempty"`
+		Kind         model.DocumentKind `json:"kind"`
+		Title        string             `json:"title,omitempty"`
+		Body         string             `json:"body,omitempty"`
+		StyleID      *string            `json:"styleId,omitempty"`
+		Position     int                `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, StyleID: in.StyleID, Position: in.Position})
 	})
-	tool(s, readOnly, "update_document", "Update supplied document fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "update_document", "Update document fields at the expected version. Set customTypeId with a custom kind or clear it with null when switching to a built-in kind.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
-		Title    string  `json:"title,omitempty"`
-		Body     string  `json:"body,omitempty"`
-		FolderID *string `json:"folderId,omitempty"`
-		StyleID  *string `json:"styleId,omitempty"`
-		Position int     `json:"position,omitempty"`
+		Kind         model.DocumentKind `json:"kind,omitempty"`
+		Title        string             `json:"title,omitempty"`
+		Body         string             `json:"body,omitempty"`
+		FolderID     *string            `json:"folderId,omitempty"`
+		CustomTypeID *string            `json:"customTypeId,omitempty"`
+		StyleID      *string            `json:"styleId,omitempty"`
+		Position     int                `json:"position,omitempty"`
 	}) (model.Document, error) {
 		return patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
 	})
@@ -278,6 +282,34 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 	})
 	tool(s, readOnly, "delete_reference", "Delete a reference at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
 		return operationResult{OK: true}, w.DeleteReference(ctx, in.ID, in.Version)
+	})
+	tool(s, readOnly, "get_content_type", "Get a content type by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.ContentType, error) {
+		return w.GetContentType(ctx, in.ID)
+	})
+	tool(s, readOnly, "list_content_types", "List content types with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		pagination
+		ProjectID *string `json:"projectId,omitempty"`
+	}) (page[model.ContentType], error) {
+		items, err := w.ListContentTypes(ctx, in.ProjectID)
+		return paginate(items, in.pagination, err)
+	})
+	tool(s, readOnly, "create_content_type", "Create a content type.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID   *string `json:"projectId,omitempty"`
+		Name        string  `json:"name"`
+		Description string  `json:"description,omitempty"`
+	}) (model.ContentType, error) {
+		return w.CreateContentType(ctx, model.ContentType{ProjectID: in.ProjectID, Name: in.Name, Description: in.Description})
+	})
+	tool(s, readOnly, "update_content_type", "Update supplied content type fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+		model.VersionedID
+		ProjectID   *string `json:"projectId,omitempty"`
+		Name        string  `json:"name,omitempty"`
+		Description string  `json:"description,omitempty"`
+	}) (model.ContentType, error) {
+		return patch(ctx, req, in.VersionedID, w.GetContentType, w.UpdateContentType)
+	})
+	tool(s, readOnly, "delete_content_type", "Delete a content type at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
+		return operationResult{OK: true}, w.DeleteContentType(ctx, in.ID, in.Version)
 	})
 	tool(s, readOnly, "get_letter", "Get a letter by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.LetterMetadata, error) {
 		return w.GetLetter(ctx, in.ID)

@@ -35,12 +35,24 @@ export interface Command {
     "settings"?: SettingUpdate[] | null;
 }
 
+export interface ContentType {
+    "id": string;
+    "version": number;
+    "createdAt": string;
+    "updatedAt": string;
+    "deletedAt": string | null;
+    "projectId": string | null;
+    "name": string;
+    "description": string;
+}
+
 export interface Document {
     "id": string;
     "version": number;
     "createdAt": string;
     "updatedAt": string;
     "deletedAt": string | null;
+    "customTypeId": string | null;
     "projectId": string;
     "folderId": string | null;
     "kind": DocumentKind;
@@ -61,6 +73,7 @@ export enum DocumentKind {
     DocumentEssay = "essay",
     DocumentArticle = "article",
     DocumentNote = "note",
+    DocumentKindCustom = "custom",
 };
 
 export interface DocumentMove {
@@ -72,6 +85,8 @@ export interface DocumentMove {
 }
 
 export interface DocumentSnapshot {
+    "customTypeId"?: string | null;
+    "customTypeName"?: string;
     "kind": DocumentKind;
     "title": string;
     "body": string;

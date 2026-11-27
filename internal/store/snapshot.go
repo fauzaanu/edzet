@@ -69,13 +69,19 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			return err
 		}
 		revisionIDs[0] = before.ID
-		err = scoped.editDocument(ctx, request.ID, request.Version, revision.Snapshot.Kind, func(tx *sql.Tx, current model.Document) error {
+		err = scoped.editDocument(ctx, request.ID, request.Version, "", func(tx *sql.Tx, current model.Document) error {
 			snapshot := revision.Snapshot
 			if err := validateStyle(ctx, tx, current.ProjectID, snapshot.StyleID); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, style_id = ? WHERE id = ?",
-				snapshot.Title, snapshot.Body, snapshot.StyleID, current.ID); err != nil {
+			if err := validateContentType(ctx, tx, current.ProjectID, snapshot.Kind, snapshot.CustomTypeID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, style_id = ?, kind = ?, custom_type_id = ? WHERE id = ?",
+				snapshot.Title, snapshot.Body, snapshot.StyleID, snapshot.Kind, snapshot.CustomTypeID, current.ID); err != nil {
+				return err
+			}
+			if err := initializeDocumentKind(ctx, tx, current.ID, snapshot.Kind); err != nil {
 				return err
 			}
 			return applySnapshotDetails(ctx, tx, current.ID, snapshot, true)

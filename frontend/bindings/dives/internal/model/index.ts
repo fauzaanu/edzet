@@ -13,6 +13,7 @@ export {
 
 export type {
     Command,
+    ContentType,
     Document,
     DocumentMove,
     DocumentSnapshot,

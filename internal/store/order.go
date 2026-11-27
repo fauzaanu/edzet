@@ -30,6 +30,9 @@ func (s *Store) MoveDocument(ctx context.Context, move model.DocumentMove) (mode
 		if err := validateStyle(ctx, tx, move.ProjectID, current.StyleID); err != nil {
 			return err
 		}
+		if err := validateContentType(ctx, tx, move.ProjectID, current.Kind, current.CustomTypeID); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, "UPDATE documents SET project_id = ?, folder_id = ?, position = ? WHERE id = ?", move.ProjectID, move.FolderID, move.Position, move.ID)
 		return err
 	}, &result)

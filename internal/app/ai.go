@@ -157,6 +157,13 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 			return c, invalid("document belongs to a different project")
 		}
 		styleID = doc.StyleID
+		if doc.CustomTypeID != nil {
+			item, err := a.workspace.GetContentType(ctx, *doc.CustomTypeID)
+			if err != nil {
+				return c, err
+			}
+			c.ContentType = &item
+		}
 	}
 	var projectID *string
 	if scope.ProjectID != "" {

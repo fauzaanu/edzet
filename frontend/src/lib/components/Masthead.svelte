@@ -3,7 +3,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'export' | 'revision' | 'settings' | 'setup' | 'more'
+  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'contentTypes' | 'export' | 'revision' | 'settings' | 'setup' | 'more'
   let { onopen, tree, chat, ontree, onchat, active }: {
     onopen: (panel: Panel) => void
     tree: boolean

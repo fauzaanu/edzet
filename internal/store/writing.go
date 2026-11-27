@@ -16,11 +16,11 @@ const visibleDocuments = visibleFolders + `, visible_documents AS (
 	AND (d.folder_id IS NULL OR EXISTS (SELECT 1 FROM visible_folders f WHERE f.id = d.folder_id))
 ) `
 
-const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position"
+const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id"
 
 func scanDocument(row scanner) (model.Document, error) {
 	var d model.Document
-	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position)...)
+	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID)...)
 	return d, classify(err)
 }
 
@@ -33,8 +33,12 @@ func (s *Store) GetDocument(ctx context.Context, id string) (model.Document, err
 }
 
 func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
+	return s.ListDocumentsByType(ctx, projectID, folderID, nil)
+}
+
+func (s *Store) ListDocumentsByType(ctx context.Context, projectID string, folderID, customTypeID *string) ([]model.Document, error) {
 	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+
-		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? ORDER BY position, id", projectID, folderID)
+		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? AND (? IS NULL OR custom_type_id = ?) ORDER BY position, id", projectID, folderID, customTypeID, customTypeID)
 }
 
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
@@ -46,22 +50,33 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 		if err := validateStyle(ctx, tx, d.ProjectID, d.StyleID); err != nil {
 			return err
 		}
+		if err := validateContentType(ctx, tx, d.ProjectID, d.Kind, d.CustomTypeID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO documents
-			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt); err != nil {
+			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID); err != nil {
 			return err
 		}
-		switch d.Kind {
-		case model.DocumentLetter:
-			return saveLetter(ctx, tx, model.LetterMetadata{DocumentID: d.ID, Variant: model.LetterOfficial})
-		case model.DocumentStory:
-			_, err := tx.ExecContext(ctx, "INSERT INTO story_outlines (document_id, plot, outline) VALUES (?, '', '')", d.ID)
-			return err
-		}
-		return nil
+		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
 	})
 	return d, err
+}
+
+func initializeDocumentKind(ctx context.Context, tx *sql.Tx, id string, kind model.DocumentKind) error {
+	switch kind {
+	case model.DocumentLetter:
+		_, err := tx.ExecContext(ctx, `INSERT INTO letter_metadata
+			(document_id, variant, sender, recipient, letter_date, subject, closing)
+			VALUES (?, 'official', '', '', '', '', '') ON CONFLICT(document_id) DO NOTHING`, id)
+		return err
+	case model.DocumentStory:
+		_, err := tx.ExecContext(ctx, `INSERT INTO story_outlines (document_id, plot, outline)
+			VALUES (?, '', '') ON CONFLICT(document_id) DO NOTHING`, id)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected int) (model.Document, error) {
@@ -73,9 +88,18 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		if err := validateStyle(ctx, tx, current.ProjectID, d.StyleID); err != nil {
 			return err
 		}
+		if d.Kind == "" {
+			d.Kind = current.Kind
+		}
+		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?, style_id = ?,
-			position = ? WHERE id = ?`, d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.ID)
-		return err
+			position = ?, kind = ?, custom_type_id = ? WHERE id = ?`, d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.ID)
+		if err != nil || current.Kind == d.Kind {
+			return err
+		}
+		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
 	}, &updated)
 	return updated, err
 }
@@ -235,8 +259,12 @@ func requireRow(result sql.Result, err error) error {
 }
 
 func captureSnapshot(ctx context.Context, db reader, d model.Document) (model.DocumentSnapshot, error) {
-	snapshot := model.DocumentSnapshot{Kind: d.Kind, Title: d.Title, Body: d.Body, StyleID: d.StyleID, Sections: []model.Section{}}
+	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, StyleID: d.StyleID, Sections: []model.Section{}}
 	switch d.Kind {
+	case model.DocumentKindCustom:
+		item, err := getContentType(ctx, db, *d.CustomTypeID)
+		snapshot.CustomTypeName = item.Name
+		return snapshot, err
 	case model.DocumentLetter:
 		letter, err := getLetter(ctx, db, d.ID)
 		snapshot.Letter = &letter

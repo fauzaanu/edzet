@@ -10,6 +10,10 @@ func (w *Workspace) ListDocuments(ctx context.Context, projectID string, folderI
 	return w.store.ListDocuments(ctx, projectID, folderID)
 }
 
+func (w *Workspace) ListDocumentsByType(ctx context.Context, projectID string, folderID, customTypeID *string) ([]model.Document, error) {
+	return w.store.ListDocumentsByType(ctx, projectID, folderID, customTypeID)
+}
+
 func (w *Workspace) GetDocument(ctx context.Context, id string) (model.Document, error) {
 	return w.store.GetDocument(ctx, id)
 }

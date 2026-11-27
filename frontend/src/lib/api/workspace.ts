@@ -4,6 +4,13 @@ import type { Document, Folder, WorkspaceChangedEvent } from '../../../bindings/
 import { writing } from './writing'
 
 export { LibraryService as library, WorkspaceService as workspace }
+export const contentTypes = {
+  list: LibraryService.ListContentTypes,
+  create: LibraryService.CreateContentType,
+  update: LibraryService.UpdateContentType,
+  remove: LibraryService.DeleteContentType,
+}
+
 export * from '../../../bindings/dives/internal/model'
 
 export function onWorkspaceChanged(listener: (change: WorkspaceChangedEvent) => void) {

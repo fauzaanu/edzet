@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"dives/internal/ai"
 	"dives/internal/export"
 	"dives/internal/model"
 	"dives/internal/store"
@@ -286,5 +287,61 @@ func TestExportDestinations(t *testing.T) {
 	}
 	if _, err := os.Stat(result.Path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCustomContentTypeScopeVersionsAndAIContext(t *testing.T) {
+	w, changes, _ := workspaceFixture(t)
+	ctx := t.Context()
+	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Research"}))
+	other := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Other"}))
+	item := must[model.ContentType](t)(w.CreateContentType(ctx, model.ContentType{ProjectID: &project.ID, Name: "Report"}))
+	if len(must[[]model.ContentType](t)(w.ListContentTypes(ctx, &other.ID))) != 0 {
+		t.Fatal("project-local type leaked into another project")
+	}
+	document := model.Document{ProjectID: other.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID}
+	if _, err := w.CreateDocument(ctx, document); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("cross-project creation: %v", err)
+	}
+	document.ProjectID = project.ID
+	document = must[model.Document](t)(w.CreateDocument(ctx, document))
+	if _, err := w.MoveDocument(ctx, model.DocumentMove{VersionedID: model.VersionedID{ID: document.ID, Version: document.Version}, ProjectID: other.ID}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("cross-project move: %v", err)
+	}
+	item.ProjectID, item.Description = nil, "Summarize the findings."
+	if _, err := w.UpdateContentType(ctx, item, item.Version+1); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	item = must[model.ContentType](t)(w.UpdateContentType(ctx, item, item.Version))
+	change := (*changes)[len(*changes)-1]
+	if change.Operation != "update_content_type" || change.Versions[item.ID] != item.Version || !slices.Contains(change.ProjectIDs, project.ID) {
+		t.Fatalf("change event: %+v", change)
+	}
+	if len(must[[]model.ContentType](t)(w.ListContentTypes(ctx, &other.ID))) != 1 {
+		t.Fatal("shared type should be visible to other projects")
+	}
+	context := must[ai.WritingContext](t)((&AI{workspace: w}).writingContext(ctx, ai.Scope{ProjectID: project.ID, DocumentID: document.ID}))
+	if context.ContentType == nil || context.ContentType.Description != item.Description {
+		t.Fatalf("custom type missing from writing context: %+v", context)
+	}
+	scopeChange := item
+	scopeChange.ProjectID = &other.ID
+	if _, err := w.UpdateContentType(ctx, scopeChange, item.Version); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("scope change that would hide the type: %v", err)
+	}
+	if err := w.DeleteContentType(ctx, item.ID, item.Version); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("delete in-use type: %v", err)
+	}
+	document.Kind, document.CustomTypeID = model.DocumentNote, nil
+	must[model.Document](t)(w.UpdateDocument(ctx, document, document.Version))
+	if err := w.DeleteContentType(ctx, item.ID, item.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.GetContentType(ctx, item.ID); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("deleted type still visible: %v", err)
+	}
+	document.Kind, document.CustomTypeID = model.DocumentKindCustom, &item.ID
+	if _, err := w.CreateDocument(ctx, document); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("deleted type was assignable: %v", err)
 	}
 }

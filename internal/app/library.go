@@ -266,3 +266,67 @@ func (w *Workspace) ApplyTemplate(ctx context.Context, request model.TemplateApp
 	})
 	return result, err
 }
+
+func (w *Workspace) ListContentTypes(ctx context.Context, projectID *string) ([]model.ContentType, error) {
+	return w.store.ContentTypes().List(ctx, projectID)
+}
+
+func (w *Workspace) GetContentType(ctx context.Context, id string) (model.ContentType, error) {
+	return w.store.ContentTypes().Get(ctx, id)
+}
+
+func (w *Workspace) CreateContentType(ctx context.Context, item model.ContentType) (model.ContentType, error) {
+	var result model.ContentType
+	err := w.mutate(ctx, "create_content_type", func(tx *store.Store, event *changeSet) error {
+		var err error
+
+		result, err = tx.ContentTypes().Create(ctx, item)
+		if err != nil {
+			return err
+		}
+		event.scope(result.ProjectID)
+		event.entity(result.ID, result.Version)
+		return nil
+	})
+	return result, err
+}
+
+func (w *Workspace) UpdateContentType(ctx context.Context, item model.ContentType, version int) (model.ContentType, error) {
+	var result model.ContentType
+	err := w.mutate(ctx, "update_content_type", func(tx *store.Store, event *changeSet) error {
+		var err error
+
+		current, err := tx.ContentTypes().Get(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		result, err = tx.UpdateContentType(ctx, item, version)
+		if err != nil {
+			return err
+		}
+		event.scope(current.ProjectID)
+		event.scope(result.ProjectID)
+		event.entity(result.ID, result.Version)
+		return nil
+	})
+	return result, err
+}
+
+func (w *Workspace) DeleteContentType(ctx context.Context, id string, version int) error {
+	err := w.mutate(ctx, "delete_content_type", func(tx *store.Store, event *changeSet) error {
+		var err error
+		current, err := tx.ContentTypes().Get(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		err = tx.DeleteContentType(ctx, id, version)
+		if err != nil {
+			return err
+		}
+		event.scope(current.ProjectID)
+		event.entity(current.ID, current.Version+1)
+		return nil
+	})
+	return err
+}

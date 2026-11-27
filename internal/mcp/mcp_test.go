@@ -157,6 +157,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_styles get_style create_style update_style delete_style
  list_glossary get_glossary_entry create_glossary_entry update_glossary_entry delete_glossary_entry
  list_references get_reference create_reference update_reference delete_reference
+ list_content_types get_content_type create_content_type update_content_type delete_content_type
  list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch`
 	if len(actual) != len(strings.Fields(expected)) {
 		t.Fatalf("got %d tools", len(actual))
@@ -297,5 +298,53 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatal("revoked capability accepted")
+	}
+}
+
+func TestCustomContentTypeTools(t *testing.T) {
+	session := stdio(t, t.TempDir())
+	var project model.Project
+	var item model.ContentType
+	var doc model.Document
+	decode := func(target any, name string, args map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(successful(t, session, name, string(raw)), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decode(&project, "create_project", map[string]any{"name": "Project"})
+	decode(&item, "create_content_type", map[string]any{"name": "Brief", "projectId": project.ID})
+	decode(&item, "update_content_type", map[string]any{"id": item.ID, "version": item.Version, "description": "Keep it concise", "projectId": nil})
+	var fetched model.ContentType
+	decode(&fetched, "get_content_type", map[string]any{"id": item.ID})
+	if fetched.Description != "Keep it concise" || fetched.ProjectID != nil || fetched.Version != 2 {
+		t.Fatalf("updated type: %+v", fetched)
+	}
+	var types page[model.ContentType]
+	decode(&types, "list_content_types", map[string]any{})
+	if len(types.Items) != 1 || types.Items[0].ID != item.ID {
+		t.Fatalf("listed types: %+v", types)
+	}
+	decode(&doc, "create_document", map[string]any{"projectId": project.ID, "kind": "custom", "customTypeId": item.ID})
+	successful(t, session, "create_document", `{"projectId":"`+project.ID+`","kind":"note"}`)
+	var docs page[model.Document]
+	decode(&docs, "list_documents", map[string]any{"projectId": project.ID, "customTypeId": item.ID, "limit": 1})
+	if len(docs.Items) != 1 || docs.Items[0].ID != doc.ID || docs.Items[0].CustomTypeID == nil || *docs.Items[0].CustomTypeID != item.ID {
+		t.Fatalf("filtered documents: %+v", docs)
+	}
+	decode(&doc, "update_document", map[string]any{"id": doc.ID, "version": doc.Version, "kind": "story", "customTypeId": nil})
+	var outline model.StoryOutline
+	decode(&outline, "get_outline", map[string]any{"id": doc.ID})
+	if doc.Kind != model.DocumentStory || doc.CustomTypeID != nil || outline.DocumentID != doc.ID {
+		t.Fatalf("switched document: %+v, outline: %+v", doc, outline)
+	}
+	decode(&operationResult{}, "delete_content_type", map[string]any{"id": item.ID, "version": item.Version})
+	decode(&types, "list_content_types", map[string]any{})
+	if len(types.Items) != 0 {
+		t.Fatalf("deleted type was listed: %+v", types)
 	}
 }

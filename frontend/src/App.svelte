@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { BookOpen, Files, Keyboard, LibraryBig, Settings2, Terminal } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { BookOpen, Files, Keyboard, LibraryBig, Settings2, Tags, Terminal } from '@lucide/svelte'
+  import { onMount, tick } from 'svelte'
   import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
   import ChatResize from './lib/components/ChatResize.svelte'
   import { registerLabels } from './lib/editor/registers'
@@ -10,6 +10,7 @@
   import Setup from './lib/modals/Setup.svelte'
   import { chat as assistant } from './lib/stores/chat.svelte'
   import { DocumentKind, Register } from './lib/api/workspace'
+  import ContentTypePicker from './lib/components/ContentTypePicker.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
@@ -18,6 +19,7 @@
   import LetterView from './lib/editor/LetterView.svelte'
   import NoteView from './lib/editor/NoteView.svelte'
   import StoryView from './lib/editor/StoryView.svelte'
+  import ContentTypes from './lib/modals/ContentTypes.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
   import Export from './lib/modals/Export.svelte'
   import Glossary from './lib/modals/Glossary.svelte'
@@ -32,6 +34,8 @@
   import { studio } from './lib/stores/workspace.svelte'
 
   let panel = $state<Panel | 'conflict' | null>(null)
+  let instantRenameId = $state<string>()
+  let initialContentTypeId = $state<string>()
   let tree = $state(true)
   let chat = $state(false)
   const chatWidthKey = 'dives:chat-width'
@@ -49,17 +53,10 @@
   const titles = {
     project: 'މަސައްކަތު ޖާގަ', typography: 'އަކުރުގެ ސިފަ', style: 'ބަހުރުވަ', glossary: 'ބަސްފޮތް',
     references: 'މަރުޖިޢު', templates: 'ނަމޫނާތައް', export: 'އެކްސްޕޯޓް', revision: 'ބަދަލުތަކުގެ ތާރީޚު',
-    settings: 'ސެޓިންގްސް', setup: 'ސެޓަޕް', more: 'އިތުރު އާލާތްތައް', conflict: 'ބަދަލުތައް މުރާޖަޢާ',
+    contentTypes: 'ލިޔުމުގެ ބާވަތްތައް', settings: 'ސެޓިންގްސް', setup: 'ސެޓަޕް', more: 'އިތުރު އާލާތްތައް', conflict: 'ބަދަލުތައް މުރާޖަޢާ',
   }
-  const labels: Partial<Record<DocumentKind, string>> = {
-    [DocumentKind.DocumentLetter]: 'ސިޓީ',
-    [DocumentKind.DocumentStory]: 'ވާހަކަ',
-    [DocumentKind.DocumentEssay]: 'މަޒުމޫނު',
-    [DocumentKind.DocumentArticle]: 'ލިޔުން',
-    [DocumentKind.DocumentNote]: 'ނޯޓު',
-  }
-
   const moreTools = [
+    { id: 'contentTypes', label: 'ބާވަތްތައް', icon: Tags },
     { id: 'templates', label: 'ނަމޫނާތައް', icon: Files },
     { id: 'glossary', label: 'ބަސްފޮތް', icon: BookOpen },
     { id: 'references', label: 'މަރުޖިޢު', icon: LibraryBig },
@@ -103,7 +100,27 @@
       ? { start: selected.start, end: selected.end, text: selected.text } : null
     inline = { documentId, sectionId: editor.sectionId ?? '', selection, initialAction }
   }
-  const close = () => { panel = null }
+  const close = () => { panel = null; initialContentTypeId = undefined }
+
+  async function focusNewTitle() {
+    instantRenameId = editor.draft?.document.id
+    close()
+    await tick()
+    const title = document.querySelector<HTMLInputElement>('.document-title')
+    title?.focus()
+    title?.select()
+  }
+
+  function finishInstantRename(input: HTMLInputElement, cancel = false) {
+    if (!instantRenameId) return
+    const active = editor.draft?.document
+    const pending = instantRenameId
+    instantRenameId = undefined
+    if (active?.id !== pending) return
+    const title = input.value.trim()
+    if (cancel || !title) input.value = active.title
+    else editor.editDocument({ title })
+  }
 
   function shortcuts(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
@@ -144,9 +161,17 @@
           <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label="ލިޔުން">
             <div class="document-heading">
               <input class="document-title" aria-label="ލިޔުމުގެ ސުރުޚީ" lang="dv" dir="auto" value={document.title}
-                placeholder="ސުރުޚީ" oninput={event => editor.editDocument({ title: event.currentTarget.value })} />
+                placeholder="ސުރުޚީ" oninput={event => {
+                  if (instantRenameId !== document.id) editor.editDocument({ title: event.currentTarget.value })
+                }} onblur={event => {
+                  if (instantRenameId === document.id) finishInstantRename(event.currentTarget)
+                }} onkeydown={event => {
+                  if (instantRenameId !== document.id || event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+                  event.preventDefault()
+                  finishInstantRename(event.currentTarget, event.key === 'Escape')
+                }} />
               <div class="canvas-tools">
-                <span class="document-kind" lang="dv" dir="rtl">{labels[document.kind]}</span>
+                <ContentTypePicker {document} onmanage={id => { initialContentTypeId = id; panel = 'contentTypes' }} />
                 <button class="ghost" type="button" title="ލިޔުމުގެ ބަހުރުވަ ބަދަލުކުރޭ" onclick={() => { panel = 'style' }}>
                   <span lang="dv" dir="rtl">{(register && registerLabels[register]) || registerLabels[Register.RegisterOrdinary]}</span>
                 </button>
@@ -195,9 +220,11 @@
     <InlineReview {...inline} onclose={() => { inline = null }} />
   {/if}
 
-  {#if panel}
+  {#if panel === 'contentTypes'}
+    <ContentTypes onclose={close} initialId={initialContentTypeId} />
+  {:else if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'project'}<DocumentTree onselected={close} />
+      {#if panel === 'project'}<DocumentTree onselected={close} oncreated={() => void focusNewTitle()} />
       {:else if panel === 'typography'}<Typography ondone={close} />
       {:else if panel === 'style'}<Style />
       {:else if panel === 'glossary'}<Glossary />

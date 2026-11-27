@@ -22,7 +22,10 @@ import (
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
-const schemaVersion = 1
+//go:embed migrations/002_custom_types.sql
+var customTypesMigration string
+
+const schemaVersion = 2
 
 type Store struct {
 	db *sql.DB
@@ -123,28 +126,66 @@ func (s *Store) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 	return workspace, err
 }
 
-func (s *Store) migrate(ctx context.Context) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+func (s *Store) migrate(ctx context.Context) (result error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	// Rebuilding documents must leave the child tables and their references intact.
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return err
+	}
+	defer func() {
+		_, restoreErr := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON")
+		result = errors.Join(result, restoreErr)
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return migrateSchema(ctx, tx)
+}
+
+func migrateSchema(ctx context.Context, tx *sql.Tx) error {
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case schemaVersion:
+		return tx.Commit()
+	case 0:
+		if _, err := tx.ExecContext(ctx, initialMigration); err != nil {
 			return err
 		}
-		switch version {
-		case schemaVersion:
-			return nil
-		case 0:
-			if _, err := tx.ExecContext(ctx, initialMigration); err != nil {
-				return err
-			}
-			if err := seed(ctx, tx); err != nil {
-				return err
-			}
-			_, err := tx.ExecContext(ctx, "PRAGMA user_version = 1")
+		if err := seed(ctx, tx); err != nil {
 			return err
-		default:
-			return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 		}
-	})
+		fallthrough
+	case 1:
+		if _, err := tx.ExecContext(ctx, customTypesMigration); err != nil {
+			return err
+		}
+	default:
+		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
+	}
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	if rows.Next() {
+		_ = rows.Close()
+		return failure(model.ErrValidation, "workspace migration found invalid foreign keys")
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func seed(ctx context.Context, tx *sql.Tx) error {

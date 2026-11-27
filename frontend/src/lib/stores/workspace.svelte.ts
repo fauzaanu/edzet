@@ -1,5 +1,5 @@
 import { errorMessage } from '../api/errors'
-import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type GlossaryEntry, type Project, type ReferenceNote, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { contentTypes, library, listTree, onWorkspaceChanged, workspace, type ContentType, type Document, type Folder, type GlossaryEntry, type Project, type ReferenceNote, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { editor } from './editor.svelte'
 import { settings } from './settings.svelte'
 
@@ -7,6 +7,7 @@ class Workspace {
   projects = $state<Project[]>([])
   folders = $state<Folder[]>([])
   documents = $state<Document[]>([])
+  contentTypes = $state<ContentType[]>([])
   templates = $state<Template[]>([])
   styles = $state<StyleProfile[]>([])
   glossary = $state<GlossaryEntry[]>([])
@@ -36,12 +37,13 @@ class Workspace {
     try {
       const projects = await workspace.ListProjects() ?? []
       const projectId = projects.some(item => item.id === this.projectId) ? this.projectId : projects[0]?.id ?? null
-      const [tree, templates, styles, glossary, references] = await Promise.all([
+      const [tree, templates, styles, glossary, references, types] = await Promise.all([
         projectId ? listTree(projectId) : { folders: [], documents: [] },
         library.ListTemplates(projectId),
         library.ListStyles(projectId),
         library.ListGlossary(projectId),
         library.ListReferences(projectId),
+        contentTypes.list(projectId),
       ])
       if (request !== this.refreshId) return
       this.projects = projects
@@ -52,6 +54,7 @@ class Workspace {
       this.styles = styles ?? []
       this.glossary = glossary ?? []
       this.references = references ?? []
+      this.contentTypes = types ?? []
       const active = this.document
       if (!active || (this.switching && active.projectId !== projectId)) return
       const visible = this.documents.find(item => item.id === active.id)

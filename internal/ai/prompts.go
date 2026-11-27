@@ -8,9 +8,10 @@ import (
 )
 
 type WritingContext struct {
-	Style      *model.StyleProfile
-	Glossary   []model.GlossaryEntry
-	References []model.ReferenceNote
+	ContentType *model.ContentType
+	Style       *model.StyleProfile
+	Glossary    []model.GlossaryEntry
+	References  []model.ReferenceNote
 }
 
 var registers = map[model.Register]string{
@@ -54,11 +55,21 @@ func writingContext(c WritingContext) string {
 	for _, entry := range c.References {
 		refs = append(refs, reference{entry.Title, entry.SourceLabel, entry.Excerpt})
 	}
+	type contentType struct{ Name, Description string }
+	var custom *contentType
+	if c.ContentType != nil {
+		custom = &contentType{c.ContentType.Name, c.ContentType.Description}
+	}
 	context, _ := json.Marshal(struct {
+		ContentType       *contentType `json:",omitempty"`
 		Register          string
 		StyleInstructions string
 		Glossary          []term
 		References        []reference
-	}{registers[register], instructions, terms, refs})
-	return "You are the Dives Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material.\nWriting context: " + string(context)
+	}{custom, registers[register], instructions, terms, refs})
+	customInstruction := ""
+	if custom != nil {
+		customInstruction = " Follow the custom content type description when drafting and editing this document."
+	}
+	return "You are the Dives Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material." + customInstruction + "\nWriting context: " + string(context)
 }

@@ -100,7 +100,7 @@ func TestNativePDF(t *testing.T) {
 		t.Skip("requires macOS WebKit")
 	}
 	const sentence = "ދިވެހި English 2026."
-	d := FromSnapshot(model.DocumentSnapshot{Title: "ސިޓީ", Body: strings.Repeat(sentence+"\n\n", 90)})
+	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Field Report", Title: "ސިޓީ", Body: strings.Repeat(sentence+"\n\n", 90)})
 	data, err := Render(t.Context(), d, model.ExportPDF)
 	if err != nil {
 		t.Fatal(err)
@@ -120,8 +120,45 @@ func TestNativePDF(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(text, []byte("English")) || !bytes.Contains(text, []byte("ދ")) {
+		if !bytes.Contains(text, []byte("Field Report")) || !bytes.Contains(text, []byte("English")) || !bytes.Contains(text, []byte("ދ")) {
 			t.Fatalf("selectable English and Thaana expected, extracted %.100q", text)
 		}
+	}
+}
+
+func TestCustomContentTypeExport(t *testing.T) {
+	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Reports & Reviews", Body: "ދިވެހި"})
+	for _, test := range []struct {
+		format model.ExportFormat
+		label  string
+	}{
+		{model.ExportMarkdown, `Reports \& Reviews`},
+		{model.ExportHTML, "Reports &amp; Reviews"},
+		{model.ExportDOCX, "Reports &amp; Reviews"},
+	} {
+		t.Run(string(test.format), func(t *testing.T) {
+			data, err := Render(t.Context(), d, test.format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.format == model.ExportDOCX {
+				archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				document, err := archive.Open("word/document.xml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer document.Close()
+				data, err = io.ReadAll(document)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Contains(data, []byte(test.label)) || !bytes.Contains(data, []byte("ދިވެހި")) {
+				t.Fatalf("export missing type name or body")
+			}
+		})
 	}
 }

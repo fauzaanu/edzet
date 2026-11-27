@@ -198,3 +198,19 @@ fi
 		t.Fatalf("failed to reconcile second run: %v", err)
 	}
 }
+
+func TestCustomContentTypePrompts(t *testing.T) {
+	context := WritingContext{ContentType: &model.ContentType{Name: "Field report", Description: "Include observations and next steps."}}
+	check := func(label, prompt string) {
+		t.Helper()
+		for _, want := range []string{`"Name":"Field report"`, `"Description":"Include observations and next steps."`, "Follow the custom content type description"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s prompt missing %q", label, want)
+			}
+		}
+	}
+	check("chat", ChatPrompt(context, Scope{ProjectID: "project", DocumentID: "document"}, "Help me draft"))
+	for _, action := range []string{"draft", "rewrite", "translate", "grammar", "continue"} {
+		check(action, InlinePrompt(context, action, "English", "", "Body"))
+	}
+}

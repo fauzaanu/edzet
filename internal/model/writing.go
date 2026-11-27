@@ -5,11 +5,12 @@ import "encoding/json"
 type DocumentKind string
 
 const (
-	DocumentLetter  DocumentKind = "letter"
-	DocumentStory   DocumentKind = "story"
-	DocumentEssay   DocumentKind = "essay"
-	DocumentArticle DocumentKind = "article"
-	DocumentNote    DocumentKind = "note"
+	DocumentLetter     DocumentKind = "letter"
+	DocumentStory      DocumentKind = "story"
+	DocumentEssay      DocumentKind = "essay"
+	DocumentArticle    DocumentKind = "article"
+	DocumentNote       DocumentKind = "note"
+	DocumentKindCustom DocumentKind = "custom"
 )
 
 type LetterVariant string
@@ -44,15 +45,23 @@ const (
 	RevisionRestore RevisionSource = "restore"
 )
 
+type ContentType struct {
+	Record
+	ProjectID   *string `json:"projectId"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+}
+
 type Document struct {
 	Record
-	ProjectID string       `json:"projectId"`
-	FolderID  *string      `json:"folderId"`
-	Kind      DocumentKind `json:"kind"`
-	Title     string       `json:"title"`
-	Body      string       `json:"body"`
-	StyleID   *string      `json:"styleId"`
-	Position  int          `json:"position"`
+	CustomTypeID *string      `json:"customTypeId"`
+	ProjectID    string       `json:"projectId"`
+	FolderID     *string      `json:"folderId"`
+	Kind         DocumentKind `json:"kind"`
+	Title        string       `json:"title"`
+	Body         string       `json:"body"`
+	StyleID      *string      `json:"styleId"`
+	Position     int          `json:"position"`
 }
 
 type LetterMetadata struct {
@@ -84,13 +93,15 @@ type Section struct {
 }
 
 type DocumentSnapshot struct {
-	Kind     DocumentKind    `json:"kind"`
-	Title    string          `json:"title"`
-	Body     string          `json:"body"`
-	StyleID  *string         `json:"styleId"`
-	Letter   *LetterMetadata `json:"letter,omitempty"`
-	Outline  *StoryOutline   `json:"outline,omitempty"`
-	Sections []Section       `json:"sections"`
+	CustomTypeID   *string         `json:"customTypeId,omitempty"`
+	CustomTypeName string          `json:"customTypeName,omitempty"`
+	Kind           DocumentKind    `json:"kind"`
+	Title          string          `json:"title"`
+	Body           string          `json:"body"`
+	StyleID        *string         `json:"styleId"`
+	Letter         *LetterMetadata `json:"letter,omitempty"`
+	Outline        *StoryOutline   `json:"outline,omitempty"`
+	Sections       []Section       `json:"sections"`
 }
 
 type Revision struct {
