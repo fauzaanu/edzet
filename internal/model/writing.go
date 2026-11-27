@@ -60,6 +60,7 @@ type Document struct {
 	Kind         DocumentKind `json:"kind"`
 	Title        string       `json:"title"`
 	Body         string       `json:"body"`
+	HTMLCSS      *string      `json:"htmlCss,omitempty"`
 	StyleID      *string      `json:"styleId"`
 	Position     int          `json:"position"`
 }
@@ -98,6 +99,7 @@ type DocumentSnapshot struct {
 	Kind           DocumentKind    `json:"kind"`
 	Title          string          `json:"title"`
 	Body           string          `json:"body"`
+	HTMLCSS        *string         `json:"htmlCss,omitempty"`
 	StyleID        *string         `json:"styleId"`
 	Letter         *LetterMetadata `json:"letter,omitempty"`
 	Outline        *StoryOutline   `json:"outline,omitempty"`

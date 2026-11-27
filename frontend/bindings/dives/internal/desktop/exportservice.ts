@@ -13,6 +13,10 @@ export function ExportDocument(request: model$0.ExportRequest): $CancellableProm
     return $Call.ByID(1606271609, request);
 }
 
+export function PreviewHTML(documentID: string, overrideCSS: string | null): $CancellablePromise<string> {
+    return $Call.ByID(2595673939, documentID, overrideCSS);
+}
+
 export function PrintDocument(documentID: string): $CancellablePromise<boolean> {
     return $Call.ByID(819835348, documentID);
 }

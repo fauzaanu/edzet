@@ -132,6 +132,19 @@ class MarkdownRenderer extends Renderer {
   }
 }
 
+export function stripMarkdownPreview(source: string, limit = 450): string {
+  // A detached template keeps any rendered elements inert while extracting text.
+  const template = document.createElement('template')
+  template.innerHTML = renderMarkdown(source, 'auto')
+  for (const br of template.content.querySelectorAll('br')) br.replaceWith(' ')
+  return (template.content.textContent ?? '')
+    .replace(/^\s*(?:#{1,6}|>+|[-+*])\s+/gm, '')
+    .replace(/\*{1,3}|~~|==/g, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, limit)
+}
+
 export function markdownReferences(text: string): Links | undefined {
   if (/^ {0,3}\[[^\n]+\]:/m.test(text)) return markdown.lexer(text).links
 }

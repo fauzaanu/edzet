@@ -11,7 +11,7 @@ import (
 
 type VaultEntry struct {
 	ID, ProjectID, Path, Key, Hash string
-	Directory                      bool
+	Directory, HTMLCSSIndexed      bool
 }
 
 func (s *Store) VaultRoots(ctx context.Context) (map[string]string, error) {
@@ -51,9 +51,11 @@ func (s *Store) RemoveVaultRoot(ctx context.Context, id string) error {
 func (s *Store) VaultEntries(ctx context.Context, project string) ([]VaultEntry, error) {
 	return list(ctx, s.reader(), func(row scanner) (VaultEntry, error) {
 		var e VaultEntry
-		err := row.Scan(&e.ID, &e.ProjectID, &e.Path, &e.Directory, &e.Key, &e.Hash)
+		err := row.Scan(&e.ID, &e.ProjectID, &e.Path, &e.Directory, &e.Key, &e.Hash, &e.HTMLCSSIndexed)
 		return e, err
-	}, "SELECT id, project_id, path, directory, file_key, hash FROM vault_entries WHERE project_id = ? ORDER BY path", project)
+	}, `SELECT e.id, e.project_id, e.path, e.directory, e.file_key, e.hash, d.html_css IS NOT NULL
+		FROM vault_entries e LEFT JOIN documents d ON d.id = e.id AND e.directory = 0
+		WHERE e.project_id = ? ORDER BY e.path`, project)
 }
 
 func (s *Store) SetVaultEntry(ctx context.Context, e VaultEntry) error {
@@ -135,12 +137,12 @@ func (s *Store) ImportVaultDocument(ctx context.Context, d model.Document, prefe
 		d.Position = current.Position
 	}
 	_, err := s.tx.ExecContext(ctx, `INSERT INTO documents
-		(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+		(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''))
 		ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, kind=excluded.kind, title=excluded.title,
-		body=excluded.body, style_id=excluded.style_id, custom_type_id=excluded.custom_type_id,
+		body=excluded.body, style_id=excluded.style_id, custom_type_id=excluded.custom_type_id, html_css=excluded.html_css,
 		version=documents.version+1, created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL`,
-		d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID)
+		d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS)
 	if err != nil {
 		return model.Document{}, err
 	}

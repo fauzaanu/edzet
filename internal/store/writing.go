@@ -16,11 +16,11 @@ const visibleDocuments = visibleFolders + `, visible_documents AS (
 	AND (d.folder_id IS NULL OR EXISTS (SELECT 1 FROM visible_folders f WHERE f.id = d.folder_id))
 ) `
 
-const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id"
+const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css"
 
 func scanDocument(row scanner) (model.Document, error) {
 	var d model.Document
-	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID)...)
+	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID, &d.HTMLCSS)...)
 	return d, classify(err)
 }
 
@@ -54,9 +54,9 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO documents
-			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID); err != nil {
+			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''))`,
+			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS); err != nil {
 			return err
 		}
 		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
@@ -95,7 +95,8 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?, style_id = ?,
-			position = ?, kind = ?, custom_type_id = ? WHERE id = ?`, d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.ID)
+			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), '') WHERE id = ?`,
+			d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.ID)
 		if err != nil || current.Kind == d.Kind {
 			return err
 		}
@@ -259,7 +260,7 @@ func requireRow(result sql.Result, err error) error {
 }
 
 func captureSnapshot(ctx context.Context, db reader, d model.Document) (model.DocumentSnapshot, error) {
-	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, StyleID: d.StyleID, Sections: []model.Section{}}
+	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, HTMLCSS: d.HTMLCSS, StyleID: d.StyleID, Sections: []model.Section{}}
 	switch d.Kind {
 	case model.DocumentKindCustom:
 		item, err := getContentType(ctx, db, *d.CustomTypeID)

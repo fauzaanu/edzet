@@ -14,6 +14,7 @@ const (
 
 type Document struct {
 	Media     *vault.Disk
+	HTMLCSS   *string
 	Title     string
 	Language  string
 	Direction string
@@ -36,7 +37,7 @@ type Block struct {
 
 // FromSnapshot preserves the order of sections captured by the workspace.
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
-	d := Document{Title: snapshot.Title, Language: "dv", Direction: "rtl", Kind: snapshot.Kind}
+	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Language: "dv", Direction: "rtl", Kind: snapshot.Kind}
 	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
 		d.Metadata = append(d.Metadata, Field{"ބާވަތް", snapshot.CustomTypeName})
 	}

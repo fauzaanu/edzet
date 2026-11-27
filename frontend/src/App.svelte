@@ -15,6 +15,7 @@
   import StartScreen from './lib/components/StartScreen.svelte'
   import UsagePanel from './lib/components/UsagePanel.svelte'
   import Status from './lib/components/Status.svelte'
+  import HTMLDesign from './lib/components/HTMLDesign.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
   import Glossary from './lib/modals/Glossary.svelte'
@@ -28,6 +29,7 @@
   import { studio } from './lib/stores/workspace.svelte'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
+  let htmlView = $state(false)
   let chatOpen = $state(false)
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatReturnFocus: HTMLElement | null = null
@@ -59,7 +61,7 @@
   })
 
   function savePosition() {
-    if (!visibleDocument || !writingSurface) return
+    if (!visibleDocument || !writingSurface || htmlView) return
     positions.delete(visibleDocument)
     positions.set(visibleDocument, writingSurface.scrollTop)
     try { localStorage.setItem(positionKey, JSON.stringify([...positions].slice(-40))) } catch { /* Keep session positions. */ }
@@ -70,6 +72,7 @@
     if (id === visibleDocument) return
     savePosition()
     visibleDocument = id
+    htmlView = false
     void tick().then(() => {
       if (id === visibleDocument && writingSurface) writingSurface.scrollTop = id ? positions.get(id) ?? 0 : 0
     })
@@ -105,6 +108,25 @@
     layout.show('files', true)
     await tick()
     workspaceSurface.querySelector<HTMLElement>('.tree-workspace button')?.focus()
+  }
+
+  async function toggleHTML() {
+    if (!htmlView) {
+      savePosition()
+      htmlView = true
+      void editor.flush()
+      return
+    }
+    const id = visibleDocument
+    htmlView = false
+    await tick()
+    if (id && id === visibleDocument && writingSurface) writingSurface.scrollTop = positions.get(id) ?? 0
+  }
+
+  async function jumpToHeading(start: number) {
+    htmlView = false
+    await tick()
+    await livePreview?.focusBlock(start)
   }
 
   async function created() {
@@ -212,7 +234,7 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {chatOpen} ontogglechat={toggleChat} active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
+  <Masthead {chatOpen} {htmlView} ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
     onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
 
   <div class="workspace-scroll" dir="ltr">
@@ -238,11 +260,12 @@
             {#if editor.draft}
               {@const document = editor.draft.document}
               {#key document.id}
-                <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
+                <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
                   <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
                     disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
                     oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
                 </fieldset>
+                <HTMLDesign documentId={document.id} visible={htmlView} onsetup={() => { panel = 'setup' }} />
               {/key}
               <Status onreview={() => { panel = 'conflict' }} />
             {:else}
@@ -263,7 +286,7 @@
             {#if item.id === 'files'}
               <DocumentTree />
             {:else if item.id === 'outline'}
-              <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void livePreview?.focusBlock(start)} />
+              <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
             {:else if item.id === 'usage'}
               <UsagePanel />
             {:else}

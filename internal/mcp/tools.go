@@ -115,10 +115,11 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 		Kind         model.DocumentKind `json:"kind"`
 		Title        string             `json:"title,omitempty"`
 		Body         string             `json:"body,omitempty"`
+		HTMLCSS      *string            `json:"htmlCss,omitempty"`
 		StyleID      *string            `json:"styleId,omitempty"`
 		Position     int                `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, StyleID: in.StyleID, Position: in.Position})
 	})
 	tool(s, readOnly, "import_document", "Convert a file of up to 2 MiB to a Dives note in the open vault. Pass standard base64 for PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
@@ -137,6 +138,7 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 		Kind         model.DocumentKind `json:"kind,omitempty"`
 		Title        string             `json:"title,omitempty"`
 		Body         string             `json:"body,omitempty"`
+		HTMLCSS      *string            `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
 		FolderID     *string            `json:"folderId,omitempty"`
 		CustomTypeID *string            `json:"customTypeId,omitempty"`
 		StyleID      *string            `json:"styleId,omitempty"`

@@ -100,6 +100,22 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	return result, nil
 }
 
+// PreviewHTML uses the publication renderer. A nil override uses the saved design.
+func (s *Exports) PreviewHTML(ctx context.Context, id string, overrideCSS *string) (string, error) {
+	document, err := s.savedExport(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if document.Media != nil {
+		defer document.Media.Close()
+	}
+	if overrideCSS != nil {
+		document.HTMLCSS = overrideCSS
+	}
+	markup, err := export.HTML(document)
+	return string(markup), err
+}
+
 func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
 	document, err := s.savedExport(ctx, id)
 	if err != nil {
@@ -108,6 +124,7 @@ func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
 	if document.Media != nil {
 		defer document.Media.Close()
 	}
+	document.HTMLCSS = nil
 	markup, err := export.HTML(document)
 	if err != nil {
 		return false, err

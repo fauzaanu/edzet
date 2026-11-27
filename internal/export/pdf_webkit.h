@@ -34,6 +34,7 @@ static int renderOnMainThread(const char *html, const char *destination) {
         @try {
             [NSApplication sharedApplication];
             WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = NO;
             configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
             WKWebView *view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 700, 950)
                                                  configuration:configuration];

@@ -9,6 +9,7 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 <style>
@@ -39,7 +40,11 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
   .closing { margin-block-start: 2em; }
   @media screen { main { padding-block: 1rem; } }
 </style>
-</head>
+{{if .CustomCSS}}<style>
+  body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+{{.CustomCSS}}
+</style>
+{{end}}</head>
 <body><main class="{{.Variant}}">
 <header>{{if .Title}}<h1 dir="auto">{{.Title}}</h1>{{end}}
 {{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd dir="auto">{{.Text}}</dd>{{end}}</dl>{{end}}</header>
@@ -49,6 +54,14 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 `))
 
 func HTML(d Document) ([]byte, error) {
+	var css string
+	if d.HTMLCSS != nil {
+		var err error
+		css, err = SanitizeCSS(*d.HTMLCSS)
+		if err != nil {
+			return nil, err
+		}
+	}
 	markdownRenderer := manuscriptMarkdown.Renderer()
 	if d.Media != nil {
 		markdownRenderer = newManuscriptMarkdown(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia}).Renderer()
@@ -59,8 +72,9 @@ func HTML(d Document) ([]byte, error) {
 	}
 	data := struct {
 		Document
-		Blocks []htmlBlock
-	}{Document: d}
+		Blocks    []htmlBlock
+		CustomCSS template.CSS
+	}{Document: d, CustomCSS: template.CSS(css)}
 	for _, block := range d.Blocks {
 		entry := htmlBlock{Block: block}
 		if block.Heading == 0 && !block.Closing {

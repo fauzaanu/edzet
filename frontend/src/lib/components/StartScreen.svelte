@@ -4,6 +4,7 @@
   import { providers } from '../ai/providers'
   import { assistant } from '../stores/assistant.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { stripMarkdownPreview } from '../markdown'
   import StarterCards from './StarterCards.svelte'
 
   let { onsetup, oncreated, onusage, onimport }: { onsetup: () => void; oncreated: () => void; onusage: () => void; onimport: () => void } = $props()
@@ -23,11 +24,12 @@
           <h2>{t('continueWriting')}</h2>
           <div class="recent-grid">
             {#each recent as item (item.id)}
+              {@const preview = stripMarkdownPreview(item.body, 400)}
               <button type="button" class="recent-card" disabled={studio.switching}
                 onclick={() => void studio.selectDocument(item.id)}>
-                <FileText size={16} strokeWidth={1.65} />
+                <FileText size={20} strokeWidth={1.65} />
                 <strong dir="auto">{item.title || t('untitled')}</strong>
-                {#if item.body.trim()}<span dir="auto">{item.body.trim().slice(0, 400)}</span>{/if}
+                {#if preview}<span dir="auto">{preview}</span>{/if}
                 {#if Number.isFinite(Date.parse(item.updatedAt))}
                   <time datetime={item.updatedAt}>{date.format(new Date(item.updatedAt))}</time>
                 {/if}
@@ -78,30 +80,30 @@
   .start-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .start-content {
     display: grid;
-    gap: 26px;
-    max-inline-size: 850px;
+    gap: 32px;
+    max-inline-size: 1120px;
     margin-inline: auto;
-    padding: clamp(16px, 4.5cqi, 48px);
+    padding: clamp(20px, 5cqi, 60px);
   }
-  section { display: grid; gap: 9px; }
-  h2 { font-size: 1.05rem; font-weight: 650; }
-  .recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  section { display: grid; gap: 12px; }
+  h2 { font-size: 1.2rem; font-weight: 650; }
+  .recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .recent-card {
     display: grid;
     align-content: start;
     justify-content: stretch;
     justify-items: start;
-    gap: 4px;
+    gap: 6px;
     min-inline-size: 0;
     white-space: normal;
-    padding: 10px;
+    padding: 14px;
     text-align: start;
     background: var(--glass);
     border: 1px solid var(--bezel);
     border-radius: 8px;
     box-shadow: var(--sheen);
   }
-  .recent-card strong { overflow-wrap: anywhere; }
+  .recent-card strong { overflow-wrap: anywhere; font-size: 1.02rem; }
   .recent-card span {
     display: -webkit-box;
     overflow: hidden;
@@ -110,7 +112,9 @@
     line-clamp: 2;
     overflow-wrap: anywhere;
   }
-  .recent-card span, time, .recent-card :global(svg) { color: var(--muted); font-size: .875rem; }
+  .recent-card span, time, .recent-card :global(svg) { color: var(--muted); }
+  .recent-card span { font-size: .94rem; line-height: 1.65; }
+  time { font-size: .875rem; }
   .start-status { background: var(--glass); border: 1px solid var(--bezel); border-radius: 8px; box-shadow: var(--sheen); }
   .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 5px 8px; }
   .status-row + .status-row { border-block-start: 1px solid var(--bezel); }

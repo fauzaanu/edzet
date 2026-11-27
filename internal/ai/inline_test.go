@@ -252,3 +252,86 @@ func TestLiveHarnessMCP(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineHTMLDesignAppliesOnlyReviewedCSS(t *testing.T) {
+	binaries := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
+prompt=$(cat)
+case "$prompt" in
+  *"Return only self-contained CSS"*"@page"*"teal ministry letterhead") ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"main { color: teal; }"}}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binaries+":/usr/bin:/bin")
+	ctx, dir := t.Context(), t.TempDir()
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := app.NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := w.CreateDocument(ctx, model.Document{ProjectID: opened.Workspace.ID, Kind: model.DocumentNote,
+		Title: "Publication", Body: "# Original text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan ai.Event, 16)
+	runner := ai.NewRunner(dir, func(_ context.Context, readOnly bool, _ []ai.AttachedFile, _ func(ai.Event)) (ai.Access, func()) {
+		if !readOnly {
+			t.Error("design generation granted workspace write access")
+		}
+		return ai.Access{URL: "http://127.0.0.1:1/mcp", Token: ai.NewToken()}, func() {}
+	}, func(e ai.Event) { events <- e }, db)
+	defer runner.Close()
+	service := app.NewAI(w, runner)
+	id, err := service.StartInlineAction(ctx, app.InlineRequest{
+		Harness: "codex", Action: "design_html", Instruction: "teal ministry letterhead",
+		Target: app.InlineTarget{DocumentID: d.ID, Version: d.Version},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	var run ai.Run
+	for run.Status != "done" {
+		select {
+		case e := <-events:
+			if e.RunID != id {
+				t.Fatal("unmatched run event")
+			}
+			if e.Status == "failed" {
+				t.Fatalf("design failed: %s", e.Text)
+			}
+			if e.Status == "done" {
+				run, err = service.GetRun(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		case <-timer.C:
+			t.Fatal("design did not finish")
+		}
+	}
+	current, err := w.GetDocument(ctx, d.ID)
+	if err != nil || current.HTMLCSS != nil || current.Body != d.Body || current.Version != d.Version {
+		t.Fatalf("generation modified the document: %+v, %v", current, err)
+	}
+	if _, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: id, Text: "</style>"}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("unsafe design accepted: %v", err)
+	}
+	applied, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: id, Text: run.Text})
+	if err != nil || applied.HTMLCSS == nil || *applied.HTMLCSS != "main { color: teal; }" || applied.Body != d.Body || applied.Version != d.Version+1 {
+		t.Fatalf("unexpected design apply: %+v, %v", applied, err)
+	}
+	if _, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: id, Text: "main { color: purple; }"}); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("stale design accepted: %v", err)
+	}
+}

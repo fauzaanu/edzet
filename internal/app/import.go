@@ -146,7 +146,7 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 		}
 		result, err = tx.CreateDocument(ctx, model.Document{
 			ProjectID: w.activeProject, FolderID: optionalString(folderID), Kind: model.DocumentNote,
-			Title: file.Title(filename), Body: file.Body, Position: position,
+			Title: file.Title(filename), Body: file.Body, HTMLCSS: file.HTMLCSS(), Position: position,
 		})
 		if err != nil {
 			return err

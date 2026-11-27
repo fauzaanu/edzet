@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+
+	"dives/internal/export"
 	"dives/internal/model"
 	"dives/internal/store"
 )
@@ -19,6 +21,11 @@ func (w *Workspace) GetDocument(ctx context.Context, id string) (model.Document,
 }
 
 func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (model.Document, error) {
+	if item.HTMLCSS != nil {
+		if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
+			return model.Document{}, err
+		}
+	}
 	var result model.Document
 	err := w.mutate(ctx, "create_document", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -36,6 +43,17 @@ func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (mo
 func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, version int) (model.Document, error) {
 	var result model.Document
 	err := w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
+		if item.HTMLCSS != nil {
+			current, err := tx.GetDocument(ctx, item.ID)
+			if err != nil {
+				return err
+			}
+			if current.HTMLCSS == nil || *current.HTMLCSS != *item.HTMLCSS {
+				if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
+					return err
+				}
+			}
+		}
 		var err error
 
 		result, err = tx.UpdateDocument(ctx, item, version)

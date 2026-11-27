@@ -20,6 +20,10 @@ func (s *ExportService) ExportDocument(ctx context.Context, request model.Export
 	return s.exports.ExportWithDialog(ctx, request, s.choose)
 }
 
+func (s *ExportService) PreviewHTML(ctx context.Context, documentID string, overrideCSS *string) (string, error) {
+	return s.exports.PreviewHTML(ctx, documentID, overrideCSS)
+}
+
 func (s *ExportService) PrintDocument(ctx context.Context, documentID string) (bool, error) {
 	return s.exports.PrintDocument(ctx, documentID)
 }

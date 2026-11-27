@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, House, LayoutPanelLeft, MessageSquare, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, LayoutPanelLeft, MessageSquare, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -16,13 +16,15 @@
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat }: {
+  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat, htmlView, ontogglehtml }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
     active: boolean
     chatOpen: boolean
     ontogglechat: () => void
+    htmlView: boolean
+    ontogglehtml: () => void
   } = $props()
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
@@ -91,6 +93,10 @@
         <SaveIcon size={15} strokeWidth={1.75} />
         <span class="sr-only">{saveLabel}</span>
       </span>
+      <button class="ghost html-toggle" type="button" aria-pressed={htmlView}
+        title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
+        <CodeXml size={16} strokeWidth={1.75} /><span lang="en">HTML</span>
+      </button>
     {/if}
     <div class="segmented" dir="ltr" role="group" aria-label={t('writingDirection')}>
       {#each directions as { value, label, title } (value)}
@@ -116,7 +122,7 @@
       {#snippet trigger()}<Type size={16} strokeWidth={1.75} />{/snippet}
       {#snippet children()}<TypographyOptions />{/snippet}
     </Popover>
-    <Popover label={t('export')} title={t('exportFormats')} disabled={!active || studio.switching} width="12rem">
+    <Popover label={t('export')} title={t('exportFormats')} disabled={!active || studio.switching} width="17rem">
       {#snippet trigger()}<FileDown size={16} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
       {#snippet children(close)}<ExportOptions onexport={format => void runExport(close, format)} />{/snippet}
     </Popover>
@@ -140,6 +146,7 @@
 </header>
 
 <style>
+  .html-toggle { padding-inline: 7px; }
   .segmented {
     display: inline-flex;
     gap: 1px;

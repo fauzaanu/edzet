@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"dives/internal/ai"
+	"dives/internal/export"
 	"dives/internal/model"
 	"dives/internal/store"
 	"dives/internal/vault"
@@ -110,6 +111,14 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
 	switch request.Action {
 	case "draft", "rewrite", "polish", "grammar", "continue":
+	case "design_html":
+		request.Instruction = strings.TrimSpace(request.Instruction)
+		if request.Instruction == "" || len(request.Instruction) > 16<<10 || !utf8.ValidString(request.Instruction) {
+			return "", invalid("enter a design prompt up to 16 KiB")
+		}
+		if request.Target.SectionID != "" || request.Target.Selection != nil {
+			return "", invalid("HTML designs apply to the whole document")
+		}
 	case "translate":
 		request.Language = strings.TrimSpace(request.Language)
 		if request.Language == "" || !utf8.ValidString(request.Language) || utf8.RuneCountInString(request.Language) > 80 ||
@@ -150,7 +159,9 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	}
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
 		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
-	if request.Action == "imagine" {
+	if request.Action == "design_html" {
+		run.Prompt = ai.HTMLDesignPrompt(d.Kind, d.Title, request.Instruction)
+	} else if request.Action == "imagine" {
 		folder, err := a.workspace.GetOpenFolder(ctx)
 		if err != nil || folder.Path == "" || folder.Workspace.ID != scope.ProjectID {
 			return "", invalid("open the document's vault to generate an image")
@@ -206,10 +217,18 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 			return model.Document{}, invalid("image generation can only insert at the reviewed position")
 		}
 	}
-	return a.workspace.applyInline(ctx, reviewed.target, request.Text, request.ReplaceBody)
+	design := reviewed.action == "design_html"
+	if design {
+		css, err := export.SanitizeCSS(request.Text)
+		if err != nil {
+			return model.Document{}, err
+		}
+		request.Text = css
+	}
+	return a.workspace.applyInline(ctx, reviewed.target, request.Text, request.ReplaceBody, design)
 }
 
-func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string, replaceBody bool) (model.Document, error) {
+func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string, replaceBody, design bool) (model.Document, error) {
 	var result model.Document
 	if !utf8.ValidString(accepted) || len(accepted) > 2<<20 {
 		return result, invalid("invalid replacement text")
@@ -227,7 +246,10 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		if replaceBody {
 			selection = nil
 		}
-		if section == nil {
+		if design {
+			doc.HTMLCSS = &accepted
+			result, err = tx.UpdateDocument(ctx, doc, target.Version)
+		} else if section == nil {
 			doc.Body = replaceSelection(doc.Body, accepted, selection)
 			result, err = tx.UpdateDocument(ctx, doc, target.Version)
 		} else {

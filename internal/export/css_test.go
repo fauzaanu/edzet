@@ -1,0 +1,86 @@
+package export
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"dives/internal/model"
+)
+
+func TestSanitizeCSS(t *testing.T) {
+	for _, unsafe := range []string{
+		`body { color: teal; } </StYlE ><script>alert(1)</script>`,
+		`<script`, `p { content: "javascript:alert(1)"; }`,
+		`@import url(https://example.invalid/design.css);`,
+		`@IMPORT "//example.invalid/design.css";`,
+		`@im\70ort "https://example.invalid/design.css";`,
+		`body { background: u/**/rl(//example.invalid/image); }`,
+		`p { background: image-set("https://example.invalid/pixel" 1x); }`,
+		`body { background: src("https://example.invalid/file"); }`,
+	} {
+		if _, err := SanitizeCSS(unsafe); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("accepted unsafe CSS %q, error = %v", unsafe, err)
+		}
+		d := Document{HTMLCSS: &unsafe}
+		if _, err := HTML(d); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("rendered unsafe CSS %q, error = %v", unsafe, err)
+		}
+	}
+	const safe = `/* Ministry stationery */ @page { margin: 16mm; } main { color: #076869; } p::before { content: "ދިވެހި"; }`
+	if css, err := SanitizeCSS("\n" + safe + "\n"); err != nil || css != safe {
+		t.Fatalf("valid CSS returned %q, %v", css, err)
+	}
+}
+
+func TestPublicationDesignExports(t *testing.T) {
+	const styledMarker = "Designed edition"
+	css := fmt.Sprintf(`p::before { content: "%s "; color: teal; }`, styledMarker)
+	d := FromSnapshot(model.DocumentSnapshot{
+		Title: "Report", Body: "ދިވެހި English manuscript.", HTMLCSS: &css,
+	})
+	html, err := Render(t.Context(), d, model.ExportHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, string(html), []string{css, "English manuscript", "Content-Security-Policy"}, nil)
+	if strings.Index(string(html), css) < strings.Index(string(html), "</style>") {
+		t.Fatal("custom CSS must follow the base stylesheet")
+	}
+
+	for _, format := range []model.ExportFormat{model.ExportPDF, model.ExportHTMLPDF} {
+		t.Run(string(format), func(t *testing.T) {
+			if runtime.GOOS != "darwin" {
+				t.Skip("requires macOS WebKit")
+			}
+			pdf, err := Render(t.Context(), d, format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(pdf), "%PDF-") {
+				t.Fatal("WebKit did not return a PDF")
+			}
+			extractor, err := exec.LookPath("pdftotext")
+			if err != nil {
+				t.Skip("pdftotext is required to verify the rendered PDF text")
+			}
+			path := filepath.Join(t.TempDir(), "publication.pdf")
+			if err := os.WriteFile(path, pdf, 0600); err != nil {
+				t.Fatal(err)
+			}
+			text, err := exec.CommandContext(t.Context(), extractor, path, "-").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireMarkup(t, string(text), []string{"English manuscript", "ދ"}, nil)
+			if hasDesign := strings.Contains(string(text), styledMarker); hasDesign != (format == model.ExportHTMLPDF) {
+				t.Fatalf("incorrect design in PDF %q: %q", format, text)
+			}
+		})
+	}
+}

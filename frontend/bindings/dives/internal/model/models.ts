@@ -58,6 +58,7 @@ export interface Document {
     "kind": DocumentKind;
     "title": string;
     "body": string;
+    "htmlCss"?: string | null;
     "styleId": string | null;
     "position": number;
 }
@@ -90,6 +91,7 @@ export interface DocumentSnapshot {
     "kind": DocumentKind;
     "title": string;
     "body": string;
+    "htmlCss"?: string | null;
     "styleId": string | null;
     "letter"?: LetterMetadata | null;
     "outline"?: StoryOutline | null;
@@ -106,6 +108,7 @@ export enum ExportFormat {
     ExportMarkdown = "markdown",
     ExportDOCX = "docx",
     ExportPDF = "pdf",
+    ExportHTMLPDF = "html_pdf",
 };
 
 export interface ExportRequest {

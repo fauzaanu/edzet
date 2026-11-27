@@ -34,7 +34,10 @@ var templateStartersMigration string
 //go:embed migrations/005_ai_usage.sql
 var aiUsageMigration string
 
-const schemaVersion = 5
+//go:embed migrations/006_html_design.sql
+var htmlDesignMigration string
+
+const schemaVersion = 6
 
 type Store struct {
 	db *sql.DB
@@ -190,6 +193,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		fallthrough
 	case 4:
 		if _, err := tx.ExecContext(ctx, aiUsageMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 5:
+		if _, err := tx.ExecContext(ctx, htmlDesignMigration); err != nil {
 			return err
 		}
 	default:

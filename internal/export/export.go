@@ -20,7 +20,7 @@ func Format(format model.ExportFormat) (FormatInfo, error) {
 		return FormatInfo{Extension: ".md", MediaType: "text/markdown; charset=utf-8"}, nil
 	case model.ExportDOCX:
 		return FormatInfo{Extension: ".docx", MediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", Binary: true}, nil
-	case model.ExportPDF:
+	case model.ExportPDF, model.ExportHTMLPDF:
 		return FormatInfo{Extension: ".pdf", MediaType: "application/pdf", Binary: true}, nil
 	default:
 		return FormatInfo{}, &model.Error{Code: model.ErrValidation, Message: "unsupported export format"}
@@ -38,7 +38,10 @@ func Render(ctx context.Context, d Document, format model.ExportFormat) ([]byte,
 		return Markdown(d), nil
 	case model.ExportDOCX:
 		return DOCX(d)
-	case model.ExportPDF:
+	case model.ExportPDF, model.ExportHTMLPDF:
+		if format == model.ExportPDF {
+			d.HTMLCSS = nil
+		}
 		markup, err := HTML(d)
 		if err != nil {
 			return nil, err

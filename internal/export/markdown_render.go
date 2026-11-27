@@ -82,7 +82,7 @@ func renderMarkdownLink(w util.BufWriter, _ []byte, node ast.Node, entering bool
 	link := node.(*ast.Link)
 	if url := safeLink(link.Destination, true); url != "" {
 		if entering {
-			fmt.Fprintf(w, `<a href="%s">`, util.EscapeHTML([]byte(url)))
+			fmt.Fprintf(w, `<a href="%s" target="_blank" rel="noopener noreferrer">`, util.EscapeHTML([]byte(url)))
 		} else {
 			w.WriteString("</a>")
 		}
@@ -95,7 +95,7 @@ func renderMarkdownAutoLink(w util.BufWriter, source []byte, node ast.Node, ente
 		link := node.(*ast.AutoLink)
 		label := util.EscapeHTML(link.Label(source))
 		if url := autolinkURL(link, source); url != "" {
-			fmt.Fprintf(w, `<a href="%s">%s</a>`, util.EscapeHTML([]byte(url)), label)
+			fmt.Fprintf(w, `<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>`, util.EscapeHTML([]byte(url)), label)
 		} else {
 			w.Write(label)
 		}

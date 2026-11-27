@@ -86,6 +86,25 @@ func (f File) String(key string) string {
 	return value
 }
 
+const htmlCSSKey = "html_css"
+
+func (f File) HTMLCSS() *string {
+	if css := f.String(htmlCSSKey); css != "" {
+		return &css
+	}
+	return nil
+}
+
+func (f *File) SetHTMLCSS(css *string) error {
+	if css != nil {
+		return f.Set(htmlCSSKey, *css)
+	}
+	if f.Has(htmlCSSKey) {
+		return f.Set(htmlCSSKey, "")
+	}
+	return nil
+}
+
 func (f File) Title(name string) string {
 	if title := f.String("title"); strings.TrimSpace(title) != "" {
 		return title

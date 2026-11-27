@@ -312,3 +312,53 @@ func TestShallowVaultListing(t *testing.T) {
 		t.Fatalf("refresh did not preserve the new folder on disk: %v", err)
 	}
 }
+
+func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
+	w, _, root, opened, _ := workspace(t)
+	ctx := t.Context()
+	css := "@page { margin: 20mm; }\nmain { color: teal; }\np::before { content: \"ދިވެހި: #---\"; }\n"
+	body := "# Report\n\nFirst draft."
+	filename := filepath.Join(root, "Report.dives")
+	check(t, os.WriteFile(filename, []byte("---\ncustom: keep me\n---\n\n"+body), 0600))
+	require[app.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	docs := require[[]model.Document](t)(w.ListDocuments(ctx, opened.Workspace.ID, nil))
+	if len(docs) != 1 {
+		t.Fatalf("expected one document, got %d", len(docs))
+	}
+	original := docs[0]
+	edit := original
+	edit.HTMLCSS = &css
+	updated := require[model.Document](t)(w.UpdateDocument(ctx, edit, original.Version))
+	readFile := func() vault.File {
+		t.Helper()
+		return require[vault.File](t)(vault.Parse(filename, require[[]byte](t)(os.ReadFile(filename))))
+	}
+	file := readFile()
+	if got := file.HTMLCSS(); got == nil || *got != css || file.Body != body || file.String("custom") != "keep me" {
+		t.Fatalf("CSS or document content changed during write: %v, %q", got, file.Body)
+	}
+	exports := app.NewExports(w, root)
+	saved := require[string](t)(exports.PreviewHTML(ctx, updated.ID, nil))
+	override := "main { color: purple; }"
+	draft := require[string](t)(exports.PreviewHTML(ctx, updated.ID, &override))
+	clean := ""
+	plain := require[string](t)(exports.PreviewHTML(ctx, updated.ID, &clean))
+	if !strings.Contains(saved, "color: teal") || !strings.Contains(draft, override) ||
+		strings.Contains(draft, "color: teal") || strings.Contains(plain, "color: teal") {
+		t.Fatal("preview did not respect the saved, temporary, and empty styles")
+	}
+
+	// Changes on disk are authoritative.
+	check(t, file.SetHTMLCSS(&override))
+	check(t, os.WriteFile(filename, require[[]byte](t)(file.Bytes()), 0600))
+	require[app.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	indexed := require[model.Document](t)(w.GetDocument(ctx, updated.ID))
+	if indexed.HTMLCSS == nil || *indexed.HTMLCSS != override || indexed.Version <= updated.Version {
+		t.Fatalf("external design was not indexed: %+v", indexed)
+	}
+	indexed.HTMLCSS = &clean
+	reset := require[model.Document](t)(w.UpdateDocument(ctx, indexed, indexed.Version))
+	if reset.HTMLCSS != nil || readFile().HTMLCSS() != nil {
+		t.Fatal("reset left a custom design in the index or file")
+	}
+}

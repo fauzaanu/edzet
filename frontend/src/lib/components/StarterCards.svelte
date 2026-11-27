@@ -1,5 +1,6 @@
 <script lang="ts">
   import { BookOpen, FilePlus, FileText, Mail, NotebookPen, PenLine, ScrollText } from '@lucide/svelte'
+  import { stripMarkdownPreview } from '../markdown'
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, library, record, type Template } from '../api/workspace'
@@ -58,7 +59,7 @@
   <div class="starter-grid" aria-busy={busy}>
     {#if blank}
       <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create()}>
-        <FilePlus size={19} strokeWidth={1.65} />
+        <FilePlus size={20} strokeWidth={1.65} />
         <strong>{t('blankPage')}</strong>
         <span>{t('emptyDocument')}</span>
       </button>
@@ -66,9 +67,9 @@
     {#each studio.templates as template (template.id)}
       {@const Icon = templateIcon(template)}
       <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create(template)}>
-        <Icon size={19} strokeWidth={1.65} />
+        <Icon size={20} strokeWidth={1.65} />
         <strong dir="auto">{template.name}</strong>
-        <span dir="auto">{template.content?.body?.trim().replace(/\n{2,}/g, '\n').slice(0, 450) || t('emptyDocument')}</span>
+        <span dir="auto">{stripMarkdownPreview(template.content?.body ?? '') || t('emptyDocument')}</span>
       </button>
     {/each}
   </div>
@@ -76,17 +77,17 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 <style>
-  .starter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .starter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .starter-card {
     display: grid;
     align-content: start;
     justify-content: stretch;
     justify-items: start;
     gap: 5px;
-    min-block-size: 108px;
+    min-block-size: 122px;
     min-inline-size: 0;
     white-space: normal;
-    padding: 10px;
+    padding: 14px;
     text-align: start;
     background: var(--glass);
     backdrop-filter: blur(12px);
@@ -98,14 +99,15 @@
   .starter-card :global(svg), .starter-card span { color: var(--muted); }
   .starter-card:is(:hover, :focus-visible):not(:disabled) { transform: translateY(-1px); background: var(--hover); }
   .starter-card strong, .starter-card span { overflow-wrap: anywhere; }
+  .starter-card strong { font-size: 1.02rem; }
   .starter-card span {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     line-clamp: 3;
-    white-space: pre-line;
-    font-size: .875rem;
+    font-size: .94rem;
+    line-height: 1.65;
   }
   @container (max-width: 470px) { .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .starter-card { transition: none; } }

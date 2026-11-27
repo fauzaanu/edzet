@@ -7,6 +7,7 @@ const (
 	ExportMarkdown ExportFormat = "markdown"
 	ExportDOCX     ExportFormat = "docx"
 	ExportPDF      ExportFormat = "pdf"
+	ExportHTMLPDF  ExportFormat = "html_pdf"
 )
 
 type ExportRequest struct {

@@ -49,6 +49,19 @@ func InlinePrompt(c WritingContext, action, language, instruction, source string
 		writingContext(c), action, language, instruction, output, source)
 }
 
+func HTMLDesignPrompt(kind model.DocumentKind, title, instruction string) string {
+	return fmt.Sprintf(`Design a publication stylesheet for Dives, a Dhivehi writing studio.
+Return only self-contained CSS. Do not include HTML, a Markdown fence, or an explanation.
+Use local fonts and CSS colors, borders, gradients and typography. Do not use external assets, imports, URL values, scripts or CSS escapes.
+The document uses html[lang="dv"][dir="rtl"], body, main, header, headings h1 through h6, p, blockquote, table, hr, mark, lists, figure and images (.vault-image, .media-caption). Style article if present. Letters may use main.official or main.personal with dl, dt, dd, and .closing.
+Use logical properties so the layout works with mixed RTL and LTR text. Keep writing selectable and readable. Use @page and @media print where needed for pagination and @media screen for preview-only treatments.
+Document kind: %q
+Document title: %q
+
+Design request:
+%s`, kind, title, instruction)
+}
+
 func writingContext(c WritingContext) string {
 	register := model.RegisterOrdinary
 	instructions := ""

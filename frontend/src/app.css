@@ -1,6 +1,6 @@
 :root {
   font-family: "MV Faseyha", "Faruma", "Noto Sans Thaana", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.5;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
@@ -116,7 +116,7 @@ label input, label select, label textarea { color: var(--ink); }
   align-items: center;
   gap: 7px;
   color: var(--muted);
-  font-size: .9rem;
+  font-size: .94rem;
 }
 .breadcrumb bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb button { min-inline-size: 0; max-inline-size: 160px; }
