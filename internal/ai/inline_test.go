@@ -19,20 +19,21 @@ import (
 
 func TestInlineReviewAppliesSavedUTF16TargetWithSnapshot(t *testing.T) {
 	tests := []struct {
-		action, instruction, selected, expected string
-		end                                     int
+		action, language, instruction, selected, expected string
+		end                                               int
 	}{
 		{action: "rewrite", selected: "ދިވެހި", end: 9, expected: "🙂\r\nތާނަ text"},
+		{action: "translate", language: "Português do Brasil", selected: "ދިވެހި", end: 9, expected: "🙂\r\nތާނަ text"},
 		{action: "insert", instruction: "Write a line", end: 3, expected: "🙂\r\nތާނަދިވެހި text"},
 	}
 	for _, test := range tests {
 		t.Run(test.action, func(t *testing.T) {
-			testInlineReview(t, test.action, test.instruction, test.selected, test.expected, test.end)
+			testInlineReview(t, test.action, test.language, test.instruction, test.selected, test.expected, test.end)
 		})
 	}
 }
 
-func testInlineReview(t *testing.T, action, instruction, selected, expected string, end int) {
+func testInlineReview(t *testing.T, action, language, instruction, selected, expected string, end int) {
 	t.Helper()
 	binaries := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
@@ -41,6 +42,12 @@ case "$prompt" in
   *"Writing action: insert"*)
     case "$prompt" in
       *"Write a line"*"🙂"*"[Insert here]"*"ދިވެހި text"*) ;;
+      *) exit 1 ;;
+    esac ;;
+  *"Translate the selected source text"*)
+    case "$prompt" in
+      *'target language "Português do Brasil"'*"ދިވެހި")
+        case "$prompt" in *"🙂"*|*"ދިވެހި text"*) exit 1 ;; esac ;;
       *) exit 1 ;;
     esac ;;
 esac
@@ -75,10 +82,10 @@ printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type"
 			t.Error("inline run granted write access")
 		}
 		return ai.Access{URL: "http://127.0.0.1:1/mcp", Token: ai.NewToken()}, func() {}
-	}, func(e ai.Event) { runEvents <- e })
+	}, func(e ai.Event) { runEvents <- e }, db)
 	defer runner.Close()
 	service := app.NewAI(w, runner)
-	request := app.InlineRequest{Harness: "codex", Action: action, Instruction: instruction,
+	request := app.InlineRequest{Harness: "codex", Action: action, Language: language, Instruction: instruction,
 		Target: app.InlineTarget{DocumentID: d.ID, Version: d.Version,
 			Selection: &app.InlineSelection{Start: 3, End: end, Text: selected}}}
 	runID, err := service.StartInlineAction(ctx, request)
@@ -106,6 +113,16 @@ finished:
 	before, err := w.GetDocument(ctx, d.ID)
 	if err != nil || before.Body != source || before.Version != d.Version {
 		t.Fatal("inline preview mutated document")
+	}
+	totals, err := db.AIUsage(ctx, time.Now())
+	if err != nil || len(totals) != 1 || totals[0].Harness != "codex" ||
+		totals[0].FiveHourRuns != 1 || totals[0].WeeklyRuns != 1 || totals[0].FiveHourTokens == 0 {
+		t.Fatalf("inline run usage missing: %+v (%v)", totals, err)
+	}
+	if action == "translate" {
+		if _, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: runID, Text: "whole body", ReplaceBody: true}); !errors.Is(err, model.ErrValidation) {
+			t.Fatalf("translation accepted full-body replacement: %v", err)
+		}
 	}
 	result, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: runID, Text: "ތާނަ"})
 	if err != nil {
@@ -169,7 +186,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 	}
 	defer loop.Close()
 	events := make(chan ai.Event, 512)
-	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e })
+	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e }, db)
 	defer runner.Close()
 	runID, err := runner.Start(ai.Request{Harness: harness, Prompt: "Call the Dives MCP tool dives_create_project with name equal to Dives live verification, then reply with the word READY. Use the MCP tool before responding."})
 	if err != nil {

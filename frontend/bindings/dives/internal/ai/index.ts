@@ -4,7 +4,9 @@
 export type {
     Event,
     Harness,
+    HarnessUsage,
     Model,
     Run,
-    Scope
+    Scope,
+    UsageWindow
 } from "./models.js";

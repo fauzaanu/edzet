@@ -31,7 +31,10 @@ var vaultMigration string
 //go:embed migrations/004_template_starters.sql
 var templateStartersMigration string
 
-const schemaVersion = 4
+//go:embed migrations/005_ai_usage.sql
+var aiUsageMigration string
+
+const schemaVersion = 5
 
 type Store struct {
 	db *sql.DB
@@ -184,6 +187,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, templateStartersMigration); err != nil {
 			return err
 		}
+		fallthrough
+	case 4:
+		if _, err := tx.ExecContext(ctx, aiUsageMigration); err != nil {
+			return err
+		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 	}
@@ -296,7 +304,9 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return classify(tx.Commit())
 }
 
-func timestamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z") }
+const timestampFormat = "2006-01-02T15:04:05.000000000Z"
+
+func timestamp() string { return time.Now().UTC().Format(timestampFormat) }
 
 func newRecord() model.Record {
 	now := timestamp()

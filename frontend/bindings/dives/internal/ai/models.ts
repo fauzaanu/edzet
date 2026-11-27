@@ -22,6 +22,16 @@ export interface Harness {
     "available": boolean;
 }
 
+export interface HarnessUsage {
+    "harness": string;
+    "label": string;
+    "available": boolean;
+    "plan": string;
+    "fiveHour": UsageWindow;
+    "weekly": UsageWindow;
+    "checkedAt": string;
+}
+
 export interface Model {
     "id": string;
     "label": string;
@@ -40,4 +50,12 @@ export interface Run {
 export interface Scope {
     "projectId": string;
     "documentId": string;
+}
+
+export interface UsageWindow {
+    "usedPercent"?: number | null;
+    "resetAt"?: string;
+    "localRuns": number;
+    "localEstTokens": number;
+    "source": string;
 }

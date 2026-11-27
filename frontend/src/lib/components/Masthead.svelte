@@ -30,7 +30,7 @@
     { value: 'rtl', label: 'RTL', title: 'switchToRTL' },
     { value: 'ltr', label: 'LTR', title: 'switchToLTR' },
   ] as const
-  const languages = [
+  const quickLanguages = [
     { value: 'en', label: 'EN', name: 'english' },
     { value: 'dv', label: 'ދވ', name: 'dhivehi' },
   ] as const
@@ -97,7 +97,7 @@
       {/each}
     </div>
     <div class="segmented" dir="ltr" role="group" aria-label={t('uiLanguage')}>
-      {#each languages as { value, label, name } (value)}
+      {#each quickLanguages as { value, label, name } (value)}
         <button class="ghost" type="button" lang={value} title={t(name, value)} aria-label={t(name, value)}
           aria-pressed={i18n.language === value} onclick={() => { i18n.language = value }}>{label}</button>
       {/each}

@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { FileText, FolderOpen, Settings2 } from '@lucide/svelte'
+  import { ChartNoAxesColumnIncreasing, FileText, FolderOpen, Settings2 } from '@lucide/svelte'
   import { i18n, t } from '../i18n.svelte'
   import { providers } from '../ai/providers'
   import { assistant } from '../stores/assistant.svelte'
   import { studio } from '../stores/workspace.svelte'
   import StarterCards from './StarterCards.svelte'
 
-  let { onsetup, oncreated }: { onsetup: () => void; oncreated: () => void } = $props()
+  let { onsetup, oncreated, onusage }: { onsetup: () => void; oncreated: () => void; onusage: () => void } = $props()
   const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3))
   const date = $derived(new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric' }))
   const activeProvider = $derived(providers.find(provider => provider.id === assistant.defaultProvider))
@@ -53,6 +53,7 @@
             {#if activeProvider?.id === item.id}<bdi class="model" title={activeModel}>{activeModel}</bdi>{/if}
           </span>
         {/each}
+        <button class="ghost usage-link" type="button" onclick={onusage}><ChartNoAxesColumnIncreasing size={15} />{t('aiUsage')}</button>
         <button class="ghost" type="button" onclick={onsetup}><Settings2 size={15} />{t('setup')}</button>
       </div>
       <div class="status-row">
@@ -105,7 +106,8 @@
   .start-status { background: var(--glass); border: 1px solid var(--bezel); border-radius: 8px; box-shadow: var(--sheen); }
   .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 5px 8px; }
   .status-row + .status-row { border-block-start: 1px solid var(--bezel); }
-  .status-row button { margin-inline-start: auto; }
+  .status-row button:first-of-type { margin-inline-start: auto; }
+  .usage-link { white-space: nowrap; }
   .provider { display: inline-flex; align-items: center; min-inline-size: 0; gap: 5px; font-size: .8125rem; }
   .dot { flex: none; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--field-line); }
   .dot.ready { background: light-dark(#27734f, #68bd92); }

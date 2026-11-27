@@ -1,4 +1,4 @@
-export const panelIds = ['files', 'outline', 'context'] as const
+export const panelIds = ['files', 'outline', 'context', 'usage'] as const
 export type PanelId = typeof panelIds[number]
 export type DockSide = 'left' | 'right'
 type Dock = { id: PanelId; side: DockSide; width: number; visible: boolean }
@@ -6,7 +6,7 @@ type Layout = Dock[]
 type SavedLayout = { name: string; panels: Layout }
 type LayoutState = { version: 1; active: Layout; saved: SavedLayout[]; startup: string | null }
 
-export const panelLabels = { files: 'files', outline: 'outlinePanel', context: 'notesPanel' } as const
+export const panelLabels = { files: 'files', outline: 'outlinePanel', context: 'notesPanel', usage: 'aiUsage' } as const
 export const minPanelWidth = 200
 export const maxPanelWidth = 480
 export const clampWidth = (width: number) => Math.round(Math.min(maxPanelWidth, Math.max(minPanelWidth, width)))
@@ -22,11 +22,12 @@ function preset(name: Preset): Layout {
     { id: 'files', side: name === 'left' ? 'left' : 'right', width: 244, visible: name !== 'focus' },
     { id: 'outline', side: 'left', width: 224, visible: name === 'editorial' },
     { id: 'context', side: 'left', width: 244, visible: name === 'research' },
+    { id: 'usage', side: 'right', width: 292, visible: false },
   ]
 }
 
 function readPanels(value: unknown): Layout | undefined {
-  if (!Array.isArray(value) || value.length !== panelIds.length) return
+  if (!Array.isArray(value)) return
   const panels: Layout = []
   for (const item of value) {
     if (!item || !panelIds.includes(item.id) || panels.some(panel => panel.id === item.id) ||
@@ -34,7 +35,9 @@ function readPanels(value: unknown): Layout | undefined {
         !Number.isFinite(item.width)) return
     panels.push({ id: item.id, side: item.side, width: clampWidth(item.width), visible: item.visible })
   }
-  return panels
+  const missing = preset('studio').filter(panel => !panels.some(saved => saved.id === panel.id))
+  if (missing.some(panel => panel.id !== 'usage')) return
+  return [...panels, ...missing]
 }
 
 const key = 'dives.workspace-layout'

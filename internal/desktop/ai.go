@@ -13,6 +13,9 @@ type AIService struct{ service *app.AI }
 func NewAIService(service *app.AI) *AIService { return &AIService{service: service} }
 
 func (s *AIService) ListHarnesses() []ai.Harness { return ai.ListHarnesses() }
+func (s *AIService) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
+	return s.service.GetUsage(ctx)
+}
 func (s *AIService) ListModels(ctx context.Context, harness string) []ai.Model {
 	return ai.ListModels(ctx, harness)
 }

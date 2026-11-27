@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +15,10 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"dives/internal/model"
+	"dives/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -44,6 +47,7 @@ type Runner struct {
 	dir      string
 	grant    Grant
 	publish  func(Event)
+	usage    *store.Store
 	mu       sync.Mutex
 	emitMu   sync.Mutex
 	runs     map[string]*runState
@@ -56,10 +60,10 @@ type Runner struct {
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
-func NewRunner(dir string, grant Grant, publish func(Event)) *Runner {
+func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runner{dir: dir, grant: grant, publish: publish, runs: make(map[string]*runState),
-		sessions: make(map[string]Scope), active: make(map[string]*runState), root: ctx, stop: cancel}
+		sessions: make(map[string]Scope), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 }
 
 func (r *Runner) Start(req Request) (string, error) {
@@ -77,8 +81,16 @@ func (r *Runner) Start(req Request) (string, error) {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
 	}
 	id := uuid.NewString()
+	if r.usage != nil {
+		ctx, cancel := context.WithTimeout(r.root, 4*time.Second)
+		defer cancel()
+		if err := r.usage.StartAIUsage(ctx, id, usageHarness(req.Harness), req.Model, utf8.RuneCountInString(req.Prompt), time.Now()); err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "Could not record AI usage"}
+		}
+	}
 	ctx, cancel := context.WithCancel(r.root)
-	r.runs[id] = &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, target: req.ReviewTarget, done: make(chan struct{})}
+	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, target: req.ReviewTarget, done: make(chan struct{})}
+	r.runs[id] = state
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
@@ -90,9 +102,16 @@ func (r *Runner) Start(req Request) (string, error) {
 		} else if failure != "" {
 			terminal.Status, terminal.Text = "failed", failure
 		}
+		if r.usage != nil {
+			usageCtx, cancelUsage := context.WithTimeout(context.Background(), 4*time.Second)
+			err := r.usage.FinishAIUsage(usageCtx, id, terminal.Status, utf8.RuneCountInString(state.Text))
+			cancelUsage()
+			if err != nil {
+				log.Print("Dives could not update AI usage for a completed run")
+			}
+		}
 		r.emit(id, terminal)
 		r.mu.Lock()
-		state := r.runs[id]
 		for session, active := range r.active {
 			if active == state {
 				delete(r.active, session)
@@ -228,15 +247,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		return "Could not prepare isolated AI configuration"
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	cmd.WaitDelay = 2 * time.Second
+	configureProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = childEnv()
 	if req.Harness == "codex" {
@@ -270,6 +281,18 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	}
 	stream.flush()
 	return ""
+}
+
+func configureProcess(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 2 * time.Second
 }
 
 func childEnv() []string {

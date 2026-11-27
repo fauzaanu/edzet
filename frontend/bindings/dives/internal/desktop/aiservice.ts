@@ -27,6 +27,10 @@ export function GetRun(id: string): $CancellablePromise<ai$0.Run> {
     return $Call.ByID(1278639475, id);
 }
 
+export function GetUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
+    return $Call.ByID(236784845);
+}
+
 export function ListHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
     return $Call.ByID(1666182242);
 }

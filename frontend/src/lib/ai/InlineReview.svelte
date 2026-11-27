@@ -2,7 +2,7 @@
   import type { AIChoice } from './providers'
 
   export type SelectionAction = { action: 'rewrite'; instruction: string } |
-    { action: 'translate'; language: 'Dhivehi' | 'English'; instruction: string }
+    { action: 'translate'; language: string }
   export type InlineCommand = AIChoice & (SelectionAction | { action: 'insert'; instruction: string })
 </script>
 
@@ -13,7 +13,7 @@
   import { Sparkles } from '@lucide/svelte'
   import { ai, type InlineRequest, type InlineSelection } from '../api/ai'
   import { errorMessage } from '../api/errors'
-  import { t } from '../i18n.svelte'
+  import { i18n, t } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { providers } from './providers'
@@ -42,7 +42,7 @@
   let reviewable = $derived(!!run?.settled && !!run.text.trim() &&
     (run.status === 'done' || run.status === 'cancelled'))
   let provider = $derived(providers.find(item => item.id === command.harness))
-  let choiceLabel = $derived([provider?.label, command.model || t('defaultModel', 'en')].join(' · '))
+  let choiceLabel = $derived([provider?.label, command.model || t('defaultModel')].join(' · '))
   let thoughts = $derived(run?.activity.filter(item => item.kind === 'thinking') ?? [])
   let calls = $derived(run?.activity.filter(item => item.kind === 'mcp') ?? [])
   let feed = $state<HTMLDivElement>()
@@ -53,7 +53,7 @@
     if (feed && run?.thinking && followThinking) feed.scrollTop = feed.scrollHeight
   })
   let notice = $derived(error || run?.error || run?.connectionError || (!running && !reviewable
-    ? (run?.status === 'cancelled' ? t('stopped', 'en') : 'No text was generated.') : ''))
+    ? (run?.status === 'cancelled' ? t('stopped') : t('noGeneratedText')) : ''))
 
   $effect(() => { editable = reviewable && !applying })
 
@@ -85,11 +85,11 @@
           if (paused) editor.resumeAfterInline()
           return
         }
-        if (!paused) throw new Error(editor.error || t('resolveFirst', 'en'))
+        if (!paused) throw new Error(editor.error || t('resolveFirst'))
       }
       const document = editor.draft?.document
       if (!document || document.id !== documentId || document.body.replace(/\r\n?/g, '\n') !== source) {
-        throw new Error(t('inlineSelectionChanged', 'en'))
+        throw new Error(t('inlineSelectionChanged'))
       }
       if (!prepared) {
         const { start, end, text } = selection
@@ -98,14 +98,14 @@
           scope: { projectId: document.projectId, documentId },
           action: command.action,
           language: command.action === 'translate' ? command.language : '',
-          instruction: command.instruction,
+          instruction: command.action === 'translate' ? '' : command.instruction,
           harness: command.harness,
           model: command.model,
         }
         prepared = { request, prefix: source.slice(0, start), suffix: source.slice(end) }
       }
       if (editor.conflict || document.version !== prepared.request.target.version) {
-        throw new Error(t('inlinePreviewChanged', 'en'))
+        throw new Error(t('inlinePreviewChanged'))
       }
       const id = await assistant.startInline(prepared.request)
       if (disposed) { assistant.discardInline(id); return }
@@ -129,13 +129,13 @@
     try {
       const applied = await editor.applyInline(document => {
         if (document.id !== documentId || document.version !== request.target.version) {
-          throw new Error(t('inlinePreviewChanged', 'en'))
+          throw new Error(t('inlinePreviewChanged'))
         }
         return ai.ApplyInlineAction({ runId, text, replaceBody: !onlyRange })
       })
       if (disposed) return
       if (applied) onclose(true)
-      else error = editor.error || t('inlinePreviewChanged', 'en')
+      else error = editor.error || t('inlinePreviewChanged')
     } finally {
       applying = false
     }
@@ -169,39 +169,39 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="inline-pill" class:running dir="ltr" lang="en" role="group" aria-label="Inline AI">
+<div class="inline-pill" class:running dir={i18n.direction} lang={i18n.language} role="group" aria-label={t('inlineAI')}>
   <div class="controls">
     {#if running}
       <span class="pulse" aria-hidden="true"></span>
       <span class="provider" title={choiceLabel}>{choiceLabel}</span>
       <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
-        onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>Stop</button>
+        onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>{t('stop')}</button>
     {:else}
       <Sparkles size={14} strokeWidth={1.75} />
       {#if reviewable}
         <button type="button" class="primary" disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
-          title="Keep (⌘Enter)" onclick={() => void keep()}>{applying ? 'Keeping…' : 'Keep'}</button>
+          title={t('keep') + ' (⌘Enter)'} onclick={() => void keep()}>{t(applying ? 'keeping' : 'keep')}</button>
       {/if}
-      <button type="button" class="ghost" disabled={applying} onclick={retry}>Retry</button>
+      <button type="button" class="ghost" disabled={applying} onclick={retry}>{t('retry')}</button>
       <button type="button" class="ghost" disabled={applying} aria-keyshortcuts="Escape"
-        title="Discard (Esc)" onclick={() => onclose(false)}>Discard</button>
+        title={t('discard') + ' (Esc)'} onclick={() => onclose(false)}>{t('discard')}</button>
     {/if}
     {#if notice}<span class="notice" role="status" title={notice}>{notice}</span>{/if}
   </div>
   {#if running}
     <div class="progress" transition:slide={{ duration: reduceMotion ? 0 : 220, easing: cubicInOut }}>
-      <div class="thinking-heading">Thinking</div>
-      <div class="thinking-feed" role="log" aria-label="Thinking" aria-live="off" bind:this={feed}
+      <div class="thinking-heading">{t('thinking')}</div>
+      <div class="thinking-feed" role="log" aria-label={t('thinking')} aria-live="off" bind:this={feed}
         onscroll={event => {
           const node = event.currentTarget
           followThinking = node.scrollHeight - node.scrollTop - node.clientHeight < 8
         }}>
         {#if thoughts.length}
           {#each thoughts as thought}<p dir="auto">{thought.text}</p>{/each}
-        {:else}<p class="waiting" role="status">{run?.text ? 'Writing…' : 'Waiting for the provider…'}</p>{/if}
+        {:else}<p class="waiting" role="status">{t(run?.text ? 'writing' : 'waitingProvider')}</p>{/if}
       </div>
       {#if calls.length}
-        <ul class="calls" aria-label="MCP activity">
+        <ul class="calls" aria-label={t('mcpActivity')}>
           {#each calls as call (call.callId)}
             <li title={formatArguments(call.arguments)}><code>{call.toolName}</code> <span>{call.status}</span></li>
           {/each}

@@ -4,13 +4,13 @@
   import { providers, type AIChoice, type HarnessId } from '../ai/providers'
   import { assistant } from '../stores/assistant.svelte'
   import type { SelectionAction } from '../ai/InlineReview.svelte'
-  import { t } from '../i18n.svelte'
+  import { languages, t } from '../i18n.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { registerLabels } from './registers'
 
   let { pending, onrun }: { pending: boolean; onrun: (action: SelectionAction, choice?: AIChoice) => void } = $props()
 
-  const languages = ['Dhivehi', 'English'] as const
+  let customLanguage = $state('')
   let prompt = $state('')
   let input: HTMLInputElement
   let provider = $state<HarnessId>()
@@ -33,6 +33,10 @@
     run({ action: 'rewrite', instruction })
   }
 
+  function translate(language: string) {
+    if (language.trim()) run({ action: 'translate', language: language.trim() })
+  }
+
   function submit(event: SubmitEvent) {
     event.preventDefault()
     if (prompt.trim()) rewrite(prompt.trim())
@@ -42,42 +46,42 @@
 <form class="prompt" onsubmit={submit}>
   <Sparkles size={15} strokeWidth={1.75} />
   <input bind:this={input} bind:value={prompt} type="text" spellcheck="false" autocomplete="off"
-    aria-label="Ask AI to edit this selection" placeholder="Ask AI to edit this selection…" />
-  <button class="primary icon" type="submit" aria-label="Run" title="Run (Enter)" disabled={!prompt.trim() || pending}
+    aria-label={t('askSelectionAI')} placeholder={t('askSelectionAI')} dir="auto" />
+  <button class="primary icon" type="submit" aria-label={t('run')} title={t('run') + ' (Enter)'} disabled={!prompt.trim() || pending}
     onmousedown={event => event.preventDefault()}>
     <ArrowDownLeft size={14} />
   </button>
 </form>
-<div class="ai-choices" role="group" aria-label="Provider and model">
-  <select aria-label="Provider" value={harness ?? ''} disabled={pending || !harness}
+<div class="ai-choices" role="group" aria-label={t('providerModel')}>
+  <select aria-label={t('provider')} value={harness ?? ''} disabled={pending || !harness}
     onchange={event => { provider = event.currentTarget.value as HarnessId; model = undefined }}>
-    {#if !harness}<option value="">Provider</option>{/if}
+    {#if !harness}<option value="">{t('provider')}</option>{/if}
     {#each providers.filter(item => assistant.available(item.id)) as item (item.id)}
       <option value={item.id}>{item.label}</option>
     {/each}
   </select>
-  <select aria-label="Model" value={selected} disabled={pending || !harness}
+  <select aria-label={t('model')} value={selected} disabled={pending || !harness}
     onchange={event => { model = event.currentTarget.value }}>
-    <option value="">Default</option>
+    <option value="">{t('defaultModel')}</option>
     {#each harness ? assistant.modelChoices(harness) : [] as item (item.id)}
       <option value={item.id}>{item.id}</option>
     {/each}
   </select>
 </div>
 <div class="quick-actions">
-  <div class="action-group" role="group" aria-label="Rewrite in style">
-    <span>Rewrite in style</span>
+  <div class="action-group" role="group" aria-label={t('rewriteStyle')}>
+    <span>{t('rewriteStyle')}</span>
     <div class="choices">
       {#each Object.values(registerLabels) as label (label)}
         {@const register = t(label, 'dv')}
-        <button class="ghost" type="button" lang="dv" dir="rtl" title={t(label, 'en')}
+        <button class="ghost" type="button" title={register}
           aria-disabled={pending} onmousedown={event => event.preventDefault()}
           onclick={() => rewrite('Rewrite the selection in Dhivehi Thaana using the ' + register +
-            ' (' + t(label, 'en') + ') register. Use this register in place of the document’s default style.')}>{register}</button>
+            ' (' + t(label, 'en') + ') register. Use this register in place of the document’s default style.')}>{t(label)}</button>
       {/each}
       {#each profiles as profile (profile.id)}
         {@const label = registerLabels[profile.register]}
-        <button class="ghost" type="button" dir="auto" title={label ? t(label, 'en') : undefined}
+        <button class="ghost" type="button" dir="auto" title={label ? t(label) : undefined}
           aria-disabled={pending} onmousedown={event => event.preventDefault()}
           onclick={() => rewrite('Rewrite the selection using the style profile ' + profile.name +
             ', in place of the document’s default style.' + (label ? ' Use the Dhivehi register ' + t(label, 'dv') +
@@ -87,16 +91,22 @@
       {/each}
     </div>
   </div>
-  <div class="action-group" role="group" aria-label="Translate">
-    <span>Translate</span>
+  <div class="action-group" role="group" aria-label={t('translate')}>
+    <span>{t('translate')}</span>
     <div class="choices">
-      {#each languages as language (language)}
-        <button class="ghost" type="button" aria-disabled={pending} onmousedown={event => event.preventDefault()}
-          onclick={() => run({ action: 'translate', language, instruction: 'Translate the selection to ' + language + '.' })}>
-          <Languages size={14} strokeWidth={1.75} /> To {language}
+      {#each languages as language (language.id)}
+        <button class="ghost" type="button" lang={language.id} dir={language.dir} disabled={pending}
+          onmousedown={event => event.preventDefault()} onclick={() => translate(language.translationTarget)}>
+          {language.name}
         </button>
       {/each}
     </div>
+    <form class="custom-language" onsubmit={event => { event.preventDefault(); translate(customLanguage) }}>
+      <input bind:value={customLanguage} dir="auto" maxlength="80" autocomplete="off"
+        placeholder={t('customLanguage')} aria-label={t('customLanguage')} />
+      <button class="ghost icon" type="submit" aria-label={t('translate')} title={t('translate')}
+        disabled={pending || !customLanguage.trim()} onmousedown={event => event.preventDefault()}><Languages size={15} /></button>
+    </form>
   </div>
 </div>
 
@@ -113,6 +123,8 @@
   .action-group { display: grid; gap: 4px; min-inline-size: 0; }
   .action-group > span { color: var(--quiet); font-size: .75rem; }
   .choices { display: flex; flex-wrap: wrap; gap: 4px; }
+  .custom-language { display: flex; gap: 4px; }
+  .custom-language input { flex: 1; min-inline-size: 0; font-size: .8125rem; }
   .choices button {
     justify-content: start;
     min-block-size: 24px;

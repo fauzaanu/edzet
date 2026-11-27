@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"dives/internal/ai"
@@ -23,6 +24,11 @@ type InlineTarget struct {
 	SectionID  string           `json:"sectionId"`
 	Version    int              `json:"version"`
 	Selection  *InlineSelection `json:"selection"`
+}
+
+type inlineReviewTarget struct {
+	target InlineTarget
+	action string
 }
 
 type InlineSelection struct {
@@ -71,7 +77,17 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 
 func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
 	switch request.Action {
-	case "draft", "rewrite", "polish", "translate", "grammar", "continue":
+	case "draft", "rewrite", "polish", "grammar", "continue":
+	case "translate":
+		request.Language = strings.TrimSpace(request.Language)
+		if request.Language == "" || !utf8.ValidString(request.Language) || utf8.RuneCountInString(request.Language) > 80 ||
+			strings.ContainsFunc(request.Language, unicode.IsControl) {
+			return "", invalid("enter a target language up to 80 characters")
+		}
+		selection := request.Target.Selection
+		if selection == nil || selection.Start >= selection.End || strings.TrimSpace(selection.Text) == "" {
+			return "", invalid("select text to translate")
+		}
 	case "insert":
 		selection := request.Target.Selection
 		if selection == nil || selection.Start != selection.End || selection.Text != "" {
@@ -113,7 +129,12 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		target.Selection = &selection
 	}
 	return a.runner.Start(ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
-		Prompt: ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source), ReviewTarget: target})
+		Prompt:       ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source),
+		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}})
+}
+
+func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
+	return a.runner.Usage(ctx, a.workspace.store)
 }
 
 func (a *AI) CancelRun(id string) error        { return a.runner.Cancel(id) }
@@ -124,11 +145,14 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 	if err != nil {
 		return model.Document{}, err
 	}
-	reviewed, ok := target.(InlineTarget)
+	reviewed, ok := target.(inlineReviewTarget)
 	if !ok {
 		return model.Document{}, invalid("AI run has no inline review")
 	}
-	return a.workspace.applyInline(ctx, reviewed, request.Text, request.ReplaceBody)
+	if request.ReplaceBody && reviewed.action == "translate" {
+		return model.Document{}, invalid("translation can replace only the selected text")
+	}
+	return a.workspace.applyInline(ctx, reviewed.target, request.Text, request.ReplaceBody)
 }
 
 func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string, replaceBody bool) (model.Document, error) {

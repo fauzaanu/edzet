@@ -1,3 +1,5 @@
+import { extraMessages } from './i18n-extra'
+
 const messages = {
   layouts: ["ލޭއައުޓްތައް", "Layouts"],
   layoutPresets: ["ތައްޔާރު ލޭއައުޓްތައް", "Layout presets"],
@@ -251,15 +253,60 @@ const messages = {
   insert: ["އިތުރުކުރޭ", "Insert"],
   discard: ["ފުހެލާ", "Discard"],
   thinking: ["ވިސްނަނީ", "Thinking"],
+  aiUsage: ["އޭއައި ބޭނުން", "AI Usage"],
+  plan: ["ޕްލޭން", "Plan"],
+  localCLI: ["ލޯކަލް CLI", "Local CLI"],
+  fiveHour: ["5 ގަޑިއިރު", "5-Hour"],
+  weekly: ["ހަފްތާ (7 ދުވަސް)", "Weekly (7d)"],
+  cliQuota: ["CLI ލިމިޓް", "CLI quota"],
+  divesLocal: ["ޑައިވްސް ލޯކަލް", "Dives local"],
+  quotaReset: ["ރީސެޓް", "Resets"],
+  localRuns: ["ލޯކަލް ރަންތައް", "Local runs"],
+  localEstTokens: ["ޓޯކަން (އަންދާޒާ)", "Est. tokens"],
+  checkedAt: ["ޗެކުކުރި", "Checked"],
+  usageError: ["ބޭނުން ވީގޮތް ލިބުނެއް ނޫން.", "Could not load usage."],
+  selectionAI: ["ޚިޔާރުކުރި ލިޔުމަށް އޭއައި", "Selection AI"],
+  editSelectionAI: ["އޭއައިއިން ލިޔުން ބަދަލުކުރޭ", "Edit selection with AI"],
+  askSelectionAI: ["ޚިޔާރުކުރި ލިޔުން ބަދަލުކުރަން އަހާ…", "Ask AI to edit this selection…"],
+  provider: ["ޕްރޮވައިޑަރ", "Provider"],
+  model: ["މޮޑެލް", "Model"],
+  providerModel: ["ޕްރޮވައިޑަރ އަދި މޮޑެލް", "Provider and model"],
+  rewriteStyle: ["ސްޓައިލުން އަލުން ލިޔޭ", "Rewrite in style"],
+  translate: ["ތަރުޖަމާކުރޭ", "Translate"],
+  customLanguage: ["އެހެން ބަހެއް…", "Other language…"],
+  run: ["ރަން ކުރޭ", "Run"],
+  keep: ["ހިފަހައްޓާ", "Keep"],
+  keeping: ["ހިފަހައްޓަނީ…", "Keeping…"],
+  writing: ["ލިޔަނީ…", "Writing…"],
+  waitingProvider: ["ޕްރޮވައިޑަރަށް މަޑުކުރަނީ…", "Waiting for the provider…"],
+  mcpActivity: ["MCP އަމަލުތައް", "MCP activity"],
+  aiCommand: ["އޭއައި ކޮމާންޑް", "AI command"],
+  changeProvider: ["ޕްރޮވައިޑަރ ބަދަލުކުރޭ", "Change provider"],
+  chooseProvider: ["ޕްރޮވައިޑަރ ޚިޔާރުކުރޭ", "Choose provider"],
+  aiPrompt: ["އޭއައި އިރުޝާދު", "AI prompt"],
+  writePrompt: ["އިރުޝާދު ލިޔޭ…", "Write your prompt…"],
+  sendPrompt: ["އިރުޝާދު ފޮނުވާ", "Send prompt"],
 } as const satisfies Record<string, readonly [dv: string, en: string]>
 
 export type Message = keyof typeof messages
-export type Language = 'dv' | 'en'
+export const languages = [
+  { id: 'dv', name: 'ދިވެހި', translationTarget: 'Dhivehi', dir: 'rtl' },
+  { id: 'en', name: 'English', translationTarget: 'English', dir: 'ltr' },
+  { id: 'ar', name: 'العربية', translationTarget: 'Arabic', dir: 'rtl' },
+  { id: 'ur', name: 'اردو', translationTarget: 'Urdu', dir: 'rtl' },
+  { id: 'fr', name: 'Français', translationTarget: 'French', dir: 'ltr' },
+  { id: 'es', name: 'Español', translationTarget: 'Spanish', dir: 'ltr' },
+] as const
+export type Language = typeof languages[number]['id']
+
+const extraIndexes = { ar: 0, ur: 1, fr: 2, es: 3 } as const
+const translations: Record<Message, readonly [string, string, string, string]> = extraMessages
 
 const storageKey = 'dives:interface-language'
 function savedLanguage(): Language {
   try {
-    if (localStorage.getItem(storageKey) === 'en') return 'en'
+    const stored = localStorage.getItem(storageKey)
+    return languages.find(locale => locale.id === stored)?.id ?? 'dv'
   } catch { /* The preference also works in memory. */ }
   return 'dv'
 }
@@ -268,7 +315,7 @@ let language = $state(savedLanguage())
 
 export const i18n = {
   get language() { return language },
-  get direction() { return language === 'dv' ? 'rtl' : 'ltr' },
+  get direction() { return languages.find(locale => locale.id === language)?.dir ?? 'rtl' },
   set language(value: Language) {
     language = value
     try { localStorage.setItem(storageKey, language) }
@@ -277,5 +324,6 @@ export const i18n = {
 }
 
 export function t(key: Message, locale = language): string {
-  return messages[key][locale === 'dv' ? 0 : 1]
+  if (locale === 'dv' || locale === 'en') return messages[key][locale === 'dv' ? 0 : 1]
+  return translations[key][extraIndexes[locale]]
 }

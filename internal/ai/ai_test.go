@@ -158,7 +158,7 @@ fi
 	runner := NewRunner(t.TempDir(), func(context.Context, bool, func(Event)) (Access, func()) {
 		granted <- true
 		return Access{URL: "http://127.0.0.1:1/mcp", Token: NewToken()}, func() {}
-	}, func(event Event) { events <- event })
+	}, func(event Event) { events <- event }, nil)
 	defer runner.Close()
 	first, err := runner.Start(Request{Harness: "codex", Prompt: "hold"})
 	if err != nil {

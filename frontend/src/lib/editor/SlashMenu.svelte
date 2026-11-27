@@ -32,7 +32,7 @@
 </script>
 
 <script lang="ts">
-  import { t } from '../i18n.svelte'
+  import { i18n, t } from '../i18n.svelte'
   import { tick, type Snippet } from 'svelte'
   import { popoverPosition, showInTopLayer, type CaretAnchor } from './slash'
 
@@ -69,11 +69,11 @@
   })
 </script>
 
-<div class="slash-menu" class:with-command={!!commandBar} dir="ltr" lang="en" popover="manual" use:showInTopLayer
+<div class="slash-menu" class:with-command={!!commandBar} dir={i18n.direction} lang={i18n.language} popover="manual" use:showInTopLayer
   bind:borderBoxSize={size} style:left={position.left + 'px'} style:top={position.top + 'px'}>
   {@render commandBar?.()}
   {#if items.length}
-    <div class="options" {id} role="listbox" aria-label={t('slashCommands', 'en')} bind:this={list}>
+    <div class="options" {id} role="listbox" aria-label={t('slashCommands')} bind:this={list}>
       {#each items as item, index (item.token)}
         <button type="button" id={id + '-' + index} role="option" aria-selected={index === active}
           aria-disabled={item.disabled || undefined} tabindex="-1" title={item.token}

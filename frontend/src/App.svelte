@@ -11,6 +11,7 @@
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import StartScreen from './lib/components/StartScreen.svelte'
+  import UsagePanel from './lib/components/UsagePanel.svelte'
   import Status from './lib/components/Status.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
@@ -195,7 +196,8 @@
               {/key}
               <Status onreview={() => { panel = 'conflict' }} />
             {:else}
-              <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }} />
+              <StartScreen oncreated={() => void created()} onsetup={() => { panel = 'setup' }}
+                onusage={() => layout.show('usage', true)} />
             {/if}
           </main>
         {:else}
@@ -204,6 +206,8 @@
               <DocumentTree />
             {:else if item.id === 'outline'}
               <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void livePreview?.focusBlock(start)} />
+            {:else if item.id === 'usage'}
+              <UsagePanel />
             {:else}
               <ContextPanel onedit={section => { panel = section }} />
             {/if}

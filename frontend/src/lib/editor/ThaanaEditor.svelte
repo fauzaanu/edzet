@@ -63,11 +63,11 @@
   let readOnly = $derived(!!inline && !inlineEditable)
   let provider = $derived(providers.find(item => item.id === commandDraft?.harness))
   let defaultProvider = $derived(providers.find(item => item.id === assistant.defaultProvider))
-  let models = $derived(provider ? [{ id: '', label: t('defaultModel', 'en') },
+  let models = $derived(provider ? [{ id: '', label: t('defaultModel') },
     ...assistant.modelChoices(provider.id)] : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
   let items = $derived.by((): SlashItem[] => {
-    if (!commandDraft) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label, 'en') })) : []
+    if (!commandDraft) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) })) : []
     const query = picking ? '' : commandDraft.text.trimStart()
     if (/\s/.test(query)) return []
     if (provider) {
@@ -77,14 +77,14 @@
     }
     return providers.filter(item => item.token.startsWith(query.toLowerCase())).map(item => ({
       token: item.token, label: item.label,
-      detail: assistant.defaultProvider === item.id ? t('defaultModel', 'en') :
-        t(!assistant.harnesses ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing', 'en'),
+      detail: assistant.defaultProvider === item.id ? t('defaultModel') :
+        t(!assistant.harnesses ? 'checking' : assistant.available(item.id) ? 'installed' : 'missing'),
       disabled: !assistant.available(item.id),
     }))
   })
   let activeItem = $derived(items[active] && !items[active].disabled ? active :
     commandDraft ? -1 : items.findIndex(item => !item.disabled))
-  let hint = $derived(provider && commandDraft?.model === null && !assistant.models[provider.id] ? t('checking', 'en') : '')
+  let hint = $derived(provider && commandDraft?.model === null && !assistant.models[provider.id] ? t('checking') : '')
   let menuAnchor = $derived(commandDraft?.anchor ?? slashAnchor)
   let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline && !importingMedia &&
     !composing)
@@ -737,7 +737,7 @@
     const draft = commandDraft
     if (!draft || launching || inline || !draft.text.trim()) return
     if (!editing || canvas?.value !== draft.source) {
-      commandError = t('inlineSelectionChanged', 'en')
+      commandError = t('inlineSelectionChanged')
       return
     }
     launching = true
@@ -808,7 +808,7 @@
 
   async function runSelectionAI(action: SelectionAction, choice?: AIChoice) {
     const target = selectionAI
-    if (!target || launching || inline) return
+    if (!target || launching || inline || (action.action === 'translate' && !target.caret.text.trim())) return
     const isCurrent = () => selectionAI === target && !!canvas?.isConnected
       && !canvas.matches(':disabled') && canvas.value === target.source
     launching = selectionPending = true
@@ -984,8 +984,8 @@
       }}
     ></textarea>
     {#if anchor && !inline}
-      <div class="format-bubble" class:selection-ai={selectionAI} dir="ltr"
-        lang={selectionAI ? 'en' : i18n.language} role="group" aria-label={selectionAI ? 'Selection AI' : t('formatText')}
+      <div class="format-bubble" class:selection-ai={selectionAI} dir={i18n.direction}
+        lang={i18n.language} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
@@ -1002,7 +1002,7 @@
               <tool.icon size={15} strokeWidth={1.8} />
             </button>
           {/each}
-          <button class="ghost selection-ai-trigger" type="button" title={'Edit selection with AI (' + command + 'J)'}
+          <button class="ghost selection-ai-trigger" type="button" title={t('editSelectionAI') + ' (' + command + 'J)'}
             aria-keyshortcuts="Meta+J Control+J" onpointerdown={event => event.preventDefault()} onclick={openSelectionAI}>
             <Sparkles size={15} strokeWidth={1.8} /> AI
           </button>
@@ -1046,12 +1046,12 @@
 
 
 {#snippet commandBar()}
-  <div class="slash-command" role="group" aria-label="AI command" onfocusout={event => {
+  <div class="slash-command" dir={i18n.direction} lang={i18n.language} role="group" aria-label={t('aiCommand')} onfocusout={event => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) closeCommand(false)
   }}>
     <span class="chip ai-chip"><Sparkles size={13} strokeWidth={1.75} /> AI</span>
     {#if provider}
-      <button class="chip" type="button" title="Change provider" onmousedown={event => event.preventDefault()}
+      <button class="chip" type="button" title={t('changeProvider')} onmousedown={event => event.preventDefault()}
         onkeydown={closeCommandOnEscape} onclick={() => changeChoice('provider')}>
         {provider.token}
       </button>
@@ -1064,19 +1064,19 @@
         </button>
       {/if}
     {:else if defaultProvider && picking !== 'provider'}
-      <button class="chip implicit" type="button" title="Choose provider"
+      <button class="chip implicit" type="button" title={t('chooseProvider')}
         onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
         onclick={() => changeChoice('provider')}>
         {defaultProvider.token} · {assistant.selectedModel(defaultProvider.id) || 'Default'}
       </button>
     {/if}
-    <input bind:this={promptInput} aria-label="AI prompt" placeholder="Write your prompt…"
-      dir="ltr" lang="en" spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
+    <input bind:this={promptInput} aria-label={t('aiPrompt')} placeholder={t('writePrompt')}
+      dir="auto" spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
       role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
       aria-controls={items.length ? menuId : undefined}
       aria-activedescendant={activeItem >= 0 ? menuId + '-' + activeItem : undefined}
       use:focusCommand oninput={event => updateCommand(event.currentTarget.value)} onkeydown={commandKey} />
-    <button type="button" class="primary send" aria-label="Send prompt" title="Send prompt"
+    <button type="button" class="primary send" aria-label={t('sendPrompt')} title={t('sendPrompt')}
       onmousedown={event => event.preventDefault()} disabled={!commandDraft?.text.trim()}
       onkeydown={closeCommandOnEscape} onclick={() => void launchAI()}>↵</button>
   </div>

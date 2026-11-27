@@ -52,8 +52,8 @@
   .layout-options { display: grid; gap: 4px; }
   .presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
   .presets button, .saved-name { justify-content: start; text-align: start; }
-  .panel-toggles { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--pill); }
-  .panel-toggles button { flex: 1; border-radius: 999px; }
+  .panel-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: 9px; background: var(--pill); }
+  .panel-toggles button { border-radius: 7px; }
   .save-layout, .saved-row { display: flex; gap: 3px; }
   .save-layout input, .saved-name { flex: 1; min-inline-size: 0; }
   .saved-name bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

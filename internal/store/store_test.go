@@ -51,7 +51,7 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 		}
 	}
 	var tables int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 15 {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'").Scan(&tables); err != nil || tables != 16 {
 		t.Fatalf("schema has %d tables, err = %v", tables, err)
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
