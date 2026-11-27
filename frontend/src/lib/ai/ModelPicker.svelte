@@ -36,5 +36,5 @@
 
 <style>
   .picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  select { width: 100%; text-overflow: ellipsis; }
+  select { inline-size: 100%; min-block-size: 30px; text-overflow: ellipsis; font-size: .9rem; }
 </style>

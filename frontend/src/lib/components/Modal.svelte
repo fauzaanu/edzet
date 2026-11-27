@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte'
   import { onMount, type Snippet } from 'svelte'
 
   let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props()
@@ -41,7 +42,7 @@
   onclick={backdrop} onkeydown={trap}>
   <header class="dialog-heading">
     <h2 id={heading}>{title}</h2>
-    <button class="icon" onclick={onclose} aria-label="Close dialog" title="Close dialog">×</button>
+    <button class="icon ghost" onclick={onclose} aria-label="Close dialog" title="Close dialog"><X size={16} strokeWidth={1.75} /></button>
   </header>
   <div class="dialog-content">
     {@render children()}

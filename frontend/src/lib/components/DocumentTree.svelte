@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowDown, ArrowUp, BookOpen, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Mail, Newspaper, Plus, StickyNote, Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, listTree, record, workspace, type Document, type Folder, type Project } from '../api/workspace'
   import { writing } from '../api/writing'
@@ -28,6 +29,14 @@
     [DocumentKind.DocumentArticle, 'ލިޔުން', 'Article'],
     [DocumentKind.DocumentNote, 'ނޯޓު', 'Note'],
   ] as const
+
+  const documentIcons: Partial<Record<DocumentKind, typeof FileText>> = {
+    [DocumentKind.DocumentLetter]: Mail,
+    [DocumentKind.DocumentStory]: BookOpen,
+    [DocumentKind.DocumentEssay]: FileText,
+    [DocumentKind.DocumentArticle]: Newspaper,
+    [DocumentKind.DocumentNote]: StickyNote,
+  }
 
   function open(next: Action, item: Target | null = null, parent = '') {
     target = item
@@ -198,43 +207,47 @@
       <li>
         <div class="tree-row">
           <button class="tree-item" aria-expanded={!collapsed[folder.id]} onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}>
-            <span aria-hidden="true">{collapsed[folder.id] ? '⊞' : '⊟'}</span><bdi>{folder.name}</bdi>
+            {#if collapsed[folder.id]}<FolderIcon size={15} strokeWidth={1.75} />{:else}<FolderOpen size={15} strokeWidth={1.75} />{/if}<bdi>{folder.name}</bdi>
           </button>
+          <button class="icon tree-menu" title="Create a document in this folder" aria-label={'Add document in ' + folder.name}
+            onclick={() => open('New document', null, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
           <button class="icon tree-menu" title="Manage folder" aria-label={'Manage folder ' + folder.name}
-            onclick={() => open('Manage', { type: 'folder', row: folder }, folder.parentId ?? '')}>⋯</button>
+            onclick={() => open('Manage', { type: 'folder', row: folder }, folder.parentId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
         </div>
         {#if !collapsed[folder.id]}{@render branch(folder.id)}{/if}
       </li>
     {/each}
     {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
+      {@const DocumentIcon = documentIcons[document.kind] ?? FileText}
       <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
         <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
           disabled={studio.switching} onclick={() => void select(document.id)}>
-          <span aria-hidden="true">▱</span><bdi>{document.title || 'Untitled'}</bdi>
+          <DocumentIcon size={15} strokeWidth={1.75} /><bdi>{document.title || 'Untitled'}</bdi>
         </button>
         <button class="icon tree-menu" title="Manage document" aria-label={'Manage document ' + document.title}
-          onclick={() => open('Manage', { type: 'document', row: document }, document.folderId ?? '')}>⋯</button>
+          onclick={() => open('Manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
       </li>
     {/each}
   </ul>
 {/snippet}
 
 <div class="tree-project">
+  <FolderIcon size={16} strokeWidth={1.75} />
   <select aria-label="Active project" value={studio.projectId ?? ''} dir="auto" disabled={studio.switching || !studio.projects.length}
     onchange={event => void studio.selectProject(event.currentTarget.value)}>
     {#if !studio.projects.length}<option value="">Projects</option>{/if}
     {#each studio.projects as project (project.id)}<option value={project.id}>{project.name}</option>{/each}
   </select>
-  <button class="icon" aria-label="New project" title="New project" onclick={() => open('New project')}>+</button>
+  <button class="icon ghost" aria-label="New project" title="New project" onclick={() => open('New project')}><Plus size={16} strokeWidth={1.75} /></button>
   {#if studio.project}
     {@const project = studio.project}
-    <button class="icon" aria-label="Manage project" title="Manage project" onclick={() => open('Manage', { type: 'project', row: project })}>⋯</button>
+    <button class="icon ghost" aria-label="Manage project" title="Manage project" onclick={() => open('Manage', { type: 'project', row: project })}><Ellipsis size={16} strokeWidth={1.75} /></button>
   {/if}
 </div>
 {#if studio.project}
   <div class="tree-add">
-    <button onclick={() => open('New document')} title="Create a document">+ Document</button>
-    <button onclick={() => open('New folder')} title="Create a folder">+ Folder</button>
+    <button onclick={() => open('New document')} title="Create a document"><Plus size={15} strokeWidth={1.75} /> Document</button>
+    <button onclick={() => open('New folder')} title="Create a folder"><FolderPlus size={15} strokeWidth={1.75} /> Folder</button>
   </div>
   {@render branch(null)}
 {/if}
@@ -266,8 +279,8 @@
       {#if target.type === 'folder'}
         {@const folderId = target.row.id}
         <div class="toolbar">
-          <button onclick={() => open('New document', null, folderId)}>+ Document</button>
-          <button onclick={() => open('New folder', null, folderId)}>+ Folder</button>
+          <button onclick={() => open('New document', null, folderId)}><Plus size={15} strokeWidth={1.75} /> Document</button>
+          <button onclick={() => open('New folder', null, folderId)}><FolderPlus size={15} strokeWidth={1.75} /> Folder</button>
         </div>
       {/if}
       {#if target.type === 'document'}
@@ -290,16 +303,16 @@
         <div class="toolbar">
           <button disabled={busy || (destinationProject === studio.projectId && (destination || null) === (item.type === 'folder' ? item.row.parentId : item.row.folderId))}
             onclick={() => void move()}>Move</button>
-          <button class="icon" title="Move earlier" aria-label="Move earlier" disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}>↑</button>
-          <button class="icon" title="Move later" aria-label="Move later" disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}>↓</button>
+          <button class="icon" title="Move earlier" aria-label="Move earlier" disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
+          <button class="icon" title="Move later" aria-label="Move later" disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
         </div>
       {/if}
-      <button class="danger" disabled={busy} onclick={() => { action = 'Delete' }}>Delete</button>
+      <button class="danger" disabled={busy} onclick={() => { action = 'Delete' }}><Trash2 size={15} strokeWidth={1.75} /> Delete</button>
     {:else if action === 'Delete'}
       <p>Delete <bdi>{targetName}</bdi>{target?.type !== 'document' ? ' and its contents' : ''}?</p>
       <div class="toolbar">
         <button disabled={busy} onclick={() => { action = 'Manage' }}>Back</button>
-        <button class="danger" disabled={busy} onclick={() => void remove()}>Delete</button>
+        <button class="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> Delete</button>
       </div>
     {/if}
     {#if error}<p role="alert" class="error">{error}</p>{/if}

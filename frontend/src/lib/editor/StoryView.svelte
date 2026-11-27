@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowLeft, ArrowRight, ListTree, Plus, Trash2 } from '@lucide/svelte'
   import { SectionKind } from '../api/workspace'
   import { writing } from '../api/writing'
   import Modal from '../components/Modal.svelte'
@@ -30,22 +31,27 @@
 </script>
 
 {#if editor.draft}
-  <div class="story-tools">
-    <label class="sr-only" for="chapter-select">Writing section</label>
-    <select id="chapter-select" dir="auto" value={editor.sectionId ?? ''}
-      onchange={event => { editor.sectionId = event.currentTarget.value || null }}>
-      <option value="">Story body</option>
+  <div>
+    <div class="chapter-tabs" role="group" aria-label="Writing section">
+      <button class="ghost" aria-pressed={!editor.sectionId} onclick={() => { editor.sectionId = null }}>Story body</button>
       {#each sections as section (section.id)}
-        <option value={section.id}>{section.title}</option>
+        <button class="ghost" aria-pressed={editor.sectionId === section.id} title={section.title || 'Untitled section'}
+          onclick={() => { editor.sectionId = section.id }}><bdi>{section.title || 'Untitled section'}</bdi></button>
       {/each}
-    </select>
-    <button class="icon" aria-label="Add chapter or section" title="Add chapter or section"
-      onclick={() => { title = ''; kind = SectionKind.SectionChapter; panel = 'add' }}>+</button>
-    <button class="icon" aria-label="Move section earlier" title="Move section earlier" disabled={index <= 0} onclick={() => void reorder(-1)}>↑</button>
-    <button class="icon" aria-label="Move section later" title="Move section later" disabled={index < 0 || index >= sections.length - 1}
-      onclick={() => void reorder(1)}>↓</button>
-    <button class="icon" aria-label="Delete section" title="Delete section" disabled={index < 0} onclick={() => { panel = 'delete' }}>×</button>
-    <button onclick={() => { panel = 'outline' }}>Outline</button>
+    </div>
+    <div class="story-tools">
+      <button class="icon ghost" aria-label="Add chapter or section" title="Add chapter or section"
+        onclick={() => { title = ''; kind = SectionKind.SectionChapter; panel = 'add' }}><Plus size={16} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label="Move section earlier" title="Move section earlier"
+        disabled={index <= 0} onclick={() => void reorder(-1)}><ArrowRight size={15} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label="Move section later" title="Move section later" disabled={index < 0 || index >= sections.length - 1}
+        onclick={() => void reorder(1)}><ArrowLeft size={15} strokeWidth={1.75} /></button>
+      <button class="icon ghost" aria-label="Delete section" title="Delete section" disabled={index < 0}
+        onclick={() => { panel = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /></button>
+      <button class="ghost" title="Edit plot and outline" onclick={() => { panel = 'outline' }}>
+        <ListTree size={15} strokeWidth={1.75} /> Outline
+      </button>
+    </div>
   </div>
 
   {#if editor.section}

@@ -1,15 +1,9 @@
 <script lang="ts">
+  import { Code, FileDown, FileText, Printer } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument, printDocument } from '../api/exports'
   import { ExportFormat } from '../api/workspace'
   import { editor } from '../stores/editor.svelte'
-
-  const formats = [
-    [ExportFormat.ExportPDF, 'PDF'],
-    [ExportFormat.ExportDOCX, 'DOCX'],
-    [ExportFormat.ExportMarkdown, 'Markdown'],
-    [ExportFormat.ExportHTML, 'HTML'],
-  ] as const
 
   let busy = $state(false)
   let error = $state('')
@@ -39,12 +33,43 @@
   }
 </script>
 
-<p dir="auto" lang="dv">{editor.draft?.document.title}</p>
+<p class="export-title" dir="auto" lang="dv">{editor.draft?.document.title || 'Untitled'}</p>
+<div class="save-formats" role="group" aria-label="Save document">
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportMarkdown)} title="Save as Markdown">
+    <FileDown size={16} strokeWidth={1.75} />
+    <span>Save .md <small>Markdown</small></span>
+  </button>
+  <button disabled={busy} onclick={() => void run(ExportFormat.ExportDOCX)} title="Save as Microsoft Word">
+    <FileText size={16} strokeWidth={1.75} />
+    <span>Save .docx <small>Word</small></span>
+  </button>
+</div>
 <div class="toolbar">
-  {#each formats as [format, label]}
-    <button disabled={busy} onclick={() => void run(format)} title={'Export to ' + label}>{label}</button>
-  {/each}
-  <button disabled={busy} onclick={() => void run()}>Print</button>
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportPDF)} title="Save as PDF">
+    <FileText size={15} strokeWidth={1.75} /> PDF
+  </button>
+  <button class="ghost" disabled={busy} onclick={() => void run(ExportFormat.ExportHTML)} title="Save as HTML">
+    <Code size={15} strokeWidth={1.75} /> HTML
+  </button>
+  <button class="ghost" disabled={busy} onclick={() => void run()} title="Print the document">
+    <Printer size={15} strokeWidth={1.75} /> Print
+  </button>
 </div>
 {#if status}<p role="status" dir="auto">{status}</p>{/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+<style>
+  .export-title { color: var(--muted); overflow-wrap: anywhere; }
+  .save-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .save-formats button {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 12px;
+    background: var(--chrome);
+    border-radius: 8px;
+    text-align: start;
+    font-weight: 650;
+  }
+  .save-formats button:hover:not(:disabled) { background: var(--selection); color: var(--accent); }
+  small { display: block; margin-block-start: 3px; color: var(--muted); font-weight: 400; }
+</style>

@@ -30,7 +30,7 @@
   </label>
   <div class="two-columns">
     <label>Size (px) <input type="number" min="12" max="48" step="1" required bind:value={fontSize} /></label>
-    <label>Line height <input type="number" min="1" max="3" step="0.1" required bind:value={lineHeight} /></label>
+    <label>Line height <input type="number" min="1" max="3" step="0.01" required bind:value={lineHeight} /></label>
   </div>
   <div class="type-sample" lang="dv" dir="rtl" style:font-family={stack} style:font-size={fontSize + 'px'} style:line-height={lineHeight}>
     ދިވެހި ބަހުން ލިޔުން

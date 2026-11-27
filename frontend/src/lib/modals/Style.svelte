@@ -4,12 +4,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  const registers = [
-    [Register.RegisterHighest, 'އެންމެ މާތް'],
-    [Register.RegisterFormal, 'މާތް'],
-    [Register.RegisterOrdinary, 'އާދައިގެ'],
-    [Register.RegisterLiterary, 'އަދަބީ'],
-  ] as const
+  import { registerLabels } from '../editor/registers'
 
   let editing = $state(false)
   let profile = $state<StyleProfile | null>(null)
@@ -99,7 +94,7 @@
     <label>Name <input lang="dv" dir="auto" required bind:value={name} /></label>
     <label>Register
       <select lang="dv" dir="rtl" bind:value={register}>
-        {#each registers as [value, label]}<option {value}>{label}</option>{/each}
+        {#each Object.entries(registerLabels) as [value, label]}<option {value}>{label}</option>{/each}
       </select>
     </label>
     <label>Scope

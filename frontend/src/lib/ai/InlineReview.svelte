@@ -1,5 +1,18 @@
+<script module lang="ts">
+  import { ArrowRightToLine, Languages, ListChecks, PenLine, Sparkles } from '@lucide/svelte'
+
+  export const inlineActions = [
+    { id: 'draft', label: 'Draft', title: 'Draft text', icon: Sparkles },
+    { id: 'rewrite', label: 'Rewrite', title: 'Rewrite or polish the text', icon: PenLine },
+    { id: 'translate', label: 'Translate', title: 'Translate into Dhivehi or English', icon: Languages },
+    { id: 'grammar', label: 'Grammar', title: 'Improve grammar, spelling and flow', icon: ListChecks },
+    { id: 'continue', label: 'Continue', title: 'Continue writing', icon: ArrowRightToLine },
+  ] as const
+  export type InlineAction = typeof inlineActions[number]['id']
+</script>
+
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import { ai, type InlineSelection, type InlineTarget } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import Modal from '../components/Modal.svelte'
@@ -9,14 +22,15 @@
   import ModelPicker from './ModelPicker.svelte'
   import RunActivity from './RunActivity.svelte'
 
-  let { documentId, sectionId, selection, onclose }: {
+  let { documentId, sectionId, selection, initialAction, onclose }: {
     documentId: string
     sectionId: string
     selection: InlineSelection | null
+    initialAction: InlineAction
     onclose: () => void
   } = $props()
 
-  let action = $state('draft')
+  let action = $state(untrack(() => initialAction))
   let language = $state('Dhivehi')
   let instruction = $state('')
   let whole = $state(false)
@@ -110,11 +124,9 @@
       <ModelPicker disabled={starting} />
       <label>Action
         <select bind:value={action} disabled={starting}>
-          <option value="draft">Draft</option>
-          <option value="rewrite" title="Rewrite or polish the target">Rewrite</option>
-          <option value="translate">Translate</option>
-          <option value="grammar" title="Improve grammar, spelling and flow">Grammar</option>
-          <option value="continue">Continue</option>
+          {#each inlineActions as item}
+            <option value={item.id} title={item.title}>{item.label}</option>
+          {/each}
         </select>
       </label>
       {#if action === 'translate'}
@@ -191,9 +203,9 @@
 </Modal>
 
 <style>
-  .review { display: grid; gap: 8px; }
+  .review { display: grid; gap: 14px; }
   textarea, .diff { font-family: var(--writing-font); font-size: var(--writing-size); line-height: var(--writing-leading); }
-  .diff { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff { border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-block-size: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   ins, del { display: block; padding-inline-start: 8px; border-inline-start: 3px solid; }
   ins { background: var(--selection); color: var(--ink); border-color: var(--accent); }
   del { background: var(--chrome); border-color: var(--danger); }

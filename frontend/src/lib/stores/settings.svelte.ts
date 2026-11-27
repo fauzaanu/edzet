@@ -5,9 +5,9 @@ export const fonts = ['MV Faseyha', 'Faruma', 'Noto Sans Thaana', 'system-ui']
 const defaults = {
   [SettingKey.SettingFontFamily]: fonts[0],
   [SettingKey.SettingFontSize]: 20,
-  [SettingKey.SettingLineHeight]: 1.8,
+  [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingPhoneticTyping]: false,
-  [SettingKey.SettingTheme]: 'system',
+  [SettingKey.SettingTheme]: 'light',
   [SettingKey.SettingDefaultHarness]: 'codex',
 }
 export type Preferences = typeof defaults

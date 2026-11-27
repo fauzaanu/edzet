@@ -17,11 +17,11 @@
 </div>
 
 <style>
-  .call { border: 1px solid var(--line); border-radius: 6px; padding: 6px; font-size: .8rem; }
+  .call { border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--paper); font-size: .8rem; }
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px; }
   code { overflow-wrap: anywhere; }
   span { border: 1px solid var(--line); border-radius: 10px; padding-inline: 5px; color: var(--muted); }
   span.failed { color: var(--danger); }
   span.running { color: var(--accent); }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8rem; overflow: auto; margin: 4px 0 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 8rem; overflow: auto; margin: 4px 0 0; }
 </style>

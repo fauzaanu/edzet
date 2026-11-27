@@ -12,9 +12,9 @@ var settingDefaults = []model.Setting{
 	{Key: model.SettingDefaultHarness, Value: json.RawMessage(`"codex"`)},
 	{Key: model.SettingFontFamily, Value: json.RawMessage(`"MV Faseyha"`)},
 	{Key: model.SettingFontSize, Value: json.RawMessage(`20`)},
-	{Key: model.SettingLineHeight, Value: json.RawMessage(`1.8`)},
+	{Key: model.SettingLineHeight, Value: json.RawMessage(`1.85`)},
 	{Key: model.SettingPhoneticTyping, Value: json.RawMessage(`false`)},
-	{Key: model.SettingTheme, Value: json.RawMessage(`"system"`)},
+	{Key: model.SettingTheme, Value: json.RawMessage(`"light"`)},
 }
 
 func (w *Workspace) GetSettings(ctx context.Context) ([]model.Setting, error) {

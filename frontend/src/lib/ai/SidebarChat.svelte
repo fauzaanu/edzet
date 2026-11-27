@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowUp, Plus, Square, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import type { Scope } from '../api/ai'
   import { activeRun, chat } from '../stores/chat.svelte'
@@ -45,8 +46,8 @@
   <header>
     <h2>Chat</h2>
     <div class="toolbar">
-      <button title="Start a new chat in this scope" disabled={!key || turn?.pending} onclick={() => chat.reset(key)}>New</button>
-      <button class="icon" title="Close chat" aria-label="Close chat" onclick={onclose}>×</button>
+      <button class="icon ghost" aria-label="New chat" title="Start a new chat in this scope" disabled={!key || turn?.pending} onclick={() => chat.reset(key)}><Plus size={16} strokeWidth={1.75} /></button>
+      <button class="icon ghost" title="Close chat" aria-label="Close chat" onclick={onclose}><X size={16} strokeWidth={1.75} /></button>
     </div>
   </header>
 
@@ -87,20 +88,23 @@
       value={chat.drafts[key] ?? ''} disabled={!key} onkeydown={enter}
       oninput={event => { chat.drafts[key] = event.currentTarget.value }}></textarea>
     {#if turn?.pending}
-      <button type="button" title="Stop the current AI run" disabled={!run || run.stopRequested || !activeRun(run.status)}
-        onclick={() => run && void chat.stop(run.id)}>Stop</button>
+      <button type="button" class="icon" aria-label="Stop" title="Stop the current AI run" disabled={!run || run.stopRequested || !activeRun(run.status)}
+        onclick={() => run && void chat.stop(run.id)}><Square size={15} strokeWidth={1.75} /></button>
     {:else}
-      <button class="primary" title="Send message (Enter or Command+Enter)" disabled={!key || !ready || !chat.drafts[key]?.trim()}>Send</button>
+      <button class="primary icon" aria-label="Send" title="Send message (Enter)" disabled={!key || !ready || !chat.drafts[key]?.trim()}><ArrowUp size={16} strokeWidth={1.75} /></button>
     {/if}
   </form>
 </div>
 
 <style>
-  .chat { height: 100%; min-height: 0; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; gap: 8px; }
+  .chat { block-size: 100%; min-block-size: 0; display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; gap: 10px; }
   header, form { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .chat header { margin: 0; grid-row: 1; }
-  .timeline { grid-row: 4; display: grid; align-content: start; gap: 8px; overflow: auto; overflow-anchor: none; min-height: 0; }
-  .user { justify-self: end; background: var(--selection); border-radius: 9px; padding: 6px 9px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 95%; font-family: var(--writing-font); }
-  form { grid-row: 5; align-items: end; }
-  textarea { width: 100%; min-width: 0; font-family: var(--writing-font); resize: vertical; max-height: 24vh; }
+  header { grid-row: 1; }
+  header h2 { font-size: 1rem; font-weight: 650; }
+  header .toolbar { gap: 2px; }
+  .timeline { grid-row: 4; display: grid; align-content: start; gap: 14px; overflow: auto; overflow-anchor: none; min-block-size: 0; padding-inline: 2px; }
+  .user { justify-self: end; background: var(--selection); border-radius: 10px; padding: 9px 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-inline-size: 95%; }
+  form { grid-row: 5; align-items: end; padding: 8px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--paper); }
+  form:focus-within { border-color: var(--accent); }
+  textarea { flex: 1; border: 0; padding: 4px; max-block-size: 24vh; }
 </style>

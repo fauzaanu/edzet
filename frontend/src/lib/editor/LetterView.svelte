@@ -7,13 +7,14 @@
     { key: 'sender', label: 'Sender' },
     { key: 'recipient', label: 'Recipient' },
     { key: 'subject', label: 'Subject' },
+    { key: 'closing', label: 'Closing' },
   ] as const
 </script>
 
 {#if editor.draft?.letter}
   {@const letter = editor.draft.letter}
   <div class="letter-fields">
-    <label>Letter
+    <label>Variant
       <select value={letter.variant} onchange={event => editor.editLetter({ variant: event.currentTarget.value as LetterVariant })}>
         <option value={LetterVariant.LetterOfficial}>Official</option>
         <option value={LetterVariant.LetterPersonal}>Personal</option>
@@ -29,7 +30,4 @@
     {/each}
   </div>
   <ThaanaEditor value={editor.draft.document.body} oninput={body => editor.editDocument({ body })} label="Letter body" />
-  <label>Closing
-    <input lang="dv" dir="auto" value={letter.closing} oninput={event => editor.editLetter({ closing: event.currentTarget.value })} />
-  </label>
 {/if}

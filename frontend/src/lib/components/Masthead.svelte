@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, MessageSquare, PanelRight, Type } from '@lucide/svelte'
+  import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'export' | 'revision' | 'settings' | 'setup'
+  export type Panel = 'project' | 'typography' | 'style' | 'glossary' | 'references' | 'templates' | 'export' | 'revision' | 'settings' | 'setup' | 'more'
   let { onopen, tree, chat, ontree, onchat, active }: {
     onopen: (panel: Panel) => void
     tree: boolean
@@ -10,31 +12,46 @@
     onchat: () => void
     active: boolean
   } = $props()
-
-  const actions = [
-    { panel: 'templates', icon: '▤', label: 'Templates' },
-    { panel: 'style', icon: '◈', label: 'Register' },
-    { panel: 'glossary', icon: '≡', label: 'Glossary' },
-    { panel: 'references', icon: '❞', label: 'References' },
-    { panel: 'typography', icon: 'Aa', label: 'Typography' },
-    { panel: 'revision', icon: '◷', label: 'History', document: true },
-    { panel: 'export', icon: '↗', label: 'Export', document: true },
-    { panel: 'settings', icon: '⚙', label: 'Settings' },
-  ] as const
+  let saveLabel = $derived(editor.conflict || editor.error ? 'Save needs attention'
+    : editor.saving ? 'Saving…' : editor.dirty ? 'Unsaved changes' : 'Saved')
+  const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
 </script>
 
 <header class="masthead">
-  <strong class="wordmark" lang="en" dir="ltr">Dives</strong>
-  <button class="icon" onclick={ontree} aria-label="Workspace sidebar" title="Workspace sidebar" aria-pressed={tree}>☰</button>
-  <button class="project-switch" onclick={() => onopen('project')} title="Switch projects or documents" aria-label="Switch projects or documents">
-    <bdi>{studio.project?.name ?? 'Projects'}</bdi>
+  <button class="icon ghost" onclick={ontree} aria-label="Workspace sidebar" title="Workspace sidebar" aria-pressed={tree}>
+    <PanelRight size={16} strokeWidth={1.75} />
   </button>
+  <div class="breadcrumb">
+    <button class="ghost" onclick={() => onopen('project')} title="Switch projects or documents" aria-label="Switch projects or documents">
+      <bdi>{studio.project?.name ?? 'Dives'}</bdi>
+    </button>
+    {#if active}
+      <span class="crumb-divider" aria-hidden="true">/</span>
+      <bdi class="document-crumb">{studio.document?.title || 'Untitled'}</bdi>
+    {/if}
+  </div>
   <nav class="masthead-actions" aria-label="Studio tools">
-    {#each actions as action}
-      <button class="icon" title={action.label} aria-label={action.label} disabled={'document' in action && !active}
-        onclick={() => onopen(action.panel)}>{action.icon}</button>
-    {/each}
-    <button title="Local AI and MCP setup" onclick={() => onopen('setup')}>Setup</button>
-    <button title="Toggle chat sidebar" onclick={onchat} aria-pressed={chat}>Chat</button>
+    {#if active}
+      <span class="save-status" title={saveLabel} role="status">
+        <SaveIcon size={15} strokeWidth={1.75} />
+        <span class="sr-only">{saveLabel}</span>
+      </span>
+    {/if}
+    <button class="ghost" title="Writing register and style" onclick={() => onopen('style')}>Style</button>
+    <button class="icon ghost" title="Typography" aria-label="Typography" onclick={() => onopen('typography')}>
+      <Type size={16} strokeWidth={1.75} />
+    </button>
+    <button class="ghost" title="Save as Markdown, Word, PDF or HTML, or print" aria-label="Save or export" disabled={!active} onclick={() => onopen('export')}>
+      <FileDown size={16} strokeWidth={1.75} /><span class="action-label">Export</span>
+    </button>
+    <button class="icon ghost" title="Revision history" aria-label="Revision history" disabled={!active} onclick={() => onopen('revision')}>
+      <History size={16} strokeWidth={1.75} />
+    </button>
+    <button class="icon ghost" title="More studio tools" aria-label="More studio tools" onclick={() => onopen('more')}>
+      <Ellipsis size={16} strokeWidth={1.75} />
+    </button>
+    <button class="ghost" title="Toggle chat sidebar" aria-label="Chat sidebar" onclick={onchat} aria-pressed={chat}>
+      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">Chat</span>
+    </button>
   </nav>
 </header>
