@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { i18n, t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, Languages, MessageSquare, PanelLeft, PanelRight, TextAlignStart, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, Ellipsis, FileDown, History, Languages, PanelLeft, PanelRight, TextAlignStart, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -16,13 +16,11 @@
   import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel | 'style'
-  let { onopen, onworkspace, tree, chat, ontree, onchat, active }: {
+  let { onopen, onworkspace, tree, ontree, active }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     tree: boolean
-    chat: boolean
     ontree: () => void
-    onchat: () => void
     active: boolean
   } = $props()
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
@@ -123,9 +121,6 @@
         }} />
       {/snippet}
     </Popover>
-    <button class="ghost" title={t('toggleChat')} aria-label={t('chatSidebar')} onclick={onchat} aria-pressed={chat}>
-      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
-    </button>
   </nav>
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>

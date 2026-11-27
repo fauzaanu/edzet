@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Activity } from '../stores/chat.svelte'
+  import type { Activity } from '../stores/assistant.svelte'
   let { call }: { call: Extract<Activity, { kind: 'mcp' }> } = $props()
 
   function format(value: string) {

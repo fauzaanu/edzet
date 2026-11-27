@@ -24,3 +24,6 @@
 
 # macOS
 .DS_Store
+
+# Local Dives workspace vaults
+/.dives-workspaces/

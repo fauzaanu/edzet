@@ -1,6 +1,6 @@
-import { ai, onRunEvent, type Harness, type InlineRequest, type Model, type RunEvent, type Scope } from '../api/ai'
+import { ai, onRunEvent, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
-import { emptyConversation, readChat, recentMessages, scopeKey, writeChat, type HarnessId, type Message } from '../ai/chatStorage'
+import { providers, type HarnessId } from '../ai/providers'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -20,25 +20,56 @@ interface LiveRun {
   settled: boolean
 }
 
-interface LiveChat {
-  pending: boolean
-  runId: string
-  error: string
+type Preference = { provider: HarnessId | ''; models: Partial<Record<HarnessId, string>> }
+const storageKey = 'dives.ai-defaults.v1'
+
+function readPreference(): Preference {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
+    return {
+      provider: providers.find(item => item.id === saved?.provider)?.id ?? '',
+      models: Object.fromEntries(providers.flatMap(({ id }) => typeof saved?.models?.[id] === 'string'
+        ? [[id, saved.models[id]]] : [])),
+    }
+  } catch {
+    return { provider: '', models: {} }
+  }
 }
 
-class Chat {
-  data = $state(readChat())
-  harness = $state<HarnessId>('codex')
+class Assistant {
+  preference = $state(readPreference())
   harnesses = $state<Harness[] | null>(null)
   detectionError = $state('')
   models = $state<Partial<Record<HarnessId, Model[]>>>({})
-  drafts = $state<Record<string, string>>({})
   runs = $state<Record<string, LiveRun>>({})
-  chats = $state<Record<string, LiveChat>>({})
-  private chatOrigins = new Map<string, { key: string; harness: HarnessId }>()
   private discardedInlineRuns = new Set<string>()
   private syncs = new Map<string, Promise<void>>()
   private modelRequests = new Map<HarnessId, Promise<void>>()
+
+  private detection?: Promise<void>
+  defaultProvider = $derived(
+    (this.preference.provider && this.available(this.preference.provider) ? this.preference.provider : undefined)
+    ?? providers.find(item => this.available(item.id))?.id
+  )
+
+  available(id: HarnessId) {
+    return this.harnesses?.some(item => item.id === id && item.available) ?? false
+  }
+
+  setProvider(provider: HarnessId | '') {
+    this.preference.provider = provider
+    this.savePreference()
+  }
+
+  setModel(id: HarnessId, model: string) {
+    this.preference.models[id] = model
+    this.savePreference()
+  }
+
+  private savePreference() {
+    try { localStorage.setItem(storageKey, JSON.stringify(this.preference)) }
+    catch { /* The preference remains available in memory. */ }
+  }
 
   connect() {
     const unsubscribe = onRunEvent(event => {
@@ -56,22 +87,19 @@ class Chat {
     return () => { unsubscribe(); clearInterval(timer) }
   }
 
-  async detect() {
+  detect() {
+    if (this.detection) return this.detection
     this.detectionError = ''
-    try {
-      const list = await ai.ListHarnesses() ?? []
-      if (this.harnesses === null && !list.some(item => item.id === this.harness && item.available)) {
-        const first = list.find(item => item.available)
-        if (first) this.harness = first.id as HarnessId
-      }
-      this.harnesses = list
-    } catch (error) {
+    this.detection = Promise.resolve().then(() => ai.ListHarnesses()).then(list => {
+      this.harnesses = list ?? []
+    }).catch(error => {
       this.detectionError = errorMessage(error)
-    }
+    }).finally(() => { this.detection = undefined })
+    return this.detection
   }
 
-  discover(id: HarnessId) {
-    if (this.models[id]) return
+  discover(id: HarnessId, refresh = false) {
+    if (this.models[id] && !refresh) return
     const pending = this.modelRequests.get(id)
     if (pending) return pending
     const request = (async () => {
@@ -88,53 +116,8 @@ class Chat {
   }
 
   selectedModel(id: HarnessId) {
-    const stored = this.data.models[id]
+    const stored = this.preference.models[id]
     return this.models[id]?.some(item => item.id === stored) ? stored ?? '' : ''
-  }
-
-  setModel(id: HarnessId, model: string) {
-    this.data.models[id] = model
-    writeChat(this.data)
-  }
-
-  reset(key: string) {
-    if (this.chats[key]?.pending) return
-    for (const message of this.data.scopes[key]?.messages ?? []) {
-      if (message.runId) delete this.runs[message.runId]
-    }
-    const previous = this.chats[key]?.runId
-    if (previous) delete this.runs[previous]
-    this.data.scopes[key] = emptyConversation()
-    this.drafts[key] = ''
-    delete this.chats[key]
-    writeChat(this.data)
-  }
-
-  async send(scope: Scope) {
-    const key = scopeKey(scope)
-    const message = this.drafts[key]
-    if (!message?.trim() || this.chats[key]?.pending) return
-    const harness = this.harness
-    const previous = this.chats[key]?.runId
-    if (previous && !this.runs[previous]?.text) delete this.runs[previous]
-    this.chats[key] = { pending: true, runId: '', error: '' }
-    const turn = this.chats[key]
-    try {
-      const id = await ai.StartChat({
-        scope, harness, message, model: this.selectedModel(harness),
-        sessionId: this.data.scopes[key]?.sessions[harness] ?? '',
-      })
-      this.data.scopes[key] ??= emptyConversation()
-      this.appendMessage(key, { role: 'user', text: message })
-      if (this.drafts[key] === message) this.drafts[key] = ''
-      writeChat(this.data)
-      turn.runId = id
-      this.chatOrigins.set(id, { key, harness })
-      this.track(id)
-    } catch (error) {
-      turn.error = errorMessage(error)
-      turn.pending = false
-    }
   }
 
   async startInline(request: InlineRequest) {
@@ -194,7 +177,6 @@ class Chat {
       run.text = snapshot.text
       run.status = snapshot.status
       run.connectionError = ''
-      this.saveSession(id, snapshot.sessionId)
       if (!activeRun(snapshot.status)) this.finish(run)
     } catch (error) {
       run.connectionError = errorMessage(error)
@@ -208,8 +190,6 @@ class Chat {
       if (event.status === 'failed') run.error = event.text ?? 'AI run failed.'
     } else if (event.kind === 'response') {
       run.text = event.text ?? ''
-    } else if (event.kind === 'session') {
-      this.saveSession(run.id, event.sessionId)
     } else if (event.kind === 'thinking' && event.text?.trim() && event.text.trim() !== 'Process step') {
       const previous = run.activity.at(-1)
       const extendsThinking = event.text.startsWith(run.thinking)
@@ -228,38 +208,10 @@ class Chat {
     }
   }
 
-  private saveSession(id: string, session?: string) {
-    const origin = this.chatOrigins.get(id)
-    if (!origin || !session) return
-    const sessions = this.data.scopes[origin.key].sessions
-    if (sessions[origin.harness] !== session) {
-      sessions[origin.harness] = session
-      writeChat(this.data)
-    }
-  }
-
-  private appendMessage(key: string, message: Message) {
-    const conversation = this.data.scopes[key]
-    const previous = conversation.messages
-    conversation.messages = recentMessages([...previous, message])
-    if (previous.length === conversation.messages.length && previous[0].runId) {
-      delete this.runs[previous[0].runId]
-    }
-  }
-
   private finish(run: LiveRun) {
     run.settled = true
     if (this.discardedInlineRuns.delete(run.id)) delete this.runs[run.id]
-    const origin = this.chatOrigins.get(run.id)
-    if (!origin) return
-    if (run.text) {
-      this.appendMessage(origin.key, { role: 'assistant', text: run.text, runId: run.id })
-      writeChat(this.data)
-    }
-    const turn = this.chats[origin.key]
-    turn.pending = false
-    this.chatOrigins.delete(run.id)
   }
 }
 
-export const chat = new Chat()
+export const assistant = new Assistant()

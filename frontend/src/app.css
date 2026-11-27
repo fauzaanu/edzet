@@ -135,38 +135,14 @@ label input, label select, label textarea { color: var(--ink); }
   padding: 4px;
 }
 .workspace.with-tree { grid-template-columns: var(--tree-width) minmax(0, 1fr); }
-.workspace.with-chat { grid-template-columns: minmax(0, 1fr) var(--chat-width); }
-.workspace.with-tree.with-chat { grid-template-columns: var(--tree-width) minmax(0, 1fr) var(--chat-width); }
-.sidebar, .chat-panel, .writing-pane {
+.sidebar, .writing-pane {
   min-inline-size: 0;
   min-block-size: 0;
   border: 1px solid var(--bezel);
   border-radius: 8px;
   box-shadow: var(--sheen);
 }
-.sidebar, .chat-panel { background: var(--glass); }
-.sidebar { overflow: auto; padding: 8px; }
-.chat-panel { position: relative; padding: 10px 12px 12px; }
-.chat-resize {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: -5px;
-  inline-size: 9px;
-  cursor: col-resize;
-  touch-action: none;
-  z-index: 3;
-}
-.chat-resize::after {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 4px;
-  inline-size: 2px;
-  background: transparent;
-  transition: background-color 90ms ease-out;
-}
-.chat-resize:hover::after, .chat-resize:focus-visible::after, .chat-resize.dragging::after { background: var(--accent); }
-
+.sidebar { background: var(--glass); overflow: auto; padding: 8px; }
 .tree-workspace, .tree-add { display: flex; align-items: center; gap: 3px; }
 .tree-workspace { padding-inline: 4px; margin-block-end: 10px; }
 .tree-add { margin-block-end: 8px; flex-wrap: wrap; }
@@ -351,22 +327,10 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .conflict-preview section { display: grid; gap: 6px; }
 .separated { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 
-@media (max-width: 960px) {
-  .workspace.with-tree.with-chat { grid-template-columns: var(--tree-width) minmax(0, 1fr); }
-  .workspace.with-chat:not(.with-tree) { grid-template-columns: minmax(0, 1fr); }
-  .chat-panel {
-    position: absolute;
-    inset-block: 4px;
-    inset-inline-end: 4px;
-    inline-size: var(--chat-width);
-    z-index: 2;
-    box-shadow: var(--shadow);
-  }
-}
 @media (max-width: 580px) {
   .masthead { padding-inline: 6px; gap: 3px; }
   .masthead-actions .action-label, .breadcrumb .crumb-divider, .breadcrumb .document-crumb { display: none; }
-  .workspace.with-tree, .workspace.with-tree.with-chat { grid-template-columns: minmax(0, 1fr); }
+  .workspace.with-tree { grid-template-columns: minmax(0, 1fr); }
   .sidebar {
     position: absolute;
     inset-block: 4px;
@@ -377,7 +341,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  button, .chat-resize::after { transition: none; }
+  button { transition: none; }
 }
 
 .writing-modes {
@@ -431,4 +395,12 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   background: light-dark(#fde7a1, #624b26);
   color: inherit;
   border-radius: 2px;
+}
+
+.slash-menu, .inline-ai-card {
+  border: 1px solid var(--bezel);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--sheen), var(--shadow);
 }

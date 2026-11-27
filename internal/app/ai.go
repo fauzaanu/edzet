@@ -70,13 +70,21 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
 	switch request.Action {
 	case "draft", "rewrite", "polish", "translate", "grammar", "continue":
+	case "insert":
+		selection := request.Target.Selection
+		if selection == nil || selection.Start != selection.End || selection.Text != "" {
+			return "", invalid("inline insertion requires a caret position")
+		}
+		if strings.TrimSpace(request.Instruction) == "" || len(request.Instruction) > 1<<20 {
+			return "", invalid("enter an inline prompt up to 1 MiB")
+		}
 	default:
 		return "", invalid("invalid inline action")
 	}
 	if request.Scope.DocumentID != "" && request.Scope.DocumentID != request.Target.DocumentID {
 		return "", invalid("inline target belongs to a different document")
 	}
-	d, _, source, err := inlineSource(ctx, a.workspace.store, request.Target)
+	d, section, source, err := inlineSource(ctx, a.workspace.store, request.Target)
 	if err != nil {
 		return "", err
 	}
@@ -87,6 +95,14 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	writingContext, err := a.writingContext(ctx, scope)
 	if err != nil {
 		return "", err
+	}
+	if request.Action == "insert" {
+		body := d.Body
+		if section != nil {
+			body = section.Body
+		}
+		offset, _, _ := selectionBounds(body, request.Target.Selection.Start, request.Target.Selection.End)
+		source = body[:offset] + "\n[Insert here]\n" + body[offset:]
 	}
 	// Copy the selection before retaining it as the review target.
 	target := request.Target

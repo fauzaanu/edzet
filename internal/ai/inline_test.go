@@ -18,9 +18,32 @@ import (
 )
 
 func TestInlineReviewAppliesSavedUTF16TargetWithSnapshot(t *testing.T) {
+	tests := []struct {
+		action, instruction, selected, expected string
+		end                                     int
+	}{
+		{action: "rewrite", selected: "ދިވެހި", end: 9, expected: "🙂\r\nތާނަ text"},
+		{action: "insert", instruction: "Write a line", end: 3, expected: "🙂\r\nތާނަދިވެހި text"},
+	}
+	for _, test := range tests {
+		t.Run(test.action, func(t *testing.T) {
+			testInlineReview(t, test.action, test.instruction, test.selected, test.expected, test.end)
+		})
+	}
+}
+
+func testInlineReview(t *testing.T, action, instruction, selected, expected string, end int) {
+	t.Helper()
 	binaries := t.TempDir()
 	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
-cat >/dev/null
+prompt=$(cat)
+case "$prompt" in
+  *"Writing action: insert"*)
+    case "$prompt" in
+      *"Write a line"*"🙂"*"[Insert here]"*"ދިވެހި text"*) ;;
+      *) exit 1 ;;
+    esac ;;
+esac
 printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type":"item.completed","item":{"type":"agent_message","text":"suggested edit"}}'
 `), 0700); err != nil {
 		t.Fatal(err)
@@ -55,8 +78,9 @@ printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type"
 	}, func(e ai.Event) { runEvents <- e })
 	defer runner.Close()
 	service := app.NewAI(w, runner)
-	request := app.InlineRequest{Harness: "codex", Action: "rewrite", Target: app.InlineTarget{DocumentID: d.ID, Version: d.Version,
-		Selection: &app.InlineSelection{Start: 3, End: 9, Text: "ދިވެހި"}}}
+	request := app.InlineRequest{Harness: "codex", Action: action, Instruction: instruction,
+		Target: app.InlineTarget{DocumentID: d.ID, Version: d.Version,
+			Selection: &app.InlineSelection{Start: 3, End: end, Text: selected}}}
 	runID, err := service.StartInlineAction(ctx, request)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +111,7 @@ finished:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Body != "🙂\r\nތާނަ text" || result.Version != d.Version+1 {
+	if result.Body != expected || result.Version != d.Version+1 {
 		t.Fatalf("unexpected apply: %+v", result)
 	}
 	changed := <-workspaceEvents
@@ -105,6 +129,12 @@ finished:
 	request.Target.Selection = &app.InlineSelection{Start: 1, End: 2, Text: ""}
 	if _, err := service.StartInlineAction(ctx, request); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("split surrogate accepted: %v", err)
+	}
+	if action == "insert" {
+		request.Target.Selection = nil
+		if _, err := service.StartInlineAction(ctx, request); !errors.Is(err, model.ErrValidation) {
+			t.Fatalf("insertion without a caret accepted: %v", err)
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

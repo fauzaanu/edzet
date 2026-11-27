@@ -31,6 +31,10 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 
 func InlinePrompt(c WritingContext, action, language, instruction, source string) string {
 	output := "Return only the replacement text, without a code fence or explanation. Preserve the source formatting where applicable."
+	if action == "insert" {
+		language = "Dhivehi Thaana unless the user requests another language"
+		output = "Use the source text as context and write only the new text to insert at [Insert here]. Return the insertion without repeating surrounding text or adding an explanation."
+	}
 	if action == "continue" {
 		output = "Begin with the exact source text, then add the continuation. Return only the combined text, without an explanation."
 	}

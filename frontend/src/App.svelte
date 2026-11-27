@@ -3,14 +3,12 @@
   import { Columns2, Eye, Keyboard, PenLine } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
   import InlineReview, { inlineActions, type InlineAction } from './lib/ai/InlineReview.svelte'
-  import ChatResize from './lib/components/ChatResize.svelte'
-  import SidebarChat from './lib/ai/SidebarChat.svelte'
   import type { InlineSelection } from './lib/api/ai'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import { writingView } from './lib/editor/viewMode.svelte'
   import { readSelection } from './lib/editor/selection'
   import Setup from './lib/modals/Setup.svelte'
-  import { chat as assistant } from './lib/stores/chat.svelte'
+  import { assistant } from './lib/stores/assistant.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
@@ -30,19 +28,8 @@
   let instantRenameId = $state<string>()
   let sidebar = $state<HTMLElement>()
   let tree = $state(true)
-  let chat = $state(false)
-  const chatWidthKey = 'dives:chat-width'
-  let preferredChatWidth = $state(340)
-  let windowWidth = $state(window.innerWidth)
-  let chatMax = $derived(Math.max(0, Math.min(560, windowWidth - (windowWidth > 960 ? (tree ? 570 : 360) : 44))))
-  let chatMin = $derived(Math.min(280, chatMax))
-  let chatWidth = $derived(Math.max(chatMin, Math.min(preferredChatWidth, chatMax)))
   let phoneticError = $state('')
   let inline = $state<{ documentId: string; sectionId: string; selection: InlineSelection | null; initialAction: InlineAction } | null>(null)
-  let scope = $derived(studio.projectId ? {
-    projectId: studio.projectId,
-    documentId: editor.draft?.document.projectId === studio.projectId ? editor.draft.document.id : '',
-  } : null)
   const titles = $derived({
     style: t('manageStyles'), glossary: t('glossary'), references: t('references'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
@@ -58,25 +45,12 @@
   })
 
   onMount(() => {
-    try {
-      const stored = Number(localStorage.getItem(chatWidthKey))
-      if (Number.isFinite(stored) && stored >= 280 && stored <= 560) preferredChatWidth = stored
-    } catch { /* Chat remains resizable without storage. */ }
     void importedFonts.load().catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
     return () => { disconnectAI(); disconnectWorkspace() }
   })
-
-  function resizeChat(width: number) {
-    preferredChatWidth = Math.round(Math.max(chatMin, Math.min(width, chatMax)))
-  }
-
-  function saveChatWidth() {
-    try { localStorage.setItem(chatWidthKey, String(Math.max(280, preferredChatWidth))) }
-    catch { /* The selected width remains active in memory. */ }
-  }
 
   async function togglePhonetic() {
     phoneticError = ''
@@ -85,14 +59,17 @@
     }
   }
 
-  function openInline(initialAction: InlineAction) {
+  async function openInline(initialAction: InlineAction) {
     const documentId = editor.draft?.document.id
     if (!documentId) return
     const textarea = document.querySelector<HTMLTextAreaElement>('.canvas .thaana-canvas')
     const selected = textarea && writingView.mode !== 'preview' ? readSelection(textarea) : null
     const selection = selected && selected.start !== selected.end
       ? { start: selected.start, end: selected.end, text: selected.text } : null
-    inline = { documentId, sectionId: '', selection, initialAction }
+    if (!assistant.harnesses) await assistant.detect()
+    if (editor.draft?.document.id !== documentId) return
+    if (assistant.defaultProvider) inline = { documentId, sectionId: '', selection, initialAction }
+    else panel = 'setup'
   }
   const close = () => { panel = null }
 
@@ -127,16 +104,16 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcuts} bind:innerWidth={windowWidth} />
+<svelte:window onkeydown={shortcuts} />
 
 <div class="app" lang={i18n.language} dir={i18n.direction} data-theme={settings.appearance.theme}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {tree} {chat} ontree={() => { tree = !tree }} onchat={() => { chat = !chat }}
+  <Masthead {tree} ontree={() => { tree = !tree }}
     active={!!editor.draft} onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} />
 
-  <div class="workspace" class:with-tree={tree} class:with-chat={chat} style:--chat-width={chatWidth + 'px'}>
+  <div class="workspace" class:with-tree={tree}>
     {#if tree}
       <aside class="sidebar" bind:this={sidebar} aria-label={t('workspace')}>
         <DocumentTree renameId={instantRenameId} onrenamestart={() => { instantRenameId = undefined }} />
@@ -179,7 +156,8 @@
               </div>
               {#if phoneticError}<p class="error" role="alert">{phoneticError}</p>{/if}
             </div>
-            <ThaanaEditor value={document.body} oninput={body => editor.editDocument({ body })} />
+            <ThaanaEditor documentId={document.id} value={document.body}
+              oninput={body => editor.editDocument({ body })} onsetup={() => { panel = 'setup' }} />
           </fieldset>
         {/key}
         <Status onreview={() => { panel = 'conflict' }} />
@@ -194,13 +172,6 @@
         </div>
       {/if}
     </main>
-
-    {#if chat}
-      <aside id="workspace-chat" class="chat-panel" lang="en" aria-label="AI Chat">
-        <ChatResize width={chatWidth} min={chatMin} max={chatMax} onresize={resizeChat} oncommit={saveChatWidth} />
-        <SidebarChat {scope} onclose={() => { chat = false }} onsetup={() => { panel = 'setup' }} />
-      </aside>
-    {/if}
   </div>
 
   {#if inline}

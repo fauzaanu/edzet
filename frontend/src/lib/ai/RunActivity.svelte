@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Activity } from '../stores/chat.svelte'
+  import type { Activity } from '../stores/assistant.svelte'
   import MCPActivity from './MCPActivity.svelte'
   import Thinking from './Thinking.svelte'
 
