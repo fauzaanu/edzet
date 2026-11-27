@@ -272,7 +272,7 @@
       {/if}
       {#if target.type === 'document'}
         <label>Destination project
-          <select value={destinationProject} onchange={event => void changeDestination(event.currentTarget.value)}>
+          <select dir="auto" value={destinationProject} onchange={event => void changeDestination(event.currentTarget.value)}>
             {#each studio.projects as project (project.id)}<option value={project.id}>{project.name}</option>{/each}
           </select>
         </label>
@@ -280,7 +280,7 @@
       {#if target.type !== 'project'}
         {@const item = target}
         <label>Destination folder
-          <select bind:value={destination}>
+          <select dir="auto" bind:value={destination}>
             <option value="">Project root</option>
             {#each moveFolders.filter(folder => item.type !== 'folder' || !isDescendant(folder, item.row.id)) as folder (folder.id)}
               <option value={folder.id}>{folderPath(folder)}</option>

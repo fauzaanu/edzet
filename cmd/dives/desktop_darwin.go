@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"dives/frontend"
 	"dives/internal/ai"
@@ -42,12 +43,11 @@ func runDesktop() error {
 	if err != nil {
 		return err
 	}
-	defer lease.Close()
 	workspace, err := store.Open(context.Background(), dir)
 	if err != nil {
+		_ = lease.Close()
 		return err
 	}
-	defer workspace.Close()
 
 	var desktopApp *application.App
 	var window *application.WebviewWindow
@@ -57,14 +57,24 @@ func runDesktop() error {
 	exports := app.NewExports(domain, dir)
 	loopback, err := mcp.StartLoopback(domain, exports)
 	if err != nil {
+		_ = workspace.Close()
+		_ = lease.Close()
 		return err
 	}
-	defer loopback.Close()
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) })
-	defer runner.Close()
+	// AppKit can terminate the process before Run returns. The shutdown hook
+	// releases the workspace on native quit, and the defer covers startup errors.
+	closeWorkspace := sync.OnceFunc(func() {
+		runner.Close()
+		_ = loopback.Close()
+		_ = workspace.Close()
+		_ = lease.Close()
+	})
+	defer closeWorkspace()
 	desktopApp = application.New(application.Options{
 		Name:         "Dives",
 		MarshalError: marshalWorkspaceError,
+		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
 			application.NewService(desktop.NewWorkspaceService(domain)),
 			application.NewService(desktop.NewAIService(app.NewAI(domain, runner))),
