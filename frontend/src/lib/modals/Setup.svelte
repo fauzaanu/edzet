@@ -160,7 +160,11 @@
   {#if cli}
     <div class="command-card">
       {@render commandRow(t('installCLI'), installCommands[cli.id])}
-      {@render commandRow(t('signIn'), cli.login)}
+      {#if cli.login}
+        {@render commandRow(t('signIn'), cli.login)}
+      {:else}
+        <p>{t('antigravitySignIn')}</p>
+      {/if}
     </div>
     <span class="sr-only" role="status">{copied ? 'Copied' : ''}</span>
     {#if copyError}<p role="alert">Could not copy the command.</p>{/if}

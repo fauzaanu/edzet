@@ -276,6 +276,7 @@ const messages = {
   autoProvider: ["އޮޓޯ (agy ފުރަތަމަ)", "Auto (agy first)"],
   activeProvider: ["ބޭނުންކުރާ CLI", "Active provider"],
   installCLI: ["އިންސްޓޯލް", "Install"],
+  antigravitySignIn: ["ފުސްޑޮކްސްގައި އެންޓިގްރެވިޓީ ޗެޓެއް ފަށާ. ގޫގުލް ސައިން އިން އެދުނުނަމަ ބްރައުޒަރުގައި ނިންމާ.", "Start an Antigravity chat in FuseDocs and complete Google sign-in in your browser when prompted."],
   signIn: ["ސައިން އިން", "Sign in"],
   insert: ["އިތުރުކުރޭ", "Insert"],
   discard: ["ފުހެލާ", "Discard"],

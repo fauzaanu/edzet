@@ -25,62 +25,41 @@ func TestHarnessIsolation(t *testing.T) {
 	if strings.Contains(args, access.Token) || strings.Contains(args, "--model") {
 		t.Fatal("Codex args exposed token or overrode Default")
 	}
-	for _, harness := range []string{"claude", "agy"} {
-		t.Run(harness, func(t *testing.T) {
-			dir := t.TempDir()
-			var args []string
-			var err error
-			path := filepath.Join(dir, "mcp.json")
-			if harness == "claude" {
-				args, err = claudeCommand(dir, access, "", nil)
-				joined := strings.Join(args, " ")
-				for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__fusedocs__*", "--restricted"} {
-					if !strings.Contains(joined, want) {
-						t.Errorf("Claude argument missing %q", want)
-					}
-				}
-			} else {
-				dataDir := filepath.Join(t.TempDir(), "antigravity-data")
-				args, err = antigravityCommand(dir, dataDir, access, "", []string{"--model", "gemini-4-hydrogen-low"})
-				agents := filepath.Join(dir, ".agents")
-				path = filepath.Join(agents, "mcp_config.json")
-				joined := strings.Join(args, " ")
-				for _, want := range []string{"--sandbox", "--mode auto", "--app_data_dir=", "--model gemini-4-hydrogen-low", "read_file(" + filepath.Join(dataDir, "brain") + ")",
-					"read_file(" + filepath.Join(dataDir, "mcp", "fusedocs") + ")", "read_file(" + agents + ")", "write_file(*)", "command(*)", "mcp(fusedocs/*)"} {
-					if !strings.Contains(joined, want) {
-						t.Errorf("AGY argument missing %q", want)
-					}
-				}
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(strings.Join(args, " "), access.Token) {
-				t.Fatal("token exposed in args")
-			}
-			info, err := os.Stat(path)
-			if err != nil || info.Mode().Perm() != 0600 {
-				t.Fatalf("unsafe MCP config permissions: %v", err)
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var config struct {
-				MCPServers map[string]struct {
-					URL       string            `json:"url"`
-					ServerURL string            `json:"serverUrl"`
-					Headers   map[string]string `json:"headers"`
-				} `json:"mcpServers"`
-			}
-			if err := json.Unmarshal(data, &config); err != nil {
-				t.Fatal(err)
-			}
-			server := config.MCPServers["fusedocs"]
-			if len(config.MCPServers) != 1 || server.URL+server.ServerURL != access.URL || server.Headers["Authorization"] != "Bearer "+access.Token {
-				t.Fatal("wrong local server configuration")
-			}
-		})
+	dir := t.TempDir()
+	claudeArgs, err := claudeCommand(dir, access, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(claudeArgs, " ")
+	for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__fusedocs__*", "--restricted"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("Claude argument missing %q", want)
+		}
+	}
+	if strings.Contains(joined, access.Token) {
+		t.Fatal("token exposed in args")
+	}
+	path := filepath.Join(dir, "mcp.json")
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("unsafe MCP config permissions: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	server := config.MCPServers["fusedocs"]
+	if len(config.MCPServers) != 1 || server.URL != access.URL || server.Headers["Authorization"] != "Bearer "+access.Token {
+		t.Fatal("wrong local server configuration")
 	}
 }
 
@@ -106,35 +85,6 @@ func TestPromptContextAndNestedRedaction(t *testing.T) {
 					t.Errorf("prompt missing %q", want)
 				}
 			}
-		}
-	}
-}
-
-func TestAntigravityStreamAndSplitToken(t *testing.T) {
-	var events []Event
-	// The full token also ends in a prefix. Redact it before stripping suffix fragments.
-	token := "a" + strings.Repeat("b", 62) + "a"
-	stream := newStream("antigravity", token, func(event Event) { events = append(events, event) })
-	for _, line := range []string{
-		`{"event":"tool_call","tool_call":{"name":"call_mcp_tool","arguments":{"tool_name":"fusedocs_get_document"}}}`,
-		`{"event":"step_update","step_update":{"step_type":"tool","tool_name":"call_mcp_tool","state":"DONE"}}`,
-		`{"event":"step_update","step_update":{"step_type":"other","state":"DONE"}}`,
-	} {
-		stream.consume([]byte(line))
-	}
-	if len(events) != 0 {
-		t.Fatal("wrapper or empty process step emitted")
-	}
-	stream.consume([]byte(`{"event":"step_update","step_update":{"step_type":"reasoning","text":"ވިސްނަނީ"}}`))
-	stream.consume([]byte(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"response ` + token[:32] + `"}}`))
-	stream.consume([]byte(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"` + token[32:] + `"}}`))
-	stream.consume([]byte(`{"event":"result","result":{"status":"SUCCESS","response":"finished","conversation_id":"agy-session"}}`))
-	if len(events) != 5 || events[0].Kind != "thinking" || stream.session != "agy-session" || stream.reply != "finished" || stream.failed {
-		t.Fatal("Antigravity events did not normalize")
-	}
-	for _, event := range events {
-		if strings.Contains(event.Text, token[:32]) {
-			t.Fatal("streamed token fragment leaked")
 		}
 	}
 }

@@ -3,12 +3,10 @@ package ai
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"io"
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,7 +88,7 @@ func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 	if harness == openRouterID {
 		return r.openRouter.listModels(ctx)
 	}
-	return ListModels(ctx, harness)
+	return listModels(ctx, harness, r.dir)
 }
 
 func (r *Runner) Start(req Request) (string, error) {
@@ -292,23 +290,26 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if err := r.reserve(ctx, id, req); err != nil {
 		return "AI session belongs to a different writing scope"
 	}
-	dir, err := os.MkdirTemp(r.dir, ".ai-run-")
-	if err != nil {
-		return "Could not prepare AI run"
-	}
-	defer os.RemoveAll(dir)
 	var access Access
 	if req.SaveImage == nil {
 		var revoke func()
 		access, revoke = r.grant(ctx, req.ReadOnly, req.attachmentFiles, emit)
 		defer revoke()
 	}
+	input := attachmentPrompt(req.Prompt, req.attachmentFiles)
+	if req.Harness == "antigravity" {
+		return executeAntigravity(ctx, path, r.dir, access, req, input, emit)
+	}
+	dir, err := os.MkdirTemp(r.dir, ".ai-run-")
+	if err != nil {
+		return "Could not prepare AI run"
+	}
+	defer os.RemoveAll(dir)
 	var models []string
 	if req.Model != "" && req.Model != "Default" {
 		models = []string{"--model", req.Model}
 	}
 	var args []string
-	input := attachmentPrompt(req.Prompt, req.attachmentFiles)
 	switch req.Harness {
 	case "codex":
 		if req.SaveImage != nil {
@@ -319,10 +320,6 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		}
 	case "claude":
 		args, err = claudeCommand(dir, access, req.SessionID, models)
-	case "antigravity":
-		args, err = antigravityCommand(dir, filepath.Join(r.dir, "antigravity-data"), access, req.SessionID, models)
-		data, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": input}})
-		input = string(data) + "\n"
 	}
 	if err != nil {
 		return "Could not prepare isolated AI configuration"

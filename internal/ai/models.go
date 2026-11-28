@@ -3,12 +3,12 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -30,19 +30,28 @@ var executables = map[string]string{"codex": "codex", "claude": "claude", "antig
 var safeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$`)
 
 func executable(id string) (string, error) {
-	name := executables[id]
-	path, err := exec.LookPath(name)
-	if err == nil {
-		return path, nil
+	name, ok := executables[id]
+	if !ok {
+		return "", errors.New("unknown AI CLI")
 	}
-	home, _ := os.UserHomeDir()
-	for _, dir := range []string{filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
-		path, err = exec.LookPath(filepath.Join(dir, name))
-		if err == nil {
+	names := []string{name}
+	if id == "antigravity" {
+		names = append(names, "antigravity-acp")
+	}
+	for _, name := range names {
+		if path, err := exec.LookPath(name); err == nil {
 			return path, nil
 		}
 	}
-	return "", err
+	home, _ := os.UserHomeDir()
+	for _, name := range names {
+		for _, dir := range []string{filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"} {
+			if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+				return path, nil
+			}
+		}
+	}
+	return "", exec.ErrNotFound
 }
 
 func ListHarnesses() []Harness {
@@ -62,7 +71,7 @@ func ListHarnesses() []Harness {
 	return list
 }
 
-func ListModels(ctx context.Context, id string) []Model {
+func listModels(ctx context.Context, id, dir string) []Model {
 	result := []Model{{Label: "Default"}}
 	path, err := executable(id)
 	if err != nil {
@@ -94,20 +103,7 @@ func ListModels(ctx context.Context, id string) []Model {
 	case "claude":
 		result = append(result, Model{ID: "sonnet", Label: "Sonnet"}, Model{ID: "opus", Label: "Opus"}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
-		ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, path, "models")
-		cmd.Env = childEnv()
-		cmd.Dir = os.TempDir()
-		output, err := cmd.Output()
-		if err == nil && len(output) < 1<<20 {
-			for _, line := range strings.Split(string(output), "\n") {
-				fields := strings.Fields(line)
-				if len(fields) > 0 && strings.Contains(fields[0], "-") && safeModel.MatchString(fields[0]) {
-					result = append(result, Model{ID: fields[0], Label: fields[0]})
-				}
-			}
-		}
+		result = append(result, antigravityModels(ctx, path, dir)...)
 	}
 	seen := map[string]bool{}
 	clean := result[:0]
@@ -122,4 +118,44 @@ func ListModels(ctx context.Context, id string) []Model {
 		clean = append(clean, m)
 	}
 	return clean
+}
+
+// Discovery uses the existing FuseDocs sign-in. Only an explicitly started
+// writing turn can ask the ACP agent to start the native sign-in flow.
+func antigravityModels(ctx context.Context, path, dir string) []Model {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	client, err := startACP(ctx, path, dir, nil)
+	if err != nil {
+		return nil
+	}
+	defer client.close(false)
+	if _, err := client.initialize(ctx); err != nil {
+		return nil
+	}
+	session, err := client.setup(ctx, "", []acpMCPServer{})
+	if err != nil {
+		return nil
+	}
+	var models []Model
+	add := func(id, name string) {
+		if safeModel.MatchString(id) {
+			models = append(models, Model{ID: id, Label: bounded(name, 100)})
+		}
+	}
+	for _, option := range session.Options {
+		if option.Category != "model" || option.Type != "select" {
+			continue
+		}
+		for _, value := range option.Values {
+			add(value.Value, value.Name)
+			for _, nested := range value.Options {
+				add(nested.Value, nested.Name)
+			}
+		}
+	}
+	for _, model := range session.Models.Available {
+		add(model.ID, model.Name)
+	}
+	return models
 }

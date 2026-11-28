@@ -39,14 +39,11 @@ type Run struct {
 }
 
 type streamPart struct {
-	Type           string `json:"type"`
-	Text           string `json:"text"`
-	Thinking       string `json:"thinking"`
-	Summary        string `json:"summary"`
-	TextDelta      string `json:"text_delta"`
-	Reasoning      string `json:"reasoning"`
-	ReasoningDelta string `json:"reasoning_delta"`
-	ThinkingDelta  string `json:"thinking_delta"`
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Thinking  string `json:"thinking"`
+	Summary   string `json:"summary"`
+	TextDelta string `json:"text_delta"`
 }
 
 type stream struct {
@@ -66,28 +63,22 @@ func newStream(harness, token string, emit func(Event)) *stream {
 
 func (s *stream) consume(line []byte) {
 	var e struct {
-		Type           string          `json:"type"`
-		Subtype        string          `json:"subtype"`
-		ThreadID       string          `json:"thread_id"`
-		SessionID      string          `json:"session_id"`
-		ConversationID string          `json:"conversation_id"`
-		Item           streamPart      `json:"item"`
-		Event          json.RawMessage `json:"event"`
-		Result         json.RawMessage `json:"result"`
-		IsError        bool            `json:"is_error"`
-		Message        struct {
+		Type      string          `json:"type"`
+		Subtype   string          `json:"subtype"`
+		ThreadID  string          `json:"thread_id"`
+		SessionID string          `json:"session_id"`
+		Item      streamPart      `json:"item"`
+		Event     json.RawMessage `json:"event"`
+		Result    json.RawMessage `json:"result"`
+		IsError   bool            `json:"is_error"`
+		Message   struct {
 			Content []streamPart `json:"content"`
 		} `json:"message"`
-		Step struct {
-			streamPart
-			Kind string `json:"step_type"`
-			Tool string `json:"tool_name"`
-		} `json:"step_update"`
 	}
 	if json.Unmarshal(line, &e) != nil {
 		return
 	}
-	s.setSession(cmp.Or(e.ThreadID, e.SessionID, e.ConversationID))
+	s.setSession(cmp.Or(e.ThreadID, e.SessionID))
 	switch s.harness {
 	case "codex":
 		switch e.Type {
@@ -131,37 +122,6 @@ func (s *stream) consume(line []byte) {
 			var text string
 			if json.Unmarshal(e.Result, &text) == nil && !s.failed {
 				s.updateReply(text, "")
-			}
-		}
-	case "antigravity":
-		var kind string
-		_ = json.Unmarshal(e.Event, &kind)
-		switch kind {
-		case "step_update":
-			if e.Step.Tool == "call_mcp_tool" || e.Step.Kind == "call_mcp_tool" {
-				return
-			}
-			switch e.Step.Kind {
-			case "reasoning", "thinking":
-				s.updateThinking(cmp.Or(e.Step.Thinking, e.Step.Reasoning, e.Step.Text), cmp.Or(e.Step.ThinkingDelta, e.Step.ReasoningDelta, e.Step.TextDelta))
-			case "agent_response":
-				s.updateThinking(cmp.Or(e.Step.Thinking, e.Step.Reasoning), cmp.Or(e.Step.ThinkingDelta, e.Step.ReasoningDelta))
-				s.updateReply(e.Step.Text, e.Step.TextDelta)
-			}
-		case "result":
-			var result struct {
-				Status         string `json:"status"`
-				Response       string `json:"response"`
-				ConversationID string `json:"conversation_id"`
-			}
-			if json.Unmarshal(e.Result, &result) != nil {
-				s.failed = true
-				return
-			}
-			s.setSession(result.ConversationID)
-			s.failed = result.Status != "SUCCESS"
-			if !s.failed {
-				s.updateReply(result.Response, "")
 			}
 		}
 	}

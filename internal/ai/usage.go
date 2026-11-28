@@ -50,9 +50,12 @@ func (r *Runner) Usage(ctx context.Context, db *store.Store) ([]HarnessUsage, er
 			entry.Plan = "API"
 		} else if harness.Available {
 			entry.Plan = "Local CLI"
-			probes.Go(func() {
-				r.probeUsage(ctx, harness.ID, entry)
-			})
+			// Antigravity usage comes exclusively from FuseDocs' ai_usage table.
+			if harness.ID != "antigravity" {
+				probes.Go(func() {
+					r.probeUsage(ctx, harness.ID, entry)
+				})
+			}
 		}
 	}
 	probes.Wait()
@@ -77,8 +80,6 @@ func (r *Runner) Usage(ctx context.Context, db *store.Store) ([]HarnessUsage, er
 }
 
 func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessUsage) {
-	// Antigravity documents /usage as an interactive view with separate model
-	// buckets. Use the local counters when there is no headless quota command.
 	var args []string
 	switch harness {
 	case "codex":

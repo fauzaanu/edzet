@@ -275,6 +275,7 @@ export const extraMessages = {
   autoProvider: ['تلقائي (agy أولًا)', 'خودکار (پہلے agy)', 'Auto (agy en priorité)', 'Automático (agy primero)'],
   activeProvider: ['المزود النشط', 'فعال فراہم کنندہ', 'Fournisseur actif', 'Proveedor activo'],
   installCLI: ['تثبيت', 'انسٹال کریں', 'Installer', 'Instalar'],
+  antigravitySignIn: ['ابدأ محادثة مع Antigravity في FuseDocs وأكمل تسجيل الدخول إلى Google في متصفحك عند مطالبتك بذلك.', 'FuseDocs میں Antigravity چیٹ شروع کریں اور کہے جانے پر براؤزر میں Google سائن ان مکمل کریں۔', 'Démarrez une conversation Antigravity dans FuseDocs et connectez-vous à Google dans votre navigateur lorsque vous y êtes invité.', 'Inicia un chat de Antigravity en FuseDocs y completa el inicio de sesión de Google en tu navegador cuando se te solicite.'],
   signIn: ['تسجيل الدخول', 'سائن ان کریں', 'Se connecter', 'Iniciar sesión'],
   insert: ['إدراج', 'داخل کریں', 'Insérer', 'Insertar'],
   discard: ['تجاهل', 'رد کریں', 'Abandonner', 'Descartar'],

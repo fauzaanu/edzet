@@ -1,6 +1,6 @@
 export const localProviders = [
   { id: 'antigravity', token: 'agy', label: 'Antigravity',
-    install: 'https://antigravity.google/docs/cli-getting-started', login: 'agy' },
+    install: 'https://antigravity.google/docs/cli-getting-started', login: null },
   { id: 'codex', token: 'codex', label: 'Codex',
     install: 'https://developers.openai.com/codex/cli', login: 'codex login' },
   { id: 'claude', token: 'claude', label: 'Claude Code',

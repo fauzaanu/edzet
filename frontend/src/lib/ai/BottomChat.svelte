@@ -132,9 +132,11 @@
   function load(storageKey: string): Conversation {
     const empty: Conversation = { messages: [], sessions: {}, text: '', files: [] }
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<Conversation> | null
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as
+        (Partial<Conversation> & { antigravityProtocol?: string }) | null
       if (Array.isArray(saved?.messages)) empty.messages = saved.messages.slice(-50)
       for (const { id } of providers) {
+        if (id === 'antigravity' && saved?.antigravityProtocol !== 'acp') continue
         const session = saved?.sessions?.[id]
         if (typeof session === 'string') empty.sessions[id] = session
       }
@@ -144,7 +146,9 @@
 
   function save(storageKey: string, thread: Conversation) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ messages: thread.messages, sessions: thread.sessions }))
+      localStorage.setItem(storageKey, JSON.stringify({
+        messages: thread.messages, sessions: thread.sessions, antigravityProtocol: 'acp',
+      }))
     } catch { /* Keep the conversation in memory. */ }
   }
 

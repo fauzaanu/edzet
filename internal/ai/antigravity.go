@@ -1,49 +1,578 @@
 package ai
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
 )
 
-func antigravitySettings(dataDir, agents string) string {
-	settings, _ := json.Marshal(map[string]any{
-		"toolPermission": "request-review", "allowNonWorkspaceAccess": false,
-		"permissions": map[string][]string{
-			"allow": {"mcp(fusedocs/*)", "read_file(" + filepath.Join(dataDir, "brain") + ")", "read_file(" + filepath.Join(dataDir, "mcp", "fusedocs") + ")"},
-			"deny":  {"read_file(" + agents + ")", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)"},
-		},
-	})
-	return string(settings)
+const (
+	acpVersion      = 1
+	acpAuthRequired = -32000
+	acpSetupTimeout = 15 * time.Second
+	acpAuthTimeout  = 5 * time.Minute
+)
+
+const acpPersonalLogin = "oauth-personal"
+
+var errACPTransport = errors.New("Antigravity ACP transport closed")
+
+type acpProfile struct {
+	root, workspace, data string
 }
 
-func antigravityCommand(dir, dataDir string, access Access, session string, models []string) ([]string, error) {
-	home, err := os.UserHomeDir()
+func prepareACPProfile(base string) (acpProfile, error) {
+	root, err := filepath.Abs(filepath.Join(base, "antigravity-acp"))
+	if err != nil {
+		return acpProfile{}, err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return acpProfile{}, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return acpProfile{}, err
+	}
+	profile := acpProfile{root: root, workspace: filepath.Join(root, "workspace"), data: filepath.Join(root, "profile", "data")}
+	for _, dir := range []string{profile.workspace, profile.data} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return acpProfile{}, err
+		}
+	}
+	// ACP client capabilities gate delegated operations. These agent-side rules
+	// also cover built-in tools that the agent can execute inside its process.
+	settings, err := json.Marshal(map[string]any{
+		"toolPermission": "request-review", "agentMode": "default", "allowNonWorkspaceAccess": false,
+		"permissions": map[string][]string{
+			"allow": {"mcp(fusedocs/*)", "read_file(" + filepath.Join(profile.data, "brain") + ")",
+				"read_file(" + filepath.Join(profile.data, "mcp", "fusedocs") + ")"},
+			"ask":  {"read_file(" + profile.workspace + ")"},
+			"deny": {"write_file(*)", "command(*)", "unsandboxed(*)", "read_url(*)", "execute_url(*)", "download_url(*)"},
+		},
+	})
+	if err != nil {
+		return acpProfile{}, err
+	}
+	// Model discovery and chat can start concurrently. Publish complete settings
+	// atomically so each process sees the full policy.
+	file, err := os.CreateTemp(profile.data, ".settings-")
+	if err != nil {
+		return acpProfile{}, err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(settings)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return acpProfile{}, err
+	}
+	return profile, os.Rename(file.Name(), filepath.Join(profile.data, "settings.json"))
+}
+
+func (p acpProfile) command(path string) *exec.Cmd {
+	args := []string{
+		"--gemini-dir", filepath.Join(p.root, "profile"), "--app-data-dir", "data",
+		"--process-per-session", "--sandbox", "--include-default-customizations=false",
+		"--log-file", os.DevNull, "--cli_log_file", os.DevNull,
+	}
+	if filepath.Base(path) == "agy" {
+		args = append([]string{"acp"}, args...)
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Dir, cmd.Env, cmd.Stderr = p.workspace, childEnv(), io.Discard
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
+type acpRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (*acpRPCError) Error() string { return "Antigravity rejected an ACP request" }
+
+type acpMessage struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  any             `json:"params,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *acpRPCError    `json:"error,omitempty"`
+}
+
+type acpIncoming struct {
+	acpMessage
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+}
+
+type acpClient struct {
+	cmd       *exec.Cmd
+	in        *os.File
+	out       io.ReadCloser
+	messages  chan acpIncoming
+	stopRead  chan struct{}
+	readDone  chan struct{}
+	sequence  int
+	profile   acpProfile
+	session   string
+	stream    *stream
+	prompting bool
+	tools     map[string]acpToolIdentity
+}
+
+func startACP(ctx context.Context, path, base string, stream *stream) (*acpClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	profile, err := prepareACPProfile(base)
 	if err != nil {
 		return nil, err
 	}
-	relative, err := filepath.Rel(filepath.Join(home, ".gemini"), dataDir)
+	cmd := profile.command(path)
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	stdout, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		_ = stdin.Close()
+		if stdout != nil {
+			_ = stdout.Close()
+		}
 		return nil, err
 	}
-	agents := filepath.Join(dir, ".agents")
-	if err := os.Mkdir(agents, 0700); err != nil {
-		return nil, err
+	client := &acpClient{cmd: cmd, in: stdin.(*os.File), out: stdout, profile: profile, stream: stream,
+		messages: make(chan acpIncoming), stopRead: make(chan struct{}), readDone: make(chan struct{}), tools: make(map[string]acpToolIdentity)}
+	go client.read()
+	return client, nil
+}
+
+func (c *acpClient) read() {
+	defer close(c.readDone)
+	defer close(c.messages)
+	scanner := bufio.NewScanner(c.out)
+	scanner.Buffer(make([]byte, 16<<10), responseLimit)
+	for scanner.Scan() {
+		var message acpIncoming
+		if json.Unmarshal(scanner.Bytes(), &message) != nil || message.Version != "2.0" {
+			// ACP stdout is reserved for JSON-RPC. Drop the line without logging it.
+			continue
+		}
+		select {
+		case c.messages <- message:
+		case <-c.stopRead:
+			return
+		}
 	}
-	if err := writeMCPConfig(filepath.Join(agents, "mcp_config.json"), "serverUrl", access, false); err != nil {
-		return nil, err
+}
+
+func (c *acpClient) send(ctx context.Context, message acpMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	// Plan mode blocks MCP writes even when a specific tool is allowed.
-	// The permission rules still block filesystem writes and shell commands in auto mode.
-	args := []string{"--print=", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--mode", "auto", "--sandbox", "--disable-slash-commands", "--settings", antigravitySettings(dataDir, agents),
-		"--app_data_dir=" + relative, "--log-file", os.DevNull}
-	args = append(args, models...)
-	if session != "" {
-		args = append(args, "--resume", session)
+	deadline := time.Now().Add(2 * time.Second)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
 	}
-	return args, nil
+	message.Version = "2.0"
+	if err := c.in.SetWriteDeadline(deadline); err != nil {
+		return errACPTransport
+	}
+	if err := json.NewEncoder(c.in).Encode(message); err != nil {
+		return errACPTransport
+	}
+	return nil
+}
+
+func (c *acpClient) call(ctx context.Context, method string, params, result any) error {
+	c.sequence++
+	id := strconv.Itoa(c.sequence)
+	if err := c.send(ctx, acpMessage{ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case msg, ok := <-c.messages:
+			if !ok {
+				return errACPTransport
+			}
+			if msg.Method != "" {
+				if err := c.handle(ctx, msg); err != nil {
+					return err
+				}
+				continue
+			}
+			if string(msg.ID) != id {
+				continue
+			}
+			if msg.Error != nil {
+				return msg.Error
+			}
+			if len(msg.Result) == 0 {
+				return errACPTransport
+			}
+			if result != nil {
+				return json.Unmarshal(msg.Result, result)
+			}
+			return nil
+		}
+	}
+}
+
+func (c *acpClient) close(cancelled bool) {
+	if cancelled && c.session != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		_ = c.send(ctx, acpMessage{Method: "session/cancel", Params: map[string]string{"sessionId": c.session}})
+		// Let the agent finish processing cancellation before closing stdin.
+		id := strconv.Itoa(c.sequence)
+		c.prompting = false
+	drain:
+		for {
+			select {
+			case <-ctx.Done():
+				break drain
+			case msg, ok := <-c.messages:
+				if !ok || (msg.Method == "" && string(msg.ID) == id) {
+					break drain
+				}
+				if msg.Method != "" && len(msg.ID) != 0 {
+					_ = c.handle(ctx, msg)
+				}
+			}
+		}
+		cancel()
+	}
+	close(c.stopRead)
+	_ = c.in.Close()
+	_ = c.out.Close()
+	<-c.readDone
+	wait := make(chan struct{})
+	go func() {
+		_ = c.cmd.Wait()
+		close(wait)
+	}()
+	pid := c.cmd.Process.Pid
+	select {
+	case <-wait:
+		return
+	case <-time.After(300 * time.Millisecond):
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+	}
+	select {
+	case <-wait:
+	case <-time.After(300 * time.Millisecond):
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		<-wait
+	}
+}
+
+type acpInitialization struct {
+	Version int `json:"protocolVersion"`
+	Auth    []struct {
+		ID string `json:"id"`
+	} `json:"authMethods"`
+	Capabilities struct {
+		LoadSession bool `json:"loadSession"`
+		MCP         struct {
+			HTTP bool `json:"http"`
+		} `json:"mcpCapabilities"`
+	} `json:"agentCapabilities"`
+}
+
+func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
+	var init acpInitialization
+	err := c.call(ctx, "initialize", map[string]any{
+		"protocolVersion": acpVersion, "clientCapabilities": struct{}{},
+		"clientInfo": map[string]string{"name": "fusedocs", "title": "FuseDocs", "version": "1"},
+	}, &init)
+	if err == nil && init.Version != acpVersion {
+		err = errors.New("unsupported Antigravity ACP protocol")
+	}
+	return init, err
+}
+
+type acpHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type acpMCPServer struct {
+	Type    string      `json:"type"`
+	Name    string      `json:"name"`
+	URL     string      `json:"url"`
+	Headers []acpHeader `json:"headers"`
+}
+
+type acpSession struct {
+	ID     string `json:"sessionId"`
+	Models struct {
+		Available []struct {
+			ID   string `json:"modelId"`
+			Name string `json:"name"`
+		} `json:"availableModels"`
+	} `json:"models"`
+	Options []struct {
+		ID       string `json:"id"`
+		Category string `json:"category"`
+		Type     string `json:"type"`
+		Values   []struct {
+			Value   string `json:"value"`
+			Name    string `json:"name"`
+			Options []struct {
+				Value string `json:"value"`
+				Name  string `json:"name"`
+			} `json:"options"`
+		} `json:"options"`
+	} `json:"configOptions"`
+}
+
+func (c *acpClient) setup(ctx context.Context, resume string, servers []acpMCPServer) (acpSession, error) {
+	method := "session/new"
+	params := map[string]any{"cwd": c.profile.workspace, "mcpServers": servers}
+	if resume != "" {
+		method = "session/load"
+		params["sessionId"] = resume
+	}
+	var session acpSession
+	if err := c.call(ctx, method, params, &session); err != nil {
+		return acpSession{}, err
+	}
+	if resume != "" {
+		session.ID = resume
+	}
+	if !safeSession.MatchString(session.ID) || (c.stream != nil && c.stream.redact(session.ID) != session.ID) {
+		return acpSession{}, errors.New("invalid Antigravity session ID")
+	}
+	c.session = session.ID
+	return session, nil
+}
+
+func executeAntigravity(ctx context.Context, path, dir string, access Access, req Request, input string, emit func(Event)) string {
+	endpoint, err := url.Parse(access.URL)
+	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" ||
+		endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" || access.Token == "" {
+		return "Could not configure Antigravity's local FuseDocs tools"
+	}
+	servers := []acpMCPServer{{Type: "http", Name: "fusedocs", URL: access.URL,
+		Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}}}
+	stream := newStream("antigravity", access.Token, emit)
+	client, err := startACP(ctx, path, dir, stream)
+	if err != nil {
+		return "Could not start Antigravity ACP"
+	}
+	defer func() { client.close(ctx.Err() != nil) }()
+	emit(Event{Kind: "status", Status: "running"})
+	initCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
+	init, err := client.initialize(initCtx)
+	cancel()
+	if err != nil || !init.Capabilities.MCP.HTTP {
+		return "Antigravity ACP could not initialize with HTTP MCP support. Check its installation."
+	}
+	if req.SessionID != "" && !init.Capabilities.LoadSession {
+		return "This Antigravity installation cannot resume ACP sessions"
+	}
+	setup := func() (acpSession, error) {
+		setupCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
+		defer cancel()
+		return client.setup(setupCtx, req.SessionID, servers)
+	}
+	session, err := setup()
+	var rpcErr *acpRPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == acpAuthRequired {
+		signedIn := false
+		for _, method := range init.Auth {
+			if method.ID == acpPersonalLogin {
+				authCtx, cancel := context.WithTimeout(ctx, acpAuthTimeout)
+				signedIn = client.call(authCtx, "authenticate", map[string]string{"methodId": acpPersonalLogin}, nil) == nil
+				cancel()
+				break
+			}
+		}
+		if !signedIn {
+			return "Complete Antigravity's Google sign-in to use it in FuseDocs"
+		}
+		session, err = setup()
+	}
+	if err != nil {
+		if req.SessionID != "" {
+			return "Could not load the Antigravity session. Start a new chat to continue."
+		}
+		return "Could not create an Antigravity ACP session. Check its installation and sign-in."
+	}
+	stream.setSession(session.ID)
+	if req.Model != "" && req.Model != "Default" {
+		modelCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
+		method := "session/set_model"
+		params := map[string]string{"sessionId": session.ID, "modelId": req.Model}
+		for _, option := range session.Options {
+			if option.Category == "model" && option.Type == "select" {
+				method = "session/set_config_option"
+				params = map[string]string{"sessionId": session.ID, "configId": option.ID, "value": req.Model}
+				break
+			}
+		}
+		err := client.call(modelCtx, method, params, nil)
+		cancel()
+		if err != nil {
+			return "Antigravity could not select this model"
+		}
+	}
+	client.prompting = true
+	err = client.call(ctx, "session/prompt", map[string]any{
+		"sessionId": session.ID, "prompt": []map[string]string{{"type": "text", "text": input}},
+	}, nil)
+	if err != nil || strings.TrimSpace(stream.reply) == "" {
+		return "Antigravity returned no usable response"
+	}
+	stream.flush()
+	return ""
+}
+
+func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
+	if len(msg.ID) != 0 {
+		reply := acpMessage{ID: msg.ID}
+		if msg.Method == "session/request_permission" {
+			reply.Result = map[string]any{"outcome": c.permission(msg.Params)}
+		} else {
+			reply.Error = &acpRPCError{Code: -32601, Message: "Method not supported"}
+		}
+		return c.send(ctx, reply)
+	}
+	if msg.Method != "session/update" || !c.prompting {
+		return nil
+	}
+	var update struct {
+		Session string `json:"sessionId"`
+		Update  struct {
+			acpToolCall
+			Kind    string `json:"sessionUpdate"`
+			Content struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(msg.Params, &update) != nil || update.Session != c.session {
+		return nil
+	}
+	switch update.Update.Kind {
+	case "agent_thought_chunk":
+		if update.Update.Content.Type == "text" {
+			c.stream.updateThinking("", update.Update.Content.Text)
+		}
+	case "agent_message_chunk":
+		if update.Update.Content.Type == "text" {
+			c.stream.updateReply("", update.Update.Content.Text)
+		}
+	case "tool_call", "tool_call_update":
+		// The run-scoped MCP server publishes the activity rows. ACP tool
+		// updates only provide identity for permission decisions.
+		c.observeTool(update.Update.acpToolCall, update.Update.Kind == "tool_call")
+	}
+	return nil
+}
+
+var acpFuseDocsTool = regexp.MustCompile(`^fusedocs_[a-z][a-z0-9_]*$`)
+
+type acpToolIdentity struct {
+	Server string `json:"mcpServerName"`
+	Name   string `json:"mcpToolName"`
+}
+
+func (i acpToolIdentity) fuseDocs() bool {
+	return i.Server == "fusedocs" && acpFuseDocsTool.MatchString(i.Name)
+}
+
+type acpToolCall struct {
+	ID        string          `json:"toolCallId"`
+	Kind      string          `json:"kind"`
+	Status    string          `json:"status"`
+	Meta      acpToolIdentity `json:"_meta"`
+	Locations []struct {
+		Path string `json:"path"`
+	} `json:"locations"`
+}
+
+func (t acpToolCall) mcpKind() bool {
+	return (t.Kind == "" || t.Kind == "other") && len(t.Locations) == 0
+}
+
+func (c *acpClient) observeTool(tool acpToolCall, first bool) {
+	if tool.ID == "" {
+		return
+	}
+	if first {
+		if tool.mcpKind() && tool.Meta.fuseDocs() && len(c.tools) < eventLimit {
+			c.tools[tool.ID] = tool.Meta
+		}
+		return
+	}
+	if original, ok := c.tools[tool.ID]; ok &&
+		(!tool.mcpKind() || tool.Status == "completed" || tool.Status == "failed" ||
+			(tool.Meta != (acpToolIdentity{}) && tool.Meta != original)) {
+		delete(c.tools, tool.ID)
+	}
+}
+
+func (c *acpClient) permission(raw json.RawMessage) map[string]string {
+	cancel := map[string]string{"outcome": "cancelled"}
+	var request struct {
+		Session string `json:"sessionId"`
+		Options []struct {
+			ID   string `json:"optionId"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+		Tool acpToolCall `json:"toolCall"`
+	}
+	if json.Unmarshal(raw, &request) != nil || c.session == "" || request.Session != c.session || !c.prompting {
+		return cancel
+	}
+	tool := request.Tool
+	identity := c.tools[tool.ID]
+	delete(c.tools, tool.ID)
+	allow := tool.mcpKind() && identity.fuseDocs() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
+	if tool.Kind == "read" && len(tool.Locations) == 1 {
+		allow = c.profile.canRead(tool.Locations[0].Path)
+	}
+	kind := "reject_once"
+	if allow {
+		kind = "allow_once"
+	}
+	for _, option := range request.Options {
+		if option.Kind == kind && option.ID != "" {
+			return map[string]string{"outcome": "selected", "optionId": option.ID}
+		}
+	}
+	return cancel
+}
+
+func (p acpProfile) canRead(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	data, err := filepath.EvalSymlinks(p.data)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(real, filepath.Join(data, "brain")+string(os.PathSeparator)) ||
+		strings.HasPrefix(real, filepath.Join(data, "mcp", "fusedocs")+string(os.PathSeparator))
 }

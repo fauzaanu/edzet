@@ -1,0 +1,367 @@
+package ai
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const fakeACPModel = "gemini-4-hydrogen-low"
+const fakeACPToken = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+func fakeACPBinary(t *testing.T, name, scenario string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	path := filepath.Join(t.TempDir(), name)
+	script := "#!/bin/sh\nexec " + quote(self) + " -test.run='^TestACPAgentProcess$' -- " + quote(scenario) + " \"$@\"\n"
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAntigravityACP(t *testing.T) {
+	for _, tc := range []struct{ scenario, name, session, model string }{
+		{"new", "agy", "", fakeACPModel},
+		{"resume", "agy", "existing-session", "Default"},
+		{"native-login", "agy", "", "Default"},
+		{"config-option", "antigravity-acp", "", fakeACPModel},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			path := fakeACPBinary(t, tc.name, tc.scenario)
+			t.Setenv("PATH", filepath.Dir(path))
+			dir := t.TempDir()
+			var events []Event
+			var selected Access
+			runner := NewRunner(dir, func(_ context.Context, readOnly bool, _ []AttachedFile, emit func(Event)) (Access, func()) {
+				if !readOnly {
+					t.Error("run did not preserve the read-only grant")
+				}
+				mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/mcp" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+fakeACPToken {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					emit(Event{Kind: "mcp", ToolName: "fusedocs_get_document", CallID: "server-call", Status: "Running"})
+					emit(Event{Kind: "mcp", ToolName: "fusedocs_get_document", CallID: "server-call", Status: "Done"})
+					w.WriteHeader(http.StatusOK)
+				}))
+				selected = Access{mcp.URL + "/mcp", fakeACPToken}
+				return selected, mcp.Close
+			}, func(event Event) { events = append(events, event) }, nil)
+			defer runner.Close()
+			id, err := runner.Start(Request{Harness: "antigravity", SessionID: tc.session, Model: tc.model, Prompt: "Write in Thaana.", ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.mu.Lock()
+			done := runner.runs[id].done
+			runner.mu.Unlock()
+			select {
+			case <-done:
+			case <-time.After(8 * time.Second):
+				t.Fatal("ACP run did not finish")
+			}
+			run, err := runner.Get(id)
+			if err != nil || run.Status != "done" || run.Text != "ދިވެހި [redacted]" {
+				t.Fatalf("unexpected result status %s, usable response %t, error %v", run.Status, run.Text == "ދިވެހި [redacted]", err)
+			}
+			wantSession := tc.session
+			if wantSession == "" {
+				wantSession = "new-session"
+			}
+			if run.SessionID != wantSession {
+				t.Fatal("wrong ACP session ID")
+			}
+			var mcpStatuses []string
+			var thinking bool
+			for _, event := range events {
+				data, _ := json.Marshal(event)
+				if strings.Contains(string(data), fakeACPToken[:32]) || strings.Contains(string(data), "replayed text") ||
+					strings.Contains(string(data), "Process step") || strings.Contains(string(data), "call_mcp_tool") {
+					t.Fatal("token fragment, old transcript or duplicate ACP activity emitted")
+				}
+				if event.Kind == "thinking" && event.Text == "Writing plan" {
+					thinking = true
+				}
+				if event.Kind == "mcp" {
+					if event.CallID != "server-call" || event.ToolName != "fusedocs_get_document" {
+						t.Fatal("ACP activity did not use the authoritative run-scoped server events")
+					}
+					mcpStatuses = append(mcpStatuses, event.Status)
+				}
+			}
+			if !thinking || !slices.Equal(mcpStatuses, []string{"Running", "Done"}) {
+				t.Fatal("missing thinking or duplicate MCP activity")
+			}
+			settings, err := os.ReadFile(filepath.Join(dir, "antigravity-acp", "profile", "data", "settings.json"))
+			if err != nil || strings.Contains(string(settings), fakeACPToken) || strings.Contains(string(settings), selected.URL) {
+				t.Fatal("ACP MCP credentials were persisted to settings")
+			}
+		})
+	}
+}
+
+func TestAntigravityCancelRun(t *testing.T) {
+	path := fakeACPBinary(t, "agy", "cancel")
+	t.Setenv("PATH", filepath.Dir(path))
+	dir := t.TempDir()
+	started := make(chan struct{}, 1)
+	runner := NewRunner(dir, func(context.Context, bool, []AttachedFile, func(Event)) (Access, func()) {
+		return Access{"http://127.0.0.1:1/mcp", fakeACPToken}, func() {}
+	}, func(e Event) {
+		if e.Kind == "thinking" {
+			started <- struct{}{}
+		}
+	}, nil)
+	defer runner.Close()
+	id, err := runner.Start(Request{Harness: "antigravity", Prompt: "Write in Thaana."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("prompt did not start")
+	}
+	if err := runner.Cancel(id); err != nil {
+		t.Fatal(err)
+	}
+	runner.Close()
+	run, err := runner.Get(id)
+	if err != nil || run.Status != "cancelled" {
+		t.Fatalf("run status = %q, error = %v", run.Status, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "antigravity-acp", "workspace", "cancel-received")); err != nil {
+		t.Fatal("ACP subprocess did not receive the cancellation notification")
+	}
+}
+
+func TestAntigravityModelDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		scenario string
+		want     []Model
+	}{
+		{"discover", []Model{{Label: "Default"}, {ID: fakeACPModel, Label: "Hydrogen"}, {ID: "other-model", Label: "Other"}}},
+		{"discover-signed-out", []Model{{Label: "Default"}}},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			path := fakeACPBinary(t, "agy", tc.scenario)
+			t.Setenv("PATH", filepath.Dir(path))
+			runner := NewRunner(t.TempDir(), nil, nil, nil)
+			defer runner.Close()
+			if got := runner.ListModels(context.Background(), "antigravity"); !slices.Equal(got, tc.want) {
+				t.Fatalf("model catalog = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAntigravityHasNoPrintCommands(t *testing.T) {
+	entries, err := filepath.Glob("*.go")
+	if err != nil || len(entries) == 0 {
+		t.Fatal("could not find AI sources")
+	}
+	invocation := regexp.MustCompile(`\bagy\s+(?:-p|--print)(?:[\s=\x22\x60]|$)`)
+	legacyFlag := regexp.MustCompile(`"(?:-p|--print|--input-format|--output-format|--resume|--settings)(?:=|")`)
+	for _, name := range entries {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if invocation.Match(data) || (name == "antigravity.go" && legacyFlag.Match(data)) {
+			t.Errorf("found a legacy Antigravity invocation in %s", name)
+		}
+	}
+}
+
+// TestACPAgentProcess runs in a fresh subprocess with synthetic protocol data.
+func TestACPAgentProcess(t *testing.T) {
+	i := slices.Index(os.Args, "--")
+	if i < 0 {
+		return
+	}
+	scenario, args := os.Args[i+1], os.Args[i+2:]
+	require := func(ok bool, failure string) {
+		t.Helper()
+		if !ok {
+			t.Fatal(failure)
+		}
+	}
+	if scenario == "config-option" {
+		require(!slices.Contains(args, "acp"), "standalone server received subcommand")
+	} else {
+		require(len(args) > 0 && args[0] == "acp", "wrong Antigravity subcommand")
+		args = args[1:]
+	}
+	require(len(args) == 11 && args[0] == "--gemini-dir" && args[2] == "--app-data-dir" && args[3] == "data",
+		"invalid ACP flag count or profile")
+	require(slices.Equal(args[4:], []string{"--process-per-session", "--sandbox", "--include-default-customizations=false", "--log-file", os.DevNull, "--cli_log_file", os.DevNull}), "wrong ACP isolation flags")
+	require(!strings.Contains(strings.Join(os.Args, " "), fakeACPToken) && !strings.Contains(strings.Join(os.Environ(), " "), fakeACPToken), "MCP bearer exposed outside ACP stdin")
+	work, err := os.Getwd()
+	require(err == nil, "missing isolated cwd")
+	data := filepath.Join(filepath.Dir(work), "profile", "data")
+	require(args[1] == filepath.Dir(data) && filepath.Base(work) == "workspace", "working directory is outside the FuseDocs profile")
+	schemaDir := filepath.Join(data, "mcp", "fusedocs")
+	schema := filepath.Join(schemaDir, "fusedocs_get_document.json")
+	require(os.MkdirAll(schemaDir, 0700) == nil && os.WriteFile(schema, []byte("{}"), 0600) == nil, "could not create fake schema")
+	require(os.Symlink(filepath.Join(data, "settings.json"), filepath.Join(schemaDir, "escape")) == nil, "could not create fake schema symlink")
+
+	input := bufio.NewScanner(os.Stdin)
+	output := json.NewEncoder(os.Stdout)
+	read := func(method string) acpIncoming {
+		t.Helper()
+		require(input.Scan(), "missing request "+method)
+		var message acpIncoming
+		require(json.Unmarshal(input.Bytes(), &message) == nil && message.Version == "2.0" && message.Method == method, "unexpected request "+method)
+		return message
+	}
+	send := func(m acpMessage) {
+		t.Helper()
+		m.Version = "2.0"
+		require(output.Encode(m) == nil, "could not send fake response")
+	}
+	reply := func(request acpIncoming, result any) { send(acpMessage{ID: request.ID, Result: result}) }
+	init := read("initialize")
+	var initParams struct {
+		Version int             `json:"protocolVersion"`
+		Caps    json.RawMessage `json:"clientCapabilities"`
+	}
+	require(json.Unmarshal(init.Params, &initParams) == nil && initParams.Version == 1 && string(initParams.Caps) == "{}", "ACP initialization enabled extra capabilities")
+	reply(init, map[string]any{
+		"protocolVersion":   1,
+		"agentCapabilities": map[string]any{"loadSession": true, "mcpCapabilities": map[string]any{"http": true}},
+		"authMethods":       []map[string]string{{"id": "gemini-api-key"}, {"id": "oauth-personal"}},
+	})
+
+	method, sid := "session/new", "new-session"
+	if scenario == "resume" {
+		method, sid = "session/load", "existing-session"
+	}
+	setup := read(method)
+	if scenario == "native-login" || scenario == "discover-signed-out" {
+		send(acpMessage{ID: setup.ID, Error: &acpRPCError{Code: -32000, Message: "Authentication required"}})
+		if scenario == "discover-signed-out" {
+			require(!input.Scan(), "model discovery attempted interactive sign-in")
+			return
+		}
+		signIn := read("authenticate")
+		require(string(signIn.Params) == `{"methodId":"oauth-personal"}`, "sign-in requested anything beyond native OAuth")
+		reply(signIn, struct{}{})
+		setup = read(method)
+	}
+	var request struct {
+		CWD     string         `json:"cwd"`
+		Session string         `json:"sessionId"`
+		Servers []acpMCPServer `json:"mcpServers"`
+	}
+	require(json.Unmarshal(setup.Params, &request) == nil && request.CWD == work, "setup requires isolated cwd")
+	require((scenario == "resume" && request.Session == sid) || (scenario != "resume" && request.Session == ""), "setup selected wrong session")
+	config := []map[string]any{{"id": "model", "category": "model", "type": "select",
+		"options": []map[string]string{{"value": fakeACPModel, "name": "Hydrogen"}, {"value": "other-model", "name": "Other"}}}}
+	if scenario == "discover" {
+		require(request.Servers != nil && len(request.Servers) == 0, "model discovery configured MCP")
+		reply(setup, map[string]any{"sessionId": sid, "configOptions": config,
+			"models": map[string]any{"availableModels": []map[string]string{{"modelId": fakeACPModel, "name": "Duplicate"}}}})
+		return
+	}
+	require(len(request.Servers) == 1, "wrong number of run-scoped MCP servers")
+	server := request.Servers[0]
+	require(server.Type == "http" && server.Name == "fusedocs" &&
+		strings.HasPrefix(server.URL, "http://127.0.0.1:") && !strings.Contains(server.URL, fakeACPToken) &&
+		slices.Equal(server.Headers, []acpHeader{{"Authorization", "Bearer " + fakeACPToken}}), "wrong ACP HTTP MCP handshake")
+	update := func(session, kind, text string) {
+		send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": session, "update": map[string]any{
+			"sessionUpdate": kind, "content": map[string]string{"type": "text", "text": text},
+		}}})
+	}
+	if scenario == "resume" {
+		update(sid, "agent_message_chunk", "replayed text")
+		reply(setup, struct{}{})
+	} else if scenario == "config-option" {
+		reply(setup, map[string]any{"sessionId": sid, "configOptions": config})
+	} else {
+		reply(setup, map[string]string{"sessionId": sid})
+	}
+	switch scenario {
+	case "new":
+		model := read("session/set_model")
+		require(string(model.Params) == `{"modelId":"`+fakeACPModel+`","sessionId":"new-session"}`, "wrong selected model")
+		reply(model, struct{}{})
+	case "config-option":
+		model := read("session/set_config_option")
+		require(string(model.Params) == `{"configId":"model","sessionId":"new-session","value":"`+fakeACPModel+`"}`, "wrong model config option")
+		reply(model, struct{}{})
+	}
+	prompt := read("session/prompt")
+	require(string(prompt.Params) == `{"prompt":[{"text":"Write in Thaana.","type":"text"}],"sessionId":"`+sid+`"}`, "wrong ACP prompt")
+	update(sid, "agent_thought_chunk", "Writing plan")
+	if scenario == "cancel" {
+		notification := read("session/cancel")
+		require(len(notification.ID) == 0 && string(notification.Params) == `{"sessionId":"new-session"}`, "wrong session cancellation")
+		require(os.WriteFile(filepath.Join(work, "cancel-received"), nil, 0600) == nil, "could not record cancellation")
+		reply(prompt, map[string]string{"stopReason": "cancelled"})
+		return
+	}
+	ask := func(session string, tool map[string]any, want string) {
+		t.Helper()
+		id := json.RawMessage(`"permission"`)
+		options := []map[string]string{{"kind": "allow_always", "optionId": "always"}, {"kind": "allow_once", "optionId": "yes"}, {"kind": "reject_once", "optionId": "no"}}
+		send(acpMessage{ID: id, Method: "session/request_permission", Params: map[string]any{"sessionId": session, "toolCall": tool, "options": options}})
+		got := read("")
+		require(string(got.ID) == string(id) && string(got.Result) == want, "wrong permission response")
+	}
+	selectYes := `{"outcome":{"optionId":"yes","outcome":"selected"}}`
+	selectNo := `{"outcome":{"optionId":"no","outcome":"selected"}}`
+	identity := map[string]string{"mcpServerName": "fusedocs", "mcpToolName": "fusedocs_get_document"}
+	announce := func(callID string) {
+		send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": sid, "update": map[string]any{
+			"sessionUpdate": "tool_call", "toolCallId": callID, "kind": "other", "_meta": identity, "title": "call_mcp_tool",
+		}}})
+	}
+	announce("allowed")
+	ask(sid, map[string]any{"toolCallId": "allowed", "kind": "other", "_meta": identity}, selectYes)
+	announce("shell")
+	ask(sid, map[string]any{"toolCallId": "shell", "kind": "execute", "_meta": identity}, selectNo)
+	announce("write")
+	ask(sid, map[string]any{"toolCallId": "write", "kind": "edit", "_meta": identity}, selectNo)
+	ask(sid, map[string]any{"kind": "other", "title": "fusedocs_get_document"}, selectNo)
+	ask(sid, map[string]any{"toolCallId": "unannounced", "kind": "other", "_meta": identity}, selectNo)
+	announce("conflict")
+	ask(sid, map[string]any{"toolCallId": "conflict", "kind": "other",
+		"_meta": map[string]string{"mcpServerName": "elsewhere", "mcpToolName": "fusedocs_get_document"}}, selectNo)
+	ask("another-session", map[string]any{"kind": "other", "_meta": identity}, `{"outcome":{"outcome":"cancelled"}}`)
+	ask(sid, map[string]any{"kind": "read", "locations": []map[string]string{{"path": schema}}}, selectYes)
+	ask(sid, map[string]any{"kind": "read", "locations": []map[string]string{{"path": filepath.Join(schemaDir, "escape")}}}, selectNo)
+	send(acpMessage{ID: json.RawMessage("300"), Method: "fs/write_text_file", Params: struct{}{}})
+	denied := read("")
+	require(denied.Error != nil && denied.Error.Code == -32601, "arbitrary ACP filesystem callback was accepted")
+
+	update(sid, "tool_call", "call_mcp_tool")
+	mcpReq, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
+	require(err == nil, "invalid MCP URI")
+	mcpReq.Header.Set(server.Headers[0].Name, server.Headers[0].Value)
+	mcpResp, err := (&http.Client{Timeout: 2 * time.Second}).Do(mcpReq)
+	require(err == nil && mcpResp.StatusCode == http.StatusOK, "MCP rejected ACP configuration")
+	mcpResp.Body.Close()
+	update(sid, "tool_call_update", "Process step")
+	update("other-session", "agent_message_chunk", "replayed text")
+	_, _ = io.WriteString(os.Stderr, "Bearer "+fakeACPToken+"\n")
+	update(sid, "agent_message_chunk", "ދިވެހި "+fakeACPToken[:32])
+	update(sid, "agent_message_chunk", fakeACPToken[32:])
+	reply(prompt, map[string]string{"stopReason": "end_turn"})
+}
