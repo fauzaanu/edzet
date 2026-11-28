@@ -11,12 +11,12 @@
   import { toThaana } from './phonetic'
   import { readSelection, type TextSelection } from './selection'
   import { formatSelection, type Format } from './formatting'
-  import { providers, type AIChoice, type HarnessId } from '../ai/providers'
+  import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
   import InlineReview, { type InlineCommand, type SelectionAction } from '../ai/InlineReview.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
   import SelectionAI from './SelectionAI.svelte'
-  import { matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
+  import { firstCommandToken, matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
 
   let { documentId, value, oninput, onsetup, onoutline, label, disabled = false }: {
     documentId: string
@@ -66,6 +66,7 @@
   let imagePreview = $derived(inline?.command.action === 'imagine' && inlineBody !== null && inlineBody !== inline.source)
   let provider = $derived(providers.find(item => item.id === commandDraft?.harness))
   let defaultProvider = $derived(providers.find(item => item.id === assistant.defaultProvider))
+  let defaultImageProvider = $derived(imageProviders.find(item => item.id === assistant.defaultImageProvider))
   let models = $derived(provider ? [{ id: '', label: t('defaultModel') },
     ...(imagine ? assistant.imageModelChoices(provider.id) : assistant.modelChoices(provider.id))] : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
@@ -78,7 +79,7 @@
         ? matchingModels(models, query).map(model => ({ token: model.id || 'default', label: model.label }))
         : []
     }
-    const choices = imagine ? providers.filter(item => item.id === 'codex' || item.id === 'openrouter') : providers
+    const choices = imagine ? imageProviders : providers
     const implicit = imagine ? assistant.defaultImageProvider : assistant.defaultProvider
     return choices.filter(item => item.token.startsWith(query.toLowerCase())).map(item => ({
       token: item.token, label: item.label,
@@ -671,16 +672,17 @@
     commandError = ''
     active = -1
     let input = text.trimStart()
-    const alias = /^(\S+)\s+/.exec(input)?.[1]?.toLowerCase()
-    const typedProvider = !draft.harness && providers.find(item => item.token === alias &&
-      (draft.action === 'imagine' ? assistant.imageAvailable(item.id) : assistant.available(item.id)))
+    const image = draft.action === 'imagine'
+    const alias = firstCommandToken(input, true)?.toLowerCase()
+    const typedProvider = !draft.harness && (image ? imageProviders : providers).find(item => item.token === alias &&
+      (image ? assistant.imageAvailable(item.id) : assistant.available(item.id)))
     if (typedProvider) {
       draft.harness = typedProvider.id
       input = input.slice(typedProvider.token.length).trimStart()
     }
     if (draft.harness && draft.model === null) {
-      const token = /^(\S+)\s+/.exec(input)?.[1]
-      const model = token && typedModel(draft.harness, token, draft.action === 'imagine')
+      const token = firstCommandToken(input, true)
+      const model = token && typedModel(draft.harness, token, image)
       if (model) {
         draft.model = model.id
         input = input.slice(token.length).trimStart()
@@ -763,24 +765,27 @@
     try {
       const image = draft.action === 'imagine'
       if (!assistant.harnesses || (image && !assistant.defaultImageProvider)) await assistant.detect()
-      const alias = /^(\S+)(?:\s|$)/.exec(text)?.[1]?.toLowerCase()
-      const typedProvider = !draft.harness && providers.find(item => item.token === alias &&
-        (!image || item.id === 'codex' || item.id === 'openrouter'))
-      const harness = draft.harness ?? (typedProvider ? typedProvider.id
-        : image ? assistant.defaultImageProvider : assistant.defaultProvider)
+      const alias = firstCommandToken(text)?.toLowerCase()
+      const typedProvider = !draft.harness && (image ? imageProviders : providers).find(item => item.token === alias)
+      const requested = draft.harness ?? (typedProvider ? typedProvider.id : undefined)
+      const harness = image
+        ? requested && assistant.imageAvailable(requested) ? requested : assistant.defaultImageProvider
+        : requested ?? assistant.defaultProvider
       if (!sameTrigger()) return
       if (!harness || !(image ? assistant.imageAvailable(harness) : assistant.available(harness))) {
         closeCommand(false)
         onsetup()
         return
       }
-      if (draft.harness || typedProvider || assistant.preference.models[harness]) await assistant.discover(harness)
+      if (requested && (image ? assistant.imageAvailable(requested) : assistant.available(requested))) {
+        await assistant.discover(requested)
+      }
       if (!sameTrigger()) return
       let prompt = (typedProvider ? text.slice(typedProvider.token.length) : text).trim()
       let model = draft.model
-      if (model === null && (draft.harness || typedProvider)) {
-        const token = /^\S+/.exec(prompt)?.[0]
-        const match = token && typedModel(harness, token, draft.action === 'imagine')
+      if (model === null && requested) {
+        const token = firstCommandToken(prompt)
+        const match = token && typedModel(requested, token, image)
         if (match) {
           model = match.id
           prompt = prompt.slice(token.length).trimStart()
@@ -788,7 +793,7 @@
       }
       if (!prompt) {
         draft.harness = harness
-        draft.model = model
+        draft.model = requested === harness ? model : null
         draft.text = ''
         return
       }
@@ -796,7 +801,8 @@
       const offset = editing.start + draft.offset
       const caret: TextSelection = { start: offset, end: offset, text: '', direction: 'none' }
       inline = { command: { action: draft.action, harness, instruction: prompt,
-        model: model ?? (image ? (harness === 'openrouter' ? assistant.preference.imageModel : '') : assistant.selectedModel(harness)) },
+        model: (requested === harness ? model : null) ??
+          (image ? assistant.selectedImageModel(harness) : assistant.selectedModel(harness)) },
         source: body, caret }
       closeCommand(true)
     } finally {
@@ -1101,12 +1107,11 @@
           {commandDraft.model || 'Default'}
         </button>
       {/if}
-    {:else if imagine && assistant.defaultImageProvider && picking !== 'provider'}
+    {:else if imagine && defaultImageProvider && picking !== 'provider'}
       <button class="chip implicit" type="button" title={t('chooseProvider')}
         onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
         onclick={() => changeChoice('provider')}>
-        {assistant.defaultImageProvider === 'codex' ? 'Codex' : 'OpenRouter'} ·
-        {assistant.defaultImageProvider === 'openrouter' && assistant.preference.imageModel || 'Default'}
+        {defaultImageProvider.label} · {assistant.selectedImageModel(defaultImageProvider.id) || 'Default'}
       </button>
     {:else if !imagine && defaultProvider && picking !== 'provider'}
       <button class="chip implicit" type="button" title={t('chooseProvider')}
@@ -1131,7 +1136,7 @@
 {/snippet}
 
 {#if showSlash && menuAnchor}
-  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor} rtl={writingView.direction === 'rtl'}
+  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor} rtl={writingView.direction === 'rtl'} ltrCommand={imagine}
     {viewportWidth} {viewportHeight} {hint} commandBar={commandDraft ? commandBar : undefined} onpick={pick} />
 {/if}
 

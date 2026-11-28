@@ -94,7 +94,8 @@ func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 func (r *Runner) Start(req Request) (string, error) {
 	_, cli := executables[req.Harness]
 	isOpenRouter := req.Harness == openRouterID
-	if (!cli && !isOpenRouter) || (req.SaveImage != nil && !isOpenRouter && req.Harness != "codex") ||
+	if (!cli && !isOpenRouter) ||
+		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity") ||
 		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}

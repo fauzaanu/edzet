@@ -14,3 +14,6 @@ export const providers = [
 
 export type HarnessId = typeof providers[number]['id']
 export type AIChoice = { harness: HarnessId; model: string }
+
+const imageProviderOrder = ['codex', 'antigravity', 'openrouter'] as const
+export const imageProviders = imageProviderOrder.flatMap(id => providers.filter(provider => provider.id === id))

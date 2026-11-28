@@ -1,6 +1,6 @@
 import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
-import { providers, type AIChoice, type HarnessId } from '../ai/providers'
+import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -21,7 +21,12 @@ interface LiveRun {
   settled: boolean
 }
 
-type Preference = { provider: HarnessId | ''; models: Partial<Record<HarnessId, string>>; imageModel: string }
+type Preference = {
+  provider: HarnessId | ''
+  models: Partial<Record<HarnessId, string>>
+  imageProvider: HarnessId | ''
+  imageModels: Partial<Record<HarnessId, string>>
+}
 const storageKey = 'fusedocs.ai-defaults.v1'
 
 function readPreference(): Preference {
@@ -31,10 +36,15 @@ function readPreference(): Preference {
       provider: providers.find(item => item.id === saved?.provider)?.id ?? '',
       models: Object.fromEntries(providers.flatMap(({ id }) => typeof saved?.models?.[id] === 'string'
         ? [[id, saved.models[id]]] : [])),
-      imageModel: typeof saved?.imageModel === 'string' ? saved.imageModel : '',
+      imageProvider: imageProviders.find(item => item.id === saved?.imageProvider)?.id ?? '',
+      imageModels: {
+        openrouter: typeof saved?.imageModel === 'string' ? saved.imageModel : '',
+        ...Object.fromEntries(imageProviders.flatMap(({ id }) => typeof saved?.imageModels?.[id] === 'string'
+          ? [[id, saved.imageModels[id]]] : [])),
+      },
     }
   } catch {
-    return { provider: '', models: {}, imageModel: '' }
+    return { provider: '', models: {}, imageProvider: '', imageModels: {} }
   }
 }
 
@@ -54,8 +64,10 @@ class Assistant {
     ?? providers.find(item => this.available(item.id))?.id
   )
 
-  defaultImageProvider = $derived(this.imageAvailable('codex') ? 'codex' as const
-    : this.imageAvailable('openrouter') ? 'openrouter' as const : undefined)
+  defaultImageProvider = $derived(
+    (this.preference.imageProvider && this.imageAvailable(this.preference.imageProvider) ? this.preference.imageProvider : undefined)
+    ?? imageProviders.find(item => this.imageAvailable(item.id))?.id
+  )
 
   imageAvailable(id: HarnessId) {
     return this.harnesses?.some(item => item.id === id && item.image) ?? false
@@ -135,10 +147,13 @@ class Assistant {
   }
 
   imageModelChoices(harness: HarnessId) {
-    if (harness !== 'openrouter') return this.modelChoices(harness)
-    const models = (this.models.openrouter ?? []).filter(model => model.image)
-    const saved = this.preference.imageModel
+    const models = harness === 'openrouter' ? (this.models.openrouter ?? []).filter(model => model.image) : this.modelChoices(harness)
+    const saved = this.selectedImageModel(harness)
     return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
+  }
+
+  selectedImageModel(harness: HarnessId) {
+    return this.preference.imageModels[harness] ?? ''
   }
 
   rememberChoice({ harness, model }: AIChoice) {
@@ -157,8 +172,12 @@ class Assistant {
     const id = await ai.StartInlineAction(request)
     this.track(id)
     if (request.action === 'imagine') {
-      if (request.harness === 'openrouter') this.preference.imageModel = request.model
-      this.savePreference()
+      const provider = imageProviders.find(item => item.id === request.harness)
+      if (provider) {
+        this.preference.imageProvider = provider.id
+        this.preference.imageModels[provider.id] = request.model
+        this.savePreference()
+      }
       return id
     }
     const provider = providers.find(item => item.id === request.harness)

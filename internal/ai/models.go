@@ -59,6 +59,7 @@ func ListHarnesses() []Harness {
 	for i := range list {
 		path, err := executable(list[i].ID)
 		list[i].Available = err == nil
+		list[i].Image = err == nil && list[i].ID == "antigravity"
 		if err == nil && list[i].ID == "codex" {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			cmd := exec.CommandContext(ctx, path, "login", "status")
@@ -125,7 +126,7 @@ func listModels(ctx context.Context, id, dir string) []Model {
 func antigravityModels(ctx context.Context, path, dir string) []Model {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	client, err := startACP(ctx, path, dir, nil)
+	client, err := startACP(ctx, path, dir, nil, false)
 	if err != nil {
 		return nil
 	}

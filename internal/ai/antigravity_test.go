@@ -2,8 +2,12 @@ package ai
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fusedocs/internal/vault"
 )
 
 const fakeACPModel = "gemini-4-hydrogen-low"
@@ -189,6 +195,79 @@ func TestAntigravityHasNoPrintCommands(t *testing.T) {
 	}
 }
 
+func TestAntigravityImagine(t *testing.T) {
+	for _, scenario := range []string{"imagine-inline", "imagine-tool-image", "imagine-tool-path", "imagine-message-path", "imagine-invalid", "imagine-quota"} {
+		t.Run(scenario, func(t *testing.T) {
+			binary := "agy"
+			if scenario == "imagine-tool-image" {
+				binary = "antigravity-acp"
+			}
+			path := fakeACPBinary(t, binary, scenario)
+			t.Setenv("PATH", filepath.Dir(path))
+			disk, err := vault.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer disk.Close()
+			runner := NewRunner(t.TempDir(), nil, nil, nil)
+			defer runner.Close()
+			var model string
+			if scenario == "imagine-inline" {
+				model = fakeACPModel
+			}
+			id, err := runner.Start(Request{Harness: "antigravity", Model: model, Prompt: "A blue lagoon",
+				SaveImage: func(_ context.Context, filename, encoded string) (string, error) {
+					if scenario == "imagine-invalid" {
+						t.Error("attempted to import invalid or out-of-session data")
+					}
+					return disk.ImportMediaBytes(filename, encoded)
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.mu.Lock()
+			done := runner.runs[id].done
+			runner.mu.Unlock()
+			select {
+			case <-done:
+			case <-time.After(8 * time.Second):
+				t.Fatal("ACP image run did not finish")
+			}
+			run, err := runner.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "imagine-invalid":
+				last := run.Events[len(run.Events)-1]
+				if run.Status != "failed" || run.Text != "" || !strings.Contains(last.Text, "no supported image") {
+					t.Fatal("invalid ACP output did not reach raster validation")
+				}
+				return
+			case "imagine-quota":
+				last := run.Events[len(run.Events)-1]
+				if run.Status != "failed" || run.Text != "" || last.Text != "Antigravity's image generation quota is exhausted." {
+					t.Fatal("image quota failure was not surfaced safely")
+				}
+				return
+			}
+			asset := regexp.MustCompile(`^!\[A blue lagoon\]\((assets/ai-a-blue-lagoon-[a-f0-9]{8}-[a-f0-9]{3}\.png)\)$`).FindStringSubmatch(run.Text)
+			if run.Status != "done" || len(asset) != 2 {
+				t.Fatalf("unexpected ACP image result: %s (%s)", run.Status, run.Events[len(run.Events)-1].Text)
+			}
+			file, media, err := disk.OpenMedia(asset[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			result, err := png.Decode(file)
+			if err != nil || result.Bounds() != image.Rect(0, 0, 2, 1) || media.Kind != "image" {
+				t.Fatal("vault asset did not decode to the generated PNG")
+			}
+		})
+	}
+}
+
 // TestACPAgentProcess runs in a fresh subprocess with synthetic protocol data.
 func TestACPAgentProcess(t *testing.T) {
 	i := slices.Index(os.Args, "--")
@@ -196,17 +275,22 @@ func TestACPAgentProcess(t *testing.T) {
 		return
 	}
 	scenario, args := os.Args[i+1], os.Args[i+2:]
+	imagine := strings.HasPrefix(scenario, "imagine-")
 	require := func(ok bool, failure string) {
 		t.Helper()
 		if !ok {
 			t.Fatal(failure)
 		}
 	}
-	if scenario == "config-option" {
+	if scenario == "config-option" || scenario == "imagine-tool-image" {
 		require(!slices.Contains(args, "acp"), "standalone server received subcommand")
 	} else {
 		require(len(args) > 0 && args[0] == "acp", "wrong Antigravity subcommand")
 		args = args[1:]
+	}
+	if imagine {
+		require(len(args) == 13 && slices.Equal(args[11:], []string{"--agent", acpImageAgent}), "wrong ACP agent selection")
+		args = args[:11]
 	}
 	require(len(args) == 11 && args[0] == "--gemini-dir" && args[2] == "--app-data-dir" && args[3] == "data",
 		"invalid ACP flag count or profile")
@@ -214,8 +298,17 @@ func TestACPAgentProcess(t *testing.T) {
 	require(!strings.Contains(strings.Join(os.Args, " "), fakeACPToken) && !strings.Contains(strings.Join(os.Environ(), " "), fakeACPToken), "MCP bearer exposed outside ACP stdin")
 	work, err := os.Getwd()
 	require(err == nil, "missing isolated cwd")
-	data := filepath.Join(filepath.Dir(work), "profile", "data")
-	require(args[1] == filepath.Dir(data) && filepath.Base(work) == "workspace", "working directory is outside the FuseDocs profile")
+	profile := filepath.Dir(work)
+	if imagine {
+		require(strings.HasPrefix(filepath.Base(work), ".imagine-") && filepath.Base(profile) == "workspace", "image run has no isolated workspace")
+		definition, err := os.ReadFile(filepath.Join(work, ".agents", "agents", acpImageAgent+".md"))
+		require(err == nil && strings.Contains(string(definition), "tools: [generate_image]"), "image agent has no tool allowlist")
+		profile = filepath.Dir(profile)
+	} else {
+		require(filepath.Base(work) == "workspace", "working directory is outside the FuseDocs profile")
+	}
+	data := filepath.Join(profile, "profile", "data")
+	require(args[1] == filepath.Dir(data), "wrong FuseDocs profile")
 	schemaDir := filepath.Join(data, "mcp", "fusedocs")
 	schema := filepath.Join(schemaDir, "fusedocs_get_document.json")
 	require(os.MkdirAll(schemaDir, 0700) == nil && os.WriteFile(schema, []byte("{}"), 0600) == nil, "could not create fake schema")
@@ -279,11 +372,16 @@ func TestACPAgentProcess(t *testing.T) {
 			"models": map[string]any{"availableModels": []map[string]string{{"modelId": fakeACPModel, "name": "Duplicate"}}}})
 		return
 	}
-	require(len(request.Servers) == 1, "wrong number of run-scoped MCP servers")
-	server := request.Servers[0]
-	require(server.Type == "http" && server.Name == "fusedocs" &&
-		strings.HasPrefix(server.URL, "http://127.0.0.1:") && !strings.Contains(server.URL, fakeACPToken) &&
-		slices.Equal(server.Headers, []acpHeader{{"Authorization", "Bearer " + fakeACPToken}}), "wrong ACP HTTP MCP handshake")
+	var server acpMCPServer
+	if imagine {
+		require(request.Servers != nil && len(request.Servers) == 0, "image run granted workspace MCP access")
+	} else {
+		require(len(request.Servers) == 1, "wrong number of run-scoped MCP servers")
+		server = request.Servers[0]
+		require(server.Type == "http" && server.Name == "fusedocs" &&
+			strings.HasPrefix(server.URL, "http://127.0.0.1:") && !strings.Contains(server.URL, fakeACPToken) &&
+			slices.Equal(server.Headers, []acpHeader{{"Authorization", "Bearer " + fakeACPToken}}), "wrong ACP HTTP MCP handshake")
+	}
 	update := func(session, kind, text string) {
 		send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": session, "update": map[string]any{
 			"sessionUpdate": kind, "content": map[string]string{"type": "text", "text": text},
@@ -298,7 +396,7 @@ func TestACPAgentProcess(t *testing.T) {
 		reply(setup, map[string]string{"sessionId": sid})
 	}
 	switch scenario {
-	case "new":
+	case "new", "imagine-inline":
 		model := read("session/set_model")
 		require(string(model.Params) == `{"modelId":"`+fakeACPModel+`","sessionId":"new-session"}`, "wrong selected model")
 		reply(model, struct{}{})
@@ -308,7 +406,11 @@ func TestACPAgentProcess(t *testing.T) {
 		reply(model, struct{}{})
 	}
 	prompt := read("session/prompt")
-	require(string(prompt.Params) == `{"prompt":[{"text":"Write in Thaana.","type":"text"}],"sessionId":"`+sid+`"}`, "wrong ACP prompt")
+	if imagine {
+		require(strings.Contains(string(prompt.Params), "generate_image") && strings.Contains(string(prompt.Params), "A blue lagoon"), "wrong ACP image prompt")
+	} else {
+		require(string(prompt.Params) == `{"prompt":[{"text":"Write in Thaana.","type":"text"}],"sessionId":"`+sid+`"}`, "wrong ACP prompt")
+	}
 	update(sid, "agent_thought_chunk", "Writing plan")
 	if scenario == "cancel" {
 		notification := read("session/cancel")
@@ -327,6 +429,65 @@ func TestACPAgentProcess(t *testing.T) {
 	}
 	selectYes := `{"outcome":{"optionId":"yes","outcome":"selected"}}`
 	selectNo := `{"outcome":{"optionId":"no","outcome":"selected"}}`
+	if imagine {
+		imageTool := map[string]any{"toolCallId": "image-tool", "kind": "other", "title": "generate_image",
+			"rawInput": map[string]string{"Prompt": "A blue lagoon", "ImageName": "lagoon"}}
+		ask(sid, imageTool, selectYes)
+		imageTool["title"] = "Generating lagoon"
+		imageTool["name"] = "generate_image"
+		imageTool["rawInput"] = map[string]string{"Prompt": "A blue lagoon", "ImageName": "lagoon", "AspectRatio": "1:1"}
+		ask(sid, imageTool, selectYes)
+		imageTool["kind"] = "execute"
+		ask(sid, imageTool, selectNo)
+		imageTool["kind"] = "edit"
+		ask(sid, imageTool, selectNo)
+		imageTool["kind"] = "other"
+		imageTool["rawInput"] = map[string]any{"ImagePaths": []string{"/elsewhere/source.png"}}
+		ask(sid, imageTool, selectNo)
+		imageTool["rawInput"] = map[string]any{"ImageName": "../escape.png"}
+		ask(sid, imageTool, selectNo)
+		ask(sid, map[string]any{"toolCallId": "other", "kind": "other", "title": "invoke_subagent"}, selectNo)
+
+		var img bytes.Buffer
+		require(png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 2, 1))) == nil, "could not encode fixture")
+		imageBlock := map[string]string{"type": "image", "data": base64.StdEncoding.EncodeToString(img.Bytes()), "mimeType": "image/png"}
+		imageUpdate := func(kind string, content any) {
+			send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": sid, "update": map[string]any{
+				"sessionUpdate": kind, "content": content,
+			}}})
+		}
+		switch scenario {
+		case "imagine-quota":
+			update(sid, "agent_message_chunk", "Image generation quota exceeded")
+		case "imagine-inline":
+			imageUpdate("agent_message_chunk", imageBlock)
+		case "imagine-tool-image":
+			imageUpdate("tool_call_update", []any{map[string]any{"type": "content", "content": imageBlock}})
+		case "imagine-invalid":
+			outside := filepath.Join(profile, "outside.png")
+			bogus := filepath.Join(work, "text.png")
+			require(os.WriteFile(outside, img.Bytes(), 0600) == nil, "could not write outside fixture")
+			require(os.WriteFile(bogus, []byte("plain text"), 0600) == nil, "could not write invalid fixture")
+			require(os.Symlink(outside, filepath.Join(work, "escape.png")) == nil, "could not create image symlink")
+			imageBlock["mimeType"] = "image/webp"
+			imageUpdate("agent_message_chunk", imageBlock)
+			update(sid, "agent_message_chunk", outside+"\ntext.png\nescape.png")
+		case "imagine-tool-path", "imagine-message-path":
+			brain := filepath.Join(data, "brain", sid)
+			require(os.MkdirAll(brain, 0700) == nil, "could not create session artifact directory")
+			imagePath := filepath.Join(brain, "blue lagoon.png")
+			require(os.WriteFile(imagePath, img.Bytes(), 0600) == nil, "could not write generated image")
+			if scenario == "imagine-tool-path" {
+				imageUpdate("tool_call_update", []any{map[string]any{"type": "content",
+					"content": map[string]string{"type": "text", "text": imagePath}}})
+			} else {
+				update(sid, "agent_message_chunk", "![Lagoon](<"+imagePath[:len(imagePath)-4])
+				update(sid, "agent_message_chunk", ".png>)")
+			}
+		}
+		reply(prompt, map[string]string{"stopReason": "end_turn"})
+		return
+	}
 	identity := map[string]string{"mcpServerName": "fusedocs", "mcpToolName": "fusedocs_get_document"}
 	announce := func(callID string) {
 		send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": sid, "update": map[string]any{

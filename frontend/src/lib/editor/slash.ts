@@ -26,6 +26,10 @@ export function slashAt(value: string, caret: number) {
     action: ai ? ai[2].toLowerCase() === 'imagine' ? 'imagine' as const : 'insert' as const : null }
 }
 
+export function firstCommandToken(text: string, requireSpace = false) {
+  return (requireSpace ? /^(\S+)\s+/ : /^(\S+)/).exec(text)?.[1]
+}
+
 export function matchingModels<T extends { id: string }>(models: readonly T[], query: string) {
   const words = query.toLowerCase().split(/[-_.:/]+/).filter(Boolean)
   function score(id: string) {

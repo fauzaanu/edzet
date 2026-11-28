@@ -3,6 +3,7 @@ package ai
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"fusedocs/internal/vault"
 )
 
 const (
@@ -78,11 +81,14 @@ func prepareACPProfile(base string) (acpProfile, error) {
 	return profile, os.Rename(file.Name(), filepath.Join(profile.data, "settings.json"))
 }
 
-func (p acpProfile) command(path string) *exec.Cmd {
+func (p acpProfile) command(path string, imagine bool) *exec.Cmd {
 	args := []string{
 		"--gemini-dir", filepath.Join(p.root, "profile"), "--app-data-dir", "data",
 		"--process-per-session", "--sandbox", "--include-default-customizations=false",
 		"--log-file", os.DevNull, "--cli_log_file", os.DevNull,
+	}
+	if imagine {
+		args = append(args, "--agent", acpImageAgent)
 	}
 	if filepath.Base(path) == "agy" {
 		args = append([]string{"acp"}, args...)
@@ -128,9 +134,10 @@ type acpClient struct {
 	stream    *stream
 	prompting bool
 	tools     map[string]acpToolIdentity
+	image     *acpImageOutput
 }
 
-func startACP(ctx context.Context, path, base string, stream *stream) (*acpClient, error) {
+func startACP(ctx context.Context, path, base string, stream *stream, imagine bool) (*acpClient, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -138,9 +145,18 @@ func startACP(ctx context.Context, path, base string, stream *stream) (*acpClien
 	if err != nil {
 		return nil, err
 	}
-	cmd := profile.command(path)
+	if imagine {
+		profile.workspace, err = prepareACPImageWorkspace(profile.workspace)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cmd := profile.command(path, imagine)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		if imagine {
+			_ = os.RemoveAll(profile.workspace)
+		}
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
@@ -152,10 +168,16 @@ func startACP(ctx context.Context, path, base string, stream *stream) (*acpClien
 		if stdout != nil {
 			_ = stdout.Close()
 		}
+		if imagine {
+			_ = os.RemoveAll(profile.workspace)
+		}
 		return nil, err
 	}
 	client := &acpClient{cmd: cmd, in: stdin.(*os.File), out: stdout, profile: profile, stream: stream,
 		messages: make(chan acpIncoming), stopRead: make(chan struct{}), readDone: make(chan struct{}), tools: make(map[string]acpToolIdentity)}
+	if imagine {
+		client.image = &acpImageOutput{}
+	}
 	go client.read()
 	return client, nil
 }
@@ -164,7 +186,11 @@ func (c *acpClient) read() {
 	defer close(c.readDone)
 	defer close(c.messages)
 	scanner := bufio.NewScanner(c.out)
-	scanner.Buffer(make([]byte, 16<<10), responseLimit)
+	limit := responseLimit
+	if c.image != nil {
+		limit += base64.StdEncoding.EncodedLen(vault.MaxMediaBytes)
+	}
+	scanner.Buffer(make([]byte, 16<<10), limit)
 	for scanner.Scan() {
 		var message acpIncoming
 		if json.Unmarshal(scanner.Bytes(), &message) != nil || message.Version != "2.0" {
@@ -235,6 +261,9 @@ func (c *acpClient) call(ctx context.Context, method string, params, result any)
 }
 
 func (c *acpClient) close(cancelled bool) {
+	if c.image != nil {
+		defer os.RemoveAll(c.profile.workspace)
+	}
 	if cancelled && c.session != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		_ = c.send(ctx, acpMessage{Method: "session/cancel", Params: map[string]string{"sessionId": c.session}})
@@ -363,15 +392,21 @@ func (c *acpClient) setup(ctx context.Context, resume string, servers []acpMCPSe
 }
 
 func executeAntigravity(ctx context.Context, path, dir string, access Access, req Request, input string, emit func(Event)) string {
-	endpoint, err := url.Parse(access.URL)
-	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" ||
-		endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" || access.Token == "" {
-		return "Could not configure Antigravity's local FuseDocs tools"
+	imagine := req.SaveImage != nil
+	servers := []acpMCPServer{}
+	if imagine {
+		input = "Use the built-in generate_image tool directly to generate one image. Return the image or its saved path.\n\n" + req.Prompt
+	} else {
+		endpoint, err := url.Parse(access.URL)
+		if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" ||
+			endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" || access.Token == "" {
+			return "Could not configure Antigravity's local FuseDocs tools"
+		}
+		servers = append(servers, acpMCPServer{Type: "http", Name: "fusedocs", URL: access.URL,
+			Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}})
 	}
-	servers := []acpMCPServer{{Type: "http", Name: "fusedocs", URL: access.URL,
-		Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}}}
 	stream := newStream("antigravity", access.Token, emit)
-	client, err := startACP(ctx, path, dir, stream)
+	client, err := startACP(ctx, path, dir, stream, imagine)
 	if err != nil {
 		return "Could not start Antigravity ACP"
 	}
@@ -380,7 +415,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	initCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
 	init, err := client.initialize(initCtx)
 	cancel()
-	if err != nil || !init.Capabilities.MCP.HTTP {
+	if err != nil || (!imagine && !init.Capabilities.MCP.HTTP) {
 		return "Antigravity ACP could not initialize with HTTP MCP support. Check its installation."
 	}
 	if req.SessionID != "" && !init.Capabilities.LoadSession {
@@ -436,6 +471,9 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	err = client.call(ctx, "session/prompt", map[string]any{
 		"sessionId": session.ID, "prompt": []map[string]string{{"type": "text", "text": input}},
 	}, nil)
+	if err == nil && imagine {
+		return client.image.save(ctx, client.profile, session.ID, req, emit)
+	}
 	if err != nil || strings.TrimSpace(stream.reply) == "" {
 		return "Antigravity returned no usable response"
 	}
@@ -460,11 +498,8 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 		Session string `json:"sessionId"`
 		Update  struct {
 			acpToolCall
-			Kind    string `json:"sessionUpdate"`
-			Content struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
+			Kind    string          `json:"sessionUpdate"`
+			Content json.RawMessage `json:"content"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(msg.Params, &update) != nil || update.Session != c.session {
@@ -472,17 +507,26 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	}
 	switch update.Update.Kind {
 	case "agent_thought_chunk":
-		if update.Update.Content.Type == "text" {
-			c.stream.updateThinking("", update.Update.Content.Text)
+		var content acpContent
+		if json.Unmarshal(update.Update.Content, &content) == nil && content.Type == "text" {
+			c.stream.updateThinking("", content.Text)
 		}
 	case "agent_message_chunk":
-		if update.Update.Content.Type == "text" {
-			c.stream.updateReply("", update.Update.Content.Text)
+		var content acpContent
+		if json.Unmarshal(update.Update.Content, &content) == nil {
+			if c.image != nil {
+				c.image.addMessage(content)
+			} else if content.Type == "text" {
+				c.stream.updateReply("", content.Text)
+			}
 		}
 	case "tool_call", "tool_call_update":
 		// The run-scoped MCP server publishes the activity rows. ACP tool
 		// updates only provide identity for permission decisions.
 		c.observeTool(update.Update.acpToolCall, update.Update.Kind == "tool_call")
+		if c.image != nil && update.Update.Kind == "tool_call_update" {
+			c.image.addToolResult(update.Update.acpToolCall, update.Update.Content)
+		}
 	}
 	return nil
 }
@@ -502,6 +546,9 @@ type acpToolCall struct {
 	ID        string          `json:"toolCallId"`
 	Kind      string          `json:"kind"`
 	Status    string          `json:"status"`
+	Title     string          `json:"title"`
+	Name      string          `json:"name"`
+	RawInput  json.RawMessage `json:"rawInput"`
 	Meta      acpToolIdentity `json:"_meta"`
 	Locations []struct {
 		Path string `json:"path"`
@@ -546,7 +593,9 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	identity := c.tools[tool.ID]
 	delete(c.tools, tool.ID)
 	allow := tool.mcpKind() && identity.fuseDocs() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
-	if tool.Kind == "read" && len(tool.Locations) == 1 {
+	if c.image != nil {
+		allow = identity == (acpToolIdentity{}) && tool.canGenerateImage()
+	} else if tool.Kind == "read" && len(tool.Locations) == 1 {
 		allow = c.profile.canRead(tool.Locations[0].Path)
 	}
 	kind := "reject_once"

@@ -37,7 +37,7 @@
   import { tick, type Snippet } from 'svelte'
   import { popoverPosition, showInTopLayer, type CaretAnchor } from './slash'
 
-  let { id, items, active, anchor, rtl, viewportWidth, viewportHeight, hint, commandBar, onpick }: {
+  let { id, items, active, anchor, rtl, viewportWidth, viewportHeight, hint, commandBar, ltrCommand, onpick }: {
     id: string
     items: SlashItem[]
     active: number
@@ -47,6 +47,7 @@
     viewportHeight: number
     hint: string
     commandBar?: Snippet
+    ltrCommand: boolean
     onpick: (index: number) => void
   } = $props()
 
@@ -70,7 +71,7 @@
   })
 </script>
 
-<div class="slash-menu" class:with-command={!!commandBar} dir={i18n.direction} lang={i18n.language} popover="manual" use:showInTopLayer
+<div class="slash-menu" class:with-command={!!commandBar} dir={ltrCommand ? 'ltr' : i18n.direction} lang={i18n.language} popover="manual" use:showInTopLayer
   bind:borderBoxSize={size} style:left={position.left + 'px'} style:top={position.top + 'px'}>
   {@render commandBar?.()}
   {#if items.length}
