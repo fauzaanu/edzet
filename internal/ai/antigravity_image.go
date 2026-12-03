@@ -19,7 +19,6 @@ import (
 	"fusedocs/internal/vault"
 
 	_ "golang.org/x/image/webp"
-	"golang.org/x/sys/unix"
 )
 
 type acpContent struct {
@@ -231,7 +230,7 @@ func readACPImage(path string, profile acpProfile, session string) ([]byte, stri
 		if err != nil {
 			continue
 		}
-		file, err := root.OpenFile(relative, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		file, err := root.OpenFile(relative, os.O_RDONLY|noFollowFlags, 0)
 		_ = root.Close()
 		if err != nil {
 			continue

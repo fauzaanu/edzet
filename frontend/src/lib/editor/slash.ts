@@ -1,13 +1,13 @@
 export type CaretAnchor = { x: number; top: number; bottom: number }
 
-export function popoverPosition(anchor: CaretAnchor, rtl: boolean, width: number, height: number,
+export function popoverPosition(anchor: CaretAnchor, width: number, height: number,
   viewportWidth: number, viewportHeight: number) {
   const margin = 8
   const below = anchor.bottom + margin
   const above = anchor.top - margin - height
   const maxTop = viewportHeight - height - margin
   return {
-    left: Math.max(margin, Math.min(anchor.x - (rtl ? width : 0), viewportWidth - width - margin)),
+    left: Math.max(margin, Math.min(anchor.x, viewportWidth - width - margin)),
     top: Math.max(margin, Math.min(below > maxTop && above >= margin ? above : below, maxTop)),
   }
 }

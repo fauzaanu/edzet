@@ -23,7 +23,7 @@ func scanSetting(row scanner) (model.Setting, error) {
 
 func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
 	return list(ctx, s.reader(), scanSetting, `SELECT key, value_json, version, updated_at FROM settings
-  WHERE key IN ('fontFamily','customFonts','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
+  WHERE key IN ('fontFamily','uiFontFamily','customFonts','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
 }
 
 func (s *Store) GetSetting(ctx context.Context, key model.SettingKey) (model.Setting, error) {
@@ -81,7 +81,7 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 			return nil
 		}
 
-	case model.SettingFontFamily:
+	case model.SettingFontFamily, model.SettingUIFontFamily:
 		if name, ok := value.(string); ok && validFontName(name) {
 			return nil
 		}

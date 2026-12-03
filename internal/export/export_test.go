@@ -33,7 +33,7 @@ func TestWritingFormats(t *testing.T) {
 		t.Fatal("unescaped HTML")
 	}
 	md := Markdown(d)
-	for _, term := range []string{"# ސިޓީ", "**ފޮނުވާ ފަރާތް**", "މާލެ", "Reader", "English"} {
+	for _, term := range []string{"# ސިޓީ", "**From**", "މާލެ", "Reader", "English"} {
 		if !bytes.Contains(md, []byte(term)) {
 			t.Errorf("Markdown missing %q", term)
 		}

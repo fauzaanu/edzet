@@ -1,9 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, ListTree, MessageSquare, PanelRight, Type } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
-  import { writingView } from '../editor/viewMode.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { errorMessage } from '../api/errors'
@@ -15,7 +14,6 @@
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
-  import TypographyOptions from '../popovers/TypographyOptions.svelte'
 
   export type Panel = ToolPanel
   let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
@@ -33,10 +31,6 @@
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
   const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
 
-  const directions = [
-    { value: 'rtl', label: 'RTL', title: 'switchToRTL' },
-    { value: 'ltr', label: 'LTR', title: 'switchToLTR' },
-  ] as const
   let exporting = false
   let notice = $state('')
   let exportFailed = $state(false)
@@ -87,74 +81,64 @@
 </script>
 
 <header class="masthead">
-  <button class="icon ghost" type="button" onclick={onhome} aria-label={t('startScreen')} title={t('startScreen')}>
-    <House size={16} strokeWidth={1.75} />
-  </button>
-  <button id="files-toggle" class="icon ghost" type="button" aria-label={t('files')} title={t('files')}
-    aria-pressed={layout.active.some(panel => panel.id === 'files' && panel.visible)} onclick={() => layout.toggle('files')}>
-    <PanelRight size={16} strokeWidth={1.75} />
-  </button>
-  <div class="breadcrumb">
-    <button class="ghost" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
+  <div class="masthead-lead">
+    <button class="icon ghost" type="button" onclick={onhome} aria-label={t('startScreen')} title={t('startScreen')}>
+      <House size={16} strokeWidth={1.75} />
+    </button>
+    <button id="files-toggle" class="icon ghost" type="button" aria-label={t('files')} title={t('files')}
+      aria-pressed={layout.visible('files')} onclick={() => layout.toggle('files')}>
+      <PanelLeft size={16} strokeWidth={1.75} />
+    </button>
+  </div>
+  <nav class="breadcrumb" aria-label="Location">
+    <button class="ghost crumb" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
       <bdi>{studio.folder?.name ?? t('brand')}</bdi>
     </button>
     {#if active}
       <span class="crumb-divider" aria-hidden="true">/</span>
-      <bdi class="document-crumb">{studio.document?.title || t('untitled')}</bdi>
-    {/if}
-  </div>
-  <nav class="masthead-actions" aria-label={t('studioTools')}>
-    {#if active}
-      <button id="outline-toggle" class="icon ghost" type="button" aria-label={t('outlinePanel')} title={t('outlinePanel')}
-        aria-pressed={layout.active.some(panel => panel.id === 'outline' && panel.visible)} onclick={() => layout.toggle('outline')}>
-        <ListTree size={16} strokeWidth={1.75} />
-      </button>
-      <span class="save-status" title={saveLabel} role="status">
-        <SaveIcon size={15} strokeWidth={1.75} />
+      <bdi class="document-crumb" title={studio.document?.title || t('untitled')}>{studio.document?.title || t('untitled')}</bdi>
+      <span class="save-status" class:pending={editor.saving || editor.dirty} class:failed={editor.conflict || !!editor.error}
+        title={saveLabel} role="status">
+        <SaveIcon size={13} strokeWidth={2} />
         <span class="sr-only">{saveLabel}</span>
       </span>
-      <button class="ghost html-toggle" type="button" aria-pressed={htmlView}
+    {/if}
+  </nav>
+  <nav class="masthead-actions" aria-label={t('studioTools')}>
+    {#if active}
+      <button class="ghost labelled" type="button" aria-pressed={htmlView}
         title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
-        <CodeXml size={16} strokeWidth={1.75} /><span lang="en">HTML</span>
+        <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
       </button>
     {/if}
-    <div class="segmented" dir="ltr" role="group" aria-label={t('writingDirection')}>
-      {#each directions as { value, label, title } (value)}
-        <button class="ghost" type="button" title={t(title)} aria-label={t(title)}
-          aria-pressed={writingView.direction === value} onclick={() => { writingView.direction = value }}>{label}</button>
-      {/each}
-    </div>
     {#each plugins.mastheadButtons as button (button.key)}
       <button type="button" class="ghost plugin-button" title={button.title || button.label}
         onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
         <span dir="auto">{button.label}</span>
       </button>
     {/each}
-    <button id="chat-toggle" type="button" class="ghost" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
+    <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
       aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
-      <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
+      <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
     </button>
-    <Popover label={t('typography')} triggerClass="icon ghost" width="18rem">
-      {#snippet trigger()}<Type size={16} strokeWidth={1.75} />{/snippet}
-      {#snippet children()}<TypographyOptions />{/snippet}
-    </Popover>
-    <Popover label={t('export')} title={t('exportFormats')} disabled={!active || studio.switching} width="17rem">
-      {#snippet trigger()}<FileDown size={16} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled" disabled={!active || studio.switching} width="16rem">
+      {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
       {#snippet children(close)}
         <ExportOptions onexport={format => void runExport(close, format)}
           onpluginexport={format => void runExport(close, undefined, format)} />
       {/snippet}
     </Popover>
+    <span class="masthead-divider" aria-hidden="true"></span>
     {#key studio.document?.id}
       <Popover label={t('history')} triggerClass="icon ghost" disabled={!active || studio.switching} width="21rem">
         {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children()}<HistoryOptions />{/snippet}
       </Popover>
     {/key}
-    <Popover label={t('moreTools')} triggerClass="icon ghost">
+    <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
       {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
       {#snippet children(close)}
-        <MoreOptions onselect={panel => {
+        <MoreOptions outline={active} onselect={panel => {
           close()
           onopen(panel)
         }} />
@@ -165,28 +149,8 @@
 </header>
 
 <style>
-  .html-toggle { padding-inline: 7px; }
   .plugin-button { max-inline-size: 11rem; padding-inline: 8px; font-size: .8125rem; }
   .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
-  .segmented {
-    display: inline-flex;
-    gap: 1px;
-    padding: 2px;
-    border-radius: 999px;
-    background: light-dark(rgb(55 53 47 / 8%), rgb(255 255 255 / 8%));
-  }
-  .segmented button {
-    gap: 4px;
-    border-radius: 999px;
-    font-size: 12px;
-    min-block-size: 24px;
-    padding-inline: 6px;
-  }
-  .segmented button[aria-pressed="true"] {
-    background: light-dark(#fff, rgb(255 255 255 / 16%));
-    color: var(--ink);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  }
 
   .export-notice {
     position: absolute;
@@ -196,13 +160,13 @@
     max-inline-size: min(28rem, calc(100vw - 16px));
     overflow-wrap: anywhere;
     pointer-events: none;
-    font-size: .875rem;
+    font-size: .8125rem;
   }
   .export-notice:not(:empty) {
-    padding: 6px 10px;
+    padding: 7px 11px;
     border: 1px solid var(--bezel);
     border-radius: 8px;
-    background: var(--surface);
-    box-shadow: 0 2px 8px #0001;
+    background: var(--elevated);
+    box-shadow: var(--raise-2);
   }
 </style>

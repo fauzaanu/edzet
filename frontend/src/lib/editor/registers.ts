@@ -1,16 +1,20 @@
-import { Register } from '../api/workspace'
+import { Register, type StyleProfile } from '../api/workspace'
 
-/** Dhivehi register names stay in Thaana; the English name is the UI label. */
-export type RegisterName = { dv: string; en: string }
+/** Writing tones. The stored register values stay stable for saved profiles. */
+export const registers = [
+  { id: Register.RegisterHighest, label: 'Formal', tone: 'a formal, ceremonial tone' },
+  { id: Register.RegisterFormal, label: 'Professional', tone: 'a polite, professional tone' },
+  { id: Register.RegisterOrdinary, label: 'Casual', tone: 'an everyday, conversational tone' },
+  { id: Register.RegisterLiterary, label: 'Editorial', tone: 'a polished, editorial tone' },
+] as const
 
-export const registerNames: Partial<Record<Register, RegisterName>> = {
-  [Register.RegisterHighest]: { dv: 'އެންމެ މާތް', en: 'Highly formal' },
-  [Register.RegisterFormal]: { dv: 'މާތް', en: 'Formal' },
-  [Register.RegisterOrdinary]: { dv: 'އާދައިގެ', en: 'Ordinary' },
-  [Register.RegisterLiterary]: { dv: 'އަދަބީ', en: 'Literary' },
+export type Tone = (typeof registers)[number]
+
+export function tone(register: Register): Tone | undefined {
+  return registers.find(item => item.id === register)
 }
 
-/** English label with the Dhivehi register name, for pickers and tooltips. */
-export function registerLabel(name: RegisterName): string {
-  return name.en + ' · ' + name.dv
+/** A shared profile without instructions only repeats its tone's own button. */
+export function addsInstructions(profile: StyleProfile) {
+  return profile.projectId !== null || !!profile.instructions.trim()
 }

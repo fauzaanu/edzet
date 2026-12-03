@@ -338,3 +338,52 @@ func TestOneOfTwoConcurrentEditsWins(t *testing.T) {
 		t.Fatalf("both edits failed: %v, %v", first, second)
 	}
 }
+
+func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	ctx := t.Context()
+	styles, err := s.Styles().List(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, style := range styles {
+		names[style.Name] = true
+	}
+	for _, name := range []string{"Formal", "Professional", "Casual", "Editorial"} {
+		if !names[name] {
+			t.Fatalf("missing style %q in %+v", name, styles)
+		}
+	}
+	legacyLetter := `{"kind":"letter","body":"","sections":[],"letter":{"variant":"official"}}`
+	edited := seedID("template", "note")
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE style_profiles SET name = 'އެންމެ މާތް' WHERE id = ?;`, seedID("style", string(model.RegisterHighest))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE templates SET name = 'ރަސްމީ ސިޓީ', kind = 'letter', content_json = ? WHERE id = ?`,
+		legacyLetter, seedID("template", "official-letter")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE templates SET name = 'Mine', version = 2 WHERE id = ?`, edited); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "PRAGMA user_version = 6"); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	reopened := openTestStore(t, dir)
+	style, err := reopened.Styles().Get(ctx, seedID("style", string(model.RegisterHighest)))
+	if err != nil || style.Name != "Formal" {
+		t.Fatalf("style = %+v, err = %v", style, err)
+	}
+	letter, err := reopened.Templates().Get(ctx, seedID("template", "official-letter"))
+	if err != nil || letter.Name != "Letter" || letter.Kind != model.DocumentNote || validateTemplate(letter) != nil {
+		t.Fatalf("letter = %+v, err = %v", letter, err)
+	}
+	mine, err := reopened.Templates().Get(ctx, edited)
+	if err != nil || mine.Name != "Mine" {
+		t.Fatalf("edited template = %+v, err = %v", mine, err)
+	}
+}

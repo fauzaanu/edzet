@@ -19,7 +19,6 @@ import (
 	"fusedocs/internal/vault"
 
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 )
 
 const MaxChatAttachments = 8
@@ -74,11 +73,10 @@ func attachmentError(message string) error {
 
 // O_NONBLOCK keeps a replaced FIFO from stalling a native file open.
 func openRegular(path string, limit int64) (*os.File, os.FileInfo, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	file, err := openNoFollow(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	file := os.NewFile(uintptr(fd), filepath.Base(path))
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
 		_ = file.Close()

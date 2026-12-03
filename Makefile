@@ -2,8 +2,14 @@ WAILS_VERSION := v3.1.0
 WAILS := build/bin/wails3-$(WAILS_VERSION)
 FRONTEND_DEPS := frontend/node_modules/.package-lock.json
 MACOS_MIN_VERSION := 15.0
+FUSEDOCS_VERSION ?= 0.1.0
+HOST_OS := $(shell uname -s)
+CROSS_OUT := build/bin/cross
 
-.PHONY: bindings test frontend build package clean
+export FUSEDOCS_VERSION
+
+.PHONY: bindings test frontend frontend-assets build package package-macos package-windows \
+	package-linux package-all check-cross check-linux icons clean
 
 $(WAILS):
 	mkdir -p build/bin
@@ -19,15 +25,67 @@ bindings: $(WAILS)
 test:
 	go test ./...
 
-frontend: bindings $(FRONTEND_DEPS)
+# frontend-assets builds the embedded UI from the committed bindings. It runs
+# on any host; frontend also regenerates bindings first.
+frontend-assets: $(FRONTEND_DEPS)
 	npm run build --prefix frontend
+
+frontend: bindings frontend-assets
 
 build: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
 		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/fusedocs ./cmd/fusedocs
 
-package: build
+# Apple Silicon app bundle, ad-hoc signed and published to release/FuseDocs.app.
+package: package-macos
+
+package-macos: build
 	sh build/macos/package.sh
+
+# Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):
+# release/FuseDocs-windows-{amd64,arm64}.zip
+package-windows: frontend $(WAILS)
+	WAILS="$(WAILS)" sh build/windows/package.sh
+
+# Linux desktop tarballs: release/FuseDocs-linux-<arch>.tar.gz. On Linux with
+# libgtk-3-dev and libwebkit2gtk-4.1-dev this links GTK natively; elsewhere it
+# cross-compiles the CGO-free purego backend for amd64 and arm64.
+package-linux: frontend
+	sh build/linux/package.sh
+
+package-all: package-macos package-windows package-linux
+
+# Compiles every package and the full desktop app for Windows and Linux
+# without packaging. Output goes to build/bin/cross, which is ignored.
+check-cross: check-linux
+	@for arch in amd64 arm64; do \
+		echo "== windows/$$arch: vet and desktop build"; \
+		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go vet ./... || exit 1; \
+		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go build -tags production -trimpath -ldflags "-H windowsgui -s -w" \
+			-o $(CROSS_OUT)/windows-$$arch/FuseDocs.exe ./cmd/fusedocs || exit 1; \
+		file $(CROSS_OUT)/windows-$$arch/FuseDocs.exe; \
+	done
+
+check-linux:
+	@for arch in amd64 arm64; do \
+		echo "== linux/$$arch: vet (headless, no cgo)"; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go vet ./... || exit 1; \
+		echo "== linux/$$arch: vet and desktop build (purego GTK3/WebKit2GTK 4.1)"; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go vet -tags purego,gtk3 ./... || exit 1; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -tags production,purego,gtk3 -trimpath -ldflags "-s -w" \
+			-o $(CROSS_OUT)/linux-$$arch/fusedocs ./cmd/fusedocs || exit 1; \
+		file $(CROSS_OUT)/linux-$$arch/fusedocs; \
+	done
+	@if [ "$(HOST_OS)" = Linux ] && pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null; then \
+		echo "== linux/native: cgo GTK3 desktop build"; \
+		CGO_ENABLED=1 go build -tags production,gtk3 -trimpath -o $(CROSS_OUT)/linux-native/fusedocs ./cmd/fusedocs; \
+	else \
+		echo "== linux/native cgo build skipped: needs a Linux host with libgtk-3-dev and libwebkit2gtk-4.1-dev"; \
+	fi
+
+# Regenerates the macOS, Windows and Linux icons from build/icons/fusedocs.svg.
+icons:
+	sh build/icons/generate.sh
 
 clean:
 	rm -rf build/bin frontend/dist

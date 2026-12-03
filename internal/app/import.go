@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +14,6 @@ import (
 	"fusedocs/internal/store"
 	"fusedocs/internal/vault"
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 )
 
 // ImportDocument reads a user-selected desktop file. expectedVault is captured
@@ -42,11 +40,10 @@ func (w *Workspace) ImportDocument(ctx context.Context, folderID, sourcePath, ex
 func readImportSource(path string) ([]byte, error) {
 	// Open the selected path once. O_NOFOLLOW rejects a substituted symlink,
 	// while O_NONBLOCK ensures a substituted FIFO cannot hang the application.
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	file, err := openRegularNoFollow(path)
 	if err != nil {
 		return nil, invalid("could not open the selected document as a regular file")
 	}
-	file := os.NewFile(uintptr(fd), path)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {

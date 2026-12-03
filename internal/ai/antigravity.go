@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"fusedocs/internal/vault"
@@ -95,7 +94,7 @@ func (p acpProfile) command(path string, imagine bool) *exec.Cmd {
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Dir, cmd.Env, cmd.Stderr = p.workspace, childEnv(), io.Discard
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(cmd)
 	return cmd
 }
 
@@ -300,12 +299,12 @@ func (c *acpClient) close(cancelled bool) {
 	case <-wait:
 		return
 	case <-time.After(300 * time.Millisecond):
-		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		_ = signalProcessGroup(pid, false)
 	}
 	select {
 	case <-wait:
 	case <-time.After(300 * time.Millisecond):
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = signalProcessGroup(pid, true)
 		<-wait
 	}
 }

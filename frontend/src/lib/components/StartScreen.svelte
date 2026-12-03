@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { Check, FileText, FileUp, FolderOpen, Minus, X } from '@lucide/svelte'
+  import { Check, FileText, FileUp, FolderOpen, Minus, Trash2, X } from '@lucide/svelte'
+  import { errorMessage } from '../api/errors'
+  import type { Document } from '../api/workspace'
+  import { writing } from '../api/writing'
+  import { contextMenu } from '../stores/contextMenu.svelte'
+  import Modal from './Modal.svelte'
   import { t, uiLanguage } from '../i18n.svelte'
   import { providers } from '../ai/providers'
   import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
@@ -20,6 +25,33 @@
   const percent = $derived(new Intl.NumberFormat(uiLanguage, { style: 'percent' }))
   const checking = $derived(!assistant.harnesses && !assistant.detectionError)
   let usage = $state<HarnessUsage[]>()
+  let deleting = $state<Document | null>(null)
+  let busy = $state(false)
+  let deleteError = $state('')
+
+  function cardMenu(event: MouseEvent, item: Document) {
+    contextMenu.open(event, [
+      { label: 'Open', icon: FileText, disabled: studio.switching, run: () => studio.selectDocument(item.id) },
+      'divider',
+      { label: t('delete'), icon: Trash2, danger: true, run: () => { deleteError = ''; deleting = item } },
+    ])
+  }
+
+  async function confirmDelete() {
+    const item = deleting
+    if (!item || busy) return
+    busy = true
+    deleteError = ''
+    try {
+      await writing.DeleteDocument(item.id, item.version)
+      await studio.refresh()
+      deleting = null
+    } catch (cause) {
+      deleteError = errorMessage(cause)
+    } finally {
+      busy = false
+    }
+  }
 
   $effect(() => {
     usage = undefined
@@ -47,6 +79,17 @@
   </div>
 {/snippet}
 
+{#if deleting}
+  <Modal title={t('deleteItem')} onclose={() => { if (!busy) deleting = null }}>
+    <p><bdi>{deleting.title || t('untitled')}</bdi> · {t('confirmDelete')}</p>
+    <div class="toolbar">
+      <button disabled={busy} onclick={() => { deleting = null }}>{t('cancel')}</button>
+      <button class="danger" disabled={busy} onclick={() => void confirmDelete()}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
+    </div>
+    {#if deleteError}<p role="alert" class="error">{deleteError}</p>{/if}
+  </Modal>
+{/if}
+
 <div class="start-screen" data-import-zone>
   <div class="start-content">
     {#if studio.loading}
@@ -59,8 +102,8 @@
             {#each recent as item (item.id)}
               {@const preview = stripMarkdownPreview(item.body, 400)}
               <button type="button" class="recent-card" disabled={studio.switching}
-                onclick={() => void studio.selectDocument(item.id)}>
-                <FileText size={20} strokeWidth={1.65} />
+                onclick={() => void studio.selectDocument(item.id)} oncontextmenu={event => cardMenu(event, item)}>
+                <FileText size={18} strokeWidth={1.65} />
                 <strong dir="auto">{item.title || t('untitled')}</strong>
                 {#if preview}<span dir="auto">{preview}</span>{/if}
                 {#if Number.isFinite(Date.parse(item.updatedAt))}
@@ -74,8 +117,8 @@
       <section>
         <div class="start-heading">
           <h2>{t('startDocument')}</h2>
-          <button type="button" disabled={studio.switching || !studio.folder} onclick={onimport}>
-            <FileUp size={15} />{t('importDocument')}
+          <button type="button" class="ghost heading-action" disabled={studio.switching || !studio.folder} onclick={onimport}>
+            <FileUp size={14} strokeWidth={1.75} />{t('importDocument')}
           </button>
         </div>
         <StarterCards blank {oncreated} />
@@ -137,7 +180,7 @@
       <div class="status-row folder-row">
         {#if studio.folder}<bdi class="folder-path" title={studio.folder.path}>{studio.folder.path}</bdi>{/if}
         <button class="ghost" type="button" disabled={studio.switching} onclick={() => void studio.openFolder()}>
-          <FolderOpen size={15} />{t('openFolder')}
+          <FolderOpen size={14} strokeWidth={1.75} />{t('openFolder')}
         </button>
       </div>
     </div>
@@ -145,34 +188,48 @@
 </div>
 
 <style>
-  .start-screen { container-type: inline-size; min-block-size: 100%; }
-  .start-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .start-screen { container-type: inline-size; min-block-size: 100%; background: var(--paper); }
   .start-content {
     display: grid;
-    gap: 32px;
-    max-inline-size: 1120px;
+    gap: 36px;
+    max-inline-size: 1040px;
     margin-inline: auto;
-    padding: clamp(20px, 5cqi, 60px);
+    padding: clamp(28px, 6cqi, 72px) clamp(20px, 5cqi, 56px) 40px;
   }
-  section { display: grid; gap: 12px; }
-  h2 { font-size: 1.2rem; font-weight: 650; }
+  section { display: grid; gap: 14px; }
+  .start-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  h2 { font-size: .9375rem; font-weight: 650; letter-spacing: -.01em; color: var(--ink); }
+  .heading-action { min-block-size: 28px; padding-inline: 8px 10px; color: var(--muted); font-size: .8125rem; }
   .recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .recent-card {
     display: grid;
+    grid-template-rows: auto auto 1fr auto;
     align-content: start;
     justify-content: stretch;
-    justify-items: start;
+    justify-items: stretch;
     gap: 6px;
+    min-block-size: 148px;
     min-inline-size: 0;
     white-space: normal;
-    padding: 14px;
+    padding: 16px 16px 14px;
     text-align: start;
-    background: var(--glass);
+    background: var(--elevated);
     border: 1px solid var(--bezel);
-    border-radius: 8px;
-    box-shadow: var(--sheen);
+    border-radius: 12px;
+    box-shadow: var(--raise-1);
+    font-weight: 400;
+    transition: transform 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out;
   }
-  .recent-card strong { overflow-wrap: anywhere; font-size: 1.02rem; }
+  .recent-card:hover:not(:disabled) { background: var(--elevated); border-color: var(--field-line); box-shadow: var(--raise-2); transform: translateY(-1px); }
+  .recent-card :global(svg) { color: var(--quiet); margin-block-end: 4px; }
+  .recent-card strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .9375rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
   .recent-card span {
     display: -webkit-box;
     overflow: hidden;
@@ -180,29 +237,29 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow-wrap: anywhere;
-  }
-  .recent-card span, time, .recent-card :global(svg) { color: var(--muted); }
-  .recent-card span { font-size: .94rem; line-height: 1.65; }
-  time { font-size: .875rem; }
-  .start-status { background: var(--glass); border: 1px solid var(--bezel); border-radius: 8px; box-shadow: var(--sheen); }
-  .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 5px 8px; }
-  .status-row + .status-row { border-block-start: 1px solid var(--bezel); }
-  .folder-row button { margin-inline-start: auto; }
-  .status-row :global(button.provider) {
-    min-block-size: 28px;
-    gap: 5px;
-    padding-inline: 8px;
-    border: 1px solid var(--bezel);
-    border-radius: 999px;
+    color: var(--muted);
     font-size: .8125rem;
+    line-height: 1.6;
   }
+  .recent-card span:dir(rtl) { font-family: var(--writing-font); font-size: .9375rem; }
+  time { color: var(--quiet); font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .start-status {
+    overflow: hidden;
+    background: var(--chrome);
+    border: 1px solid var(--bezel);
+    border-radius: 12px;
+  }
+  .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 10px 12px; }
+  .status-row + .status-row { border-block-start: 1px solid var(--line); }
+  .folder-row { padding-block: 6px; }
+  .folder-row button { margin-inline-start: auto; min-block-size: 28px; padding-inline: 8px 10px; color: var(--muted); font-size: .8125rem; }
   .ready, .missing { display: inline-flex; }
-  .ready { color: light-dark(#27734f, #68bd92); }
-  .missing { color: var(--muted); }
+  .ready { color: var(--success); }
+  .missing { color: var(--quiet); }
   .stat { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
-  .provider-details { display: grid; gap: 6px; padding: 5px; font-size: .8125rem; }
+  .provider-details { display: grid; gap: 6px; padding: 6px; font-size: .8125rem; }
   .provider-details dl, .provider-details dd { margin: 0; }
-  .provider-details dl { display: grid; gap: 5px; }
+  .provider-details dl { display: grid; gap: 6px; }
   .provider-details dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .provider-details dt { color: var(--muted); }
   .provider-details button { justify-self: start; }
@@ -212,8 +269,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--muted);
-    font-size: .8125rem;
+    color: var(--quiet);
+    font-size: .75rem;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
-  @container (max-width: 470px) { .recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (max-width: 560px) { .recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (prefers-reduced-motion: reduce) { .recent-card { transition: none; } }
 </style>

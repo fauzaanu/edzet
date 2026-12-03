@@ -1,0 +1,19 @@
+{
+	"fixed": {
+		"file_version": "@VERSION4@",
+		"product_version": "@VERSION4@"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "@VERSION@",
+			"ProductVersion": "@VERSION@",
+			"CompanyName": "FuseDocs",
+			"FileDescription": "FuseDocs Dhivehi Writing Studio",
+			"InternalName": "FuseDocs",
+			"OriginalFilename": "FuseDocs.exe",
+			"LegalCopyright": "FuseDocs",
+			"ProductName": "FuseDocs",
+			"Comments": "Offline Dhivehi and Thaana writing studio"
+		}
+	}
+}

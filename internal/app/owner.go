@@ -5,10 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"fusedocs/internal/model"
-	"golang.org/x/sys/unix"
 )
 
 const ownerDescriptorName = "workspace-owner.json"
@@ -30,14 +28,9 @@ func AcquireOwner(dir string) (*OwnerLease, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	fd, err := unix.Open(filepath.Join(dir, "workspace-owner.lock"), unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	lock, err := lockOwnerFile(filepath.Join(dir, "workspace-owner.lock"))
 	if err != nil {
-		return nil, err
-	}
-	lock := os.NewFile(uintptr(fd), "workspace-owner.lock")
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		lock.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		if errors.Is(err, errOwnerLocked) {
 			return nil, &model.Error{Code: model.ErrBusy, Message: "FuseDocs workspace is already open in another process"}
 		}
 		return nil, err
@@ -66,24 +59,22 @@ func (l *OwnerLease) Publish(endpoint, token string) error {
 
 func ReadOwner(dir string) (OwnerDescriptor, error) {
 	var d OwnerDescriptor
-	fd, err := unix.Open(filepath.Join(dir, ownerDescriptorName), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := openRegularNoFollow(filepath.Join(dir, ownerDescriptorName))
 	if err != nil {
 		return d, err
 	}
-	f := os.NewFile(uintptr(fd), ownerDescriptorName)
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
 		return d, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 4096 ||
-		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	if !info.Mode().IsRegular() || !privateOwnedFile(info) || info.Size() > 4096 {
 		return d, errors.New("invalid workspace owner descriptor")
 	}
 	if err := json.NewDecoder(f).Decode(&d); err != nil || d.PID <= 0 {
 		return OwnerDescriptor{}, errors.New("invalid workspace owner descriptor")
 	}
-	if err := unix.Kill(d.PID, 0); err != nil {
+	if err := processAlive(d.PID); err != nil {
 		return OwnerDescriptor{}, err
 	}
 	return d, nil

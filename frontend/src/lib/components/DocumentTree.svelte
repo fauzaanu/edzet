@@ -1,8 +1,12 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, Ellipsis, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FilePlus, FileText, FileUp, Folder as FolderIcon, FolderInput,
+    FolderOpen, FolderPlus, Pencil, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
-  import { DocumentKind, record, workspace, type Document, type Folder } from '../api/workspace'
+  import { exportDocument } from '../api/exports'
+  import { DocumentKind, ExportFormat, record, workspace, type Document, type Folder } from '../api/workspace'
+  import { hooks } from '../plugins/core.svelte'
+  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -10,6 +14,11 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
+
+  let { onimport, onexported }: {
+    onimport: () => void
+    onexported?: (file: { path: string; filename: string }) => void
+  } = $props()
 
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
   type Action = 'manage' | 'delete'
@@ -22,6 +31,16 @@
   let collapsed = $state<Record<string, boolean>>({})
   let busy = $state(false)
   let error = $state('')
+  let filtering = $state(false)
+  let query = $state('')
+  let filterInput = $state<HTMLInputElement>()
+  let treeRoot = $state<HTMLElement>()
+  const needle = $derived(query.trim().toLocaleLowerCase())
+  const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
+  const visibleDocuments = (parent: string | null) => studio.documents
+    .filter(item => item.folderId === parent && matches(item.title || t('untitled')))
+  const visibleFolders = $derived(studio.folders.filter(folder => !needle || matches(folder.name)
+    || studio.documents.some(item => item.folderId === folder.id && matches(item.title || t('untitled')))))
 
   const actionTitles = $derived({
     manage: t('manage'),
@@ -194,10 +213,103 @@
   let orderIndex = $derived(target ? siblings(target).findIndex(item => item.id === target?.row.id) : -1)
   let orderLength = $derived(target ? siblings(target).length : 0)
   let targetName = $derived(target?.type === 'document' ? target.row.title : target?.row.name)
+
+  async function toggleFilter() {
+    filtering = !filtering
+    if (!filtering) {
+      query = ''
+      return
+    }
+    await tick()
+    filterInput?.focus()
+  }
+
+  /** Moves focus between visible rows with the arrow keys. */
+  function navigate(event: KeyboardEvent) {
+    const current = event.target
+    if (!(current instanceof HTMLElement) || !current.matches('.tree-item') || !treeRoot) return
+    const items = [...treeRoot.querySelectorAll<HTMLElement>('.tree-item')]
+    const index = items.indexOf(current)
+    const folder = current.dataset.folder
+    let next: number | undefined
+    if (event.key === 'ArrowDown') next = index + 1
+    else if (event.key === 'ArrowUp') next = index - 1
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = items.length - 1
+    else if (folder && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+      event.preventDefault()
+      collapsed[folder] = event.key === 'ArrowLeft'
+      return
+    } else if (event.key === 'F2') {
+      event.preventDefault()
+      const row = folder ? studio.folders.find(item => item.id === folder) : studio.documents.find(item => item.id === current.dataset.document)
+      if (row) void beginRename(folder ? { type: 'folder', row: row as Folder } : { type: 'document', row: row as Document })
+      return
+    }
+    if (next === undefined) return
+    event.preventDefault()
+    items[Math.max(0, Math.min(next, items.length - 1))]?.focus()
+  }
+
+  async function exportFrom(document: Document, format: ExportFormat) {
+    error = ''
+    try {
+      if (editor.draft?.document.id === document.id && !await editor.flush()) {
+        error = editor.error || t('resolveBeforeExport')
+        return
+      }
+      const result = await exportDocument(document.id, format)
+      if (result.cancelled || !result.path) return
+      const file = { path: result.path, filename: result.filename }
+      onexported?.(file)
+      void hooks.doAction('export:after', { documentId: document.id, format, ...file })
+    } catch (cause) {
+      error = errorMessage(cause)
+    }
+  }
+
+  function documentMenu(event: MouseEvent, document: Document) {
+    const item: Target = { type: 'document', row: document }
+    contextMenu.open(event, [
+      { label: 'Open', icon: FileText, disabled: studio.switching, run: () => select(document.id) },
+      { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
+      'divider',
+      { label: 'Export Markdown', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
+      { label: 'Export Word', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
+      { label: 'Export PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
+      'divider',
+      { label: 'Move…', icon: FolderInput, disabled: busy, run: () => open('manage', item, document.folderId ?? '') },
+      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: () => open('delete', item) },
+    ])
+  }
+
+  function folderMenu(event: MouseEvent, folder: Folder) {
+    const item: Target = { type: 'folder', row: folder }
+    contextMenu.open(event, [
+      { label: t('newDocument'), icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
+      { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
+      { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
+      'divider',
+      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: () => open('delete', item) },
+    ])
+  }
+
+  function spaceMenu(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest('.tree-row')) return
+    const ready = !!studio.project && !busy && !studio.switching
+    contextMenu.open(event, [
+      { label: t('newDocument'), icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
+      { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
+      'divider',
+      { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
+      { label: t('openFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
+    ] satisfies MenuEntry[])
+  }
 </script>
 
 {#snippet inlineRename(value: string)}
-  <input class="tree-rename" bind:this={renameInput} {value} lang="dv" dir="auto" aria-label={renameLabel}
+  <input class="tree-rename" bind:this={renameInput} {value} dir="auto" aria-label={renameLabel}
     onblur={event => finishRename(event.currentTarget.value)}
     onkeydown={event => {
       if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
@@ -210,46 +322,57 @@
 {/snippet}
 
 {#snippet documents(parent: string | null)}
-  {#each studio.documents.filter(item => item.folderId === parent) as document (document.id)}
-    <li class="tree-row" class:current={editor.draft?.document.id === document.id}>
+  {#each visibleDocuments(parent) as document (document.id)}
+    {@const title = document.title || t('untitled')}
+    <li class="tree-row" class:current={editor.draft?.document.id === document.id}
+      oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-      <button class="tree-item" aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
-        onclick={() => void select(document.id)}
-        ondblclick={() => void beginRename({ type: 'document', row: document })}>
-        <FileText size={15} strokeWidth={1.75} /><bdi>{document.title || t('untitled')}</bdi>
-      </button>
+        <button class="tree-item" data-document={document.id} title={title}
+          aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
+          onclick={() => void select(document.id)}
+          ondblclick={() => void beginRename({ type: 'document', row: document })}>
+          <span class="chevron-spacer" aria-hidden="true"></span><FileText size={14} strokeWidth={1.75} /><bdi>{title}</bdi>
+        </button>
+        <span class="tree-actions">
+          <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel + ' · ' + title}
+            onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={13} strokeWidth={1.75} /></button>
+          <button class="icon tree-menu" disabled={busy} title={t('delete')} aria-label={t('delete') + ' · ' + title}
+            onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={13} strokeWidth={1.75} /></button>
+        </span>
       {/if}
-      <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
-        onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={14} strokeWidth={1.75} /></button>
-      <button class="icon tree-menu" title={t('manageDocument')} aria-label={t('manageDocument') + ' · ' + (document.title || t('untitled'))}
-        onclick={() => open('manage', { type: 'document', row: document }, document.folderId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
     </li>
   {/each}
 {/snippet}
 
 {#snippet tree()}
-  <ul class="tree-branch">
-    {#each studio.folders as folder (folder.id)}
+  <ul class="tree-branch" role="presentation">
+    {#each visibleFolders as folder (folder.id)}
+      {@const expanded = !collapsed[folder.id] || !!needle}
       <li data-import-folder={folder.id}>
-        <div class="tree-row">
+        <div class="tree-row" oncontextmenu={event => folderMenu(event, folder)} role="presentation">
           {#if renaming?.row.id === folder.id}
             {@render inlineRename(folder.name)}
           {:else}
-          <button class="tree-item" aria-expanded={!collapsed[folder.id]} onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}>
-            {#if collapsed[folder.id]}<FolderIcon size={15} strokeWidth={1.75} />{:else}<FolderOpen size={15} strokeWidth={1.75} />{/if}<bdi>{folder.name}</bdi>
-          </button>
+            <button class="tree-item" data-folder={folder.id} aria-expanded={expanded} title={folder.name}
+              onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}
+              ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
+              {#if expanded}<ChevronDown class="chevron" size={12} strokeWidth={2} />{:else}<ChevronRight class="chevron" size={12} strokeWidth={2} />{/if}
+              {#if expanded}<FolderOpen size={14} strokeWidth={1.75} />{:else}<FolderIcon size={14} strokeWidth={1.75} />{/if}<bdi>{folder.name}</bdi>
+            </button>
+            <span class="tree-actions">
+              <button class="icon tree-menu" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
+                onclick={() => void createInTree('document', folder.id)}><FilePlus size={13} strokeWidth={1.75} /></button>
+              <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel + ' · ' + folder.name}
+                onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={13} strokeWidth={1.75} /></button>
+              <button class="icon tree-menu" disabled={busy} title={t('delete')} aria-label={t('delete') + ' · ' + folder.name}
+                onclick={() => open('delete', { type: 'folder', row: folder })}><Trash2 size={13} strokeWidth={1.75} /></button>
+            </span>
           {/if}
-          <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel}
-            onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={14} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-            onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" title={t('manageFolder')} aria-label={t('manageFolder') + ' · ' + folder.name}
-            onclick={() => open('manage', { type: 'folder', row: folder }, folder.parentId ?? '')}><Ellipsis size={16} strokeWidth={1.75} /></button>
         </div>
-        {#if !collapsed[folder.id]}
-          <ul class="tree-branch">{@render documents(folder.id)}</ul>
+        {#if expanded}
+          <ul class="tree-branch" role="presentation">{@render documents(folder.id)}</ul>
         {/if}
       </li>
     {/each}
@@ -258,43 +381,63 @@
 {/snippet}
 
 <div class="document-tree">
-  <div class="tree-workspace">
+  <div class="tree-header">
     <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
       triggerClass="ghost vault-trigger" width="17rem" disabled={busy || studio.switching}>
       {#snippet trigger()}
-        <FolderIcon size={16} strokeWidth={1.75} /><bdi>{studio.folder?.name ?? t('folder')}</bdi>
+        <bdi>{studio.folder?.name ?? t('folder')}</bdi><ChevronDown size={12} strokeWidth={2} />
       {/snippet}
       {#snippet children(close)}
         <div class="vault-menu">
-          <button class="ghost" onclick={() => { close(); void studio.openFolder() }}>
-            <FolderOpen size={16} strokeWidth={1.75} /> {t('openFolder')}
+          <button class="ghost popover-row" onclick={() => { close(); void studio.openFolder() }}>
+            <FolderOpen size={15} strokeWidth={1.75} /> {t('openFolder')}…
           </button>
           {#if studio.recentFolders.length}
             <span class="vault-label">{t('recentFolders')}</span>
             {#each studio.recentFolders as path (path)}
-              <button class="ghost" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
+              <button class="ghost popover-row" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
                 onclick={() => { close(); void studio.openFolder(path) }}>
                 <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
               </button>
             {/each}
           {/if}
-          <button class="ghost" onclick={() => { close(); void studio.refreshFolder() }}>
-            <RefreshCw size={16} strokeWidth={1.75} /> {t('refreshFolder')}
-          </button>
         </div>
       {/snippet}
     </Popover>
+    <div class="tree-tools">
+      <button class="ghost icon" type="button" disabled={busy || !studio.project} title={t('createDocument')} aria-label={t('createDocument')}
+        onclick={() => void createInTree('document')}><FilePlus size={14} strokeWidth={1.75} /></button>
+      <button class="ghost icon" type="button" disabled={busy || !studio.project} title={t('createFolder')} aria-label={t('createFolder')}
+        onclick={() => void createInTree('folder')}><FolderPlus size={14} strokeWidth={1.75} /></button>
+      <button class="ghost icon" type="button" disabled={busy || studio.switching || !studio.folder} title={t('importDocument')} aria-label={t('importDocument')}
+        onclick={onimport}><FileUp size={14} strokeWidth={1.75} /></button>
+      <button class="ghost icon" type="button" aria-pressed={filtering} title="Filter files" aria-label="Filter files"
+        onclick={() => void toggleFilter()}><Search size={14} strokeWidth={1.75} /></button>
+      <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder} title={t('refreshFolder')} aria-label={t('refreshFolder')}
+        onclick={() => void studio.refreshFolder()}><RefreshCw size={13} strokeWidth={1.75} /></button>
+    </div>
   </div>
-  {#if studio.project}
-    <div class="tree-add">
-      <button disabled={busy} onclick={() => void createInTree('document')} title={t('createDocument')}><Plus size={15} strokeWidth={1.75} /> {t('document')}</button>
-      <button disabled={busy} onclick={() => void createInTree('folder')} title={t('createFolder')}><FolderPlus size={15} strokeWidth={1.75} /> {t('folder')}</button>
+  {#if filtering}
+    <div class="tree-filter">
+      <Search size={13} strokeWidth={1.75} aria-hidden="true" />
+      <input bind:this={filterInput} bind:value={query} dir="auto" placeholder="Filter files" aria-label="Filter files"
+        onkeydown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); void toggleFilter() }
+          if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.tree-item')?.focus() }
+        }} />
+      {#if query}
+        <button class="ghost icon" type="button" aria-label="Clear filter" title="Clear filter" onclick={() => { query = ''; filterInput?.focus() }}><X size={12} /></button>
+      {/if}
     </div>
   {/if}
 
-  <div class="tree-scroll">
+  <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
+  <div class="tree-scroll" bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
     {#if studio.project}{@render tree()}{/if}
-    {#if error && !action}<p role="alert" class="error">{error}</p>{/if}
+    {#if needle && !visibleFolders.length && !visibleDocuments(null).length}
+      <p class="tree-empty">No matching files</p>
+    {/if}
+    {#if error && !action}<p role="alert" class="error tree-error">{error}</p>{/if}
   </div>
   <SidebarUsage />
 </div>
@@ -302,8 +445,8 @@
 {#if action}
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
     {#if action === 'manage' && target}
-      <p dir="auto">{targetName}</p>
       {@const item = target}
+      <p class="manage-target" dir="auto">{targetName}</p>
       {#if item.type === 'document'}
         <label>{t('destinationFolder')}
           <select dir="auto" bind:value={destination}>
@@ -316,17 +459,16 @@
       {/if}
       <div class="toolbar">
         {#if item.type === 'document'}
-          <button disabled={busy || (destination || null) === item.row.folderId}
+          <button class="primary" disabled={busy || (destination || null) === item.row.folderId}
             onclick={() => void move()}>{t('move')}</button>
         {/if}
         <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
         <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
       </div>
-      <button class="danger" disabled={busy} onclick={() => { action = 'delete' }}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
     {:else if action === 'delete'}
       <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' ' + t('andContents') : ''} · {t('confirmDelete')}</p>
       <div class="toolbar">
-        <button disabled={busy} onclick={() => { action = 'manage' }}>{t('back')}</button>
+        <button disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
         <button class="danger" disabled={busy} onclick={() => void remove()}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
       </div>
     {/if}
@@ -335,14 +477,57 @@
 {/if}
 
 <style>
-  .document-tree { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; }
-  .tree-workspace, .tree-add { flex: none; }
-  .tree-scroll { flex: 1; min-block-size: 0; overflow: auto; }
-  .tree-workspace :global(.vault-trigger) { inline-size: 100%; justify-content: start; min-inline-size: 0; font-weight: 650; }
-  .vault-menu { display: grid; gap: 2px; }
-  .vault-menu button { inline-size: 100%; justify-content: start; min-inline-size: 0; }
+  .document-tree { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
+  .tree-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-block-size: 30px;
+    padding-inline: 2px 0;
+    margin-block-end: 2px;
+  }
+  .tree-header :global(.vault-trigger) {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 26px;
+    justify-content: start;
+    gap: 4px;
+    padding-inline: 6px;
+    border-radius: 6px;
+    font-size: .8125rem;
+    font-weight: 650;
+  }
+  .tree-header :global(.vault-trigger svg) { color: var(--quiet); }
+  .tree-header :global(bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-tools { display: flex; flex: none; gap: 0; }
+  .tree-tools button { inline-size: 24px; min-block-size: 24px; border-radius: 5px; color: var(--quiet); }
+  .tree-tools button:hover:not(:disabled) { color: var(--ink); }
+  .tree-tools button[aria-pressed="true"] { color: var(--accent); background: var(--selection); }
+  .tree-filter {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 2px 6px;
+    padding-inline: 8px 3px;
+    border: 1px solid var(--field-line);
+    border-radius: 7px;
+    background: var(--paper);
+    color: var(--quiet);
+  }
+  .tree-filter:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px var(--selection); }
+  .tree-filter input { flex: 1; min-block-size: 26px; padding: 0; background: transparent; font-size: .8125rem; color: var(--ink); }
+  .tree-filter input:focus-visible { box-shadow: none; }
+  .tree-filter button { inline-size: 20px; min-block-size: 20px; }
+  .tree-scroll { flex: 1; min-block-size: 0; overflow: auto; padding-block-end: 8px; scrollbar-width: thin; }
+  .tree-empty { padding: 8px 10px; color: var(--quiet); font-size: .8125rem; }
+  .tree-error { padding: 6px 8px; font-size: .8125rem; }
+  .vault-menu { display: grid; gap: 1px; }
+  .vault-menu button { min-inline-size: 0; }
   .vault-menu button[aria-current] { background: var(--hover); }
-  .vault-label { padding: 6px 8px 2px; color: var(--quiet); font-size: 0.8rem; }
-  .vault-menu bdi, .tree-workspace :global(bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tree-rename { flex: 1; min-inline-size: 0; padding-inline: 6px; }
+  .vault-menu bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vault-label { padding: 8px 8px 3px; color: var(--quiet); font-size: .6875rem; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
+  .tree-rename { flex: 1; min-inline-size: 0; min-block-size: 26px; padding-inline: 8px; font-size: .8125rem; border: 1px solid var(--focus-ring); background: var(--paper); }
+  .manage-target { font-weight: 600; }
 </style>

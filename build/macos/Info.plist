@@ -42,6 +42,8 @@
   <string>FuseDocs</string>
   <key>CFBundleExecutable</key>
   <string>fusedocs</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>app.fusedocs.studio</string>
   <key>CFBundleInfoDictionaryVersion</key>

@@ -59,7 +59,7 @@
   <div class="starter-grid" aria-busy={busy}>
     {#if blank}
       <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create()}>
-        <FilePlus size={20} strokeWidth={1.65} />
+        <FilePlus size={18} strokeWidth={1.65} />
         <strong>{t('blankPage')}</strong>
         <span>{t('emptyDocument')}</span>
       </button>
@@ -67,7 +67,7 @@
     {#each studio.templates as template (template.id)}
       {@const Icon = templateIcon(template)}
       <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create(template)}>
-        <Icon size={20} strokeWidth={1.65} />
+        <Icon size={18} strokeWidth={1.65} />
         <strong dir="auto">{template.name}</strong>
         <span dir="auto">{stripMarkdownPreview(template.content?.body ?? '') || t('emptyDocument')}</span>
       </button>
@@ -84,31 +84,32 @@
     justify-content: stretch;
     justify-items: start;
     gap: 5px;
-    min-block-size: 122px;
+    min-block-size: 112px;
     min-inline-size: 0;
     white-space: normal;
-    padding: 14px;
+    padding: 16px;
     text-align: start;
-    background: var(--glass);
-    backdrop-filter: blur(12px);
+    background: var(--elevated);
     border: 1px solid var(--bezel);
-    border-radius: 8px;
-    box-shadow: var(--sheen);
-    transition: transform 120ms ease, background 120ms ease;
+    border-radius: 12px;
+    box-shadow: var(--raise-1);
+    font-weight: 400;
+    transition: transform 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out;
   }
-  .starter-card :global(svg), .starter-card span { color: var(--muted); }
-  .starter-card:is(:hover, :focus-visible):not(:disabled) { transform: translateY(-1px); background: var(--hover); }
+  .starter-card :global(svg) { margin-block-end: 6px; color: var(--accent); }
+  .starter-card span { color: var(--muted); }
+  .starter-card:hover:not(:disabled) { background: var(--elevated); border-color: var(--field-line); box-shadow: var(--raise-2); transform: translateY(-1px); }
   .starter-card strong, .starter-card span { overflow-wrap: anywhere; }
-  .starter-card strong { font-size: 1.02rem; }
+  .starter-card strong { font-size: .9375rem; font-weight: 600; color: var(--ink); }
   .starter-card span {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    font-size: .94rem;
-    line-height: 1.65;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: .8125rem;
+    line-height: 1.55;
   }
-  @container (max-width: 470px) { .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (max-width: 560px) { .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .starter-card { transition: none; } }
 </style>

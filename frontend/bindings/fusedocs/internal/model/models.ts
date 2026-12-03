@@ -307,9 +307,14 @@ export enum SettingKey {
     $zero = "",
 
     SettingFontFamily = "fontFamily",
+    SettingUIFontFamily = "uiFontFamily",
     SettingCustomFonts = "customFonts",
     SettingFontSize = "fontSize",
     SettingLineHeight = "lineHeight",
+
+    /**
+     * SettingPhoneticTyping is still read from older workspaces.
+     */
     SettingPhoneticTyping = "phoneticTyping",
     SettingTheme = "theme",
     SettingDefaultHarness = "defaultHarness",

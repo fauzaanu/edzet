@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode"
 	"unicode/utf8"
 
@@ -218,14 +217,7 @@ func (d *Disk) Key(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return diskKey(info), nil
-}
-
-func diskKey(info fs.FileInfo) string {
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
-	}
-	return ""
+	return d.fileKey(path, info), nil
 }
 
 func (d *Disk) Scan() ([]Entry, error) {

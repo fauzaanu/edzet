@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -380,14 +379,8 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 }
 
 func configureProcess(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	setProcessGroup(cmd)
+	cmd.Cancel = func() error { return signalProcessGroup(cmd.Process.Pid, true) }
 	cmd.WaitDelay = 2 * time.Second
 }
 

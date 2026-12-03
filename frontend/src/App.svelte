@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { FileUp } from '@lucide/svelte'
   import { t } from './lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import Setup from './lib/modals/Setup.svelte'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
+  import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import ExportToast from './lib/components/ExportToast.svelte'
@@ -22,6 +22,7 @@
   import { plugins } from './lib/plugins/runtime.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
+  import Settings from './lib/modals/Settings.svelte'
   import Style from './lib/modals/Style.svelte'
   import Templates from './lib/modals/Templates.svelte'
   import type { OutlineHeading } from './lib/markdown'
@@ -57,7 +58,7 @@
     ...docks.filter(item => item.side === 'right'),
   ])
   const titles = $derived({
-    style: t('stylesAndRegisters'),
+    settings: t('settings'), style: t('stylesAndRegisters'),
     templates: t('templates'), setup: t('aiSetup'), plugins: t('plugins'), conflict: t('reviewChanges'),
   })
 
@@ -239,9 +240,13 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcuts} />
+<svelte:window onkeydown={shortcuts} oncontextmenu={event => {
+  // Text fields keep the native editing menu; other surfaces offer their own menus.
+  if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
+}} />
 
 <div class="app" lang="en" dir="ltr" data-theme={settings.appearance.theme}
+  style:--ui-font={settings.uiFontStack}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
@@ -295,16 +300,8 @@
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
             <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title} ondrag={startDrag} ondragend={endDrag}>
-              {#snippet headerAction()}
-                {#if item.id === 'files'}
-                  <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder}
-                    title={t('importDocument')} aria-label={t('importDocument')} onclick={() => void importDocuments()}>
-                    <FileUp size={15} />
-                  </button>
-                {/if}
-              {/snippet}
               {#if item.id === 'files'}
-                <DocumentTree />
+                <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
               {:else if item.id === 'outline'}
                 <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
               {:else if pluginPanel}
@@ -321,9 +318,12 @@
 
   <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
 
+  <ContextMenu />
+
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'style'}<Style />
+      {#if panel === 'settings'}<Settings />
+      {:else if panel === 'style'}<Style />
       {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
       {:else if panel === 'setup'}<Setup focusHarness={setupFocusHarness} />
       {:else if panel === 'plugins'}<Plugins />

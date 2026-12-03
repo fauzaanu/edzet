@@ -20,13 +20,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"fusedocs/internal/vault"
 
 	"github.com/google/uuid"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -66,18 +64,13 @@ func validOpenRouterKey(key string) bool {
 }
 
 func (p *openRouter) key() string {
-	fd, err := unix.Open(p.keyPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := openNoFollow(p.keyPath)
 	if err != nil {
 		return ""
 	}
-	f := os.NewFile(uintptr(fd), openRouterKeyFile)
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > openRouterKeyLimit {
-		return ""
-	}
-	stat := info.Sys().(*syscall.Stat_t)
-	if stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+	if err != nil || !info.Mode().IsRegular() || !privateOwnedFile(info) || info.Size() > openRouterKeyLimit {
 		return ""
 	}
 	value, err := io.ReadAll(io.LimitReader(f, openRouterKeyLimit+1))

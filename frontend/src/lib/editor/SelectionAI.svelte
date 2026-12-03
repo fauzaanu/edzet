@@ -6,7 +6,7 @@
   import type { SelectionAction } from '../ai/InlineReview.svelte'
   import { translationLanguages, t } from '../i18n.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { registerLabel, registerNames } from './registers'
+  import { addsInstructions, registers, tone } from './registers'
 
   let { pending, onrun }: { pending: boolean; onrun: (action: SelectionAction, choice?: AIChoice) => void } = $props()
 
@@ -18,10 +18,7 @@
   let harness = $derived(provider ?? assistant.defaultProvider)
   let selected = $derived(model ?? (harness ? assistant.selectedModel(harness) : ''))
   $effect(() => { if (harness) void assistant.discover(harness) })
-  const profiles = $derived(studio.styles.filter(profile => {
-    const names = registerNames[profile.register]
-    return !names || profile.name !== names.dv || !!profile.instructions.trim()
-  }))
+  const profiles = $derived(studio.styles.filter(addsInstructions))
 
   onMount(() => input.focus({ preventScroll: true }))
 
@@ -72,19 +69,19 @@
   <div class="action-group" role="group" aria-label={t('rewriteStyle')}>
     <span>{t('rewriteStyle')}</span>
     <div class="choices">
-      {#each Object.values(registerNames) as names (names.en)}
-        <button class="ghost" type="button" title={registerLabel(names)}
+      {#each registers as item (item.id)}
+        <button class="ghost" type="button" title={'Rewrite in ' + item.tone}
           aria-disabled={pending} onmousedown={event => event.preventDefault()}
-          onclick={() => rewrite('Rewrite the selection in Dhivehi Thaana using the ' + names.dv +
-            ' (' + names.en + ') register. Use this register in place of the document’s default style.')}>{names.en}</button>
+          onclick={() => rewrite('Rewrite the selection in ' + item.tone + ', keeping its language. ' +
+            'Use this tone in place of the document’s default style.')}>{item.label}</button>
       {/each}
       {#each profiles as profile (profile.id)}
-        {@const names = registerNames[profile.register]}
-        <button class="ghost" type="button" dir="auto" title={names ? registerLabel(names) : undefined}
+        {@const style = tone(profile.register)}
+        <button class="ghost" type="button" dir="auto" title={style ? profile.name + ' · ' + style.label : profile.name}
           aria-disabled={pending} onmousedown={event => event.preventDefault()}
           onclick={() => rewrite('Rewrite the selection using the style profile ' + profile.name +
-            ', in place of the document’s default style.' + (names ? ' Use the Dhivehi register ' + names.dv +
-            ' (' + names.en + ').' : '') + (profile.instructions.trim() ? '\n' + profile.instructions : ''))}>
+            ', in place of the document’s default style, keeping its language.' + (style ? ' Use ' + style.tone + '.' : '') +
+            (profile.instructions.trim() ? '\n' + profile.instructions : ''))}>
           {profile.name}
         </button>
       {/each}

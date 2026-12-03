@@ -1,14 +1,13 @@
 <script lang="ts">
-  import { t, uiDirection, uiLanguage } from '../i18n.svelte'
-  import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Puzzle, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
+  import { t } from '../i18n.svelte'
+  import { Bold, ClipboardPaste, Code, Copy, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Puzzle, Quote, Scissors, Slash, Sparkles, Strikethrough, TextSelect } from '@lucide/svelte'
+  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
-  import { writingView } from './viewMode.svelte'
   import { settings } from '../stores/settings.svelte'
-  import { toThaana } from './phonetic'
   import { readSelection, type TextSelection } from './selection'
   import { formatSelection, type Format } from './formatting'
   import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
@@ -115,7 +114,6 @@
   let bubbleWidth = $state(0)
   let bubbleHeight = $state(0)
   let frame = 0
-  let language = $derived(writingView.direction === 'rtl' ? 'dv' : 'en')
   const apple = /Mac|iPhone|iPad/.test(navigator.platform)
   const command = apple ? '⌘' : 'Ctrl+'
   const shift = apple ? '⇧' : 'Shift+'
@@ -218,7 +216,7 @@
     closeCommand(false)
     closeSelectionAI(false)
     anchor = slashAnchor = slash = null
-    undo = typed = null
+    undo = null
     dismissed = true
     movingFocus = true
     editing = block
@@ -280,7 +278,7 @@
     closeSelectionAI(false)
     anchor = slashAnchor = slash = null
     editing = null
-    undo = typed = null
+    undo = null
   }
 
   async function exitBlock() {
@@ -296,7 +294,7 @@
     await tick()
     const focus = document.activeElement
     if (!movingFocus && !composing && !importingMedia && !inline && !commandDraft &&
-      focus !== canvas && !bubble?.contains(focus)) endEdit()
+      focus !== canvas && !bubble?.contains(focus) && !focus?.closest('.context-menu')) endEdit()
     queuePosition()
   }
 
@@ -355,9 +353,7 @@
     }
     return false
   }
-  let typed: { latin: string; start: number; end: number; value: string } | null = null
   let undo: { before: string; after: string; selection: TextSelection } | null = null
-  let performingConversion = false
   let replacing = false
 
   function input(event: Event) {
@@ -367,10 +363,7 @@
       composingValue = canvas.value
       return
     }
-    if (!performingConversion) {
-      typed = null
-      undo = null
-    }
+    undo = null
     acceptInput(canvas.value)
     syncSlash(true)
     if (slash?.action && inputType === 'insertText' && data === ' ') beginCommand(slash, slash.action)
@@ -398,43 +391,12 @@
       event.preventDefault()
       return
     }
-    const character = event.data
-    if (readOnly || !settings.preferences.phoneticTyping || composing || event.isComposing
-      || event.inputType !== 'insertText' || !character || !/^[a-z]$/i.test(character) || !event.cancelable) {
-      typed = null
-      return
-    }
-    const selection = readSelection(canvas)
-    const before = canvas.value
-    // Slash syntax uses literal CLI identifiers even with phonetic typing enabled.
-    if (slashAt(before, selection.start)) {
-      typed = null
-      return
-    }
-    const adjacent = typed && typed.value === before && selection.start === selection.end && selection.start === typed.end
-    const start = adjacent && typed ? typed.start : selection.start
-    const latin = (adjacent && typed ? typed.latin : '') + character
-    const converted = toThaana(latin)
-    event.preventDefault()
-    canvas.setSelectionRange(start, selection.end)
-    performingConversion = true
-    // WebKit's editing command registers the replacement with native Undo.
-    const inserted = document.execCommand('insertText', false, converted)
-    performingConversion = false
-    if (!inserted) {
-      canvas.setRangeText(converted, start, selection.end, 'end')
-      undo = { before, after: canvas.value, selection }
-    } else {
-      undo = null
-    }
-    typed = { latin, start, end: start + converted.length, value: canvas.value }
-    acceptInput(canvas.value)
   }
 
   async function undoFallback() {
     if (!undo) return
     const { before, selection } = undo
-    undo = typed = null
+    undo = null
     acceptInput(before)
     await tick()
     canvas.setSelectionRange(selection.start, selection.end, selection.direction)
@@ -481,7 +443,7 @@
   function replaceText(edit: ReturnType<typeof formatSelection>) {
     const selection = readSelection(canvas)
     const before = canvas.value
-    undo = typed = null
+    undo = null
     canvas.focus({ preventScroll: true })
     canvas.setSelectionRange(edit.start, edit.end)
     replacing = true
@@ -587,7 +549,7 @@
       return
     }
     if (block.token === 'table') {
-      const column = writingView.direction === 'rtl' ? 'ކޮލަމް' : 'Column'
+      const column = 'Column'
       const table = `| ${column} 1 | ${column} 2 | ${column} 3 |\n| --- | --- | --- |\n|  |  |  |`
       insertBlock(start, end, table, 2, 2 + column.length + 2)
       alignBlockToCaret()
@@ -885,6 +847,70 @@
     if (anchor) selectionAI = { source: canvas.value, caret }
   }
 
+  /** Inserts text at the caret through the native editing path so Undo keeps working. */
+  function insertAtCaret(text: string) {
+    if (readOnly || composing || canvas.matches(':disabled')) return
+    canvas.focus({ preventScroll: true })
+    if (!document.execCommand('insertText', false, text)) {
+      const { start, end } = readSelection(canvas)
+      canvas.setRangeText(text, start, end, 'end')
+      acceptInput(canvas.value)
+      syncSlash(true)
+    }
+  }
+
+  function canvasMenu(event: MouseEvent) {
+    const selection = readSelection(canvas)
+    const selected = selection.start !== selection.end
+    const editable = !readOnly && !canvas.matches(':disabled') && !inline
+    const restore = () => {
+      canvas.focus({ preventScroll: true })
+      canvas.setSelectionRange(selection.start, selection.end, selection.direction)
+    }
+    contextMenu.open(event, [
+      { label: 'Cut', icon: Scissors, shortcut: command + 'X', disabled: !selected || !editable, run: async () => {
+        await navigator.clipboard.writeText(selection.text)
+        restore()
+        if (!document.execCommand('delete')) {
+          canvas.setRangeText('', selection.start, selection.end, 'end')
+          acceptInput(canvas.value)
+        }
+      } },
+      { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !selected, run: () => navigator.clipboard.writeText(selection.text) },
+      { label: 'Paste', icon: ClipboardPaste, shortcut: command + 'V', disabled: !editable, run: async () => {
+        const text = await navigator.clipboard.readText()
+        restore()
+        if (text) insertAtCaret(text)
+      } },
+      { label: 'Select all', icon: TextSelect, shortcut: command + 'A', run: () => { canvas.focus({ preventScroll: true }); canvas.select() } },
+      'divider',
+      ...(selected && editable ? [
+        { label: t('bold'), icon: Bold, shortcut: command + 'B', run: () => { restore(); formatText('bold') } },
+        { label: t('italic'), icon: Italic, shortcut: command + 'I', run: () => { restore(); formatText('italic') } },
+        { label: t('highlight'), icon: Highlighter, shortcut: command + shift + 'H', run: () => { restore(); formatText('highlight') } },
+        'divider',
+        { label: 'Ask AI', icon: Sparkles, shortcut: command + 'J', run: async () => { restore(); await tick(); openSelectionAI() } },
+      ] satisfies MenuEntry[] : []),
+      ...(editable && !selected ? [
+        { label: 'Insert command', icon: Slash, shortcut: '/', run: () => { restore(); insertAtCaret('/') } },
+      ] satisfies MenuEntry[] : []),
+    ], () => void checkBlur())
+  }
+
+  function previewMenu(event: MouseEvent) {
+    if (event.target === canvas || interactive(event.target)) return
+    const text = window.getSelection()?.toString() ?? ''
+    contextMenu.open(event, [
+      { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !text, run: () => navigator.clipboard.writeText(text) },
+      { label: 'Select all', icon: TextSelect, shortcut: command + 'A', run: () => {
+        const range = document.createRange()
+        range.selectNodeContents(writingBody)
+        window.getSelection()?.removeAllRanges()
+        window.getSelection()?.addRange(range)
+      } },
+    ])
+  }
+
   function closeSelectionAI(restoreFocus: boolean) {
     if (!selectionAI) return
     const { caret, source } = selectionAI
@@ -1040,7 +1066,7 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [writingView.direction, displayed, settings.fontStack, settings.appearance.fontSize,
+    void [displayed, settings.fontStack, settings.appearance.fontSize,
       settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
@@ -1061,8 +1087,7 @@
       aria-label={label ?? t('writingCanvas')}
       aria-controls={showSlash && !commandDraft ? menuId : undefined}
       aria-activedescendant={showSlash && !commandDraft && activeItem >= 0 ? menuId + '-' + activeItem : undefined}
-      lang={language}
-      dir={writingView.direction}
+      dir="auto"
       spellcheck="false"
       readonly={readOnly}
       value={displayed}
@@ -1077,7 +1102,8 @@
       onfocus={queuePosition}
       onblur={checkBlur}
       onpointerup={queuePosition}
-      oncompositionstart={() => { typed = null; undo = null; composingValue = canvas.value; composing = true; anchor = null }}
+      oncontextmenu={canvasMenu}
+      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null }}
       oncompositionend={() => {
         composing = false
         acceptInput(canvas.value)
@@ -1086,8 +1112,7 @@
       }}
     ></textarea>
     {#if anchor && !inline}
-      <div class="format-bubble" class:selection-ai={selectionAI} dir={uiDirection}
-        lang={uiLanguage} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
+      <div class="format-bubble" class:selection-ai={selectionAI} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
@@ -1118,12 +1143,13 @@
   </div>
   {#if imagePreview}
     <div class="writing-preview">
-      <MarkdownContent text={displayed} direction={writingView.direction} vaultMedia />
+      <MarkdownContent text={displayed} vaultMedia />
     </div>
   {/if}
 {/snippet}
 
-<div class="writing-body" bind:this={writingBody} lang={language} dir={writingView.direction}>
+<!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
+<div class="writing-body" bind:this={writingBody} dir="ltr" oncontextmenu={previewMenu}>
   {#each blocks as block, index (block ? index : 'active-' + editSession)}
     {#if block}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
@@ -1137,7 +1163,7 @@
             void editBlock(block, block.raw.length)
           }
         }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-        <MarkdownContent text={block.raw} token={block.token} direction={writingView.direction} vaultMedia />
+        <MarkdownContent text={block.raw} token={block.token} vaultMedia />
       </div>
     {:else}
       {@render activeBlock()}
@@ -1157,7 +1183,7 @@
 
 
 {#snippet commandBar()}
-  <div class="slash-command" dir={imagine ? 'ltr' : uiDirection} lang={imagine ? 'en' : uiLanguage}
+  <div class="slash-command"
     role="group" aria-label={imagine ? 'Generate image' : t('aiCommand')} onfocusout={event => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) closeCommand(false)
   }}>
@@ -1208,7 +1234,7 @@
 {/snippet}
 
 {#if showSlash && menuAnchor}
-  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor} rtl={writingView.direction === 'rtl'} ltrCommand={imagine}
+  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor}
     {viewportWidth} {viewportHeight} {hint} commandBar={commandDraft ? commandBar : undefined} onpick={pick} />
 {/if}
 

@@ -1,13 +1,43 @@
-export const fonts = ['MV Faseyha', 'Faruma', 'Noto Sans Thaana', 'system-ui']
+/** Thaana fonts offered for the writing canvas, in preference order. */
+export const thaanaFonts = ['MV Faseyha', 'Faruma', 'Noto Sans Thaana'] as const
+/** Editor font choices. `system-ui` is the platform sans-serif. */
+export const fonts: readonly string[] = [...thaanaFonts, 'system-ui']
+/** Interface font choices. `system-ui` is SF Pro on macOS. */
+export const uiFonts: readonly string[] = ['system-ui', 'Inter', 'Helvetica Neue', 'Avenir Next']
+
+/**
+ * The platform sans-serif. It follows the Thaana fonts so Latin text, digits
+ * and punctuation render in SF Pro rather than a Thaana font's Latin glyphs.
+ */
+const systemSans = ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Inter"', '"Segoe UI"', 'system-ui', 'sans-serif']
 
 export function validFontName(name: string) {
   return name === name.trim() && name.length > 0 && [...name].length <= 120
     && !/[;{}<>"'\\\p{Cc}]/u.test(name)
 }
 
-export function fontStack(family: string) {
-  return [...new Set([family, ...fonts])].filter(validFontName)
-    .map(font => font === 'system-ui' ? font : '"' + font + '"').join(', ') + ', sans-serif'
+/**
+ * Built-in Thaana fonts resolve to Thaana-only @font-face aliases declared in
+ * app.css, so they never supply Latin glyphs.
+ */
+function family(font: string) {
+  if (font === 'system-ui') return null
+  return (thaanaFonts as readonly string[]).includes(font) ? '"FuseDocs ' + font + '"' : '"' + font + '"'
+}
+
+function stack(preferred: string[]) {
+  const families = [...new Set([...preferred, ...thaanaFonts])].filter(validFontName).map(family)
+  return [...families.filter(item => item !== null), ...systemSans].join(', ')
+}
+
+/** Writing canvas stack: the chosen font, every Thaana font, then the system sans. */
+export function fontStack(font: string) {
+  return stack([font])
+}
+
+/** Interface stack: the chosen UI font, then Thaana glyphs, then the system sans. */
+export function uiFontStack(font: string) {
+  return stack(font === 'system-ui' ? [] : [font])
 }
 
 interface ImportedFont {

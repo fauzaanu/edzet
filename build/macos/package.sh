@@ -17,7 +17,13 @@ app="$stage/FuseDocs.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 build/bin/fusedocs "$app/Contents/MacOS/fusedocs"
 install -m 644 build/macos/Info.plist "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources"
+install -m 644 build/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 plutil -lint "$app/Contents/Info.plist"
+if ! file "$app/Contents/Resources/AppIcon.icns" | grep -q 'Mac OS X icon'; then
+    echo "build/macos/AppIcon.icns is not a valid icon file." >&2
+    exit 1
+fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 

@@ -1,17 +1,28 @@
 import { errorMessage } from '../api/errors'
 import { SettingKey, workspace, type Setting } from '../api/workspace'
-import { fonts, fontStack } from '../editor/fonts.svelte'
+import { fonts, fontStack, uiFontStack, validFontName } from '../editor/fonts.svelte'
 
 const defaults = {
   [SettingKey.SettingFontFamily]: fonts[0],
   [SettingKey.SettingCustomFonts]: [] as string[],
   [SettingKey.SettingFontSize]: 20,
   [SettingKey.SettingLineHeight]: 1.85,
-  [SettingKey.SettingPhoneticTyping]: false,
   [SettingKey.SettingTheme]: 'light',
   [SettingKey.SettingDefaultHarness]: 'codex',
 }
 export type Preferences = typeof defaults
+
+// The interface font is a per-device preference until the workspace settings
+// schema stores it alongside the editor font.
+const uiFontKey = 'fusedocs.ui-font'
+
+function savedUIFont() {
+  try {
+    const value = localStorage.getItem(uiFontKey)
+    if (value && validFontName(value)) return value
+  } catch { /* The default works without storage. */ }
+  return 'system-ui'
+}
 export type Preference = keyof Preferences
 
 class Settings {
@@ -26,8 +37,16 @@ class Settings {
   private pending = $state<Partial<Preferences>>({})
   appearance = $derived({ ...this.preferences, ...this.pending })
   fontStack = $derived(fontStack(this.appearance.fontFamily))
+  uiFont = $state(savedUIFont())
+  uiFontStack = $derived(uiFontStack(this.uiFont))
   error = $state('')
   saving = $state(false)
+
+  setUIFont(font: string) {
+    if (!validFontName(font)) return
+    this.uiFont = font
+    try { localStorage.setItem(uiFontKey, font) } catch { /* Keep the choice for this session. */ }
+  }
 
   has(key: string) {
     return Object.hasOwn(defaults, key)

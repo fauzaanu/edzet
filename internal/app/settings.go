@@ -16,6 +16,7 @@ var settingDefaults = []model.Setting{
 	{Key: model.SettingLineHeight, Value: json.RawMessage(`1.85`)},
 	{Key: model.SettingPhoneticTyping, Value: json.RawMessage(`false`)},
 	{Key: model.SettingTheme, Value: json.RawMessage(`"light"`)},
+	{Key: model.SettingUIFontFamily, Value: json.RawMessage(`"system-ui"`)},
 }
 
 func (w *Workspace) GetSettings(ctx context.Context) ([]model.Setting, error) {

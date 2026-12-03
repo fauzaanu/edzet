@@ -35,27 +35,25 @@
 </script>
 
 <script lang="ts">
-  import { t, uiDirection, uiLanguage } from '../i18n.svelte'
+  import { t } from '../i18n.svelte'
   import { tick, type Snippet } from 'svelte'
   import { popoverPosition, showInTopLayer, type CaretAnchor } from './slash'
 
-  let { id, items, active, anchor, rtl, viewportWidth, viewportHeight, hint, commandBar, ltrCommand, onpick }: {
+  let { id, items, active, anchor, viewportWidth, viewportHeight, hint, commandBar, onpick }: {
     id: string
     items: SlashItem[]
     active: number
     anchor: CaretAnchor
-    rtl: boolean
     viewportWidth: number
     viewportHeight: number
     hint: string
     commandBar?: Snippet
-    ltrCommand: boolean
     onpick: (index: number) => void
   } = $props()
 
   let size = $state<readonly ResizeObserverSize[]>()
   let list = $state<HTMLDivElement>()
-  let position = $derived(popoverPosition(anchor, rtl, size?.[0]?.inlineSize ?? 0,
+  let position = $derived(popoverPosition(anchor, size?.[0]?.inlineSize ?? 0,
     size?.[0]?.blockSize ?? 0, viewportWidth, viewportHeight))
 
   $effect(() => {
@@ -73,7 +71,7 @@
   })
 </script>
 
-<div class="slash-menu" class:with-command={!!commandBar} dir={ltrCommand ? 'ltr' : uiDirection} lang={uiLanguage} popover="manual" use:showInTopLayer
+<div class="slash-menu" class:with-command={!!commandBar} popover="manual" use:showInTopLayer
   bind:borderBoxSize={size} style:left={position.left + 'px'} style:top={position.top + 'px'}>
   {@render commandBar?.()}
   {#if items.length}

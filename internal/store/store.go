@@ -37,7 +37,7 @@ var aiUsageMigration string
 //go:embed migrations/006_html_design.sql
 var htmlDesignMigration string
 
-const schemaVersion = 6
+const schemaVersion = 7
 
 type Store struct {
 	db *sql.DB
@@ -203,6 +203,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, htmlDesignMigration); err != nil {
 			return err
 		}
+		fallthrough
+	case 6:
+		if err := migrateEnglishSeeds(ctx, tx); err != nil {
+			return err
+		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 	}
@@ -223,56 +228,82 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 	return tx.Commit()
 }
 
-func seed(ctx context.Context, tx *sql.Tx) error {
-	// Keep the seed namespace stable so existing vault style IDs still resolve.
-	const seedNamespace = "mv.dives.studio/"
+// Keep the seed namespace stable so existing vault style and template IDs still resolve.
+const seedNamespace = "mv.dives.studio/"
 
+func seedID(kind, key string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(seedNamespace+kind+"/"+key)).String()
+}
+
+type seedStyle struct {
+	name, legacyName string
+	register         model.Register
+}
+
+var seedStyles = []seedStyle{
+	{"Formal", "އެންމެ މާތް", model.RegisterHighest},
+	{"Professional", "މާތް", model.RegisterFormal},
+	{"Casual", "އާދައިގެ", model.RegisterOrdinary},
+	{"Editorial", "އަދަބީ", model.RegisterLiterary},
+}
+
+type seedTemplate struct{ key, name, body string }
+
+// The keys predate the English starters; they only derive stable IDs.
+var seedTemplates = []seedTemplate{
+	{"personal-letter", "Meeting notes", "# Meeting notes\n\n**Date:** \n**Attendees:** \n\n## Agenda\n\n- \n\n## Discussion\n\n## Decisions\n\n- \n\n## Action items\n\n- [ ] Owner — task — due date\n"},
+	{"story", "Project brief", "# Project brief\n\n## Summary\n\nOne paragraph on what this project is and why it matters.\n\n## Goals\n\n- \n\n## Scope\n\n### In scope\n\n- \n\n### Out of scope\n\n- \n\n## Timeline\n\n| Milestone | Date |\n| --- | --- |\n|  |  |\n\n## Risks\n\n- \n"},
+	{"article", "Article", "# Article title\n\n*A one-line standfirst that tells readers what they will learn.*\n\n## Introduction\n\n## Main points\n\n## Conclusion\n"},
+	{"essay", "Essay", "# Essay title\n\n## Introduction\n\nState the question and your position.\n\n## Argument\n\n## Counterpoints\n\n## Conclusion\n"},
+	{"official-letter", "Letter", "# Subject\n\n**From:** \n**To:** \n**Date:** \n\nDear ,\n\nOpening paragraph.\n\nMain paragraph.\n\nKind regards,\n\nName\n"},
+	{"note", "Notes", "# Notes\n\n## Key points\n\n- \n\n## To do\n\n- [ ] \n"},
+}
+
+func (t seedTemplate) content() (string, error) {
+	content, err := json.Marshal(model.DocumentSnapshot{Kind: model.DocumentNote, Body: t.body, Sections: []model.Section{}})
+	return string(content), err
+}
+
+func seed(ctx context.Context, tx *sql.Tx) error {
 	now := timestamp()
-	styles := []struct {
-		name     string
-		register model.Register
-	}{
-		{"އެންމެ މާތް", model.RegisterHighest},
-		{"މާތް", model.RegisterFormal},
-		{"އާދައިގެ", model.RegisterOrdinary},
-		{"އަދަބީ", model.RegisterLiterary},
-	}
-	for _, style := range styles {
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(seedNamespace+"style/"+string(style.register))).String()
+	for _, style := range seedStyles {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO style_profiles
 			(id, name, register, instructions, version, created_at, updated_at)
-			VALUES (?, ?, ?, '', 1, ?, ?)`, id, style.name, style.register, now, now); err != nil {
+			VALUES (?, ?, ?, '', 1, ?, ?)`, seedID("style", string(style.register)), style.name, style.register, now, now); err != nil {
 			return err
 		}
 	}
-	templates := []struct {
-		key, name string
-		kind      model.DocumentKind
-		variant   model.LetterVariant
-	}{
-		{"official-letter", "ރަސްމީ ސިޓީ", model.DocumentLetter, model.LetterOfficial},
-		{"personal-letter", "އަމިއްލަ ސިޓީ", model.DocumentLetter, model.LetterPersonal},
-		{"story", "ވާހަކަ", model.DocumentStory, ""},
-		{"essay", "މަޒުމޫނު", model.DocumentEssay, ""},
-		{"article", "ލިޔުން", model.DocumentArticle, ""},
-		{"note", "ނޯޓު", model.DocumentNote, ""},
-	}
-	for _, template := range templates {
-		snapshot := model.DocumentSnapshot{Kind: template.kind, Sections: []model.Section{}}
-		switch template.kind {
-		case model.DocumentLetter:
-			snapshot.Letter = &model.LetterMetadata{Variant: template.variant}
-		case model.DocumentStory:
-			snapshot.Outline = &model.StoryOutline{}
-		}
-		content, err := json.Marshal(snapshot)
+	for _, template := range seedTemplates {
+		content, err := template.content()
 		if err != nil {
 			return err
 		}
-		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(seedNamespace+"template/"+template.key)).String()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO templates
 			(id, name, kind, content_json, version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, 1, ?, ?)`, id, template.name, template.kind, string(content), now, now); err != nil {
+			VALUES (?, ?, ?, ?, 1, ?, ?)`, seedID("template", template.key), template.name, model.DocumentNote, content, now, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateEnglishSeeds replaces the original Dhivehi starters only where the user never edited them.
+func migrateEnglishSeeds(ctx context.Context, tx *sql.Tx) error {
+	for _, style := range seedStyles {
+		if _, err := tx.ExecContext(ctx, `UPDATE style_profiles SET name = ?
+			WHERE id = ? AND name = ? AND version = 1 AND deleted_at IS NULL`,
+			style.name, seedID("style", string(style.register)), style.legacyName); err != nil {
+			return err
+		}
+	}
+	for _, template := range seedTemplates {
+		content, err := template.content()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE templates SET name = ?, kind = ?, content_json = ?
+			WHERE id = ? AND version = 1 AND deleted_at IS NULL`,
+			template.name, model.DocumentNote, content, seedID("template", template.key)); err != nil {
 			return err
 		}
 	}

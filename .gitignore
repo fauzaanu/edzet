@@ -28,3 +28,6 @@
 # Local FuseDocs workspace vaults
 /.fusedocs-workspaces/
 /.dives-workspaces/
+
+# Generated Windows resource objects (build/windows/package.sh)
+*.syso

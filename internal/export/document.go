@@ -39,15 +39,15 @@ type Block struct {
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind}
 	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
-		d.Metadata = append(d.Metadata, Field{"ބާވަތް", snapshot.CustomTypeName})
+		d.Metadata = append(d.Metadata, Field{"Type", snapshot.CustomTypeName})
 	}
 	if letter := snapshot.Letter; letter != nil {
 		d.Variant = letter.Variant
 		for _, field := range []Field{
-			{"ފޮނުވާ ފަރާތް", letter.Sender},
-			{"ލިބޭ ފަރާތް", letter.Recipient},
-			{"ތާރީޚު", letter.LetterDate},
-			{"މައުޟޫޢު", letter.Subject},
+			{"From", letter.Sender},
+			{"To", letter.Recipient},
+			{"Date", letter.LetterDate},
+			{"Subject", letter.Subject},
 		} {
 			if field.Text != "" {
 				d.Metadata = append(d.Metadata, field)
@@ -56,8 +56,8 @@ func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 	}
 	d.markdown(snapshot.Body)
 	if story := snapshot.Outline; story != nil {
-		d.section("ވާހަކައިގެ ހުލާސާ", story.Plot)
-		d.section("ވާހަކައިގެ އޮނިގަނޑު", story.Outline)
+		d.section("Plot", story.Plot)
+		d.section("Outline", story.Outline)
 	}
 	for _, section := range snapshot.Sections {
 		if section.Title != "" {

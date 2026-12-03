@@ -1,0 +1,29 @@
+FuseDocs for Linux (@ARCH@)
+=========================
+
+Desktop backend: @BACKEND_NOTE@
+
+Runtime packages
+@RUNTIME@
+
+Run from this folder:
+  ./fusedocs
+
+Install for the current user (adds a launcher and icon):
+  ./install.sh
+
+Where FuseDocs keeps data
+- Workspace database and settings: ${XDG_CONFIG_HOME:-~/.config}/FuseDocs
+- Documents vault: ~/Documents/FuseDocs
+
+Optional tools
+- PDF export uses Chromium or Google Chrome in headless mode. Set
+  FUSEDOCS_PDF_BROWSER to a browser path to choose one.
+- .doc and .rtf import uses LibreOffice when it is installed.
+- PDF import uses pdftotext (poppler-utils) when it is installed.
+- Open and Reveal for exports use xdg-open.
+- AI features use the Codex, Claude Code or Antigravity command-line tools
+  you have installed and signed in to.
+
+Headless MCP server for external clients:
+  ./fusedocs mcp
