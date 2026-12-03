@@ -2,7 +2,7 @@
   import { Check, Copy, RefreshCw, X } from '@lucide/svelte'
   import { Clipboard } from '@wailsio/runtime'
   import { onMount, tick } from 'svelte'
-  import { t, i18n } from '../i18n.svelte'
+  import { t } from '../i18n.svelte'
   import { localProviders, providers, type HarnessId } from '../ai/providers'
   import { ai } from '../api/ai'
   import { assistant } from '../stores/assistant.svelte'
@@ -104,7 +104,7 @@
     {:else if installed}
       <Check size={14} aria-hidden="true" />{t('installed')}
     {:else}
-      <X size={14} aria-hidden="true" />{i18n.language === 'en' ? 'Not installed' : t('missing')}
+      <X size={14} aria-hidden="true" />{'Not installed'}
     {/if}
   </span>
 {/snippet}

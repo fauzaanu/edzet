@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, FileText, FileUp, FolderOpen, Minus, X } from '@lucide/svelte'
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiLanguage } from '../i18n.svelte'
   import { providers } from '../ai/providers'
   import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
   import { assistant } from '../stores/assistant.svelte'
@@ -15,9 +15,9 @@
     onimport: () => void
   } = $props()
   const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3))
-  const date = $derived(new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric' }))
-  const number = $derived(new Intl.NumberFormat(i18n.language))
-  const percent = $derived(new Intl.NumberFormat(i18n.language, { style: 'percent' }))
+  const date = $derived(new Intl.DateTimeFormat(uiLanguage, { month: 'short', day: 'numeric' }))
+  const number = $derived(new Intl.NumberFormat(uiLanguage))
+  const percent = $derived(new Intl.NumberFormat(uiLanguage, { style: 'percent' }))
   const checking = $derived(!assistant.harnesses && !assistant.detectionError)
   let usage = $state<HarnessUsage[]>()
 
@@ -121,8 +121,7 @@
             {@const hint = checking ? t('checking')
               : assistant.detectionError ? t('unavailable')
               : isAPI ? t('notConfigured') + ' · ' + t('apiKey')
-              : i18n.language === 'en' ? 'Not installed — click for install instructions'
-              : t('missing') + ' · ' + t('installCLI')}
+              : 'Not installed — click for install instructions'}
             <button class="provider ghost" type="button" title={hint} aria-label={item.label + ' · ' + hint}
               disabled={checking} onclick={() => onopenSetup(item.id)}>
               {#if checking || assistant.detectionError}

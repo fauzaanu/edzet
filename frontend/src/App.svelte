@@ -1,6 +1,6 @@
 <script lang="ts">
   import { FileUp } from '@lucide/svelte'
-  import { i18n, t } from './lib/i18n.svelte'
+  import { t } from './lib/i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import Setup from './lib/modals/Setup.svelte'
@@ -55,10 +55,6 @@
   const titles = $derived({
     style: t('stylesAndRegisters'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
-  })
-  $effect(() => {
-    document.documentElement.lang = i18n.language
-    document.documentElement.dir = i18n.direction
   })
 
   function savePosition() {
@@ -239,7 +235,7 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="app" lang={i18n.language} dir={i18n.direction} data-theme={settings.appearance.theme}
+<div class="app" lang="en" dir="ltr" data-theme={settings.appearance.theme}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
@@ -260,7 +256,7 @@
         }}>
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
-            <main class="writing-pane" bind:this={writingSurface} dir={i18n.direction}>
+            <main class="writing-pane" bind:this={writingSurface} dir="ltr">
               {#if studio.error}
                 <div class="workspace-error">
                   <p role="alert">{studio.error}</p>

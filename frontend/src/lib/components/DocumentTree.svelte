@@ -77,12 +77,12 @@
       if (type === 'folder') {
         const siblings = studio.folders.filter(item => item.parentId === parent)
         const row = await workspace.CreateFolder({ ...record(), projectId, parentId: parent,
-          name: uniqueName(t('newFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
+          name: uniqueName(t('untitledFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
         result.item = { type, row }
       } else {
         const siblings = studio.documents.filter(item => item.folderId === parent)
         const row = await writing.CreateDocument({ ...record(), projectId, folderId: parent,
-          title: uniqueName(t('newDocument'), siblings.map(item => item.title)), position: atEnd(siblings),
+          title: uniqueName(t('untitled'), siblings.map(item => item.title)), position: atEnd(siblings),
           body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
         result.item = { type, row }
         await studio.selectDocument(row.id)

@@ -33,7 +33,7 @@
 </script>
 
 <script lang="ts">
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiDirection, uiLanguage } from '../i18n.svelte'
   import { tick, type Snippet } from 'svelte'
   import { popoverPosition, showInTopLayer, type CaretAnchor } from './slash'
 
@@ -71,7 +71,7 @@
   })
 </script>
 
-<div class="slash-menu" class:with-command={!!commandBar} dir={ltrCommand ? 'ltr' : i18n.direction} lang={i18n.language} popover="manual" use:showInTopLayer
+<div class="slash-menu" class:with-command={!!commandBar} dir={ltrCommand ? 'ltr' : uiDirection} lang={uiLanguage} popover="manual" use:showInTopLayer
   bind:borderBoxSize={size} style:left={position.left + 'px'} style:top={position.top + 'px'}>
   {@render commandBar?.()}
   {#if items.length}

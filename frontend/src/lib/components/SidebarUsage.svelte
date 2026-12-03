@@ -2,14 +2,14 @@
   import { RefreshCw } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiLanguage } from '../i18n.svelte'
 
   let usage = $state<HarnessUsage[]>([])
   let loading = $state(true)
   let failed = $state(false)
   const refreshLabel = $derived(t('refresh') + ' · ' + t('aiUsage'))
-  const count = $derived(new Intl.NumberFormat(i18n.language))
-  const percent = $derived(new Intl.NumberFormat(i18n.language, { style: 'percent' }))
+  const count = $derived(new Intl.NumberFormat(uiLanguage))
+  const percent = $derived(new Intl.NumberFormat(uiLanguage, { style: 'percent' }))
 
   async function refresh() {
     loading = true
@@ -36,7 +36,7 @@
     quota == null ? undefined : t('cliQuota') + ' ' + value,
     t('localRuns') + ' ' + count.format(window.localRuns),
     t('localEstTokens') + ' ' + count.format(window.localEstTokens),
-    window.resetAt ? t('quotaReset') + ' ' + new Date(window.resetAt).toLocaleString(i18n.language) : undefined,
+    window.resetAt ? t('quotaReset') + ' ' + new Date(window.resetAt).toLocaleString(uiLanguage) : undefined,
   ].filter(Boolean).join(' · ')}
   <span class="usage-metric" title={details}>
     <span>{period}</span>

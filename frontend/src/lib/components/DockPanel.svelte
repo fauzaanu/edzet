@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowLeftToLine, ArrowRightToLine, GripHorizontal, X } from '@lucide/svelte'
   import { tick, type Snippet } from 'svelte'
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiDirection } from '../i18n.svelte'
   import { layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
   let { id, side, width, ondrag, ondragend, headerAction, children }: {
@@ -62,7 +62,7 @@
 </script>
 
 <aside class="dock-panel" aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}
-  dir={i18n.direction}>
+  dir={uiDirection}>
   <div class="dock-header" role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
     <GripHorizontal size={15} aria-hidden="true" />
     <span>{title}</span>

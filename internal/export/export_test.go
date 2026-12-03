@@ -288,3 +288,14 @@ func requireMarkup(t *testing.T, markup string, present, absent []string) {
 		}
 	}
 }
+
+func TestEnglishDocumentExportsLeftToRight(t *testing.T) {
+	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentNote, Title: "Notes", Body: "Plain English text"})
+	if d.Language != "en" || d.Direction != "ltr" {
+		t.Fatalf("English document exported as %s/%s", d.Language, d.Direction)
+	}
+	d = FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentNote, Title: "Notes", Body: "Mostly English with ދިވެހި"})
+	if d.Language != "dv" || d.Direction != "rtl" {
+		t.Fatalf("Dhivehi document exported as %s/%s", d.Language, d.Direction)
+	}
+}

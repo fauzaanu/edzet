@@ -13,7 +13,7 @@
   import { Sparkles } from '@lucide/svelte'
   import { ai, type InlineRequest, type InlineSelection } from '../api/ai'
   import { errorMessage } from '../api/errors'
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiDirection, uiLanguage } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { providers } from './providers'
@@ -174,7 +174,7 @@
 
 <svelte:window onkeydown={shortcuts} />
 
-<div class="inline-pill" class:running dir={i18n.direction} lang={i18n.language} role="group" aria-label={t('inlineAI')}>
+<div class="inline-pill" class:running dir={uiDirection} lang={uiLanguage} role="group" aria-label={t('inlineAI')}>
   <div class="controls">
     {#if running}
       <span class="pulse" aria-hidden="true"></span>

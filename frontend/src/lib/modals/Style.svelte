@@ -4,7 +4,7 @@
   import { library, record, Register, type StyleProfile } from '../api/workspace'
   import { studio } from '../stores/workspace.svelte'
 
-  import { registerLabels } from '../editor/registers'
+  import { registerLabel, registerNames } from '../editor/registers'
   import RegisterPicker from './RegisterPicker.svelte'
 
   let editing = $state(false)
@@ -60,7 +60,7 @@
     <label>{t('name')} <input lang="dv" dir="auto" required bind:value={name} /></label>
     <label>{t('register')}
       <select bind:value={register}>
-        {#each Object.entries(registerLabels) as [value, label]}<option {value}>{t(label)}</option>{/each}
+        {#each Object.entries(registerNames) as [value, names]}<option {value}>{registerLabel(names)}</option>{/each}
       </select>
     </label>
     <label>{t('scope')}

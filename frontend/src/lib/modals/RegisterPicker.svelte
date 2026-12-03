@@ -2,7 +2,7 @@
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { workspace } from '../api/workspace'
-  import { registerLabels } from '../editor/registers'
+  import { registerNames } from '../editor/registers'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
@@ -33,8 +33,8 @@
 
 {#snippet profiles()}
   {#each studio.styles as item (item.id)}
-    {@const register = registerLabels[item.register]}
-    <option value={item.id}>{item.name}{register ? ' · ' + t(register) : ''}</option>
+    {@const register = registerNames[item.register]}
+    <option value={item.id}>{item.name}{register ? ' · ' + register.en : ''}</option>
   {/each}
 {/snippet}
 

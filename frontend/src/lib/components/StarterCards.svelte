@@ -40,7 +40,7 @@
         ? await library.ApplyTemplate({ templateId: template.id, projectId, folderId, position,
             title: template.content?.title || template.name })
         : await writing.CreateDocument({ ...record(), projectId, folderId, position,
-            title: t('newDocument'), kind: DocumentKind.DocumentNote, body: '', customTypeId: null, styleId: null })
+            title: t('untitled'), kind: DocumentKind.DocumentNote, body: '', customTypeId: null, styleId: null })
       if (studio.projectId !== projectId) return
       await studio.selectDocument(document.id)
       if (editor.draft?.document.id === document.id) oncreated()

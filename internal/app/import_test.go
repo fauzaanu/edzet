@@ -158,3 +158,49 @@ func TestImportDOCXAssetsConfinedToVault(t *testing.T) {
 		t.Fatalf("successful import lost PNG link: %q, %v, %v", imported.Body, assets, err)
 	}
 }
+
+func TestNewDocumentLanguageDefaults(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ title, body, lang, dir string }{
+		{"Untitled", "", "en", "ltr"},
+		{"ސިޓީ", "މިއީ ދިވެހިބަހުގެ ލިޔުމެއް", "dv", "rtl"},
+	} {
+		created, err := w.CreateDocument(ctx, model.Document{ProjectID: opened.Workspace.ID, Title: test.title, Kind: model.DocumentNote, Body: test.body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(opened.Path, test.title+".fuse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := vault.Parse(test.title+".fuse", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.String("lang") != test.lang || file.String("dir") != test.dir {
+			t.Fatalf("%s: unexpected language: %s", created.Title, raw)
+		}
+		// A saved direction stays as written when the content changes.
+		created.Body = "English text now"
+		if _, err := w.UpdateDocument(ctx, created, created.Version); err != nil {
+			t.Fatal(err)
+		}
+		raw, err = os.ReadFile(filepath.Join(opened.Path, test.title+".fuse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file, err = vault.Parse(test.title+".fuse", raw); err != nil || file.String("dir") != test.dir {
+			t.Fatalf("%s: direction changed on save: %s, %v", created.Title, raw, err)
+		}
+	}
+}

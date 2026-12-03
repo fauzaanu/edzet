@@ -2,9 +2,9 @@ const directionKey = 'fusedocs.writing-direction'
 
 function savedDirection(): 'ltr' | 'rtl' {
   try {
-    if (localStorage.getItem(directionKey) === 'ltr') return 'ltr'
+    if (localStorage.getItem(directionKey) === 'rtl') return 'rtl'
   } catch { /* The preference also works in memory. */ }
-  return 'rtl'
+  return 'ltr'
 }
 
 let direction = $state(savedDirection())

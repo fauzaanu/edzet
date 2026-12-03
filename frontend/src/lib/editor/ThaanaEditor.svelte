@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiDirection, uiLanguage } from '../i18n.svelte'
   import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
@@ -1018,8 +1018,8 @@
       }}
     ></textarea>
     {#if anchor && !inline}
-      <div class="format-bubble" class:selection-ai={selectionAI} dir={i18n.direction}
-        lang={i18n.language} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
+      <div class="format-bubble" class:selection-ai={selectionAI} dir={uiDirection}
+        lang={uiLanguage} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
@@ -1085,7 +1085,7 @@
 
 
 {#snippet commandBar()}
-  <div class="slash-command" dir={imagine ? 'ltr' : i18n.direction} lang={imagine ? 'en' : i18n.language}
+  <div class="slash-command" dir={imagine ? 'ltr' : uiDirection} lang={imagine ? 'en' : uiLanguage}
     role="group" aria-label={imagine ? 'Generate image' : t('aiCommand')} onfocusout={event => {
     if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) closeCommand(false)
   }}>

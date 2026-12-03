@@ -1,10 +1,10 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  let { text, live = false, localized = false }: { text: string; live?: boolean; localized?: boolean } = $props()
+  let { text, live = false }: { text: string; live?: boolean } = $props()
 </script>
 
 <div class="thinking">
-  <span class:live>{t('thinking', localized ? undefined : 'en')}{live ? '…' : ''}</span>
+  <span class:live>{t('thinking')}{live ? '…' : ''}</span>
   {#if text}<p dir="auto">{text}</p>{/if}
 </div>
 

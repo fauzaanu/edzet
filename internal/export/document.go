@@ -37,7 +37,7 @@ type Block struct {
 
 // FromSnapshot preserves the order of sections captured by the workspace.
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
-	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Language: "dv", Direction: "rtl", Kind: snapshot.Kind}
+	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind}
 	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
 		d.Metadata = append(d.Metadata, Field{"ބާވަތް", snapshot.CustomTypeName})
 	}
@@ -68,7 +68,32 @@ func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 	if snapshot.Letter != nil && snapshot.Letter.Closing != "" {
 		d.Blocks = append(d.Blocks, Block{Text: snapshot.Letter.Closing, Closing: true})
 	}
+	d.detectLanguage()
 	return d
+}
+
+// detectLanguage sets the direction from the rendered text, including the
+// Dhivehi labels of letters and stories. Exports stay right to left when any
+// Thaana or Arabic is present, since RTL documents often quote English; text
+// without either is English, left to right.
+func (d *Document) detectLanguage() {
+	var counts vault.ScriptCounts
+	counts.Add(d.Title)
+	for _, field := range d.Metadata {
+		counts.Add(field.Label)
+		counts.Add(field.Text)
+	}
+	for _, block := range d.Blocks {
+		counts.Add(block.Text)
+	}
+	switch {
+	case counts.Thaana > 0 && counts.Thaana >= counts.Arabic:
+		d.Language, d.Direction = "dv", "rtl"
+	case counts.Arabic > 0:
+		d.Language, d.Direction = "ar", "rtl"
+	default:
+		d.Language, d.Direction = "en", "ltr"
+	}
 }
 
 func (d *Document) section(title, body string) {

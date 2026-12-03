@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	stdhtml "html"
-	"regexp"
 	"strings"
-	"unicode"
 
 	"fusedocs/internal/vault"
 	"github.com/yuin/goldmark"
@@ -34,7 +32,7 @@ func textFile(filename string, data []byte) (vault.File, error) {
 
 func setMetadata(file *vault.File, filename string) error {
 	title := strings.TrimSpace(file.String("title"))
-	counts := [3]int{}
+	var counts vault.ScriptCounts
 	var fence byte
 	var fenceLength int
 	for line := range strings.SplitSeq(file.Body, "\n") {
@@ -63,31 +61,12 @@ func setMetadata(file *vault.File, filename string) error {
 			(strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "#\t")) {
 			title = headingTitle(trimmed)
 		}
-		// Generated Markdown uses URLs in links and asset references. Their
-		// descriptions contribute to the language, while the URLs do not.
-		visible := markdownDestination.ReplaceAllString(line, "]")
-		for _, r := range stdhtml.UnescapeString(visible) {
-			switch {
-			case !unicode.IsLetter(r):
-			case unicode.Is(unicode.Thaana, r):
-				counts[0]++
-			case unicode.Is(unicode.Arabic, r):
-				counts[1]++
-			default:
-				counts[2]++
-			}
-		}
+		counts.Add(line)
 	}
 	if title == "" {
 		title = file.Title(filename)
 	}
-	lang, dir := "en", "ltr"
-	switch {
-	case counts[0] > counts[2] && counts[0] >= counts[1]:
-		lang, dir = "dv", "rtl"
-	case counts[1] > counts[2] && counts[1] > counts[0]:
-		lang, dir = "ar", "rtl"
-	}
+	lang, dir := counts.Language()
 	for _, field := range []struct{ key, value string }{{"title", title}, {"lang", lang}, {"dir", dir}} {
 		if err := file.Set(field.key, field.value); err != nil {
 			return err
@@ -95,8 +74,6 @@ func setMetadata(file *vault.File, filename string) error {
 	}
 	return file.Set(vault.VersionKey, 1)
 }
-
-var markdownDestination = regexp.MustCompile(`\]\((?:<[^>]*>|[^()\s]*)\)`)
 
 func headingTitle(line string) string {
 	source := []byte(line)

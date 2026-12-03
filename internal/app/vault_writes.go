@@ -299,7 +299,10 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 			return err
 		}
 	}
-	for _, field := range []struct{ key, value string }{{"lang", "dv"}, {"dir", "rtl"}} {
+	// New files take their direction from the content: English, left to
+	// right, unless Thaana or Arabic text leads. Saved values stay as written.
+	lang, dir := vault.DetectLanguage(document.Title, document.Body)
+	for _, field := range []struct{ key, value string }{{"lang", lang}, {"dir", dir}} {
 		if file.String(field.key) == "" {
 			if err := file.Set(field.key, field.value); err != nil {
 				return err

@@ -5,7 +5,7 @@ if [ "$(uname -s)" != Darwin ]; then
     echo "Build the Apple Silicon app bundle on macOS." >&2
     exit 1
 fi
-if ! file build/bin/fusedocs | rg -q 'Mach-O.*arm64'; then
+if ! file build/bin/fusedocs | grep -Eq 'Mach-O.*arm64'; then
     echo "build/bin/fusedocs must be an Apple Silicon executable." >&2
     exit 1
 fi

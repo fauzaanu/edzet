@@ -53,7 +53,7 @@ func HTMLDesignPrompt(kind model.DocumentKind, title, instruction string) string
 	return fmt.Sprintf(`Design a publication stylesheet for FuseDocs, a Dhivehi writing studio.
 Return only self-contained CSS. Do not include HTML, a Markdown fence, or an explanation.
 Use local fonts and CSS colors, borders, gradients and typography. Do not use external assets, imports, URL values, scripts or CSS escapes.
-The document uses html[lang="dv"][dir="rtl"], body, main, header, headings h1 through h6, p, blockquote, table, hr, mark, lists, figure and images (.vault-image, .media-caption). Style article if present. Letters may use main.official or main.personal with dl, dt, dd, and .closing.
+The document uses html[lang][dir] with its own language and direction (often lang="en" dir="ltr", or lang="dv" dir="rtl" for Dhivehi), body, main, header, headings h1 through h6, p, blockquote, table, hr, mark, lists, figure and images (.vault-image, .media-caption). Style article if present. Letters may use main.official or main.personal with dl, dt, dd, and .closing.
 Use logical properties so the layout works with mixed RTL and LTR text. Keep writing selectable and readable. Use @page and @media print where needed for pagination and @media screen for preview-only treatments.
 Document kind: %q
 Document title: %q

@@ -8,8 +8,8 @@ export const minPanelWidth = 200
 export const maxPanelWidth = 480
 
 const defaults: readonly Dock[] = [
-  { id: 'files', side: 'right', width: 244, visible: true },
-  { id: 'outline', side: 'left', width: 224, visible: false },
+  { id: 'files', side: 'left', width: 244, visible: true },
+  { id: 'outline', side: 'right', width: 224, visible: false },
 ]
 const key = 'fusedocs.workspace-layout'
 

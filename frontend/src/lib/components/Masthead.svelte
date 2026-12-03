@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { i18n, t } from '../i18n.svelte'
+  import { t } from '../i18n.svelte'
   import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, ListTree, MessageSquare, PanelRight, Type } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { writingView } from '../editor/viewMode.svelte'
@@ -34,10 +34,6 @@
   const directions = [
     { value: 'rtl', label: 'RTL', title: 'switchToRTL' },
     { value: 'ltr', label: 'LTR', title: 'switchToLTR' },
-  ] as const
-  const quickLanguages = [
-    { value: 'en', label: 'EN', name: 'english' },
-    { value: 'dv', label: 'ދވ', name: 'dhivehi' },
   ] as const
   let exporting = false
   let notice = $state('')
@@ -111,12 +107,6 @@
       {#each directions as { value, label, title } (value)}
         <button class="ghost" type="button" title={t(title)} aria-label={t(title)}
           aria-pressed={writingView.direction === value} onclick={() => { writingView.direction = value }}>{label}</button>
-      {/each}
-    </div>
-    <div class="segmented" dir="ltr" role="group" aria-label={t('uiLanguage')}>
-      {#each quickLanguages as { value, label, name } (value)}
-        <button class="ghost" type="button" lang={value} title={t(name, value)} aria-label={t(name, value)}
-          aria-pressed={i18n.language === value} onclick={() => { i18n.language = value }}>{label}</button>
       {/each}
     </div>
     <button id="chat-toggle" type="button" class="ghost" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}

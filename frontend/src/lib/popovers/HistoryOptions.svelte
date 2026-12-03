@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Camera, RotateCcw } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import { i18n, t } from '../i18n.svelte'
+  import { t, uiLanguage } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -59,7 +59,7 @@
   <ul class="revisions" aria-label={t('revisions')}>
     {#each revisions as item (item.id)}
       {@const name = item.label || t('version') + ' ' + item.version}
-      {@const date = new Date(item.createdAt).toLocaleString(i18n.language)}
+      {@const date = new Date(item.createdAt).toLocaleString(uiLanguage)}
       <li>
         <span class="revision-info"><bdi>{name}</bdi><small>{date}</small></span>
         <button type="button" class="ghost" aria-disabled={busy || editor.locked}

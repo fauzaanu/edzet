@@ -165,7 +165,7 @@
 
     {#if thinking}
       <div class="design-progress" role="status">
-        <Thinking text={run?.thinking ?? ''} live localized />
+        <Thinking text={run?.thinking ?? ''} live />
       </div>
     {/if}
     <textarea id="design-css" dir="ltr" hidden={!drawer} spellcheck={false} disabled={saving || thinking}
