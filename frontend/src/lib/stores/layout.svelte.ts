@@ -1,5 +1,8 @@
 export const panelIds = ['files', 'outline'] as const
-export type PanelId = typeof panelIds[number]
+export type BuiltinPanelId = typeof panelIds[number]
+/** Plugin panels dock beside the built-in ones under a `plugin:` id. */
+export type PluginPanelId = `plugin:${string}`
+export type PanelId = BuiltinPanelId | PluginPanelId
 export type DockSide = 'left' | 'right'
 type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
 
@@ -13,30 +16,44 @@ const defaults: readonly Dock[] = [
 ]
 const key = 'fusedocs.workspace-layout'
 
+export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
+
 function clampWidth(width: number) {
   return Math.round(Math.min(maxPanelWidth, Math.max(minPanelWidth, width)))
 }
 
-function load(): readonly Dock[] {
+function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
+  const parked = new Map<PluginPanelId, Dock>()
   try {
     const stored = JSON.parse(localStorage.getItem(key) ?? 'null')
-    if (stored?.version !== 1 || !Array.isArray(stored.active)) return defaults
+    if (stored?.version !== 1 || !Array.isArray(stored.active)) return { active: defaults, parked }
 
     const panels: Dock[] = []
     for (const item of stored.active) {
-      if (item?.id !== 'files' && item?.id !== 'outline') continue
+      const builtin = item?.id === 'files' || item?.id === 'outline'
+      if (!builtin && !isPluginPanel(item?.id)) continue
       if ((item.side !== 'left' && item.side !== 'right') || typeof item.visible !== 'boolean' ||
           !Number.isFinite(item.width) || panels.some(panel => panel.id === item.id)) continue
-      panels.push({ id: item.id, side: item.side, width: clampWidth(item.width), visible: item.visible })
+      const dock: Dock = { id: item.id, side: item.side, width: clampWidth(item.width), visible: item.visible }
+      // A plugin panel waits here until its plugin registers it again.
+      if (builtin) panels.push(dock)
+      else if (parked.size < 64) parked.set(item.id, dock)
     }
-    return [...panels, ...defaults.filter(panel => !panels.some(saved => saved.id === panel.id))]
+    return { active: [...panels, ...defaults.filter(panel => !panels.some(saved => saved.id === panel.id))], parked }
   } catch {
-    return defaults
+    return { active: defaults, parked }
   }
 }
 
 class WorkspaceLayout {
-  private panels = $state.raw(load())
+  private readonly parked: Map<PluginPanelId, Dock>
+  private panels = $state.raw<readonly Dock[]>([])
+
+  constructor() {
+    const stored = load()
+    this.parked = stored.parked
+    this.panels = stored.active
+  }
 
   get active() {
     return this.panels
@@ -44,10 +61,30 @@ class WorkspaceLayout {
 
   persist() {
     try {
-      localStorage.setItem(key, JSON.stringify({ version: 1, active: this.panels }))
+      localStorage.setItem(key, JSON.stringify({ version: 1, active: [...this.panels, ...this.parked.values()] }))
     } catch {
       // Panel changes remain usable for this session.
     }
+  }
+
+  visible(id: PanelId) {
+    return this.panels.some(panel => panel.id === id && panel.visible)
+  }
+
+  /** Docks a plugin panel, restoring the side, width and visibility it had last time. */
+  register(id: PluginPanelId, side: DockSide = 'right', visible = true) {
+    if (this.panels.some(panel => panel.id === id)) return
+    const saved = this.parked.get(id)
+    this.parked.delete(id)
+    this.panels = [...this.panels, saved ?? { id, side, width: 264, visible }]
+  }
+
+  /** Removes a plugin panel from the workspace and keeps its placement for next time. */
+  unregister(id: PluginPanelId) {
+    const dock = this.panels.find(panel => panel.id === id)
+    if (!dock) return
+    this.parked.set(id, dock)
+    this.panels = this.panels.filter(panel => panel.id !== id)
   }
 
   show(id: PanelId, visible: boolean) {
@@ -64,7 +101,7 @@ class WorkspaceLayout {
   }
 
   toggle(id: PanelId) {
-    this.show(id, !this.panels.some(panel => panel.id === id && panel.visible))
+    this.show(id, !this.visible(id))
   }
 
   resize(id: PanelId, width: number, persist = true) {

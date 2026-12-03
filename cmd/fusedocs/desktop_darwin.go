@@ -17,6 +17,7 @@ import (
 	"fusedocs/internal/export"
 	"fusedocs/internal/mcp"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	"fusedocs/internal/store"
 	"fusedocs/internal/vault"
 
@@ -26,6 +27,7 @@ import (
 func init() {
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
 	application.RegisterEvent[ai.Event](ai.RunEvent)
+	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -65,7 +67,13 @@ func runDesktop() error {
 		return err
 	}
 	exports := app.NewExports(domain, dir)
-	loopback, err := mcp.StartLoopback(domain, exports)
+	// Registry changes made over MCP reach the open webview through this event.
+	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(plugins.Changed, event)
+		}
+	})
+	loopback, err := mcp.StartLoopback(domain, exports, pluginManager)
 	if err != nil {
 		_ = workspace.Close()
 		_ = lease.Close()
@@ -105,6 +113,10 @@ func runDesktop() error {
 			})),
 			application.NewService(desktop.NewWritingService(domain)),
 			application.NewService(desktop.NewLibraryService(domain)),
+			application.NewService(desktop.NewPluginService(pluginManager, func() (string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
+					AttachToWindow(window).PromptForSingleSelection()
+			})),
 			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {
 				return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
@@ -113,7 +125,7 @@ func runDesktop() error {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
 			Middleware: func(next http.Handler) http.Handler {
-				return vault.MediaMiddleware(domain.OpenMediaVault, next)
+				return vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Middleware(next))
 			},
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -31,13 +32,20 @@ func NewExports(workspace *Workspace, workspaceDir string) *Exports {
 // ExportDocument returns bounded inline content or writes a new artifact to
 // the workspace-owned exports directory.
 func (s *Exports) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
-	return s.export(ctx, request, nil)
+	return s.export(ctx, request, nil, nil)
 }
 
 // ExportWithDialog grants a path directly from the desktop's native chooser.
 func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {
+	return s.ExportStyledWithDialog(ctx, request, choose, nil)
+}
+
+// ExportStyledWithDialog exports like ExportWithDialog. A non-nil overrideCSS
+// replaces the saved publication design for this export only, which is how
+// desktop plugins extend the design. The CSS passes the same sanitizer.
+func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
 	if request.Destination == "" {
-		return s.export(ctx, request, choose)
+		return s.export(ctx, request, choose, overrideCSS)
 	}
 	dir, err := filepath.Abs(s.workspaceDir)
 	if err != nil {
@@ -47,14 +55,54 @@ func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequ
 	if err != nil {
 		return model.ExportResult{}, err
 	}
-	result, err := s.export(ctx, request, choose)
+	result, err := s.export(ctx, request, choose, overrideCSS)
 	if err == nil {
 		result.Path = filepath.Join(dir, "exports", request.Destination)
 	}
 	return result, err
 }
 
-func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog) (model.ExportResult, error) {
+// MaxCustomExport bounds content the desktop webview hands over for saving.
+const MaxCustomExport = 16 << 20
+
+var customExtension = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
+
+// SaveCustom writes content produced in the desktop webview, such as a plugin
+// export format, to the path the user picks in the native save dialog.
+func (s *Exports) SaveCustom(filename string, data []byte, choose SaveDialog) (model.ExportResult, error) {
+	extension := strings.ToLower(filepath.Ext(filename))
+	if !customExtension.MatchString(extension) {
+		return model.ExportResult{}, invalid("export filename needs a short alphanumeric extension")
+	}
+	if len(data) > MaxCustomExport {
+		return model.ExportResult{}, invalid("export exceeds 16 MiB")
+	}
+	if choose == nil {
+		return model.ExportResult{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}
+	}
+	format := export.FormatInfo{Extension: extension, MediaType: "application/octet-stream", Binary: true}
+	result := model.ExportResult{MediaType: format.MediaType,
+		Filename: suggestedName(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))) + extension}
+	destination, err := choose(result.Filename, format)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	if destination == "" {
+		result.Cancelled = true
+		return result, nil
+	}
+	if !strings.EqualFold(filepath.Ext(destination), extension) {
+		return model.ExportResult{}, invalid("selected filename must use extension %s", extension)
+	}
+	if err := writeSelectedExport(destination, data); err != nil {
+		return model.ExportResult{}, err
+	}
+	result.Path = destination
+	result.Filename = filepath.Base(destination)
+	return result, nil
+}
+
+func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
 	format, err := export.Format(request.Format)
 	if err != nil {
 		return model.ExportResult{}, err
@@ -69,6 +117,9 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	}
 	if document.Media != nil {
 		defer document.Media.Close()
+	}
+	if overrideCSS != nil {
+		document.HTMLCSS = overrideCSS
 	}
 	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}
 	selected := destination == "" && choose != nil

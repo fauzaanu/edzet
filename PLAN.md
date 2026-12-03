@@ -117,6 +117,7 @@ All tool names begin with `fusedocs_`. The following are exact suffixes. Use typ
 | References | `list_references`, `get_reference`, `create_reference`, `update_reference`, `delete_reference` |
 | History | `list_revisions`, `get_revision`, `create_snapshot`, `restore_revision` |
 | Export, settings and batch | `export_document`, `get_settings`, `update_settings`, `batch` |
+| Plugins | `list_plugins`, `enable_plugin`, `disable_plugin` |
 
 Batch is a bounded ordered list of typed domain commands executed atomically, for example creating documents from a template or moving and reordering selected documents. Exclude nested batches, subprocesses and filesystem effects. Return indexed validation errors and roll back all writes on failure. Tool catalog parity tests compare registered schemas and results across desktop HTTP and stdio.
 

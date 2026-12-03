@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"fusedocs/internal/app"
@@ -90,5 +92,77 @@ func assertExportActionsRejected(t *testing.T, service *ExportService, path stri
 	}
 	if err := service.RevealExportedFile(path); !errors.Is(err, model.ErrValidation) {
 		t.Errorf("reveal %q: expected validation error, got %v", path, err)
+	}
+}
+
+func TestStyledAndCustomExports(t *testing.T) {
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	workspace := app.NewWorkspace(db, nil)
+	project, err := workspace.CreateProject(ctx, model.Project{Name: "Plugin exports"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := workspace.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentNote, Body: "Styled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chosen, offered string
+	service := NewExportService(app.NewExports(workspace, dir), func(name string, format export.FormatInfo) (string, error) {
+		offered = name + "|" + format.Extension
+		return chosen, nil
+	})
+
+	// CSS from the html:css plugin filter replaces the saved design for one export.
+	chosen = filepath.Join(dir, "styled.html")
+	css := ".plugin-accent { color: rgb(1, 2, 3); }"
+	result, err := service.ExportDocumentStyled(ctx, model.ExportRequest{DocumentID: document.ID, Format: model.ExportHTML}, &css)
+	if err != nil || result.Path != chosen {
+		t.Fatalf("styled export: %+v, %v", result, err)
+	}
+	if markup, err := os.ReadFile(chosen); err != nil || !strings.Contains(string(markup), "plugin-accent") {
+		t.Fatalf("styled export lacks the override CSS: %v", err)
+	}
+	saved, err := workspace.GetDocument(ctx, document.ID)
+	if err != nil || saved.HTMLCSS != nil && *saved.HTMLCSS != "" {
+		t.Fatalf("override CSS was persisted: %v, %v", saved.HTMLCSS, err)
+	}
+
+	// A plugin export format saves its own bytes through the native dialog.
+	chosen = filepath.Join(dir, "Report.txt")
+	result, err = service.SaveCustomExport("Re/port: draft.TXT", base64.StdEncoding.EncodeToString([]byte("ހެލޯ plugin")))
+	if err != nil || result.Path != chosen || result.Filename != "Report.txt" || offered != "port draft.txt|.txt" {
+		t.Fatalf("custom export: %+v, offered %q, %v", result, offered, err)
+	}
+	if data, err := os.ReadFile(chosen); err != nil || string(data) != "ހެލޯ plugin" {
+		t.Fatalf("custom export content: %q, %v", data, err)
+	}
+	if err := service.checkExportedFile(chosen); err != nil {
+		t.Fatalf("custom export cannot be opened: %v", err)
+	}
+
+	chosen = ""
+	if result, err = service.SaveCustomExport("cancelled.txt", ""); err != nil || !result.Cancelled || result.Path != "" {
+		t.Fatalf("cancelled dialog: %+v, %v", result, err)
+	}
+	chosen = filepath.Join(dir, "wrong.md")
+	for name, data := range map[string]string{"noextension": "", "bad.ex t": "", "long.abcdefghijklm": "", "data.txt": "not base64!", "other.txt": ""} {
+		if _, err := service.SaveCustomExport(name, data); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("SaveCustomExport(%q): %v", name, err)
+		}
+	}
+	if _, err := os.Stat(chosen); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected export was written: %v", err)
+	}
+	if _, err := NewExportService(app.NewExports(workspace, dir), nil).SaveCustomExport("a.txt", ""); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("missing dialog: %v", err)
 	}
 }

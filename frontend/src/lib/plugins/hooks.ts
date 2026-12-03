@@ -1,0 +1,202 @@
+// A WordPress-style actions and filters engine.
+//
+// Actions notify callbacks that something happened. Filters pass a value
+// through callbacks that may return a changed value. Callbacks run in
+// ascending priority, and callbacks with the same priority run in the order
+// they were added. A callback that throws is reported and skipped, so one
+// faulty plugin cannot stop the others or FuseDocs.
+//
+// This module has no DOM or Svelte dependency so it can be tested in Node.
+
+export type HookCallback = (...args: any[]) => unknown
+export type HookKind = 'action' | 'filter'
+
+export interface HookFailure {
+  /** The plugin id that registered the callback, or 'core'. */
+  owner: string
+  hook: string
+  kind: HookKind
+  error: unknown
+}
+
+export interface HooksOptions {
+  onError?: (failure: HookFailure) => void
+  /** Called after a callback is added or removed. */
+  onChange?: () => void
+}
+
+export const defaultPriority = 10
+export const coreOwner = 'core'
+
+interface Entry {
+  owner: string
+  fn: HookCallback
+  priority: number
+  order: number
+  active: boolean
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function'
+}
+
+export class Hooks {
+  private readonly actions = new Map<string, Entry[]>()
+  private readonly filters = new Map<string, Entry[]>()
+  private readonly options: HooksOptions
+  private sequence = 0
+
+  constructor(options: HooksOptions = {}) {
+    this.options = options
+  }
+
+  /** Registers an action callback and returns a function that removes it. */
+  addAction(name: string, fn: HookCallback, priority = defaultPriority, owner = coreOwner): () => void {
+    return this.add(this.actions, name, fn, priority, owner)
+  }
+
+  /** Registers a filter callback and returns a function that removes it. */
+  addFilter(name: string, fn: HookCallback, priority = defaultPriority, owner = coreOwner): () => void {
+    return this.add(this.filters, name, fn, priority, owner)
+  }
+
+  removeAction(name: string, fn: HookCallback): boolean {
+    return this.remove(this.actions, name, entry => entry.fn === fn) > 0
+  }
+
+  removeFilter(name: string, fn: HookCallback): boolean {
+    return this.remove(this.filters, name, entry => entry.fn === fn) > 0
+  }
+
+  hasAction(name: string): boolean {
+    return (this.actions.get(name)?.length ?? 0) > 0
+  }
+
+  hasFilter(name: string): boolean {
+    return (this.filters.get(name)?.length ?? 0) > 0
+  }
+
+  /**
+   * Runs every callback of an action in priority order. Synchronous callbacks
+   * all run before this method returns. A callback that returns a promise is
+   * awaited before the next one starts.
+   */
+  async doAction(name: string, ...args: unknown[]): Promise<void> {
+    for (const entry of this.snapshot(this.actions, name)) {
+      if (!entry.active) continue
+      try {
+        const result = entry.fn(...args)
+        if (isThenable(result)) await result
+      } catch (error) {
+        this.report(entry, name, 'action', error)
+      }
+    }
+  }
+
+  /**
+   * Passes a value through every callback of a filter in priority order and
+   * resolves to the final value. Callbacks may be async. A callback that
+   * throws, rejects or returns undefined leaves the value as it was.
+   */
+  async applyFilters<T>(name: string, value: T, ...args: unknown[]): Promise<T> {
+    let current = value
+    for (const entry of this.snapshot(this.filters, name)) {
+      if (!entry.active) continue
+      try {
+        let result = entry.fn(current, ...args)
+        if (isThenable(result)) result = await result
+        if (result !== undefined) current = result as T
+      } catch (error) {
+        this.report(entry, name, 'filter', error)
+      }
+    }
+    return current
+  }
+
+  /**
+   * The synchronous filter pipeline, for code that renders. A callback that
+   * returns a promise is reported and skipped.
+   */
+  applyFiltersSync<T>(name: string, value: T, ...args: unknown[]): T {
+    let current = value
+    for (const entry of this.snapshot(this.filters, name)) {
+      if (!entry.active) continue
+      try {
+        const result = entry.fn(current, ...args)
+        if (isThenable(result)) {
+          // Observe the promise so a rejection is not left unhandled.
+          Promise.resolve(result).catch(() => undefined)
+          throw new Error('The ' + name + ' filter runs synchronously and cannot return a promise.')
+        }
+        if (result !== undefined) current = result as T
+      } catch (error) {
+        this.report(entry, name, 'filter', error)
+      }
+    }
+    return current
+  }
+
+  /** Removes every action and filter one plugin registered. Returns the count. */
+  removeAllForPlugin(owner: string): number {
+    let removed = 0
+    for (const table of [this.actions, this.filters]) {
+      for (const name of [...table.keys()]) removed += this.remove(table, name, entry => entry.owner === owner, false)
+    }
+    if (removed) this.options.onChange?.()
+    return removed
+  }
+
+  /** The number of callbacks a plugin has registered. */
+  countForPlugin(owner: string): number {
+    let count = 0
+    for (const table of [this.actions, this.filters]) {
+      for (const entries of table.values()) count += entries.filter(entry => entry.owner === owner).length
+    }
+    return count
+  }
+
+  private add(table: Map<string, Entry[]>, name: string, fn: HookCallback, priority: number, owner: string) {
+    if (typeof name !== 'string' || !name.trim()) throw new TypeError('A hook name is required.')
+    if (typeof fn !== 'function') throw new TypeError('The callback for ' + name + ' must be a function.')
+    if (typeof priority !== 'number' || !Number.isFinite(priority)) {
+      throw new TypeError('The priority for ' + name + ' must be a finite number.')
+    }
+    const entry: Entry = { owner, fn, priority, order: this.sequence++, active: true }
+    const entries = table.get(name) ?? []
+    // Insert after every callback of the same or a lower priority.
+    let index = entries.length
+    while (index > 0 && entries[index - 1].priority > priority) index--
+    table.set(name, [...entries.slice(0, index), entry, ...entries.slice(index)])
+    this.options.onChange?.()
+    return () => { this.remove(table, name, candidate => candidate === entry) }
+  }
+
+  private remove(table: Map<string, Entry[]>, name: string, match: (entry: Entry) => boolean, notify = true): number {
+    const entries = table.get(name)
+    if (!entries) return 0
+    const kept = entries.filter(entry => {
+      if (!match(entry)) return true
+      // A dispatch that is already running skips callbacks removed meanwhile.
+      entry.active = false
+      return false
+    })
+    const removed = entries.length - kept.length
+    if (!removed) return 0
+    if (kept.length) table.set(name, kept)
+    else table.delete(name)
+    if (notify) this.options.onChange?.()
+    return removed
+  }
+
+  private snapshot(table: Map<string, Entry[]>, name: string): readonly Entry[] {
+    return table.get(name) ?? []
+  }
+
+  private report(entry: Entry, hook: string, kind: HookKind, error: unknown) {
+    try {
+      this.options.onError?.({ owner: entry.owner, hook, kind, error })
+    } catch {
+      // An error handler must not break the dispatch either.
+    }
+  }
+}

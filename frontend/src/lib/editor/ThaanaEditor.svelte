@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t, uiDirection, uiLanguage } from '../i18n.svelte'
-  import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
+  import { Bold, Code, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Puzzle, Quote, Sparkles, Strikethrough } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
@@ -17,6 +17,8 @@
   import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
   import SelectionAI from './SelectionAI.svelte'
   import { firstCommandToken, matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
+  import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
+  import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
 
   let { documentId, value, oninput, onsetup, onoutline, label, disabled = false }: {
     documentId: string
@@ -70,8 +72,15 @@
   let models = $derived(provider ? [{ id: '', label: t('defaultModel') },
     ...(imagine ? assistant.imageModelChoices(provider.id) : assistant.modelChoices(provider.id))] : [])
   let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
+  // Commands that plugins registered follow the built-in ones.
+  let pluginMatches = $derived(plugins.slashCommands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
   let items = $derived.by((): SlashItem[] => {
-    if (!commandDraft) return slash ? commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) })) : []
+    if (!commandDraft) {
+      return slash ? [
+        ...commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) })),
+        ...pluginMatches.map(item => ({ token: '/' + item.token, label: item.name, icon: Puzzle, title: item.description })),
+      ] : []
+    }
     const query = picking ? '' : commandDraft.text.trimStart()
     if (/\s/.test(query)) return []
     if (provider) {
@@ -147,6 +156,8 @@
       if (next === documentText) return
       documentText = next
       if (!inline) endEdit()
+      // Offsets from before an outside change no longer point at the same text.
+      lastSelection = null
     })
   })
 
@@ -221,7 +232,51 @@
     movingFocus = false
   }
 
+  // Plugins read and edit the canvas through this bridge. The last selection
+  // is kept so a plugin panel or button that takes focus can still act on it.
+  let lastSelection: { start: number; end: number; body: string } | null = null
+
+  function liveSelection(): EditorSelection | null {
+    if (!editing || inline || composing || !canvas?.isConnected) return null
+    const local = readSelection(canvas)
+    return { start: editing.start + local.start, end: editing.start + local.end, text: local.text }
+  }
+
+  function pluginSelection(): EditorSelection | null {
+    if (inline) return null
+    const live = liveSelection()
+    if (live) return live
+    if (!lastSelection || lastSelection.body !== body) return null
+    const { start, end } = lastSelection
+    return { start, end, text: body.slice(start, end) }
+  }
+
+  function pluginReplace(start: number, end: number, text: string) {
+    if (disabled || inline || composing || importingMedia || !Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || end < start || end > body.length) return false
+    if (start === end && !text) return true
+    if (editing && canvas?.isConnected && !canvas.matches(':disabled') && start >= editing.start && end <= editing.end) {
+      // Inside the block being edited, the change joins the native undo history.
+      const offset = editing.start
+      replaceText({ start: start - offset, end: end - offset, text, from: text.length, to: text.length })
+      return true
+    }
+    const next = body.slice(0, start) + text + body.slice(end)
+    endEdit()
+    updateDocument(next)
+    lastSelection = { start: start + text.length, end: start + text.length, body: next }
+    return true
+  }
+
+  function runPluginSelection(action: SelectionActionEntry) {
+    const selection = liveSelection()
+    if (!selection || selection.start === selection.end || readOnly || canvas.matches(':disabled')) return
+    plugins.runSelectionAction(action, selection)
+  }
+
   function endEdit() {
+    const selection = liveSelection()
+    if (selection) lastSelection = { start: selection.start, end: selection.end, body }
     closeSelectionAI(false)
     anchor = slashAnchor = slash = null
     editing = null
@@ -512,7 +567,14 @@
     if (!slash) return
     const { start, end } = slash
     const block = commandMatches[index]
-    if (!block) return
+    if (!block) {
+      const command = pluginMatches[index - commandMatches.length]
+      if (!command) return
+      // Remove the typed token, then let the plugin act at the caret.
+      replaceText({ start, end, text: '', from: 0, to: 0 })
+      plugins.runSlashCommand(command)
+      return
+    }
     if (block.token === 'ai' || block.token === 'imagine') {
       beginCommand(slash, block.token === 'imagine' ? 'imagine' : 'insert')
       return
@@ -960,12 +1022,18 @@
     }
     const observer = new ResizeObserver(queuePosition)
     observer.observe(writingBody)
+    const detachBridge = editorBridge.attach({
+      get documentId() { return documentId },
+      getSelection: pluginSelection,
+      replaceRange: pluginReplace,
+    })
     window.addEventListener('pointerdown', closeFromOutside, true)
     window.addEventListener('scroll', queuePosition, true)
     return () => {
       window.removeEventListener('pointerdown', closeFromOutside, true)
       window.removeEventListener('scroll', queuePosition, true)
       observer.disconnect()
+      detachBridge()
       cancelAnimationFrame(frame)
     }
   })
@@ -1040,6 +1108,10 @@
             aria-keyshortcuts="Meta+J Control+J" onpointerdown={event => event.preventDefault()} onclick={openSelectionAI}>
             <Sparkles size={15} strokeWidth={1.8} /> AI
           </button>
+          {#each plugins.selectionActions as action (action.key)}
+            <button class="ghost plugin-action" type="button" title={action.title || action.label}
+              onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>
+          {/each}
         {/if}
       </div>
     {/if}
@@ -1168,6 +1240,7 @@
     font-size: .8125rem;
     font-weight: 600;
   }
+  .format-bubble > .plugin-action { inline-size: auto; padding-inline: 7px; font-size: .8125rem; }
   .format-bubble.selection-ai:popover-open {
     flex-flow: column nowrap;
     inline-size: min(24rem, calc(100vw - 16px));

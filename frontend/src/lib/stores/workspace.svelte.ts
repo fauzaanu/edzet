@@ -1,6 +1,7 @@
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type GlossaryEntry, type OpenFolder, type ReferenceNote, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
 import { settings } from './settings.svelte'
 
@@ -47,11 +48,13 @@ class Workspace {
         library.ListReferences(projectId),
       ])
       if (request !== this.refreshId) return
+      const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
       this.folder = folder
       this.recentFolders = recent ?? []
       this.error = ''
       this.folders = tree.folders
       this.documents = tree.documents
+      this.announce(previous, tree.documents)
       this.templates = templates ?? []
       this.styles = styles ?? []
       this.glossary = glossary ?? []
@@ -67,6 +70,21 @@ class Workspace {
     } finally {
       if (request === this.refreshId) this.loading = false
     }
+  }
+
+  /** Fires vault:open for a newly opened folder, or document:create and document:delete for changes in it. */
+  private announce(previous: Document[] | null, current: Document[]) {
+    if (!previous) {
+      const folder = this.folder
+      if (folder) void hooks.doAction('vault:open', { path: folder.path, name: folder.name, projectId: folder.workspace.id })
+      return
+    }
+    if (!hooks.hasAction('document:create') && !hooks.hasAction('document:delete')) return
+    const before = new Map(previous.map(item => [item.id, item]))
+    for (const item of current) {
+      if (!before.delete(item.id)) void hooks.doAction('document:create', pluginDocument(item))
+    }
+    for (const item of before.values()) void hooks.doAction('document:delete', pluginDocument(item))
   }
 
   async openFolder(path = '') {

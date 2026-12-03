@@ -18,6 +18,7 @@ import (
 	"fusedocs/internal/mcp"
 
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	"fusedocs/internal/store"
 )
 
@@ -184,7 +185,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
-	loop, err := mcp.StartLoopback(workspace, app.NewExports(workspace, dir))
+	loop, err := mcp.StartLoopback(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

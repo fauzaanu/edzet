@@ -28,6 +28,8 @@
     label: string
     icon?: typeof Sparkles | typeof Terminal
     detail?: string
+    /** A longer description shown as the tooltip. */
+    title?: string
     disabled?: boolean
   }
 </script>
@@ -78,7 +80,7 @@
     <div class="options" {id} role="listbox" aria-label={t('slashCommands')} bind:this={list}>
       {#each items as item, index (item.token)}
         <button type="button" id={id + '-' + index} role="option" aria-selected={index === active}
-          aria-disabled={item.disabled || undefined} tabindex="-1" title={item.token}
+          aria-disabled={item.disabled || undefined} tabindex="-1" title={item.title || item.token}
           onmousedown={event => event.preventDefault()} onclick={() => { if (!item.disabled) onpick(index) }}>
           {#if item.icon}<item.icon size={16} strokeWidth={1.75} />{/if}
           <span dir="auto">{item.label}</span>

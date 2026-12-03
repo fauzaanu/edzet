@@ -14,12 +14,13 @@ import (
 	"fusedocs/internal/ai"
 	"fusedocs/internal/export"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 )
 
 func TestRunScopedReadAttachment(t *testing.T) {
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports)
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

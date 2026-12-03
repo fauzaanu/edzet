@@ -9,6 +9,7 @@
   import { t } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
+  import { filterPublicationCSS, hookState } from '../plugins/core.svelte'
 
   let { documentId, visible, onsetup }: { documentId: string; visible: boolean; onsetup: () => void } = $props()
   let prompt = $state('')
@@ -38,12 +39,17 @@
     const currentVersion = version
     let active = true
     previewError = ''
+    // Rerun when plugins add or remove an html:css filter.
+    void hookState.revision
+    const base = css ?? savedCss
     const timer = setTimeout(() => {
-      void previewHTML(documentId, css).then(html => {
-        if (active) preview = { html, version: currentVersion, css }
-      }, cause => {
-        if (active) previewError = errorMessage(cause)
-      })
+      void filterPublicationCSS(base, { documentId, purpose: 'preview' })
+        .then(filtered => previewHTML(documentId, filtered ?? css))
+        .then(html => {
+          if (active) preview = { html, version: currentVersion, css }
+        }, cause => {
+          if (active) previewError = errorMessage(cause)
+        })
     }, css === null ? 0 : 180)
     return () => { active = false; clearTimeout(timer) }
   })

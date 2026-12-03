@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,7 +25,30 @@ func NewExportService(exports *app.Exports, choose app.SaveDialog) *ExportServic
 }
 
 func (s *ExportService) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
-	result, err := s.exports.ExportWithDialog(ctx, request, s.choose)
+	return s.remember(s.exports.ExportWithDialog(ctx, request, s.choose))
+}
+
+// ExportDocumentStyled exports with publication CSS supplied by the webview
+// in place of the saved design. Plugins use it through the html:css filter.
+func (s *ExportService) ExportDocumentStyled(ctx context.Context, request model.ExportRequest, css *string) (model.ExportResult, error) {
+	return s.remember(s.exports.ExportStyledWithDialog(ctx, request, s.choose, css))
+}
+
+// SaveCustomExport saves base64 content from a plugin export format to the
+// path the user picks in the native save dialog.
+func (s *ExportService) SaveCustomExport(filename, dataBase64 string) (model.ExportResult, error) {
+	if len(dataBase64) > base64.StdEncoding.EncodedLen(app.MaxCustomExport) {
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "export exceeds 16 MiB"}
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(dataBase64)
+	if err != nil {
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "export content must be base64"}
+	}
+	return s.remember(s.exports.SaveCustom(filename, data, s.choose))
+}
+
+// remember allows Open and Reveal for a file written in this session.
+func (s *ExportService) remember(result model.ExportResult, err error) (model.ExportResult, error) {
 	if err == nil && !result.Cancelled && result.Path != "" {
 		s.mu.Lock()
 		s.exported[result.Path] = struct{}{}

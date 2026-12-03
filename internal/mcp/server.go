@@ -8,16 +8,17 @@ import (
 
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func NewServer(workspace *app.Workspace, exports *app.Exports) *sdk.Server {
-	return newServer(workspace, exports, false)
+func NewServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager) *sdk.Server {
+	return newServer(workspace, exports, manager, false)
 }
 
-func newServer(workspace *app.Workspace, exports *app.Exports, readOnly bool) *sdk.Server {
+func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, readOnly bool) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "FuseDocs", Version: "1.0.0"}, nil)
-	registerTools(server, workspace, exports, readOnly)
+	registerTools(server, workspace, exports, manager, readOnly)
 	return server
 }
 

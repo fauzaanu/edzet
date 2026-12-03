@@ -6,6 +6,7 @@ import (
 
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -47,7 +48,7 @@ func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
 		stopWatching()
 		<-done
 	}()
-	return runProtocol(ctx, NewServer(workspace, app.NewExports(workspace, dir)), transport)
+	return runProtocol(ctx, NewServer(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil)), transport)
 }
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {

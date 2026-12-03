@@ -16,6 +16,10 @@
   import StartScreen from './lib/components/StartScreen.svelte'
   import Status from './lib/components/Status.svelte'
   import HTMLDesign from './lib/components/HTMLDesign.svelte'
+  import PluginPanel from './lib/components/PluginPanel.svelte'
+  import PluginToasts from './lib/components/PluginToasts.svelte'
+  import Plugins from './lib/modals/Plugins.svelte'
+  import { plugins } from './lib/plugins/runtime.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
   import Style from './lib/modals/Style.svelte'
@@ -54,7 +58,7 @@
   ])
   const titles = $derived({
     style: t('stylesAndRegisters'),
-    templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
+    templates: t('templates'), setup: t('aiSetup'), plugins: t('plugins'), conflict: t('reviewChanges'),
   })
 
   function savePosition() {
@@ -92,8 +96,10 @@
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
+    const disconnectPlugins = plugins.start()
     return () => {
       window.removeEventListener('pagehide', savePosition)
+      disconnectPlugins()
       disconnectAI()
       disconnectWorkspace()
     }
@@ -248,6 +254,7 @@
         <ExportToast file={exported} {platform} onclose={() => { exported = null }} />
       {/key}
     {/if}
+    <PluginToasts />
 
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
@@ -286,7 +293,8 @@
               {/if}
             </main>
           {:else}
-            <DockPanel id={item.id} side={item.side} width={item.width} ondrag={startDrag} ondragend={endDrag}>
+            {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
+            <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title} ondrag={startDrag} ondragend={endDrag}>
               {#snippet headerAction()}
                 {#if item.id === 'files'}
                   <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder}
@@ -299,6 +307,8 @@
                 <DocumentTree />
               {:else if item.id === 'outline'}
                 <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+              {:else if pluginPanel}
+                {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
               {/if}
             </DockPanel>
           {/if}
@@ -316,6 +326,7 @@
       {#if panel === 'style'}<Style />
       {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
       {:else if panel === 'setup'}<Setup focusHarness={setupFocusHarness} />
+      {:else if panel === 'plugins'}<Plugins />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>
   {/if}

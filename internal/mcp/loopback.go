@@ -12,6 +12,7 @@ import (
 
 	"fusedocs/internal/ai"
 	"fusedocs/internal/app"
+	"fusedocs/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ type Loopback struct {
 	Token     string
 	workspace *app.Workspace
 	exports   *app.Exports
+	plugins   *plugins.Manager
 	root      http.Handler
 	server    *http.Server
 	cancel    context.CancelFunc
@@ -39,14 +41,14 @@ func httpHandler(server *sdk.Server) http.Handler {
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
 
-func StartLoopback(w *app.Workspace, exports *app.Exports) (*Loopback, error) {
+func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Manager) (*Loopback, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Loopback{URL: "http://" + listener.Addr().String() + "/mcp", Token: ai.NewToken(), workspace: w,
-		exports: exports, root: httpHandler(NewServer(w, exports)), cancel: cancel, runs: make(map[string]capability)}
+		exports: exports, plugins: manager, root: httpHandler(NewServer(w, exports, manager)), cancel: cancel, runs: make(map[string]capability)}
 	l.server = &http.Server{Handler: l, BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
@@ -57,7 +59,7 @@ func StartLoopback(w *app.Workspace, exports *app.Exports) (*Loopback, error) {
 func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.AttachedFile, emit func(ai.Event)) (ai.Access, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
-	server := newServer(l.workspace, l.exports, readOnly)
+	server := newServer(l.workspace, l.exports, l.plugins, readOnly)
 	registerAttachments(server, files)
 	observeTools(server, emit, ai.TextRedactor(l.Token, token))
 	l.mu.Lock()

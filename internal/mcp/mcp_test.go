@@ -18,6 +18,7 @@ import (
 	"fusedocs/internal/ai"
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -128,7 +129,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lease.Close() })
 	w, exports, changes := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports)
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,8 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_glossary get_glossary_entry create_glossary_entry update_glossary_entry delete_glossary_entry
  list_references get_reference create_reference update_reference delete_reference
  list_content_types get_content_type create_content_type update_content_type delete_content_type
- list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch`
+ list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch
+ list_plugins enable_plugin disable_plugin`
 	if len(actual) != len(strings.Fields(expected)) {
 		t.Fatalf("got %d tools", len(actual))
 	}
@@ -302,7 +304,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 		t.Fatalf("standalone busy: %v", err)
 	}
 	w, exports, _ := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports)
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,5 +389,68 @@ func TestCustomContentTypeTools(t *testing.T) {
 	decode(&types, "list_content_types", map[string]any{})
 	if len(types.Items) != 0 {
 		t.Fatalf("deleted type was listed: %+v", types)
+	}
+}
+
+func TestPluginTools(t *testing.T) {
+	dir := t.TempDir()
+	w, exports, _ := testWorkspace(t, dir)
+	var changes []plugins.ChangedEvent
+	manager := plugins.NewManager(dir, func(event plugins.ChangedEvent) { changes = append(changes, event) })
+	loop, err := StartLoopback(w, exports, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	session := overHTTP(t, loop.URL, loop.Token)
+
+	var listed page[plugins.Plugin]
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 0 {
+		t.Fatalf("empty registry: %+v, %v", listed, err)
+	}
+	source := t.TempDir()
+	for name, content := range map[string]string{
+		plugins.ManifestName: `{"id":"word-count","name":"Word Count","version":"1.2.0"}`, "index.js": "export function activate() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := manager.AddLocal(source); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 1 ||
+		listed.Items[0].ID != "word-count" || listed.Items[0].Source != plugins.SourceLocal || !listed.Items[0].Enabled {
+		t.Fatalf("listed plugin: %+v, %v", listed, err)
+	}
+	var plugin plugins.Plugin
+	if err := json.Unmarshal(successful(t, session, "disable_plugin", `{"id":"word-count"}`), &plugin); err != nil || plugin.Enabled {
+		t.Fatalf("disable: %+v, %v", plugin, err)
+	}
+	if current, err := manager.Get("word-count"); err != nil || current.Enabled {
+		t.Fatalf("disable did not reach the registry: %+v, %v", current, err)
+	}
+	if err := json.Unmarshal(successful(t, session, "enable_plugin", `{"id":"word-count"}`), &plugin); err != nil || !plugin.Enabled {
+		t.Fatalf("enable: %+v, %v", plugin, err)
+	}
+	if result := call(t, session, "enable_plugin", `{"id":"missing"}`); !result.IsError ||
+		!strings.Contains(result.Content[0].(*sdk.TextContent).Text, `"not_found"`) {
+		t.Fatalf("unknown plugin: %+v", result.Content)
+	}
+	if len(changes) != 3 || changes[1].Operation != "disable" || changes[2].Operation != "enable" || changes[2].PluginID != "word-count" {
+		t.Fatalf("change events: %+v", changes)
+	}
+
+	// Read-only inline runs can list plugins but cannot switch them.
+	access, revoke := loop.Grant(t.Context(), true, nil, func(ai.Event) {})
+	defer revoke()
+	readOnly := catalog(t, overHTTP(t, access.URL, access.Token))
+	if _, ok := readOnly["fusedocs_list_plugins"]; !ok {
+		t.Fatal("read-only catalog lacks list_plugins")
+	}
+	for _, name := range []string{"fusedocs_enable_plugin", "fusedocs_disable_plugin"} {
+		if _, ok := readOnly[name]; ok {
+			t.Fatalf("read-only catalog advertises %s", name)
+		}
 	}
 }

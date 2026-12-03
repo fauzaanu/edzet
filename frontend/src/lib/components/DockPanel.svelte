@@ -2,19 +2,21 @@
   import { ArrowLeftToLine, ArrowRightToLine, GripHorizontal, X } from '@lucide/svelte'
   import { tick, type Snippet } from 'svelte'
   import { t, uiDirection } from '../i18n.svelte'
-  import { layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
+  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
-  let { id, side, width, ondrag, ondragend, headerAction, children }: {
+  let { id, side, width, label, ondrag, ondragend, headerAction, children }: {
     id: PanelId
     side: DockSide
     width: number
+    /** The title of a plugin panel. Built-in panels use their translated name. */
+    label?: string
     ondrag: (id: PanelId, event: DragEvent) => void
     ondragend: () => void
     headerAction?: Snippet
     children: Snippet
   } = $props()
 
-  const title = $derived(t(panelLabels[id]))
+  const title = $derived(label ?? (isPluginPanel(id) ? '' : t(panelLabels[id])))
   const contentId = $props.id()
   let resizing: { pointer: number; x: number; width: number } | undefined
   let leftButton: HTMLButtonElement
@@ -48,7 +50,9 @@
   async function closePanel() {
     layout.show(id, false)
     await tick()
-    document.getElementById(`${id}-toggle`)?.focus()
+    // Plugin panels have no masthead toggle. They reopen from the More menu.
+    const toggle = document.getElementById(`${id}-toggle`) ?? document.querySelector<HTMLElement>('.masthead-actions > button:last-child')
+    toggle?.focus()
   }
 
   function resizeKey(event: KeyboardEvent) {
@@ -65,7 +69,7 @@
   dir={uiDirection}>
   <div class="dock-header" role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
     <GripHorizontal size={15} aria-hidden="true" />
-    <span>{title}</span>
+    <span dir="auto">{title}</span>
     {@render headerAction?.()}
     <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
       bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={14} /></button>

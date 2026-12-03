@@ -1,6 +1,7 @@
 import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
 import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
+import { hooks } from '../plugins/core.svelte'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -162,14 +163,25 @@ class Assistant {
     this.savePreference()
   }
 
+  /** Lets plugins rewrite or extend a prompt before it reaches the provider. */
+  private async filterPrompt(prompt: string, context: Record<string, unknown>) {
+    if (!prompt || !hooks.hasFilter('ai:prompt')) return prompt
+    const filtered: unknown = await hooks.applyFilters('ai:prompt', prompt, context)
+    return typeof filtered === 'string' && filtered.trim() ? filtered : prompt
+  }
+
   async startChat(request: ChatRequest) {
-    const id = await ai.StartChat(request)
+    const message = await this.filterPrompt(request.message, { kind: 'chat', action: 'chat',
+      harness: request.harness, model: request.model, documentId: request.scope.documentId })
+    const id = await ai.StartChat({ ...request, message })
     this.track(id)
     return id
   }
 
   async startInline(request: InlineRequest) {
-    const id = await ai.StartInlineAction(request)
+    const instruction = await this.filterPrompt(request.instruction, { kind: 'inline', action: request.action,
+      harness: request.harness, model: request.model, documentId: request.target.documentId })
+    const id = await ai.StartInlineAction({ ...request, instruction })
     this.track(id)
     if (request.action === 'imagine') {
       const provider = imageProviders.find(item => item.id === request.harness)

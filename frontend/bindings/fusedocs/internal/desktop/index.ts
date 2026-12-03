@@ -4,12 +4,14 @@
 import * as AIService from "./aiservice.js";
 import * as ExportService from "./exportservice.js";
 import * as LibraryService from "./libraryservice.js";
+import * as PluginService from "./pluginservice.js";
 import * as WorkspaceService from "./workspaceservice.js";
 import * as WritingService from "./writingservice.js";
 export {
     AIService,
     ExportService,
     LibraryService,
+    PluginService,
     WorkspaceService,
     WritingService
 };

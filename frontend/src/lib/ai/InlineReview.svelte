@@ -16,6 +16,7 @@
   import { t, uiDirection, uiLanguage } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
+  import { hooks } from '../plugins/core.svelte'
   import { providers } from './providers'
 
   let { documentId, selection, command, source, preview, editable = $bindable(),
@@ -39,8 +40,13 @@
   let paused = false
   let run = $derived(assistant.runs[runId])
   let running = $derived(starting || (run ? !run.settled : !error))
-  let reviewable = $derived(!!run?.settled && !!run.text.trim() &&
+  // Plugins may transform the finished output through the ai:response filter.
+  // The review waits for them, so the user confirms exactly what will be applied.
+  let filtered = $state.raw<{ runId: string; text: string }>()
+  let outputReady = $derived(!!run?.settled && !!run.text.trim() &&
     (run.status === 'done' || run.status === 'cancelled'))
+  let output = $derived(filtered && filtered.runId === runId ? filtered.text : run?.text)
+  let reviewable = $derived(outputReady && (filtered?.runId === runId || !hooks.hasFilter('ai:response')))
   let provider = $derived(providers.find(item => item.id === command.harness))
   let choiceLabel = $derived([provider?.label, command.model || t('defaultModel')].join(' · '))
   let thoughts = $derived(run?.activity.filter(item => item.kind === 'thinking') ?? [])
@@ -52,13 +58,24 @@
   $effect(() => {
     if (feed && run?.thinking && followThinking) feed.scrollTop = feed.scrollHeight
   })
-  let notice = $derived(error || run?.error || run?.connectionError || (!running && !reviewable
+  let notice = $derived(error || run?.error || run?.connectionError || (!running && !outputReady
     ? (run?.status === 'cancelled' ? t('stopped') : t('noGeneratedText')) : ''))
 
   $effect(() => { editable = command.action !== 'imagine' && reviewable && !applying })
 
   $effect(() => {
-    const text = run?.text
+    if (!outputReady || !run || filtered?.runId === runId || !hooks.hasFilter('ai:response')) return
+    const id = runId
+    const text = run.text
+    void hooks.applyFilters('ai:response', text, { action: command.action, harness: command.harness,
+      model: command.model, documentId, instruction: command.action === 'translate' ? '' : command.instruction,
+    }).then((result: unknown) => {
+      if (!disposed && id === runId) filtered = { runId: id, text: typeof result === 'string' && result.trim() ? result : text }
+    })
+  })
+
+  $effect(() => {
+    const text = output
     if (!prepared || !text) return
     const { prefix, suffix } = prepared
     let replacement = text.replace(/\r\n?/g, '\n')
@@ -176,7 +193,7 @@
 
 <div class="inline-pill" class:running dir={uiDirection} lang={uiLanguage} role="group" aria-label={t('inlineAI')}>
   <div class="controls">
-    {#if running}
+    {#if running || (outputReady && !reviewable)}
       <span class="pulse" aria-hidden="true"></span>
       <span class="provider" title={choiceLabel}>{choiceLabel}</span>
       <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}

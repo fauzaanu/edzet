@@ -7,8 +7,10 @@
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { errorMessage } from '../api/errors'
-  import { exportDocument, printDocument } from '../api/exports'
-  import type { ExportFormat } from '../api/workspace'
+  import { exportDocument, exportStyled, printDocument } from '../api/exports'
+  import { ExportFormat } from '../api/workspace'
+  import { filterPublicationCSS, hooks } from '../plugins/core.svelte'
+  import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Popover from './Popover.svelte'
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
@@ -48,7 +50,13 @@
     if (message) noticeTimer = setTimeout(() => { notice = '' }, failed ? 9000 : 5000)
   }
 
-  async function runExport(close: () => void, format?: ExportFormat) {
+  /** Finishes an export: shows the saved file and tells plugins about it. */
+  function exported(documentId: string, format: string, file: { path: string; filename: string }) {
+    onexported(file)
+    void hooks.doAction('export:after', { documentId, format, ...file })
+  }
+
+  async function runExport(close: () => void, format?: ExportFormat, custom?: ExportFormatEntry) {
     const id = editor.draft?.document.id
     if (!id || exporting || studio.switching) return
     close()
@@ -57,9 +65,16 @@
     try {
       if (!await editor.flush()) {
         report(editor.error || t('resolveBeforeExport'), true)
+      } else if (custom) {
+        const file = await plugins.runExportFormat(custom)
+        if (file) exported(id, custom.key, file)
       } else if (format) {
-        const result = await exportDocument(id, format)
-        if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
+        // Only the designed formats use publication CSS, which plugins may extend.
+        const css = format === ExportFormat.ExportHTML || format === ExportFormat.ExportHTMLPDF
+          ? await filterPublicationCSS(editor.draft?.document.htmlCss ?? '', { documentId: id, purpose: 'export', format })
+          : null
+        const result = css === null ? await exportDocument(id, format) : await exportStyled(id, format, css)
+        if (!result.cancelled && result.path) exported(id, format, { path: result.path, filename: result.filename })
       } else if (await printDocument(id)) {
         report(t('printed'))
       }
@@ -109,6 +124,12 @@
           aria-pressed={writingView.direction === value} onclick={() => { writingView.direction = value }}>{label}</button>
       {/each}
     </div>
+    {#each plugins.mastheadButtons as button (button.key)}
+      <button type="button" class="ghost plugin-button" title={button.title || button.label}
+        onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
+        <span dir="auto">{button.label}</span>
+      </button>
+    {/each}
     <button id="chat-toggle" type="button" class="ghost" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
       aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
       <MessageSquare size={16} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
@@ -119,7 +140,10 @@
     </Popover>
     <Popover label={t('export')} title={t('exportFormats')} disabled={!active || studio.switching} width="17rem">
       {#snippet trigger()}<FileDown size={16} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
-      {#snippet children(close)}<ExportOptions onexport={format => void runExport(close, format)} />{/snippet}
+      {#snippet children(close)}
+        <ExportOptions onexport={format => void runExport(close, format)}
+          onpluginexport={format => void runExport(close, undefined, format)} />
+      {/snippet}
     </Popover>
     {#key studio.document?.id}
       <Popover label={t('history')} triggerClass="icon ghost" disabled={!active || studio.switching} width="21rem">
@@ -142,6 +166,8 @@
 
 <style>
   .html-toggle { padding-inline: 7px; }
+  .plugin-button { max-inline-size: 11rem; padding-inline: 8px; font-size: .8125rem; }
+  .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
   .segmented {
     display: inline-flex;
     gap: 1px;

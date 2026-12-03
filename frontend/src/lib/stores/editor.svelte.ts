@@ -1,6 +1,7 @@
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
 import { RevisionSource, type Document, type Revision } from '../api/workspace'
+import { hooks, pluginDocument } from '../plugins/core.svelte'
 
 const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
 const documentFields = ({ title, body, styleId }: Document) => ({ title, body, styleId })
@@ -37,6 +38,7 @@ class Editor {
     this.load(draft)
     this.revisions = []
     this.revisionDocumentId = null
+    if (draft) void hooks.doAction('document:open', pluginDocument(draft.document))
     return true
   }
 
@@ -44,6 +46,22 @@ class Editor {
     if (!this.draft || this.locked) return
     Object.assign(this.draft.document, patch)
     this.schedule()
+    if (('title' in patch || 'body' in patch) && hooks.hasAction('document:change')) {
+      void hooks.doAction('document:change', pluginDocument(this.draft.document))
+    }
+  }
+
+  /** Lets plugins transform the title and body on their way to storage. */
+  private async beforeSave(document: Document): Promise<Document> {
+    if (!hooks.hasFilter('document:beforeSave')) return document
+    const { title, body } = document
+    const filtered: unknown = await hooks.applyFilters('document:beforeSave', { title, body }, pluginDocument(document))
+    const next = filtered as { title?: unknown; body?: unknown } | null
+    return {
+      ...document,
+      title: typeof next?.title === 'string' ? next.title : title,
+      body: typeof next?.body === 'string' ? next.body : body,
+    }
   }
 
   private schedule() {
@@ -61,8 +79,9 @@ class Editor {
       while (this.dirty && this.draft && this.saved) {
         const next = $state.snapshot(this.draft) as Draft
         const base = this.saved
-        const document = await writing.UpdateDocument(next.document, base.document.version)
+        const document = await writing.UpdateDocument(await this.beforeSave(next.document), base.document.version)
         this.accept({ ...base, document }, next)
+        void hooks.doAction('document:afterSave', pluginDocument(document))
       }
     })
   }

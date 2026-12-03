@@ -8,6 +8,7 @@ import (
 
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -42,7 +43,7 @@ func paginate[T any](items []T, p pagination, err error) (page[T], error) {
 	return result, nil
 }
 
-func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly bool) {
+func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.Manager, readOnly bool) {
 	tool(s, readOnly, "get_project", "Get a project by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Project, error) {
 		return w.GetProject(ctx, in.ID)
 	})
@@ -410,6 +411,16 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, readOnly boo
 		Commands []model.Command `json:"commands"`
 	}) (app.WorkspaceChangedEvent, error) {
 		return w.Batch(ctx, in.Commands)
+	})
+	tool(s, readOnly, "list_plugins", "List installed plugins with their source and enabled state.", func(_ context.Context, _ *sdk.CallToolRequest, in pagination) (page[plugins.Plugin], error) {
+		items, err := p.List()
+		return paginate(items, in, err)
+	})
+	tool(s, readOnly, "enable_plugin", "Enable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
+		return p.SetEnabled(in.ID, true)
+	})
+	tool(s, readOnly, "disable_plugin", "Disable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
+		return p.SetEnabled(in.ID, false)
 	})
 }
 

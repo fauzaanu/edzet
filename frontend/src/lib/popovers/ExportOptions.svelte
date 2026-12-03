@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { FileCode, FileText, FileType, Printer } from '@lucide/svelte'
+  import { FileCode, FileOutput, FileText, FileType, Printer } from '@lucide/svelte'
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
+  import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
 
-  let { onexport }: { onexport: (format?: ExportFormat) => void } = $props()
+  let { onexport, onpluginexport }: {
+    onexport: (format?: ExportFormat) => void
+    onpluginexport: (format: ExportFormatEntry) => void
+  } = $props()
   const formats = [
     { id: ExportFormat.ExportMarkdown, badge: 'markdown', name: 'markdownExport', extension: '.md', icon: FileText },
     { id: ExportFormat.ExportDOCX, badge: 'word', name: 'wordExport', extension: '.docx', icon: FileType },
@@ -20,6 +24,12 @@
     <span class="format-label"><strong>{t(format.name)}</strong> <small dir="ltr">{format.extension}</small></span>
   </button>
 {/each}
+{#each plugins.exportFormats as format (format.key)}
+  <button type="button" class="ghost popover-row" onclick={() => onpluginexport(format)}>
+    <span class="format-badge plugin" style:color={format.color || undefined} aria-hidden="true"><FileOutput size={17} strokeWidth={1.75} /></span>
+    <span class="format-label"><strong dir="auto">{format.label}</strong> <small dir="ltr">{format.ext}</small></span>
+  </button>
+{/each}
 <hr class="popover-divider" />
 <button type="button" class="ghost popover-row" onclick={() => onexport()}>
   <span class="print-mark"><Printer size={16} strokeWidth={1.75} /></span>
@@ -34,6 +44,7 @@
   .format-badge.design { color: light-dark(#7251a5, #c5a9ff); }
   .format-badge.pdf { color: light-dark(#d93025, #ff9a91); }
   .format-badge.html { color: light-dark(#e34f26, #ffae93); }
+  .format-badge.plugin { color: light-dark(#0f766e, #7dd3c8); }
   .format-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
   strong { font-weight: 550; }
   small, .print-mark { color: var(--muted); }
