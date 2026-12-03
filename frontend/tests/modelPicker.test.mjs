@@ -1,0 +1,332 @@
+// Headless checks for the Chat Model Picker: grouping, search filtering,
+// provider switching, favorites persistence, thinking/effort levels, keyboard
+// shortcuts, and SSR trigger rendering. Run with: npm test
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { createServer } from 'vite'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+
+const stored = new Map()
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => void stored.set(key, String(value)),
+    removeItem: key => void stored.delete(key),
+    clear: () => void stored.clear(),
+  },
+})
+
+const wailsRuntime = `
+  export const Call = { ByID: async () => [] }
+  export const Create = new Proxy({}, { get: () => () => value => value })
+  export class CancellablePromise extends Promise {}
+  export const Browser = { OpenURL: async () => undefined }
+  export const Events = { On: () => () => undefined }
+`
+
+const stubWailsPlugin = {
+  name: 'stub-wails-runtime',
+  enforce: 'pre',
+  resolveId(id) {
+    if (id === '@wailsio/runtime') return '\0wails-runtime'
+  },
+  load(id) {
+    if (id === '\0wails-runtime') return wailsRuntime
+  },
+}
+
+let server
+let picker
+let modelPickerStore
+let assistantStore
+let ModelPickerComponent
+let renderSvelte
+
+before(async () => {
+  server = await createServer({
+    root,
+    configFile: false,
+    appType: 'custom',
+    logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    ssr: { noExternal: ['@wailsio/runtime'] },
+    plugins: [stubWailsPlugin, svelte()],
+    optimizeDeps: { noDiscovery: true },
+  })
+
+  picker = await server.ssrLoadModule('/src/lib/ai/modelPicker.ts')
+  const storeMod = await server.ssrLoadModule('/src/lib/stores/modelPicker.svelte.ts')
+  const assistantMod = await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')
+  const componentMod = await server.ssrLoadModule('/src/lib/components/ModelPicker.svelte')
+  const svelteServer = await server.ssrLoadModule('svelte/server')
+
+  modelPickerStore = storeMod.modelPicker
+  assistantStore = assistantMod.assistant
+  ModelPickerComponent = componentMod.default
+  renderSvelte = svelteServer.render
+})
+
+after(async () => {
+  await server?.close()
+})
+
+test('groups explicit thinking-level variants while keeping non-variant IDs intact', () => {
+  const entries = picker.groupProviderModels('antigravity', [
+    { id: '', label: 'Default' },
+    { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+    { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+    { id: 'imagen-4', label: 'Imagen 4', image: true, imageOnly: true },
+  ])
+
+  assert.equal(entries.length, 3)
+  assert.equal(entries[0].isDefault, true)
+  assert.equal(entries[0].label, 'Default')
+
+  const hydrogen = entries[1]
+  assert.equal(hydrogen.baseId, 'gemini-4-hydrogen')
+  assert.equal(hydrogen.label, 'Gemini 4 Hydrogen')
+  assert.equal(hydrogen.shortLabel, '4 Hydrogen')
+  assert.equal(hydrogen.hasExplicitVariants, true)
+  assert.deepEqual(hydrogen.levels, ['low', 'medium', 'high'])
+  assert.equal(picker.resolveRawModelId(hydrogen, 'low'), 'gemini-4-hydrogen-low')
+  assert.equal(picker.resolveRawModelId(hydrogen, 'high'), 'gemini-4-hydrogen-high')
+
+  const opus = entries[2]
+  assert.equal(opus.baseId, 'claude-opus-5-5')
+  assert.equal(opus.label, 'Claude Opus 5.5')
+  assert.equal(opus.shortLabel, 'Opus 5.5')
+  assert.equal(opus.hasExplicitVariants, false)
+  assert.deepEqual(opus.levels, ['default', 'low', 'medium', 'high'])
+  assert.equal(picker.resolveRawModelId(opus, 'high'), 'claude-opus-5-5')
+
+  const matched = picker.findEntryAndLevel(entries, 'gemini-4-hydrogen-high')
+  assert.equal(matched.entry?.baseId, 'gemini-4-hydrogen')
+  assert.equal(matched.level, 'high')
+})
+
+test('searches active provider first, falls back across all providers, and filters Favorites', () => {
+  const byHarness = {
+    antigravity: picker.groupProviderModels('antigravity', [
+      { id: '', label: 'Default' },
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+      { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+    ]),
+    codex: picker.groupProviderModels('codex', [
+      { id: '', label: 'Default' },
+      { id: 'gpt-5.4', label: 'GPT-5.4' },
+    ]),
+    claude: picker.groupProviderModels('claude', [
+      { id: '', label: 'Default' },
+      { id: 'opus', label: 'Opus' },
+      { id: 'sonnet', label: 'Sonnet' },
+    ]),
+    openrouter: picker.groupProviderModels('openrouter', [{ id: '', label: 'Default' }]),
+  }
+
+  const favorites = new Set([
+    picker.favoriteKey('antigravity', 'gemini-4-neon'),
+    picker.favoriteKey('claude', 'opus'),
+  ])
+  const available = new Set(['antigravity', 'codex', 'claude'])
+
+  // Active provider match
+  const agyOnly = picker.filterModelEntries(byHarness, {
+    tab: 'antigravity',
+    query: 'hydro',
+    favorites,
+    availableHarnesses: available,
+  })
+  assert.equal(agyOnly.isCrossProviderFallback, false)
+  assert.deepEqual(agyOnly.entries.map(item => item.baseId), ['gemini-4-hydrogen'])
+
+  // Cross-provider fallback when active provider has no hit
+  const fallback = picker.filterModelEntries(byHarness, {
+    tab: 'antigravity',
+    query: 'gpt-5.4',
+    favorites,
+    availableHarnesses: available,
+  })
+  assert.equal(fallback.isCrossProviderFallback, true)
+  assert.deepEqual(
+    fallback.entries.map(item => `${item.harness}:${item.baseId}`),
+    ['codex:gpt-5.4'],
+  )
+
+  // Favorites tab spans all harnesses
+  const favAll = picker.filterModelEntries(byHarness, {
+    tab: 'favorites',
+    query: '',
+    favorites,
+    availableHarnesses: available,
+  })
+  assert.equal(favAll.isCrossProviderFallback, false)
+  assert.deepEqual(
+    favAll.entries.map(item => `${item.harness}:${item.baseId}`),
+    ['antigravity:gemini-4-neon', 'claude:opus'],
+  )
+
+  // Filtering inside Favorites
+  const favFiltered = picker.filterModelEntries(byHarness, {
+    tab: 'favorites',
+    query: 'opus',
+    favorites,
+    availableHarnesses: available,
+  })
+  assert.deepEqual(
+    favFiltered.entries.map(item => `${item.harness}:${item.baseId}`),
+    ['claude:opus'],
+  )
+})
+
+test('persists favorites and thinking levels in localStorage across reloads', () => {
+  stored.clear()
+
+  const favs = new Set([picker.favoriteKey('codex', 'gpt-5.4')])
+  picker.saveFavorites(favs)
+  const reloadedFavs = picker.loadFavorites()
+  assert.equal(reloadedFavs.has('codex:gpt-5.4'), true)
+
+  const thinking = {
+    [picker.thinkingKey('codex', 'gpt-5.4')]: 'extra',
+    [picker.thinkingKey('claude', 'opus')]: 'high',
+  }
+  picker.saveThinkingMap(thinking)
+  const reloadedThinking = picker.loadThinkingMap()
+  assert.equal(reloadedThinking['codex:gpt-5.4'], 'extra')
+  assert.equal(reloadedThinking['claude:opus'], 'high')
+})
+
+test('modelPicker store switches providers, pins favorites, and persists thinking levels', () => {
+  stored.clear()
+  assistantStore.harnesses = [
+    { id: 'antigravity', label: 'Antigravity', available: true },
+    { id: 'codex', label: 'Codex', available: true },
+    { id: 'claude', label: 'Claude Code', available: true },
+    { id: 'openrouter', label: 'OpenRouter', available: false },
+  ]
+  assistantStore.models = {
+    antigravity: [
+      { id: '', label: 'Default' },
+      { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
+      { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+    ],
+    codex: [
+      { id: '', label: 'Default' },
+      { id: 'gpt-5.4', label: 'GPT-5.4' },
+    ],
+    claude: [
+      { id: '', label: 'Default' },
+      { id: 'opus', label: 'Opus' },
+    ],
+  }
+
+  // Toggle favorite on/off
+  assert.equal(modelPickerStore.toggleFavorite('codex', 'gpt-5.4'), true)
+  assert.equal(modelPickerStore.isFavorite('codex', 'gpt-5.4'), true)
+  assert.equal(picker.loadFavorites().has('codex:gpt-5.4'), true)
+
+  // Select grouped Antigravity model and switch thinking level
+  const hydrogen = modelPickerStore.entriesFor('antigravity').find(e => e.baseId === 'gemini-4-hydrogen')
+  assert.ok(hydrogen)
+  modelPickerStore.selectEntry(hydrogen, 'low')
+  assert.equal(assistantStore.defaultProvider, 'antigravity')
+  assert.equal(assistantStore.selectedModel('antigravity'), 'gemini-4-hydrogen-low')
+  assert.equal(modelPickerStore.activeSelection().effortLabel, 'Low')
+
+  modelPickerStore.applyThinkingLevel(hydrogen, 'high')
+  assert.equal(assistantStore.selectedModel('antigravity'), 'gemini-4-hydrogen-high')
+  assert.equal(modelPickerStore.activeSelection().effortLabel, 'High')
+  assert.equal(picker.loadThinkingMap()['antigravity:gemini-4-hydrogen'], 'high')
+
+  // Switch provider to Codex with Extra thinking level
+  const gpt = modelPickerStore.entriesFor('codex').find(e => e.baseId === 'gpt-5.4')
+  assert.ok(gpt)
+  assert.deepEqual(gpt.levels, ['default', 'low', 'medium', 'high', 'extra'])
+  modelPickerStore.selectEntry(gpt, 'extra')
+  assert.equal(assistantStore.defaultProvider, 'codex')
+  assert.equal(assistantStore.selectedModel('codex'), 'gpt-5.4')
+  assert.equal(modelPickerStore.activeSelection().modelLabel, 'GPT-5.4')
+  assert.equal(modelPickerStore.activeSelection().effortLabel, 'Extra')
+})
+
+test('resolves keyboard shortcuts (⌘1-⌘9, Arrow keys, Enter, Escape)', () => {
+  // ⌘1..⌘9 on macOS
+  const cmd3 = picker.resolvePickerKeyAction(
+    { key: '3', metaKey: true },
+    { highlightedIndex: 0, visibleCount: 8, mac: true, inSearchOrList: true },
+  )
+  assert.deepEqual(cmd3, { type: 'selectIndex', index: 2 })
+
+  // Ctrl+2 on non-macOS
+  const ctrl2 = picker.resolvePickerKeyAction(
+    { key: '2', ctrlKey: true },
+    { highlightedIndex: 0, visibleCount: 5, mac: false, inSearchOrList: true },
+  )
+  assert.deepEqual(ctrl2, { type: 'selectIndex', index: 1 })
+
+  // Out-of-bounds shortcut ignored
+  const cmd9 = picker.resolvePickerKeyAction(
+    { key: '9', metaKey: true },
+    { highlightedIndex: 0, visibleCount: 3, mac: true, inSearchOrList: true },
+  )
+  assert.equal(cmd9, null)
+
+  // ArrowDown / ArrowUp wrap cleanly
+  assert.deepEqual(
+    picker.resolvePickerKeyAction(
+      { key: 'ArrowDown' },
+      { highlightedIndex: 3, visibleCount: 4, mac: true, inSearchOrList: true },
+    ),
+    { type: 'moveHighlight', nextIndex: 0 },
+  )
+  assert.deepEqual(
+    picker.resolvePickerKeyAction(
+      { key: 'ArrowUp' },
+      { highlightedIndex: 0, visibleCount: 4, mac: true, inSearchOrList: true },
+    ),
+    { type: 'moveHighlight', nextIndex: 3 },
+  )
+
+  // Enter selects highlighted row from search or list
+  assert.deepEqual(
+    picker.resolvePickerKeyAction(
+      { key: 'Enter' },
+      { highlightedIndex: 2, visibleCount: 4, mac: true, inSearchOrList: true },
+    ),
+    { type: 'selectHighlighted' },
+  )
+
+  // Escape closes
+  assert.deepEqual(
+    picker.resolvePickerKeyAction(
+      { key: 'Escape' },
+      { highlightedIndex: 1, visibleCount: 4, mac: true, inSearchOrList: true },
+    ),
+    { type: 'close' },
+  )
+
+  // IME composition ignored
+  assert.equal(
+    picker.resolvePickerKeyAction(
+      { key: 'Enter', isComposing: true },
+      { highlightedIndex: 0, visibleCount: 4, mac: true, inSearchOrList: true },
+    ),
+    null,
+  )
+})
+
+test('ModelPicker SSR renders trigger pill with active model, effort tag, and zero disclosure chevrons', () => {
+  const { html } = renderSvelte(ModelPickerComponent, {
+    props: { disabled: false, onsetup: () => {} },
+  })
+  assert.ok(html.includes('GPT-5.4'))
+  assert.ok(html.includes('Extra'))
+  assert.equal(html.includes('▸'), false)
+  assert.equal(html.includes('▼'), false)
+})

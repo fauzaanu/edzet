@@ -3,7 +3,7 @@
   import { tick } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
-  import Popover from '../components/Popover.svelte'
+  import ModelPicker from '../components/ModelPicker.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant, type Activity } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -36,6 +36,7 @@
   let resizeStart: { y: number; height: number; pointer: number } | undefined
   let prompt = $state<HTMLTextAreaElement>()
   let timeline = $state<HTMLDivElement>()
+  let modelPickerRef = $state<ReturnType<typeof ModelPicker>>()
   let follow = true
   let dragging = $state(false)
 
@@ -47,9 +48,13 @@
   const key = $derived('fusedocs.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
   const conversation = $derived(conversations[key])
   const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
-  const provider = $derived(providers.find(item => item.id === assistant.defaultProvider))
-  const model = $derived(provider ? assistant.selectedModel(provider.id) : '')
-  const modelLabel = $derived(provider ? assistant.modelChoices(provider.id).find(item => item.id === model)?.label ?? model : '')
+
+  $effect(() => {
+    const activeProvider = assistant.defaultProvider
+    if (open && activeProvider && !assistant.models[activeProvider]) {
+      void assistant.discover(activeProvider)
+    }
+  })
 
   $effect(() => {
     const currentKey = key
@@ -313,9 +318,17 @@
     event.preventDefault()
     if (!event.repeat) void send()
   }
+
+  function windowKeydown(event: KeyboardEvent) {
+    if (!open || event.isComposing || event.altKey || event.shiftKey) return
+    if ((event.metaKey || event.ctrlKey) && event.key === '/') {
+      event.preventDefault()
+      if (!event.repeat) modelPickerRef?.toggle()
+    }
+  }
 </script>
 
-<svelte:window bind:innerHeight={viewportHeight} />
+<svelte:window bind:innerHeight={viewportHeight} onkeydown={windowKeydown} />
 
 <section id="bottom-chat" class="bottom-chat" aria-label="AI Chat" hidden={!open} style:--chat-height={height + 'px'}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
@@ -384,42 +397,7 @@
           <Paperclip size={17} />
         </button>
         <div class="send-actions">
-          <Popover label="Provider and model" triggerClass="ghost provider" width="18rem" disabled={conversation.pending || !!conversation.runId}>
-            {#snippet trigger()}
-              <span dir="auto">{provider ? provider.label + ' · ' + (modelLabel || 'Default') : 'AI Setup'}</span>
-            {/snippet}
-            {#snippet children(close)}
-              <div class="provider-options">
-                <label>Provider
-                  <select value={provider?.id ?? ''} onchange={event => {
-                    const harness = event.currentTarget.value as HarnessId
-                    if (harness) {
-                      assistant.setProvider(harness)
-                      void assistant.discover(harness)
-                    }
-                  }}>
-                    <option value="" disabled>Select a provider</option>
-                    {#each providers as item (item.id)}
-                      <option value={item.id} disabled={!assistant.available(item.id)}>{item.label}</option>
-                    {/each}
-                  </select>
-                </label>
-                {#if provider}
-                  {@const active = provider.id}
-                  <label>Model
-                    <select value={model} onfocus={() => void assistant.discover(active)}
-                      onchange={event => assistant.setModel(active, event.currentTarget.value)}>
-                      <option value="">Default</option>
-                      {#each assistant.modelChoices(active) as item (item.id)}
-                        <option value={item.id}>{item.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                {/if}
-                <button class="ghost" type="button" onclick={() => { close(); onsetup() }}>AI Setup</button>
-              </div>
-            {/snippet}
-          </Popover>
+          <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
           {#if run && !run.settled}
             <button class="send" type="button" aria-label="Stop" title="Stop" disabled={run.stopRequested}
               onclick={() => void assistant.stop(run.id)}><Square size={14} fill="currentColor" /></button>
@@ -536,14 +514,6 @@
   .file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-chip button { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
   .send-actions { min-inline-size: 0; }
-  .send-actions :global(.provider) {
-    border: 1px solid var(--bezel);
-    border-radius: 999px;
-    min-block-size: 28px;
-    max-inline-size: min(16rem, 48vw);
-    font-size: .84rem;
-  }
-  .send-actions :global(.provider span) { overflow: hidden; text-overflow: ellipsis; }
   .send {
     padding: 0;
     inline-size: 31px;
@@ -557,7 +527,5 @@
   }
   .send:hover:not(:disabled) { background: var(--accent-solid); filter: brightness(1.08); }
   .send:disabled { background: var(--pill); color: var(--quiet); box-shadow: none; opacity: 1; }
-  .provider-options { display: grid; gap: 6px; padding: 5px; }
-  .provider-options label { display: grid; gap: 2px; }
   .error { margin: 0; font-size: .86rem; }
 </style>
