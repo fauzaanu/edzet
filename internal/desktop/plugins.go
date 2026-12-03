@@ -64,3 +64,15 @@ func (s *PluginService) GetPluginSettings(id string) (map[string]any, error) {
 func (s *PluginService) SetPluginSettings(id string, settings map[string]any) (map[string]any, error) {
 	return s.plugins.SetSettings(id, settings)
 }
+
+// SyncPluginTools receives the tools that loaded plugins registered with
+// api.ai.registerTool, so MCP clients can list and call them.
+func (s *PluginService) SyncPluginTools(tools []plugins.Tool) error {
+	return s.plugins.SyncTools(tools)
+}
+
+// ResolvePluginToolCall answers a plugins:tool_call event. resultJSON is the
+// tool's JSON result and failure its error message, if it failed.
+func (s *PluginService) ResolvePluginToolCall(callID, resultJSON, failure string) error {
+	return s.plugins.ResolveToolCall(callID, resultJSON, failure)
+}

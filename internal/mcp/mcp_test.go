@@ -164,7 +164,8 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_references get_reference create_reference update_reference delete_reference
  list_content_types get_content_type create_content_type update_content_type delete_content_type
  list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch
- list_plugins enable_plugin disable_plugin`
+ list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
+ list_plugin_tools call_plugin_tool`
 	if len(actual) != len(strings.Fields(expected)) {
 		t.Fatalf("got %d tools", len(actual))
 	}
@@ -405,8 +406,14 @@ func TestPluginTools(t *testing.T) {
 	session := overHTTP(t, loop.URL, loop.Token)
 
 	var listed page[plugins.Plugin]
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 0 {
-		t.Fatalf("empty registry: %+v, %v", listed, err)
+	// A new registry holds only the built-in starter plugins, all disabled.
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 4 {
+		t.Fatalf("new registry: %+v, %v", listed, err)
+	}
+	for _, item := range listed.Items {
+		if item.Source != plugins.SourceBundled || item.Enabled {
+			t.Fatalf("built-in plugin: %+v", item)
+		}
 	}
 	source := t.TempDir()
 	for name, content := range map[string]string{
@@ -419,8 +426,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 1 ||
-		listed.Items[0].ID != "word-count" || listed.Items[0].Source != plugins.SourceLocal || !listed.Items[0].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 5 ||
+		listed.Items[4].ID != "word-count" || listed.Items[4].Source != plugins.SourceLocal || !listed.Items[4].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin
@@ -448,9 +455,106 @@ func TestPluginTools(t *testing.T) {
 	if _, ok := readOnly["fusedocs_list_plugins"]; !ok {
 		t.Fatal("read-only catalog lacks list_plugins")
 	}
-	for _, name := range []string{"fusedocs_enable_plugin", "fusedocs_disable_plugin"} {
+	for _, name := range []string{"fusedocs_list_plugins", "fusedocs_get_plugin", "fusedocs_read_plugin_file", "fusedocs_list_plugin_tools"} {
+		if _, ok := readOnly[name]; !ok {
+			t.Fatalf("read-only catalog lacks %s", name)
+		}
+	}
+	for _, name := range []string{"fusedocs_enable_plugin", "fusedocs_disable_plugin", "fusedocs_create_plugin",
+		"fusedocs_update_plugin_file", "fusedocs_reload_plugins", "fusedocs_call_plugin_tool"} {
 		if _, ok := readOnly[name]; ok {
 			t.Fatalf("read-only catalog advertises %s", name)
 		}
 	}
+}
+
+// TestPluginAuthoringTools covers the tools AI chat uses to build plugins and
+// to run the tools that loaded plugins expose.
+func TestPluginAuthoringTools(t *testing.T) {
+	dir := t.TempDir()
+	w, exports, _ := testWorkspace(t, dir)
+	var changes []string
+	manager := plugins.NewManager(dir, func(event plugins.ChangedEvent) { changes = append(changes, event.Operation+":"+event.PluginID) })
+	loop, err := StartLoopback(w, exports, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	session := overHTTP(t, loop.URL, loop.Token)
+	failed := func(name, arguments, code string) {
+		t.Helper()
+		result := call(t, session, name, arguments)
+		if !result.IsError || !strings.Contains(result.Content[0].(*sdk.TextContent).Text, `"`+code+`"`) {
+			t.Fatalf("%s %s: %+v", name, arguments, result.Content)
+		}
+	}
+
+	// The built-in plugins are readable examples.
+	var file struct{ ID, Path, Content string }
+	if err := json.Unmarshal(successful(t, session, "read_plugin_file", `{"id":"reading-stats","path":"index.js"}`), &file); err != nil ||
+		!strings.Contains(file.Content, "registerTool") {
+		t.Fatalf("read built-in file: %+v, %v", file, err)
+	}
+	failed("read_plugin_file", `{"id":"reading-stats","path":"../toc-generator/index.js"}`, "validation")
+	failed("update_plugin_file", `{"id":"reading-stats","path":"index.js","content":"x"}`, "validation")
+
+	var plugin plugins.Plugin
+	created := `{"id":"word-goal","name":"Word Goal","entryCode":"export function activate(api) { api.ai.registerTool({ name: 'goal', description: 'Daily goal', execute: () => 500 }) }"}`
+	if err := json.Unmarshal(successful(t, session, "create_plugin", created), &plugin); err != nil ||
+		plugin.Source != plugins.SourceCustom || !plugin.Enabled || plugin.Author != "AI chat" {
+		t.Fatalf("create: %+v, %v", plugin, err)
+	}
+	failed("create_plugin", created, "conflict")
+	failed("create_plugin", `{"id":"../escape","name":"x","entryCode":"export function activate() {}"}`, "validation")
+	if _, err := os.Lstat(filepath.Join(dir, "escape")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("create_plugin wrote outside the plugins folder: %v", err)
+	}
+	var detail plugins.PluginDetail
+	if err := json.Unmarshal(successful(t, session, "get_plugin", `{"id":"word-goal"}`), &detail); err != nil ||
+		!detail.Editable || len(detail.Files) != 2 {
+		t.Fatalf("get_plugin: %+v, %v", detail, err)
+	}
+	if err := json.Unmarshal(successful(t, session, "update_plugin_file", `{"id":"word-goal","path":"styles.css","content":".goal { color: var(--accent) }"}`), &plugin); err != nil ||
+		plugin.Revision != 2 {
+		t.Fatalf("update file: %+v, %v", plugin, err)
+	}
+	failed("update_plugin_file", `{"id":"word-goal","path":"../../escape.js","content":"x"}`, "validation")
+	failed("update_plugin_file", `{"id":"word-goal","path":"run.sh","content":"x"}`, "validation")
+	if err := json.Unmarshal(successful(t, session, "read_plugin_file", `{"id":"word-goal","path":"styles.css"}`), &file); err != nil ||
+		file.Content != ".goal { color: var(--accent) }" {
+		t.Fatalf("read back: %+v, %v", file, err)
+	}
+	successful(t, session, "reload_plugins", `{"id":"word-goal"}`)
+	successful(t, session, "reload_plugins", `{}`)
+	if got := strings.Join(changes, " "); got != "create:word-goal update:word-goal reload:word-goal reload:" {
+		t.Fatalf("change events: %s", got)
+	}
+
+	// Plugin tools run in the webview: without it they are unavailable.
+	if err := manager.SyncTools([]plugins.Tool{{PluginID: "word-goal", Name: "goal", Description: "Daily goal"}}); err != nil {
+		t.Fatal(err)
+	}
+	var tools page[plugins.Tool]
+	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil ||
+		len(tools.Items) != 1 || tools.Items[0].Name != "goal" {
+		t.Fatalf("list tools: %+v, %v", tools, err)
+	}
+	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "unavailable")
+	manager.SetToolDispatcher(func(call plugins.ToolCallEvent) {
+		go func() { _ = manager.ResolveToolCall(call.CallID, `{"goal":500}`, "") }()
+	})
+	var result struct {
+		PluginID string         `json:"pluginId"`
+		Result   map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal(successful(t, session, "call_plugin_tool", `{"pluginId":"word-goal","name":"goal","arguments":{}}`), &result); err != nil ||
+		result.PluginID != "word-goal" || result.Result["goal"] != float64(500) {
+		t.Fatalf("call tool: %+v, %v", result, err)
+	}
+	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"missing"}`, "not_found")
+	successful(t, session, "disable_plugin", `{"id":"word-goal"}`)
+	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil || len(tools.Items) != 0 {
+		t.Fatalf("tools of a disabled plugin: %+v, %v", tools, err)
+	}
+	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "not_found")
 }

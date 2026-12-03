@@ -2,7 +2,7 @@
 // everything a plugin registered when it is disabled, reloaded or removed.
 import { exportCustom } from '../api/exports'
 import { errorMessage } from '../api/errors'
-import { onPluginsChanged, pluginService, type PluginInfo } from '../api/plugins'
+import { onPluginsChanged, onPluginToolCall, pluginService, type PluginInfo, type PluginToolCall } from '../api/plugins'
 import { DocumentKind, record, workspace } from '../api/workspace'
 import { writing } from '../api/writing'
 import { commands as builtinSlashCommands } from '../editor/SlashMenu.svelte'
@@ -12,7 +12,7 @@ import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
 import { editorBridge, type EditorSelection } from './editorBridge'
 import type {
-  Dispose, ExportContent, ExportFormatDefinition, ExportOutput, FuseDocsPluginAPI, MastheadButton, PanelDefinition,
+  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, FuseDocsPluginAPI, MastheadButton, PanelDefinition,
   PanelHandle, PluginEditorAPI, PluginModule, SelectionAction, SlashCommand,
 } from './types'
 
@@ -25,6 +25,9 @@ export interface MastheadButtonEntry extends Owned { label: string; title: strin
 export interface PanelEntry extends Owned { dockId: PluginPanelId; title: string; render: PanelDefinition['render'] }
 export interface SelectionActionEntry extends Owned { label: string; title: string; run: SelectionAction['run'] }
 export interface ExportFormatEntry extends Owned { label: string; ext: string; color: string; run: ExportFormatDefinition['run'] }
+export interface AIToolEntry extends Owned {
+  name: string; description: string; inputSchema: Record<string, unknown>; execute: AIToolDefinition['execute']
+}
 export interface PluginToast { id: number; pluginId: string; source: string; message: string; failed: boolean }
 
 interface Instance {
@@ -37,6 +40,11 @@ interface Instance {
 
 const idPattern = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const slashPattern = /^[a-z0-9][a-z0-9-]{0,31}$/
+const toolPattern = /^[a-z][a-z0-9_]{0,47}$/
+const maxSchemaLength = 16 * 1024
+const maxToolResultLength = 512 * 1024
+// Shorter than the backend's 15 second wait, so the AI gets this clearer error.
+const toolTimeout = 14_000
 const maxExportBytes = 16 * 1024 * 1024
 const activateTimeout = 10_000
 const deactivateTimeout = 3_000
@@ -167,6 +175,8 @@ class PluginRuntime {
   panels = $state.raw<PanelEntry[]>([])
   selectionActions = $state.raw<SelectionActionEntry[]>([])
   exportFormats = $state.raw<ExportFormatEntry[]>([])
+  /** Tools that plugins expose to AI chat through MCP. */
+  aiTools = $state.raw<AIToolEntry[]>([])
   toasts = $state.raw<PluginToast[]>([])
 
   private readonly instances = new Map<string, Instance>()
@@ -176,6 +186,9 @@ class PluginRuntime {
   private queue: Promise<void> = Promise.resolve()
   private nonce = 0
   private toastId = 0
+  /** Whether the backend's tool catalog is behind aiTools. True at startup so a stale catalog is replaced. */
+  private toolsDirty = true
+  private toolPushScheduled = false
 
   /** Loads enabled plugins, follows registry changes, and fires app:ready. */
   start() {
@@ -189,7 +202,18 @@ class PluginRuntime {
       }
       this.note(failure.owner, label + ': ' + message(failure.error))
     }))
-    const disconnect = onPluginsChanged(() => void this.sync())
+    const disconnectChanges = onPluginsChanged(change => {
+      // A reload without a plugin id asks for every enabled plugin to load afresh.
+      if (change.operation === 'reload' && !change.pluginId) return void this.reloadAll()
+      void this.sync().then(() => {
+        // A plugin written over MCP starts running at once, so say that it arrived.
+        if (change.operation === 'create' && change.pluginId && this.list.some(plugin => plugin.id === change.pluginId)) {
+          this.toast(change.pluginId, 'New plugin added. Review it in Plugins.')
+        }
+      })
+    })
+    const disconnectCalls = onPluginToolCall(call => void this.runToolCall(call))
+    const disconnect = () => { disconnectChanges(); disconnectCalls() }
     void this.sync().then(async () => {
       await hooks.doAction('app:ready', { plugins: [...this.instances.keys()] })
       // Replay what opened while the plugins were still loading.
@@ -212,6 +236,7 @@ class PluginRuntime {
       for (const plugin of wanted.values()) {
         if (!this.instances.has(plugin.id) && this.failed.get(plugin.id) !== plugin.revision) await this.load(plugin)
       }
+      await this.pushTools()
     })
   }
 
@@ -223,7 +248,60 @@ class PluginRuntime {
       for (const id of [...this.instances.keys()]) await this.unload(id)
       this.failed.clear()
       for (const plugin of wanted.values()) await this.load(plugin)
+      await this.pushTools()
     })
+  }
+
+  /** Sends the tool catalog to the backend, which serves it to MCP clients. */
+  private async pushTools() {
+    if (!this.toolsDirty) return
+    this.toolsDirty = false
+    try {
+      await pluginService.SyncPluginTools(this.aiTools.map(({ pluginId, name, description, inputSchema }) =>
+        ({ pluginId, name, description, inputSchema })))
+    } catch (cause) {
+      this.toolsDirty = true
+      console.error('[plugins] could not share plugin tools with AI chat', cause)
+    }
+  }
+
+  /** Marks the catalog as changed and sends it once the current load or unload has finished. */
+  private toolsChanged() {
+    this.toolsDirty = true
+    if (this.toolPushScheduled) return
+    this.toolPushScheduled = true
+    queueMicrotask(() => {
+      this.toolPushScheduled = false
+      void this.enqueue(() => this.pushTools())
+    })
+  }
+
+  /** Runs a plugin tool for an MCP client and reports its JSON result or its error. */
+  private async runToolCall(call: PluginToolCall) {
+    if (typeof call?.callId !== 'string' || !call.callId) return
+    const entry = this.aiTools.find(tool => tool.pluginId === call.pluginId && tool.name === call.name)
+    let result = ''
+    let failure = ''
+    try {
+      if (!entry) throw new Error('This tool is not registered. Its plugin may be disabled or reloading.')
+      const args = call.arguments !== null && typeof call.arguments === 'object' && !Array.isArray(call.arguments) ? call.arguments : {}
+      const value: unknown = await withTimeout(entry.execute({ ...args }), toolTimeout, entry.name)
+      result = JSON.stringify(value === undefined ? null : value) ?? 'null'
+      if (result.length > maxToolResultLength) throw new Error('The result exceeds 512 KiB.')
+    } catch (cause) {
+      result = ''
+      failure = message(cause)
+      if (entry) {
+        console.error('[plugin ' + entry.pluginId + '] tool ' + entry.name + ' failed', cause)
+        this.note(entry.pluginId, entry.name + ': ' + failure)
+      }
+    }
+    try {
+      await pluginService.ResolvePluginToolCall(call.callId, result, failure)
+    } catch (cause) {
+      // The caller stopped waiting, for example after its own timeout.
+      console.error('[plugins] could not answer tool call ' + call.name, cause)
+    }
   }
 
   private async refresh() {
@@ -322,6 +400,10 @@ class PluginRuntime {
     this.panels = others(this.panels)
     this.selectionActions = others(this.selectionActions)
     this.exportFormats = others(this.exportFormats)
+    if (this.aiTools.some(tool => tool.pluginId === id)) {
+      this.aiTools = this.aiTools.filter(tool => tool.pluginId !== id)
+      this.toolsChanged()
+    }
     this.toasts = this.toasts.filter(toast => toast.pluginId !== id)
     for (const key of [...this.reported]) if (key.startsWith(id + ' ')) this.reported.delete(key)
   }
@@ -517,6 +599,35 @@ class PluginRuntime {
           live()
           const note = typeof text === 'string' ? text.trim() : ''
           if (note) this.toast(id, note)
+        },
+      },
+      ai: {
+        registerTool: tool => {
+          live()
+          const name = tool?.name
+          if (typeof name !== 'string' || !toolPattern.test(name)) {
+            throw new TypeError('An AI tool name must start with a lowercase letter and use lowercase letters, digits or underscores.')
+          }
+          const schema = tool.inputSchema ?? { type: 'object', properties: {} }
+          let inputSchema: Record<string, unknown>
+          try {
+            if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) throw new TypeError('not an object')
+            const encoded = JSON.stringify(schema)
+            if (encoded.length > maxSchemaLength) throw new RangeError('too large')
+            inputSchema = JSON.parse(encoded)
+          } catch {
+            throw new TypeError('An AI tool inputSchema must be a JSON Schema object up to 16 KiB.')
+          }
+          const entry: AIToolEntry = { key: key('tool', name), pluginId: id, name,
+            description: requireText(tool.description, 'An AI tool description', 500), inputSchema,
+            execute: requireFunction(tool.execute, 'execute') }
+          if (this.aiTools.some(item => item.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          this.aiTools = [...this.aiTools, entry]
+          this.toolsChanged()
+          return this.track(instance, () => {
+            this.aiTools = this.aiTools.filter(item => item !== entry)
+            this.toolsChanged()
+          })
         },
       },
       storage: {

@@ -1,0 +1,29 @@
+/* Editorial Theme: a serif reading style for the writing canvas.
+   Latin text uses the serif stack. Thaana falls through to the writing font
+   chosen in Settings, and the size and line height controls keep working. */
+.writing-pane {
+  --editorial-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia;
+  --editorial-rule: light-dark(#b08d57, #c9a871);
+}
+.writing-pane > .canvas { max-inline-size: 50rem; margin-inline: auto; }
+.writing-pane .writing-input,
+.writing-pane .writing-preview .markdown-content {
+  font-family: var(--editorial-serif), var(--writing-font), serif;
+  text-wrap: pretty;
+}
+.writing-pane .writing-preview .markdown-content :is(h1, h2, h3, h4) { font-weight: 600; line-height: 1.2; letter-spacing: -.012em; }
+.writing-pane .writing-preview .markdown-content h1 { font-size: 2.1em; }
+.writing-pane .writing-preview .markdown-content h2 { font-size: 1.5em; }
+.writing-pane .writing-preview .markdown-content h3 { font-size: 1.22em; }
+.writing-pane .writing-preview .markdown-content a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+.writing-pane .writing-preview .markdown-content blockquote:not(.fd-callout) {
+  padding-inline-start: 1.1em;
+  border-inline-start: 2px solid var(--editorial-rule);
+  color: var(--muted);
+  font-size: 1.06em;
+}
+.writing-pane .writing-preview .markdown-content hr {
+  inline-size: 28%;
+  margin: 1.6em auto;
+  border-block-start-color: var(--editorial-rule);
+}

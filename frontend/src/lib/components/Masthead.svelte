@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft } from '@lucide/svelte'
+  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -16,17 +16,21 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, active, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
     active: boolean
+    pluginsOpen: boolean
+    ontoggleplugins: () => void
     chatOpen: boolean
     ontogglechat: () => void
     htmlView: boolean
     ontogglehtml: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
+  // Document tools step aside while the Plugins view covers the canvas.
+  const active = $derived(documentOpen && !pluginsOpen)
   let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
   const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
@@ -94,7 +98,10 @@
     <button class="ghost crumb" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
       <bdi>{studio.folder?.name ?? t('brand')}</bdi>
     </button>
-    {#if active}
+    {#if pluginsOpen}
+      <span class="crumb-divider" aria-hidden="true">/</span>
+      <bdi class="document-crumb">{t('plugins')}</bdi>
+    {:else if active}
       <span class="crumb-divider" aria-hidden="true">/</span>
       <bdi class="document-crumb" title={studio.document?.title || t('untitled')}>{studio.document?.title || t('untitled')}</bdi>
       <span class="save-status" class:pending={editor.saving || editor.dirty} class:failed={editor.conflict || !!editor.error}
@@ -117,6 +124,10 @@
         <span dir="auto">{button.label}</span>
       </button>
     {/each}
+    <button id="plugins-toggle" type="button" class="ghost labelled" aria-pressed={pluginsOpen}
+      title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
+      <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
+    </button>
     <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
       aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
       <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>

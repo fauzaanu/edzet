@@ -61,7 +61,13 @@ type ApplyInlineRequest struct {
 type AI struct {
 	workspace *Workspace
 	runner    *ai.Runner
+	// pluginTools lists the plugin tools that chat can call right now.
+	pluginTools func() []ai.PluginTool
 }
+
+// SetPluginTools supplies the live plugin tools named in chat prompts. Call
+// it before the first chat starts.
+func (a *AI) SetPluginTools(list func() []ai.PluginTool) { a.pluginTools = list }
 
 func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
@@ -103,6 +109,9 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	context, err := a.writingContext(ctx, request.Scope)
 	if err != nil {
 		return "", err
+	}
+	if a.pluginTools != nil {
+		context.PluginTools = a.pluginTools()
 	}
 	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, SessionID: request.SessionID,
 		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History})

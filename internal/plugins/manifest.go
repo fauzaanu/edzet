@@ -92,7 +92,13 @@ func ReadManifest(dir string) (Manifest, error) {
 }
 
 func readManifest(root *os.Root) (Manifest, error) {
-	file, err := openRegular(root, ManifestName)
+	return readManifestFrom(func(name string) (io.ReadCloser, error) { return openRegular(root, name) })
+}
+
+// readManifestFrom validates a manifest and the files it names. open returns
+// regular files inside the plugin only.
+func readManifestFrom(open func(name string) (io.ReadCloser, error)) (Manifest, error) {
+	file, err := open(ManifestName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Manifest{}, invalid("%s was not found in the plugin folder", ManifestName)
@@ -104,6 +110,23 @@ func readManifest(root *os.Root) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, invalid("%s could not be read", ManifestName)
 	}
+	manifest, err := parseManifest(data)
+	if err != nil {
+		return Manifest{}, err
+	}
+	for _, name := range append([]string{manifest.Entry}, manifest.Styles...) {
+		file, err := open(name)
+		if err != nil {
+			return Manifest{}, invalid("plugin file %q is missing or leaves the plugin folder", name)
+		}
+		file.Close()
+	}
+	return manifest, nil
+}
+
+// parseManifest validates the content of a manifest without checking that the
+// files it names exist.
+func parseManifest(data []byte) (Manifest, error) {
 	if len(data) > maxManifestBytes {
 		return Manifest{}, invalid("%s exceeds 64 KiB", ManifestName)
 	}
@@ -113,13 +136,6 @@ func readManifest(root *os.Root) (Manifest, error) {
 	}
 	if err := manifest.normalize(); err != nil {
 		return Manifest{}, err
-	}
-	for _, name := range append([]string{manifest.Entry}, manifest.Styles...) {
-		file, err := openRegular(root, name)
-		if err != nil {
-			return Manifest{}, invalid("plugin file %q is missing or leaves the plugin folder", name)
-		}
-		file.Close()
 	}
 	return manifest, nil
 }

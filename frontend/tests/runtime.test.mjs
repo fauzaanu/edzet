@@ -13,7 +13,11 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 
 // ---- A minimal DOM: enough for style tags, stylesheet links and panels. ----
 class FakeElement {
-  constructor(tag) { this.tagName = tag; this.dataset = {}; this.children = []; this.parent = null; this.textContent = '' }
+  constructor(tag) {
+    this.tagName = tag; this.dataset = {}; this.children = []; this.parent = null; this.textContent = ''
+    const classes = new Set()
+    this.classList = { contains: name => classes.has(name), toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) }
+  }
   append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node) } }
   remove() {
     if (!this.parent) return
@@ -57,11 +61,14 @@ for (const file of readdirSync(bindings)) {
     methodNames.set(Number(id), file.replace('.ts', '') + '.' + name)
   }
 }
-const backend = { registry: [], settings: {}, documents: new Map(), updates: [], saved: [], listeners: new Map() }
+const backend = { registry: [], settings: {}, documents: new Map(), updates: [], saved: [], listeners: new Map(),
+  toolSyncs: [], toolAnswers: [] }
 const handlers = {
   'pluginservice.ListPlugins': () => structuredClone(backend.registry),
   'pluginservice.GetPluginSettings': id => structuredClone(backend.settings[id] ?? {}),
   'pluginservice.SetPluginSettings': (id, data) => (backend.settings[id] = structuredClone(data)),
+  'pluginservice.SyncPluginTools': tools => void backend.toolSyncs.push(structuredClone(tools)),
+  'pluginservice.ResolvePluginToolCall': (callId, result, failure) => void backend.toolAnswers.push({ callId, result, failure }),
   'writingservice.GetDocument': id => structuredClone(backend.documents.get(id)),
   'writingservice.UpdateDocument': (document, version) => {
     backend.updates.push({ document: structuredClone(document), version })
@@ -397,4 +404,211 @@ test('removing plugins from the registry unloads them all', async () => {
   assert.deepEqual(Object.keys(plugins.status), [])
   assert.deepEqual(plugins.list, [])
   for (const id of ['alpha', 'default-export', 'broken-activate']) assert.equal(hooks.countForPlugin(id), 0)
+})
+
+test('AI tools sync to the backend, answer tool calls and leave with their plugin', async () => {
+  // The first sync replaced whatever catalog an earlier webview session left behind.
+  assert.deepEqual(backend.toolSyncs[0], [])
+  const callTool = async (callId, name, args, pluginId = 'toolbox') => {
+    backend.listeners.get('plugins:tool_call')({ data: { callId, pluginId, name, arguments: args } })
+    await flush()
+    return backend.toolAnswers.find(answer => answer.callId === callId)
+  }
+  sources.toolbox = { 'index.js': `
+    export function activate(api) {
+      globalThis.__toolbox = api
+      globalThis.__toolErrors = []
+      const attempt = tool => { try { api.ai.registerTool(tool) } catch (cause) { globalThis.__toolErrors.push(cause.message) } }
+      api.ai.registerTool({ name: 'count_words', description: '  Count the words   in a text. ',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        execute: async args => ({ words: String(args.text ?? '').split(/\\s+/).filter(Boolean).length, plugin: api.plugin.id }) })
+      api.ai.registerTool({ name: 'explode', description: 'Always fails', execute() { throw new Error('boom') } })
+      api.ai.registerTool({ name: 'nothing', description: 'Returns nothing', execute() {} })
+      globalThis.__dropTemporary = api.ai.registerTool({ name: 'temporary', description: 'Removed by its plugin', execute: () => 1 })
+      attempt({ name: 'Bad-Name', description: 'x', execute() {} })
+      attempt({ name: 'count_words', description: 'Registered twice', execute() {} })
+      attempt({ name: 'no_description', execute() {} })
+      attempt({ name: 'no_handler', description: 'x' })
+      attempt({ name: 'bad_schema', description: 'x', inputSchema: [], execute() {} })
+    }
+  ` }
+  backend.registry = [manifest('toolbox')]
+  await changed()
+  await flush()
+
+  assert.deepEqual(plugins.status.toolbox, { state: 'active', error: '' })
+  assert.deepEqual(plugins.aiTools.map(tool => tool.name), ['count_words', 'explode', 'nothing', 'temporary'])
+  assert.equal(globalThis.__toolErrors.length, 5)
+  assert.match(globalThis.__toolErrors[0], /lowercase letter/)
+  assert.match(globalThis.__toolErrors[1], /already registered/)
+  assert.match(globalThis.__toolErrors[4], /JSON Schema object/)
+  assert.deepEqual(backend.toolSyncs.at(-1), [
+    { pluginId: 'toolbox', name: 'count_words', description: 'Count the words in a text.',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
+    { pluginId: 'toolbox', name: 'explode', description: 'Always fails', inputSchema: { type: 'object', properties: {} } },
+    { pluginId: 'toolbox', name: 'nothing', description: 'Returns nothing', inputSchema: { type: 'object', properties: {} } },
+    { pluginId: 'toolbox', name: 'temporary', description: 'Removed by its plugin', inputSchema: { type: 'object', properties: {} } },
+  ])
+
+  // A call from an MCP client runs execute(args) and answers with its JSON result.
+  assert.deepEqual(await callTool('call-1', 'count_words', { text: 'one two  three' }),
+    { callId: 'call-1', result: '{"words":3,"plugin":"toolbox"}', failure: '' })
+  assert.deepEqual(await callTool('call-2', 'count_words', null), { callId: 'call-2', result: '{"words":0,"plugin":"toolbox"}', failure: '' })
+  assert.deepEqual(await callTool('call-3', 'nothing', {}), { callId: 'call-3', result: 'null', failure: '' })
+  // A failing tool reports its error to the caller and on the plugin, and nothing else breaks.
+  assert.deepEqual(await callTool('call-4', 'explode', {}), { callId: 'call-4', result: '', failure: 'boom' })
+  assert.deepEqual(plugins.status.toolbox, { state: 'active', error: 'explode: boom' })
+  assert.match((await callTool('call-5', 'missing', {})).failure, /not registered/)
+  assert.match((await callTool('call-6', 'count_words', {}, 'alpha')).failure, /not registered/)
+
+  // A tool's own disposer removes it and updates the backend catalog.
+  const syncs = backend.toolSyncs.length
+  globalThis.__dropTemporary()
+  globalThis.__dropTemporary()
+  await flush()
+  assert.deepEqual(plugins.aiTools.map(tool => tool.name), ['count_words', 'explode', 'nothing'])
+  assert.equal(backend.toolSyncs.length, syncs + 1)
+  assert.deepEqual(backend.toolSyncs.at(-1).map(tool => tool.name), ['count_words', 'explode', 'nothing'])
+
+  // A reload request without a plugin id, as fusedocs_reload_plugins sends, loads every plugin afresh.
+  const loads = () => imported.filter(url => url.includes('/toolbox/index.js')).length
+  const before = loads()
+  backend.listeners.get('plugins:changed')({ data: { operation: 'reload', pluginId: '' } })
+  await plugins.sync()
+  await flush()
+  assert.equal(loads(), before + 1)
+  assert.deepEqual(plugins.aiTools.map(tool => tool.name), ['count_words', 'explode', 'nothing', 'temporary'])
+  assert.equal(backend.toolSyncs.at(-1).length, 4)
+
+  // Disabling the plugin unregisters its tools everywhere.
+  backend.registry = [manifest('toolbox', { enabled: false, revision: 2 })]
+  await changed()
+  await flush()
+  assert.deepEqual(plugins.aiTools, [])
+  assert.deepEqual(backend.toolSyncs.at(-1), [])
+  assert.match((await callTool('call-7', 'count_words', { text: 'late' })).failure, /not registered/)
+  assert.throws(() => globalThis.__toolbox.ai.registerTool({ name: 'late', description: 'x', execute() {} }), /not active/)
+})
+
+test('a plugin created over MCP loads live and announces itself', async () => {
+  sources.fresh = { 'index.js': `export function activate(api) { api.ai.registerTool({ name: 'ping', description: 'Replies pong', execute: () => 'pong' }) }` }
+  backend.registry = [manifest('fresh', { source: 'custom', name: 'Fresh Idea' })]
+  backend.listeners.get('plugins:changed')({ data: { operation: 'create', pluginId: 'fresh' } })
+  await plugins.sync()
+  await flush()
+  assert.deepEqual(plugins.status.fresh, { state: 'active', error: '' })
+  assert.deepEqual(plugins.toasts.map(toast => [toast.source, toast.failed]), [['Fresh Idea', false]])
+  assert.match(plugins.toasts[0].message, /New plugin added/)
+  assert.deepEqual(backend.toolSyncs.at(-1).map(tool => tool.pluginId + '/' + tool.name), ['fresh/ping'])
+
+  backend.registry = []
+  await changed()
+  await flush()
+  assert.deepEqual(plugins.aiTools, [])
+  assert.deepEqual(backend.toolSyncs.at(-1), [])
+})
+
+test('the built-in starter plugins work against the real plugin API', async () => {
+  const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
+  const ids = ['callouts', 'editorial-theme', 'reading-stats', 'toc-generator']
+  backend.registry = ids.map(id => {
+    const declared = JSON.parse(readFileSync(new URL(id + '/fusedocs-plugin.json', bundled), 'utf8'))
+    assert.equal(declared.id, id)
+    sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
+    for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
+    return manifest(id, { name: declared.name, version: declared.version, styles: declared.styles ?? [], source: 'bundled', path: '' })
+  })
+  await changed()
+  await flush()
+  for (const id of ids) assert.deepEqual(plugins.status[id], { state: 'active', error: '' }, id)
+  assert.deepEqual(plugins.slashCommands.map(command => command.token).sort(), ['callout', 'reading-time', 'stats', 'tip', 'toc', 'warning'])
+  assert.deepEqual(plugins.aiTools.map(tool => tool.pluginId + '/' + tool.name).sort(), ['reading-stats/reading_stats', 'toc-generator/generate_toc'])
+  assert.deepEqual(backend.toolSyncs.at(-1).map(tool => tool.name).sort(), ['generate_toc', 'reading_stats'])
+  assert.deepEqual(plugins.panels.map(panel => panel.dockId), ['plugin:reading-stats:stats'])
+  const callTool = async (callId, pluginId, name, args) => {
+    backend.listeners.get('plugins:tool_call')({ data: { callId, pluginId, name, arguments: args } })
+    await flush()
+    const answer = backend.toolAnswers.find(item => item.callId === callId)
+    return answer.failure ? answer : JSON.parse(answer.result)
+  }
+
+  // Callouts: a marked blockquote becomes a card and a plain one is left alone.
+  const render = html => hooks.applyFiltersSync('markdown:afterRender', html, { direction: 'auto', document: true })
+  assert.equal(render('<blockquote dir="auto">\n<p dir="auto">[!WARNING]<br>Back up first.</p>\n</blockquote>\n'),
+    '<blockquote dir="auto" class="fd-callout fd-callout-warning"><p class="fd-callout-title" dir="ltr">Warning</p>' +
+    '<p dir="auto">Back up first.</p>\n</blockquote>\n')
+  assert.equal(render('<blockquote>\n<p>[!tip]\nUse /toc.</p>\n</blockquote>'),
+    '<blockquote class="fd-callout fd-callout-tip"><p class="fd-callout-title" dir="ltr">Tip</p><p>Use /toc.</p>\n</blockquote>')
+  assert.equal(render('<blockquote>\n<p>[!NOTE]</p>\n<p>Later paragraph.</p>\n</blockquote>'),
+    '<blockquote class="fd-callout fd-callout-note"><p class="fd-callout-title" dir="ltr">Note</p>\n<p>Later paragraph.</p>\n</blockquote>')
+  const plain = '<blockquote>\n<p>An ordinary quote [!NOTE] inside.</p>\n</blockquote>'
+  assert.equal(render(plain), plain)
+  assert.ok(head.children.some(node => node.tagName === 'style' && node.dataset.pluginId === 'callouts' && node.textContent.includes('.fd-callout')))
+
+  // Editorial Theme: its publication CSS goes under the saved design and passes the CSS sanitizer's rules.
+  const css = await hooks.applyFilters('html:css', 'h1 { color: red }', { documentId: 'doc-toc', purpose: 'preview' })
+  assert.match(css, /Editorial Theme/)
+  assert.ok(css.endsWith('h1 { color: red }'))
+  assert.doesNotMatch(css, /[<\\]|url\(|@import/)
+  assert.ok(head.children.some(node => node.tagName === 'link' && /\/editorial-theme\/styles\.css/.test(node.href)))
+
+  // Reading stats and the table of contents work on the open document.
+  assert.equal(await editor.open(null), true)
+  assert.match((await callTool('b-0', 'toc-generator', 'generate_toc', {})).failure, /No document is open/)
+  backend.documents.set('doc-toc', { id: 'doc-toc', version: 1, createdAt: 'c', updatedAt: 'u', deletedAt: null, customTypeId: null,
+    projectId: 'p', folderId: null, kind: 'note', title: 'Guide', styleId: null, position: 0,
+    body: '# Guide\n\nIntro words here.\n\n## Setup\n\n```\n# not a heading\n```\n\n### Install **now**\n\n## Usage\n' })
+  assert.equal(await editor.open('doc-toc'), true)
+  await flush()
+
+  const panel = plugins.panels[0]
+  const container = new FakeElement('div')
+  const cleanupPanel = plugins.renderPanel(panel, container)
+  const [time, grid] = container.children[0].children
+  assert.equal(time.textContent, '1 min read')
+  assert.deepEqual(grid.children.map(cell => cell.children.map(node => node.textContent)),
+    [['11', 'Words'], ['56', 'Characters'], ['6', 'Paragraphs'], ['6', 'Sentences']])
+
+  const stats = await callTool('b-1', 'reading-stats', 'reading_stats', {})
+  assert.deepEqual({ id: stats.documentId, title: stats.title, words: stats.words, minutes: stats.readingMinutes },
+    { id: 'doc-toc', title: 'Guide', words: 11, minutes: 1 })
+  backend.documents.set('doc-thaana', { ...backend.documents.get('doc-toc'), id: 'doc-thaana', title: 'ދިވެހި', body: 'ދިވެހި ބަހުން ލިޔާ ލިޔުން.' })
+  assert.equal((await callTool('b-2', 'reading-stats', 'reading_stats', { documentId: 'doc-thaana' })).words, 4)
+
+  const toc = '## Contents\n\n- Setup\n  - Install now\n- Usage\n'
+  const listed = await callTool('b-3', 'toc-generator', 'generate_toc', {})
+  assert.equal(listed.markdown, toc)
+  assert.equal(listed.inserted, false)
+  assert.deepEqual(listed.headings, [{ level: 2, text: 'Setup' }, { level: 3, text: 'Install now' }, { level: 2, text: 'Usage' }])
+  assert.equal((await callTool('b-4', 'toc-generator', 'generate_toc', { maxDepth: 2 })).markdown, '## Contents\n\n- Setup\n- Usage\n')
+  assert.equal((await callTool('b-5', 'toc-generator', 'generate_toc', { insert: true })).inserted, true)
+  const placed = editor.draft.document.body
+  assert.ok(placed.startsWith('# Guide\n\n' + toc + '\nIntro words here.\n\n## Setup'), placed)
+  // Generating again refreshes the section in place instead of adding a second one.
+  assert.equal((await callTool('b-6', 'toc-generator', 'generate_toc', { insert: true, title: 'Contents' })).inserted, true)
+  assert.equal(editor.draft.document.body, placed)
+
+  // Slash commands insert at the caret, which is the end of the text without a canvas.
+  plugins.runSlashCommand(plugins.slashCommands.find(command => command.token === 'warning'))
+  assert.ok(editor.draft.document.body.endsWith('\n\n> [!WARNING]\n> '))
+  plugins.runSlashCommand(plugins.slashCommands.find(command => command.token === 'stats'))
+  assert.match(plugins.toasts.at(-1).message, /^\d+ words · 1 min read$/)
+
+  // The panel follows edits and clears when the document closes.
+  editor.editDocument({ body: '' })
+  await flush()
+  assert.equal(time.textContent, 'Start writing')
+  assert.equal(await editor.open(null), true)
+  await flush()
+  assert.equal(time.textContent, 'Open a document')
+  assert.equal(container.children[0].classList.contains('reading-stats-empty'), true)
+  cleanupPanel()
+
+  backend.registry = []
+  await changed()
+  await flush()
+  assert.deepEqual(counts(), none)
+  assert.deepEqual(plugins.aiTools, [])
+  assert.deepEqual(head.children, [])
+  for (const id of ids) assert.equal(hooks.countForPlugin(id), 0)
 })

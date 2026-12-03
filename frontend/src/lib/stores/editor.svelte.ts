@@ -35,10 +35,12 @@ class Editor {
     if (!await this.flush()) return false
     const draft = id ? await readDraft(id) : null
     if (!await this.flush()) return false
+    const previous = this.draft?.document
     this.load(draft)
     this.revisions = []
     this.revisionDocumentId = null
     if (draft) void hooks.doAction('document:open', pluginDocument(draft.document))
+    else if (previous) void hooks.doAction('document:close', pluginDocument(previous))
     return true
   }
 

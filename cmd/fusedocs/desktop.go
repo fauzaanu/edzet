@@ -40,6 +40,7 @@ func init() {
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
 	application.RegisterEvent[ai.Event](ai.RunEvent)
 	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
+	application.RegisterEvent[plugins.ToolCallEvent](plugins.ToolCall)
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -99,6 +100,12 @@ func runDesktop() error {
 			desktopApp.Event.Emit(plugins.Changed, event)
 		}
 	})
+	// A plugin tool called over MCP runs in the webview, where plugins live.
+	pluginManager.SetToolDispatcher(func(call plugins.ToolCallEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(plugins.ToolCall, call)
+		}
+	})
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager)
 	if err != nil {
 		_ = workspace.Close()
@@ -106,6 +113,16 @@ func runDesktop() error {
 		return err
 	}
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)
+	assistant := app.NewAI(domain, runner)
+	// Chat prompts name the plugin tools that are live when the message is sent.
+	assistant.SetPluginTools(func() []ai.PluginTool {
+		tools := pluginManager.Tools()
+		result := make([]ai.PluginTool, len(tools))
+		for i, tool := range tools {
+			result[i] = ai.PluginTool{PluginID: tool.PluginID, Name: tool.Name, Description: tool.Description}
+		}
+		return result
+	})
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
@@ -136,7 +153,7 @@ func runDesktop() error {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
 			})),
-			application.NewService(desktop.NewAIService(app.NewAI(domain, runner), func() ([]string, error) {
+			application.NewService(desktop.NewAIService(assistant, func() ([]string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
 			})),

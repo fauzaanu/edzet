@@ -92,6 +92,16 @@
     prompt?.focus({ preventScroll: true })
   }
 
+  /** Starts a message for the user to finish. Text already in the composer is kept. */
+  export async function prime(text: string) {
+    await tick()
+    const thread = conversation
+    if (thread && !thread.pending && !thread.text.trim()) thread.text = text
+    await focusComposer()
+    const end = prompt?.value.length ?? 0
+    prompt?.setSelectionRange(end, end)
+  }
+
   function readHeight() {
     try {
       const saved = Number(localStorage.getItem(heightKey))

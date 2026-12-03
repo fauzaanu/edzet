@@ -165,3 +165,29 @@ func TestCustomContentTypePrompts(t *testing.T) {
 		check(action, InlinePrompt(context, action, "English", "", "Body"))
 	}
 }
+
+func TestChatPromptNamesLivePluginTools(t *testing.T) {
+	scope := Scope{ProjectID: "project", DocumentID: "document"}
+	empty := ChatPrompt(WritingContext{}, scope, "Hello")
+	for _, want := range []string{"Plugin tools available now: none.", "fusedocs_create_plugin", "fusedocs_call_plugin_tool", "api.ai.registerTool"} {
+		if !strings.Contains(empty, want) {
+			t.Errorf("chat prompt missing %q", want)
+		}
+	}
+	if strings.Contains(InlinePrompt(WritingContext{}, "rewrite", "", "", "Body"), "fusedocs_create_plugin") {
+		t.Error("inline prompts must not offer plugin authoring")
+	}
+	tools := make([]PluginTool, maxPromptPluginTools+2)
+	for i := range tools {
+		tools[i] = PluginTool{PluginID: "reading-stats", Name: "tool_" + string(rune('a'+i)), Description: "Counts words"}
+	}
+	tools[0].Description = strings.Repeat("ހ", 200)
+	prompt := ChatPrompt(WritingContext{PluginTools: tools}, scope, "Hello")
+	if !strings.Contains(prompt, "\n- reading-stats / tool_b: Counts words") || !strings.Contains(prompt, "- and 2 more in fusedocs_list_plugin_tools") ||
+		!strings.Contains(prompt, strings.Repeat("ހ", 159)+"…") || strings.Contains(prompt, strings.Repeat("ހ", 160)) {
+		t.Fatalf("plugin tools in prompt:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "tool_"+string(rune('a'+maxPromptPluginTools))) {
+		t.Fatal("prompt lists more tools than its limit")
+	}
+}

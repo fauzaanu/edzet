@@ -55,7 +55,14 @@ func newManager(t *testing.T) (*Manager, *[]ChangedEvent) {
 		t.Fatal(err)
 	}
 	events := &[]ChangedEvent{}
-	return NewManager(dir, func(event ChangedEvent) { *events = append(*events, event) }), events
+	return withoutBundled(NewManager(dir, func(event ChangedEvent) { *events = append(*events, event) })), events
+}
+
+// withoutBundled leaves out the built-in plugins, so a test sees only the
+// plugins it registers itself.
+func withoutBundled(manager *Manager) *Manager {
+	manager.bundled = nil
+	return manager
 }
 
 func wantCode(t *testing.T, err error, code model.ErrorCode) {
@@ -619,7 +626,7 @@ func TestRemoveRefusesUnmanagedGitHubPath(t *testing.T) {
 	if err := manager.save(); err != nil {
 		t.Fatal(err)
 	}
-	if listed, err := NewManager(manager.dir, nil).List(); err != nil || len(listed) != 0 {
+	if listed, err := withoutBundled(NewManager(manager.dir, nil)).List(); err != nil || len(listed) != 0 {
 		t.Fatalf("forged entry was loaded: %+v, %v", listed, err)
 	}
 

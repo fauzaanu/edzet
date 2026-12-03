@@ -18,7 +18,7 @@
   import HTMLDesign from './lib/components/HTMLDesign.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
-  import Plugins from './lib/modals/Plugins.svelte'
+  import PluginsView from './lib/components/PluginsView.svelte'
   import { plugins } from './lib/plugins/runtime.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import Conflict from './lib/modals/Conflict.svelte'
@@ -34,6 +34,7 @@
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let htmlView = $state(false)
   let chatOpen = $state(false)
+  let pluginsOpen = $state(false)
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
@@ -59,7 +60,7 @@
   ])
   const titles = $derived({
     settings: t('settings'), style: t('stylesAndRegisters'),
-    templates: t('templates'), setup: t('aiSetup'), plugins: t('plugins'), conflict: t('reviewChanges'),
+    templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
   })
 
   function savePosition() {
@@ -226,6 +227,20 @@
     }
   }
 
+  /** Opens chat with the start of a request to build a plugin, ready for the user to finish. */
+  async function buildPlugin() {
+    if (!chatOpen) {
+      chatReturnFocus = document.getElementById('plugins-toggle')
+      chatOpen = true
+    }
+    await chat?.prime(t('pluginBuildPrompt'))
+  }
+
+  function goHome() {
+    pluginsOpen = false
+    void studio.selectDocument(null)
+  }
+
   function shortcuts(event: KeyboardEvent) {
     if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
         !event.altKey && !event.isComposing && !panel) {
@@ -250,8 +265,9 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {chatOpen} {htmlView} ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={() => void studio.selectDocument(null)}
-    onworkspace={() => void openWorkspace()} onopen={value => { panel = value }} onexported={file => { exported = file }} />
+  <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
+    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={goHome}
+    onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
   <div class="workspace-region">
     {#if exported}
@@ -260,8 +276,12 @@
       {/key}
     {/if}
     <PluginToasts />
+    {#if pluginsOpen}
+      <PluginsView onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
+    {/if}
 
-    <div class="workspace-scroll" dir="ltr">
+    <!-- The workspace stays mounted under the Plugins view, so the editor keeps its state. -->
+    <div class="workspace-scroll" dir="ltr" inert={pluginsOpen}>
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
         ondragleave={event => {
           if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
@@ -326,7 +346,6 @@
       {:else if panel === 'style'}<Style />
       {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
       {:else if panel === 'setup'}<Setup focusHarness={setupFocusHarness} />
-      {:else if panel === 'plugins'}<Plugins />
       {:else}<Conflict ondone={close} />{/if}
     </Modal>
   {/if}

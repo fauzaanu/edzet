@@ -28,8 +28,9 @@ export interface Plugin {
     "commit": string;
 
     /**
-     * Path is the plugin root: a FuseDocs-managed directory for GitHub
-     * plugins, or the user's own linked folder for local ones.
+     * Path is the plugin root: a FuseDocs-managed directory for GitHub and
+     * custom plugins, the user's own linked folder for local ones, and empty
+     * for bundled plugins, which are served from the binary.
      */
     "path": string;
     "enabled": boolean;
@@ -54,6 +55,31 @@ export enum SourceKind {
      */
     $zero = "",
 
+    /**
+     * SourceBundled plugins ship inside the FuseDocs binary, start disabled
+     * and cannot be removed.
+     */
+    SourceBundled = "bundled",
+
+    /**
+     * SourceCustom plugins were written inside FuseDocs, usually by AI chat,
+     * and live in the managed plugins folder.
+     */
+    SourceCustom = "custom",
     SourceGitHub = "github",
     SourceLocal = "local",
 };
+
+/**
+ * Tool is one tool an enabled plugin exposes to AI chat.
+ */
+export interface Tool {
+    "pluginId": string;
+    "name": string;
+    "description": string;
+
+    /**
+     * InputSchema is the JSON Schema of the tool's arguments object.
+     */
+    "inputSchema": { [_ in string]?: any } | null;
+}

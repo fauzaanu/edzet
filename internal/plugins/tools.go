@@ -1,0 +1,182 @@
+package plugins
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"fusedocs/internal/model"
+)
+
+// Plugins run in the desktop webview, so a tool that a plugin registers with
+// api.ai.registerTool is executed there. The webview syncs its catalog to the
+// Manager, MCP lists and calls tools through the Manager, and each call is
+// sent to the webview as an event and answered through ResolveToolCall.
+
+const (
+	// ToolCall is the desktop event that asks the webview to run a plugin tool.
+	ToolCall        = "plugins:tool_call"
+	toolCallTimeout = 15 * time.Second
+	maxTools        = 128
+	maxSchemaBytes  = 16 << 10
+	maxResultBytes  = 512 << 10
+)
+
+var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+
+// Tool is one tool an enabled plugin exposes to AI chat.
+type Tool struct {
+	PluginID    string `json:"pluginId"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// InputSchema is the JSON Schema of the tool's arguments object.
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+// ToolCallEvent asks the webview to run a tool and answer with CallID.
+type ToolCallEvent struct {
+	CallID    string         `json:"callId"`
+	PluginID  string         `json:"pluginId"`
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+type toolOutcome struct {
+	result any
+	err    string
+}
+
+// SetToolDispatcher connects the Manager to the webview. Without a
+// dispatcher, as in the stdio server, plugin tools are unavailable.
+func (m *Manager) SetToolDispatcher(dispatch func(ToolCallEvent)) {
+	m.toolMu.Lock()
+	defer m.toolMu.Unlock()
+	m.dispatchTool = dispatch
+}
+
+// SyncTools replaces the catalog with the tools the webview has registered.
+func (m *Manager) SyncTools(tools []Tool) error {
+	if len(tools) > maxTools {
+		return invalid("plugins can expose at most %d tools", maxTools)
+	}
+	catalog := make([]Tool, 0, len(tools))
+	for _, tool := range tools {
+		tool.Description = strings.TrimSpace(tool.Description)
+		if !ValidID(tool.PluginID) || !toolNamePattern.MatchString(tool.Name) {
+			return invalid("a plugin tool needs a plugin id and a snake_case name")
+		}
+		if tool.Description == "" || !plainText(tool.Description, 500) {
+			return invalid("plugin tool %s needs a description of up to 500 characters", tool.Name)
+		}
+		if tool.InputSchema == nil {
+			tool.InputSchema = map[string]any{"type": "object"}
+		}
+		if schema, err := json.Marshal(tool.InputSchema); err != nil || len(schema) > maxSchemaBytes {
+			return invalid("the input schema of plugin tool %s exceeds 16 KiB", tool.Name)
+		}
+		if slices.ContainsFunc(catalog, func(other Tool) bool { return other.PluginID == tool.PluginID && other.Name == tool.Name }) {
+			return invalid("plugin tool %s is registered twice", tool.Name)
+		}
+		catalog = append(catalog, tool)
+	}
+	slices.SortStableFunc(catalog, func(a, b Tool) int {
+		return strings.Compare(a.PluginID+"\x00"+a.Name, b.PluginID+"\x00"+b.Name)
+	})
+	m.toolMu.Lock()
+	defer m.toolMu.Unlock()
+	m.tools = catalog
+	return nil
+}
+
+// Tools returns the tools of plugins that are enabled right now.
+func (m *Manager) Tools() []Tool {
+	m.toolMu.Lock()
+	catalog := slices.Clone(m.tools)
+	m.toolMu.Unlock()
+	result := []Tool{}
+	for _, tool := range catalog {
+		if _, enabled := m.enabled(tool.PluginID); enabled {
+			result = append(result, tool)
+		}
+	}
+	return result
+}
+
+// CallTool runs a plugin tool in the webview and waits for its JSON result.
+func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments map[string]any) (any, error) {
+	if !slices.ContainsFunc(m.Tools(), func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name }) {
+		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call fusedocs_list_plugin_tools for the current tools")
+	}
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
+	token := make([]byte, 16)
+	if _, err := rand.Read(token); err != nil {
+		return nil, failure(model.ErrUnavailable, "plugin tool could not be started")
+	}
+	call := ToolCallEvent{CallID: hex.EncodeToString(token), PluginID: pluginID, Name: name, Arguments: arguments}
+	answer := make(chan toolOutcome, 1)
+
+	m.toolMu.Lock()
+	dispatch, timeout := m.dispatchTool, m.toolTimeout
+	if dispatch != nil {
+		m.pendingCalls[call.CallID] = answer
+	}
+	m.toolMu.Unlock()
+	if dispatch == nil {
+		return nil, failure(model.ErrUnavailable, "plugin tools run in the FuseDocs desktop app, which is not open")
+	}
+	defer func() {
+		m.toolMu.Lock()
+		delete(m.pendingCalls, call.CallID)
+		m.toolMu.Unlock()
+	}()
+	dispatch(call)
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case outcome := <-answer:
+		if outcome.err != "" {
+			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" failed: "+outcome.err)
+		}
+		return outcome.result, nil
+	case <-timer.C:
+		return nil, failure(model.ErrUnavailable, "plugin tool "+name+" did not answer in time")
+	case <-ctx.Done():
+		return nil, failure(model.ErrUnavailable, "plugin tool "+name+" was cancelled")
+	}
+}
+
+// ResolveToolCall delivers the webview's answer to a waiting CallTool.
+// resultJSON is the tool's JSON result and failure its error message, if any.
+func (m *Manager) ResolveToolCall(callID, resultJSON, failed string) error {
+	outcome := toolOutcome{err: strings.TrimSpace(failed)}
+	if len(outcome.err) > 2000 {
+		outcome.err = outcome.err[:2000]
+	}
+	switch {
+	case outcome.err != "":
+	case len(resultJSON) > maxResultBytes:
+		outcome.err = "the result exceeds 512 KiB"
+	case strings.TrimSpace(resultJSON) == "":
+	default:
+		if err := json.Unmarshal([]byte(resultJSON), &outcome.result); err != nil {
+			outcome.err = "the result is not valid JSON"
+		}
+	}
+	m.toolMu.Lock()
+	answer, waiting := m.pendingCalls[callID]
+	delete(m.pendingCalls, callID)
+	m.toolMu.Unlock()
+	if !waiting {
+		return failure(model.ErrNotFound, "plugin tool call is no longer waiting for an answer")
+	}
+	answer <- outcome
+	return nil
+}

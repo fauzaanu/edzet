@@ -1,10 +1,12 @@
 package plugins
 
 import (
+	"bytes"
 	"net/http"
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 // AssetPrefix is the webview route for plugin files:
@@ -27,7 +29,8 @@ var assetTypes = map[string]string{
 
 // Middleware serves files of enabled plugins and passes every other request on.
 // Each file is opened through an os.Root for its plugin folder, so neither a
-// crafted path nor a symlink can read outside that folder.
+// crafted path nor a symlink can read outside that folder. Bundled plugins are
+// served from the files embedded in the binary.
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, ok := strings.CutPrefix(r.URL.Path, AssetPrefix)
@@ -46,12 +49,25 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		dir, enabled := m.enabledRoot(id)
+		plugin, enabled := m.enabled(id)
 		if !enabled {
 			http.NotFound(w, r)
 			return
 		}
-		root, err := os.OpenRoot(dir)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// A reload must always see the file that is on disk now.
+		w.Header().Set("Cache-Control", "no-store")
+		if plugin.Source == SourceBundled {
+			data, err := m.bundled.read(id, name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", mime)
+			http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
+			return
+		}
+		root, err := os.OpenRoot(plugin.Path)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -69,9 +85,6 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", mime)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		// A reload must always see the file that is on disk now.
-		w.Header().Set("Cache-Control", "no-store")
 		http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
 	})
 }

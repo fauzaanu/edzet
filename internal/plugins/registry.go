@@ -26,6 +26,12 @@ const (
 type SourceKind string
 
 const (
+	// SourceBundled plugins ship inside the FuseDocs binary, start disabled
+	// and cannot be removed.
+	SourceBundled SourceKind = "bundled"
+	// SourceCustom plugins were written inside FuseDocs, usually by AI chat,
+	// and live in the managed plugins folder.
+	SourceCustom SourceKind = "custom"
 	SourceGitHub SourceKind = "github"
 	SourceLocal  SourceKind = "local"
 )
@@ -47,8 +53,9 @@ type Plugin struct {
 	Ref  string `json:"ref"`
 	// Commit is the checked-out commit of a GitHub plugin.
 	Commit string `json:"commit"`
-	// Path is the plugin root: a FuseDocs-managed directory for GitHub
-	// plugins, or the user's own linked folder for local ones.
+	// Path is the plugin root: a FuseDocs-managed directory for GitHub and
+	// custom plugins, the user's own linked folder for local ones, and empty
+	// for bundled plugins, which are served from the binary.
 	Path        string `json:"path"`
 	Enabled     bool   `json:"enabled"`
 	InstalledAt string `json:"installedAt"`
@@ -85,6 +92,16 @@ type Manager struct {
 	mu      sync.Mutex
 	loaded  bool
 	records []record
+	// bundled holds the built-in plugins. Tests may replace it before first use.
+	bundled *bundledSet
+
+	// The catalog of tools that enabled plugins expose to AI chat, and the
+	// calls waiting for the webview to answer. See tools.go.
+	toolMu       sync.Mutex
+	tools        []Tool
+	dispatchTool func(ToolCallEvent)
+	pendingCalls map[string]chan toolOutcome
+	toolTimeout  time.Duration
 
 	// Overridable in tests so the clone flow runs against a local bare repo.
 	remoteURL func(owner, repo string) string
@@ -93,7 +110,8 @@ type Manager struct {
 
 // NewManager uses dir as the FuseDocs data directory. onChange may be nil.
 func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
-	return &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now}
+	return &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
+		bundled: builtins(), pendingCalls: map[string]chan toolOutcome{}, toolTimeout: toolCallTimeout}
 }
 
 func failure(code model.ErrorCode, message string) error {
@@ -104,39 +122,55 @@ func (m *Manager) pluginsDir() string { return filepath.Join(m.dir, managedDirec
 
 func (m *Manager) timestamp() string { return m.now().UTC().Format(timestampFormat) }
 
-// load reads the registry once. A missing file is an empty registry.
+// managed reports whether FuseDocs owns the plugin's files under its plugins folder.
+func (k SourceKind) managed() bool { return k == SourceGitHub || k == SourceCustom }
+
+// load reads the registry once. A missing file is an empty registry. Bundled
+// plugins the registry does not know yet are added disabled.
 func (m *Manager) load() error {
 	if m.loaded {
 		return nil
 	}
 	data, err := os.ReadFile(filepath.Join(m.dir, registryName))
-	if errors.Is(err, os.ErrNotExist) {
-		m.loaded = true
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return failure(model.ErrUnavailable, "plugin registry could not be read")
 	}
 	var file registryFile
-	if err := json.Unmarshal(data, &file); err != nil || file.Version != 1 {
-		return failure(model.ErrUnavailable, "plugin registry is damaged")
+	if err == nil {
+		if err := json.Unmarshal(data, &file); err != nil || file.Version != 1 {
+			return failure(model.ErrUnavailable, "plugin registry is damaged")
+		}
 	}
 	m.records = m.records[:0]
 	for _, item := range file.Plugins {
 		// Drop entries that could not have been written by this package.
-		if !ValidID(item.Plugin.ID) || !filepath.IsAbs(item.Plugin.Path) ||
-			(item.Plugin.Source != SourceGitHub && item.Plugin.Source != SourceLocal) ||
-			m.find(item.Plugin.ID) >= 0 {
-			continue
-		}
-		if item.Plugin.Source == SourceGitHub && item.Plugin.Path != filepath.Join(m.pluginsDir(), item.Plugin.ID) {
+		if !ValidID(item.Plugin.ID) || m.find(item.Plugin.ID) >= 0 || !m.validRecord(item.Plugin) {
 			continue
 		}
 		item.Plugin.Error = ""
 		m.records = append(m.records, item)
 	}
+	for _, id := range m.bundled.list() {
+		// A plugin the user installed under the same id keeps its place.
+		if m.find(id) < 0 {
+			now := m.timestamp()
+			m.records = append(m.records, record{Plugin: Plugin{ID: id, Source: SourceBundled, InstalledAt: now, UpdatedAt: now, Revision: 1}})
+		}
+	}
 	m.loaded = true
 	return nil
+}
+
+func (m *Manager) validRecord(plugin Plugin) bool {
+	switch plugin.Source {
+	case SourceBundled:
+		return plugin.Path == "" && m.bundled.has(plugin.ID)
+	case SourceGitHub, SourceCustom:
+		return plugin.Path == filepath.Join(m.pluginsDir(), plugin.ID)
+	case SourceLocal:
+		return filepath.IsAbs(plugin.Path)
+	}
+	return false
 }
 
 func (m *Manager) save() error {
@@ -191,9 +225,17 @@ func (m *Manager) notify(operation, id string) {
 	}
 }
 
+// manifest reads a plugin's manifest from its folder or from the binary.
+func (m *Manager) manifest(plugin Plugin) (Manifest, error) {
+	if plugin.Source == SourceBundled {
+		return m.bundled.manifest(plugin.ID)
+	}
+	return ReadManifest(plugin.Path)
+}
+
 // view refreshes the manifest fields from disk without touching the registry.
-func view(plugin Plugin) Plugin {
-	manifest, err := ReadManifest(plugin.Path)
+func (m *Manager) view(plugin Plugin) Plugin {
+	manifest, err := m.manifest(plugin)
 	switch {
 	case err != nil:
 		plugin.Error = err.Error()
@@ -226,7 +268,7 @@ func (m *Manager) List() ([]Plugin, error) {
 	}
 	result := make([]Plugin, len(m.records))
 	for i, item := range m.records {
-		result[i] = view(item.Plugin)
+		result[i] = m.view(item.Plugin)
 	}
 	return result, nil
 }
@@ -239,7 +281,7 @@ func (m *Manager) Get(id string) (Plugin, error) {
 	if err != nil {
 		return Plugin{}, err
 	}
-	return view(m.records[index].Plugin), nil
+	return m.view(m.records[index].Plugin), nil
 }
 
 // AddLocal links a folder on disk. The folder is never copied, modified or
@@ -314,10 +356,11 @@ func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
 		}
 		m.notify(operation, id)
 	}
-	return view(m.records[index].Plugin), nil
+	return m.view(m.records[index].Plugin), nil
 }
 
-// Update fetches a GitHub plugin again or re-reads a linked local folder.
+// Update fetches a GitHub plugin again. For every other source it re-reads
+// the manifest and bumps the revision so the webview loads the files afresh.
 // The registry lock is released while the network fetch runs.
 func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 	current, err := m.Get(id)
@@ -326,8 +369,8 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 	}
 	var manifest Manifest
 	var clone *staged
-	if current.Source == SourceLocal {
-		if manifest, err = ReadManifest(current.Path); err != nil {
+	if current.Source != SourceGitHub {
+		if manifest, err = m.manifest(current); err != nil {
 			return Plugin{}, err
 		}
 		if manifest.ID != id {
@@ -370,8 +413,9 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 	return plugin, nil
 }
 
-// Remove unregisters a plugin. Only a GitHub plugin's managed directory under
-// the FuseDocs plugins folder is deleted. A linked local folder is left alone.
+// Remove unregisters a plugin. Only the managed directory of a GitHub or
+// custom plugin under the FuseDocs plugins folder is deleted. A linked local
+// folder is left alone, and a bundled plugin can only be disabled.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -380,7 +424,10 @@ func (m *Manager) Remove(id string) error {
 		return err
 	}
 	plugin := m.records[index].Plugin
-	if plugin.Source == SourceGitHub {
+	if plugin.Source == SourceBundled {
+		return failure(model.ErrValidation, "built-in plugins cannot be removed; disable the plugin instead")
+	}
+	if plugin.Source.managed() {
 		if err := m.removeManaged(plugin); err != nil {
 			return err
 		}
@@ -475,16 +522,16 @@ func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]an
 	return settings, nil
 }
 
-// enabledRoot returns the root directory of an enabled plugin.
-func (m *Manager) enabledRoot(id string) (string, bool) {
+// enabled returns the registration of an enabled plugin.
+func (m *Manager) enabled(id string) (Plugin, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.load() != nil {
-		return "", false
+		return Plugin{}, false
 	}
 	index := m.find(id)
 	if index < 0 || !m.records[index].Plugin.Enabled {
-		return "", false
+		return Plugin{}, false
 	}
-	return m.records[index].Plugin.Path, true
+	return m.records[index].Plugin, true
 }

@@ -6,5 +6,6 @@ export {
 } from "./models.js";
 
 export type {
-    Plugin
+    Plugin,
+    Tool
 } from "./models.js";

@@ -38,12 +38,28 @@ export function RemovePlugin(id: string): $CancellablePromise<void> {
     return $Call.ByID(2595889647, id);
 }
 
+/**
+ * ResolvePluginToolCall answers a plugins:tool_call event. resultJSON is the
+ * tool's JSON result and failure its error message, if it failed.
+ */
+export function ResolvePluginToolCall(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
+    return $Call.ByID(1468628777, callID, resultJSON, failure);
+}
+
 export function SetPluginEnabled(id: string, enabled: boolean): $CancellablePromise<plugins$0.Plugin> {
     return $Call.ByID(1328682172, id, enabled);
 }
 
 export function SetPluginSettings(id: string, settings: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(3584475098, id, settings);
+}
+
+/**
+ * SyncPluginTools receives the tools that loaded plugins registered with
+ * api.ai.registerTool, so MCP clients can list and call them.
+ */
+export function SyncPluginTools(tools: plugins$0.Tool[] | null): $CancellablePromise<void> {
+    return $Call.ByID(3814796647, tools);
 }
 
 export function UpdatePlugin(id: string): $CancellablePromise<plugins$0.Plugin> {

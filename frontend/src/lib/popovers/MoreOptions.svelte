@@ -1,17 +1,16 @@
 <script lang="ts">
-  import { LayoutGrid, ListTree, PanelRight, Puzzle, Settings, SlidersHorizontal, Terminal } from '@lucide/svelte'
+  import { LayoutGrid, ListTree, PanelRight, Settings, SlidersHorizontal, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { layout } from '../stores/layout.svelte'
 
-  export type ToolPanel = 'settings' | 'style' | 'templates' | 'setup' | 'plugins'
+  export type ToolPanel = 'settings' | 'style' | 'templates' | 'setup'
   let { onselect, outline = false }: { onselect: (panel: ToolPanel) => void; outline?: boolean } = $props()
   const tools = [
     { id: 'settings', label: 'settings', icon: Settings },
     { id: 'style', label: 'stylesAndRegisters', icon: SlidersHorizontal },
     { id: 'templates', label: 'templates', icon: LayoutGrid },
     { id: 'setup', label: 'aiSetup', icon: Terminal },
-    { id: 'plugins', label: 'plugins', icon: Puzzle },
   ] as const
 </script>
 

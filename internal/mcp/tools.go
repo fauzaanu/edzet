@@ -422,10 +422,69 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 	tool(s, readOnly, "disable_plugin", "Disable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
 		return p.SetEnabled(in.ID, false)
 	})
+	tool(s, readOnly, "get_plugin", "Get a plugin with the files in its folder. editable tells whether fusedocs_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
+		return p.Inspect(in.ID)
+	})
+	tool(s, readOnly, "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or FuseDocs-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+		content, err := p.ReadFile(in.ID, in.Path)
+		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
+	})
+	tool(s, readOnly, "create_plugin", "Create a custom FuseDocs plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Use this to add a feature FuseDocs lacks.\n\n"+plugins.APIReference, func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+		ID          string `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+		Version     string `json:"version,omitempty" jsonschema:"Defaults to 1.0.0"`
+		EntryCode   string `json:"entryCode" jsonschema:"The JavaScript ES module saved as index.js. It must export activate(api)"`
+		StylesCSS   string `json:"stylesCss,omitempty" jsonschema:"Optional CSS saved as styles.css and loaded with the plugin"`
+		Enable      *bool  `json:"enable,omitempty" jsonschema:"Whether the plugin starts enabled. Defaults to true"`
+	}) (plugins.Plugin, error) {
+		return p.Create(plugins.CreateInput{ID: in.ID, Name: in.Name, Description: in.Description, Version: in.Version,
+			Author: "AI chat", EntryCode: in.EntryCode, StylesCSS: in.StylesCSS, Enabled: in.Enable == nil || *in.Enable})
+	})
+	tool(s, readOnly, "update_plugin_file", "Create or replace one file of a custom or GitHub plugin, then reload it in the desktop app. Built-in plugins and linked local folders are refused.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+		pluginFileInput
+		Content string `json:"content" jsonschema:"The whole file as UTF-8 text, up to 256 KiB"`
+	}) (plugins.Plugin, error) {
+		return p.WriteFile(in.ID, in.Path, in.Content)
+	})
+	tool(s, readOnly, "reload_plugins", "Reload plugin files in the open desktop app. Pass id for one plugin or omit it for every enabled plugin.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+		ID string `json:"id,omitempty"`
+	}) (operationResult, error) {
+		err := p.Reload(in.ID)
+		return operationResult{OK: err == nil}, err
+	})
+	tool(s, readOnly, "list_plugin_tools", "List the tools that enabled plugins expose, with their input schemas. Run one with fusedocs_call_plugin_tool.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.Tool], error) {
+		return page[plugins.Tool]{Items: p.Tools()}, nil
+	})
+	tool(s, readOnly, "call_plugin_tool", "Run a tool of an enabled plugin in the open desktop app and return its JSON result.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		PluginID  string         `json:"pluginId"`
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments,omitempty" jsonschema:"Arguments that match the tool's input schema"`
+	}) (pluginToolResult, error) {
+		result, err := p.CallTool(ctx, in.PluginID, in.Name, in.Arguments)
+		return pluginToolResult{PluginID: in.PluginID, Name: in.Name, Result: result}, err
+	})
 }
 
 type operationResult struct {
 	OK bool `json:"ok"`
+}
+
+type pluginFileInput struct {
+	ID   string `json:"id" jsonschema:"The plugin ID"`
+	Path string `json:"path" jsonschema:"A relative path inside the plugin, such as index.js"`
+}
+
+type pluginFileContent struct {
+	ID      string `json:"id"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+type pluginToolResult struct {
+	PluginID string `json:"pluginId"`
+	Name     string `json:"name"`
+	Result   any    `json:"result"`
 }
 
 func patch[T, Out any](ctx context.Context, req *sdk.CallToolRequest, target model.VersionedID,

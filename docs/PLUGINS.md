@@ -1,17 +1,31 @@
 # FuseDocs plugins
 
-A FuseDocs plugin is a folder with a manifest and a JavaScript ES module. FuseDocs loads the module, calls its `activate(api)` function, and the plugin uses `api` to hook into the app: actions and filters in the WordPress style, slash commands, masthead buttons, dock panels, selection actions, export formats, CSS and storage.
+A FuseDocs plugin is a folder with a manifest and a JavaScript ES module. FuseDocs loads the module, calls its `activate(api)` function, and the plugin uses `api` to hook into the app: actions and filters in the WordPress style, slash commands, masthead buttons, dock panels, selection actions, export formats, CSS, storage and tools that AI chat can call.
 
-Plugins run inside the FuseDocs window with access to your documents. Install only plugins you trust.
+Plugins run inside the FuseDocs window with access to your documents. Enable only plugins you trust, including ones Chat wrote.
 
 ## Install a plugin
 
-Open **More (⋯) → Plugins**.
+Press **Plugins** in the masthead. The Plugins view covers the canvas, and **Back** or Escape returns to your writing with the editor as you left it. It has three tabs: **Installed**, **Built-in Starters** and **Plugin Tools**, which lists the tools enabled plugins give AI chat.
 
+- **Build with AI** opens Chat with a request to start. Describe the feature, and Chat writes the plugin with the authoring tools under [MCP](#mcp), installs it and loads it live.
 - **Install** takes a GitHub repository as `owner/repo`, `https://github.com/owner/repo` or `https://github.com/owner/repo.git`, plus an optional branch or tag. FuseDocs clones it with `git clone --depth 1` into `~/Library/Application Support/FuseDocs/plugins/<id>/`. **Update** fetches the repository again and swaps the new copy in only if its manifest is valid.
 - **Add Local Folder…** links a folder on your Mac. FuseDocs reads it in place and never copies, changes or deletes it. Edit your files and press **Reload**.
 - **Reload All** reloads every enabled plugin from disk.
-- **Remove** deletes the downloaded copy of a GitHub plugin. For a local plugin it only removes the link and leaves your folder alone.
+- **Remove** deletes the downloaded copy of a GitHub plugin or the files of a plugin Chat built. It asks for a second click first. For a local plugin it only removes the link and leaves your folder alone.
+
+## Built-in starter plugins
+
+FuseDocs ships four plugins inside the app. They start disabled. Enable one from **Built-in Starters**, and disable it again at any time. They cannot be removed or edited, but `fusedocs_read_plugin_file` can read them as working examples.
+
+| Plugin | ID | Adds |
+| --- | --- | --- |
+| Reading Time & Stats | `reading-stats` | A Stats panel with live counts and reading time, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
+| Callouts & Admonitions | `callouts` | Styled cards for blockquotes that start with `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` or `[!CAUTION]`, plus `/callout`, `/tip` and `/warning`. |
+| Table of Contents | `toc-generator` | `/toc` and the `generate_toc` AI tool, which lists or inserts a contents section built from the headings. |
+| Editorial Theme | `editorial-theme` | A serif reading style for the canvas and a matching stylesheet for the HTML view and HTML and designed PDF exports. |
+
+A plugin you installed under one of these IDs keeps its place, and the built-in one is not added.
 
 GitHub installs need `git` on this Mac and use your own git sign-in for private repositories.
 
@@ -77,8 +91,8 @@ export function deactivate() { /* stop timers, close connections */ }
 
 - `activate(api)` runs when FuseDocs starts with the plugin enabled, and when you enable, update or reload it. It must finish within 10 seconds.
 - `deactivate()` runs when you disable, update, reload or remove the plugin. `api` still works inside it, so a plugin can save its state.
-- After `deactivate()`, FuseDocs removes everything the plugin registered: actions and filters, slash commands, masthead buttons, panels, selection actions, export formats, injected CSS, stylesheets and toasts. You do not have to undo those yourself.
-- An error in `activate` marks the plugin as failed and shows the message in the Plugins dialog. An error in a hook or a command is caught, shown for that plugin, and does not stop FuseDocs or other plugins.
+- After `deactivate()`, FuseDocs removes everything the plugin registered: actions and filters, slash commands, masthead buttons, panels, selection actions, export formats, AI tools, injected CSS, stylesheets and toasts. You do not have to undo those yourself.
+- An error in `activate` marks the plugin as failed and shows the message in the Plugins view. An error in a hook or a command is caught, shown for that plugin, and does not stop FuseDocs or other plugins.
 
 ## Hooks
 
@@ -106,6 +120,7 @@ A `document` argument is `{ id, projectId, folderId, kind, title, body, version,
 | `app:ready` | `{ plugins }` | The enabled plugins have finished activating at startup. `plugins` lists their ids. |
 | `vault:open` | `{ path, name, projectId }` | A folder is opened, and once at startup for the folder that is already open. |
 | `document:open` | `document` | A document opens in the editor. |
+| `document:close` | `document` | The editor closes the document without opening another. |
 | `document:change` | `document` | The title or body is edited. It fires on every keystroke, so keep it fast. |
 | `document:afterSave` | `document` | The editor saved the document. |
 | `document:create` | `document` | A document appears in the open folder, whether from the app, AI, MCP or the disk. |
@@ -157,6 +172,26 @@ A `document` argument is `{ id, projectId, folderId, kind, title, body, version,
 | `notify(message)` | Shows a toast. |
 
 Every `register…` method and `injectCSS` returns a function that removes what it added. `id` values are lowercase letters, digits, hyphens and underscores, and must be unique within your plugin.
+
+### `api.ai`
+
+`registerTool({ name, description, inputSchema, execute(args) })` exposes a tool to AI chat and other MCP clients while the plugin is enabled. Chat sees the live tools in its prompt, lists them with `fusedocs_list_plugin_tools` and runs one with `fusedocs_call_plugin_tool`.
+
+- `name` starts with a lowercase letter and uses lowercase letters, digits and underscores, up to 48 characters. It is unique within your plugin.
+- `description` tells the AI what the tool does and when to use it, up to 500 characters.
+- `inputSchema` is the JSON Schema of the arguments object, up to 16 KiB. It defaults to an object with no properties.
+- `execute(args)` may be async and returns a JSON value up to 512 KiB. Throw to report a failure to the AI. A call that takes longer than 14 seconds fails.
+
+```js
+api.ai.registerTool({
+  name: 'count_words',
+  description: 'Counts the words in the open document.',
+  inputSchema: { type: 'object', properties: {} },
+  execute: () => ({ words: api.editor.getContent().split(/\s+/).filter(Boolean).length }),
+})
+```
+
+Plugin tools run in the FuseDocs window, so they work only while the desktop app is open, not through `fusedocs mcp` alone. Disabling, reloading or removing the plugin removes its tools at once.
 
 ### `api.storage`
 
@@ -273,4 +308,18 @@ export function deactivate() {
 
 ## MCP
 
-Agents can see and switch installed plugins through the FuseDocs MCP server: `fusedocs_list_plugins`, `fusedocs_enable_plugin` and `fusedocs_disable_plugin`. Installing and removing plugins stays in the Plugins dialog.
+Agents work with plugins through the FuseDocs MCP server.
+
+| Tool | Description |
+| --- | --- |
+| `fusedocs_list_plugins` | Lists installed and built-in plugins. |
+| `fusedocs_get_plugin` | One plugin with its files, and whether FuseDocs may edit them. |
+| `fusedocs_enable_plugin`, `fusedocs_disable_plugin` | Switch a plugin on or off. |
+| `fusedocs_create_plugin` | Writes a new plugin with `index.js` and an optional `styles.css`, registers it as AI-built and loads it. |
+| `fusedocs_read_plugin_file` | Reads a `.js`, `.mjs`, `.css`, `.json` or `.md` file of a built-in, GitHub or AI-built plugin. |
+| `fusedocs_update_plugin_file` | Creates or replaces one such file of a GitHub or AI-built plugin and reloads it. A new manifest must keep the plugin ID and name files that exist. |
+| `fusedocs_reload_plugins` | Reloads one plugin, or every enabled plugin without an ID. |
+| `fusedocs_list_plugin_tools` | Lists the tools enabled plugins expose, with their input schemas. |
+| `fusedocs_call_plugin_tool` | Runs one of those tools in the desktop app and returns its JSON result. |
+
+Plugin files are written only inside the FuseDocs plugins folder, `<data>/plugins/<id>/`. Every path is relative and checked, files are reached through an `os.Root` for that folder, symlinks are refused, and each file is UTF-8 text up to 256 KiB, with at most 64 files per plugin. Built-in plugins and linked local folders are never written. Read-only inline AI runs see only the list, get and read tools. Installing from GitHub, linking a local folder and removing plugins stay in the Plugins view.

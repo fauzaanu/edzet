@@ -94,6 +94,17 @@ export interface ExportFormatDefinition {
   run(document: PluginDocument): ExportOutput | Promise<ExportOutput>
 }
 
+export interface AIToolDefinition {
+  /** The name AI chat calls: a lowercase letter, then lowercase letters, digits or underscores. */
+  name: string
+  /** Tells the AI what the tool does and when to use it. Up to 500 characters. */
+  description: string
+  /** The JSON Schema of the arguments object. Defaults to an object with no properties. */
+  inputSchema?: Record<string, unknown>
+  /** Runs the tool. Return a JSON value, or throw to report a failure to the AI. */
+  execute(args: Record<string, unknown>): unknown
+}
+
 export interface FuseDocsPluginAPI {
   plugin: { id: string; name: string; version: string }
   hooks: {
@@ -113,6 +124,10 @@ export interface FuseDocsPluginAPI {
     registerExportFormat(format: ExportFormatDefinition): Dispose
     injectCSS(css: string): Dispose
     notify(message: string): void
+  }
+  ai: {
+    /** Exposes a tool that AI chat and other MCP clients can call while the plugin is enabled. */
+    registerTool(tool: AIToolDefinition): Dispose
   }
   storage: {
     get(): Promise<Record<string, unknown>>
