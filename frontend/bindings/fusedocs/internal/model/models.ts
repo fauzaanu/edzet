@@ -7,7 +7,8 @@ import * as json$0 from "../../../encoding/json/models.js";
 
 /**
  * Command carries one typed mutation payload. Version is the expected version
- * for update operations whose payload has no version of its own.
+ * for update operations whose payload has no version of its own. Delete and
+ * duplicate operations name their row in Target.
  */
 export interface Command {
     "operation": string;
@@ -19,31 +20,12 @@ export interface Command {
     "order"?: SiblingOrder | null;
     "document"?: Document | null;
     "documentMove"?: DocumentMove | null;
-    "letter"?: LetterMetadata | null;
-    "outline"?: StoryOutline | null;
-    "section"?: Section | null;
-    "sectionMove"?: SectionMove | null;
-    "sectionOrder"?: SectionOrder | null;
-    "sectionTarget"?: SectionTarget | null;
     "snapshot"?: SnapshotRequest | null;
     "restore"?: RestoreRequest | null;
     "template"?: Template | null;
     "applyTemplate"?: TemplateApplication | null;
     "style"?: StyleProfile | null;
-    "glossary"?: GlossaryEntry | null;
-    "reference"?: ReferenceNote | null;
     "settings"?: SettingUpdate[] | null;
-}
-
-export interface ContentType {
-    "id": string;
-    "version": number;
-    "createdAt": string;
-    "updatedAt": string;
-    "deletedAt": string | null;
-    "projectId": string | null;
-    "name": string;
-    "description": string;
 }
 
 export interface Document {
@@ -76,6 +58,24 @@ export enum DocumentKind {
     DocumentNote = "note",
     DocumentKindCustom = "custom",
 };
+
+/**
+ * DocumentMatch is a compact search hit. Snippet holds body text around the
+ * first match, or the start of the body when only the title matches.
+ */
+export interface DocumentMatch {
+    "id": string;
+    "projectId": string;
+    "folderId": string | null;
+    "kind": DocumentKind;
+    "title": string;
+    "version": number;
+    "updatedAt": string;
+    "titleMatch": boolean;
+    "bodyMatch": boolean;
+    "matches": number;
+    "snippet": string;
+}
 
 export interface DocumentMove {
     "id": string;
@@ -146,19 +146,11 @@ export interface FolderMove {
     "position": number;
 }
 
-export interface GlossaryEntry {
-    "id": string;
-    "version": number;
-    "createdAt": string;
-    "updatedAt": string;
-    "deletedAt": string | null;
-    "projectId": string | null;
-    "term": string;
-    "preferredSpelling": string;
-    "definition": string;
-    "example": string;
-}
-
+/**
+ * LetterMetadata, StoryOutline and Section are legacy details kept inside
+ * revisions, templates and fuse_details frontmatter so older files and
+ * databases round-trip without data loss. They have no editing services.
+ */
 export interface LetterMetadata {
     "documentId": string;
     "variant": LetterVariant;
@@ -179,6 +171,20 @@ export enum LetterVariant {
     LetterPersonal = "personal",
 };
 
+/**
+ * MediaItem describes one file in the vault assets folder.
+ */
+export interface MediaItem {
+    "path": string;
+    "name": string;
+    "size": number;
+    "kind": string;
+    "mime": string;
+    "modifiedAt": string;
+    "documentIds": string[] | null;
+    "orphan": boolean;
+}
+
 export interface OpenFolder {
     "path": string;
     "name": string;
@@ -193,18 +199,6 @@ export interface Project {
     "deletedAt": string | null;
     "name": string;
     "defaultStyleId": string | null;
-}
-
-export interface ReferenceNote {
-    "id": string;
-    "version": number;
-    "createdAt": string;
-    "updatedAt": string;
-    "deletedAt": string | null;
-    "projectId": string | null;
-    "title": string;
-    "sourceLabel": string;
-    "excerpt": string;
 }
 
 export enum Register {
@@ -259,11 +253,6 @@ export interface Section {
     "deletedAt": string | null;
 }
 
-export interface SectionCreated {
-    "section": Section;
-    "document": Document;
-}
-
 export enum SectionKind {
     /**
      * The Go zero value for the underlying type of the enum.
@@ -273,25 +262,6 @@ export enum SectionKind {
     SectionChapter = "chapter",
     SectionPlain = "section",
 };
-
-export interface SectionMove {
-    "id": string;
-    "documentId": string;
-    "version": number;
-    "position": number;
-}
-
-export interface SectionOrder {
-    "documentId": string;
-    "version": number;
-    "ids": string[] | null;
-}
-
-export interface SectionTarget {
-    "id": string;
-    "version": number;
-    "documentId": string;
-}
 
 export interface Setting {
     "key": SettingKey;

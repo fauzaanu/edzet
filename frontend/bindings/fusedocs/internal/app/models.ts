@@ -43,7 +43,6 @@ export interface InlineSelection {
 
 export interface InlineTarget {
     "documentId": string;
-    "sectionId": string;
     "version": number;
     "selection": InlineSelection | null;
 }

@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/vault"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -44,52 +46,42 @@ func paginate[T any](items []T, p pagination, err error) (page[T], error) {
 }
 
 func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.Manager, readOnly bool) {
-	tool(s, readOnly, "get_project", "Get a project by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Project, error) {
+	tool(s, readOnly, "get_project", "Get a workspace by ID. Each open vault folder is one workspace.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Project, error) {
 		return w.GetProject(ctx, in.ID)
 	})
 	tool(s, readOnly, "list_projects", "List registered workspaces with the open folder first.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.Project], error) {
 		items, err := w.ListProjects(ctx)
 		return paginate(items, in, err)
 	})
-	tool(s, readOnly, "create_project", "Create a project.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Name           string  `json:"name"`
-		DefaultStyleID *string `json:"defaultStyleId,omitempty"`
-	}) (model.Project, error) {
-		return w.CreateProject(ctx, model.Project{Name: in.Name, DefaultStyleID: in.DefaultStyleID})
-	})
-	tool(s, readOnly, "update_project", "Update supplied project fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "update_project", "Update the workspace name or default style at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Name           string  `json:"name,omitempty"`
 		DefaultStyleID *string `json:"defaultStyleId,omitempty"`
 	}) (model.Project, error) {
 		return patch(ctx, req, in.VersionedID, w.GetProject, w.UpdateProject)
 	})
-	tool(s, readOnly, "delete_project", "Delete a project at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (app.WorkspaceChangedEvent, error) {
-		return w.DeleteProject(ctx, in.ID, in.Version)
-	})
 	tool(s, readOnly, "get_folder", "Get a folder by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Folder, error) {
 		return w.GetFolder(ctx, in.ID)
 	})
-	tool(s, readOnly, "list_folders", "List folders with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "list_folders", "List the vault's folders with pagination. Folders are one level deep: each sits directly in the vault root.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
-		ProjectID string  `json:"projectId"`
-		ParentID  *string `json:"parentId,omitempty"`
+		ProjectID string `json:"projectId"`
 	}) (page[model.Folder], error) {
-		items, err := w.ListFolders(ctx, in.ProjectID, in.ParentID)
+		items, err := w.ListFolders(ctx, in.ProjectID, nil)
 		return paginate(items, in.pagination, err)
 	})
-	tool(s, readOnly, "create_folder", "Create a folder.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "create_folder", "Create a folder in the vault root. Folders cannot be nested.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string  `json:"projectId"`
 		Name      string  `json:"name"`
-		ParentID  *string `json:"parentId,omitempty"`
+		ParentID  *string `json:"parentId,omitempty" jsonschema:"Leave empty. Nested folders are rejected."`
 		Position  int     `json:"position,omitempty"`
 	}) (model.Folder, error) {
 		return w.CreateFolder(ctx, model.Folder{ProjectID: in.ProjectID, Name: in.Name, ParentID: in.ParentID, Position: in.Position})
 	})
-	tool(s, readOnly, "update_folder", "Update supplied folder fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "update_folder", "Rename or reposition a folder at the expected version. Folders cannot be nested.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Name     string  `json:"name,omitempty"`
-		ParentID *string `json:"parentId,omitempty"`
+		ParentID *string `json:"parentId,omitempty" jsonschema:"Leave empty. Nested folders are rejected."`
 		Position int     `json:"position,omitempty"`
 	}) (model.Folder, error) {
 		return patch(ctx, req, in.VersionedID, w.GetFolder, w.UpdateFolder)
@@ -100,27 +92,36 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 	tool(s, readOnly, "get_document", "Get a document by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.GetDocument(ctx, in.ID)
 	})
-	tool(s, readOnly, "list_documents", "List documents with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "list_documents", "List the documents in the vault root, or in one folder, with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
-		ProjectID    string  `json:"projectId"`
-		FolderID     *string `json:"folderId,omitempty"`
-		CustomTypeID *string `json:"customTypeId,omitempty"`
+		ProjectID string  `json:"projectId"`
+		FolderID  *string `json:"folderId,omitempty"`
 	}) (page[model.Document], error) {
-		items, err := w.ListDocumentsByType(ctx, in.ProjectID, in.FolderID, in.CustomTypeID)
+		items, err := w.ListDocuments(ctx, in.ProjectID, in.FolderID)
 		return paginate(items, in.pagination, err)
 	})
-	tool(s, readOnly, "create_document", "Create a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID    string             `json:"projectId"`
-		FolderID     *string            `json:"folderId,omitempty"`
-		CustomTypeID *string            `json:"customTypeId,omitempty"`
-		Kind         model.DocumentKind `json:"kind"`
-		Title        string             `json:"title,omitempty"`
-		Body         string             `json:"body,omitempty"`
-		HTMLCSS      *string            `json:"htmlCss,omitempty"`
-		StyleID      *string            `json:"styleId,omitempty"`
-		Position     int                `json:"position,omitempty"`
+	tool(s, readOnly, "search_documents", "Search document titles and Markdown bodies in the open vault, ignoring case. Returns compact matches with snippets, title matches first.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Query    string  `json:"query" jsonschema:"Text to find, 1 to 200 characters"`
+		FolderID *string `json:"folderId,omitempty" jsonschema:"Limit the search to one folder"`
+		Limit    int     `json:"limit,omitempty" jsonschema:"Maximum results, defaults to 20 and cannot exceed 100"`
+	}) (page[model.DocumentMatch], error) {
+		items, err := w.SearchDocuments(ctx, in.Query, in.FolderID, in.Limit)
+		return page[model.DocumentMatch]{Items: items}, err
+	})
+	tool(s, readOnly, "create_document", "Create a Markdown document as a .fuse file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID string             `json:"projectId"`
+		FolderID  *string            `json:"folderId,omitempty"`
+		Kind      model.DocumentKind `json:"kind"`
+		Title     string             `json:"title,omitempty"`
+		Body      string             `json:"body,omitempty"`
+		HTMLCSS   *string            `json:"htmlCss,omitempty"`
+		StyleID   *string            `json:"styleId,omitempty"`
+		Position  int                `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, CustomTypeID: in.CustomTypeID, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, StyleID: in.StyleID, Position: in.Position})
+	})
+	tool(s, readOnly, "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style, publication CSS and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
+		return w.DuplicateDocument(ctx, in.ID)
 	})
 	tool(s, readOnly, "import_document", "Convert a file of up to 2 MiB to a FuseDocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
@@ -134,53 +135,20 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 		}
 		return w.ImportDocumentBytes(ctx, in.FolderID, in.Filename, in.DataBase64)
 	})
-	tool(s, readOnly, "update_document", "Update document fields at the expected version. Set customTypeId with a custom kind or clear it with null when switching to a built-in kind.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "update_document", "Update supplied document fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
-		Kind         model.DocumentKind `json:"kind,omitempty"`
-		Title        string             `json:"title,omitempty"`
-		Body         string             `json:"body,omitempty"`
-		HTMLCSS      *string            `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
-		FolderID     *string            `json:"folderId,omitempty"`
-		CustomTypeID *string            `json:"customTypeId,omitempty"`
-		StyleID      *string            `json:"styleId,omitempty"`
-		Position     int                `json:"position,omitempty"`
+		Kind     model.DocumentKind `json:"kind,omitempty"`
+		Title    string             `json:"title,omitempty"`
+		Body     string             `json:"body,omitempty"`
+		HTMLCSS  *string            `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
+		FolderID *string            `json:"folderId,omitempty"`
+		StyleID  *string            `json:"styleId,omitempty"`
+		Position int                `json:"position,omitempty"`
 	}) (model.Document, error) {
 		return patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
 	})
 	tool(s, readOnly, "delete_document", "Delete a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (app.WorkspaceChangedEvent, error) {
 		return w.DeleteDocument(ctx, in.ID, in.Version)
-	})
-	tool(s, readOnly, "get_section", "Get a section by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Section, error) {
-		return w.GetSection(ctx, in.ID)
-	})
-	tool(s, readOnly, "list_sections", "List sections with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		pagination
-		DocumentID string `json:"documentId"`
-	}) (page[model.Section], error) {
-		items, err := w.ListSections(ctx, in.DocumentID)
-		return paginate(items, in.pagination, err)
-	})
-	tool(s, readOnly, "create_section", "Create a section.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		DocumentID string            `json:"documentId"`
-		Kind       model.SectionKind `json:"kind"`
-		Title      string            `json:"title,omitempty"`
-		Body       string            `json:"body,omitempty"`
-		Position   int               `json:"position,omitempty"`
-		Version    int               `json:"version"`
-	}) (model.SectionCreated, error) {
-		return w.CreateSection(ctx, model.Section{DocumentID: in.DocumentID, Kind: in.Kind, Title: in.Title, Body: in.Body, Position: in.Position}, in.Version)
-	})
-	tool(s, readOnly, "update_section", "Update supplied section fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Kind     model.SectionKind `json:"kind,omitempty"`
-		Title    string            `json:"title,omitempty"`
-		Body     string            `json:"body,omitempty"`
-		Position int               `json:"position,omitempty"`
-	}) (model.Document, error) {
-		return patch(ctx, req, in.VersionedID, w.GetSection, w.UpdateSection)
-	})
-	tool(s, readOnly, "delete_section", "Delete a section at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SectionTarget) (model.Document, error) {
-		return w.DeleteSection(ctx, in)
 	})
 	tool(s, readOnly, "get_template", "Get a template by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Template, error) {
 		return w.GetTemplate(ctx, in.ID)
@@ -240,118 +208,6 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 	tool(s, readOnly, "delete_style", "Delete a style at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
 		return operationResult{OK: true}, w.DeleteStyle(ctx, in.ID, in.Version)
 	})
-	tool(s, readOnly, "get_glossary_entry", "Get a glossary entry by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.GlossaryEntry, error) {
-		return w.GetGlossaryEntry(ctx, in.ID)
-	})
-	tool(s, readOnly, "list_glossary", "List glossary with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		pagination
-		ProjectID *string `json:"projectId,omitempty"`
-	}) (page[model.GlossaryEntry], error) {
-		items, err := w.ListGlossary(ctx, in.ProjectID)
-		return paginate(items, in.pagination, err)
-	})
-	tool(s, readOnly, "create_glossary_entry", "Create a glossary entry.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID         *string `json:"projectId,omitempty"`
-		Term              string  `json:"term"`
-		PreferredSpelling string  `json:"preferredSpelling,omitempty"`
-		Definition        string  `json:"definition,omitempty"`
-		Example           string  `json:"example,omitempty"`
-	}) (model.GlossaryEntry, error) {
-		return w.CreateGlossaryEntry(ctx, model.GlossaryEntry{ProjectID: in.ProjectID, Term: in.Term, PreferredSpelling: in.PreferredSpelling, Definition: in.Definition, Example: in.Example})
-	})
-	tool(s, readOnly, "update_glossary_entry", "Update supplied glossary entry fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Term              string `json:"term,omitempty"`
-		PreferredSpelling string `json:"preferredSpelling,omitempty"`
-		Definition        string `json:"definition,omitempty"`
-		Example           string `json:"example,omitempty"`
-	}) (model.GlossaryEntry, error) {
-		return patch(ctx, req, in.VersionedID, w.GetGlossaryEntry, w.UpdateGlossaryEntry)
-	})
-	tool(s, readOnly, "delete_glossary_entry", "Delete a glossary entry at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
-		return operationResult{OK: true}, w.DeleteGlossaryEntry(ctx, in.ID, in.Version)
-	})
-	tool(s, readOnly, "get_reference", "Get a reference by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.ReferenceNote, error) {
-		return w.GetReference(ctx, in.ID)
-	})
-	tool(s, readOnly, "list_references", "List references with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		pagination
-		ProjectID *string `json:"projectId,omitempty"`
-	}) (page[model.ReferenceNote], error) {
-		items, err := w.ListReferences(ctx, in.ProjectID)
-		return paginate(items, in.pagination, err)
-	})
-	tool(s, readOnly, "create_reference", "Create a reference.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID   *string `json:"projectId,omitempty"`
-		Title       string  `json:"title,omitempty"`
-		SourceLabel string  `json:"sourceLabel,omitempty"`
-		Excerpt     string  `json:"excerpt,omitempty"`
-	}) (model.ReferenceNote, error) {
-		return w.CreateReference(ctx, model.ReferenceNote{ProjectID: in.ProjectID, Title: in.Title, SourceLabel: in.SourceLabel, Excerpt: in.Excerpt})
-	})
-	tool(s, readOnly, "update_reference", "Update supplied reference fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Title       string `json:"title,omitempty"`
-		SourceLabel string `json:"sourceLabel,omitempty"`
-		Excerpt     string `json:"excerpt,omitempty"`
-	}) (model.ReferenceNote, error) {
-		return patch(ctx, req, in.VersionedID, w.GetReference, w.UpdateReference)
-	})
-	tool(s, readOnly, "delete_reference", "Delete a reference at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
-		return operationResult{OK: true}, w.DeleteReference(ctx, in.ID, in.Version)
-	})
-	tool(s, readOnly, "get_content_type", "Get a content type by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.ContentType, error) {
-		return w.GetContentType(ctx, in.ID)
-	})
-	tool(s, readOnly, "list_content_types", "List content types with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		pagination
-		ProjectID *string `json:"projectId,omitempty"`
-	}) (page[model.ContentType], error) {
-		items, err := w.ListContentTypes(ctx, in.ProjectID)
-		return paginate(items, in.pagination, err)
-	})
-	tool(s, readOnly, "create_content_type", "Create a content type.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID   *string `json:"projectId,omitempty"`
-		Name        string  `json:"name"`
-		Description string  `json:"description,omitempty"`
-	}) (model.ContentType, error) {
-		return w.CreateContentType(ctx, model.ContentType{ProjectID: in.ProjectID, Name: in.Name, Description: in.Description})
-	})
-	tool(s, readOnly, "update_content_type", "Update supplied content type fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		ProjectID   *string `json:"projectId,omitempty"`
-		Name        string  `json:"name,omitempty"`
-		Description string  `json:"description,omitempty"`
-	}) (model.ContentType, error) {
-		return patch(ctx, req, in.VersionedID, w.GetContentType, w.UpdateContentType)
-	})
-	tool(s, readOnly, "delete_content_type", "Delete a content type at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
-		return operationResult{OK: true}, w.DeleteContentType(ctx, in.ID, in.Version)
-	})
-	tool(s, readOnly, "get_letter", "Get a letter by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.LetterMetadata, error) {
-		return w.GetLetter(ctx, in.ID)
-	})
-	tool(s, readOnly, "update_letter", "Update supplied letter fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Variant    model.LetterVariant `json:"variant,omitempty"`
-		Sender     string              `json:"sender,omitempty"`
-		Recipient  string              `json:"recipient,omitempty"`
-		LetterDate string              `json:"letterDate,omitempty"`
-		Subject    string              `json:"subject,omitempty"`
-		Closing    string              `json:"closing,omitempty"`
-	}) (model.Document, error) {
-		return patch(ctx, req, in.VersionedID, w.GetLetter, w.UpdateLetter)
-	})
-	tool(s, readOnly, "get_outline", "Get a outline by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.StoryOutline, error) {
-		return w.GetOutline(ctx, in.ID)
-	})
-	tool(s, readOnly, "update_outline", "Update supplied outline fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Plot    string `json:"plot,omitempty"`
-		Outline string `json:"outline,omitempty"`
-	}) (model.Document, error) {
-		return patch(ctx, req, in.VersionedID, w.GetOutline, w.UpdateOutline)
-	})
 	tool(s, readOnly, "get_revision", "Get a revision by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Revision, error) {
 		return w.GetRevision(ctx, in.ID)
 	})
@@ -362,36 +218,30 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 		items, err := w.ListRevisions(ctx, in.DocumentID)
 		return paginate(items, in.pagination, err)
 	})
-	tool(s, readOnly, "move_folder", "Move Folder.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.FolderMove) (model.Folder, error) {
+	tool(s, readOnly, "move_folder", "Change a folder's position in the vault root. A non-empty parentId is rejected because folders cannot be nested.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.FolderMove) (model.Folder, error) {
 		return w.MoveFolder(ctx, in)
 	})
-	tool(s, readOnly, "reorder_folders", "Reorder Folders.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SiblingOrder) (page[model.Folder], error) {
+	tool(s, readOnly, "reorder_folders", "Reorder the folders in the vault root. Pass every folder once with its version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SiblingOrder) (page[model.Folder], error) {
 		items, err := w.ReorderFolders(ctx, in)
 		return page[model.Folder]{Items: items}, err
 	})
-	tool(s, readOnly, "move_document", "Move Document.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.DocumentMove) (model.Document, error) {
+	tool(s, readOnly, "move_document", "Move a document to the vault root or a folder at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.DocumentMove) (model.Document, error) {
 		return w.MoveDocument(ctx, in)
 	})
-	tool(s, readOnly, "reorder_documents", "Reorder Documents.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SiblingOrder) (page[model.Document], error) {
+	tool(s, readOnly, "reorder_documents", "Reorder the documents in the vault root or one folder.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SiblingOrder) (page[model.Document], error) {
 		items, err := w.ReorderDocuments(ctx, in)
 		return page[model.Document]{Items: items}, err
 	})
-	tool(s, readOnly, "move_section", "Move Section.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SectionMove) (model.Document, error) {
-		return w.MoveSection(ctx, in)
-	})
-	tool(s, readOnly, "reorder_sections", "Reorder Sections.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SectionOrder) (model.Document, error) {
-		return w.ReorderSections(ctx, in)
-	})
-	tool(s, readOnly, "apply_template", "Apply Template.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.TemplateApplication) (model.Document, error) {
+	tool(s, readOnly, "apply_template", "Create a document from a template.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.TemplateApplication) (model.Document, error) {
 		return w.ApplyTemplate(ctx, in)
 	})
-	tool(s, readOnly, "create_snapshot", "Create Snapshot.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SnapshotRequest) (model.Revision, error) {
+	tool(s, readOnly, "create_snapshot", "Save a named snapshot of a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SnapshotRequest) (model.Revision, error) {
 		return w.CreateSnapshot(ctx, in)
 	})
-	tool(s, readOnly, "restore_revision", "Restore Revision.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
+	tool(s, readOnly, "restore_revision", "Restore a document to a saved revision. FuseDocs snapshots the current text first.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
 		return w.RestoreRevision(ctx, in)
 	})
-	tool(s, readOnly, "export_document", "Export Document.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.ExportRequest) (model.ExportResult, error) {
+	tool(s, readOnly, "export_document", "Export a document as Markdown, HTML, DOCX or PDF to a safe output location or as returned content.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.ExportRequest) (model.ExportResult, error) {
 		return e.ExportDocument(ctx, in)
 	})
 	tool(s, readOnly, "get_workspace", "Get workspace readiness and schema version.", func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (model.Workspace, error) {
@@ -407,7 +257,31 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 		items, err := w.UpdateSettings(ctx, in.Updates)
 		return page[model.Setting]{Items: items}, err
 	})
-	tool(s, readOnly, "batch", "Execute ordered workspace changes in one transaction.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(s, readOnly, "list_media", "List the media files in the open vault's assets folder with their size, type and the IDs of documents that reference them. orphan is true when no document uses a file.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.MediaItem], error) {
+		items, err := w.ListMedia(ctx)
+		return paginate(items, in, err)
+	})
+	tool(s, readOnly, "import_media", "Save an image, video or audio file of up to 8 MiB into the open vault's assets folder. Returns its vault path and Markdown to embed it in a document.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+		Filename   string `json:"filename" jsonschema:"File name with a supported media extension, such as cover.png"`
+		DataBase64 string `json:"dataBase64" jsonschema:"Standard base64 file bytes, up to 8 MiB decoded"`
+	}) (mediaImport, error) {
+		if len(in.DataBase64) > base64.StdEncoding.EncodedLen(maxMCPMedia) {
+			return mediaImport{}, &model.Error{Code: model.ErrValidation, Message: "MCP media import exceeds 8 MiB"}
+		}
+		path, err := w.ImportMediaBytes(in.Filename, in.DataBase64)
+		if err != nil {
+			return mediaImport{}, err
+		}
+		return mediaImport{Path: path, Markdown: mediaMarkdown(path)}, nil
+	})
+	tool(s, readOnly, "delete_media", "Delete one file from the open vault's assets folder, such as assets/cover.png. A file that documents still reference is kept unless force is true.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Path  string `json:"path" jsonschema:"Vault path from fusedocs_list_media, such as assets/cover.png"`
+		Force bool   `json:"force,omitempty" jsonschema:"Delete even when documents reference the file"`
+	}) (operationResult, error) {
+		err := w.DeleteMedia(ctx, in.Path, in.Force)
+		return operationResult{OK: err == nil}, err
+	})
+	tool(s, readOnly, "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template, create_style, update_style, delete_style and update_settings.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		Commands []model.Command `json:"commands"`
 	}) (app.WorkspaceChangedEvent, error) {
 		return w.Batch(ctx, in.Commands)
@@ -468,6 +342,21 @@ func registerTools(s *sdk.Server, w *app.Workspace, e *app.Exports, p *plugins.M
 
 type operationResult struct {
 	OK bool `json:"ok"`
+}
+
+const maxMCPMedia = 8 << 20
+
+type mediaImport struct {
+	Path     string `json:"path"`
+	Markdown string `json:"markdown"`
+}
+
+// mediaMarkdown embeds a vault media path the way the editor does.
+func mediaMarkdown(path string) string {
+	name := strings.TrimPrefix(path, vault.MediaDir+"/")
+	caption := strings.TrimSuffix(name, filepath.Ext(name))
+	caption = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`).Replace(caption)
+	return "![" + caption + "](" + vault.MediaURL(path) + ")"
 }
 
 type pluginFileInput struct {

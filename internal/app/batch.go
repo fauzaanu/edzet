@@ -42,7 +42,7 @@ func invalid(format string, args ...any) error {
 
 func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	count := 0
-	for _, provided := range []bool{command.ApplyTemplate != nil, command.Document != nil, command.DocumentMove != nil, command.Folder != nil, command.FolderMove != nil, command.Glossary != nil, command.Letter != nil, command.Order != nil, command.Outline != nil, command.Project != nil, command.Reference != nil, command.Restore != nil, command.Section != nil, command.SectionMove != nil, command.SectionOrder != nil, command.SectionTarget != nil, command.Settings != nil, command.Snapshot != nil, command.Style != nil, command.Target != nil, command.Template != nil} {
+	for _, provided := range []bool{command.ApplyTemplate != nil, command.Document != nil, command.DocumentMove != nil, command.Folder != nil, command.FolderMove != nil, command.Order != nil, command.Project != nil, command.Restore != nil, command.Settings != nil, command.Snapshot != nil, command.Style != nil, command.Target != nil, command.Template != nil} {
 		if provided {
 			count++
 		}
@@ -51,21 +51,10 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 		return invalid("command must carry exactly one mutation payload")
 	}
 	switch command.Operation {
-	case "create_project":
-		if command.Project != nil && command.Version == 0 {
-			_, err := w.CreateProject(ctx, *command.Project)
-			return err
-		}
 	case "update_project":
 		if command.Project != nil {
 			_, err := w.UpdateProject(ctx, *command.Project, command.Version)
 			return err
-		}
-	case "delete_project":
-		if command.Target != nil && command.Version == 0 {
-			_, err := w.DeleteProject(ctx, command.Target.ID, command.Target.Version)
-			return err
-
 		}
 	case "create_folder":
 		if command.Folder != nil && command.Version == 0 {
@@ -81,7 +70,6 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 		if command.Target != nil && command.Version == 0 {
 			_, err := w.DeleteFolder(ctx, command.Target.ID, command.Target.Version)
 			return err
-
 		}
 	case "move_folder":
 		if command.FolderMove != nil && command.Version == 0 {
@@ -107,7 +95,11 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 		if command.Target != nil && command.Version == 0 {
 			_, err := w.DeleteDocument(ctx, command.Target.ID, command.Target.Version)
 			return err
-
+		}
+	case "duplicate_document":
+		if command.Target != nil && command.Version == 0 {
+			_, err := w.DuplicateDocument(ctx, command.Target.ID)
+			return err
 		}
 	case "move_document":
 		if command.DocumentMove != nil && command.Version == 0 {
@@ -117,41 +109,6 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	case "reorder_documents":
 		if command.Order != nil && command.Version == 0 {
 			_, err := w.ReorderDocuments(ctx, *command.Order)
-			return err
-		}
-	case "update_letter":
-		if command.Letter != nil {
-			_, err := w.UpdateLetter(ctx, *command.Letter, command.Version)
-			return err
-		}
-	case "update_outline":
-		if command.Outline != nil {
-			_, err := w.UpdateOutline(ctx, *command.Outline, command.Version)
-			return err
-		}
-	case "create_section":
-		if command.Section != nil {
-			_, err := w.CreateSection(ctx, *command.Section, command.Version)
-			return err
-		}
-	case "update_section":
-		if command.Section != nil {
-			_, err := w.UpdateSection(ctx, *command.Section, command.Version)
-			return err
-		}
-	case "delete_section":
-		if command.SectionTarget != nil && command.Version == 0 {
-			_, err := w.DeleteSection(ctx, *command.SectionTarget)
-			return err
-		}
-	case "move_section":
-		if command.SectionMove != nil && command.Version == 0 {
-			_, err := w.MoveSection(ctx, *command.SectionMove)
-			return err
-		}
-	case "reorder_sections":
-		if command.SectionOrder != nil && command.Version == 0 {
-			_, err := w.ReorderSections(ctx, *command.SectionOrder)
 			return err
 		}
 	case "create_snapshot":
@@ -177,7 +134,6 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	case "delete_template":
 		if command.Target != nil && command.Version == 0 {
 			return w.DeleteTemplate(ctx, command.Target.ID, command.Target.Version)
-
 		}
 	case "create_style":
 		if command.Style != nil && command.Version == 0 {
@@ -192,37 +148,6 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	case "delete_style":
 		if command.Target != nil && command.Version == 0 {
 			return w.DeleteStyle(ctx, command.Target.ID, command.Target.Version)
-
-		}
-	case "create_glossary_entry":
-		if command.Glossary != nil && command.Version == 0 {
-			_, err := w.CreateGlossaryEntry(ctx, *command.Glossary)
-			return err
-		}
-	case "update_glossary_entry":
-		if command.Glossary != nil {
-			_, err := w.UpdateGlossaryEntry(ctx, *command.Glossary, command.Version)
-			return err
-		}
-	case "delete_glossary_entry":
-		if command.Target != nil && command.Version == 0 {
-			return w.DeleteGlossaryEntry(ctx, command.Target.ID, command.Target.Version)
-
-		}
-	case "create_reference":
-		if command.Reference != nil && command.Version == 0 {
-			_, err := w.CreateReference(ctx, *command.Reference)
-			return err
-		}
-	case "update_reference":
-		if command.Reference != nil {
-			_, err := w.UpdateReference(ctx, *command.Reference, command.Version)
-			return err
-		}
-	case "delete_reference":
-		if command.Target != nil && command.Version == 0 {
-			return w.DeleteReference(ctx, command.Target.ID, command.Target.Version)
-
 		}
 	case "apply_template":
 		if command.ApplyTemplate != nil && command.Version == 0 {

@@ -76,13 +76,16 @@ func TestPromptContextAndNestedRedaction(t *testing.T) {
 		t.Fatal("safe argument content removed")
 	}
 	for register, label := range registers {
-		context := WritingContext{Style: &model.StyleProfile{Register: register, Instructions: "Use concise sentences"},
-			Glossary:   []model.GlossaryEntry{{Term: "ބަސް", PreferredSpelling: "ދިވެހި"}},
-			References: []model.ReferenceNote{{Title: "މިސާލު", Excerpt: "style reference"}}}
+		context := WritingContext{Style: &model.StyleProfile{Register: register, Instructions: "Use concise sentences"}}
 		for _, prompt := range []string{ChatPrompt(context, Scope{}, "chat"), InlinePrompt(context, "rewrite", "Dhivehi", "", "draft")} {
-			for _, want := range []string{label, "Use concise sentences", "ބަސް", "ދިވެހި", "style reference"} {
+			for _, want := range []string{label, "Use concise sentences"} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("prompt missing %q", want)
+				}
+			}
+			for _, legacy := range []string{"Glossary", "References", "ContentType", "glossary", "custom content type"} {
+				if strings.Contains(prompt, legacy) {
+					t.Errorf("prompt still injects legacy context %q", legacy)
 				}
 			}
 		}
@@ -147,22 +150,6 @@ fi
 	state, err := runner.Get(second)
 	if err != nil || state.Text != "second response" || state.SessionID != "shared-session" {
 		t.Fatalf("failed to reconcile second run: %v", err)
-	}
-}
-
-func TestCustomContentTypePrompts(t *testing.T) {
-	context := WritingContext{ContentType: &model.ContentType{Name: "Field report", Description: "Include observations and next steps."}}
-	check := func(label, prompt string) {
-		t.Helper()
-		for _, want := range []string{`"Name":"Field report"`, `"Description":"Include observations and next steps."`, "Follow the custom content type description"} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("%s prompt missing %q", label, want)
-			}
-		}
-	}
-	check("chat", ChatPrompt(context, Scope{ProjectID: "project", DocumentID: "document"}, "Help me draft"))
-	for _, action := range []string{"draft", "rewrite", "translate", "grammar", "continue"} {
-		check(action, InlinePrompt(context, action, "English", "", "Body"))
 	}
 }
 

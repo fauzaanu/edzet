@@ -1,8 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { Minus, Monitor, Moon, Plus, Sun, Upload } from '@lucide/svelte'
+  import { Film, Minus, Monitor, Moon, Music, Plus, RefreshCw, Sun, Trash2, Upload } from '@lucide/svelte'
+  import { errorMessage } from '../api/errors'
+  import { workspace, type MediaItem } from '../api/workspace'
   import { fonts, importedFonts, uiFonts, validFontName } from '../editor/fonts.svelte'
+  import { encodeMediaPath } from '../media'
   import { settings } from '../stores/settings.svelte'
+  import { studio } from '../stores/workspace.svelte'
   import { t, type Message } from '../i18n.svelte'
 
   const themes = [
@@ -27,6 +31,71 @@
   const editorChoices = $derived([...new Set([...fonts, ...added, settings.appearance.fontFamily])])
   const uiChoices = $derived([...new Set([...uiFonts, ...added, settings.uiFont])])
   const label = (font: string) => font === 'system-ui' ? t('system') : font
+
+  let mediaItems = $state<MediaItem[]>([])
+  let mediaLoading = $state(false)
+  let mediaBusy = $state(false)
+  let mediaError = $state('')
+  let confirmingMedia = $state<string | null>(null)
+  let mediaRequest = 0
+
+  $effect(() => {
+    const path = studio.folder?.path
+    void path
+    void loadMedia()
+  })
+
+  async function loadMedia() {
+    const request = ++mediaRequest
+    if (!studio.folder) {
+      mediaItems = []
+      mediaError = ''
+      mediaLoading = false
+      confirmingMedia = null
+      return
+    }
+    mediaLoading = true
+    mediaError = ''
+    try {
+      const items = await workspace.ListMedia()
+      if (request === mediaRequest) {
+        mediaItems = items ?? []
+        if (confirmingMedia && !mediaItems.some(item => item.path === confirmingMedia)) confirmingMedia = null
+      }
+    } catch (cause) {
+      if (request === mediaRequest) mediaError = errorMessage(cause)
+    } finally {
+      if (request === mediaRequest) mediaLoading = false
+    }
+  }
+
+  async function removeMedia(item: MediaItem) {
+    if (mediaBusy) return
+    mediaBusy = true
+    mediaError = ''
+    try {
+      await workspace.DeleteMedia(item.path, !item.orphan)
+      confirmingMedia = null
+      await loadMedia()
+    } catch (cause) {
+      mediaError = errorMessage(cause)
+    } finally {
+      mediaBusy = false
+    }
+  }
+
+  function formatBytes(size: number) {
+    if (size < 1024) return `${size} B`
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  function mediaUsageTitle(item: MediaItem) {
+    const ids = item.documentIds ?? []
+    if (!ids.length) return 'Not referenced by any document'
+    const names = ids.map(id => studio.documents.find(doc => doc.id === id)?.title || t('untitled'))
+    return 'Used in: ' + names.join(', ')
+  }
 
   async function showAdd() {
     adding = true
@@ -102,7 +171,12 @@
   </div>
   <label class="setting-row">
     <span class="setting-label">Interface font</span>
-    <select value={settings.uiFont} onchange={event => settings.setUIFont(event.currentTarget.value)}>
+    <select value={settings.uiFont} aria-disabled={busy}
+      onchange={event => {
+        const select = event.currentTarget
+        if (busy) select.value = settings.uiFont
+        else void settings.setUIFont(select.value)
+      }}>
       {#each uiChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
     </select>
   </label>
@@ -169,6 +243,61 @@
   {/if}
   {#if fontError}<p class="error" role="alert">{t(fontError)}</p>{/if}
 </section>
+
+<section class="settings-section" aria-labelledby="settings-media">
+  <div class="section-heading">
+    <h3 id="settings-media">Media</h3>
+    <button type="button" class="ghost" disabled={!studio.folder || mediaLoading || mediaBusy}
+      onclick={() => void loadMedia()}><RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}</button>
+  </div>
+  {#if !studio.folder}
+    <p class="setting-hint">Open a folder to manage vault media.</p>
+  {:else if mediaLoading && !mediaItems.length}
+    <p class="setting-hint" role="status">Loading media…</p>
+  {:else if !mediaItems.length}
+    <p class="setting-hint">No media files in assets/.</p>
+  {:else}
+    <ul class="media-list" aria-label="Vault media">
+      {#each mediaItems as item (item.path)}
+        {@const refCount = item.documentIds?.length ?? 0}
+        <li class="media-row">
+          <span class="media-thumb" aria-hidden="true">
+            {#if item.kind === 'image'}
+              <img src={'/fusedocs-media/' + encodeMediaPath(item.path)} alt="" loading="lazy" />
+            {:else if item.kind === 'video'}
+              <Film size={15} strokeWidth={1.75} />
+            {:else}
+              <Music size={15} strokeWidth={1.75} />
+            {/if}
+          </span>
+          <span class="media-info">
+            <bdi class="media-name" title={item.path}>{item.name}</bdi>
+            <small class="media-meta" title={mediaUsageTitle(item)}>
+              {formatBytes(item.size)} · {item.kind} ·
+              {#if item.orphan}<span class="media-orphan">Unused</span>{:else}Used ({refCount}){/if}
+            </small>
+          </span>
+          {#if confirmingMedia === item.path}
+            <span class="media-confirm">
+              <button type="button" class="ghost" disabled={mediaBusy} onclick={() => { confirmingMedia = null }}>{t('cancel')}</button>
+              <button type="button" class="danger" disabled={mediaBusy}
+                title={item.orphan ? 'Delete unused file' : `Used by ${refCount} document(s). Delete anyway`}
+                onclick={() => void removeMedia(item)}>{item.orphan ? t('delete') : 'Delete anyway'}</button>
+            </span>
+          {:else}
+            <button type="button" class="ghost icon" disabled={mediaBusy}
+              title={item.orphan ? 'Delete media' : `Delete media (${mediaUsageTitle(item)})`}
+              aria-label={t('delete') + ' · ' + item.name}
+              onclick={() => { confirmingMedia = item.path }}>
+              <Trash2 size={14} strokeWidth={1.75} />
+            </button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
+</section>
 {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
 
 <style>
@@ -226,5 +355,43 @@
   .font-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .font-list li { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: .875rem; }
   .setting-hint { color: var(--muted); font-size: .8125rem; }
+  .media-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-block-size: 240px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--chrome);
+  }
+  .media-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    min-inline-size: 0;
+  }
+  .media-row + .media-row { border-block-start: 1px solid var(--line); }
+  .media-thumb {
+    flex: none;
+    inline-size: 32px;
+    block-size: 32px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .media-thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
+  .media-info { flex: 1; min-inline-size: 0; display: grid; gap: 1px; }
+  .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; font-weight: 500; }
+  .media-meta { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .media-orphan { color: var(--quiet); }
+  .media-confirm { display: flex; align-items: center; gap: 4px; flex: none; }
+  .media-confirm button { min-block-size: 26px; padding-inline: 8px; font-size: .75rem; }
   @media (max-width: 520px) { .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
 </style>

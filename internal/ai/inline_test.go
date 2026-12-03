@@ -70,7 +70,7 @@ printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type"
 	defer db.Close()
 	workspaceEvents := make(chan app.WorkspaceChangedEvent, 8)
 	w := app.NewWorkspace(db, app.EventPublisher(func(e app.WorkspaceChangedEvent) { workspaceEvents <- e }))
-	p, err := w.CreateProject(ctx, model.Project{Name: "Inline test"})
+	p, err := db.CreateProject(ctx, model.Project{Name: "Inline test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,6 @@ printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type"
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-workspaceEvents
 	<-workspaceEvents
 	runEvents := make(chan ai.Event, 16)
 	runner := ai.NewRunner(dir, func(_ context.Context, readOnly bool, _ []ai.AttachedFile, _ func(ai.Event)) (ai.Access, func()) {
@@ -185,6 +184,10 @@ func TestLiveHarnessMCP(t *testing.T) {
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
+	project, err := db.CreateProject(ctx, model.Project{Name: "Live"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	loop, err := mcp.StartLoopback(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +196,8 @@ func TestLiveHarnessMCP(t *testing.T) {
 	events := make(chan ai.Event, 512)
 	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e }, db)
 	defer runner.Close()
-	request := ai.Request{Harness: harness, Prompt: "Call the FuseDocs MCP tool fusedocs_create_project with name equal to FuseDocs live verification, then reply with the word READY. Use the MCP tool before responding."}
+	request := ai.Request{Harness: harness, Prompt: "Call the FuseDocs MCP tool fusedocs_create_document with projectId " + project.ID +
+		", kind note and title FuseDocs live verification, then reply with the word READY. Use the MCP tool before responding."}
 	if harness == "codex" {
 		var pngData bytes.Buffer
 		if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
@@ -222,7 +226,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 			if event.RunID != runID {
 				t.Fatal("unmatched event")
 			}
-			if event.Kind == "mcp" && event.ToolName == "fusedocs_create_project" && event.Status == "Done" {
+			if event.Kind == "mcp" && event.ToolName == "fusedocs_create_document" && event.Status == "Done" {
 				completed = true
 			}
 			if event.Kind == "mcp" && event.ToolName == "fusedocs_read_attachment" && event.Status == "Done" {
@@ -237,12 +241,12 @@ func TestLiveHarnessMCP(t *testing.T) {
 					(harness == "codex" && !strings.Contains(strings.ToLower(run.Text), "tulip")) {
 					t.Fatal("missing successful tool activity, session, or confirmation")
 				}
-				projects, err := workspace.ListProjects(ctx)
+				documents, err := workspace.ListDocuments(ctx, project.ID, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, project := range projects {
-					if project.Name == "FuseDocs live verification" {
+				for _, document := range documents {
+					if document.Title == "FuseDocs live verification" {
 						return
 					}
 				}

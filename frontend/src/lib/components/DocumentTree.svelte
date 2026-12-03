@@ -1,10 +1,10 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FilePlus, FileText, FileUp, Folder as FolderIcon, FolderInput,
-    FolderOpen, FolderPlus, Pencil, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, FilePlus, FileText, FileUp, Folder as FolderIcon, FolderInput,
+    FolderOpen, FolderPlus, LayoutTemplate, Pencil, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
-  import { DocumentKind, ExportFormat, record, workspace, type Document, type Folder } from '../api/workspace'
+  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder } from '../api/workspace'
   import { hooks } from '../plugins/core.svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { writing } from '../api/writing'
@@ -21,7 +21,7 @@
   } = $props()
 
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
-  type Action = 'manage' | 'delete'
+  type Action = 'manage' | 'delete' | 'template'
   let action = $state<Action | null>(null)
   let target = $state<Target | null>(null)
   let renaming = $state<Target | null>(null)
@@ -35,16 +35,42 @@
   let query = $state('')
   let filterInput = $state<HTMLInputElement>()
   let treeRoot = $state<HTMLElement>()
+  let templateName = $state('')
   const needle = $derived(query.trim().toLocaleLowerCase())
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
+  // Content matches come from SearchDocuments; filenames still filter locally.
+  let contentHits = $state.raw<Map<string, string>>(new Map())
+  let searchRequest = 0
+  const showsDocument = (item: Document) => matches(item.title || t('untitled')) || contentHits.has(item.id)
   const visibleDocuments = (parent: string | null) => studio.documents
-    .filter(item => item.folderId === parent && matches(item.title || t('untitled')))
+    .filter(item => item.folderId === parent && showsDocument(item))
   const visibleFolders = $derived(studio.folders.filter(folder => !needle || matches(folder.name)
-    || studio.documents.some(item => item.folderId === folder.id && matches(item.title || t('untitled')))))
+    || studio.documents.some(item => item.folderId === folder.id && showsDocument(item))))
+
+  $effect(() => {
+    const text = query.trim()
+    const projectId = studio.projectId
+    void studio.documents
+    const request = ++searchRequest
+    if (text.length < 2 || !projectId) {
+      contentHits = new Map()
+      return
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const found = await writing.SearchDocuments(text, null, 100)
+        if (request === searchRequest) contentHits = new Map((found ?? []).filter(hit => hit.bodyMatch).map(hit => [hit.id, hit.snippet]))
+      } catch {
+        if (request === searchRequest) contentHits = new Map()
+      }
+    }, 180)
+    return () => clearTimeout(timer)
+  })
 
   const actionTitles = $derived({
     manage: t('manage'),
     delete: t('deleteItem'),
+    template: 'Save as template',
   })
 
   const manageTitles = $derived({
@@ -210,6 +236,33 @@
     })
   }
 
+  async function duplicate(document: Document) {
+    await run(async () => {
+      const copy = await writing.DuplicateDocument(document.id)
+      if (copy.folderId) collapsed[copy.folderId] = false
+    })
+  }
+
+  function askTemplate(document: Document) {
+    templateName = document.title || t('untitled')
+    open('template', { type: 'document', row: document })
+  }
+
+  /** Saves the document's current text, style and design as a reusable template. */
+  async function saveTemplate(event: SubmitEvent) {
+    event.preventDefault()
+    if (!target || target.type !== 'document') return
+    const id = target.row.id
+    const name = templateName.trim()
+    if (!name) return
+    await run(async () => {
+      const source = editor.draft?.document.id === id ? editor.draft.document : await writing.GetDocument(id)
+      const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(source.kind) ? source.kind : DocumentKind.DocumentNote
+      await library.CreateTemplate({ ...record(), projectId: source.projectId, name, kind,
+        content: { kind, title: source.title, body: source.body, htmlCss: source.htmlCss ?? null, styleId: source.styleId, sections: [] } })
+    })
+  }
+
   let orderIndex = $derived(target ? siblings(target).findIndex(item => item.id === target?.row.id) : -1)
   let orderLength = $derived(target ? siblings(target).length : 0)
   let targetName = $derived(target?.type === 'document' ? target.row.title : target?.row.name)
@@ -273,6 +326,8 @@
     contextMenu.open(event, [
       { label: 'Open', icon: FileText, disabled: studio.switching, run: () => select(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
+      { label: 'Duplicate', icon: Copy, disabled: busy, run: () => duplicate(document) },
+      { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
       'divider',
       { label: 'Export Markdown', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
       { label: 'Export Word', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
@@ -324,16 +379,20 @@
 {#snippet documents(parent: string | null)}
   {#each visibleDocuments(parent) as document (document.id)}
     {@const title = document.title || t('untitled')}
-    <li class="tree-row" class:current={editor.draft?.document.id === document.id}
+    {@const snippet = needle && !matches(title) ? contentHits.get(document.id) : undefined}
+    <li class="tree-row" class:current={editor.draft?.document.id === document.id} class:with-snippet={!!snippet}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-        <button class="tree-item" data-document={document.id} title={title}
+        <button class="tree-item" data-document={document.id} title={snippet ? title + ' · ' + snippet : title}
           aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <span class="chevron-spacer" aria-hidden="true"></span><FileText size={14} strokeWidth={1.75} /><bdi>{title}</bdi>
+          <span class="chevron-spacer" aria-hidden="true"></span><FileText size={14} strokeWidth={1.75} />
+          {#if snippet}
+            <span class="tree-label"><bdi>{title}</bdi><small class="tree-snippet" dir="auto">{snippet}</small></span>
+          {:else}<bdi>{title}</bdi>{/if}
         </button>
         <span class="tree-actions">
           <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel + ' · ' + title}
@@ -411,7 +470,7 @@
         onclick={() => void createInTree('folder')}><FolderPlus size={14} strokeWidth={1.75} /></button>
       <button class="ghost icon" type="button" disabled={busy || studio.switching || !studio.folder} title={t('importDocument')} aria-label={t('importDocument')}
         onclick={onimport}><FileUp size={14} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" aria-pressed={filtering} title="Filter files" aria-label="Filter files"
+      <button class="ghost icon" type="button" aria-pressed={filtering} title="Search files and text" aria-label="Search files and text"
         onclick={() => void toggleFilter()}><Search size={14} strokeWidth={1.75} /></button>
       <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder} title={t('refreshFolder')} aria-label={t('refreshFolder')}
         onclick={() => void studio.refreshFolder()}><RefreshCw size={13} strokeWidth={1.75} /></button>
@@ -420,13 +479,13 @@
   {#if filtering}
     <div class="tree-filter">
       <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-      <input bind:this={filterInput} bind:value={query} dir="auto" placeholder="Filter files" aria-label="Filter files"
+      <input bind:this={filterInput} bind:value={query} dir="auto" placeholder="Search files" aria-label="Search file names and text"
         onkeydown={event => {
           if (event.key === 'Escape') { event.preventDefault(); void toggleFilter() }
           if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.tree-item')?.focus() }
         }} />
       {#if query}
-        <button class="ghost icon" type="button" aria-label="Clear filter" title="Clear filter" onclick={() => { query = ''; filterInput?.focus() }}><X size={12} /></button>
+        <button class="ghost icon" type="button" aria-label="Clear search" title="Clear search" onclick={() => { query = ''; filterInput?.focus() }}><X size={12} /></button>
       {/if}
     </div>
   {/if}
@@ -465,6 +524,15 @@
         <button class="icon" title={t('moveUp')} aria-label={t('moveUp')} disabled={busy || orderIndex <= 0} onclick={() => void reorder(-1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
         <button class="icon" title={t('moveDown')} aria-label={t('moveDown')} disabled={busy || orderIndex < 0 || orderIndex >= orderLength - 1} onclick={() => void reorder(1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
       </div>
+    {:else if action === 'template' && target}
+      <form class="form" onsubmit={event => void saveTemplate(event)}>
+        <label>{t('name')} <input dir="auto" required bind:value={templateName} /></label>
+        <p class="setting-hint">Templates appear on the Start screen and in Templates.</p>
+        <div class="toolbar">
+          <button type="button" disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
+          <button class="primary" disabled={busy || !templateName.trim()}><LayoutTemplate size={15} strokeWidth={1.75} /> {t('save')}</button>
+        </div>
+      </form>
     {:else if action === 'delete'}
       <p><bdi>{targetName}</bdi>{target?.type !== 'document' ? ' ' + t('andContents') : ''} · {t('confirmDelete')}</p>
       <div class="toolbar">
@@ -522,6 +590,10 @@
   .tree-filter button { inline-size: 20px; min-block-size: 20px; }
   .tree-scroll { flex: 1; min-block-size: 0; overflow: auto; padding-block-end: 8px; scrollbar-width: thin; }
   .tree-empty { padding: 8px 10px; color: var(--quiet); font-size: .8125rem; }
+  .tree-label { display: grid; min-inline-size: 0; text-align: start; }
+  .tree-label bdi, .tree-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-snippet { color: var(--quiet); font-size: .75rem; font-weight: 400; }
+  .with-snippet :global(.tree-item) { min-block-size: 40px; }
   .tree-error { padding: 6px 8px; font-size: .8125rem; }
   .vault-menu { display: grid; gap: 1px; }
   .vault-menu button { min-inline-size: 0; }

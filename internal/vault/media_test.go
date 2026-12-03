@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -155,5 +156,66 @@ func TestMediaHTTP(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/index.html", nil))
 	if response.Code != http.StatusTeapot {
 		t.Fatal("ordinary asset requests should reach the Wails handler")
+	}
+}
+
+func TestListAndDeleteMediaConfinedToAssets(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	disk := require[*vault.Disk](t)(vault.Open(root))
+	defer disk.Close()
+	if files := require[[]vault.MediaFile](t)(disk.ListMedia()); len(files) != 0 {
+		t.Fatalf("missing assets folder must list nothing: %+v", files)
+	}
+	require[string](t)(disk.ImportMediaBytes("b photo.png", base64.StdEncoding.EncodeToString([]byte("image"))))
+	require[string](t)(disk.ImportMediaBytes("a clip.mp4", base64.StdEncoding.EncodeToString([]byte("video bytes"))))
+	external := filepath.Join(outside, "secret.png")
+	check(t, os.WriteFile(external, []byte("outside"), 0600))
+	check(t, os.Symlink(external, filepath.Join(root, "assets", "link.png")))
+	check(t, os.WriteFile(filepath.Join(root, "assets", ".fusedocs-media-temp.png"), []byte("temp"), 0600))
+	check(t, os.WriteFile(filepath.Join(root, "assets", "notes.txt"), []byte("text"), 0600))
+	check(t, os.MkdirAll(filepath.Join(root, "assets", "nested.png"), 0755))
+	check(t, os.WriteFile(filepath.Join(root, "Root.png"), []byte("root"), 0600))
+
+	files := require[[]vault.MediaFile](t)(disk.ListMedia())
+	if len(files) != 2 || files[0].Path != "assets/a clip.mp4" || files[0].Kind != "video" || files[0].Size != 11 ||
+		files[1].Name != "b photo.png" || files[1].MIME != "image/png" || files[1].ModTime.IsZero() {
+		t.Fatalf("media listing = %+v", files)
+	}
+	for _, path := range []string{"../secret.png", "assets/../Root.png", "Root.png", "assets/", "assets/link.png",
+		"assets/nested.png", "assets/notes.txt", "assets/.fusedocs-media-temp.png", "assets/missing.png", `assets\b photo.png`, "/assets/b photo.png"} {
+		if err := disk.DeleteMedia(path); err == nil {
+			t.Errorf("deleted %q", path)
+		}
+	}
+	if data := require[[]byte](t)(os.ReadFile(external)); string(data) != "outside" {
+		t.Fatal("delete followed a symlink")
+	}
+	check(t, disk.DeleteMedia("assets/b photo.png"))
+	if _, err := os.Stat(filepath.Join(root, "assets", "b photo.png")); !os.IsNotExist(err) {
+		t.Fatalf("media file remains: %v", err)
+	}
+	if got := vault.MediaReferences("assets/b photo (1).png"); len(got) != 3 || got[0] != "assets/b photo (1).png" ||
+		!slices.Contains(got, "assets/b%20photo%20%281%29.png") || !slices.Contains(got, "assets/b%20photo%20(1).png") {
+		t.Fatalf("media references = %q", got)
+	}
+	if url := vault.MediaURL("assets/ފޮޓޯ.png"); url != "assets/%DE%8A%DE%AE%DE%93%DE%AF.png" {
+		t.Fatalf("media url = %q", url)
+	}
+}
+
+func TestMediaSymlinkedAssetsFolderIsNotListed(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	check(t, os.WriteFile(filepath.Join(outside, "photo.png"), []byte("outside"), 0600))
+	check(t, os.Symlink(outside, filepath.Join(root, "assets")))
+	disk := require[*vault.Disk](t)(vault.Open(root))
+	defer disk.Close()
+	if _, err := disk.ListMedia(); err == nil {
+		t.Fatal("listed media through an assets symlink")
+	}
+	if err := disk.DeleteMedia("assets/photo.png"); err == nil {
+		t.Fatal("deleted media through an assets symlink")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "photo.png")); err != nil {
+		t.Fatal("outside file was removed")
 	}
 }

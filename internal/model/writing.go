@@ -45,6 +45,8 @@ const (
 	RevisionRestore RevisionSource = "restore"
 )
 
+// ContentType is a legacy custom document type. Existing rows stay readable so
+// older documents and revisions keep their kind; new types are not created.
 type ContentType struct {
 	Record
 	ProjectID   *string `json:"projectId"`
@@ -65,6 +67,9 @@ type Document struct {
 	Position     int          `json:"position"`
 }
 
+// LetterMetadata, StoryOutline and Section are legacy details kept inside
+// revisions, templates and fuse_details frontmatter so older files and
+// databases round-trip without data loss. They have no editing services.
 type LetterMetadata struct {
 	DocumentID string        `json:"documentId"`
 	Variant    LetterVariant `json:"variant"`
@@ -124,27 +129,38 @@ type StyleProfile struct {
 	Instructions string   `json:"instructions"`
 }
 
-type GlossaryEntry struct {
-	Record
-	ProjectID         *string `json:"projectId"`
-	Term              string  `json:"term"`
-	PreferredSpelling string  `json:"preferredSpelling"`
-	Definition        string  `json:"definition"`
-	Example           string  `json:"example"`
-}
-
-type ReferenceNote struct {
-	Record
-	ProjectID   *string `json:"projectId"`
-	Title       string  `json:"title"`
-	SourceLabel string  `json:"sourceLabel"`
-	Excerpt     string  `json:"excerpt"`
-}
-
 type Template struct {
 	Record
 	ProjectID *string         `json:"projectId"`
 	Name      string          `json:"name"`
 	Kind      DocumentKind    `json:"kind"`
 	Content   json.RawMessage `json:"content"`
+}
+
+// DocumentMatch is a compact search hit. Snippet holds body text around the
+// first match, or the start of the body when only the title matches.
+type DocumentMatch struct {
+	ID         string       `json:"id"`
+	ProjectID  string       `json:"projectId"`
+	FolderID   *string      `json:"folderId"`
+	Kind       DocumentKind `json:"kind"`
+	Title      string       `json:"title"`
+	Version    int          `json:"version"`
+	UpdatedAt  string       `json:"updatedAt"`
+	TitleMatch bool         `json:"titleMatch"`
+	BodyMatch  bool         `json:"bodyMatch"`
+	Matches    int          `json:"matches"`
+	Snippet    string       `json:"snippet"`
+}
+
+// MediaItem describes one file in the vault assets folder.
+type MediaItem struct {
+	Path        string   `json:"path"`
+	Name        string   `json:"name"`
+	Size        int64    `json:"size"`
+	Kind        string   `json:"kind"`
+	MIME        string   `json:"mime"`
+	ModifiedAt  string   `json:"modifiedAt"`
+	DocumentIDs []string `json:"documentIds"`
+	Orphan      bool     `json:"orphan"`
 }

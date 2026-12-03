@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { Camera, RotateCcw } from '@lucide/svelte'
+  import { Camera, Eye, RotateCcw } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
+  import type { Revision } from '../api/workspace'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
+
+  let { onpreview }: { onpreview?: (revision: Revision) => void } = $props()
 
   let label = $state('')
   let busy = $state(false)
@@ -62,11 +65,20 @@
       {@const date = new Date(item.createdAt).toLocaleString(uiLanguage)}
       <li>
         <span class="revision-info"><bdi>{name}</bdi><small>{date}</small></span>
-        <button type="button" class="ghost" aria-disabled={busy || editor.locked}
-          title={t('restore')} aria-label={t('restore') + ' · ' + name + ' · ' + date}
-          onclick={() => void run(() => editor.restore(item.id), 'revisionRestored')}>
-          <RotateCcw size={14} strokeWidth={1.75} />{t('restore')}
-        </button>
+        <span class="revision-actions">
+          {#if onpreview}
+            <button type="button" class="ghost icon" disabled={busy}
+              title="Preview snapshot" aria-label={'Preview · ' + name + ' · ' + date}
+              onclick={() => onpreview(item)}>
+              <Eye size={14} strokeWidth={1.75} />
+            </button>
+          {/if}
+          <button type="button" class="ghost" aria-disabled={busy || editor.locked}
+            title={t('restore')} aria-label={t('restore') + ' · ' + name + ' · ' + date}
+            onclick={() => void run(() => editor.restore(item.id), 'revisionRestored')}>
+            <RotateCcw size={14} strokeWidth={1.75} />{t('restore')}
+          </button>
+        </span>
       </li>
     {/each}
   </ul>
@@ -80,5 +92,7 @@
   .revisions li + li { border-block-start: 1px solid var(--line); }
   .revision-info { min-inline-size: 0; display: grid; flex: 1; overflow-wrap: anywhere; }
   .revision-info small { color: var(--muted); }
+  .revision-actions { display: flex; align-items: center; gap: 2px; flex: none; }
   .revisions button { padding-inline: 5px; font-size: .875rem; }
+  .revisions button.icon { inline-size: 28px; padding: 0; }
 </style>

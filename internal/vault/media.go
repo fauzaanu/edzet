@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -101,21 +103,14 @@ func (d *Disk) importMedia(filename string, source io.Reader, limit int64) (stri
 	}
 	ext := path.Ext(filename)
 	base := SafeName(strings.TrimSuffix(filename, ext), "media")
-	if err := d.root.Mkdir("assets", 0755); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := d.root.Mkdir(MediaDir, 0755); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	info, err := d.checked("assets")
-	if err != nil || !info.IsDir() {
-		return "", errors.New("assets must be a real directory inside the vault")
-	}
-	assets, err := d.root.OpenRoot("assets")
+	assets, err := d.openAssets()
 	if err != nil {
 		return "", err
 	}
 	defer assets.Close()
-	if actual, err := assets.Stat("."); err != nil || !os.SameFile(info, actual) {
-		return "", errors.New("assets directory changed")
-	}
 
 	temp := ".fusedocs-media-" + uuid.NewString()
 	file, err := assets.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -145,7 +140,7 @@ func (d *Disk) importMedia(filename string, source io.Reader, limit int64) (stri
 			if err != nil {
 				return "", err
 			}
-			return "assets/" + name, nil
+			return MediaDir + "/" + name, nil
 		}
 	}
 }
@@ -207,4 +202,137 @@ func MediaMiddleware(open func() (*Disk, error), next http.Handler) http.Handler
 		}
 		http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
 	})
+}
+
+// MediaDir is the vault folder that holds imported media.
+const MediaDir = "assets"
+
+// MediaFile is one supported media file directly inside the assets folder.
+type MediaFile struct {
+	Path    string
+	Name    string
+	Size    int64
+	Kind    string
+	MIME    string
+	ModTime time.Time
+}
+
+// openAssets opens the assets folder as its own root after confirming that it
+// is a real directory, not a symlink, inside the vault.
+func (d *Disk) openAssets() (*os.Root, error) {
+	info, err := d.checked(MediaDir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("assets must be a real directory inside the vault")
+	}
+	assets, err := d.root.OpenRoot(MediaDir)
+	if err != nil {
+		return nil, err
+	}
+	if actual, err := assets.Stat("."); err != nil || !os.SameFile(info, actual) {
+		_ = assets.Close()
+		return nil, errors.New("assets directory changed")
+	}
+	return assets, nil
+}
+
+// ListMedia reports the supported media files in the assets folder, sorted by
+// name. Hidden files, folders, symlinks and other file types are skipped.
+func (d *Disk) ListMedia() ([]MediaFile, error) {
+	assets, err := d.openAssets()
+	if errors.Is(err, fs.ErrNotExist) {
+		return []MediaFile{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer assets.Close()
+	entries, err := fs.ReadDir(assets.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	files := []MediaFile{}
+	for _, entry := range entries {
+		name := entry.Name()
+		media, ok := MediaPath(name)
+		if !ok || strings.HasPrefix(name, ".") || !entry.Type().IsRegular() {
+			continue
+		}
+		info, err := assets.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, MediaFile{Path: MediaDir + "/" + name, Name: name, Size: info.Size(),
+			Kind: media.Kind, MIME: media.MIME, ModTime: info.ModTime()})
+	}
+	slices.SortFunc(files, func(a, b MediaFile) int { return strings.Compare(a.Name, b.Name) })
+	return files, nil
+}
+
+// MediaName validates a vault-relative media path such as assets/photo.png and
+// returns the file name. Paths outside assets, nested paths, traversal, hidden
+// files and unsupported types are rejected.
+func MediaName(relative string) (string, error) {
+	name, ok := strings.CutPrefix(relative, MediaDir+"/")
+	if !ok || name == "" || strings.HasPrefix(name, ".") || path.Base(name) != name || strings.ContainsAny(name, "/\\:\x00") {
+		return "", errors.New("media path must name a file directly inside assets/")
+	}
+	if _, ok := MediaPath(name); !ok {
+		return "", errors.New("unsupported media type")
+	}
+	return name, nil
+}
+
+// DeleteMedia removes one regular media file from the assets folder. The
+// removal goes through the assets root, so a symlink is never followed.
+func (d *Disk) DeleteMedia(relative string) error {
+	name, err := MediaName(relative)
+	if err != nil {
+		return err
+	}
+	assets, err := d.openAssets()
+	if err != nil {
+		return err
+	}
+	defer assets.Close()
+	info, err := assets.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("only regular media files can be deleted")
+	}
+	return assets.Remove(name)
+}
+
+// MediaReferences lists the spellings a Markdown body may use for a media
+// file: the raw path and its percent-encoded forms.
+func MediaReferences(relative string) []string {
+	encoded := MediaURL(relative)
+	unescapedParens := strings.NewReplacer("%28", "(", "%29", ")").Replace(encoded)
+	forms := []string{relative, encoded, unescapedParens}
+	slices.Sort(forms)
+	return slices.Compact(forms)
+}
+
+// MediaURL percent-encodes a vault media path the way the editor writes it
+// into Markdown.
+func MediaURL(relative string) string {
+	return MediaDir + "/" + uriComponent(strings.TrimPrefix(relative, MediaDir+"/"))
+}
+
+// uriComponent matches the editor's encodeMediaPath: JavaScript's
+// encodeURIComponent with parentheses also escaped.
+func uriComponent(value string) string {
+	var out strings.Builder
+	for _, b := range []byte(value) {
+		if 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || strings.IndexByte("-_.!~*'", b) >= 0 {
+			out.WriteByte(b)
+		} else {
+			fmt.Fprintf(&out, "%%%02X", b)
+		}
+	}
+	return out.String()
 }

@@ -28,22 +28,6 @@ func (w *Workspace) GetProject(ctx context.Context, id string) (model.Project, e
 	return w.store.GetProject(ctx, id)
 }
 
-func (w *Workspace) CreateProject(ctx context.Context, item model.Project) (model.Project, error) {
-	var result model.Project
-	err := w.mutate(ctx, "create_project", func(tx *store.Store, event *changeSet) error {
-		var err error
-
-		result, err = tx.CreateProject(ctx, item)
-		if err != nil {
-			return err
-		}
-		event.project(result.ID)
-		event.entity(result.ID, result.Version)
-		return nil
-	})
-	return result, err
-}
-
 func (w *Workspace) UpdateProject(ctx context.Context, item model.Project, version int) (model.Project, error) {
 	var result model.Project
 	err := w.mutate(ctx, "update_project", func(tx *store.Store, event *changeSet) error {
@@ -60,26 +44,6 @@ func (w *Workspace) UpdateProject(ctx context.Context, item model.Project, versi
 	return result, err
 }
 
-func (w *Workspace) DeleteProject(ctx context.Context, id string, version int) (WorkspaceChangedEvent, error) {
-	return w.mutateWithChange(ctx, "delete_project", func(tx *store.Store, event *changeSet) error {
-		var err error
-		current, err := tx.GetProject(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := event.descendants(ctx, tx, current.ID, nil); err != nil {
-			return err
-		}
-		err = tx.DeleteProject(ctx, id, version)
-		if err != nil {
-			return err
-		}
-		event.project(current.ID)
-		event.entity(current.ID, current.Version+1)
-		return nil
-	})
-}
-
 func (w *Workspace) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {
 	return w.store.ListFolders(ctx, projectID, parentID)
 }
@@ -88,7 +52,22 @@ func (w *Workspace) GetFolder(ctx context.Context, id string) (model.Folder, err
 	return w.store.GetFolder(ctx, id)
 }
 
+// Vault folders are one level deep: each folder sits directly in the vault
+// root and holds documents, so a folder never has a parent folder.
+func topLevelFolder(parentID **string) error {
+	if *parentID != nil && **parentID == "" {
+		*parentID = nil
+	}
+	if *parentID != nil {
+		return invalid("folders cannot be nested: create or move folders in the vault root and leave parentId empty")
+	}
+	return nil
+}
+
 func (w *Workspace) CreateFolder(ctx context.Context, item model.Folder) (model.Folder, error) {
+	if err := topLevelFolder(&item.ParentID); err != nil {
+		return model.Folder{}, err
+	}
 	var result model.Folder
 	err := w.mutate(ctx, "create_folder", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -107,6 +86,9 @@ func (w *Workspace) CreateFolder(ctx context.Context, item model.Folder) (model.
 }
 
 func (w *Workspace) UpdateFolder(ctx context.Context, item model.Folder, version int) (model.Folder, error) {
+	if err := topLevelFolder(&item.ParentID); err != nil {
+		return model.Folder{}, err
+	}
 	var result model.Folder
 	err := w.mutate(ctx, "update_folder", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -145,6 +127,9 @@ func (w *Workspace) DeleteFolder(ctx context.Context, id string, version int) (W
 }
 
 func (w *Workspace) MoveFolder(ctx context.Context, move model.FolderMove) (model.Folder, error) {
+	if err := topLevelFolder(&move.ParentID); err != nil {
+		return model.Folder{}, err
+	}
 	var result model.Folder
 	err := w.mutate(ctx, "move_folder", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -166,6 +151,9 @@ func (w *Workspace) MoveFolder(ctx context.Context, move model.FolderMove) (mode
 }
 
 func (w *Workspace) ReorderFolders(ctx context.Context, order model.SiblingOrder) ([]model.Folder, error) {
+	if err := topLevelFolder(&order.ParentID); err != nil {
+		return nil, err
+	}
 	var result []model.Folder
 	err := w.mutate(ctx, "reorder_folders", func(tx *store.Store, event *changeSet) error {
 		var err error

@@ -1,6 +1,6 @@
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
-import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type GlossaryEntry, type OpenFolder, type ReferenceNote, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
 import { settings } from './settings.svelte'
@@ -12,8 +12,6 @@ class Workspace {
   documents = $state<Document[]>([])
   templates = $state<Template[]>([])
   styles = $state<StyleProfile[]>([])
-  glossary = $state<GlossaryEntry[]>([])
-  references = $state<ReferenceNote[]>([])
   project = $derived(this.folder?.workspace)
   projectId = $derived(this.project?.id ?? null)
   document = $derived(editor.draft?.document)
@@ -40,12 +38,10 @@ class Workspace {
     try {
       const [folder, recent] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders()])
       const projectId = folder.workspace.id
-      const [tree, templates, styles, glossary, references] = await Promise.all([
+      const [tree, templates, styles] = await Promise.all([
         listTree(projectId),
         library.ListTemplates(projectId),
         library.ListStyles(projectId),
-        library.ListGlossary(projectId),
-        library.ListReferences(projectId),
       ])
       if (request !== this.refreshId) return
       const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
@@ -57,8 +53,6 @@ class Workspace {
       this.announce(previous, tree.documents)
       this.templates = templates ?? []
       this.styles = styles ?? []
-      this.glossary = glossary ?? []
-      this.references = references ?? []
       const active = this.document
       if (!active || active.projectId !== projectId) return
       const visible = this.documents.find(item => item.id === active.id)

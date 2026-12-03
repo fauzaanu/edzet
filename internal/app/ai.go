@@ -25,7 +25,6 @@ type ChatRequest struct {
 
 type InlineTarget struct {
 	DocumentID string           `json:"documentId"`
-	SectionID  string           `json:"sectionId"`
 	Version    int              `json:"version"`
 	Selection  *InlineSelection `json:"selection"`
 }
@@ -125,7 +124,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		if request.Instruction == "" || len(request.Instruction) > 16<<10 || !utf8.ValidString(request.Instruction) {
 			return "", invalid("enter a design prompt up to 16 KiB")
 		}
-		if request.Target.SectionID != "" || request.Target.Selection != nil {
+		if request.Target.Selection != nil {
 			return "", invalid("HTML designs apply to the whole document")
 		}
 	case "translate":
@@ -152,7 +151,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	if request.Scope.DocumentID != "" && request.Scope.DocumentID != request.Target.DocumentID {
 		return "", invalid("inline target belongs to a different document")
 	}
-	d, section, source, err := inlineSource(ctx, a.workspace.store, request.Target)
+	d, source, err := inlineSource(ctx, a.workspace.store, request.Target)
 	if err != nil {
 		return "", err
 	}
@@ -191,9 +190,6 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		}
 		if request.Action == "insert" {
 			body := d.Body
-			if section != nil {
-				body = section.Body
-			}
 			offset, _, _ := selectionBounds(body, request.Target.Selection.Start, request.Target.Selection.End)
 			source = body[:offset] + "\n[Insert here]\n" + body[offset:]
 		}
@@ -243,7 +239,7 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		return result, invalid("invalid replacement text")
 	}
 	err := w.mutate(ctx, "apply_inline_action", func(tx *store.Store, event *changeSet) error {
-		doc, section, _, err := inlineSource(ctx, tx, target)
+		doc, _, err := inlineSource(ctx, tx, target)
 		if err != nil {
 			return err
 		}
@@ -258,13 +254,9 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		if design {
 			doc.HTMLCSS = &accepted
 			result, err = tx.UpdateDocument(ctx, doc, target.Version)
-		} else if section == nil {
+		} else {
 			doc.Body = replaceSelection(doc.Body, accepted, selection)
 			result, err = tx.UpdateDocument(ctx, doc, target.Version)
-		} else {
-			section.Body = replaceSelection(section.Body, accepted, selection)
-			result, err = tx.UpdateSection(ctx, *section, target.Version)
-			event.entity(section.ID, 0)
 		}
 		if err != nil {
 			return err
@@ -288,15 +280,7 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 			return c, invalid("document belongs to a different project")
 		}
 		styleID = doc.StyleID
-		if doc.CustomTypeID != nil {
-			item, err := a.workspace.GetContentType(ctx, *doc.CustomTypeID)
-			if err != nil {
-				return c, err
-			}
-			c.ContentType = &item
-		}
 	}
-	var projectID *string
 	if scope.ProjectID != "" {
 		project, err := a.workspace.GetProject(ctx, scope.ProjectID)
 		if err != nil {
@@ -305,7 +289,6 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 		if styleID == nil {
 			styleID = project.DefaultStyleID
 		}
-		projectID = &scope.ProjectID
 	}
 	if styleID != nil {
 		style, err := a.workspace.GetStyle(ctx, *styleID)
@@ -314,44 +297,26 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 		}
 		c.Style = &style
 	}
-	var err error
-	c.Glossary, err = a.workspace.ListGlossary(ctx, projectID)
-	if err != nil {
-		return c, err
-	}
-	c.References, err = a.workspace.ListReferences(ctx, projectID)
-	return c, err
+	return c, nil
 }
 
-func inlineSource(ctx context.Context, db *store.Store, target InlineTarget) (model.Document, *model.Section, string, error) {
+func inlineSource(ctx context.Context, db *store.Store, target InlineTarget) (model.Document, string, error) {
 	doc, err := db.GetDocument(ctx, target.DocumentID)
 	if err != nil {
-		return doc, nil, "", err
+		return doc, "", err
 	}
 	if doc.Version != target.Version {
-		return doc, nil, "", &model.Error{Code: model.ErrConflict, Message: "document changed since the inline target was captured"}
+		return doc, "", &model.Error{Code: model.ErrConflict, Message: "document changed since the inline target was captured"}
 	}
 	body := doc.Body
-	var section *model.Section
-	if target.SectionID != "" {
-		s, err := db.GetSection(ctx, target.SectionID)
-		if err != nil {
-			return doc, nil, "", err
-		}
-		if s.DocumentID != doc.ID {
-			return doc, nil, "", invalid("section belongs to a different document")
-		}
-		body = s.Body
-		section = &s
-	}
 	if selection := target.Selection; selection != nil {
 		start, end, ok := selectionBounds(body, selection.Start, selection.End)
 		if !ok || textareaText(body[start:end]) != selection.Text {
-			return doc, nil, "", invalid("selection does not match the saved text")
+			return doc, "", invalid("selection does not match the saved text")
 		}
 		body = body[start:end]
 	}
-	return doc, section, body, nil
+	return doc, body, nil
 }
 
 func replaceSelection(body, text string, selection *InlineSelection) string {

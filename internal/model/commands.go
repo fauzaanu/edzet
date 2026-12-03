@@ -14,12 +14,6 @@ type SiblingOrder struct {
 	Items     []VersionedID `json:"items"`
 }
 
-type SectionOrder struct {
-	DocumentID string   `json:"documentId"`
-	Version    int      `json:"version"`
-	IDs        []string `json:"ids"`
-}
-
 type FolderMove struct {
 	VersionedID
 	ParentID *string `json:"parentId"`
@@ -31,13 +25,6 @@ type DocumentMove struct {
 	ProjectID string  `json:"projectId"`
 	FolderID  *string `json:"folderId"`
 	Position  int     `json:"position"`
-}
-
-type SectionMove struct {
-	ID         string `json:"id"`
-	DocumentID string `json:"documentId"`
-	Version    int    `json:"version"`
-	Position   int    `json:"position"`
 }
 
 type SettingUpdate struct {
@@ -54,11 +41,6 @@ type TemplateApplication struct {
 	Position   int     `json:"position"`
 }
 
-type SectionCreated struct {
-	Section  Section  `json:"section"`
-	Document Document `json:"document"`
-}
-
 type WorkspaceChangedEvent struct {
 	Operation   string         `json:"operation"`
 	ProjectIDs  []string       `json:"projectIds"`
@@ -68,7 +50,8 @@ type WorkspaceChangedEvent struct {
 }
 
 // Command carries one typed mutation payload. Version is the expected version
-// for update operations whose payload has no version of its own.
+// for update operations whose payload has no version of its own. Delete and
+// duplicate operations name their row in Target.
 type Command struct {
 	Operation     string               `json:"operation"`
 	Version       int                  `json:"version,omitempty"`
@@ -79,25 +62,12 @@ type Command struct {
 	Order         *SiblingOrder        `json:"order,omitempty"`
 	Document      *Document            `json:"document,omitempty"`
 	DocumentMove  *DocumentMove        `json:"documentMove,omitempty"`
-	Letter        *LetterMetadata      `json:"letter,omitempty"`
-	Outline       *StoryOutline        `json:"outline,omitempty"`
-	Section       *Section             `json:"section,omitempty"`
-	SectionMove   *SectionMove         `json:"sectionMove,omitempty"`
-	SectionOrder  *SectionOrder        `json:"sectionOrder,omitempty"`
-	SectionTarget *SectionTarget       `json:"sectionTarget,omitempty"`
 	Snapshot      *SnapshotRequest     `json:"snapshot,omitempty"`
 	Restore       *RestoreRequest      `json:"restore,omitempty"`
 	Template      *Template            `json:"template,omitempty"`
 	ApplyTemplate *TemplateApplication `json:"applyTemplate,omitempty"`
 	Style         *StyleProfile        `json:"style,omitempty"`
-	Glossary      *GlossaryEntry       `json:"glossary,omitempty"`
-	Reference     *ReferenceNote       `json:"reference,omitempty"`
 	Settings      []SettingUpdate      `json:"settings,omitempty"`
-}
-
-type SectionTarget struct {
-	VersionedID
-	DocumentID string `json:"documentId"`
 }
 
 type SnapshotRequest struct {

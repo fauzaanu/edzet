@@ -26,7 +26,7 @@ func TestExportedFileAllowlist(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	workspace := app.NewWorkspace(db, nil)
-	project, err := workspace.CreateProject(ctx, model.Project{Name: "Export tests"})
+	project, err := db.CreateProject(ctx, model.Project{Name: "Export tests"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestStyledAndCustomExports(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	workspace := app.NewWorkspace(db, nil)
-	project, err := workspace.CreateProject(ctx, model.Project{Name: "Plugin exports"})
+	project, err := db.CreateProject(ctx, model.Project{Name: "Plugin exports"})
 	if err != nil {
 		t.Fatal(err)
 	}

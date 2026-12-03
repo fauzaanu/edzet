@@ -13,10 +13,6 @@ export function CreateDocument(item: model$0.Document): $CancellablePromise<mode
     return $Call.ByID(2926821918, item);
 }
 
-export function CreateSection(item: model$0.Section, version: number): $CancellablePromise<model$0.SectionCreated> {
-    return $Call.ByID(1802662702, item, version);
-}
-
 export function CreateSnapshot(request: model$0.SnapshotRequest): $CancellablePromise<model$0.Revision> {
     return $Call.ByID(1824818315, request);
 }
@@ -25,28 +21,19 @@ export function DeleteDocument(id: string, version: number): $CancellablePromise
     return $Call.ByID(2578048913, id, version);
 }
 
-export function DeleteSection(target: model$0.SectionTarget): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(1599647919, target);
+/**
+ * DuplicateDocument copies a document into its folder as "<Title> (Copy)".
+ */
+export function DuplicateDocument(id: string): $CancellablePromise<model$0.Document> {
+    return $Call.ByID(775816109, id);
 }
 
 export function GetDocument(id: string): $CancellablePromise<model$0.Document> {
     return $Call.ByID(2311024020, id);
 }
 
-export function GetLetter(id: string): $CancellablePromise<model$0.LetterMetadata> {
-    return $Call.ByID(2457380381, id);
-}
-
-export function GetOutline(id: string): $CancellablePromise<model$0.StoryOutline> {
-    return $Call.ByID(3504897917, id);
-}
-
 export function GetRevision(id: string): $CancellablePromise<model$0.Revision> {
     return $Call.ByID(2840877016, id);
-}
-
-export function GetSection(id: string): $CancellablePromise<model$0.Section> {
-    return $Call.ByID(3715245964, id);
 }
 
 export function ListDocuments(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
@@ -57,42 +44,25 @@ export function ListRevisions(documentID: string): $CancellablePromise<model$0.R
     return $Call.ByID(4191957219, documentID);
 }
 
-export function ListSections(documentID: string): $CancellablePromise<model$0.Section[] | null> {
-    return $Call.ByID(3067216271, documentID);
-}
-
 export function MoveDocument(move: model$0.DocumentMove): $CancellablePromise<model$0.Document> {
     return $Call.ByID(3205419311, move);
-}
-
-export function MoveSection(move: model$0.SectionMove): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(396306957, move);
 }
 
 export function ReorderDocuments(order: model$0.SiblingOrder): $CancellablePromise<model$0.Document[] | null> {
     return $Call.ByID(816079508, order);
 }
 
-export function ReorderSections(order: model$0.SectionOrder): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3584051738, order);
-}
-
 export function RestoreRevision(request: model$0.RestoreRequest): $CancellablePromise<model$0.Document> {
     return $Call.ByID(2965817610, request);
 }
 
+/**
+ * SearchDocuments searches titles and bodies in the open vault, optionally in one folder.
+ */
+export function SearchDocuments(query: string, folderID: string | null, limit: number): $CancellablePromise<model$0.DocumentMatch[] | null> {
+    return $Call.ByID(3225159919, query, folderID, limit);
+}
+
 export function UpdateDocument(item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {
     return $Call.ByID(1593832439, item, version);
-}
-
-export function UpdateLetter(item: model$0.LetterMetadata, version: number): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3236174038, item, version);
-}
-
-export function UpdateOutline(item: model$0.StoryOutline, version: number): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2663186388, item, version);
-}
-
-export function UpdateSection(item: model$0.Section, version: number): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2559879045, item, version);
 }

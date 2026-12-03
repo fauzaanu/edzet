@@ -13,36 +13,12 @@ export function ApplyTemplate(request: model$0.TemplateApplication): $Cancellabl
     return $Call.ByID(1224856994, request);
 }
 
-export function CreateContentType(item: model$0.ContentType): $CancellablePromise<model$0.ContentType> {
-    return $Call.ByID(2803131821, item);
-}
-
-export function CreateGlossaryEntry(item: model$0.GlossaryEntry): $CancellablePromise<model$0.GlossaryEntry> {
-    return $Call.ByID(1013662116, item);
-}
-
-export function CreateReference(item: model$0.ReferenceNote): $CancellablePromise<model$0.ReferenceNote> {
-    return $Call.ByID(2406573149, item);
-}
-
 export function CreateStyle(item: model$0.StyleProfile): $CancellablePromise<model$0.StyleProfile> {
     return $Call.ByID(3159563461, item);
 }
 
 export function CreateTemplate(item: model$0.Template): $CancellablePromise<model$0.Template> {
     return $Call.ByID(3282131562, item);
-}
-
-export function DeleteContentType(id: string, version: number): $CancellablePromise<void> {
-    return $Call.ByID(2076457088, id, version);
-}
-
-export function DeleteGlossaryEntry(id: string, version: number): $CancellablePromise<void> {
-    return $Call.ByID(3856988501, id, version);
-}
-
-export function DeleteReference(id: string, version: number): $CancellablePromise<void> {
-    return $Call.ByID(571767532, id, version);
 }
 
 export function DeleteStyle(id: string, version: number): $CancellablePromise<void> {
@@ -53,18 +29,6 @@ export function DeleteTemplate(id: string, version: number): $CancellablePromise
     return $Call.ByID(3162588989, id, version);
 }
 
-export function GetContentType(id: string): $CancellablePromise<model$0.ContentType> {
-    return $Call.ByID(266563997, id);
-}
-
-export function GetGlossaryEntry(id: string): $CancellablePromise<model$0.GlossaryEntry> {
-    return $Call.ByID(2838782548, id);
-}
-
-export function GetReference(id: string): $CancellablePromise<model$0.ReferenceNote> {
-    return $Call.ByID(3752006957, id);
-}
-
 export function GetStyle(id: string): $CancellablePromise<model$0.StyleProfile> {
     return $Call.ByID(4252755637, id);
 }
@@ -73,36 +37,12 @@ export function GetTemplate(id: string): $CancellablePromise<model$0.Template> {
     return $Call.ByID(2743328058, id);
 }
 
-export function ListContentTypes(projectID: string | null): $CancellablePromise<model$0.ContentType[] | null> {
-    return $Call.ByID(3484795318, projectID);
-}
-
-export function ListGlossary(projectID: string | null): $CancellablePromise<model$0.GlossaryEntry[] | null> {
-    return $Call.ByID(569739188, projectID);
-}
-
-export function ListReferences(projectID: string | null): $CancellablePromise<model$0.ReferenceNote[] | null> {
-    return $Call.ByID(373143782, projectID);
-}
-
 export function ListStyles(projectID: string | null): $CancellablePromise<model$0.StyleProfile[] | null> {
     return $Call.ByID(1996489606, projectID);
 }
 
 export function ListTemplates(projectID: string | null): $CancellablePromise<model$0.Template[] | null> {
     return $Call.ByID(4137942287, projectID);
-}
-
-export function UpdateContentType(item: model$0.ContentType, version: number): $CancellablePromise<model$0.ContentType> {
-    return $Call.ByID(2345393378, item, version);
-}
-
-export function UpdateGlossaryEntry(item: model$0.GlossaryEntry, version: number): $CancellablePromise<model$0.GlossaryEntry> {
-    return $Call.ByID(1150755315, item, version);
-}
-
-export function UpdateReference(item: model$0.ReferenceNote, version: number): $CancellablePromise<model$0.ReferenceNote> {
-    return $Call.ByID(3814795050, item, version);
 }
 
 export function UpdateStyle(item: model$0.StyleProfile, version: number): $CancellablePromise<model$0.StyleProfile> {

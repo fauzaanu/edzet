@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle } from '@lucide/svelte'
+  import { t, uiLanguage } from '../i18n.svelte'
+  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument, exportStyled, printDocument } from '../api/exports'
-  import { ExportFormat } from '../api/workspace'
+  import { ExportFormat, type Revision } from '../api/workspace'
+  import { writing } from '../api/writing'
   import { filterPublicationCSS, hooks } from '../plugins/core.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
+  import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
+  import SnapshotPreview from './SnapshotPreview.svelte'
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
@@ -39,7 +42,69 @@
   let notice = $state('')
   let exportFailed = $state(false)
   let noticeTimer: ReturnType<typeof setTimeout>
+  let previewRevision = $state<Revision | null>(null)
+  let previewLoading = $state(false)
+  let previewBusy = $state(false)
+  let previewError = $state('')
+  let previewRequest = 0
+  const previewTitle = $derived(previewRevision
+    ? previewRevision.label || t('version') + ' ' + previewRevision.version
+    : t('snapshot'))
   onDestroy(() => clearTimeout(noticeTimer))
+
+  $effect(() => {
+    const id = studio.document?.id
+    if (previewRevision && previewRevision.documentId !== id) {
+      previewRequest++
+      previewRevision = null
+      previewLoading = false
+      previewError = ''
+    }
+  })
+
+  async function openRevision(item: Revision) {
+    const request = ++previewRequest
+    previewRevision = item
+    previewLoading = true
+    previewError = ''
+    try {
+      const full = await writing.GetRevision(item.id)
+      if (request === previewRequest && studio.document?.id === full.documentId) {
+        previewRevision = full
+      }
+    } catch (cause) {
+      if (request === previewRequest) previewError = errorMessage(cause)
+    } finally {
+      if (request === previewRequest) previewLoading = false
+    }
+  }
+
+  function closePreview() {
+    if (previewBusy) return
+    previewRequest++
+    previewRevision = null
+    previewLoading = false
+    previewError = ''
+  }
+
+  async function restorePreview() {
+    const target = previewRevision
+    if (!target || previewBusy || previewLoading || editor.locked || studio.switching) return
+    previewBusy = true
+    previewError = ''
+    try {
+      if (await editor.restore(target.id)) {
+        previewRevision = null
+        report(t('revisionRestored'))
+      } else {
+        previewError = editor.error || t('resolveFirst')
+      }
+    } catch (cause) {
+      previewError = errorMessage(cause)
+    } finally {
+      previewBusy = false
+    }
+  }
 
   function report(message: string, failed = false) {
     clearTimeout(noticeTimer)
@@ -143,7 +208,7 @@
     {#key studio.document?.id}
       <Popover label={t('history')} triggerClass="icon ghost" disabled={!active || studio.switching} width="21rem">
         {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
-        {#snippet children()}<HistoryOptions />{/snippet}
+        {#snippet children(close)}<HistoryOptions onpreview={item => { close(); void openRevision(item) }} />{/snippet}
       </Popover>
     {/key}
     <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
@@ -159,7 +224,29 @@
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
 
+{#if previewRevision}
+  <Modal title={previewTitle} onclose={closePreview}>
+    <p class="revision-meta">
+      {t('version')} {previewRevision.version} · {new Date(previewRevision.createdAt).toLocaleString(uiLanguage)} · {previewRevision.source}
+    </p>
+    {#if previewLoading}
+      <p role="status">{t('loadingHistory')}</p>
+    {:else}
+      <SnapshotPreview snapshot={previewRevision.snapshot} />
+    {/if}
+    {#if previewError}<p class="error" role="alert">{previewError}</p>{/if}
+    <div class="toolbar">
+      <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
+      <button class="primary" type="button" disabled={previewBusy || previewLoading || editor.locked || studio.switching}
+        onclick={() => void restorePreview()}>
+        <RotateCcw size={14} strokeWidth={1.75} /> {t('restore')}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
 <style>
+  .revision-meta { color: var(--muted); font-size: .8125rem; }
   .plugin-button { max-inline-size: 11rem; padding-inline: 8px; font-size: .8125rem; }
   .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
 

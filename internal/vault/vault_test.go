@@ -1,6 +1,7 @@
 package vault_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -122,13 +123,16 @@ func TestWorkspaceDiskOperations(t *testing.T) {
 	}
 	b.Name = "Final"
 	b = require[model.Folder](t)(w.UpdateFolder(ctx, b, b.Version))
-	b = require[model.Folder](t)(w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: b.ID, Version: b.Version}, ParentID: &a.ID}))
-	if !strings.Contains(read("Drafts/Final/Revised.fuse"), doc.Body) {
-		t.Fatal("folder rename or move did not carry descendants")
+	if _, err := w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: b.ID, Version: b.Version}, ParentID: &a.ID}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("nested folder move must be rejected: %v", err)
+	}
+	if !strings.Contains(read("Final/Revised.fuse"), doc.Body) {
+		t.Fatal("folder rename did not carry its documents")
 	}
 	require[model.WorkspaceChangedEvent](t)(w.DeleteDocument(ctx, doc.ID, doc.Version))
 	require[model.WorkspaceChangedEvent](t)(w.DeleteFolder(ctx, a.ID, a.Version))
-	for _, path := range []string{"Archive", "Final", "Drafts", "Drafts/Final/Revised.fuse"} {
+	require[model.WorkspaceChangedEvent](t)(w.DeleteFolder(ctx, b.ID, b.Version))
+	for _, path := range []string{"Archive", "Final", "Drafts", "Final/Revised.fuse"} {
 		if _, err := os.Stat(filepath.Join(root, path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("old path remains: %s: %v", path, err)
 		}
@@ -229,11 +233,13 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 	db := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
 	defer db.Close()
 	w := app.NewWorkspace(db, nil)
-	primary := require[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "A Legacy"}))
-	secondary := require[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "B Legacy"}))
+	primary := require[model.Project](t)(db.CreateProject(ctx, model.Project{Name: "A Legacy"}))
+	secondary := require[model.Project](t)(db.CreateProject(ctx, model.Project{Name: "B Legacy"}))
 	folder := require[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: primary.ID, Name: "Letters"}))
-	doc := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: primary.ID, FolderID: &folder.ID, Kind: model.DocumentLetter, Title: "Invitation", Body: "Join us"}))
-	doc = require[model.Document](t)(w.UpdateLetter(ctx, model.LetterMetadata{DocumentID: doc.ID, Variant: model.LetterPersonal, Recipient: "މަރިޔަމް"}, doc.Version))
+	// Older databases hold letter details; a legacy letter template recreates one.
+	letterTemplate := require[model.Template](t)(w.CreateTemplate(ctx, model.Template{ProjectID: &primary.ID, Name: "Legacy letter", Kind: model.DocumentLetter,
+		Content: json.RawMessage(`{"kind":"letter","title":"Invitation","body":"Join us","styleId":null,"sections":[],"letter":{"documentId":"","variant":"personal","sender":"","recipient":"މަރިޔަމް","letterDate":"","subject":"","closing":""}}`)}))
+	doc := require[model.Document](t)(w.ApplyTemplate(ctx, model.TemplateApplication{TemplateID: letterTemplate.ID, ProjectID: primary.ID, FolderID: &folder.ID}))
 	require[model.Revision](t)(w.CreateSnapshot(ctx, model.SnapshotRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version}, Source: model.RevisionUser}))
 	require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: secondary.ID, Kind: model.DocumentNote, Title: "Second", Body: "# Portable"}))
 	check(t, w.InitVault(ctx))
@@ -261,7 +267,7 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 	defer portableDB.Close()
 	portable := app.NewWorkspace(portableDB, nil)
 	require[model.OpenFolder](t)(portable.OpenFolder(ctx, portableRoot))
-	if letter := require[model.LetterMetadata](t)(portable.GetLetter(ctx, doc.ID)); letter.Recipient != "މަރިޔަމް" || letter.Variant != model.LetterPersonal {
+	if letter := require[model.Revision](t)(portable.CreateSnapshot(ctx, model.SnapshotRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: require[model.Document](t)(portable.GetDocument(ctx, doc.ID)).Version}, Source: model.RevisionUser})).Snapshot.Letter; letter == nil || letter.Recipient != "މަރިޔަމް" || letter.Variant != model.LetterPersonal {
 		t.Fatalf("portable letter lost metadata: %+v", letter)
 	}
 	if got := string(require[[]byte](t)(os.ReadFile(legacyPath))); got != legacy {
@@ -381,5 +387,81 @@ func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
 	reset := require[model.Document](t)(w.UpdateDocument(ctx, indexed, indexed.Version))
 	if reset.HTMLCSS != nil || readFile().HTMLCSS() != nil {
 		t.Fatal("reset left a custom design in the index or file")
+	}
+}
+
+func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
+	w, _, root, opened, _ := workspace(t)
+	ctx, project := t.Context(), opened.Workspace.ID
+	check(t, os.MkdirAll(filepath.Join(root, "Essays"), 0755))
+	original := "---\nfuse: 1\ntitle: Monsoon\ntags:\n  - weather\n  - ދިވެހި\nreviewer: Aishath # kept by another tool\nfuse_details:\n  letter:\n    variant: personal\n    recipient: Legacy\ncustom_type_id: legacy-type\n---\n\nRain over the lagoon.\n"
+	check(t, os.WriteFile(filepath.Join(root, "Essays", "Monsoon.fuse"), []byte(original), 0600))
+	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	folders := require[[]model.Folder](t)(w.ListFolders(ctx, project, nil))
+	if len(folders) != 1 {
+		t.Fatalf("folders = %+v", folders)
+	}
+	docs := require[[]model.Document](t)(w.ListDocuments(ctx, project, &folders[0].ID))
+	if len(docs) != 1 {
+		t.Fatalf("documents = %+v", docs)
+	}
+	source := docs[0]
+
+	copied := require[model.Document](t)(w.DuplicateDocument(ctx, source.ID))
+	raw := string(require[[]byte](t)(os.ReadFile(filepath.Join(root, "Essays", "Monsoon (Copy).fuse"))))
+	for _, want := range []string{"title: Monsoon (Copy)", "id: " + copied.ID, "- weather", "- ދިވެހި", "reviewer: Aishath # kept by another tool", "Rain over the lagoon."} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("duplicate lost %q:\n%s", want, raw)
+		}
+	}
+	if strings.Contains(raw, source.ID) {
+		t.Fatal("duplicate kept the source identity")
+	}
+
+	source.Body = "Rain over the lagoon, again."
+	require[model.Document](t)(w.UpdateDocument(ctx, source, source.Version))
+	saved := string(require[[]byte](t)(os.ReadFile(filepath.Join(root, "Essays", "Monsoon.fuse"))))
+	for _, want := range []string{"- weather", "reviewer: Aishath # kept by another tool", "fuse_details:", "recipient: Legacy", "custom_type_id: legacy-type", "again."} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("save lost %q:\n%s", want, saved)
+		}
+	}
+	if hits := require[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "again", nil, 0)); len(hits) != 1 || hits[0].ID != source.ID {
+		t.Fatalf("search after save = %+v", hits)
+	}
+}
+
+func TestVaultMediaListingAndOrphans(t *testing.T) {
+	w, _, root, opened, events := workspace(t)
+	ctx, project := t.Context(), opened.Workspace.ID
+	used := require[string](t)(w.ImportMediaBytes("Cover Art.png", "aW1hZ2U="))
+	orphan := require[string](t)(w.ImportMediaBytes("loose.wav", "YXVkaW8="))
+	doc := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project, Kind: model.DocumentNote, Title: "Cover",
+		Body: "![Cover](" + vault.MediaURL(used) + ")"}))
+	items := require[[]model.MediaItem](t)(w.ListMedia(ctx))
+	if len(items) != 2 || items[0].Path != used || items[0].Orphan || len(items[0].DocumentIDs) != 1 || items[0].DocumentIDs[0] != doc.ID ||
+		items[1].Path != orphan || !items[1].Orphan || items[1].DocumentIDs == nil {
+		t.Fatalf("media = %+v", items)
+	}
+	if err := w.DeleteMedia(ctx, used, false); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("referenced media delete: %v", err)
+	}
+	before := len(*events)
+	check(t, w.DeleteMedia(ctx, orphan, false))
+	if len(*events) != before+1 || (*events)[len(*events)-1].Operation != "delete_media" {
+		t.Fatal("media deletion did not publish a workspace change")
+	}
+	if err := w.DeleteMedia(ctx, orphan, true); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("missing media delete: %v", err)
+	}
+	if err := w.DeleteMedia(ctx, "Cover.fuse", true); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("document delete through media: %v", err)
+	}
+	check(t, w.DeleteMedia(ctx, used, true))
+	if _, err := os.Stat(filepath.Join(root, "Cover.fuse")); err != nil {
+		t.Fatalf("media deletion touched a document: %v", err)
+	}
+	if items := require[[]model.MediaItem](t)(w.ListMedia(ctx)); len(items) != 0 {
+		t.Fatalf("media after delete = %+v", items)
 	}
 }

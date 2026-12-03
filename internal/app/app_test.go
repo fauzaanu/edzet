@@ -46,6 +46,13 @@ func must[T any](t *testing.T) func(T, error) T {
 	}
 }
 
+// createProject registers a workspace row directly. Vault folders create
+// workspaces in the app; there is no project creation service.
+func createProject(t *testing.T, w *Workspace, name string) model.Project {
+	t.Helper()
+	return must[model.Project](t)(w.store.CreateProject(t.Context(), model.Project{Name: name}))
+}
+
 func checkError(t *testing.T, got error, code model.ErrorCode) {
 	t.Helper()
 	if !errors.Is(got, code) {
@@ -56,15 +63,15 @@ func checkError(t *testing.T, got error, code model.ErrorCode) {
 func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "FuseDocs"}))
+	project := createProject(t, w, "FuseDocs")
 	project.Name = "Writing"
 	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
-	p2 := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Elsewhere"}))
+	p2 := createProject(t, w, "Elsewhere")
 	root := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Root"}))
 	sibling := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Sibling"}))
-	child := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, ParentID: &root.ID, Name: "Child"}))
+	child := root
 	foreign := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: p2.ID, Name: "Foreign"}))
-	_, err := w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: root.ID, Version: root.Version}, ParentID: &child.ID})
+	_, err := w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: root.ID, Version: root.Version}, ParentID: &sibling.ID})
 	checkError(t, err, model.ErrValidation)
 	_, err = w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: root.ID, Version: root.Version}, ParentID: &foreign.ID})
 	checkError(t, err, model.ErrValidation)
@@ -102,6 +109,9 @@ func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	hidden := must[[]model.Document](t)(w.ListDocuments(ctx, project.ID, &child.ID))
+	if len(hidden) != 4 {
+		t.Fatalf("folder documents = %d", len(hidden))
+	}
 	if _, err := w.DeleteFolder(ctx, root.ID, root.Version); err != nil {
 		t.Fatal(err)
 	}
@@ -113,50 +123,72 @@ func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 		_, err := w.GetDocument(ctx, item.ID)
 		checkError(t, err, model.ErrNotFound)
 	}
-	if _, err := w.DeleteProject(ctx, project.ID, project.Version); err != nil {
-		t.Fatal(err)
-	}
 	encoded := must[[]byte](t)(json.Marshal(events))
 	if strings.Contains(string(encoded), manuscript) {
 		t.Fatal("manuscript leaked into workspace events")
 	}
 }
 
-func TestLetterStoryAndRevisionRestore(t *testing.T) {
+func TestFolderNestingRejectedEverywhere(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Writing"}))
-	letter := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentLetter}))
-	metadata := must[model.LetterMetadata](t)(w.GetLetter(ctx, letter.ID))
-	if metadata.Variant != model.LetterOfficial {
-		t.Fatal(metadata)
+	project := createProject(t, w, "Flat")
+	top := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Top"}))
+	other := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Other", ParentID: new(string)}))
+	if other.ParentID != nil {
+		t.Fatalf("an empty parentId must mean the vault root: %+v", other)
 	}
-	metadata.Variant = model.LetterPersonal
-	metadata.Sender, metadata.Recipient, metadata.LetterDate, metadata.Subject, metadata.Closing = "މާލެ", "Reader", "2026-11-27", "Hello", "ޝުކުރިއްޔާ"
-	letter = must[model.Document](t)(w.UpdateLetter(ctx, metadata, letter.Version))
-	if got := must[model.LetterMetadata](t)(w.GetLetter(ctx, letter.ID)); got != metadata {
-		t.Fatal(got)
+	before := len(*events)
+	_, err := w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Nested", ParentID: &top.ID})
+	checkError(t, err, model.ErrValidation)
+	if !strings.Contains(err.Error(), "cannot be nested") {
+		t.Fatalf("unclear nesting error: %v", err)
 	}
+	other.ParentID = &top.ID
+	_, err = w.UpdateFolder(ctx, other, other.Version)
+	checkError(t, err, model.ErrValidation)
+	_, err = w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: other.ID, Version: other.Version}, ParentID: &top.ID})
+	checkError(t, err, model.ErrValidation)
+	_, err = w.ReorderFolders(ctx, model.SiblingOrder{ProjectID: project.ID, ParentID: &top.ID})
+	checkError(t, err, model.ErrValidation)
+	_, err = w.Batch(ctx, []model.Command{
+		{Operation: "create_folder", Folder: &model.Folder{ProjectID: project.ID, Name: "Fine"}},
+		{Operation: "create_folder", Folder: &model.Folder{ProjectID: project.ID, Name: "Nested", ParentID: &top.ID}},
+	})
+	var domain *model.Error
+	if !errors.As(err, &domain) || domain.Code != model.ErrValidation || domain.CommandIndex == nil || *domain.CommandIndex != 1 {
+		t.Fatalf("batch nesting error: %v", err)
+	}
+	_, err = w.Batch(ctx, []model.Command{{Operation: "move_folder", FolderMove: &model.FolderMove{VersionedID: model.VersionedID{ID: other.ID, Version: other.Version}, ParentID: &top.ID}}})
+	checkError(t, err, model.ErrValidation)
+	if len(*events) != before || len(must[[]model.Folder](t)(w.ListFolders(ctx, project.ID, nil))) != 2 {
+		t.Fatal("rejected nesting changed the workspace")
+	}
+	other.ParentID = nil
+	other.Name = "Renamed"
+	if renamed := must[model.Folder](t)(w.UpdateFolder(ctx, other, other.Version)); renamed.Name != "Renamed" || renamed.ParentID != nil {
+		t.Fatal(renamed)
+	}
+}
 
-	story := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentStory, Title: "ވާހަކަ", Body: "Original"}))
-	outline := model.StoryOutline{DocumentID: story.ID, Plot: "Plot", Outline: "Outline"}
-	story = must[model.Document](t)(w.UpdateOutline(ctx, outline, story.Version))
-	if got := must[model.StoryOutline](t)(w.GetOutline(ctx, story.ID)); got != outline {
-		t.Fatal(got)
-	}
-	a := must[model.SectionCreated](t)(w.CreateSection(ctx, model.Section{DocumentID: story.ID, Kind: model.SectionChapter, Title: "First"}, story.Version))
-	b := must[model.SectionCreated](t)(w.CreateSection(ctx, model.Section{DocumentID: story.ID, Kind: model.SectionChapter, Title: "Second", Position: 1}, a.Document.Version))
-	story = must[model.Document](t)(w.MoveSection(ctx, model.SectionMove{ID: b.Section.ID, DocumentID: story.ID, Version: b.Document.Version, Position: 0}))
-	story = must[model.Document](t)(w.ReorderSections(ctx, model.SectionOrder{DocumentID: story.ID, Version: story.Version, IDs: []string{a.Section.ID, b.Section.ID}}))
+func TestRevisionRestoreKeepsLegacyDetails(t *testing.T) {
+	ctx := t.Context()
+	w, events, _ := workspaceFixture(t)
+	project := createProject(t, w, "Writing")
+	raw := must[[]byte](t)(json.Marshal(model.DocumentSnapshot{Kind: model.DocumentStory, Title: "ވާހަކަ", Body: "Original",
+		Outline: &model.StoryOutline{Plot: "Plot", Outline: "Outline"}, Sections: []model.Section{{Kind: model.SectionChapter, Title: "First", Body: "One"}}}))
+	template := must[model.Template](t)(w.CreateTemplate(ctx, model.Template{ProjectID: &project.ID, Kind: model.DocumentStory, Name: "Story", Content: raw}))
+	story := must[model.Document](t)(w.ApplyTemplate(ctx, model.TemplateApplication{TemplateID: template.ID, ProjectID: project.ID}))
 	revision := must[model.Revision](t)(w.CreateSnapshot(ctx, model.SnapshotRequest{
 		VersionedID: model.VersionedID{ID: story.ID, Version: story.Version}, Label: "Original", Source: model.RevisionUser,
 	}))
-	if revision.Snapshot.Outline.Plot != "Plot" || revision.Snapshot.Sections[0].ID != a.Section.ID {
+	if revision.Snapshot.Outline == nil || revision.Snapshot.Outline.Plot != "Plot" || len(revision.Snapshot.Sections) != 1 {
 		t.Fatal(revision)
 	}
-	story = must[model.Document](t)(w.DeleteSection(ctx, model.SectionTarget{VersionedID: model.VersionedID{ID: a.Section.ID, Version: story.Version}, DocumentID: story.ID}))
-	b.Section.Body = "Changed"
-	story = must[model.Document](t)(w.UpdateSection(ctx, b.Section, story.Version))
+	preview := must[model.Revision](t)(w.GetRevision(ctx, revision.ID))
+	if preview.Snapshot.Body != "Original" || preview.Label != "Original" {
+		t.Fatal(preview)
+	}
 	story.Body = "Rewritten"
 	story = must[model.Document](t)(w.UpdateDocument(ctx, story, story.Version))
 	restore := model.RestoreRequest{VersionedID: model.VersionedID{ID: story.ID, Version: story.Version - 1}, RevisionID: revision.ID}
@@ -170,12 +202,9 @@ func TestLetterStoryAndRevisionRestore(t *testing.T) {
 	if story.Body != "Original" || story.Version != restore.Version+1 {
 		t.Fatal(story)
 	}
-	restored := must[[]model.Section](t)(w.ListSections(ctx, story.ID))
-	if len(restored) != 2 || restored[0].ID != a.Section.ID || restored[1].Body != "" {
-		t.Fatal(restored)
-	}
 	history := must[[]model.Revision](t)(w.ListRevisions(ctx, story.ID))
-	if len(history) != 3 || history[1].Snapshot.Body != "Rewritten" || history[2].Snapshot.Body != "Original" {
+	if len(history) != 3 || history[1].Snapshot.Body != "Rewritten" || history[2].Snapshot.Body != "Original" ||
+		len(history[2].Snapshot.Sections) != 1 || history[2].Snapshot.Sections[0].Body != "One" {
 		t.Fatal(history)
 	}
 	if event := (*events)[len(*events)-1]; event.Operation != "restore_revision" || !slices.Contains(event.EntityIDs, history[1].ID) {
@@ -183,21 +212,66 @@ func TestLetterStoryAndRevisionRestore(t *testing.T) {
 	}
 }
 
+func TestSearchAndDuplicateDocuments(t *testing.T) {
+	ctx := t.Context()
+	w, events, _ := workspaceFixture(t)
+	project := createProject(t, w, "Search")
+	folder := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Drafts"}))
+	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "Literary", Register: model.RegisterLiterary}))
+	css := "main { color: teal; }"
+	source := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, FolderID: &folder.ID, Kind: model.DocumentEssay,
+		Title: "Monsoon", Body: "Rain over the lagoon.", StyleID: &style.ID, HTMLCSS: &css}))
+	must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentNote, Title: "Lagoon map", Body: "Islands"}))
+
+	hits := must[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "LAGOON", nil, 0))
+	if len(hits) != 2 || !hits[0].TitleMatch || hits[1].ID != source.ID || !hits[1].BodyMatch || !strings.Contains(hits[1].Snippet, "lagoon") {
+		t.Fatalf("search = %+v", hits)
+	}
+	empty := ""
+	if scoped := must[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "lagoon", &folder.ID, 5)); len(scoped) != 1 || scoped[0].ID != source.ID {
+		t.Fatalf("folder search = %+v", scoped)
+	}
+	if all := must[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "lagoon", &empty, 5)); len(all) != 2 {
+		t.Fatalf("empty folder id must search everywhere: %+v", all)
+	}
+	if none := must[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "absent", nil, 0)); none == nil || len(none) != 0 {
+		t.Fatalf("no results must be an empty list: %#v", none)
+	}
+	_, err := w.SearchDocuments(ctx, " ", nil, 0)
+	checkError(t, err, model.ErrValidation)
+
+	copied := must[model.Document](t)(w.DuplicateDocument(ctx, source.ID))
+	if copied.ID == source.ID || copied.Title != "Monsoon (Copy)" || copied.Body != source.Body || copied.Kind != source.Kind ||
+		copied.FolderID == nil || *copied.FolderID != folder.ID || copied.StyleID == nil || *copied.StyleID != style.ID ||
+		copied.HTMLCSS == nil || *copied.HTMLCSS != css || copied.Position <= source.Position {
+		t.Fatalf("duplicate = %+v", copied)
+	}
+	if event := (*events)[len(*events)-1]; event.Operation != "duplicate_document" || !slices.Contains(event.DocumentIDs, copied.ID) {
+		t.Fatal(event)
+	}
+	again := must[model.Document](t)(w.DuplicateDocument(ctx, source.ID))
+	if again.Title != "Monsoon (Copy 2)" {
+		t.Fatal(again.Title)
+	}
+	result := must[WorkspaceChangedEvent](t)(w.Batch(ctx, []model.Command{{Operation: "duplicate_document", Target: &model.VersionedID{ID: copied.ID}}}))
+	if len(result.DocumentIDs) != 1 || len(must[[]model.Document](t)(w.ListDocuments(ctx, project.ID, &folder.ID))) != 4 {
+		t.Fatalf("batch duplicate = %+v", result)
+	}
+	_, err = w.DuplicateDocument(ctx, "missing")
+	checkError(t, err, model.ErrNotFound)
+	_, err = w.DuplicateDocument(ctx, "")
+	checkError(t, err, model.ErrValidation)
+}
+
 func TestLibrarySettingsAndBatch(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Library"}))
+	project := createProject(t, w, "Library")
 	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "މާތް", Register: model.RegisterFormal}))
 	style.Instructions = "Formal style"
 	style = must[model.StyleProfile](t)(w.UpdateStyle(ctx, style, style.Version))
 	project.DefaultStyleID = &style.ID
 	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
-	entry := must[model.GlossaryEntry](t)(w.CreateGlossaryEntry(ctx, model.GlossaryEntry{Term: "ދިވެހި"}))
-	entry.Definition = "Dhivehi"
-	entry = must[model.GlossaryEntry](t)(w.UpdateGlossaryEntry(ctx, entry, entry.Version))
-	ref := must[model.ReferenceNote](t)(w.CreateReference(ctx, model.ReferenceNote{ProjectID: &project.ID, Title: "Source"}))
-	ref.Excerpt = "Reference"
-	ref = must[model.ReferenceNote](t)(w.UpdateReference(ctx, ref, ref.Version))
 	raw := must[[]byte](t)(json.Marshal(model.DocumentSnapshot{Kind: model.DocumentStory, Title: "ވާހަކަ", StyleID: &style.ID,
 		Outline: &model.StoryOutline{Plot: "Opening"}, Sections: []model.Section{{Kind: model.SectionChapter, Title: "Chapter", Body: "ދިވެހި"}},
 	}))
@@ -205,16 +279,10 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	template.Name = "Story template"
 	template = must[model.Template](t)(w.UpdateTemplate(ctx, template, template.Version))
 	doc := must[model.Document](t)(w.ApplyTemplate(ctx, model.TemplateApplication{TemplateID: template.ID, ProjectID: project.ID}))
-	if doc.Title != "ވާހަކަ" || len(must[[]model.Section](t)(w.ListSections(ctx, doc.ID))) != 1 {
+	if doc.Title != "ވާހަކަ" || doc.Kind != model.DocumentStory {
 		t.Fatal(doc)
 	}
 	if err := w.DeleteTemplate(ctx, template.ID, template.Version); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.DeleteGlossaryEntry(ctx, entry.ID, entry.Version); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.DeleteReference(ctx, ref.ID, ref.Version); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.DeleteStyle(ctx, style.ID, style.Version); err != nil {
@@ -271,12 +339,25 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	if len(*events) != before+1 || result.Operation != "batch" || len(result.DocumentIDs) != 1 || result.Versions["fontSize"] != 1 {
 		t.Fatal(result)
 	}
+	for _, removed := range []model.Command{
+		{Operation: "create_project", Project: &model.Project{Name: "Legacy"}},
+		{Operation: "delete_project", Target: &model.VersionedID{ID: project.ID, Version: project.Version}},
+		{Operation: "create_glossary_entry", Target: &model.VersionedID{ID: "x"}},
+		{Operation: "update_letter", Target: &model.VersionedID{ID: doc.ID}},
+		{Operation: "create_section", Target: &model.VersionedID{ID: doc.ID}},
+	} {
+		_, err := w.Batch(ctx, []model.Command{removed})
+		checkError(t, err, model.ErrValidation)
+	}
+	if _, err := w.GetProject(ctx, project.ID); err != nil {
+		t.Fatalf("removed operation changed the project: %v", err)
+	}
 }
 
 func TestExportDestinations(t *testing.T) {
 	ctx := t.Context()
 	w, _, dir := workspaceFixture(t)
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Exports"}))
+	project := createProject(t, w, "Exports")
 	doc := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentNote, Body: "ދިވެހި"}))
 	exports := NewExports(w, dir)
 	request := model.ExportRequest{DocumentID: doc.ID, Format: model.ExportHTML}
@@ -315,58 +396,26 @@ func TestExportDestinations(t *testing.T) {
 	}
 }
 
-func TestCustomContentTypeScopeVersionsAndAIContext(t *testing.T) {
-	w, changes, _ := workspaceFixture(t)
+func TestLegacyCustomDocumentsAndPlainAIContext(t *testing.T) {
+	w, _, _ := workspaceFixture(t)
 	ctx := t.Context()
-	project := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Research"}))
-	other := must[model.Project](t)(w.CreateProject(ctx, model.Project{Name: "Other"}))
-	item := must[model.ContentType](t)(w.CreateContentType(ctx, model.ContentType{ProjectID: &project.ID, Name: "Report"}))
-	if len(must[[]model.ContentType](t)(w.ListContentTypes(ctx, &other.ID))) != 0 {
-		t.Fatal("project-local type leaked into another project")
-	}
-	document := model.Document{ProjectID: other.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID}
-	if _, err := w.CreateDocument(ctx, document); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("cross-project creation: %v", err)
-	}
-	document.ProjectID = project.ID
-	document = must[model.Document](t)(w.CreateDocument(ctx, document))
-	if _, err := w.MoveDocument(ctx, model.DocumentMove{VersionedID: model.VersionedID{ID: document.ID, Version: document.Version}, ProjectID: other.ID}); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("cross-project move: %v", err)
-	}
-	item.ProjectID, item.Description = nil, "Summarize the findings."
-	if _, err := w.UpdateContentType(ctx, item, item.Version+1); !errors.Is(err, model.ErrConflict) {
-		t.Fatalf("stale update: %v", err)
-	}
-	item = must[model.ContentType](t)(w.UpdateContentType(ctx, item, item.Version))
-	change := (*changes)[len(*changes)-1]
-	if change.Operation != "update_content_type" || change.Versions[item.ID] != item.Version || !slices.Contains(change.ProjectIDs, project.ID) {
-		t.Fatalf("change event: %+v", change)
-	}
-	if len(must[[]model.ContentType](t)(w.ListContentTypes(ctx, &other.ID))) != 1 {
-		t.Fatal("shared type should be visible to other projects")
-	}
+	project := createProject(t, w, "Research")
+	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "Plain", Register: model.RegisterOrdinary, Instructions: "Short sentences"}))
+	// Older databases may hold custom types; documents that use them stay editable.
+	item := must[model.ContentType](t)(w.store.ContentTypes().Create(ctx, model.ContentType{ProjectID: &project.ID, Name: "Report", Description: "Legacy"}))
+	document := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID, StyleID: &style.ID}))
 	context := must[ai.WritingContext](t)((&AI{workspace: w}).writingContext(ctx, ai.Scope{ProjectID: project.ID, DocumentID: document.ID}))
-	if context.ContentType == nil || context.ContentType.Description != item.Description {
-		t.Fatalf("custom type missing from writing context: %+v", context)
+	if context.Style == nil || context.Style.ID != style.ID {
+		t.Fatalf("style missing from writing context: %+v", context)
 	}
-	scopeChange := item
-	scopeChange.ProjectID = &other.ID
-	if _, err := w.UpdateContentType(ctx, scopeChange, item.Version); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("scope change that would hide the type: %v", err)
+	document.Body = "Edited"
+	document = must[model.Document](t)(w.UpdateDocument(ctx, document, document.Version))
+	if document.Kind != model.DocumentKindCustom || document.CustomTypeID == nil {
+		t.Fatalf("legacy custom document lost its type: %+v", document)
 	}
-	if err := w.DeleteContentType(ctx, item.ID, item.Version); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("delete in-use type: %v", err)
-	}
-	document.Kind, document.CustomTypeID = model.DocumentNote, nil
-	must[model.Document](t)(w.UpdateDocument(ctx, document, document.Version))
-	if err := w.DeleteContentType(ctx, item.ID, item.Version); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.GetContentType(ctx, item.ID); !errors.Is(err, model.ErrNotFound) {
-		t.Fatalf("deleted type still visible: %v", err)
-	}
-	document.Kind, document.CustomTypeID = model.DocumentKindCustom, &item.ID
-	if _, err := w.CreateDocument(ctx, document); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("deleted type was assignable: %v", err)
+	document.Kind = model.DocumentNote
+	document = must[model.Document](t)(w.UpdateDocument(ctx, document, document.Version))
+	if document.Kind != model.DocumentNote || document.CustomTypeID != nil {
+		t.Fatalf("switching to a built-in kind must drop the legacy type: %+v", document)
 	}
 }

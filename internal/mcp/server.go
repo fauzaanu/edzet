@@ -23,7 +23,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func readTool(name string) bool {
-	return strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_")
+	return strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
 }
 
 func domainError(err error) error {

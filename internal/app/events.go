@@ -13,7 +13,12 @@ const WorkspaceChanged = "workspace:changed"
 
 type WorkspaceChangedEvent = model.WorkspaceChangedEvent
 
-type changeSet struct{ WorkspaceChangedEvent }
+type changeSet struct {
+	WorkspaceChangedEvent
+	// duplicateOf names the source document of a duplicate_document change so
+	// the vault copy keeps the source file's frontmatter.
+	duplicateOf string
+}
 
 type EventBus interface {
 	Publish(WorkspaceChangedEvent)
@@ -39,7 +44,7 @@ func NewWorkspace(s *store.Store, events EventBus) *Workspace {
 }
 
 func change(operation string) changeSet {
-	return changeSet{WorkspaceChangedEvent{Operation: operation, ProjectIDs: []string{}, DocumentIDs: []string{},
+	return changeSet{WorkspaceChangedEvent: WorkspaceChangedEvent{Operation: operation, ProjectIDs: []string{}, DocumentIDs: []string{},
 		EntityIDs: []string{}, Versions: map[string]int{}}}
 }
 
@@ -138,17 +143,6 @@ func (e *changeSet) descendants(ctx context.Context, tx *store.Store, project st
 	for _, id := range documents {
 		addID(&e.DocumentIDs, id)
 		e.entity(id, 0)
-	}
-	return nil
-}
-
-func (e *changeSet) sections(ctx context.Context, tx *store.Store, document string) error {
-	sections, err := tx.ListSections(ctx, document)
-	if err != nil {
-		return err
-	}
-	for _, s := range sections {
-		e.entity(s.ID, 0)
 	}
 	return nil
 }

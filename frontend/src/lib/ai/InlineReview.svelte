@@ -116,7 +116,7 @@
       if (!prepared) {
         const { start, end, text } = selection
         const request = {
-          target: { documentId, sectionId: '', version: document.version, selection: { start, end, text } },
+          target: { documentId, version: document.version, selection: { start, end, text } },
           scope: { projectId: document.projectId, documentId },
           action: command.action,
           language: command.action === 'translate' ? command.language : '',

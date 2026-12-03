@@ -162,61 +162,44 @@ func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM documents WHERE id = ? AND deleted_at IS NULL", doc.ID).Scan(&retained); err != nil || retained != 1 {
 		t.Fatalf("hidden document retained = %d, err = %v", retained, err)
 	}
-	if err := s.DeleteProject(ctx, p.ID, 2); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.GetProject(ctx, p.ID)
-	wantError(t, model.ErrNotFound, err)
 }
 
+// Legacy letter, outline and section rows have no editing services, but
+// snapshots still capture them so older documents keep their history.
 func TestDocumentAggregateAndImmutableHistory(t *testing.T) {
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	p := createProject(t, s, "Writing")
 	letter := createDocument(t, s, p.ID, nil, model.DocumentLetter)
-	m, err := s.GetLetter(ctx, letter.ID)
+	m, err := getLetter(ctx, s.reader(), letter.ID)
 	if err != nil || m.Variant != model.LetterOfficial {
 		t.Fatalf("letter = %+v, err = %v", m, err)
 	}
-	m.LetterDate = "2026-02-31"
-	_, err = s.UpdateLetter(ctx, m, 1)
-	wantError(t, model.ErrValidation, err)
-	m.LetterDate, m.Variant = "2026-11-27", model.LetterPersonal
-	letter, err = s.UpdateLetter(ctx, m, 1)
-	if err != nil || letter.Version != 2 {
-		t.Fatalf("version = %d, err = %v", letter.Version, err)
+	if _, err := s.db.ExecContext(ctx, "UPDATE letter_metadata SET subject = 'Keep', variant = 'personal' WHERE document_id = ?", letter.ID); err != nil {
+		t.Fatal(err)
 	}
-	_, err = s.UpdateLetter(ctx, m, 1)
-	wantError(t, model.ErrConflict, err)
+	saved, err := s.CreateSnapshot(ctx, letter.ID, letter.Version, "Letter", model.RevisionUser)
+	if err != nil || saved.Snapshot.Letter == nil || saved.Snapshot.Letter.Subject != "Keep" {
+		t.Fatalf("letter snapshot = %+v, err = %v", saved, err)
+	}
 
 	story := createDocument(t, s, p.ID, nil, model.DocumentStory)
-	story, err = s.UpdateOutline(ctx, model.StoryOutline{DocumentID: story.ID, Plot: "Plot"}, 1)
-	if err != nil || story.Version != 2 {
-		t.Fatalf("story = %+v, err = %v", story, err)
+	if _, err := s.db.ExecContext(ctx, "UPDATE story_outlines SET plot = 'Plot' WHERE document_id = ?", story.ID); err != nil {
+		t.Fatal(err)
 	}
-	chapter, story, err := s.CreateSection(ctx, model.Section{DocumentID: story.ID, Kind: model.SectionChapter, Body: "First"}, 2)
-	if err != nil || story.Version != 3 {
-		t.Fatalf("story = %+v, err = %v", story, err)
+	now := timestamp()
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO sections ("+sectionColumns+") VALUES ('chapter-1', ?, 'chapter', '', 'First', 0, ?, ?, NULL)", story.ID, now, now); err != nil {
+		t.Fatal(err)
 	}
-	revision, err := s.CreateSnapshot(ctx, story.ID, 3, "Before editing", model.RevisionUser)
+	revision, err := s.CreateSnapshot(ctx, story.ID, story.Version, "Before editing", model.RevisionUser)
 	if err != nil || len(revision.Snapshot.Sections) != 1 || revision.Snapshot.Outline.Plot != "Plot" {
 		t.Fatalf("revision = %+v, err = %v", revision, err)
 	}
-	chapter.Body = "Second"
-	story, err = s.UpdateSection(ctx, chapter, 3)
-	if err != nil || story.Version != 4 {
-		t.Fatalf("story = %+v, err = %v", story, err)
-	}
-	if _, err := s.DeleteSection(ctx, story.ID, chapter.ID, 4); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.GetSection(ctx, chapter.ID)
-	wantError(t, model.ErrNotFound, err)
-	if err := s.DeleteDocument(ctx, story.ID, 5); err != nil {
+	if err := s.DeleteDocument(ctx, story.ID, story.Version); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := s.GetRevision(ctx, revision.ID)
-	if err != nil || len(stored.Snapshot.Sections) != 1 || stored.Snapshot.Sections[0].Body != "First" || stored.Version != 3 {
+	if err != nil || len(stored.Snapshot.Sections) != 1 || stored.Snapshot.Sections[0].Body != "First" || stored.Version != story.Version {
 		t.Fatalf("stored revision = %+v, err = %v", stored, err)
 	}
 }

@@ -104,13 +104,11 @@ func TestCustomTypeSnapshotAndKindChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	letter, err := s.GetLetter(ctx, doc.ID)
+	letter, err := getLetter(ctx, s.reader(), doc.ID)
 	if err != nil || letter.Variant != model.LetterOfficial {
 		t.Fatalf("initialized letter: %+v, %v", letter, err)
 	}
-	letter.Subject = "Retain this"
-	doc, err = s.UpdateLetter(ctx, letter, doc.Version)
-	if err != nil {
+	if _, err := s.db.ExecContext(ctx, "UPDATE letter_metadata SET subject = 'Retain this' WHERE document_id = ?", doc.ID); err != nil {
 		t.Fatal(err)
 	}
 	doc.Kind = model.DocumentStory
@@ -118,7 +116,7 @@ func TestCustomTypeSnapshotAndKindChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outline, err := s.GetOutline(ctx, doc.ID); err != nil || outline.DocumentID != doc.ID {
+	if outline, err := getOutline(ctx, s.reader(), doc.ID); err != nil || outline.DocumentID != doc.ID {
 		t.Fatalf("initialized outline: %+v, %v", outline, err)
 	}
 	doc, _, err = s.RestoreRevision(ctx, model.RestoreRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version}, RevisionID: saved.ID})
@@ -129,7 +127,7 @@ func TestCustomTypeSnapshotAndKindChanges(t *testing.T) {
 	if _, err := s.UpdateDocument(ctx, doc, doc.Version); err != nil {
 		t.Fatal(err)
 	}
-	if letter, err := s.GetLetter(ctx, doc.ID); err != nil || letter.Subject != "Retain this" {
+	if letter, err := getLetter(ctx, s.reader(), doc.ID); err != nil || letter.Subject != "Retain this" {
 		t.Fatalf("retained letter: %+v, %v", letter, err)
 	}
 }

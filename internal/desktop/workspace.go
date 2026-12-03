@@ -88,6 +88,16 @@ func (s *WorkspaceService) ImportMediaBytes(filename, dataBase64 string) (string
 	return s.workspace.ImportMediaBytes(filename, dataBase64)
 }
 
+// ListMedia lists the files in the open vault's assets folder and the documents that use them.
+func (s *WorkspaceService) ListMedia(ctx context.Context) ([]model.MediaItem, error) {
+	return s.workspace.ListMedia(ctx)
+}
+
+// DeleteMedia removes a file from assets/. Referenced files need force.
+func (s *WorkspaceService) DeleteMedia(ctx context.Context, path string, force bool) error {
+	return s.workspace.DeleteMedia(ctx, path, force)
+}
+
 func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, error) {
 	return s.workspace.ListRecentFolders(ctx)
 }

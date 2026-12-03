@@ -21,6 +21,13 @@ export function DeleteFolder(id: string, version: number): $CancellablePromise<m
     return $Call.ByID(1552813069, id, version);
 }
 
+/**
+ * DeleteMedia removes a file from assets/. Referenced files need force.
+ */
+export function DeleteMedia(path: string, force: boolean): $CancellablePromise<void> {
+    return $Call.ByID(341420403, path, force);
+}
+
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(1850225750, id);
 }
@@ -51,6 +58,13 @@ export function ImportMediaBytes(filename: string, dataBase64: string): $Cancell
 
 export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
     return $Call.ByID(2152540319, projectID, parentID);
+}
+
+/**
+ * ListMedia lists the files in the open vault's assets folder and the documents that use them.
+ */
+export function ListMedia(): $CancellablePromise<model$0.MediaItem[] | null> {
+    return $Call.ByID(1002043702);
 }
 
 export function ListRecentFolders(): $CancellablePromise<string[] | null> {

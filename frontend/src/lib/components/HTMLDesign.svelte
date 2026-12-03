@@ -95,7 +95,7 @@
       const id = await assistant.startInline({
         scope: { projectId: current.projectId, documentId }, harness, model: assistant.selectedModel(harness),
         action: 'design_html', language: '', instruction,
-        target: { documentId, version: current.version, sectionId: '', selection: null },
+        target: { documentId, version: current.version, selection: null },
       })
       if (destroyed) assistant.discardInline(id)
       else runId = id

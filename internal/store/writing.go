@@ -33,12 +33,8 @@ func (s *Store) GetDocument(ctx context.Context, id string) (model.Document, err
 }
 
 func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
-	return s.ListDocumentsByType(ctx, projectID, folderID, nil)
-}
-
-func (s *Store) ListDocumentsByType(ctx context.Context, projectID string, folderID, customTypeID *string) ([]model.Document, error) {
 	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+
-		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? AND (? IS NULL OR custom_type_id = ?) ORDER BY position, id", projectID, folderID, customTypeID, customTypeID)
+		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? ORDER BY position, id", projectID, folderID)
 }
 
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
@@ -81,7 +77,7 @@ func initializeDocumentKind(ctx context.Context, tx *sql.Tx, id string, kind mod
 
 func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected int) (model.Document, error) {
 	var updated model.Document
-	err := s.editDocument(ctx, d.ID, expected, "", func(tx *sql.Tx, current model.Document) error {
+	err := s.editDocument(ctx, d.ID, expected, func(tx *sql.Tx, current model.Document) error {
 		if err := validateFolder(ctx, tx, current.ProjectID, d.FolderID); err != nil {
 			return err
 		}
@@ -115,7 +111,7 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, expected int) err
 	})
 }
 
-func (s *Store) editDocument(ctx context.Context, id string, expected int, kind model.DocumentKind, edit func(*sql.Tx, model.Document) error, updated *model.Document) error {
+func (s *Store) editDocument(ctx context.Context, id string, expected int, edit func(*sql.Tx, model.Document) error, updated *model.Document) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		current, err := getDocument(ctx, tx, id)
 		if err != nil {
@@ -123,9 +119,6 @@ func (s *Store) editDocument(ctx context.Context, id string, expected int, kind 
 		}
 		if err := checkVersion(current.Version, expected); err != nil {
 			return err
-		}
-		if kind != "" && current.Kind != kind {
-			return failure(model.ErrValidation, "operation requires a %s document", kind)
 		}
 		if err := edit(tx, current); err != nil {
 			return err
@@ -146,10 +139,6 @@ func getLetter(ctx context.Context, db reader, id string) (model.LetterMetadata,
 	return m, classify(err)
 }
 
-func (s *Store) GetLetter(ctx context.Context, id string) (model.LetterMetadata, error) {
-	return getLetter(ctx, s.reader(), id)
-}
-
 func saveLetter(ctx context.Context, tx *sql.Tx, m model.LetterMetadata) error {
 	if m.LetterDate != "" {
 		if _, err := time.Parse(time.DateOnly, m.LetterDate); err != nil {
@@ -165,31 +154,11 @@ func saveLetter(ctx context.Context, tx *sql.Tx, m model.LetterMetadata) error {
 	return err
 }
 
-func (s *Store) UpdateLetter(ctx context.Context, m model.LetterMetadata, expected int) (model.Document, error) {
-	var updated model.Document
-	err := s.editDocument(ctx, m.DocumentID, expected, model.DocumentLetter,
-		func(tx *sql.Tx, _ model.Document) error { return saveLetter(ctx, tx, m) }, &updated)
-	return updated, err
-}
-
 func getOutline(ctx context.Context, db reader, id string) (model.StoryOutline, error) {
 	var o model.StoryOutline
 	err := db.QueryRowContext(ctx, visibleDocuments+`SELECT document_id, plot, outline FROM story_outlines
 		WHERE document_id IN (SELECT id FROM visible_documents WHERE id = ?)`, id).Scan(&o.DocumentID, &o.Plot, &o.Outline)
 	return o, classify(err)
-}
-
-func (s *Store) GetOutline(ctx context.Context, id string) (model.StoryOutline, error) {
-	return getOutline(ctx, s.reader(), id)
-}
-
-func (s *Store) UpdateOutline(ctx context.Context, o model.StoryOutline, expected int) (model.Document, error) {
-	var updated model.Document
-	err := s.editDocument(ctx, o.DocumentID, expected, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		_, err := tx.ExecContext(ctx, "UPDATE story_outlines SET plot = ?, outline = ? WHERE document_id = ?", o.Plot, o.Outline, o.DocumentID)
-		return err
-	}, &updated)
-	return updated, err
 }
 
 const sectionColumns = "id, document_id, kind, title, body, position, created_at, updated_at, deleted_at"
@@ -203,49 +172,6 @@ func scanSection(row scanner) (model.Section, error) {
 func listSections(ctx context.Context, db reader, id string) ([]model.Section, error) {
 	return list(ctx, db, scanSection, visibleDocuments+"SELECT "+sectionColumns+` FROM sections
 		WHERE deleted_at IS NULL AND document_id IN (SELECT id FROM visible_documents WHERE id = ?) ORDER BY position, id`, id)
-}
-
-func (s *Store) ListSections(ctx context.Context, id string) ([]model.Section, error) {
-	return listSections(ctx, s.reader(), id)
-}
-
-func (s *Store) GetSection(ctx context.Context, id string) (model.Section, error) {
-	return scanSection(s.reader().QueryRowContext(ctx, visibleDocuments+"SELECT "+sectionColumns+` FROM sections
-		WHERE id = ? AND deleted_at IS NULL AND document_id IN (SELECT id FROM visible_documents)`, id))
-}
-
-func (s *Store) CreateSection(ctx context.Context, item model.Section, expected int) (model.Section, model.Document, error) {
-	now := timestamp()
-	item.ID, item.CreatedAt, item.UpdatedAt, item.DeletedAt = uuid.NewString(), now, now, nil
-	var updated model.Document
-	err := s.editDocument(ctx, item.DocumentID, expected, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		_, err := tx.ExecContext(ctx, "INSERT INTO sections ("+sectionColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-			item.ID, item.DocumentID, item.Kind, item.Title, item.Body, item.Position, now, now)
-		return err
-	}, &updated)
-	return item, updated, err
-}
-
-func (s *Store) UpdateSection(ctx context.Context, item model.Section, expected int) (model.Document, error) {
-	var updated model.Document
-	err := s.editDocument(ctx, item.DocumentID, expected, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		result, err := tx.ExecContext(ctx, `UPDATE sections SET kind = ?, title = ?, body = ?, position = ?, updated_at = ?
-			WHERE id = ? AND document_id = ? AND deleted_at IS NULL`,
-			item.Kind, item.Title, item.Body, item.Position, timestamp(), item.ID, item.DocumentID)
-		return requireRow(result, err)
-	}, &updated)
-	return updated, err
-}
-
-func (s *Store) DeleteSection(ctx context.Context, documentID, id string, expected int) (model.Document, error) {
-	var updated model.Document
-	err := s.editDocument(ctx, documentID, expected, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		now := timestamp()
-		result, err := tx.ExecContext(ctx, `UPDATE sections SET deleted_at = ?, updated_at = ?
-			WHERE id = ? AND document_id = ? AND deleted_at IS NULL`, now, now, id, documentID)
-		return requireRow(result, err)
-	}, &updated)
-	return updated, err
 }
 
 func requireRow(result sql.Result, err error) error {

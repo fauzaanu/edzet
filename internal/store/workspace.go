@@ -77,16 +77,6 @@ func (s *Store) UpdateProject(ctx context.Context, p model.Project, expected int
 	return updated, err
 }
 
-func (s *Store) DeleteProject(ctx context.Context, id string, expected int) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		p, err := getProject(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		return markDeleted(ctx, tx, "projects", id, p.Version, expected)
-	})
-}
-
 // Only internal table constants are passed to markDeleted.
 func markDeleted(ctx context.Context, tx *sql.Tx, table, id string, version, expected int) error {
 	if err := checkVersion(version, expected); err != nil {

@@ -23,7 +23,7 @@ func (s *Store) MoveFolder(ctx context.Context, move model.FolderMove) (model.Fo
 
 func (s *Store) MoveDocument(ctx context.Context, move model.DocumentMove) (model.Document, error) {
 	var result model.Document
-	err := s.editDocument(ctx, move.ID, move.Version, "", func(tx *sql.Tx, current model.Document) error {
+	err := s.editDocument(ctx, move.ID, move.Version, func(tx *sql.Tx, current model.Document) error {
 		if err := validateFolder(ctx, tx, move.ProjectID, move.FolderID); err != nil {
 			return err
 		}
@@ -104,68 +104,6 @@ func reorder(ctx context.Context, tx *sql.Tx, table string, versions map[string]
 	now := timestamp()
 	for position, item := range order {
 		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET position = ?, version = version + 1, updated_at = ? WHERE id = ?", position, now, item.ID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) MoveSection(ctx context.Context, move model.SectionMove) (model.Document, error) {
-	var result model.Document
-	err := s.editDocument(ctx, move.DocumentID, move.Version, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		sections, err := listSections(ctx, tx, move.DocumentID)
-		if err != nil {
-			return err
-		}
-		if move.Position < 0 || move.Position >= len(sections) {
-			return failure(model.ErrValidation, "section position out of range")
-		}
-		ids := make([]string, 0, len(sections))
-		for _, section := range sections {
-			if section.ID != move.ID {
-				ids = append(ids, section.ID)
-			}
-		}
-		if len(ids) == len(sections) {
-			return failure(model.ErrNotFound, "section not found")
-		}
-		ids = append(ids, "")
-		copy(ids[move.Position+1:], ids[move.Position:])
-		ids[move.Position] = move.ID
-		return orderSections(ctx, tx, move.DocumentID, sections, ids)
-	}, &result)
-	return result, err
-}
-
-func (s *Store) ReorderSections(ctx context.Context, order model.SectionOrder) (model.Document, error) {
-	var result model.Document
-	err := s.editDocument(ctx, order.DocumentID, order.Version, model.DocumentStory, func(tx *sql.Tx, _ model.Document) error {
-		sections, err := listSections(ctx, tx, order.DocumentID)
-		if err != nil {
-			return err
-		}
-		return orderSections(ctx, tx, order.DocumentID, sections, order.IDs)
-	}, &result)
-	return result, err
-}
-
-func orderSections(ctx context.Context, tx *sql.Tx, documentID string, sections []model.Section, ids []string) error {
-	if len(sections) != len(ids) {
-		return failure(model.ErrValidation, "order must include every section exactly once")
-	}
-	remaining := make(map[string]bool, len(sections))
-	for _, section := range sections {
-		remaining[section.ID] = true
-	}
-	for index, id := range ids {
-		if !remaining[id] {
-			return failure(model.ErrValidation, "invalid section at index %d", index)
-		}
-		delete(remaining, id)
-	}
-	now := timestamp()
-	for position, id := range ids {
-		if _, err := tx.ExecContext(ctx, "UPDATE sections SET position = ?, updated_at = ? WHERE id = ? AND document_id = ?", position, now, id, documentID); err != nil {
 			return err
 		}
 	}

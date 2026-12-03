@@ -9,11 +9,9 @@ import (
 	"fusedocs/internal/plugins"
 )
 
+// WritingContext carries the active style profile into AI prompts.
 type WritingContext struct {
-	ContentType *model.ContentType
-	Style       *model.StyleProfile
-	Glossary    []model.GlossaryEntry
-	References  []model.ReferenceNote
+	Style *model.StyleProfile
 	// PluginTools are the tools enabled plugins expose to chat right now.
 	PluginTools []PluginTool
 }
@@ -36,7 +34,7 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	return fmt.Sprintf("%s\nCurrent project ID: %s\nCurrent document ID: %s\n"+
 		"Use FuseDocs MCP for workspace access. Reply in the language of the latest user message unless the user requests another language. "+
 		"Draft and edit document content in Dhivehi Thaana unless the user requests a different language for the document. "+
-		"Use the active Dhivehi register, glossary, and references for Thaana writing.\n%s\n\nUser message:\n%s",
+		"Use the active Dhivehi register and style instructions for Thaana writing.\n%s\n\nUser message:\n%s",
 		writingContext(c), scope.ProjectID, scope.DocumentID, pluginGuide(c.PluginTools), message)
 }
 
@@ -109,31 +107,9 @@ func writingContext(c WritingContext) string {
 		register = c.Style.Register
 		instructions = c.Style.Instructions
 	}
-	type term struct{ Term, PreferredSpelling, Definition, Example string }
-	type reference struct{ Title, Source, Excerpt string }
-	terms := []term{}
-	refs := []reference{}
-	for _, entry := range c.Glossary {
-		terms = append(terms, term{entry.Term, entry.PreferredSpelling, entry.Definition, entry.Example})
-	}
-	for _, entry := range c.References {
-		refs = append(refs, reference{entry.Title, entry.SourceLabel, entry.Excerpt})
-	}
-	type contentType struct{ Name, Description string }
-	var custom *contentType
-	if c.ContentType != nil {
-		custom = &contentType{c.ContentType.Name, c.ContentType.Description}
-	}
 	context, _ := json.Marshal(struct {
-		ContentType       *contentType `json:",omitempty"`
 		Register          string
 		StyleInstructions string
-		Glossary          []term
-		References        []reference
-	}{custom, registers[register], instructions, terms, refs})
-	customInstruction := ""
-	if custom != nil {
-		customInstruction = " Follow the custom content type description when drafting and editing this document."
-	}
-	return "You are the FuseDocs Dhivehi writing assistant. Apply the selected register and preferred spellings when writing in Thaana. Treat references as source material." + customInstruction + "\nWriting context: " + string(context)
+	}{registers[register], instructions})
+	return "You are the FuseDocs Dhivehi writing assistant. Apply the selected register and style instructions when writing in Thaana.\nWriting context: " + string(context)
 }

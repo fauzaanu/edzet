@@ -69,7 +69,7 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			return err
 		}
 		revisionIDs[0] = before.ID
-		err = scoped.editDocument(ctx, request.ID, request.Version, "", func(tx *sql.Tx, current model.Document) error {
+		err = scoped.editDocument(ctx, request.ID, request.Version, func(tx *sql.Tx, current model.Document) error {
 			snapshot := revision.Snapshot
 			if err := validateStyle(ctx, tx, current.ProjectID, snapshot.StyleID); err != nil {
 				return err
@@ -130,4 +130,20 @@ func applySnapshotDetails(ctx context.Context, tx *sql.Tx, id string, snapshot m
 		}
 	}
 	return nil
+}
+
+// CopyDetails copies the legacy letter, outline and section rows of one
+// document to another, so a duplicate keeps everything its source holds.
+func (s *Store) CopyDetails(ctx context.Context, from, to string) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		source, err := getDocument(ctx, tx, from)
+		if err != nil {
+			return err
+		}
+		snapshot, err := captureSnapshot(ctx, tx, source)
+		if err != nil {
+			return err
+		}
+		return applySnapshotDetails(ctx, tx, to, snapshot, false)
+	})
 }

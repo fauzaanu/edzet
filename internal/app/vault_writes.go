@@ -289,7 +289,9 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 			return err
 		}
 	}
-	if document.CustomTypeID != nil || file.String("custom_type_id") != "" {
+	// Legacy custom types are never assigned now. Keep an existing value as
+	// written so files from older versions round-trip unchanged.
+	if document.CustomTypeID != nil {
 		if err := file.Set("custom_type_id", document.CustomTypeID); err != nil {
 			return err
 		}
@@ -333,59 +335,15 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 
 func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, event *changeSet) error {
 	switch event.Operation {
-	case "create_project", "update_project", "delete_project",
-		"create_folder", "update_folder", "move_folder", "delete_folder",
-		"create_document", "update_document", "move_document", "delete_document",
-		"apply_template", "restore_revision", "apply_inline_action",
-		"update_letter", "update_outline", "create_section", "update_section", "move_section", "delete_section", "reorder_sections", "delete_style":
+	case "create_folder", "update_folder", "move_folder", "delete_folder",
+		"create_document", "update_document", "move_document", "delete_document", "duplicate_document",
+		"apply_template", "restore_revision", "apply_inline_action", "delete_style":
 	default:
 		return nil
 	}
 	roots, err := tx.VaultRoots(ctx)
 	if err != nil {
 		return err
-	}
-	if event.Operation == "create_project" {
-		disk, err := f.open(roots[active])
-		if err != nil {
-			return err
-		}
-		project, err := tx.GetProject(ctx, event.ProjectIDs[0])
-		if err != nil {
-			return err
-		}
-		path, err := f.createCompatibilityRoot(disk, project.Name)
-		if err != nil {
-			return err
-		}
-		return tx.SetVaultRoot(ctx, project.ID, path, true)
-	}
-	if event.Operation == "update_project" {
-		return nil
-	}
-	if event.Operation == "delete_project" {
-		id := event.ProjectIDs[0]
-		managed, err := tx.IsManagedVaultRoot(ctx, id)
-		if err != nil {
-			return err
-		}
-		if !managed || id == active {
-			return invalid("an open or user-selected folder cannot be deleted as a project")
-		}
-		path := roots[id]
-		for _, other := range roots {
-			if strings.HasPrefix(other, path+string(filepath.Separator)) {
-				return invalid("this folder contains another registered workspace")
-			}
-		}
-		host, err := f.open(filepath.Dir(filepath.Dir(path)))
-		if err != nil {
-			return err
-		}
-		if err := f.remove(host, filepath.Join(compatibilityDir, filepath.Base(path))); err != nil {
-			return err
-		}
-		return tx.RemoveVaultRoot(ctx, id)
 	}
 	indexes := map[string]map[string]store.VaultEntry{}
 	existing := map[string]store.VaultEntry{}
@@ -442,7 +400,11 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 				return err
 			}
 		}
-		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID], vault.File{}); err != nil {
+		base, err := f.duplicateBase(event, row.ID, roots, existing)
+		if err != nil {
+			return err
+		}
+		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID], base); err != nil {
 			return err
 		}
 		if row.FolderID != nil && row.ProjectID == active {
@@ -450,6 +412,25 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		}
 	}
 	return nil
+}
+
+// duplicateBase parses the source file of a duplicate so the copy keeps its
+// frontmatter, such as tags and keys written by other tools. syncDocument
+// replaces identity, title and timestamps.
+func (f *fileChanges) duplicateBase(event *changeSet, id string, roots map[string]string, existing map[string]store.VaultEntry) (vault.File, error) {
+	source := existing[event.duplicateOf]
+	if event.Operation != "duplicate_document" || source.ID == "" || source.Directory || existing[id].ID != "" {
+		return vault.File{}, nil
+	}
+	disk, err := f.open(roots[source.ProjectID])
+	if err != nil {
+		return vault.File{}, err
+	}
+	data, err := checkedBytes(disk, source)
+	if err != nil {
+		return vault.File{}, err
+	}
+	return vault.Parse(source.Path, data)
 }
 
 func (f *fileChanges) deleteEntries(ctx context.Context, tx *store.Store, roots map[string]string, existing map[string]store.VaultEntry, event *changeSet) error {

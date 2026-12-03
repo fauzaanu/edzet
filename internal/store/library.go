@@ -28,20 +28,6 @@ func (s *Store) Styles() Library[model.StyleProfile] {
 		}, nil}
 }
 
-func (s *Store) Glossary() Library[model.GlossaryEntry] {
-	return Library[model.GlossaryEntry]{s, "glossary_entries", []string{"term", "preferred_spelling", "definition", "example"},
-		func(p *model.GlossaryEntry) (*model.Record, **string, []any) {
-			return &p.Record, &p.ProjectID, []any{&p.Term, &p.PreferredSpelling, &p.Definition, &p.Example}
-		}, nil}
-}
-
-func (s *Store) References() Library[model.ReferenceNote] {
-	return Library[model.ReferenceNote]{s, "reference_notes", []string{"title", "source_label", "excerpt"},
-		func(p *model.ReferenceNote) (*model.Record, **string, []any) {
-			return &p.Record, &p.ProjectID, []any{&p.Title, &p.SourceLabel, &p.Excerpt}
-		}, nil}
-}
-
 func (s *Store) Templates() Library[model.Template] {
 	return Library[model.Template]{s, "templates", []string{"name", "kind", "content_json"},
 		func(p *model.Template) (*model.Record, **string, []any) {

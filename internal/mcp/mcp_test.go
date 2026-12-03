@@ -153,19 +153,21 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("desktop could acquire standalone workspace: %v", err)
 	}
 	actual := catalog(t, httpSession)
-	const expected = `get_workspace list_projects get_project create_project update_project delete_project
+	const expected = `get_workspace list_projects get_project update_project
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
- list_documents get_document create_document import_document update_document move_document reorder_documents delete_document
- get_letter update_letter get_outline update_outline
- list_sections get_section create_section update_section move_section reorder_sections delete_section
+ list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document
  list_templates get_template create_template update_template delete_template apply_template
  list_styles get_style create_style update_style delete_style
- list_glossary get_glossary_entry create_glossary_entry update_glossary_entry delete_glossary_entry
- list_references get_reference create_reference update_reference delete_reference
- list_content_types get_content_type create_content_type update_content_type delete_content_type
- list_revisions get_revision create_snapshot restore_revision export_document get_settings update_settings batch
+ list_revisions get_revision create_snapshot restore_revision export_document
+ list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool`
+	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
+		"create_glossary_entry", "list_references", "create_content_type", "reorder_sections"} {
+		if _, ok := actual["fusedocs_"+removed]; ok {
+			t.Errorf("obsolete tool %s is still advertised", removed)
+		}
+	}
 	if len(actual) != len(strings.Fields(expected)) {
 		t.Fatalf("got %d tools", len(actual))
 	}
@@ -196,17 +198,31 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("standalone write did not reach the vault: %v", err)
 	}
 
-	var project model.Project
-	if err := json.Unmarshal(successful(t, proxySession, "create_project", `{"name":"MCP project"}`), &project); err != nil {
+	opened, err := w.OpenFolder(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changes:
+	case <-time.After(time.Second):
+		t.Fatal("opening a folder did not publish a workspace change")
+	}
+	project := opened.Workspace
+	var folder model.Folder
+	if err := json.Unmarshal(successful(t, proxySession, "create_folder", `{"projectId":"`+project.ID+`","name":"MCP folder"}`), &folder); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case event := <-changes:
-		if event.Operation != "create_project" || event.Versions[project.ID] != project.Version {
+		if event.Operation != "create_folder" || event.Versions[folder.ID] != folder.Version {
 			t.Fatalf("unexpected workspace event %+v", event)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("proxied mutation did not publish workspace change")
+	}
+	nested := call(t, proxySession, "create_folder", `{"projectId":"`+project.ID+`","name":"Nested","parentId":"`+folder.ID+`"}`)
+	if !nested.IsError || !strings.Contains(nested.Content[0].(*sdk.TextContent).Text, "cannot be nested") {
+		t.Fatal("MCP accepted a nested folder")
 	}
 	successful(t, httpSession, "get_project", `{"id":"`+project.ID+`"}`)
 	var style model.StyleProfile
@@ -314,8 +330,16 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	access, revoke := loop.Grant(t.Context(), true, nil, func(e ai.Event) { events <- e })
 	defer revoke()
 	session := overHTTP(t, access.URL, access.Token)
-	if _, ok := catalog(t, session)["fusedocs_create_project"]; ok {
-		t.Fatal("inline catalog advertises writes")
+	readOnly := catalog(t, session)
+	for _, write := range []string{"create_document", "duplicate_document", "import_media", "delete_media", "batch"} {
+		if _, ok := readOnly["fusedocs_"+write]; ok {
+			t.Fatalf("inline catalog advertises %s", write)
+		}
+	}
+	for _, read := range []string{"search_documents", "list_media", "get_document", "list_revisions"} {
+		if _, ok := readOnly["fusedocs_"+read]; !ok {
+			t.Fatalf("inline catalog lacks %s", read)
+		}
 	}
 	successful(t, session, "get_workspace", "{}")
 	for _, status := range []string{"Running", "Done"} {
@@ -345,11 +369,10 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	}
 }
 
-func TestCustomContentTypeTools(t *testing.T) {
+func TestSearchDuplicateAndMediaTools(t *testing.T) {
+	vaultDir := t.TempDir()
+	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
 	session := stdio(t, t.TempDir())
-	var project model.Project
-	var item model.ContentType
-	var doc model.Document
 	decode := func(target any, name string, args map[string]any) {
 		t.Helper()
 		raw, err := json.Marshal(args)
@@ -360,36 +383,77 @@ func TestCustomContentTypeTools(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	decode(&project, "create_project", map[string]any{"name": "Project"})
-	decode(&item, "create_content_type", map[string]any{"name": "Brief", "projectId": project.ID})
-	decode(&item, "update_content_type", map[string]any{"id": item.ID, "version": item.Version, "description": "Keep it concise", "projectId": nil})
-	var fetched model.ContentType
-	decode(&fetched, "get_content_type", map[string]any{"id": item.ID})
-	if fetched.Description != "Keep it concise" || fetched.ProjectID != nil || fetched.Version != 2 {
-		t.Fatalf("updated type: %+v", fetched)
+	failed := func(name string, args map[string]any) string {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		result := call(t, session, name, string(raw))
+		if !result.IsError {
+			t.Fatalf("%s %s should fail", name, raw)
+		}
+		return result.Content[0].(*sdk.TextContent).Text
 	}
-	var types page[model.ContentType]
-	decode(&types, "list_content_types", map[string]any{})
-	if len(types.Items) != 1 || types.Items[0].ID != item.ID {
-		t.Fatalf("listed types: %+v", types)
+	var projects page[model.Project]
+	decode(&projects, "list_projects", map[string]any{})
+	project := projects.Items[0].ID
+	var doc model.Document
+	decode(&doc, "create_document", map[string]any{"projectId": project, "kind": "note", "title": "Harbour",
+		"body": "Boats in the Lagoon.\n\n![Cover](assets/cover%20art.png)"})
+	if !strings.Contains(failed("create_document", map[string]any{"projectId": project, "kind": "note", "customTypeId": "x"}), "customTypeId") {
+		t.Fatal("create_document still accepts customTypeId")
 	}
-	decode(&doc, "create_document", map[string]any{"projectId": project.ID, "kind": "custom", "customTypeId": item.ID})
-	successful(t, session, "create_document", `{"projectId":"`+project.ID+`","kind":"note"}`)
-	var docs page[model.Document]
-	decode(&docs, "list_documents", map[string]any{"projectId": project.ID, "customTypeId": item.ID, "limit": 1})
-	if len(docs.Items) != 1 || docs.Items[0].ID != doc.ID || docs.Items[0].CustomTypeID == nil || *docs.Items[0].CustomTypeID != item.ID {
-		t.Fatalf("filtered documents: %+v", docs)
+
+	var hits page[model.DocumentMatch]
+	decode(&hits, "search_documents", map[string]any{"query": "lagoon", "limit": 5})
+	if len(hits.Items) != 1 || hits.Items[0].ID != doc.ID || !hits.Items[0].BodyMatch || !strings.Contains(hits.Items[0].Snippet, "Lagoon") {
+		t.Fatalf("search = %+v", hits)
 	}
-	decode(&doc, "update_document", map[string]any{"id": doc.ID, "version": doc.Version, "kind": "story", "customTypeId": nil})
-	var outline model.StoryOutline
-	decode(&outline, "get_outline", map[string]any{"id": doc.ID})
-	if doc.Kind != model.DocumentStory || doc.CustomTypeID != nil || outline.DocumentID != doc.ID {
-		t.Fatalf("switched document: %+v, outline: %+v", doc, outline)
+	failed("search_documents", map[string]any{"query": ""})
+
+	var copied model.Document
+	decode(&copied, "duplicate_document", map[string]any{"id": doc.ID})
+	if copied.Title != "Harbour (Copy)" || copied.Body != doc.Body {
+		t.Fatalf("duplicate = %+v", copied)
 	}
-	decode(&operationResult{}, "delete_content_type", map[string]any{"id": item.ID, "version": item.Version})
-	decode(&types, "list_content_types", map[string]any{})
-	if len(types.Items) != 0 {
-		t.Fatalf("deleted type was listed: %+v", types)
+	if raw, err := os.ReadFile(filepath.Join(vaultDir, "Harbour (Copy).fuse")); err != nil || !strings.Contains(string(raw), copied.ID) {
+		t.Fatalf("duplicate file: %v", err)
+	}
+
+	var imported mediaImport
+	decode(&imported, "import_media", map[string]any{"filename": "cover art.png", "dataBase64": base64.StdEncoding.EncodeToString([]byte("png bytes"))})
+	if imported.Path != "assets/cover art.png" || imported.Markdown != "![cover art](assets/cover%20art.png)" {
+		t.Fatalf("import = %+v", imported)
+	}
+	decode(&imported, "import_media", map[string]any{"filename": "unused.mp3", "dataBase64": base64.StdEncoding.EncodeToString([]byte("audio"))})
+	failed("import_media", map[string]any{"filename": "../escape.png", "dataBase64": "YQ=="})
+	failed("import_media", map[string]any{"filename": "script.sh", "dataBase64": "YQ=="})
+	failed("import_media", map[string]any{"filename": "big.png", "dataBase64": base64.StdEncoding.EncodeToString(make([]byte, 8<<20+3))})
+
+	var media page[model.MediaItem]
+	decode(&media, "list_media", map[string]any{})
+	if len(media.Items) != 2 || media.Items[0].Name != "cover art.png" || media.Items[0].Orphan || len(media.Items[0].DocumentIDs) != 2 ||
+		media.Items[0].Size != 9 || media.Items[0].Kind != "image" || !media.Items[1].Orphan || media.Items[1].MIME != "audio/mpeg" {
+		t.Fatalf("media = %+v", media)
+	}
+	if !strings.Contains(failed("delete_media", map[string]any{"path": "assets/cover art.png"}), "used by 2") {
+		t.Fatal("referenced media was deleted without force")
+	}
+	for _, path := range []string{"../escape.png", "assets/../Harbour.fuse", "Harbour.fuse", "assets/missing.png", "assets/sub/x.png"} {
+		failed("delete_media", map[string]any{"path": path, "force": true})
+	}
+	decode(&operationResult{}, "delete_media", map[string]any{"path": "assets/unused.mp3"})
+	decode(&operationResult{}, "delete_media", map[string]any{"path": "assets/cover art.png", "force": true})
+	decode(&media, "list_media", map[string]any{})
+	if len(media.Items) != 0 {
+		t.Fatalf("deleted media still listed: %+v", media)
+	}
+	if _, err := os.Stat(filepath.Join(vaultDir, "Harbour.fuse")); err != nil {
+		t.Fatalf("media deletion touched a document: %v", err)
+	}
+	failed("batch", map[string]any{"commands": []map[string]any{{"operation": "create_glossary_entry", "target": map[string]any{"id": "x", "version": 1}}}})
+	var event app.WorkspaceChangedEvent
+	decode(&event, "batch", map[string]any{"commands": []map[string]any{{"operation": "duplicate_document", "target": map[string]any{"id": doc.ID, "version": doc.Version}}}})
+	if len(event.DocumentIDs) != 1 {
+		t.Fatalf("batch duplicate = %+v", event)
 	}
 }
 
