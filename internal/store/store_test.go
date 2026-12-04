@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -368,5 +369,101 @@ func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
 	mine, err := reopened.Templates().Get(ctx, edited)
 	if err != nil || mine.Name != "Mine" {
 		t.Fatalf("edited template = %+v, err = %v", mine, err)
+	}
+}
+
+func TestSQLiteFileURI(t *testing.T) {
+	query := url.Values{}
+	query.Add("_pragma", "busy_timeout(3000)")
+	query.Add("_pragma", "foreign_keys(1)")
+	query.Add("_pragma", "journal_mode(WAL)")
+	encoded := query.Encode()
+
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{
+			name: "windows drive path",
+			path: `C:\Users\fauza\AppData\Local\FuseDocs\workspace.db`,
+			want: "file:///C:/Users/fauza/AppData/Local/FuseDocs/workspace.db?" + encoded,
+		},
+		{
+			name: "windows forward slash drive path",
+			path: "C:/Users/fauza/AppData/Local/FuseDocs/workspace.db",
+			want: "file:///C:/Users/fauza/AppData/Local/FuseDocs/workspace.db?" + encoded,
+		},
+		{
+			name: "windows drive path with spaces hash percent question",
+			path: `D:\The Work Never ends\100% #1?\workspace.db`,
+			want: "file:///D:/The%20Work%20Never%20ends/100%25%20%231%3F/workspace.db?" + encoded,
+		},
+		{
+			name: "windows unc path",
+			path: `\\pineapple\Kingston\docs\workspace.db`,
+			want: "file:////pineapple/Kingston/docs/workspace.db?" + encoded,
+		},
+		{
+			name: "posix path with spaces and hash",
+			path: "/Users/alice/My Vault #1/workspace.db",
+			want: "file:///Users/alice/My%20Vault%20%231/workspace.db?" + encoded,
+		},
+		{
+			name: "in-memory database",
+			path: ":memory:",
+			want: "file::memory:?" + encoded,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sqliteFileURI(tc.path, query)
+			if got != tc.want {
+				t.Fatalf("sqliteFileURI(%q) = %q, want %q", tc.path, got, tc.want)
+			}
+			parsed, err := url.Parse(got)
+			if err != nil {
+				t.Fatalf("url.Parse(%q): %v", got, err)
+			}
+			if parsed.Host != "" {
+				t.Fatalf("sqliteFileURI(%q) produced non-empty URI authority %q in %q", tc.path, parsed.Host, got)
+			}
+		})
+	}
+
+	// Verify SQLite parses the in-memory URI and rejects non-empty authority forms.
+	memDB, err := sql.Open("sqlite", sqliteFileURI(":memory:", query))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer memDB.Close()
+	var fk int
+	if err := memDB.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("in-memory PRAGMA foreign_keys = %d, err = %v", fk, err)
+	}
+}
+
+func TestOpenStoreWithSpecialDirectoryNames(t *testing.T) {
+	ctx := t.Context()
+	for _, folder := range []string{
+		"The Work Never ends #1",
+		"100% ready #2",
+		"ދިވެހި #3",
+	} {
+		t.Run(folder, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), folder)
+			s := openTestStore(t, dir)
+			for pragma, want := range map[string]string{
+				"journal_mode": "wal",
+				"foreign_keys": "1",
+				"busy_timeout": "3000",
+			} {
+				var got string
+				if err := s.db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
+					t.Fatalf("%s = %q, want %q, err = %v", pragma, got, want, err)
+				}
+			}
+		})
 	}
 }

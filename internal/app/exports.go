@@ -57,7 +57,7 @@ func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.Expo
 	}
 	result, err := s.export(ctx, request, choose, overrideCSS)
 	if err == nil {
-		result.Path = filepath.Join(dir, "exports", request.Destination)
+		result.Path = filepath.Join(dir, "exports", filepath.FromSlash(request.Destination))
 	}
 	return result, err
 }
@@ -240,11 +240,13 @@ func suggestedName(title string) string {
 }
 
 func safeRelative(path string) bool {
-	return filepath.IsLocal(path) && path == filepath.Clean(path) && path != "." &&
+	native := filepath.FromSlash(path)
+	return filepath.IsLocal(path) && native == filepath.Clean(path) && native != "." &&
 		!strings.ContainsAny(path, "\\:\x00")
 }
 
 func (s *Exports) writeWorkspaceExport(path string, data []byte) error {
+	path = filepath.FromSlash(path)
 	// The workspace owner supplied this trusted base at startup.
 	workspace, err := os.OpenRoot(s.workspaceDir)
 	if err != nil {

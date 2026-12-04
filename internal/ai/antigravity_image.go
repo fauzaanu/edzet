@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -207,6 +208,12 @@ func readACPImage(path string, profile acpProfile, session string) ([]byte, stri
 			return nil, ""
 		}
 		path = u.Path
+		if runtime.GOOS == "windows" {
+			if len(path) >= 3 && path[0] == '/' && ((path[1] >= 'A' && path[1] <= 'Z') || (path[1] >= 'a' && path[1] <= 'z')) && path[2] == ':' {
+				path = path[1:]
+			}
+			path = filepath.FromSlash(path)
+		}
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	if rasterFormat(ext) == "" {

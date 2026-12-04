@@ -51,12 +51,13 @@ func (d *Disk) Close() error { return d.root.Close() }
 
 // checked rejects traversal and symlinks even if they resolve inside the root.
 func (d *Disk) checked(path string) (fs.FileInfo, error) {
-	if !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path {
+	native := filepath.FromSlash(path)
+	if !filepath.IsLocal(path) || native == "." || filepath.Clean(path) != native {
 		return nil, fmt.Errorf("invalid vault path %q", path)
 	}
 	var name string
 	var info fs.FileInfo
-	for _, part := range strings.Split(path, string(filepath.Separator)) {
+	for _, part := range strings.Split(native, string(filepath.Separator)) {
 		name = filepath.Join(name, part)
 		var err error
 		info, err = d.root.Lstat(name)
@@ -78,10 +79,11 @@ func (d *Disk) Read(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("expected a regular file: %s", path)
 	}
-	return d.root.ReadFile(path)
+	return d.root.ReadFile(filepath.FromSlash(path))
 }
 
 func (d *Disk) Write(path string, data []byte, create bool) error {
+	native := filepath.FromSlash(path)
 	mode := fs.FileMode(0600)
 	info, err := d.checked(path)
 	switch {
@@ -96,7 +98,7 @@ func (d *Disk) Write(path string, data []byte, create bool) error {
 		}
 		return fmt.Errorf("expected a regular file: %s", path)
 	}
-	temp := filepath.Join(filepath.Dir(path), ".fusedocs-write-"+uuid.NewString())
+	temp := filepath.Join(filepath.Dir(native), ".fusedocs-write-"+uuid.NewString())
 	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -109,9 +111,9 @@ func (d *Disk) Write(path string, data []byte, create bool) error {
 	if create {
 		// A hard link publishes a new name atomically without replacing a file
 		// created by another editor since the name was selected.
-		return d.root.Link(temp, path)
+		return d.root.Link(temp, native)
 	}
-	return d.root.Rename(temp, path)
+	return d.root.Rename(temp, native)
 }
 
 func (d *Disk) Mkdir(path string) error {
@@ -121,7 +123,7 @@ func (d *Disk) Mkdir(path string) error {
 		}
 		return err
 	}
-	return d.root.Mkdir(path, 0755)
+	return d.root.Mkdir(filepath.FromSlash(path), 0755)
 }
 
 func (d *Disk) Rename(from, to string) error {
@@ -129,23 +131,25 @@ func (d *Disk) Rename(from, to string) error {
 	if err != nil {
 		return err
 	}
+	nativeFrom := filepath.FromSlash(from)
+	nativeTo := filepath.FromSlash(to)
 	if target, err := d.checked(to); err == nil {
 		// Case-only renames on case-insensitive volumes resolve to the same
 		// entry. Distinct hard links still count as occupied destinations.
-		if !strings.EqualFold(from, to) || !os.SameFile(source, target) {
+		if !strings.EqualFold(nativeFrom, nativeTo) || !os.SameFile(source, target) {
 			return fs.ErrExist
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return d.root.Rename(from, to)
+	return d.root.Rename(nativeFrom, nativeTo)
 }
 
 func (d *Disk) Remove(path string) error {
 	if _, err := d.checked(path); err != nil {
 		return err
 	}
-	return d.root.Remove(path)
+	return d.root.Remove(filepath.FromSlash(path))
 }
 
 func (d *Disk) PurgeStaged(path string) error {
@@ -217,7 +221,7 @@ func (d *Disk) Key(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return d.fileKey(path, info), nil
+	return d.fileKey(filepath.FromSlash(path), info), nil
 }
 
 func (d *Disk) Scan() ([]Entry, error) {

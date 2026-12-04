@@ -154,7 +154,7 @@ func (d *Disk) OpenMedia(name string) (*os.File, MediaType, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, MediaType{}, os.ErrNotExist
 	}
-	file, err := d.root.Open(name)
+	file, err := d.root.Open(filepath.FromSlash(name))
 	if err != nil {
 		return nil, MediaType{}, err
 	}

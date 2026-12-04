@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"fusedocs/internal/model"
@@ -101,13 +102,11 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 		return nil, err
 	}
 
-	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-	query := dsn.Query()
+	query := url.Values{}
 	for _, pragma := range []string{"busy_timeout(3000)", "foreign_keys(1)", "journal_mode(WAL)"} {
 		query.Add("_pragma", pragma)
 	}
-	dsn.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := sql.Open("sqlite", sqliteFileURI(path, query))
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +132,47 @@ func restrictMode(path string, directory bool) error {
 		return os.Chmod(path, 0600)
 	}
 	return fmt.Errorf("unexpected workspace file type: %s", path)
+}
+
+// sqliteFileURI builds a SQLite URI DSN per https://www.sqlite.org/uri.html.
+// Windows drive paths require a leading slash (file:///C:/...) so SQLite does
+// not parse the drive letter as a URI authority, and UNC paths require an
+// empty authority (file:////server/share/...) because SQLite rejects any
+// authority other than "" or "localhost".
+func sqliteFileURI(path string, query url.Values) string {
+	rawQuery := query.Encode()
+	if path == ":memory:" {
+		return (&url.URL{Scheme: "file", Opaque: ":memory:", RawQuery: rawQuery}).String()
+	}
+	slashed := filepath.ToSlash(path)
+	if hasWindowsDrivePrefix(slashed) || strings.HasPrefix(slashed, `\\`) {
+		slashed = strings.ReplaceAll(slashed, `\`, "/")
+	}
+	u := url.URL{Scheme: "file", RawQuery: rawQuery}
+	switch {
+	case strings.HasPrefix(slashed, "//"):
+		u.Path = slashed
+	case strings.HasPrefix(slashed, "/"):
+		u.Path = slashed
+	case hasWindowsDrivePrefix(slashed):
+		u.Path = "/" + slashed
+	default:
+		u.OmitHost = true
+		u.Path = slashed
+	}
+	return u.String()
+}
+
+func hasWindowsDrivePrefix(path string) bool {
+	if len(path) < 2 {
+		return false
+	}
+	drive := path[0]
+	isAlpha := (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')
+	if !isAlpha || path[1] != ':' {
+		return false
+	}
+	return len(path) == 2 || path[2] == '/' || path[2] == '\\'
 }
 
 func (s *Store) Close() error { return s.db.Close() }
