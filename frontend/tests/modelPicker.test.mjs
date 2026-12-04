@@ -45,6 +45,8 @@ let modelPickerStore
 let assistantStore
 let ModelPickerComponent
 let renderSvelte
+let ThinkingComponent
+let MCPActivityComponent
 
 before(async () => {
   server = await createServer({
@@ -63,6 +65,8 @@ before(async () => {
   const assistantMod = await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')
   const componentMod = await server.ssrLoadModule('/src/lib/components/ModelPicker.svelte')
   const svelteServer = await server.ssrLoadModule('svelte/server')
+  ThinkingComponent = (await server.ssrLoadModule('/src/lib/ai/Thinking.svelte')).default
+  MCPActivityComponent = (await server.ssrLoadModule('/src/lib/ai/MCPActivity.svelte')).default
 
   modelPickerStore = storeMod.modelPicker
   assistantStore = assistantMod.assistant
@@ -329,4 +333,30 @@ test('ModelPicker SSR renders trigger pill with active model, effort tag, and ze
   assert.ok(html.includes('Extra'))
   assert.equal(html.includes('▸'), false)
   assert.equal(html.includes('▼'), false)
+})
+
+test('Thinking renders a collapsed disclosure with a measured duration and no raw chevron glyphs', () => {
+  const { html } = renderSvelte(ThinkingComponent, {
+    props: { text: 'Private chain of reasoning', live: false, duration: 4 },
+  })
+  assert.ok(html.includes('Thought for 4s'))
+  assert.ok(html.includes('aria-expanded="false"'))
+  assert.equal(html.includes('Private chain of reasoning'), false)
+  assert.equal(html.includes('▸'), false)
+  assert.equal(html.includes('▼'), false)
+
+  const live = renderSvelte(ThinkingComponent, { props: { text: '', live: true } }).html
+  assert.ok(live.includes('Thinking…'))
+})
+
+test('MCP activity renders a compact tool pill with status and keeps arguments collapsed', () => {
+  const { html } = renderSvelte(MCPActivityComponent, {
+    props: { call: { kind: 'mcp', callId: 'c1', toolName: 'fusedocs_update_document', status: 'Running',
+      arguments: '{"id":"doc-1","apiKey":"sk-live-secret"}' } },
+  })
+  assert.ok(html.includes('fusedocs_update_document'))
+  assert.ok(html.includes('Running'))
+  assert.ok(html.includes('aria-expanded="false"'))
+  assert.equal(html.includes('sk-live-secret'), false)
+  assert.equal(html.includes('{"id"'), false)
 })

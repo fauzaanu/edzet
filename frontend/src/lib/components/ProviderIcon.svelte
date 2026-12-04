@@ -14,30 +14,36 @@
     colored?: boolean
   } = $props()
 
-  const gradientId = $props.id()
+  const uid = $props.id()
+  const gradientId = `${uid}-gradient`
+  const maskId = `${uid}-mask`
 </script>
 
 {#if provider === 'favorites'}
   <Star {size} strokeWidth={1.9} fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
 {:else if provider === 'antigravity'}
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    {#if colored}
-      <defs>
+    <defs>
+      {#if colored}
         <linearGradient id={gradientId} x1="4" y1="20" x2="20" y2="4" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stop-color="#2c64c7" />
           <stop offset="55%" stop-color="#4e8df5" />
           <stop offset="100%" stop-color="#7aaeff" />
         </linearGradient>
-      </defs>
-    {/if}
+      {/if}
+      <!-- Cut the inner arch out so the glyph sits cleanly on any surface. -->
+      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+        <rect width="24" height="24" fill="#fff" />
+        <path
+          d="M12 9.1c-1.1 0-1.98.66-2.66 2.1l-.78 1.72c1.05-.6 2.2-.92 3.44-.92s2.39.32 3.44.92l-.78-1.72C13.98 9.76 13.1 9.1 12 9.1Z"
+          fill="#000"
+        />
+      </mask>
+    </defs>
     <path
       d="M12 3.2c.85 0 1.55.52 1.98 1.38l5.84 12.1c.58 1.2-.22 2.52-1.45 2.52-.85 0-1.58-.48-2.05-1.26-.88-1.48-2.4-2.36-4.32-2.36s-3.44.88-4.32 2.36c-.47.78-1.2 1.26-2.05 1.26-1.23 0-2.03-1.32-1.45-2.52l5.84-12.1C10.45 3.72 11.15 3.2 12 3.2Z"
       fill={colored ? `url(#${gradientId})` : 'currentColor'}
-    />
-    <path
-      d="M12 9.1c-1.1 0-1.98.66-2.66 2.1l-.78 1.72c1.05-.6 2.2-.92 3.44-.92s2.39.32 3.44.92l-.78-1.72C13.98 9.76 13.1 9.1 12 9.1Z"
-      fill="var(--elevated, #17181b)"
-      opacity={colored ? 0.9 : 0.85}
+      mask={`url(#${maskId})`}
     />
   </svg>
 {:else if provider === 'claude'}

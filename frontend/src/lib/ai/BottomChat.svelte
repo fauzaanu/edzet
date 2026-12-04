@@ -1,18 +1,31 @@
 <script lang="ts">
-  import { ArrowUp, FileText, Image as ImageIcon, Paperclip, Plus, Square, X } from '@lucide/svelte'
+  import { ArrowUp, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import ModelPicker from '../components/ModelPicker.svelte'
+  import ProviderIcon from '../components/ProviderIcon.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant, type Activity } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
+  import { modelPicker } from '../stores/modelPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { providers, type HarnessId } from './providers'
   import RunActivity from './RunActivity.svelte'
 
   type FileLabel = Pick<ChatAttachment, 'name' | 'kind'>
-  type Message = ChatMessage & { files?: FileLabel[]; activity?: Activity[]; error?: string }
+  type Message = ChatMessage & {
+    files?: FileLabel[]
+    activity?: Activity[]
+    error?: string
+    /** Who answered, for the assistant identity line. */
+    harness?: HarnessId
+    model?: string
+    /** Epoch milliseconds. */
+    at?: number
+    /** Measured thinking seconds by activity index. */
+    thoughts?: (number | null)[]
+  }
   type Conversation = {
     messages: Message[]
     sessions: Partial<Record<HarnessId, string>>
@@ -22,6 +35,8 @@
     staging?: boolean
     runId?: string
     harness?: HarnessId
+    model?: string
+    thoughts?: (number | null)[]
     error?: string
   }
 
@@ -34,11 +49,13 @@
   let requestedHeight = $state(readHeight())
   const height = $derived(Math.max(minHeight, Math.min(requestedHeight, maxHeight)))
   let resizeStart: { y: number; height: number; pointer: number } | undefined
+  let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
   let timeline = $state<HTMLDivElement>()
   let modelPickerRef = $state<ReturnType<typeof ModelPicker>>()
   let follow = true
   let dragging = $state(false)
+  let now = $state(Date.now())
 
   let conversations = $state<Record<string, Conversation>>({})
   const scope: Scope = $derived({
@@ -48,12 +65,26 @@
   const key = $derived('fusedocs.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
   const conversation = $derived(conversations[key])
   const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
+  const scopeLabel = $derived(studio.document
+    ? studio.document.title.trim() || 'Untitled'
+    : studio.folder?.name || studio.project?.name || '')
+  const placeholder = $derived(studio.document ? 'Ask about this document…' : 'Ask about this vault…')
+  const busy = $derived(!!conversation?.runId || !!conversation?.pending || !!conversation?.staging)
+  const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0))
 
   $effect(() => {
     const activeProvider = assistant.defaultProvider
     if (open && activeProvider && !assistant.models[activeProvider]) {
       void assistant.discover(activeProvider)
     }
+  })
+
+  // Keep relative timestamps fresh while the dock is visible.
+  $effect(() => {
+    if (!open) return
+    now = Date.now()
+    const timer = setInterval(() => { now = Date.now() }, 30_000)
+    return () => clearInterval(timer)
   })
 
   $effect(() => {
@@ -75,11 +106,15 @@
       if (!result.settled) continue
       const error = result.error || (result.status === 'cancelled' ? 'Stopped' : '')
       if (result.text || error || result.activity.length) {
-        thread.messages = [...thread.messages, { role: 'assistant', text: result.text,
-          activity: $state.snapshot(result.activity), error }].slice(-50)
+        thread.messages = [...thread.messages, {
+          role: 'assistant', text: result.text, activity: $state.snapshot(result.activity), error,
+          harness: thread.harness, model: thread.model, at: Date.now(),
+          thoughts: thread.thoughts?.length ? $state.snapshot(thread.thoughts) : undefined,
+        }].slice(-50)
       }
       const id = thread.runId
       thread.runId = undefined
+      thread.thoughts = []
       save(storageKey, thread)
       assistant.discardInline(id)
     }
@@ -122,6 +157,7 @@
   function beginResize(event: PointerEvent) {
     if (event.button !== 0) return
     resizeStart = { y: event.clientY, height, pointer: event.pointerId }
+    resizing = true
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -131,6 +167,7 @@
   }
 
   function endResize() {
+    resizing = false
     if (!resizeStart) return
     resizeStart = undefined
     rememberHeight()
@@ -274,6 +311,14 @@
     return recent.reverse()
   }
 
+  /** A short, friendly name for the model that answers this turn. */
+  function modelName(harness: HarnessId): string {
+    const selection = modelPicker.activeSelection()
+    const label = selection.harness === harness ? selection.modelLabel : ''
+    if (label && label !== 'Default') return label
+    return providers.find(item => item.id === harness)?.label ?? harness
+  }
+
   async function send() {
     const thread = conversation
     const storageKey = key
@@ -300,8 +345,12 @@
         message: text, attachments: files, history: harness === 'openrouter' ? history(thread.messages) : [],
       })
       thread.harness = harness
+      thread.model = modelName(harness)
+      thread.thoughts = []
       thread.runId = id
-      thread.messages = [...thread.messages, { role: 'user', text, files: files.map(({ name, kind }) => ({ name, kind })) }].slice(-50)
+      thread.messages = [...thread.messages, {
+        role: 'user', text, files: files.map(({ name, kind }) => ({ name, kind })), at: Date.now(),
+      }].slice(-50)
       thread.text = ''
       thread.files = []
       if (key === storageKey) follow = true
@@ -311,6 +360,14 @@
     } finally {
       thread.pending = false
     }
+  }
+
+  function measureThought(index: number, seconds: number) {
+    const thread = conversation
+    if (!thread?.runId) return
+    const thoughts = thread.thoughts ?? []
+    thoughts[index] = seconds
+    thread.thoughts = Array.from(thoughts, value => value ?? null)
   }
 
   function composerKey(event: KeyboardEvent) {
@@ -326,46 +383,99 @@
       if (!event.repeat) modelPickerRef?.toggle()
     }
   }
+
+  function relative(at: number | undefined, current: number): string {
+    if (!at) return ''
+    const seconds = Math.max(0, Math.round((current - at) / 1000))
+    if (seconds < 45) return 'Just now'
+    const minutes = Math.round(seconds / 60)
+    if (minutes < 60) return `${minutes}m ago`
+    const hours = Math.round(minutes / 60)
+    if (hours < 24) return `${hours}h ago`
+    const days = Math.round(hours / 24)
+    if (days < 7) return `${days}d ago`
+    return new Date(at).toLocaleDateString('en', { month: 'short', day: 'numeric' })
+  }
+
+  function fullTime(at: number | undefined) {
+    return at ? new Date(at).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' }) : undefined
+  }
 </script>
 
 <svelte:window bind:innerHeight={viewportHeight} onkeydown={windowKeydown} />
 
-<section id="bottom-chat" class="bottom-chat" aria-label="AI Chat" hidden={!open} style:--chat-height={height + 'px'}>
+<section id="bottom-chat" class="bottom-chat" class:resizing aria-label="AI Chat" hidden={!open} style:--chat-height={height + 'px'}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
   <div class="resize" role="separator" tabindex="0" aria-label="Chat height" aria-orientation="horizontal"
+    title="Drag to resize chat"
     aria-valuemin={minHeight} aria-valuemax={maxHeight} aria-valuenow={height}
     onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize} onlostpointercapture={endResize}></div>
-  <header>
-    <strong>Chat</strong>
+  <header class="chat-header">
+    <div class="heading">
+      <h2>Chat</h2>
+      {#if scopeLabel}
+        <span class="scope" title={(studio.document ? 'Document: ' : 'Vault: ') + scopeLabel}>
+          {#if studio.document}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
+          {:else}<Folder size={12} strokeWidth={1.9} aria-hidden="true" />{/if}
+          <bdi dir="auto">{scopeLabel}</bdi>
+        </span>
+      {/if}
+    </div>
     <div class="header-actions">
-      <button class="ghost" title="New conversation" disabled={!!conversation?.runId || conversation?.pending || conversation?.staging} onclick={newChat}><Plus size={14} /> New</button>
-      <button class="ghost icon" title="Close chat" aria-label="Close chat" onclick={onclose}><X size={16} /></button>
+      <button type="button" class="ghost sm" title="New conversation" disabled={busy} onclick={newChat}>
+        <Plus size={14} strokeWidth={2} aria-hidden="true" /> New
+      </button>
+      <button type="button" class="ghost sm icon" title="Close chat" aria-label="Close chat" onclick={onclose}>
+        <X size={16} strokeWidth={1.9} aria-hidden="true" />
+      </button>
     </div>
   </header>
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keep the scrollable timeline keyboard reachable in WebKit.) -->
   <div class="timeline" bind:this={timeline} role="log" aria-label="Conversation" aria-live="off" tabindex="0"
     onscroll={() => { if (timeline) follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48 }}>
-    {#each conversation?.messages ?? [] as message}
-      <article class:user={message.role === 'user'} aria-label={message.role === 'user' ? 'You' : 'Assistant'}>
-        {#if message.files?.length}
-          <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
+    <div class="thread">
+      {#if !conversation?.messages.length && !(run && !run.settled)}
+        <div class="empty">
+          <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
+          <p>{studio.document ? 'Ask about this document' : 'Ask about this vault'}</p>
+          <span>Draft, rewrite, translate or review with AI.</span>
+        </div>
+      {/if}
+      {#each conversation?.messages ?? [] as message}
+        {#if message.role === 'user'}
+          <article class="message user" aria-label="You">
+            <div class="bubble" title={fullTime(message.at)}>
+              {#if message.files?.length}
+                <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
+              {/if}
+              {#if message.text}<p class="user-text" dir="auto">{message.text}</p>{/if}
+              {#if message.error}<p class="error" dir="auto">{message.error}</p>{/if}
+            </div>
+          </article>
+        {:else}
+          <article class="message assistant" aria-label="Assistant">
+            {@render identity(message.harness, message.model, message.at)}
+            {#if message.activity?.length}
+              <RunActivity items={message.activity} live={false} durations={message.thoughts} />
+            {/if}
+            {#if message.files?.length}
+              <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
+            {/if}
+            {#if message.text}<div class="reply"><MarkdownContent text={message.text} /></div>{/if}
+            {#if message.error}<p class="error" dir="auto">{message.error}</p>{/if}
+          </article>
         {/if}
-        {#if message.activity?.length}<RunActivity items={message.activity} live={false} />{/if}
-        {#if message.text}
-          {#if message.role === 'user'}<p class="user-text" dir="auto">{message.text}</p>
-          {:else}<MarkdownContent text={message.text} />{/if}
-        {/if}
-        {#if message.error}<p class="error" dir="auto">{message.error}</p>{/if}
-      </article>
-    {/each}
-    {#if run && !run.settled}
-      <article aria-label="Assistant">
-        <RunActivity items={run.activity} live />
-        {#if run.text}<MarkdownContent text={run.text} />{/if}
-        {#if run.connectionError || run.error}<p role="alert" class="error" dir="auto">{run.connectionError || run.error}</p>{/if}
-      </article>
-    {/if}
+      {/each}
+      {#if run && !run.settled}
+        <article class="message assistant" aria-label="Assistant" aria-busy="true">
+          {@render identity(conversation?.harness, conversation?.model, undefined)}
+          <RunActivity items={run.activity} live={!run.text} durations={conversation?.thoughts ?? []} onmeasure={measureThought} />
+          {#if run.text}<div class="reply"><MarkdownContent text={run.text} /></div>{/if}
+          {#if run.connectionError || run.error}<p role="alert" class="error" dir="auto">{run.connectionError || run.error}</p>{/if}
+        </article>
+      {/if}
+    </div>
   </div>
 
   {#if conversation}
@@ -387,24 +497,24 @@
       <div class="grow">
         <div aria-hidden="true">{conversation.text + '\u200b'}</div>
         <textarea bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
-          aria-label="Chat message" placeholder="Ask anything… attach PDFs, screenshots, or reference your document"
+          aria-label="Chat message" {placeholder}
           onkeydown={composerKey} readonly={conversation.pending}></textarea>
       </div>
       {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       <div class="composer-actions">
-        <button class="ghost icon" type="button" aria-label="Attach files" title="Attach files"
+        <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
           disabled={conversation.staging || conversation.pending || !!conversation.runId} onclick={pickFiles}>
-          <Paperclip size={17} />
+          <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
         </button>
         <div class="send-actions">
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
           {#if run && !run.settled}
-            <button class="send" type="button" aria-label="Stop" title="Stop" disabled={run.stopRequested}
-              onclick={() => void assistant.stop(run.id)}><Square size={14} fill="currentColor" /></button>
+            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
+              onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
           {:else}
-            <button class="send" type="submit" aria-label="Send" title="Send"
-              disabled={conversation.staging || conversation.pending || studio.switching || (!conversation.text.trim() && !conversation.files.length)}>
-              <ArrowUp size={17} strokeWidth={2.5} />
+            <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
+              disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
+              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           {/if}
         </div>
@@ -412,6 +522,17 @@
     </form>
   {/if}
 </section>
+
+{#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined)}
+  {@const label = model || (harness ? providers.find(item => item.id === harness)?.label : '') || 'Assistant'}
+  <div class="identity">
+    <span class="avatar" aria-hidden="true">
+      {#if harness}<ProviderIcon provider={harness} size={16} />{:else}<Sparkles size={14} strokeWidth={1.9} />{/if}
+    </span>
+    <span class="model" dir="auto">{label}</span>
+    {#if at}<time datetime={new Date(at).toISOString()} title={fullTime(at)}>{relative(at, now)}</time>{/if}
+  </div>
+{/snippet}
 
 {#snippet fileLabel(file: FileLabel)}
   <span class="file-label" title={file.name}>
@@ -422,19 +543,22 @@
 
 <style>
   .bottom-chat {
+    --column: 720px;
     position: relative;
     block-size: var(--chat-height);
     min-block-size: 0;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    padding: 8px clamp(12px, 3vw, 36px) 10px;
+    grid-template-rows: 40px minmax(0, 1fr) auto;
+    padding: 0 0 12px;
     background: var(--chrome);
-    border-block-start: 1px solid var(--bezel);
+    border-block-start: 1px solid var(--line);
   }
+
+  /* Resize grip: a quiet 36x4 handle on a 12px hit area. */
   .resize {
     position: absolute;
-    z-index: 1;
-    inset: -4px 0 auto;
+    z-index: 2;
+    inset: -6px 0 auto;
     block-size: 12px;
     display: grid;
     place-items: center;
@@ -444,53 +568,157 @@
   .resize::after {
     content: '';
     inline-size: 36px;
-    block-size: 3px;
-    border-radius: 4px;
+    block-size: 4px;
+    border-radius: 2px;
     background: var(--field-line);
+    opacity: 0;
+    transition: opacity 160ms var(--ease), background-color 120ms var(--ease);
   }
-  .resize:hover::after, .resize:focus-visible::after { background: var(--quiet); }
-  header, .timeline, .composer {
-    inline-size: 100%;
-    max-inline-size: 850px;
-    justify-self: center;
+  .bottom-chat:hover .resize::after { opacity: .7; }
+  .resize:hover::after, .resizing .resize::after { opacity: 1; background: var(--quiet); }
+  .resize:focus-visible { outline: none; }
+  .resize:focus-visible::after { opacity: 1; background: var(--accent-solid); box-shadow: 0 0 0 2px var(--focus-ring); }
+
+  /* Header: opaque, 40px, title + scope on the left, actions on the right. */
+  .chat-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-inline-size: 0;
+    padding-inline: 16px 8px;
+    background: var(--chrome);
   }
-  header, .header-actions, .composer-actions, .send-actions, .file-chip, .file-label {
+  .heading, .header-actions, .scope, .identity, .composer-actions, .send-actions, .file-chip, .file-label {
     display: flex;
     align-items: center;
   }
-  header, .composer-actions { justify-content: space-between; }
-  header { padding-inline: 6px 2px; min-block-size: 32px; font-size: .8125rem; }
-  header button { min-block-size: 26px; padding-inline: 8px; color: var(--muted); font-size: .8125rem; }
-  header button:hover:not(:disabled) { color: var(--ink); }
-  .header-actions, .send-actions { gap: 5px; }
-  .timeline { overflow: auto; overscroll-behavior: contain; padding: 4px 4px 8px; }
-  article { margin-block-end: 10px; overflow-wrap: anywhere; }
-  article.user {
-    margin-inline-start: auto;
-    inline-size: fit-content;
-    max-inline-size: 88%;
-    padding: 6px 10px;
-    border-radius: 12px 12px 4px 12px;
-    background: var(--selection);
+  .heading { gap: 10px; min-inline-size: 0; }
+  h2 { flex: none; margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.35; }
+  .scope {
+    gap: 5px;
+    min-inline-size: 0;
+    max-inline-size: 22rem;
+    block-size: 22px;
+    padding-inline: 7px 8px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
   }
-  .user-text { white-space: pre-wrap; margin: 0; }
-  .composer {
+  .scope :global(svg) { flex: none; color: var(--quiet); }
+  .scope bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header-actions { flex: none; gap: 2px; }
+  .header-actions button { color: var(--muted); }
+  .header-actions button:hover:not(:disabled) { color: var(--ink); }
+  .header-actions button.sm:not(.icon) { padding-inline: 8px 10px; gap: 4px; }
+
+  /* Timeline: full-width scroller, centered 720px reading column. */
+  .timeline {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-inline: 16px;
+    mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 calc(100% - 8px), transparent);
+    scrollbar-width: thin;
+    scrollbar-color: var(--field-line) transparent;
+  }
+  .timeline:focus-visible { outline-offset: -2px; }
+  .thread {
+    inline-size: 100%;
+    max-inline-size: var(--column);
+    margin-inline: auto;
+    min-block-size: 100%;
+    padding-block: 16px 24px;
     display: grid;
-    gap: 4px;
-    padding: 8px 8px 8px;
-    border-radius: 14px;
-    border: 1px solid var(--field-line);
-    background: var(--paper);
-    box-shadow: var(--raise-2);
-    transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+    align-content: start;
+    gap: 20px;
   }
-  .composer.dragging { border-color: var(--accent); background: var(--selection); }
+  .thread:has(> .empty:only-child) { align-content: center; }
+  .message { min-inline-size: 0; overflow-wrap: anywhere; }
+  .message.user { display: flex; justify-content: flex-end; }
+  .bubble {
+    display: grid;
+    gap: 6px;
+    max-inline-size: 80%;
+    padding: 8px 14px;
+    border-radius: 16px;
+    border-end-end-radius: 4px;
+    background: var(--pill);
+    color: var(--ink);
+  }
+  .user-text { margin: 0; white-space: pre-wrap; font-size: 14.5px; line-height: 1.55; }
+  .user-text:dir(rtl) { font-family: var(--writing-font); }
+  .message.assistant { display: grid; gap: 8px; }
+  .identity { gap: 8px; min-block-size: 20px; color: var(--muted); font-size: var(--fs-12); }
+  .avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: 20px;
+    block-size: 20px;
+    color: var(--muted);
+  }
+  .model { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  time { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  time::before { content: '·'; margin-inline-end: 8px; color: var(--quiet); }
+
+  /* Assistant reply typography: 14.5px / 1.6 editorial body. */
+  .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
+  .reply :global(.markdown-content > :last-child) { margin-block-end: 0; }
+  .reply :global(.markdown-content p) { margin-block: 0 .7em; }
+  .reply :global(.markdown-content :is(ul, ol)) { margin-block: 0 .7em; }
+  .reply :global(.markdown-content :is(h1, h2, h3, h4, h5, h6)) { margin-block: 1.1em .4em; letter-spacing: 0; }
+  .reply :global(.markdown-content h1) { font-size: 1.3em; }
+  .reply :global(.markdown-content h2) { font-size: 1.18em; }
+  .reply :global(.markdown-content h3) { font-size: 1.06em; }
+  .reply :global(.markdown-content :is(h4, h5, h6)) { font-size: 1em; }
+  .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: .84em; }
+  .reply :global(.markdown-content pre) { background: var(--surface); border-radius: 10px; font-size: 12.5px; }
+
+  .empty {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    padding-block: 8px;
+    color: var(--muted);
+    text-align: center;
+  }
+  .empty :global(svg) { color: var(--accent); margin-block-end: 4px; }
+  .empty p { margin: 0; color: var(--ink); font-size: var(--fs-control); font-weight: 500; }
+  .empty span { color: var(--quiet); font-size: var(--fs-12); }
+
+  /* Composer: one elevated 12px card with a 32px control row. */
+  .composer {
+    inline-size: calc(100% - 32px);
+    max-inline-size: var(--column);
+    justify-self: center;
+    display: grid;
+    gap: 2px;
+    padding: 8px 8px 8px 12px;
+    border-radius: var(--r-card);
+    border: 1px solid var(--bezel);
+    background: var(--elevated);
+    box-shadow: var(--raise-1), 0 4px 14px -6px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 50%));
+    transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+  }
+  .composer:focus-within {
+    border-color: var(--accent-solid);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-solid) 20%, transparent), var(--raise-1);
+  }
+  .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
   .grow { position: relative; min-inline-size: 0; }
   .grow div, .grow textarea {
-    padding: 3px 6px;
-    min-block-size: 2rem;
-    max-block-size: min(6rem, calc(var(--chat-height) - 145px));
+    padding: 4px 2px 2px;
+    min-block-size: 2.1rem;
+    max-block-size: min(8rem, calc(var(--chat-height) - 160px));
     font: inherit;
+    font-size: 14.5px;
+    line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -502,30 +730,45 @@
     block-size: 100%;
     display: block;
     resize: none;
+    border: 0;
+    border-radius: 0;
     background: transparent;
   }
+  .grow textarea:dir(rtl) { font-family: var(--writing-font); }
+  .grow textarea:hover { border-color: transparent; }
   .grow textarea:focus-visible { outline: none; }
-  .composer:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px var(--selection), var(--raise-2); }
-  .files { display: flex; flex-wrap: wrap; gap: 4px; min-inline-size: 0; }
-  .composer .files { max-block-size: 44px; overflow: auto; }
-  .file-chip, .file-label { border-radius: 7px; min-inline-size: 0; }
-  .file-chip { background: var(--surface); border: 1px solid var(--bezel); max-inline-size: 15rem; }
-  .file-label { padding: 2px 5px; gap: 5px; color: var(--muted); font-size: .82rem; }
-  .file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-chip button { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
-  .send-actions { min-inline-size: 0; }
+  .composer-actions { justify-content: space-between; min-block-size: 32px; gap: 8px; }
+  .attach { margin-inline-start: -4px; color: var(--muted); }
+  .attach:hover:not(:disabled) { color: var(--ink); }
+  .send-actions { gap: 6px; min-inline-size: 0; }
   .send {
-    padding: 0;
-    inline-size: 31px;
-    block-size: 31px;
-    min-block-size: 0;
     flex: none;
+    inline-size: 32px;
+    block-size: 32px;
+    min-block-size: 0;
+    padding: 0;
     border-radius: 50%;
+    background: var(--surface);
+    color: var(--quiet);
+  }
+  .send:disabled { background: var(--surface); color: var(--quiet); }
+  .send.ready:not(:disabled) {
     background: var(--accent-solid);
     color: var(--on-accent);
-    box-shadow: var(--raise-1);
+    box-shadow: 0 1px 2px light-dark(rgb(16 24 40 / 14%), rgb(0 0 0 / 40%)), inset 0 1px 0 rgb(255 255 255 / 14%);
   }
-  .send:hover:not(:disabled) { background: var(--accent-solid); filter: brightness(1.08); }
-  .send:disabled { background: var(--pill); color: var(--quiet); box-shadow: none; opacity: 1; }
-  .error { margin: 0; font-size: .86rem; }
+  .send.ready:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-solid) 90%, #000); }
+  .send.stop { background: var(--ink); color: var(--paper); }
+  .send.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 85%, transparent); }
+  .send.stop:disabled { background: var(--surface); color: var(--quiet); }
+
+  .files { display: flex; flex-wrap: wrap; gap: 4px; min-inline-size: 0; }
+  .composer .files { max-block-size: 52px; overflow: auto; padding-block: 2px 4px; }
+  .file-chip, .file-label { border-radius: var(--r-chip); min-inline-size: 0; }
+  .file-chip { background: var(--surface); max-inline-size: 15rem; }
+  .file-label { padding: 2px 6px; gap: 5px; color: var(--muted); font-size: var(--fs-12); }
+  .bubble .file-label { background: color-mix(in srgb, var(--elevated) 60%, transparent); }
+  .file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-chip button { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
+  .error { margin: 0; font-size: var(--fs-13); }
 </style>

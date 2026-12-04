@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronDown, ChevronUp, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
+  import { Check, ChevronDown, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import {
     filterModelEntries,
@@ -40,6 +40,15 @@
   let highlightedIndex = $state(0)
   let inspectedKey = $state<string | null>(null)
   let refreshing = $state(false)
+  /** Shortcut hints follow keyboard navigation and hide again on pointer movement. */
+  let keyboardNav = $state(false)
+
+  const railLabels: Record<HarnessId, string> = {
+    antigravity: 'Agy',
+    codex: 'Codex',
+    claude: 'Claude',
+    openrouter: 'OR',
+  }
 
   const active = $derived(modelPicker.activeSelection())
   const entriesByHarness = $derived(modelPicker.entriesByHarness())
@@ -55,6 +64,8 @@
     }),
   )
   const visibleEntries = $derived(filtered.entries)
+  /** Provider glyphs only help when one list mixes providers. */
+  const showRowIcons = $derived(activeTab === 'favorites' || filtered.isCrossProviderFallback)
 
   const inspectedEntry = $derived.by(() => {
     if (inspectedKey) {
@@ -103,6 +114,7 @@
     const initialTab: PickerTab = active.harness ?? providers[0].id
     activeTab = initialTab
     query = ''
+    keyboardNav = false
     inspectedKey = active.entry ? rowKey(active.entry) : `${initialTab}:`
     open = true
     for (const provider of providers) {
@@ -223,6 +235,7 @@
       const entry = visibleEntries[action.index]
       if (entry) selectModel(entry)
     } else if (action.type === 'moveHighlight') {
+      keyboardNav = true
       highlightedIndex = action.nextIndex
       const target = visibleEntries[action.nextIndex]
       if (target) inspectedKey = rowKey(target)
@@ -263,7 +276,7 @@
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
       const placeAbove = above >= 220 || above >= below
-      const availHeight = Math.max(160, Math.min(410, placeAbove ? above : below))
+      const availHeight = Math.max(160, Math.min(360, placeAbove ? above : below))
       panel.style.maxHeight = availHeight + 'px'
 
       const { width, height } = panel.getBoundingClientRect()
@@ -335,7 +348,7 @@
     <span class="trigger-model">AI Setup</span>
   {/if}
   <span class="trigger-chevron" aria-hidden="true">
-    {#if open}<ChevronUp size={13} strokeWidth={2} />{:else}<ChevronDown size={13} strokeWidth={2} />{/if}
+    <ChevronDown size={13} strokeWidth={2} />
   </span>
 </button>
 
@@ -362,7 +375,8 @@
           title="Favorites"
           onclick={() => selectTab('favorites')}
         >
-          <ProviderIcon provider="favorites" size={17} active={activeTab === 'favorites'} />
+          <span class="rail-icon"><ProviderIcon provider="favorites" size={18} active={activeTab === 'favorites'} /></span>
+          <span class="rail-label">Fav</span>
         </button>
 
         <div class="rail-divider" aria-hidden="true"></div>
@@ -381,16 +395,17 @@
             title={providerTooltip(item.id, item.label)}
             onclick={() => selectTab(item.id)}
           >
-            <ProviderIcon provider={item.id} size={17} colored={ready || isSelectedTab} />
-            <span class="status-dot" class:ready aria-hidden="true"></span>
+            <span class="rail-icon"><ProviderIcon provider={item.id} size={20} colored={ready || isSelectedTab} /></span>
+            <span class="rail-label">{railLabels[item.id]}</span>
           </button>
         {/each}
       </div>
 
       <!-- Column 2: Searchable Model List -->
-      <div class="model-column">
+      <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
+      <div class="model-column" onpointermove={() => { keyboardNav = false }}>
         <div class="search-bar">
-          <Search size={14} strokeWidth={1.85} class="search-icon" aria-hidden="true" />
+          <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
           <input
             bind:this={searchInput}
             bind:value={query}
@@ -404,7 +419,7 @@
             aria-expanded={open}
             aria-controls={listId}
             aria-activedescendant={activeDescendantId}
-            oninput={() => { highlightedIndex = 0 }}
+            oninput={() => { highlightedIndex = 0; keyboardNav = true }}
           />
           {#if query}
             <button
@@ -419,7 +434,8 @@
           {/if}
         </div>
 
-        <div class="model-list" bind:this={listContainer} id={listId} role="listbox" aria-label="Models">
+        <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
+          aria-label="Models">
           {#if filtered.isCrossProviderFallback}
             <div class="list-hint">Matches across all providers</div>
           {/if}
@@ -446,7 +462,7 @@
             <div class="empty-state">
               {#if activeTab === 'favorites' && !query.trim()}
                 <p>No favorite models yet.</p>
-                <span>Click the star on any model to pin it here.</span>
+                <span>Star any model to pin it here.</span>
               {:else}
                 <p>No matching models found.</p>
                 {#if query.trim()}
@@ -478,15 +494,12 @@
                   aria-selected={isCurrent}
                   onclick={() => selectModel(entry)}
                 >
-                  <span class="row-icon">
-                    <ProviderIcon provider={entry.harness} size={15} colored={ready} />
-                  </span>
-                  <span class="row-label" dir="auto">{entry.label}</span>
-                  {#if isCurrent}
-                    <span class="active-check" aria-label="Selected">
-                      <Check size={13} strokeWidth={2.3} aria-hidden="true" />
+                  {#if showRowIcons}
+                    <span class="row-icon">
+                      <ProviderIcon provider={entry.harness} size={14} colored={ready} />
                     </span>
                   {/if}
+                  <span class="row-label" dir="auto">{entry.label}</span>
                 </button>
 
                 <div class="row-trailing">
@@ -504,8 +517,15 @@
                   {#if !ready}
                     <span class="status-pill">Setup</span>
                   {:else if shortcut}
-                    <kbd class="shortcut-pill">{shortcut}</kbd>
+                    <kbd class="shortcut-hint">{shortcut}</kbd>
                   {/if}
+                  <span class="check-slot">
+                    {#if isCurrent}
+                      <span class="active-check" aria-label="Selected">
+                        <Check size={14} strokeWidth={2.4} aria-hidden="true" />
+                      </span>
+                    {/if}
+                  </span>
                 </div>
               </div>
             {/each}
@@ -516,7 +536,7 @@
       <!-- Column 3: Thinking Level Options -->
       <aside class="thinking-column" aria-label="Thinking Level">
         <div class="thinking-header">
-          <span class="thinking-title">Thinking Level</span>
+          <span class="thinking-title">Thinking</span>
           {#if inspectedEntry}
             <span class="thinking-model" dir="auto" title={inspectedEntry.label}>{inspectedEntry.shortLabel}</span>
           {/if}
@@ -536,7 +556,7 @@
               >
                 <span>{THINKING_LABELS[level]}</span>
                 {#if selectedLevel}
-                  <Check size={13} strokeWidth={2.3} class="thinking-check" aria-hidden="true" />
+                  <Check size={14} strokeWidth={2.4} class="thinking-check" aria-hidden="true" />
                 {/if}
               </button>
             {/each}
@@ -569,7 +589,7 @@
               disabled={refreshing}
               onclick={() => void refreshModels()}
             >
-              <RefreshCw size={12} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
+              <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
             </button>
           {/if}
         {/if}
@@ -581,7 +601,7 @@
         title="Open AI Setup"
         onclick={() => { closePicker(false); onsetup() }}
       >
-        <SlidersHorizontal size={12} aria-hidden="true" />
+        <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>AI Setup</span>
       </button>
     </footer>
@@ -589,39 +609,41 @@
 {/if}
 
 <style>
+  /* Trigger: 28px surface pill in the composer row. */
   .picker-trigger {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     min-block-size: 28px;
+    block-size: 28px;
     max-inline-size: min(19rem, 52vw);
-    padding: 3px 9px 3px 8px;
-    border: 1px solid var(--bezel);
+    padding: 0 8px 0 9px;
+    border: 1px solid transparent;
     border-radius: 999px;
-    background: var(--elevated);
-    box-shadow: var(--raise-1);
+    background: var(--surface);
     color: var(--ink);
-    font-size: .8125rem;
+    font-size: var(--fs-13);
     font-weight: 500;
     line-height: 1.25;
   }
   .picker-trigger:hover:not(:disabled) {
-    background: var(--hover);
-    border-color: var(--field-line);
+    background: color-mix(in srgb, var(--ink) 7%, var(--surface));
   }
   .picker-trigger[aria-expanded="true"] {
     background: var(--selection);
-    border-color: var(--focus-ring);
+    color: var(--ink);
   }
+  .picker-trigger:disabled { color: var(--quiet); }
   .trigger-icon, .trigger-chevron {
     display: inline-flex;
     align-items: center;
     flex: none;
   }
   .trigger-chevron {
-    color: var(--muted);
-    margin-inline-start: 1px;
+    color: var(--quiet);
+    transition: transform 160ms var(--ease);
   }
+  .picker-trigger[aria-expanded="true"] .trigger-chevron { transform: rotate(180deg); color: var(--accent); }
   .trigger-model {
     min-inline-size: 0;
     overflow: hidden;
@@ -631,37 +653,37 @@
   .trigger-effort {
     flex: none;
     padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--pill);
+    border-radius: var(--r-chip);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
     color: var(--muted);
-    font-size: .6875rem;
-    font-weight: 550;
+    font-size: var(--fs-11);
+    font-weight: 500;
     line-height: 1.35;
   }
 
+  /* Popover: opaque elevated card that clearly lifts off the dock. */
   .model-picker-popover {
     position: fixed;
     inset: auto;
     margin: 0;
     padding: 0;
-    inline-size: min(560px, calc(100vw - 16px));
+    inline-size: min(584px, calc(100vw - 16px));
+    max-block-size: 360px;
     min-block-size: 0;
     display: grid;
     grid-template-rows: minmax(0, 1fr) auto;
     overflow: hidden;
     color: var(--ink);
-    background: color-mix(in srgb, var(--elevated) 92%, transparent);
-    backdrop-filter: blur(24px) saturate(170%);
-    border: 1px solid var(--field-line);
-    border-radius: 12px;
-    box-shadow: var(--sheen), var(--raise-3);
+    background: var(--elevated);
+    border: 0;
+    border-radius: var(--r-card);
+    box-shadow: var(--sheen), var(--raise-popover);
   }
 
   .picker-columns {
     display: grid;
-    grid-template-columns: 46px minmax(0, 1fr) 168px;
-    min-block-size: 250px;
-    max-block-size: 356px;
+    grid-template-columns: 56px minmax(0, 1fr) 176px;
+    min-block-size: 0;
     overflow: hidden;
   }
 
@@ -670,63 +692,58 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     padding: 8px 0;
     border-inline-end: 1px solid var(--line);
-    background: color-mix(in srgb, var(--chrome) 65%, transparent);
     overflow-y: auto;
+    scrollbar-width: none;
   }
   .rail-divider {
-    inline-size: 22px;
+    inline-size: 24px;
     block-size: 1px;
-    margin-block: 2px;
+    margin-block: 3px;
     background: var(--line);
     flex: none;
   }
   .rail-item {
     position: relative;
-    inline-size: 34px;
-    block-size: 34px;
-    min-block-size: 34px;
+    flex: none;
+    display: grid;
+    grid-template-rows: 20px auto;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    inline-size: 44px;
+    block-size: 38px;
+    min-block-size: 0;
     padding: 0;
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: transparent;
     color: var(--muted);
   }
-  .rail-item:hover {
-    background: var(--hover);
-    color: var(--ink);
+  .rail-icon { display: inline-grid; place-items: center; inline-size: 20px; block-size: 20px; }
+  .rail-label {
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 12px;
+    letter-spacing: .01em;
+    color: var(--quiet);
   }
-  .rail-item.active {
-    background: var(--selection);
-    color: var(--ink);
-  }
-  .rail-item.active::after {
+  .rail-item:hover:not(.active) { background: var(--hover); color: var(--ink); }
+  .rail-item:hover .rail-label { color: var(--muted); }
+  .rail-item.active { background: var(--selection); color: var(--accent); }
+  .rail-item.active .rail-label { color: var(--accent); font-weight: 600; }
+  .rail-item.active::before {
     content: '';
     position: absolute;
-    inset-inline-end: -5px;
-    inset-block: 7px;
-    inline-size: 2.5px;
-    border-radius: 99px;
-    background: var(--accent);
+    inset-inline-start: -6px;
+    inset-block: 10px;
+    inline-size: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent-solid);
   }
-  .rail-item.unavailable:not(.active) {
-    opacity: 0.55;
-  }
-  .status-dot {
-    position: absolute;
-    inset-inline-end: 4px;
-    inset-block-end: 4px;
-    inline-size: 5px;
-    block-size: 5px;
-    border-radius: 50%;
-    background: var(--quiet);
-    opacity: 0.55;
-  }
-  .status-dot.ready {
-    background: var(--success);
-    opacity: 1;
-  }
+  .rail-item.unavailable .rail-icon { opacity: .4; }
+  .rail-item.unavailable.active .rail-icon { opacity: .7; }
 
   /* Column 2: Search + Model List */
   .model-column {
@@ -739,115 +756,89 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 8px 10px;
-    border-block-end: 1px solid var(--line);
-  }
-  .search-bar::after {
-    content: '';
-    position: absolute;
-    inset-inline: 10px;
-    inset-block-end: -1px;
-    block-size: 1.5px;
-    background: var(--accent);
-    opacity: 0;
-    transition: opacity 120ms ease-out;
-    pointer-events: none;
-  }
-  .search-bar:focus-within::after {
-    opacity: 1;
+    padding: 8px 8px 4px;
   }
   .search-bar :global(.search-icon) {
-    flex: none;
+    position: absolute;
+    inset-inline-start: 18px;
     color: var(--quiet);
+    pointer-events: none;
   }
   .search-bar input {
     flex: 1;
     min-inline-size: 0;
-    padding: 2px 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    block-size: 32px;
+    min-block-size: 32px;
+    padding: 0 30px 0 32px;
+    border: 1px solid transparent;
+    border-radius: var(--r-control);
+    background: var(--surface);
     color: var(--ink);
-    font-size: .84rem;
-    box-shadow: none;
+    font-size: var(--fs-13);
   }
   .search-bar input:focus-visible {
-    outline: none;
-    box-shadow: none;
+    border-color: var(--accent-solid);
+    box-shadow: var(--ring);
   }
   .clear-search {
-    inline-size: 20px;
-    block-size: 20px;
-    min-block-size: 20px;
+    position: absolute;
+    inset-inline-end: 13px;
+    inline-size: 22px;
+    block-size: 22px;
+    min-block-size: 22px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--muted);
   }
-  .clear-search:hover {
-    background: var(--hover);
-    color: var(--ink);
-  }
+  .clear-search:hover { background: var(--hover); color: var(--ink); }
 
   .model-list {
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 6px;
+    padding: 4px 8px 8px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
   .list-hint {
-    padding: 2px 8px 4px;
+    padding: 4px 8px;
     color: var(--quiet);
-    font-size: .72rem;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
 
   .model-row {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
-    min-block-size: 32px;
+    block-size: 32px;
     padding-inline-end: 6px;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     transition: background-color 80ms ease-out;
   }
-  .model-row:hover {
-    background: var(--hover);
-  }
-  .model-row.highlighted {
-    background: var(--tree-active);
-  }
-  .model-row.current:not(.highlighted) {
-    background: color-mix(in srgb, var(--selection) 65%, transparent);
-  }
-  .model-row.unavailable {
-    opacity: 0.65;
-  }
+  .model-row:hover, .model-list.keyboard .model-row.highlighted { background: var(--hover); }
+  .model-row.unavailable .model-select { color: var(--muted); }
 
   .model-select {
     flex: 1;
     min-inline-size: 0;
-    min-block-size: 30px;
+    block-size: 32px;
+    min-block-size: 32px;
     justify-content: flex-start;
     gap: 8px;
-    padding: 4px 6px 4px 8px;
-    border-radius: 7px;
+    padding: 0 6px 0 10px;
+    border-radius: var(--r-control);
     background: transparent;
-    font-size: .835rem;
-    font-weight: 450;
+    font-size: var(--fs-13);
+    font-weight: 400;
     text-align: start;
   }
-  .model-select:hover:not(:disabled) {
-    background: transparent;
-  }
-  .model-row.current .model-select {
-    font-weight: 550;
-  }
+  .model-select:hover:not(:disabled) { background: transparent; }
+  .model-select:focus-visible { outline-offset: -2px; }
   .row-icon {
     display: inline-flex;
     align-items: center;
@@ -859,132 +850,131 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .active-check {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    color: var(--accent);
-  }
 
   .row-trailing {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex: none;
   }
   .star-toggle {
-    inline-size: 22px;
-    block-size: 22px;
-    min-block-size: 22px;
+    inline-size: 24px;
+    block-size: 24px;
+    min-block-size: 24px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--quiet);
     opacity: 0;
     transition: opacity 90ms ease-out, color 90ms ease-out, background-color 90ms ease-out;
   }
   .model-row:hover .star-toggle,
-  .model-row.highlighted .star-toggle,
+  .model-list.keyboard .model-row.highlighted .star-toggle,
   .star-toggle:focus-visible,
   .star-toggle.starred {
     opacity: 1;
   }
-  .star-toggle:hover {
-    background: var(--hover);
-    color: var(--ink);
+  .star-toggle:hover { background: var(--hover); color: var(--ink); }
+  .star-toggle.starred { color: var(--warning); }
+  .star-toggle[aria-pressed="true"] { background: transparent; }
+
+  .shortcut-hint {
+    min-inline-size: 22px;
+    font-family: var(--ui-font);
+    font-size: var(--fs-11);
+    font-weight: 500;
+    color: var(--quiet);
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    transition: opacity 90ms ease-out;
   }
-  .star-toggle.starred {
+  .model-row:hover .shortcut-hint,
+  .model-list.keyboard .model-row.highlighted .shortcut-hint { opacity: 1; }
+  .check-slot {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 16px;
+    flex: none;
+  }
+  .active-check {
+    display: inline-flex;
     color: var(--accent);
   }
-
-  .shortcut-pill {
+  .status-pill {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    min-inline-size: 26px;
-    padding: 1px 5px;
+    block-size: 18px;
+    padding-inline: 6px;
     border-radius: 5px;
-    border: 1px solid var(--line);
-    background: var(--pill);
+    background: var(--surface);
     color: var(--muted);
-    font-size: .6875rem;
-    font-weight: 500;
-    line-height: 1.35;
-    font-variant-numeric: tabular-nums;
-  }
-  .status-pill {
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: var(--pill);
-    color: var(--muted);
-    font-size: .6875rem;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
 
   .unavailable-card {
-    margin: 4px 2px 6px;
-    padding: 10px;
-    border-radius: 8px;
-    border: 1px solid var(--line);
+    margin: 4px 0 6px;
+    padding: 10px 12px;
+    border-radius: var(--r-control);
     background: var(--surface);
     display: grid;
     gap: 8px;
-    font-size: .8rem;
+    font-size: var(--fs-12);
+    line-height: 1.45;
     color: var(--muted);
   }
   .setup-inline {
     justify-self: start;
-    min-block-size: 26px;
-    padding: 3px 9px;
-    border-radius: 6px;
+    min-block-size: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
     background: var(--elevated);
-    border: 1px solid var(--bezel);
+    box-shadow: var(--raise-1);
     color: var(--ink);
-    font-size: .78rem;
+    font-size: var(--fs-12);
   }
   .empty-state {
-    padding: 24px 12px;
+    padding: 20px 12px;
     text-align: center;
     display: grid;
     gap: 6px;
     place-items: center;
     color: var(--muted);
-    font-size: .82rem;
+    font-size: var(--fs-13);
   }
-  .empty-state span {
-    color: var(--quiet);
-    font-size: .76rem;
-  }
+  .empty-state span { color: var(--quiet); font-size: var(--fs-12); }
   .reset-search {
-    min-block-size: 26px;
-    padding: 2px 10px;
-    border-radius: 6px;
-    background: var(--pill);
-    font-size: .78rem;
+    min-block-size: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: var(--fs-12);
   }
 
   /* Column 3: Thinking Level */
   .thinking-column {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
+    align-content: start;
     min-inline-size: 0;
     min-block-size: 0;
+    padding-block-start: 8px;
     border-inline-start: 1px solid var(--line);
-    background: color-mix(in srgb, var(--chrome) 45%, transparent);
   }
   .thinking-header {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    padding: 10px 12px 9px;
-    border-block-end: 1px solid var(--line);
+    block-size: 32px;
+    padding: 0 14px 0 16px;
+    line-height: 32px;
     min-inline-size: 0;
   }
   .thinking-title {
-    color: var(--muted);
-    font-size: .78rem;
-    font-weight: 550;
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 600;
     white-space: nowrap;
   }
   .thinking-model {
@@ -993,44 +983,35 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--quiet);
-    font-size: .74rem;
-    font-weight: 500;
+    font-size: var(--fs-12);
   }
   .thinking-list {
-    padding: 6px;
+    padding: 4px 8px 8px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     overflow-y: auto;
   }
   .thinking-option {
-    inline-size: 100%;
-    min-block-size: 30px;
-    justify-content: space-between;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    font-size: .825rem;
-    font-weight: 450;
-  }
-  .thinking-option:hover {
-    background: var(--hover);
-    color: var(--ink);
-  }
-  .thinking-option.selected {
-    background: var(--selection);
-    color: var(--ink);
-    font-weight: 550;
-  }
-  .thinking-option :global(.thinking-check) {
-    color: var(--accent);
     flex: none;
+    inline-size: 100%;
+    block-size: 32px;
+    min-block-size: 32px;
+    justify-content: space-between;
+    padding: 0 6px 0 8px;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 400;
   }
+  .thinking-option:hover { background: var(--hover); color: var(--ink); }
+  .thinking-option:focus-visible { outline-offset: -2px; }
+  .thinking-option :global(.thinking-check) { color: var(--accent); flex: none; }
   .thinking-note {
     padding: 6px 8px 2px;
     color: var(--quiet);
-    font-size: .72rem;
+    font-size: var(--fs-11);
     line-height: 1.35;
   }
 
@@ -1040,27 +1021,29 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 10px;
+    block-size: 36px;
+    padding: 0 6px 0 12px;
     border-block-start: 1px solid var(--line);
-    background: color-mix(in srgb, var(--chrome) 75%, transparent);
-    font-size: .76rem;
+    background: var(--surface);
+    font-size: var(--fs-12);
     color: var(--muted);
   }
   .footer-status {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     min-inline-size: 0;
   }
   .footer-dot {
-    inline-size: 6px;
-    block-size: 6px;
+    inline-size: 7px;
+    block-size: 7px;
     border-radius: 50%;
     background: var(--quiet);
     flex: none;
   }
   .footer-dot.ready {
     background: var(--success);
+    box-shadow: 0 0 0 3px var(--success-tint);
   }
   .footer-label {
     overflow: hidden;
@@ -1068,65 +1051,63 @@
     white-space: nowrap;
   }
   .footer-icon-btn {
-    inline-size: 22px;
-    block-size: 22px;
-    min-block-size: 22px;
-    padding: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--muted);
-  }
-  .footer-icon-btn:hover:not(:disabled) {
-    background: var(--hover);
-    color: var(--ink);
-  }
-  .footer-setup-btn {
+    inline-size: 24px;
+    block-size: 24px;
     min-block-size: 24px;
-    padding: 2px 8px;
-    border-radius: 6px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--quiet);
+  }
+  .footer-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .footer-setup-btn {
+    min-block-size: 28px;
+    block-size: 28px;
+    padding: 0 10px;
+    gap: 6px;
+    border-radius: 7px;
     background: transparent;
     color: var(--muted);
-    font-size: .76rem;
+    font-size: var(--fs-12);
     font-weight: 500;
   }
-  .footer-setup-btn:hover {
-    background: var(--hover);
-    color: var(--ink);
-  }
+  .footer-setup-btn:hover { background: var(--hover); color: var(--ink); }
   :global(.spinning) {
     animation: model-picker-spin 0.8s linear infinite;
   }
   @keyframes model-picker-spin {
     to { transform: rotate(360deg); }
   }
+  @media (prefers-reduced-motion: reduce) {
+    .trigger-chevron { transition: none; }
+  }
 
   @media (max-width: 500px) {
     .picker-columns {
-      grid-template-columns: 42px minmax(0, 1fr);
+      grid-template-columns: 52px minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr) auto;
-      max-block-size: 380px;
     }
     .thinking-column {
       grid-column: 2;
+      padding-block-start: 0;
       border-inline-start: 0;
       border-block-start: 1px solid var(--line);
     }
-    .thinking-header {
-      padding: 6px 10px;
-    }
+    .thinking-header { padding: 0 10px; }
     .thinking-list {
       flex-direction: row;
       flex-wrap: wrap;
       gap: 4px;
-      padding: 6px 8px;
+      padding: 4px 8px 8px;
     }
     .thinking-option {
       inline-size: auto;
-      min-block-size: 26px;
+      block-size: 28px;
+      min-block-size: 28px;
       gap: 5px;
-      padding: 2px 8px;
-      border: 1px solid var(--line);
-      font-size: .76rem;
+      padding: 0 10px;
+      background: var(--surface);
+      font-size: var(--fs-12);
     }
   }
 </style>
