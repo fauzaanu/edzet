@@ -149,8 +149,14 @@
             <PaperThumbnail body={template.content?.body ?? ''} ratio={TILE_RATIO} fontSize={5.6} lines={18} />
             <span class="tile-name" dir="auto">{template.name}</span>
           </button>
-          <button class="tile-edit" type="button" disabled={busy} title="Edit template"
-            aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
+          <div class="tile-actions">
+            <button class="tile-edit" type="button" disabled={busy} title="Edit template"
+              aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
+            {#if layout === 'grid'}
+              <button class="tile-edit tile-delete" type="button" disabled={busy} title="Delete template"
+                aria-label={'Delete template · ' + template.name} onclick={() => edit(template, true)}><Trash2 size={13} strokeWidth={1.75} /></button>
+            {/if}
+          </div>
         </div>
       {/each}
     </div>
@@ -238,7 +244,7 @@
   .tile-open:focus-visible { outline: none; }
   .tile-open:focus-visible :global(.paper-thumbnail) { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
   .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail),
-  .tile:has(.tile-open:hover:not(:disabled)) .tile-edit {
+  .tile:has(.tile-open:hover:not(:disabled)) .tile-actions {
     transform: translateY(-2px);
   }
   .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
@@ -273,10 +279,15 @@
   .blank:hover:not(:disabled) .plus { color: var(--on-accent); background: var(--accent-solid); }
   .blank:disabled .plus { color: var(--quiet); background: var(--surface); }
 
-  .tile-edit {
+  .tile-actions {
     position: absolute;
     inset-block-start: 6px;
     inset-inline-end: 6px;
+    display: flex;
+    gap: 4px;
+    transition: transform 150ms var(--ease);
+  }
+  .tile-edit {
     inline-size: 24px;
     min-block-size: 24px;
     padding: 0;
@@ -285,12 +296,13 @@
     background: var(--elevated);
     box-shadow: var(--raise-1);
     opacity: 0;
-    transition: opacity 120ms var(--ease), transform 150ms var(--ease), color 120ms var(--ease);
+    transition: opacity 120ms var(--ease), color 120ms var(--ease);
   }
   .tile:is(:hover, :focus-within) .tile-edit { opacity: 1; }
   .tile-edit:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, var(--elevated)); }
+  .tile-delete:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--elevated)); }
 
   .toolbar-gap { flex: 1; }
   .danger-text { color: var(--danger); }
-  @media (prefers-reduced-motion: reduce) { .plus, .tile-edit { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .plus, .tile-edit, .tile-actions { transition: none; } }
 </style>

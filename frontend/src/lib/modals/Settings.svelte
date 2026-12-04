@@ -1,14 +1,27 @@
 <script lang="ts">
-  import { tick } from 'svelte'
-  import { Eye, Film, Minus, Monitor, Moon, Music, Pencil, Plus, RefreshCw, Sun, Trash2, Upload } from '@lucide/svelte'
+  import { tick, type Snippet } from 'svelte'
+  import {
+    ChevronLeft, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
+    Sparkles, Sun, Trash2, Type, Upload,
+  } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
   import { workspace, type MediaItem } from '../api/workspace'
+  import { useModal } from '../components/Modal.svelte'
   import { fonts, importedFonts, uiFonts, validFontName } from '../editor/fonts.svelte'
   import { encodeMediaPath } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { t, type Message } from '../i18n.svelte'
+
+  const sections = [
+    { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'editor', label: 'Editor', icon: PenLine },
+    { id: 'fonts', label: 'Fonts', icon: Type },
+    { id: 'media', label: 'Media', icon: ImageIcon },
+    { id: 'skills', label: 'Skills', icon: Sparkles },
+  ] as const
+  type Section = (typeof sections)[number]['id']
 
   const themes = [
     { id: 'light', icon: Sun },
@@ -21,12 +34,47 @@
   ] as const
   type Metric = (typeof metrics)[number]['key']
 
+  // Settings asks the shared App modal for the 800x560 two-pane layout.
+  const modal = useModal()
+  $effect(() => {
+    if (!modal) return
+    modal.size = 'wide'
+    modal.flush = true
+    return () => { modal.size = undefined; modal.flush = false }
+  })
+
+  const tabsId = $props.id()
+  let section = $state<Section>('appearance')
+  let pane = $state<HTMLDivElement>()
+  let tabButtons: Record<string, HTMLButtonElement> = {}
+
+  async function choose(next: Section, focus = false) {
+    if (section !== next) {
+      section = next
+      await tick()
+      pane?.scrollTo({ top: 0 })
+    }
+    if (focus) tabButtons[next]?.focus()
+  }
+
+  function navKey(event: KeyboardEvent) {
+    const index = sections.findIndex(item => item.id === section)
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      void choose(sections[event.key === 'Home' ? 0 : sections.length - 1].id, true)
+    } else if (step) {
+      event.preventDefault()
+      void choose(sections[(index + step + sections.length) % sections.length].id, true)
+    }
+  }
+
   let adding = $state(false)
   let importing = $state(false)
   let customName = $state('')
   let fontError = $state<Message>()
   let nameInput = $state<HTMLInputElement>()
-  let picker: HTMLInputElement
+  let picker = $state<HTMLInputElement>()
   const busy = $derived(settings.saving || importing)
   const added = $derived([...new Set([...settings.appearance.customFonts, ...importedFonts.names])])
   const editorChoices = $derived([...new Set([...fonts, ...added, settings.appearance.fontFamily])])
@@ -38,14 +86,18 @@
   let mediaBusy = $state(false)
   let mediaError = $state('')
   let confirmingMedia = $state<string | null>(null)
+  let confirmingCleanup = $state(false)
+  let brokenThumbs = $state<Record<string, true>>({})
   let mediaRequest = 0
+  const orphans = $derived(mediaItems.filter(item => item.orphan))
 
+  type SkillView = 'list' | 'new' | 'detail'
   let skillItems = $state<SkillInfo[]>([])
   let skillsLoading = $state(false)
   let skillsBusy = $state(false)
   let skillsError = $state('')
   let confirmingSkill = $state<string | null>(null)
-  let creatingSkill = $state(false)
+  let skillView = $state<SkillView>('list')
   let newSkillName = $state('')
   let newSkillDesc = $state('')
   let newSkillBody = $state('')
@@ -53,6 +105,8 @@
   let activeSkill = $state<SkillDetail | null>(null)
   let activeSkillDraft = $state('')
   let skillsRequest = 0
+  const enabledSkills = $derived(skillItems.filter(item => item.enabled).length)
+  const activeInfo = $derived(activeSkill ? skillItems.find(item => item.name === activeSkill?.skill.name) ?? activeSkill.skill : null)
 
   $effect(() => {
     const path = studio.folder?.path
@@ -72,6 +126,12 @@
     return 'Built-in'
   }
 
+  function skillSourceTone(source: SkillSource) {
+    if (source === SkillSource.SourceUser) return 'accent'
+    if (source === SkillSource.SourceVault) return 'success'
+    return ''
+  }
+
   async function loadSkills(reload = false) {
     const request = ++skillsRequest
     skillsLoading = true
@@ -81,7 +141,7 @@
       if (request === skillsRequest) {
         skillItems = items ?? []
         if (confirmingSkill && !skillItems.some(item => item.name === confirmingSkill)) confirmingSkill = null
-        if (activeSkill && !skillItems.some(item => item.name === activeSkill?.skill.name)) activeSkill = null
+        if (activeSkill && !skillItems.some(item => item.name === activeSkill?.skill.name)) closeSkill()
       }
     } catch (cause) {
       if (request === skillsRequest) skillsError = errorMessage(cause)
@@ -109,17 +169,16 @@
 
   async function openSkill(name: string) {
     if (skillsBusy) return
-    if (activeSkill?.skill.name === name) {
-      activeSkill = null
-      return
-    }
     skillsBusy = true
     skillsError = ''
-    creatingSkill = false
+    confirmingSkill = null
     try {
       const detail = await skillsService.GetSkill(name)
       activeSkill = detail
       activeSkillDraft = detail.raw
+      skillView = 'detail'
+      await tick()
+      pane?.scrollTo({ top: 0 })
     } catch (cause) {
       skillsError = errorMessage(cause)
     } finally {
@@ -127,15 +186,19 @@
     }
   }
 
-  async function openNewSkill() {
-    if (creatingSkill) {
-      creatingSkill = false
-      return
-    }
+  function closeSkill() {
     activeSkill = null
+    confirmingSkill = null
+    skillView = 'list'
+  }
+
+  async function openNewSkill() {
+    activeSkill = null
+    confirmingSkill = null
     skillsError = ''
-    creatingSkill = true
+    skillView = 'new'
     await tick()
+    pane?.scrollTo({ top: 0 })
     newSkillInput?.focus()
   }
 
@@ -152,9 +215,9 @@
       newSkillName = ''
       newSkillDesc = ''
       newSkillBody = ''
-      creatingSkill = false
       activeSkill = created
       activeSkillDraft = created.raw
+      skillView = 'detail'
       await loadSkills()
     } catch (cause) {
       skillsError = errorMessage(cause)
@@ -187,7 +250,7 @@
     try {
       await skillsService.DeleteSkill(name)
       confirmingSkill = null
-      if (activeSkill?.skill.name === name) activeSkill = null
+      if (activeSkill?.skill.name === name) closeSkill()
       await loadSkills()
     } catch (cause) {
       skillsError = errorMessage(cause)
@@ -203,6 +266,7 @@
       mediaError = ''
       mediaLoading = false
       confirmingMedia = null
+      confirmingCleanup = false
       return
     }
     mediaLoading = true
@@ -212,6 +276,7 @@
       if (request === mediaRequest) {
         mediaItems = items ?? []
         if (confirmingMedia && !mediaItems.some(item => item.path === confirmingMedia)) confirmingMedia = null
+        if (!mediaItems.some(item => item.orphan)) confirmingCleanup = false
       }
     } catch (cause) {
       if (request === mediaRequest) mediaError = errorMessage(cause)
@@ -235,6 +300,22 @@
     }
   }
 
+  /** Deletes only unreferenced files; referenced files are never forced here. */
+  async function cleanUpMedia() {
+    if (mediaBusy || !orphans.length) return
+    mediaBusy = true
+    mediaError = ''
+    try {
+      for (const item of orphans) await workspace.DeleteMedia(item.path, false)
+      confirmingCleanup = false
+    } catch (cause) {
+      mediaError = errorMessage(cause)
+    } finally {
+      await loadMedia()
+      mediaBusy = false
+    }
+  }
+
   function formatBytes(size: number) {
     if (size < 1024) return `${size} B`
     if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10 * 1024 ? 1 : 0)} KB`
@@ -246,6 +327,10 @@
     if (!ids.length) return 'Not referenced by any document'
     const names = ids.map(id => studio.documents.find(doc => doc.id === id)?.title || t('untitled'))
     return 'Used in: ' + names.join(', ')
+  }
+
+  function plural(count: number, word: string) {
+    return count + ' ' + word + (count === 1 ? '' : 's')
   }
 
   async function showAdd() {
@@ -276,6 +361,7 @@
   }
 
   async function importFile() {
+    if (!picker) return
     const file = picker.files?.[0]
     picker.value = ''
     if (!file || importing) return
@@ -307,470 +393,573 @@
   }
 </script>
 
-<section class="settings-section" aria-labelledby="settings-appearance">
-  <h3 id="settings-appearance">Appearance</h3>
+{#snippet paneHead(title: string, actions?: Snippet)}
+  <div class="pane-head">
+    <h3 class="pane-title" id={tabsId + '-title'}>{title}</h3>
+    {#if actions}<div class="pane-actions">{@render actions()}</div>{/if}
+  </div>
+{/snippet}
+
+{#snippet stepperRow(key: Metric, min: number, max: number, step: number)}
   <div class="setting-row">
-    <span class="setting-label" id="settings-theme">{t('theme')}</span>
-    <div class="segmented" role="group" aria-labelledby="settings-theme">
-      {#each themes as theme (theme.id)}
-        <button type="button" class="ghost" aria-pressed={settings.appearance.theme === theme.id} aria-disabled={settings.saving}
-          onclick={() => { if (!settings.saving && settings.appearance.theme !== theme.id) void settings.save({ theme: theme.id }) }}>
-          <theme.icon size={14} strokeWidth={1.75} />{t(theme.id)}
+    <label class="setting-label" for={'setting-' + key}>{t(key)}</label>
+    <div class="stepper">
+      <button class="ghost icon" type="button" title={t('decrease') + ' · ' + t(key)}
+        aria-label={t('decrease') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] <= min}
+        onclick={() => nudge(key, min, max, -step)}><Minus size={14} /></button>
+      <input id={'setting-' + key} type="number" {min} {max} {step} value={settings.appearance[key]}
+        readonly={busy} onchange={event => changeMetric(event.currentTarget, key)} />
+      <button class="ghost icon" type="button" title={t('increase') + ' · ' + t(key)}
+        aria-label={t('increase') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] >= max}
+        onclick={() => nudge(key, min, max, step)}><Plus size={14} /></button>
+    </div>
+  </div>
+{/snippet}
+
+<div class="settings-shell">
+  <nav class="settings-nav" aria-label="Settings">
+    <div class="nav-list" role="tablist" aria-orientation="vertical" aria-label="Settings sections" tabindex="-1" onkeydown={navKey}>
+      {#each sections as item (item.id)}
+        <button type="button" role="tab" class="nav-row" id={tabsId + '-tab-' + item.id}
+          aria-selected={section === item.id} aria-controls={tabsId + '-panel'} tabindex={section === item.id ? 0 : -1}
+          bind:this={tabButtons[item.id]} onclick={() => void choose(item.id)}>
+          <item.icon size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span class="nav-label">{item.label}</span>
+          {#if item.id === 'media' && orphans.length}
+            <span class="nav-count" title={plural(orphans.length, 'unused file')}>{orphans.length}</span>
+          {/if}
         </button>
       {/each}
     </div>
-  </div>
-  <label class="setting-row">
-    <span class="setting-label">Interface font</span>
-    <select value={settings.uiFont} aria-disabled={busy}
-      onchange={event => {
-        const select = event.currentTarget
-        if (busy) select.value = settings.uiFont
-        else void settings.setUIFont(select.value)
-      }}>
-      {#each uiChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
-    </select>
-  </label>
-</section>
+  </nav>
 
-<section class="settings-section" aria-labelledby="settings-editor">
-  <h3 id="settings-editor">Editor</h3>
-  <label class="setting-row">
-    <span class="setting-label">Editor font</span>
-    <select value={settings.appearance.fontFamily} aria-disabled={busy}
-      onchange={event => {
-        const select = event.currentTarget
-        if (busy) select.value = settings.appearance.fontFamily
-        else void settings.save({ fontFamily: select.value })
-      }}>
-      {#each editorChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
-    </select>
-  </label>
-  {#each metrics as { key, min, max, step } (key)}
-    <div class="setting-row">
-      <label class="setting-label" for={'setting-' + key}>{t(key)}</label>
-      <div class="stepper">
-        <button class="ghost icon" type="button" title={t('decrease') + ' · ' + t(key)}
-          aria-label={t('decrease') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] <= min}
-          onclick={() => nudge(key, min, max, -step)}><Minus size={14} /></button>
-        <input id={'setting-' + key} type="number" {min} {max} {step} value={settings.appearance[key]}
-          readonly={busy} onchange={event => changeMetric(event.currentTarget, key)} />
-        <button class="ghost icon" type="button" title={t('increase') + ' · ' + t(key)}
-          aria-label={t('increase') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] >= max}
-          onclick={() => nudge(key, min, max, step)}><Plus size={14} /></button>
-      </div>
-    </div>
-  {/each}
-  <p class="type-sample" dir="auto" aria-label="Font preview">
-    The quick brown fox · ދިވެހި ބަސް ލިޔުމަށް
-  </p>
-</section>
-
-<section class="settings-section" aria-labelledby="settings-fonts">
-  <div class="section-heading">
-    <h3 id="settings-fonts">Custom fonts</h3>
-    <div class="font-actions">
-      <button type="button" class="ghost" aria-expanded={adding} onclick={() => {
-        if (adding) adding = false
-        else void showAdd()
-      }}><Plus size={14} strokeWidth={1.75} />{t('addFont')}</button>
-      <input type="file" hidden accept=".ttf,.otf,.woff2,.woff" bind:this={picker} onchange={() => void importFile()} />
-      <button type="button" class="ghost" aria-disabled={busy}
-        onclick={() => { if (!busy) picker.click() }}><Upload size={14} strokeWidth={1.75} />{t('importFont')}</button>
-    </div>
-  </div>
-  {#if adding}
-    <form class="add-font" onsubmit={addName}>
-      <input bind:this={nameInput} dir="auto" aria-label={t('installedFont')} placeholder={t('installedFont')} bind:value={customName} required />
-      <button type="submit" class="primary" disabled={!customName.trim() || busy}>{t('add')}</button>
-    </form>
-  {/if}
-  {#if added.length}
-    <ul class="font-list">
-      {#each added as font (font)}<li style:font-family={'"' + font + '"'}>{font}</li>{/each}
-    </ul>
-  {:else}
-    <p class="setting-hint">Add an installed font by name, or import a TTF, OTF or WOFF2 file.</p>
-  {/if}
-  {#if fontError}<p class="error" role="alert">{t(fontError)}</p>{/if}
-</section>
-
-<section class="settings-section" aria-labelledby="settings-media">
-  <div class="section-heading">
-    <h3 id="settings-media">Media</h3>
-    <button type="button" class="ghost" disabled={!studio.folder || mediaLoading || mediaBusy}
-      onclick={() => void loadMedia()}><RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}</button>
-  </div>
-  {#if !studio.folder}
-    <p class="setting-hint">Open a folder to manage vault media.</p>
-  {:else if mediaLoading && !mediaItems.length}
-    <p class="setting-hint" role="status">Loading media…</p>
-  {:else if !mediaItems.length}
-    <p class="setting-hint">No media files in assets/.</p>
-  {:else}
-    <ul class="media-list" aria-label="Vault media">
-      {#each mediaItems as item (item.path)}
-        {@const refCount = item.documentIds?.length ?? 0}
-        <li class="media-row">
-          <span class="media-thumb" aria-hidden="true">
-            {#if item.kind === 'image'}
-              <img src={'/fusedocs-media/' + encodeMediaPath(item.path)} alt="" loading="lazy" />
-            {:else if item.kind === 'video'}
-              <Film size={15} strokeWidth={1.75} />
-            {:else}
-              <Music size={15} strokeWidth={1.75} />
-            {/if}
-          </span>
-          <span class="media-info">
-            <bdi class="media-name" title={item.path}>{item.name}</bdi>
-            <small class="media-meta" title={mediaUsageTitle(item)}>
-              {formatBytes(item.size)} · {item.kind} ·
-              {#if item.orphan}<span class="media-orphan">Unused</span>{:else}Used ({refCount}){/if}
-            </small>
-          </span>
-          {#if confirmingMedia === item.path}
-            <span class="media-confirm">
-              <button type="button" class="ghost" disabled={mediaBusy} onclick={() => { confirmingMedia = null }}>{t('cancel')}</button>
-              <button type="button" class="danger" disabled={mediaBusy}
-                title={item.orphan ? 'Delete unused file' : `Used by ${refCount} document(s). Delete anyway`}
-                onclick={() => void removeMedia(item)}>{item.orphan ? t('delete') : 'Delete anyway'}</button>
-            </span>
-          {:else}
-            <button type="button" class="ghost icon" disabled={mediaBusy}
-              title={item.orphan ? 'Delete media' : `Delete media (${mediaUsageTitle(item)})`}
-              aria-label={t('delete') + ' · ' + item.name}
-              onclick={() => { confirmingMedia = item.path }}>
-              <Trash2 size={14} strokeWidth={1.75} />
-            </button>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-  {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
-</section>
-
-<section class="settings-section" aria-labelledby="settings-skills">
-  <div class="section-heading">
-    <h3 id="settings-skills">Skills</h3>
-    <div class="font-actions">
-      <button type="button" class="ghost" aria-expanded={creatingSkill} disabled={skillsBusy}
-        title="Create a custom SKILL.md skill"
-        onclick={() => void openNewSkill()}>
-        <Plus size={14} strokeWidth={1.75} />New Skill
-      </button>
-      <button type="button" class="ghost" disabled={skillsLoading || skillsBusy}
-        title="Reload bundled, user, and vault skills"
-        onclick={() => void loadSkills(true)}>
-        <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
-      </button>
-    </div>
-  </div>
-  <p class="setting-hint">Toggle default or custom Agent Skills (SKILL.md). Disabled skills stay out of AI prompts.</p>
-
-  {#if creatingSkill}
-    <form class="skill-editor" onsubmit={submitNewSkill}>
-      <div class="skill-form-row">
-        <label>
-          <span>Skill name</span>
-          <input bind:this={newSkillInput} bind:value={newSkillName} dir="ltr" spellcheck="false" autocomplete="off"
-            placeholder="my-writing-skill" pattern="[a-z0-9][a-z0-9_-]*" maxlength="64" required />
-        </label>
-        <label>
-          <span>Description</span>
-          <input bind:value={newSkillDesc} dir="auto" placeholder="Short summary shown to AI" maxlength="300" required />
-        </label>
-      </div>
-      <label>
-        <span>Instructions (Markdown)</span>
-        <textarea bind:value={newSkillBody} dir="auto" rows={5} placeholder="# Instructions&#10;Write clear guidelines loaded on demand."></textarea>
-      </label>
-      <div class="skill-editor-actions">
-        <button type="button" class="ghost" disabled={skillsBusy} onclick={() => { creatingSkill = false }}>{t('cancel')}</button>
-        <button type="submit" class="primary" disabled={skillsBusy || !newSkillName.trim() || !newSkillDesc.trim()}>Create</button>
-      </div>
-    </form>
-  {/if}
-
-  {#if skillsLoading && !skillItems.length}
-    <p class="setting-hint" role="status">Loading skills…</p>
-  {:else if !skillItems.length}
-    <p class="setting-hint">No skills discovered.</p>
-  {:else}
-    <ul class="skill-list" aria-label="Agent Skills">
-      {#each skillItems as skill (skill.name)}
-        <li class="skill-row" class:disabled={!skill.enabled}>
-          <span class="skill-info">
-            <span class="skill-title">
-              <code class="skill-name" dir="ltr">{skill.name}</code>
-              <span class="skill-badge" class:user={skill.source === SkillSource.SourceUser}
-                class:vault={skill.source === SkillSource.SourceVault}>{skillSourceLabel(skill.source)}</span>
-            </span>
-            <small class="skill-desc" dir="auto" title={skill.description}>{skill.description}</small>
-          </span>
-          <span class="skill-controls">
-            {#if confirmingSkill === skill.name}
-              <button type="button" class="ghost small-btn" disabled={skillsBusy} onclick={() => { confirmingSkill = null }}>{t('cancel')}</button>
-              <button type="button" class="danger small-btn" disabled={skillsBusy} onclick={() => void deleteSkill(skill.name)}>{t('delete')}</button>
-            {:else}
-              <button type="button" class="ghost icon" disabled={skillsBusy}
-                aria-pressed={activeSkill?.skill.name === skill.name}
-                title={skill.editable ? 'Edit SKILL.md' : 'View SKILL.md'}
-                aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name}
-                onclick={() => void openSkill(skill.name)}>
-                {#if skill.editable}<Pencil size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
-              </button>
-              {#if skill.editable}
-                <button type="button" class="ghost icon" disabled={skillsBusy}
-                  title="Delete user skill"
-                  aria-label={t('delete') + ' · ' + skill.name}
-                  onclick={() => { confirmingSkill = skill.name }}>
-                  <Trash2 size={14} strokeWidth={1.75} />
+  <div class="settings-pane" bind:this={pane} role="tabpanel" id={tabsId + '-panel'}
+    aria-labelledby={tabsId + '-tab-' + section} tabindex="-1">
+    {#if section === 'appearance'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Appearance')}
+        <p class="helper">Theme and typeface for the app interface.</p>
+        <div class="rows">
+          <div class="setting-row">
+            <span class="setting-label" id="settings-theme">{t('theme')}</span>
+            <div class="segmented" role="group" aria-labelledby="settings-theme">
+              {#each themes as theme (theme.id)}
+                <button type="button" class="ghost" aria-pressed={settings.appearance.theme === theme.id} aria-disabled={settings.saving}
+                  onclick={() => { if (!settings.saving && settings.appearance.theme !== theme.id) void settings.save({ theme: theme.id }) }}>
+                  <theme.icon size={14} strokeWidth={1.75} />{t(theme.id)}
                 </button>
-              {/if}
-              <button type="button" class="skill-switch" role="switch" aria-checked={skill.enabled} disabled={skillsBusy}
-                title={skill.enabled ? 'Disable skill' : 'Enable skill'}
-                aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name}
-                onclick={() => void toggleSkill(skill)}>
-                <span class="skill-knob"></span>
-              </button>
-            {/if}
-          </span>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-
-  {#if activeSkill}
-    <form class="skill-editor" onsubmit={saveActiveSkill}>
-      <div class="skill-editor-head">
-        <span class="skill-title">
-          <code class="skill-name" dir="ltr">{activeSkill.skill.name}/{activeSkill.skill.filename || 'SKILL.md'}</code>
-          <span class="skill-badge">{skillSourceLabel(activeSkill.skill.source)}</span>
-        </span>
-        {#if activeSkill.files?.length}
-          <small class="skill-meta">{activeSkill.files.length} companion file(s)</small>
+              {/each}
+            </div>
+          </div>
+          <label class="setting-row">
+            <span class="setting-label">Interface font</span>
+            <select value={settings.uiFont} aria-disabled={busy}
+              onchange={event => {
+                const select = event.currentTarget
+                if (busy) select.value = settings.uiFont
+                else void settings.setUIFont(select.value)
+              }}>
+              {#each uiChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
+            </select>
+          </label>
+        </div>
+      </section>
+    {:else if section === 'editor'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Editor')}
+        <p class="helper">Typeface and rhythm for the writing canvas.</p>
+        <div class="rows">
+          <label class="setting-row">
+            <span class="setting-label">Editor font</span>
+            <select value={settings.appearance.fontFamily} aria-disabled={busy}
+              onchange={event => {
+                const select = event.currentTarget
+                if (busy) select.value = settings.appearance.fontFamily
+                else void settings.save({ fontFamily: select.value })
+              }}>
+              {#each editorChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
+            </select>
+          </label>
+          {#each metrics as { key, min, max, step } (key)}
+            {@render stepperRow(key, min, max, step)}
+          {/each}
+        </div>
+        <h4 class="group-title">Preview</h4>
+        <p class="type-sample" dir="auto" aria-label="Font preview">
+          The quick brown fox · ދިވެހި ބަސް ލިޔުމަށް
+        </p>
+      </section>
+    {:else if section === 'fonts'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {#snippet fontActions()}
+          <button type="button" class="sm" aria-expanded={adding} onclick={() => {
+            if (adding) adding = false
+            else void showAdd()
+          }}><Plus size={14} strokeWidth={1.75} />{t('addFont')}</button>
+          <input type="file" hidden accept=".ttf,.otf,.woff2,.woff" bind:this={picker} onchange={() => void importFile()} />
+          <button type="button" class="sm" aria-disabled={busy}
+            onclick={() => { if (!busy) picker?.click() }}><Upload size={14} strokeWidth={1.75} />{t('importFont')}</button>
+        {/snippet}
+        {@render paneHead('Fonts', fontActions)}
+        <p class="helper">Add an installed font by name, or import a TTF, OTF or WOFF2 file.</p>
+        {#if adding}
+          <form class="add-font" onsubmit={addName}>
+            <input bind:this={nameInput} dir="auto" aria-label={t('installedFont')} placeholder={t('installedFont')} bind:value={customName} required />
+            <button type="submit" class="primary" disabled={!customName.trim() || busy}>{t('add')}</button>
+          </form>
         {/if}
-      </div>
-      {#if activeSkill.skill.editable}
-        <textarea bind:value={activeSkillDraft} dir="auto" rows={8} aria-label="SKILL.md content"></textarea>
-        <div class="skill-editor-actions">
-          <button type="button" class="ghost" disabled={skillsBusy} onclick={() => { activeSkill = null }}>{t('cancel')}</button>
-          <button type="submit" class="primary" disabled={skillsBusy || activeSkillDraft === activeSkill.raw}>{t('save')}</button>
-        </div>
-      {:else}
-        <pre class="skill-preview" dir="auto">{activeSkill.raw}</pre>
-        <div class="skill-editor-actions">
-          <button type="button" class="ghost" onclick={() => { activeSkill = null }}>{t('close')}</button>
-        </div>
-      {/if}
-    </form>
-  {/if}
-
-  {#if skillsError}<p class="error" role="alert">{skillsError}</p>{/if}
-</section>
-{#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
+        <h4 class="group-title">Added fonts</h4>
+        {#if added.length}
+          <ul class="font-list">
+            {#each added as font (font)}<li style:font-family={'"' + font + '"'}>{font}</li>{/each}
+          </ul>
+        {:else}
+          <p class="empty">No custom fonts yet.</p>
+        {/if}
+        {#if fontError}<p class="error" role="alert">{t(fontError)}</p>{/if}
+      </section>
+    {:else if section === 'media'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {#snippet mediaActions()}
+          <button type="button" class="ghost sm" disabled={!studio.folder || mediaLoading || mediaBusy}
+            title="Reload vault media" onclick={() => void loadMedia()}>
+            <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
+          </button>
+        {/snippet}
+        {@render paneHead('Media', mediaActions)}
+        <p class="helper">Images, audio and video in the vault's <code>assets/</code> folder.</p>
+        {#if !studio.folder}
+          <p class="empty">Open a folder to manage vault media.</p>
+        {:else if mediaLoading && !mediaItems.length}
+          <p class="empty" role="status">Loading media…</p>
+        {:else if !mediaItems.length}
+          <p class="empty">No media files in assets/.</p>
+        {:else}
+          <div class="summary">
+            {#if confirmingCleanup}
+              <span class="summary-text" role="alert">Delete {plural(orphans.length, 'unused file')}? Referenced files are kept.</span>
+              <button type="button" class="sm" disabled={mediaBusy} onclick={() => { confirmingCleanup = false }}>{t('cancel')}</button>
+              <button type="button" class="sm danger" disabled={mediaBusy} onclick={() => void cleanUpMedia()}>
+                <Trash2 size={13} strokeWidth={1.75} />{t('delete')}
+              </button>
+            {:else}
+              <span class="summary-text">
+                {plural(mediaItems.length, 'file')} · {formatBytes(mediaItems.reduce((total, item) => total + item.size, 0))}
+                {#if orphans.length}<span class="summary-warning"> · {plural(orphans.length, 'unused file')}</span>{/if}
+              </span>
+              {#if orphans.length}
+                <button type="button" class="sm" disabled={mediaBusy} title="Delete media files no document references"
+                  onclick={() => { confirmingCleanup = true; confirmingMedia = null }}>Clean up</button>
+              {/if}
+            {/if}
+          </div>
+          <ul class="media-list" aria-label="Vault media">
+            {#each mediaItems as item (item.path)}
+              {@const refCount = item.documentIds?.length ?? 0}
+              <li class="media-row">
+                <span class="media-thumb" aria-hidden="true">
+                  {#if item.kind === 'image' && !brokenThumbs[item.path]}
+                    <img src={'/fusedocs-media/' + encodeMediaPath(item.path)} alt="" loading="lazy"
+                      onerror={() => { brokenThumbs[item.path] = true }} />
+                  {:else if item.kind === 'image'}
+                    <ImageOff size={16} strokeWidth={1.6} />
+                  {:else if item.kind === 'video'}
+                    <Film size={16} strokeWidth={1.6} />
+                  {:else}
+                    <Music size={16} strokeWidth={1.6} />
+                  {/if}
+                </span>
+                <span class="media-info">
+                  <span class="media-title">
+                    <bdi class="media-name" title={item.path}>{item.name}</bdi>
+                    {#if item.orphan}<span class="pill warning" title="No document references this file">Unused</span>{/if}
+                  </span>
+                  <small class="media-meta" title={mediaUsageTitle(item)}>
+                    {formatBytes(item.size)} · {item.kind}{#if !item.orphan} · Used in {plural(refCount, 'doc')}{/if}
+                  </small>
+                </span>
+                {#if confirmingMedia === item.path}
+                  <span class="row-confirm">
+                    <button type="button" class="sm" disabled={mediaBusy} onclick={() => { confirmingMedia = null }}>{t('cancel')}</button>
+                    <button type="button" class="sm danger" disabled={mediaBusy}
+                      title={item.orphan ? 'Delete unused file' : `Used by ${refCount} document(s). Delete anyway`}
+                      onclick={() => void removeMedia(item)}>{item.orphan ? t('delete') : 'Delete anyway'}</button>
+                  </span>
+                {:else}
+                  <button type="button" class="ghost icon sm row-delete" disabled={mediaBusy}
+                    title={item.orphan ? 'Delete media' : `Delete media (${mediaUsageTitle(item)})`}
+                    aria-label={t('delete') + ' · ' + item.name}
+                    onclick={() => { confirmingMedia = item.path; confirmingCleanup = false }}>
+                    <Trash2 size={14} strokeWidth={1.75} />
+                  </button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
+      </section>
+    {:else}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {#if skillView === 'list'}
+          {#snippet skillActions()}
+            <button type="button" class="ghost icon sm" disabled={skillsLoading || skillsBusy}
+              title="Reload bundled, user and vault skills" aria-label="Reload skills"
+              onclick={() => void loadSkills(true)}><RefreshCw size={13} strokeWidth={1.75} /></button>
+            <button type="button" class="sm" disabled={skillsBusy} title="Create a custom SKILL.md skill"
+              onclick={() => void openNewSkill()}><Plus size={14} strokeWidth={1.75} />New Skill</button>
+          {/snippet}
+          {@render paneHead('Skills', skillActions)}
+          <p class="helper">
+            Agent Skills (SKILL.md) load into AI prompts only while enabled.
+            {#if skillItems.length}{enabledSkills} of {skillItems.length} enabled.{/if}
+          </p>
+          {#if skillsLoading && !skillItems.length}
+            <p class="empty" role="status">Loading skills…</p>
+          {:else if !skillItems.length}
+            <p class="empty">No skills discovered.</p>
+          {:else}
+            <ul class="skill-list" aria-label="Agent Skills">
+              {#each skillItems as skill (skill.name)}
+                <li class="skill-row" class:disabled={!skill.enabled}>
+                  <button type="button" class="skill-open" disabled={skillsBusy}
+                    title={skill.editable ? 'Edit SKILL.md' : 'View SKILL.md'}
+                    aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name}
+                    onclick={() => void openSkill(skill.name)}>
+                    <span class="skill-title">
+                      <span class="skill-name" dir="ltr">{skill.name}</span>
+                      <span class={['pill', skillSourceTone(skill.source)]}>{skillSourceLabel(skill.source)}</span>
+                    </span>
+                    <span class="skill-desc" dir="auto">{skill.description}</span>
+                  </button>
+                  <button type="button" class="switch" role="switch" aria-checked={skill.enabled} disabled={skillsBusy}
+                    title={skill.enabled ? 'Disable skill' : 'Enable skill'}
+                    aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name}
+                    onclick={() => void toggleSkill(skill)}></button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {:else}
+          <button type="button" class="ghost sm back" onclick={closeSkill} disabled={skillsBusy}>
+            <ChevronLeft size={15} strokeWidth={1.75} />Skills
+          </button>
+          {#if skillView === 'new'}
+            {@render paneHead('New Skill')}
+            <p class="helper">Saved as a user skill in your FuseDocs app data.</p>
+            <form class="skill-form" onsubmit={submitNewSkill}>
+              <div class="skill-form-row">
+                <label>
+                  <span>Skill name</span>
+                  <input bind:this={newSkillInput} bind:value={newSkillName} dir="ltr" spellcheck="false" autocomplete="off"
+                    class="mono" placeholder="my-writing-skill" pattern="[a-z0-9][a-z0-9_-]*" maxlength="64" required />
+                </label>
+                <label>
+                  <span>Description</span>
+                  <input bind:value={newSkillDesc} dir="auto" placeholder="Short summary shown to AI" maxlength="300" required />
+                </label>
+              </div>
+              <label>
+                <span>Instructions (Markdown)</span>
+                <textarea bind:value={newSkillBody} dir="auto" rows={9} class="mono"
+                  placeholder="# Instructions&#10;Write clear guidelines loaded on demand."></textarea>
+              </label>
+              <div class="form-actions">
+                <button type="button" disabled={skillsBusy} onclick={closeSkill}>{t('cancel')}</button>
+                <button type="submit" class="primary" disabled={skillsBusy || !newSkillName.trim() || !newSkillDesc.trim()}>Create</button>
+              </div>
+            </form>
+          {:else if activeSkill && activeInfo}
+            <div class="detail-head">
+              <div class="detail-title">
+                <code class="detail-name" dir="ltr">{activeSkill.skill.name}/{activeSkill.skill.filename || 'SKILL.md'}</code>
+                <span class={['pill', skillSourceTone(activeInfo.source)]}>{skillSourceLabel(activeInfo.source)}</span>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked={activeInfo.enabled} disabled={skillsBusy}
+                title={activeInfo.enabled ? 'Disable skill' : 'Enable skill'}
+                aria-label={(activeInfo.enabled ? 'Disable ' : 'Enable ') + activeInfo.name}
+                onclick={() => void toggleSkill(activeInfo)}></button>
+            </div>
+            {#if activeInfo.description}<p class="helper" dir="auto">{activeInfo.description}</p>{/if}
+            {#if activeSkill.files?.length}
+              <p class="detail-meta">{plural(activeSkill.files.length, 'companion file')}</p>
+            {/if}
+            {#if activeSkill.skill.editable}
+              <form class="skill-form" onsubmit={saveActiveSkill}>
+                <textarea bind:value={activeSkillDraft} dir="auto" rows={14} class="mono" aria-label="SKILL.md content"></textarea>
+                <div class="form-actions">
+                  {#if confirmingSkill === activeSkill.skill.name}
+                    <span class="footer-start confirm-text" role="alert">Delete this skill?</span>
+                    <button type="button" disabled={skillsBusy} onclick={() => { confirmingSkill = null }}>{t('cancel')}</button>
+                    <button type="button" class="danger" disabled={skillsBusy}
+                      onclick={() => { if (activeSkill) void deleteSkill(activeSkill.skill.name) }}>
+                      <Trash2 size={14} strokeWidth={1.75} />{t('delete')}
+                    </button>
+                  {:else}
+                    <button type="button" class="ghost danger footer-start" disabled={skillsBusy} title="Delete user skill"
+                      onclick={() => { if (activeSkill) confirmingSkill = activeSkill.skill.name }}>
+                      <Trash2 size={14} strokeWidth={1.75} />{t('delete')}
+                    </button>
+                    <button type="button" disabled={skillsBusy} onclick={closeSkill}>{t('cancel')}</button>
+                    <button type="submit" class="primary" disabled={skillsBusy || activeSkillDraft === activeSkill.raw}>{t('save')}</button>
+                  {/if}
+                </div>
+              </form>
+            {:else}
+              <pre class="skill-preview" dir="auto">{activeSkill.raw}</pre>
+              <p class="detail-meta">Built-in and vault skills are read-only.</p>
+            {/if}
+          {/if}
+        {/if}
+        {#if skillsError}<p class="error" role="alert">{skillsError}</p>{/if}
+      </section>
+    {/if}
+    {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
+  </div>
+</div>
 
 <style>
+  .settings-shell {
+    display: flex;
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  /* Left: recessed chrome sidebar with 28px rows. */
+  .settings-nav {
+    flex: none;
+    inline-size: 180px;
+    padding: 10px 8px;
+    overflow: auto;
+    background: var(--chrome);
+    border-inline-end: 1px solid var(--line);
+  }
+  .nav-list { display: grid; gap: 2px; }
+  .nav-row {
+    justify-content: flex-start;
+    gap: 9px;
+    inline-size: 100%;
+    min-block-size: var(--h-compact);
+    padding: 0 8px;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 500;
+  }
+  .nav-row :global(svg) { color: var(--muted); }
+  .nav-row:hover:not(:disabled) { background: var(--hover); }
+  .nav-row[aria-selected="true"], .nav-row[aria-selected="true"]:hover { background: var(--selection); color: var(--accent); }
+  .nav-row[aria-selected="true"] :global(svg) { color: var(--accent); }
+  .nav-row:focus-visible { outline-offset: -2px; }
+  .nav-label { flex: 1; text-align: start; }
+  .nav-count {
+    min-inline-size: 18px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: var(--warning-tint);
+    color: var(--warning);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 16px;
+  }
+
+  /* Right: scrolling content pane. */
+  .settings-pane {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 18px 28px 28px;
+  }
+  .settings-pane:focus-visible { outline: none; }
+  .pane-section { display: grid; align-content: start; gap: 0; }
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-block-size: 32px;
+  }
+  .pane-title { font-size: 20px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+  .pane-actions { display: flex; align-items: center; gap: 6px; }
+  .helper { margin-block: 4px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .helper code { font-size: 12px; }
+  .group-title { margin-block: 16px 8px; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
+  .empty { padding: 14px 0; color: var(--quiet); font-size: var(--fs-13); }
+
+  .rows { display: grid; }
   .setting-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
     align-items: center;
-    gap: 12px;
-    min-block-size: 36px;
+    gap: 16px;
+    min-block-size: 48px;
+    padding-block: 8px;
+    color: var(--ink);
+    font-size: var(--fs-control);
+    font-weight: 400;
   }
+  .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
   .setting-row > select, .setting-row > .segmented, .setting-row > .stepper { justify-self: stretch; }
-  .setting-label { color: var(--ink); }
+  .setting-label { color: var(--ink); font-size: var(--fs-control); font-weight: 400; }
   .segmented {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 2px;
     padding: 2px;
-    border-radius: 8px;
-    background: var(--pill);
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
-  .segmented button { min-block-size: 28px; padding-inline: 6px; gap: 5px; border-radius: 6px; font-size: .8125rem; }
-  .segmented button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .segmented button { min-block-size: 28px; padding-inline: 6px; gap: 5px; border-radius: 6px; color: var(--muted); font-size: var(--fs-13); }
+  .segmented button[aria-pressed="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
   .stepper {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) 32px;
     align-items: center;
-    border: 1px solid var(--field-line);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--surface);
   }
   .stepper input {
     inline-size: 100%;
     border: 0 !important;
     background: transparent !important;
+    box-shadow: none !important;
     text-align: center;
     font-variant-numeric: tabular-nums;
     appearance: textfield;
   }
   .stepper input::-webkit-inner-spin-button { appearance: none; }
-  .stepper button { inline-size: 32px; min-block-size: 30px; border-radius: 7px; }
-  .stepper button[aria-disabled="true"] { opacity: .45; }
+  .stepper button { inline-size: 32px; min-block-size: 32px; border-radius: var(--r-control); color: var(--muted); }
+  .stepper button[aria-disabled="true"] { color: var(--quiet); }
   .type-sample {
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--chrome);
+    padding: 16px 18px;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--paper-shadow);
     font-family: var(--writing-font);
     font-size: min(var(--writing-size), 26px);
     line-height: var(--writing-leading);
     overflow-wrap: anywhere;
   }
-  .font-actions, .add-font { display: flex; align-items: center; gap: 4px; }
-  .font-actions button { min-block-size: 28px; padding-inline: 8px; color: var(--muted); font-size: .8125rem; }
+
+  .add-font { display: flex; align-items: center; gap: 6px; margin-block-end: 4px; }
   .add-font input { flex: 1; }
   .font-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .font-list li { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: .875rem; }
-  .setting-hint { color: var(--muted); font-size: .8125rem; }
-  .media-list {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    max-block-size: 240px;
-    overflow: auto;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--chrome);
+  .font-list li { padding: 4px 10px; border-radius: var(--r-chip); background: var(--surface); font-size: var(--fs-13); }
+
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-block-size: 32px;
+    margin-block-end: 6px;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-variant-numeric: tabular-nums;
   }
+  .summary-text { flex: 1; min-inline-size: 0; }
+  .summary-warning { color: var(--warning); }
+  .media-list, .skill-list { display: grid; margin: 0; padding: 0; list-style: none; }
   .media-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 7px 10px;
+    gap: 12px;
+    min-block-size: 52px;
+    padding-block: 8px;
     min-inline-size: 0;
   }
-  .media-row + .media-row { border-block-start: 1px solid var(--line); }
+  .media-row + .media-row, .skill-row + .skill-row { border-block-start: 1px solid var(--line); }
   .media-thumb {
     flex: none;
-    inline-size: 32px;
-    block-size: 32px;
+    inline-size: 36px;
+    block-size: 36px;
     display: grid;
     place-items: center;
     overflow: hidden;
     border-radius: 6px;
-    border: 1px solid var(--line);
     background: var(--surface);
-    color: var(--muted);
+    color: var(--quiet);
   }
   .media-thumb img { inline-size: 100%; block-size: 100%; object-fit: cover; display: block; }
-  .media-info { flex: 1; min-inline-size: 0; display: grid; gap: 1px; }
-  .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; font-weight: 500; }
-  .media-meta { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
-  .media-orphan { color: var(--quiet); }
-  .media-confirm { display: flex; align-items: center; gap: 4px; flex: none; }
-  .media-confirm button { min-block-size: 26px; padding-inline: 8px; font-size: .75rem; }
+  .media-info { flex: 1; min-inline-size: 0; display: grid; gap: 2px; }
+  .media-title { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  .media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-control); font-weight: 500; }
+  .media-meta { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .row-confirm { display: flex; align-items: center; gap: 6px; flex: none; }
+  .row-delete { color: var(--quiet); }
+  .row-delete:hover:not(:disabled) { color: var(--danger); background: var(--danger-tint); }
 
-  .skill-list {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    max-block-size: 260px;
-    overflow: auto;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--chrome);
-  }
   .skill-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
+    gap: 16px;
     min-inline-size: 0;
-    transition: opacity 120ms ease-out;
   }
-  .skill-row + .skill-row { border-block-start: 1px solid var(--line); }
-  .skill-row.disabled .skill-info { opacity: .62; }
-  .skill-info { flex: 1; min-inline-size: 0; display: grid; gap: 2px; }
-  .skill-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; flex-wrap: wrap; }
-  .skill-name { font-size: .8125rem; font-weight: 600; color: var(--ink); }
-  .skill-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--pill);
+  .skill-open {
+    flex: 1;
+    min-inline-size: 0;
+    display: grid;
+    justify-content: stretch;
+    justify-items: start;
+    gap: 3px;
+    margin-inline: -8px 0;
+    padding: 10px 8px;
+    border-radius: var(--r-control);
+    background: transparent;
+    white-space: normal;
+    text-align: start;
+    font-weight: 400;
+  }
+  .skill-open:hover:not(:disabled) { background: var(--hover); }
+  .skill-open:disabled { color: inherit; }
+  .skill-row.disabled .skill-open { opacity: .62; }
+  .skill-title { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  .skill-name { font-size: var(--fs-control); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+  .skill-desc {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     color: var(--muted);
-    font-size: .6875rem;
-    font-weight: 550;
+    font-size: 12.5px;
     line-height: 1.45;
   }
-  .skill-badge.user { background: var(--selection); color: var(--accent); }
-  .skill-badge.vault { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
-  .skill-desc {
-    color: var(--muted);
-    font-size: .75rem;
-    line-height: 1.4;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .skill-meta { color: var(--quiet); font-size: .75rem; }
-  .skill-controls { display: flex; align-items: center; gap: 4px; flex: none; }
-  .small-btn { min-block-size: 26px; padding-inline: 8px; font-size: .75rem; }
-  .skill-switch {
-    flex: none;
-    justify-content: flex-start;
-    inline-size: 34px;
-    min-block-size: 20px;
-    block-size: 20px;
-    padding: 2px;
-    border-radius: 999px;
-    background: var(--field-line);
-    transition: background-color 140ms ease-out;
-  }
-  .skill-switch:hover:not(:disabled) { background: var(--quiet); }
-  .skill-switch[aria-checked="true"], .skill-switch[aria-checked="true"]:hover:not(:disabled) { background: var(--accent-solid); }
-  .skill-knob {
-    inline-size: 16px;
-    block-size: 16px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 28%);
-    transition: transform 140ms ease-out;
-  }
-  .skill-switch[aria-checked="true"] .skill-knob { transform: translateX(14px); }
-  .skill-editor {
-    display: grid;
-    gap: 10px;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--chrome);
-  }
-  .skill-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-  .skill-form-row { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr); gap: 8px; }
-  .skill-editor textarea {
-    inline-size: 100%;
-    border: 1px solid var(--field-line);
-    background: var(--surface);
-    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    font-size: .8125rem;
-    line-height: 1.5;
-  }
+
+  .back { justify-self: start; margin: -4px 0 8px -8px; padding-inline: 4px 10px; color: var(--muted); }
+  .back:hover:not(:disabled) { color: var(--ink); }
+  .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 32px; }
+  .detail-title { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  .detail-name { font-size: 15px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+  .detail-meta { margin-block: 0 10px; color: var(--quiet); font-size: var(--fs-12); }
+  .skill-form { display: grid; gap: 12px; }
+  .skill-form-row { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr); gap: 10px; }
+  .mono { font-family: var(--mono-font); font-size: var(--fs-13); }
+  .skill-form textarea { inline-size: 100%; line-height: 1.55; }
   .skill-preview {
-    margin: 0;
-    padding: 10px;
-    max-block-size: 220px;
+    margin: 0 0 8px;
+    padding: 12px 14px;
     overflow: auto;
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--surface);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: .78rem;
-    line-height: 1.5;
+    font-size: var(--fs-12);
+    line-height: 1.55;
   }
-  .skill-editor-actions { display: flex; justify-content: flex-end; gap: 6px; }
-  @media (prefers-reduced-motion: reduce) {
-    .skill-row, .skill-switch, .skill-knob { transition: none; }
-  }
-  @media (max-width: 520px) {
-    .setting-row, .skill-form-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+  .form-actions .footer-start { margin-inline-end: auto; }
+  .confirm-text { color: var(--danger); font-size: var(--fs-13); }
+
+  @media (max-width: 640px) {
+    .settings-shell { flex-direction: column; }
+    .settings-nav { inline-size: auto; padding: 6px; border-inline-end: 0; border-block-end: 1px solid var(--line); }
+    .nav-list { display: flex; overflow-x: auto; }
+    .nav-row { inline-size: auto; flex: none; }
+    .settings-pane { padding: 16px 18px 22px; }
+    .setting-row, .skill-form-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   }
 </style>

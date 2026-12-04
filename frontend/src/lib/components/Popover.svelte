@@ -30,8 +30,10 @@
 
     function position() {
       const rect = anchor.getBoundingClientRect()
-      const edge = 8
-      const gap = 4
+      // Keep a 12px cushion from every viewport edge so a popover never
+      // hugs the window frame.
+      const edge = 12
+      const gap = 6
       const bottom = document.documentElement.clientHeight - edge
       const right = document.documentElement.clientWidth - edge
       if (rect.bottom <= 0 || rect.top >= bottom + edge || rect.right <= 0 || rect.left >= right + edge) {
@@ -108,15 +110,22 @@
     min-block-size: 0;
     inset: auto;
     margin: 0;
-    padding: 5px;
-    inline-size: min(var(--popover-width), calc(100vw - 16px));
+    padding: 6px;
+    inline-size: min(var(--popover-width), calc(100vw - 24px));
     overflow: auto;
     overscroll-behavior: contain;
     color: var(--ink);
-    background: var(--glass, var(--surface));
-    backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    box-shadow: var(--glass-shadow);
+    background: var(--elevated);
+    border: 0;
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    animation: popover-in 140ms var(--ease) both;
+  }
+  @keyframes popover-in {
+    from { opacity: 0; translate: 0 -2px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [popover] { animation: none; }
   }
 </style>

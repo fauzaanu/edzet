@@ -21,7 +21,8 @@
 {/each}
 {#if outline || plugins.panels.length}
   <hr class="popover-divider" />
-  <div role="group" aria-label={t('panels')}>
+  <div role="group" aria-labelledby="more-panels-title">
+    <p class="group-title" id="more-panels-title">{t('panels')}</p>
     {#if outline}
       <button id="outline-toggle" class="ghost popover-row" type="button" aria-pressed={layout.visible('outline')}
         onclick={() => layout.toggle('outline')}>
@@ -31,8 +32,14 @@
     {#each plugins.panels as panel (panel.key)}
       <button class="ghost popover-row" type="button" aria-pressed={layout.visible(panel.dockId)}
         onclick={() => layout.toggle(panel.dockId)}>
-        <PanelRight size={15} strokeWidth={1.75} /><span dir="auto">{panel.title}</span>
+        <PanelRight size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{panel.title}</span>
       </button>
     {/each}
   </div>
 {/if}
+
+<style>
+  .popover-row { gap: 10px; }
+  .group-title { padding: 4px 8px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
+  .panel-title { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

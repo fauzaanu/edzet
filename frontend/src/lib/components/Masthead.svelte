@@ -242,7 +242,7 @@
 </header>
 
 {#if previewRevision}
-  <Modal title={previewTitle} onclose={closePreview}>
+  <Modal title={previewTitle} onclose={closePreview} footer={previewFooter}>
     <p class="revision-meta">
       {t('version')} {previewRevision.version} · {new Date(previewRevision.createdAt).toLocaleString(uiLanguage)} · {previewRevision.source}
     </p>
@@ -252,15 +252,16 @@
       <SnapshotPreview snapshot={previewRevision.snapshot} />
     {/if}
     {#if previewError}<p class="error" role="alert">{previewError}</p>{/if}
-    <div class="toolbar">
-      <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
-      <button class="primary" type="button" disabled={previewBusy || previewLoading || editor.locked || studio.switching}
-        onclick={() => void restorePreview()}>
-        <RotateCcw size={14} strokeWidth={1.75} /> {t('restore')}
-      </button>
-    </div>
   </Modal>
 {/if}
+
+{#snippet previewFooter()}
+  <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
+  <button class="primary" type="button" disabled={previewBusy || previewLoading || editor.locked || studio.switching}
+    onclick={() => void restorePreview()}>
+    <RotateCcw size={14} strokeWidth={1.75} /> {t('restore')}
+  </button>
+{/snippet}
 
 <style>
   .revision-meta { color: var(--muted); font-size: .8125rem; }

@@ -1,13 +1,107 @@
 <script lang="ts">
+  import { LayoutTemplate } from '@lucide/svelte'
+  import { t } from '../i18n.svelte'
+  import { errorMessage } from '../api/errors'
+  import { DocumentKind, library, record } from '../api/workspace'
+  import { editor } from '../stores/editor.svelte'
+  import { studio } from '../stores/workspace.svelte'
   import StarterCards from '../components/StarterCards.svelte'
+  import { useModal } from '../components/Modal.svelte'
 
   let { oncreated }: { oncreated: () => void } = $props()
+
+  const modal = useModal()
+  let saving = $state(false)
+  let busy = $state(false)
+  let name = $state('')
+  let error = $state('')
+  let saved = $state('')
+  let nameInput = $state<HTMLInputElement>()
+
+  const source = $derived(studio.project && editor.draft?.document.projectId === studio.projectId ? editor.draft.document : null)
+
+  // The shared App modal shows `Save current` in its header while a document is open.
+  $effect(() => {
+    if (!modal) return
+    modal.actions = source ? headerActions : undefined
+    return () => { modal.actions = undefined }
+  })
+
+  function startSave() {
+    if (!source) return
+    name = source.title || t('untitled')
+    error = ''
+    saved = ''
+    saving = true
+    queueMicrotask(() => nameInput?.select())
+  }
+
+  /** Saves the open document's text, style, direction and HTML design as a template. */
+  async function save(event: SubmitEvent) {
+    event.preventDefault()
+    const document = source
+    const label = name.trim()
+    if (!document || !label || busy) return
+    busy = true
+    error = ''
+    try {
+      const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(document.kind) ? document.kind : DocumentKind.DocumentNote
+      await library.CreateTemplate({ ...record(), projectId: document.projectId, name: label, kind,
+        content: { kind, title: document.title, body: document.body, htmlCss: document.htmlCss ?? null,
+          direction: document.direction, styleId: document.styleId, sections: [] } })
+      await studio.refresh()
+      saving = false
+      saved = label
+    } catch (cause) {
+      error = errorMessage(cause)
+    } finally {
+      busy = false
+    }
+  }
 </script>
 
-<div class="template-cards">
-  <StarterCards {oncreated} />
+{#snippet headerActions()}
+  <button class="secondary sm" type="button" disabled={saving || busy || editor.locked}
+    title="Save the open document as a template" onclick={startSave}>
+    <LayoutTemplate size={14} strokeWidth={1.75} /> Save current
+  </button>
+{/snippet}
+
+<div class="templates">
+  {#if saving && source}
+    <form class="save-row" onsubmit={event => void save(event)}>
+      <label class="save-label" for="template-name">Template name</label>
+      <input id="template-name" dir="auto" required bind:this={nameInput} bind:value={name} disabled={busy} />
+      <button type="button" class="sm" disabled={busy} onclick={() => { saving = false }}>{t('cancel')}</button>
+      <button class="primary sm" disabled={busy || !name.trim()}>{t('save')}</button>
+    </form>
+  {/if}
+  {#if saved}<p class="saved" role="status"><bdi>{saved}</bdi> saved as a template.</p>{/if}
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <p class="hint">Choose a template to start a new document.</p>
+  <div class="template-cards">
+    <StarterCards {oncreated} />
+  </div>
 </div>
 
 <style>
+  .templates { display: grid; gap: 14px; padding-block-start: 4px; }
+  .hint { color: var(--muted); font-size: 12.5px; }
+  .save-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+  }
+  .save-label { color: var(--ink); font-size: var(--fs-13); font-weight: 600; white-space: nowrap; }
+  .save-row input { min-block-size: 28px; }
+  .saved { color: var(--success); font-size: var(--fs-13); }
   .template-cards { container-type: inline-size; }
+  @media (max-width: 520px) {
+    .save-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .save-label { grid-column: 1 / -1; }
+  }
 </style>

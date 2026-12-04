@@ -1,13 +1,54 @@
+<script module lang="ts">
+  import { getContext, setContext, type Snippet } from 'svelte'
+
+  export type ModalSize = 'default' | 'wide'
+
+  /** Dialog chrome that content can claim when a parent owns the `<Modal>`. */
+  export interface ModalHost {
+    size: ModalSize | undefined
+    /** Content runs edge to edge and manages its own scrolling (two-pane layouts). */
+    flush: boolean
+    actions: Snippet | undefined
+    footer: Snippet | undefined
+  }
+
+  const hostKey = Symbol('modal-host')
+
+  /**
+   * Lets dialog content (for example Settings inside App's shared `<Modal>`)
+   * request the wide or flush layout, header actions or a sticky footer. Returns
+   * undefined outside a modal. Clear claims in the effect's cleanup.
+   */
+  export function useModal(): ModalHost | undefined {
+    return getContext<ModalHost | undefined>(hostKey)
+  }
+</script>
+
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { X } from '@lucide/svelte'
-  import { onMount, type Snippet } from 'svelte'
+  import { onMount } from 'svelte'
 
-  let { title, onclose, children }: {
-    title: string; onclose: () => void; children: Snippet
+  let { title, onclose, size, flush = false, actions, footer, children }: {
+    title: string
+    onclose: () => void
+    size?: ModalSize
+    flush?: boolean
+    actions?: Snippet
+    footer?: Snippet
+    children: Snippet
   } = $props()
+
+  const host = $state<ModalHost>({ size: undefined, flush: false, actions: undefined, footer: undefined })
+  setContext(hostKey, host)
+
   let dialog: HTMLDialogElement
+  let scrolled = $state(false)
   const heading = $props.id()
+  const wide = $derived((size ?? host.size) === 'wide')
+  const edgeToEdge = $derived(flush || host.flush)
+  const headerActions = $derived(actions ?? host.actions)
+  const footerContent = $derived(footer ?? host.footer)
 
   onMount(() => {
     const opener = document.activeElement
@@ -39,16 +80,131 @@
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right
       || event.clientY < rect.top || event.clientY > rect.bottom)) onclose()
   }
+
+  // Scroll does not bubble, but it is visible in the capture phase, so any
+  // scrolling pane inside the dialog (including Settings' right pane) reveals
+  // the header hairline.
+  function track(event: Event) {
+    const target = event.target
+    if (target instanceof HTMLElement && dialog.contains(target)) scrolled = target.scrollTop > 0
+  }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby={heading} oncancel={event => { event.preventDefault(); onclose() }}
-  onclick={backdrop} onkeydown={trap}>
-  <header class="dialog-heading">
+<dialog bind:this={dialog} class:wide class:flush={edgeToEdge} aria-labelledby={heading}
+  oncancel={event => { event.preventDefault(); onclose() }}
+  onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
+  <header class="dialog-heading" class:scrolled>
     <h2 id={heading}>{title}</h2>
-    <button class="icon ghost" onclick={onclose} aria-label={t('close')}
-      title={t('close')}><X size={16} strokeWidth={1.75} /></button>
+    <div class="heading-actions">
+      {@render headerActions?.()}
+      <button class="icon ghost close" onclick={onclose} aria-label={t('close')}
+        title={t('close')}><X size={16} strokeWidth={1.75} /></button>
+    </div>
   </header>
   <div class="dialog-content">
     {@render children()}
   </div>
+  {#if footerContent}
+    <footer class="dialog-footer">{@render footerContent()}</footer>
+  {/if}
 </dialog>
+
+<style>
+  dialog {
+    inline-size: min(620px, calc(100vw - 32px));
+    max-block-size: min(760px, calc(100vh - 48px));
+    overflow: hidden;
+  }
+  dialog[open] {
+    display: flex;
+    flex-direction: column;
+    animation: modal-rise 180ms var(--ease) both;
+  }
+  dialog[open]::backdrop {
+    background: var(--overlay);
+    backdrop-filter: none;
+    animation: modal-fade 180ms var(--ease) both;
+  }
+  dialog.wide {
+    inline-size: min(800px, calc(100vw - 32px));
+    block-size: min(560px, calc(100vh - 48px));
+  }
+
+  .dialog-heading {
+    position: relative;
+    flex: none;
+    gap: 12px;
+    min-block-size: 52px;
+    padding: 0 10px 0 20px;
+    background: var(--elevated);
+    border-block-end: 1px solid transparent;
+    transition: border-color 120ms var(--ease);
+  }
+  .dialog-heading.scrolled { border-block-end-color: var(--line); }
+  .dialog-heading h2 {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-15);
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .heading-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+  .close { inline-size: var(--h-compact); min-block-size: var(--h-compact); color: var(--muted); }
+  .close:hover:not(:disabled) { color: var(--ink); }
+
+  .dialog-content {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 4px 20px 22px;
+    gap: 20px;
+  }
+  .flush .dialog-content { display: flex; padding: 0; overflow: hidden; }
+
+  /* A toolbar placed last in the content (as older callers do) becomes the
+     same right-aligned sticky footer as the footer snippet. */
+  .dialog-content > :global(.toolbar:last-child) {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    justify-content: flex-end;
+    min-block-size: 56px;
+    margin: 0 -20px -22px;
+    padding: 12px 20px;
+    border-block-start: 1px solid var(--line);
+    background: var(--elevated);
+  }
+
+  .dialog-footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-block-size: 56px;
+    padding: 10px 20px;
+    border-block-start: 1px solid var(--line);
+    background: var(--elevated);
+  }
+  .dialog-footer :global(.footer-start) { margin-inline-end: auto; }
+
+  @keyframes modal-rise {
+    from { opacity: 0; translate: 0 8px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @keyframes modal-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    dialog[open], dialog[open]::backdrop { animation: none; }
+    .dialog-heading { transition: none; }
+  }
+  @media (max-width: 640px) {
+    dialog.wide { block-size: calc(100vh - 32px); }
+  }
+</style>

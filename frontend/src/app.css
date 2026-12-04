@@ -191,7 +191,7 @@ button.ghost:disabled { background: transparent; }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 :is(input, textarea, select):focus-visible { outline: none; border-color: var(--accent-solid); box-shadow: var(--ring); }
 /* Borderless fields whose container shows focus instead. */
-:is(.writing-input > textarea, .grow-text > textarea, .bottom-chat .grow textarea, .slash-command input, .tree-filter input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
+:is(.writing-input > textarea, .grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
 input, textarea, select { padding: 5px 10px; min-inline-size: 0; font-size: var(--fs-control); }
 input::placeholder, textarea::placeholder { color: var(--quiet); }
@@ -379,76 +379,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 }
 @container desk (max-width: 560px) {
   .sheet { inline-size: calc(100% - 24px); margin-block-start: 12px; }
-}
-
-/* Files explorer (DocumentTree owns these rows; kept here until its own pass). */
-.tree-branch { list-style: none; margin: 0; padding: 0; }
-.tree-branch .tree-branch { position: relative; padding-inline-start: 14px; }
-.tree-branch .tree-branch::before {
-  content: '';
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 15px;
-  border-inline-start: 1px solid var(--line);
-}
-.tree-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-block-size: 28px;
-  margin-block: 1px;
-  border-radius: 6px;
-  color: var(--ink);
-}
-.tree-row:hover { background: var(--hover); }
-.tree-row.current { background: var(--tree-active); }
-.tree-row.current::before {
-  content: '';
-  position: absolute;
-  inset-block: 7px;
-  inset-inline-start: 0;
-  inline-size: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-.tree-row:has(.tree-item:focus-visible) { box-shadow: inset 0 0 0 1.5px var(--focus-ring); }
-.tree-row button { min-block-size: 26px; background: transparent; }
-.tree-item {
-  min-inline-size: 0;
-  flex: 1;
-  justify-content: flex-start;
-  gap: 6px;
-  padding-inline: 4px 6px;
-  font-size: .8125rem;
-  font-weight: 450;
-  text-align: start;
-}
-.tree-item:focus-visible { outline: none; }
-.tree-item:hover:not(:disabled) { background: transparent; }
-.tree-item bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-item svg { color: var(--quiet); }
-.tree-item .chevron { color: var(--quiet); opacity: .8; }
-.tree-item .chevron-spacer { inline-size: 12px; flex: none; }
-.current .tree-item { font-weight: 600; }
-.current .tree-item svg:not(.chevron) { color: var(--accent); }
-.tree-menu { flex: none; inline-size: 24px; min-block-size: 24px !important; border-radius: 5px; color: var(--quiet); }
-.tree-row .tree-menu:hover:not(:disabled) { background: var(--tree-active); color: var(--ink); }
-.tree-actions { display: flex; align-items: center; gap: 1px; padding-inline-end: 3px; }
-@media (hover: hover) {
-  /* Row actions overlay the label on hover so resting names use the full width. */
-  .tree-actions {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    padding-inline-start: 18px;
-    border-radius: 0 6px 6px 0;
-    background: linear-gradient(to right, transparent, var(--row-bg) 16px);
-    visibility: hidden;
-  }
-  .tree-row { --row-bg: var(--chrome); }
-  .tree-row:hover { --row-bg: color-mix(in srgb, var(--ink) 4.5%, var(--chrome)); }
-  .tree-row.current { --row-bg: color-mix(in srgb, var(--ink) 7%, var(--chrome)); }
-  .tree-row:hover .tree-actions, .tree-row:focus-within .tree-actions { visibility: visible; }
 }
 
 /* CLI badges on the start screen and setup dialog. */
@@ -675,7 +605,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   background: var(--surface);
 }
 .text-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
-.conflict-preview section { display: grid; gap: 6px; }
 .separated { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 
 @media (max-width: 860px) {

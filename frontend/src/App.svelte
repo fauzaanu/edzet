@@ -122,7 +122,7 @@
   async function openWorkspace() {
     layout.show('files', true)
     await tick()
-    workspaceSurface.querySelector<HTMLElement>('.tree-workspace button')?.focus()
+    workspaceSurface.querySelector<HTMLElement>('.document-tree .vault-switcher')?.focus()
   }
 
   async function toggleHTML() {
@@ -324,7 +324,7 @@
                     {/key}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
-                      onimport={() => void importDocuments()} />
+                      onimport={() => void importDocuments()} ontemplates={() => { panel = 'templates' }} />
                   {/if}
                 </main>
                 {#if editor.draft}<Status onreview={() => { panel = 'conflict' }} />{/if}
@@ -380,11 +380,8 @@
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
   .chat-dock { flex: none; min-inline-size: 0; }
 
-  /* Side docks recede: a calm chrome tone and one hairline on the inner edge. */
+  /* DockPanel owns its chrome tone and inner hairline. */
   .dock-slot { display: contents; }
-  .workspace :global(.dock-panel) { border: 0; border-radius: 0; box-shadow: none; background: var(--chrome); }
-  .workspace :global(.dock-panel[data-side="left"]) { border-inline-end: 1px solid var(--line); }
-  .workspace :global(.dock-panel[data-side="right"]) { border-inline-start: 1px solid var(--line); }
 
   .dock-indicator {
     position: absolute;
