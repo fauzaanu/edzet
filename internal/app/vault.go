@@ -182,6 +182,14 @@ func (w *Workspace) GetOpenFolder(ctx context.Context) (model.OpenFolder, error)
 	return model.OpenFolder{Path: w.opened, Name: filepath.Base(w.opened), Workspace: project}, nil
 }
 
+// OpenVaultPath returns the currently open vault folder path, or empty string
+// if no vault is open.
+func (w *Workspace) OpenVaultPath() string {
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	return w.opened
+}
+
 func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
 	return readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
 }

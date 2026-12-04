@@ -31,9 +31,10 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
     app/                            # workspace, documents, search/duplicate, library, media, exports, ai, batch, owner
     export/                         # HTML, Markdown, DOCX, PDF (Markdown & HTML Design), print
     plugins/                        # Plugins 2.0 registry, bundled starters, GitHub/local/AI-built plugins, tool bridge
-    desktop/                        # Wails v3 services (workspace, writing, library, exports, ai, plugins)
-    mcp/                            # Streamable HTTP loopback, stdio transport, 53-tool catalog, run-scoped attachments
-    ai/                             # runner, model discovery, codex, claude, antigravity ACP, openrouter, redaction, prompts
+    skills/                         # Agent Skills (SKILL.md / skills.md), 5 bundled defaults, user/vault discovery
+    desktop/                        # Wails v3 services (workspace, writing, library, exports, ai, plugins, skills)
+    mcp/                            # Streamable HTTP loopback, stdio transport, Search Mode + ?mode=full/--full 60-tool catalog
+    ai/                             # runner, model discovery, codex, claude, antigravity ACP, openrouter, redaction, minimal prompts
   frontend/
     assets.go                       # embed the production dist directory
     dist/                           # generated Vite assets
@@ -48,7 +49,7 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
       App.svelte
       app.css
       lib/
-        api/{workspace.ts,writing.ts,ai.ts,exports.ts,plugins.ts,errors.ts}
+        api/{workspace.ts,writing.ts,ai.ts,exports.ts,plugins.ts,skills.ts,errors.ts}
         stores/{workspace.svelte.ts,editor.svelte.ts,settings.svelte.ts,assistant.svelte.ts,layout.svelte.ts,contextMenu.svelte.ts}
         components/{Masthead,DocumentTree,DockPanel,StartScreen,StarterCards,HTMLDesign,OutlinePanel,PluginsView,PluginPanel,PluginToasts,SnapshotPreview,Modal,Popover,ContextMenu,ExportToast,SidebarUsage,Status}.svelte
         editor/{ThaanaEditor,SelectionAI,SlashMenu}.svelte
@@ -90,7 +91,7 @@ Use optimistic versions on editable rows. Publish one `workspace:changed` event 
 
 ## Desktop bindings and exports
 
-Register the following 6 Wails services in `internal/desktop` using `application.NewService` (76 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
+Register the following 7 Wails services in `internal/desktop` using `application.NewService` (83 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
 
 | Service | Binding methods |
 | --- | --- |
@@ -100,6 +101,7 @@ Register the following 6 Wails services in `internal/desktop` using `application
 | `ExportService` | `ExportDocument, ExportDocumentStyled, SaveCustomExport, PreviewHTML, PrintDocument, Platform, OpenExportedFile, RevealExportedFile` |
 | `AIService` | `ListHarnesses, ListModels, HasOpenRouterKey, SetOpenRouterKey, GetUsage, PickChatAttachments, StageChatAttachmentBytes, StartChat, StartInlineAction, CancelRun, GetRun, ApplyInlineAction` |
 | `PluginService` | `ListPlugins, InstallPluginFromGitHub, AddLocalPlugin, SetPluginEnabled, UpdatePlugin, RemovePlugin, GetPluginSettings, SetPluginSettings, SyncPluginTools, ResolvePluginToolCall` |
+| `SkillsService` | `ListSkills, GetSkill, ToggleSkill, CreateSkill, UpdateSkill, DeleteSkill, ReloadSkills` |
 
 Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF (Markdown and HTML Design via publication CSS) and native print. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in a FuseDocs-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
 
@@ -109,7 +111,9 @@ Use one server registration for desktop Streamable HTTP and standalone stdio. Bi
 
 Use an exclusive workspace owner lease. When the desktop owns the DB, `fusedocs mcp` proxies tool requests over its authenticated loopback endpoint via an owner-only runtime descriptor. When no owner exists, stdio acquires the lease and opens the DB directly. Use stdout for MCP protocol only and stderr for redacted diagnostics.
 
-All tool names begin with `fusedocs_`. The static catalog exposes **53 tools** (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools). Chat runs with staged attachments dynamically add a 54th run-scoped tool, `fusedocs_read_attachment`.
+All tool names begin with `fusedocs_`. Both loopback HTTP and `fusedocs mcp` stdio default to Cloudflare-style **MCP Tool Search Mode**, exposing only `fusedocs_search_tools` (category directory, keyword/category/exact-name lookup returning full JSON input schemas on demand, including live dynamic plugin tools) and `fusedocs_call_tool` (permission-checked, schema-validated execution emitting the resolved inner `fusedocs_*` tool name to chat activity). External clients can opt out to the flat catalog via `?mode=full` on HTTP or `fusedocs mcp --full` on stdio.
+
+The full catalog spans **60 static tools** across 12 categories (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `fusedocs_read_attachment` tool when chat runs carry staged attachments.
 
 | Category | Count | Tool suffixes |
 | --- | --- | --- |
@@ -121,7 +125,8 @@ All tool names begin with `fusedocs_`. The static catalog exposes **53 tools** (
 | Revisions and history | 4 | `list_revisions`, `get_revision`, `create_snapshot`, `restore_revision` |
 | Vault media | 3 | `list_media`, `import_media`, `delete_media` |
 | Exports, settings and batch | 4 | `export_document`, `get_settings`, `update_settings`, `batch` |
-| Plugins 2.0 | 10 | `list_plugins`, `get_plugin`, `read_plugin_file`, `create_plugin`, `update_plugin_file`, `enable_plugin`, `disable_plugin`, `reload_plugins`, `list_plugin_tools`, `call_plugin_tool` |
+| Plugins 2.0 | 10 + dynamic | `list_plugins`, `get_plugin`, `read_plugin_file`, `create_plugin`, `update_plugin_file`, `enable_plugin`, `disable_plugin`, `reload_plugins`, `list_plugin_tools`, `call_plugin_tool` (plus live dynamic `fusedocs_plugin_<id>__<tool>` tools in Search Mode) |
+| Agent Skills | 7 | `list_skills`, `read_skill`, `read_skill_file`, `create_skill`, `update_skill`, `delete_skill`, `toggle_skill` |
 | Run-scoped chat attachment | +1 dynamic | `read_attachment` (registered only on per-run HTTP MCP servers with attached files) |
 
 `fusedocs_batch` executes 1–64 ordered typed domain commands atomically (`update_project`, `create_folder`, `update_folder`, `delete_folder`, `move_folder`, `reorder_folders`, `create_document`, `update_document`, `delete_document`, `duplicate_document`, `move_document`, `reorder_documents`, `create_snapshot`, `restore_revision`, `create_template`, `update_template`, `delete_template`, `apply_template`, `create_style`, `update_style`, `delete_style`, `update_settings`) and rolls back all DB and vault file writes on failure.
@@ -133,8 +138,9 @@ All tool names begin with `fusedocs_`. The static catalog exposes **53 tools** (
   - **Claude Code:** strict isolated MCP configuration and FuseDocs tool allowlist.
   - **Antigravity:** standard JSON-RPC ACP over stdio via unmodified `agy acp` / `antigravity-acp`, native `oauth-personal` sign-in, authenticated loopback HTTP MCP via ACP `mcpServers`, ACP filesystem/terminal disabled, FuseDocs-owned ACP profile limited to read-only spill and FuseDocs MCP schema directories with writes and shell denied. Never invoke `-p` / `--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
 - Normalize provider streams into `ai:run` events with redacted arguments and server-observed MCP call correlation (`Running`, `Done`, `Failed`).
+- **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.fusedocs/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
 - **Plugins 2.0:** Plugins Studio (`PluginsView.svelte`), 4 bundled starter plugins, GitHub/local/AI-built plugins, lifecycle hooks (`hooks.ts`), editor/export/masthead/panel APIs (`runtime.svelte.ts`), and bidirectional MCP tool execution (`SyncPluginTools` / `ResolvePluginToolCall`).
-- **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels, live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design preview, bottom Chat drawer (persisting latest 50 messages and per-harness `SessionID`/model), inline review before apply, revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, and vault Media management).
+- **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels, live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design preview, bottom Chat drawer (persisting latest 50 messages and per-harness `SessionID`/model), inline review before apply, revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, vault Media management, and Agent Skills toggle/editor UI).
 
 ## Verification gate (strictly headless)
 

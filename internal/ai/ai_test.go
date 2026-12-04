@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"fusedocs/internal/model"
+	"fusedocs/internal/skills"
 )
 
 func TestHarnessIsolation(t *testing.T) {
@@ -153,28 +154,93 @@ fi
 	}
 }
 
-func TestChatPromptNamesLivePluginTools(t *testing.T) {
-	scope := Scope{ProjectID: "project", DocumentID: "document"}
-	empty := ChatPrompt(WritingContext{}, scope, "Hello")
-	for _, want := range []string{"Plugin tools available now: none.", "fusedocs_create_plugin", "fusedocs_call_plugin_tool", "api.ai.registerTool"} {
-		if !strings.Contains(empty, want) {
-			t.Errorf("chat prompt missing %q", want)
+func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
+	scope := Scope{ProjectID: "project-1", DocumentID: "doc-1"}
+
+	// 1. Bare prompt without skills is compact and includes tool-search hint.
+	bare := ChatPrompt(WritingContext{}, scope, "Hello")
+	if len(bare) > 300 {
+		t.Fatalf("bare chat prompt is too verbose (%d bytes):\n%s", len(bare), bare)
+	}
+	for _, want := range []string{"fusedocs_search_tools", "fusedocs_call_tool", "project=project-1", "document=doc-1"} {
+		if !strings.Contains(bare, want) {
+			t.Errorf("bare chat prompt missing %q", want)
 		}
 	}
-	if strings.Contains(InlinePrompt(WritingContext{}, "rewrite", "", "", "Body"), "fusedocs_create_plugin") {
-		t.Error("inline prompts must not offer plugin authoring")
+	for _, removed := range []string{"api.ai.registerTool", "fusedocs_create_plugin", "Available skills", "main.official"} {
+		if strings.Contains(bare, removed) {
+			t.Errorf("bare chat prompt still contains removed prose %q", removed)
+		}
 	}
-	tools := make([]PluginTool, maxPromptPluginTools+2)
-	for i := range tools {
-		tools[i] = PluginTool{PluginID: "reading-stats", Name: "tool_" + string(rune('a'+i)), Description: "Counts words"}
+	inlineBare := InlinePrompt(WritingContext{}, "rewrite", "", "", "Body")
+	if len(inlineBare) > 250 {
+		t.Fatalf("bare inline prompt is too verbose (%d bytes):\n%s", len(inlineBare), inlineBare)
 	}
-	tools[0].Description = strings.Repeat("ހ", 200)
-	prompt := ChatPrompt(WritingContext{PluginTools: tools}, scope, "Hello")
-	if !strings.Contains(prompt, "\n- reading-stats / tool_b: Counts words") || !strings.Contains(prompt, "- and 2 more in fusedocs_list_plugin_tools") ||
-		!strings.Contains(prompt, strings.Repeat("ހ", 159)+"…") || strings.Contains(prompt, strings.Repeat("ހ", 160)) {
-		t.Fatalf("plugin tools in prompt:\n%s", prompt)
+	designBare := HTMLDesignPrompt(WritingContext{}, model.DocumentNote, "Note", "Clean book layout")
+	if len(designBare) > 250 {
+		t.Fatalf("bare HTML design prompt is too verbose (%d bytes):\n%s", len(designBare), designBare)
 	}
-	if strings.Contains(prompt, "tool_"+string(rune('a'+maxPromptPluginTools))) {
-		t.Fatal("prompt lists more tools than its limit")
+
+	// 2. Disabling a default skill removes it from the system prompt immediately.
+	dir := t.TempDir()
+	sm := skills.NewManager(dir, nil, nil)
+	summaries := func() []SkillSummary {
+		list, err := sm.EnabledSkills()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]SkillSummary, len(list))
+		for i, s := range list {
+			out[i] = SkillSummary{Name: s.Name, Description: s.Description}
+		}
+		return out
+	}
+
+	withDefaults := ChatPrompt(WritingContext{Skills: summaries()}, scope, "Hello")
+	if !strings.Contains(withDefaults, "fusedocs_read_skill") {
+		t.Fatal("chat prompt missing fusedocs_read_skill instruction")
+	}
+	for _, name := range []string{"writing-assistant", "dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer"} {
+		if !strings.Contains(withDefaults, "- "+name+": ") {
+			t.Errorf("default enabled skill %q missing from prompt", name)
+		}
+	}
+
+	if _, err := sm.Toggle("plugin-builder", false); err != nil {
+		t.Fatal(err)
+	}
+	afterDisable := ChatPrompt(WritingContext{Skills: summaries()}, scope, "Hello")
+	if strings.Contains(afterDisable, "plugin-builder") {
+		t.Fatalf("disabled skill still present in prompt:\n%s", afterDisable)
+	}
+	if !strings.Contains(afterDisable, "writing-assistant") {
+		t.Fatal("other enabled skills disappeared after disabling one")
+	}
+
+	// 3. Adding custom SKILL.md and skills.md makes them appear in Level-1 discovery and readable via Get.
+	if _, err := sm.Create(skills.CreateInput{
+		Name:        "newsroom-style",
+		Description: "AP-style news briefs",
+		Body:        "# Newsroom\nLead with who/what/when/where.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aliasDir := filepath.Join(dir, "skills", "poetry-craft")
+	if err := os.MkdirAll(aliasDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliasDir, "skills.md"),
+		[]byte("---\nname: poetry-craft\ndescription: Dhivehi raivaru and lhen meter\n---\n\n# Poetry\nCount syllables.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	afterCustom := ChatPrompt(WritingContext{Skills: summaries()}, scope, "Hello")
+	for _, want := range []string{"- newsroom-style: AP-style news briefs", "- poetry-craft: Dhivehi raivaru and lhen meter"} {
+		if !strings.Contains(afterCustom, want) {
+			t.Errorf("custom skill %q missing from prompt:\n%s", want, afterCustom)
+		}
+	}
+	if detail, err := sm.Get("poetry-craft"); err != nil || !strings.Contains(detail.Body, "Count syllables.") {
+		t.Fatalf("skills.md custom skill not readable: %+v, %v", detail, err)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
 	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -46,13 +47,21 @@ func connect(t *testing.T, transport sdk.Transport) *sdk.ClientSession {
 }
 
 func stdio(t *testing.T, dir string) *sdk.ClientSession {
+	return stdioMode(t, dir, ModeSearch)
+}
+
+func stdioFull(t *testing.T, dir string) *sdk.ClientSession {
+	return stdioMode(t, dir, ModeFull)
+}
+
+func stdioMode(t *testing.T, dir string, mode CatalogMode) *sdk.ClientSession {
 	t.Helper()
 	clientInput, serverOutput := io.Pipe()
 	serverInput, clientOutput := io.Pipe()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- RunStdio(ctx, dir, &sdk.IOTransport{Reader: serverInput, Writer: serverOutput})
+		done <- RunStdioWithMode(ctx, dir, mode, &sdk.IOTransport{Reader: serverInput, Writer: serverOutput})
 		_ = serverOutput.Close()
 	}()
 	t.Cleanup(func() {
@@ -129,7 +138,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lease.Close() })
 	w, exports, changes := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,10 +154,22 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("second owner: %v", err)
 	}
 
-	httpSession := overHTTP(t, loop.URL, loop.Token)
-	proxySession := stdio(t, dir)
+	// Default Search Mode exposes only fusedocs_search_tools and fusedocs_call_tool across HTTP and stdio.
+	searchHTTP := overHTTP(t, loop.URL, loop.Token)
+	searchProxy := stdio(t, dir)
+	searchCatalog := catalog(t, searchHTTP)
+	if len(searchCatalog) != 2 || searchCatalog["fusedocs_search_tools"] == "" || searchCatalog["fusedocs_call_tool"] == "" {
+		t.Fatalf("default search catalog = %v", searchCatalog)
+	}
+	if got := catalog(t, searchProxy); !reflect.DeepEqual(searchCatalog, got) {
+		t.Fatal("default stdio search catalog differs from HTTP")
+	}
+
+	// Full Mode opt-out (?mode=full and --full) exposes the flat catalog across HTTP, proxied stdio, and standalone stdio.
+	httpSession := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+	proxySession := stdioFull(t, dir)
 	standaloneDir := t.TempDir()
-	standaloneSession := stdio(t, standaloneDir)
+	standaloneSession := stdioFull(t, standaloneDir)
 	if _, err := app.AcquireOwner(standaloneDir); !errors.Is(err, model.ErrBusy) {
 		t.Fatalf("desktop could acquire standalone workspace: %v", err)
 	}
@@ -161,7 +182,8 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_revisions get_revision create_snapshot restore_revision export_document
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
- list_plugin_tools call_plugin_tool`
+ list_plugin_tools call_plugin_tool
+ list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
 		"create_glossary_entry", "list_references", "create_content_type", "reorder_sections"} {
 		if _, ok := actual["fusedocs_"+removed]; ok {
@@ -321,7 +343,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 		t.Fatalf("standalone busy: %v", err)
 	}
 	w, exports, _ := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,14 +351,37 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	events := make(chan ai.Event, 8)
 	access, revoke := loop.Grant(t.Context(), true, nil, func(e ai.Event) { events <- e })
 	defer revoke()
-	session := overHTTP(t, access.URL, access.Token)
+
+	// Default Search Mode on a read-only grant resolves inner tool names and redacts secrets in chat activity.
+	searchSession := overHTTP(t, access.URL, access.Token)
+	searchCat := catalog(t, searchSession)
+	if len(searchCat) != 2 || searchCat["fusedocs_search_tools"] == "" || searchCat["fusedocs_call_tool"] == "" {
+		t.Fatalf("read-only search catalog = %v", searchCat)
+	}
+	successful(t, searchSession, "call_tool", `{"name":"fusedocs_get_workspace","arguments":{}}`)
+	for _, status := range []string{"Running", "Done"} {
+		e := <-events
+		if e.ToolName != "fusedocs_get_workspace" || e.Status != status || e.CallID == "" {
+			t.Fatalf("unexpected resolved activity %#v", e)
+		}
+	}
+	if res := call(t, searchSession, "call_tool", `{"name":"fusedocs_get_project","arguments":{"id":"`+access.Token+`"}}`); !res.IsError {
+		t.Fatal("expected failed lookup via call_tool")
+	}
+	first, last := <-events, <-events
+	if first.ToolName != "fusedocs_get_project" || first.CallID != last.CallID || last.Status != "Failed" || strings.Contains(first.Arguments, access.Token) {
+		t.Fatalf("failed search-mode activity did not resolve, correlate or redact: %#v -> %#v", first, last)
+	}
+
+	// ?mode=full read-only catalog still excludes write tools.
+	session := overHTTP(t, access.URL+"?mode=full", access.Token)
 	readOnly := catalog(t, session)
-	for _, write := range []string{"create_document", "duplicate_document", "import_media", "delete_media", "batch"} {
+	for _, write := range []string{"create_document", "duplicate_document", "import_media", "delete_media", "batch", "create_skill", "toggle_skill"} {
 		if _, ok := readOnly["fusedocs_"+write]; ok {
 			t.Fatalf("inline catalog advertises %s", write)
 		}
 	}
-	for _, read := range []string{"search_documents", "list_media", "get_document", "list_revisions"} {
+	for _, read := range []string{"search_documents", "list_media", "get_document", "list_revisions", "list_skills", "read_skill", "read_skill_file"} {
 		if _, ok := readOnly["fusedocs_"+read]; !ok {
 			t.Fatalf("inline catalog lacks %s", read)
 		}
@@ -352,7 +397,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected failed lookup")
 	}
-	first, last := <-events, <-events
+	first, last = <-events, <-events
 	if first.CallID != last.CallID || last.Status != "Failed" || strings.Contains(first.Arguments, access.Token) {
 		t.Fatal("failed activity did not correlate or redact")
 	}
@@ -372,7 +417,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 func TestSearchDuplicateAndMediaTools(t *testing.T) {
 	vaultDir := t.TempDir()
 	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
-	session := stdio(t, t.TempDir())
+	session := stdioFull(t, t.TempDir())
 	decode := func(target any, name string, args map[string]any) {
 		t.Helper()
 		raw, err := json.Marshal(args)
@@ -462,12 +507,12 @@ func TestPluginTools(t *testing.T) {
 	w, exports, _ := testWorkspace(t, dir)
 	var changes []plugins.ChangedEvent
 	manager := plugins.NewManager(dir, func(event plugins.ChangedEvent) { changes = append(changes, event) })
-	loop, err := StartLoopback(w, exports, manager)
+	loop, err := StartLoopback(w, exports, manager, skills.NewManager(dir, w.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = loop.Close() })
-	session := overHTTP(t, loop.URL, loop.Token)
+	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in starter plugins, all disabled.
@@ -515,7 +560,7 @@ func TestPluginTools(t *testing.T) {
 	// Read-only inline runs can list plugins but cannot switch them.
 	access, revoke := loop.Grant(t.Context(), true, nil, func(ai.Event) {})
 	defer revoke()
-	readOnly := catalog(t, overHTTP(t, access.URL, access.Token))
+	readOnly := catalog(t, overHTTP(t, access.URL+"?mode=full", access.Token))
 	if _, ok := readOnly["fusedocs_list_plugins"]; !ok {
 		t.Fatal("read-only catalog lacks list_plugins")
 	}
@@ -539,12 +584,12 @@ func TestPluginAuthoringTools(t *testing.T) {
 	w, exports, _ := testWorkspace(t, dir)
 	var changes []string
 	manager := plugins.NewManager(dir, func(event plugins.ChangedEvent) { changes = append(changes, event.Operation+":"+event.PluginID) })
-	loop, err := StartLoopback(w, exports, manager)
+	loop, err := StartLoopback(w, exports, manager, skills.NewManager(dir, w.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = loop.Close() })
-	session := overHTTP(t, loop.URL, loop.Token)
+	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 	failed := func(name, arguments, code string) {
 		t.Helper()
 		result := call(t, session, name, arguments)

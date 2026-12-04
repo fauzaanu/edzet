@@ -23,7 +23,7 @@ func (t bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return t.transport.RoundTrip(req)
 }
 
-func ownerProxy(ctx context.Context, d app.OwnerDescriptor) (*sdk.Server, func(), error) {
+func ownerProxy(ctx context.Context, d app.OwnerDescriptor, mode CatalogMode) (*sdk.Server, func(), error) {
 	endpoint, err := url.Parse(d.URL)
 	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" ||
 		endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.Fragment != "" || endpoint.RawQuery != "" || !validToken(d.Token) {
@@ -32,6 +32,9 @@ func ownerProxy(ctx context.Context, d app.OwnerDescriptor) (*sdk.Server, func()
 	port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
 	if err != nil || port == 0 {
 		return nil, nil, errors.New("invalid FuseDocs MCP port")
+	}
+	if mode == ModeFull {
+		endpoint.RawQuery = "mode=full"
 	}
 	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
 	client := &http.Client{Transport: bearerTransport{d.Token, transport}, Timeout: 35 * time.Second,

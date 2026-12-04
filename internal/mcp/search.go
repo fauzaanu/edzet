@@ -1,0 +1,315 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"fusedocs/internal/model"
+	"fusedocs/internal/plugins"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	searchToolName = "fusedocs_search_tools"
+	callToolName   = "fusedocs_call_tool"
+)
+
+type searchToolsInput struct {
+	Category string   `json:"category,omitempty" jsonschema:"Filter by one category name (e.g. documents, folders, skills, plugins)"`
+	Query    string   `json:"query,omitempty" jsonschema:"Keyword search across tool name, description, and category"`
+	Names    []string `json:"names,omitempty" jsonschema:"Exact fusedocs_* tool names to fetch full JSON schemas for"`
+}
+
+type toolSummary struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ReadOnly    bool   `json:"readOnly"`
+}
+
+type categoryDirectory struct {
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Count       int           `json:"count"`
+	Tools       []toolSummary `json:"tools"`
+}
+
+type discoveredTool struct {
+	Name        string         `json:"name"`
+	Category    string         `json:"category"`
+	Description string         `json:"description"`
+	ReadOnly    bool           `json:"readOnly"`
+	InputSchema map[string]any `json:"inputSchema"`
+	PluginID    string         `json:"pluginId,omitempty"`
+	PluginTool  string         `json:"pluginTool,omitempty"`
+}
+
+type searchToolsResult struct {
+	Mode       string              `json:"mode"`
+	Categories []categoryDirectory `json:"categories,omitempty"`
+	Tools      []discoveredTool    `json:"tools,omitempty"`
+	TotalTools int                 `json:"totalTools"`
+}
+
+type callToolInput struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+var callToolInputSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Exact fusedocs_* tool name discovered via fusedocs_search_tools"
+    },
+    "arguments": {
+      "type": "object",
+      "description": "JSON arguments object matching the target tool inputSchema"
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}`)
+
+func dynamicPluginToolName(pluginID, toolName string) string {
+	return "fusedocs_plugin_" + pluginID + "__" + toolName
+}
+
+func (cat *toolCatalog) dynamicPluginEntries() []discoveredTool {
+	if cat.readOnly || cat.plugins == nil {
+		return nil
+	}
+	live := cat.plugins.Tools()
+	if len(live) == 0 {
+		return nil
+	}
+	out := make([]discoveredTool, 0, len(live))
+	for _, pt := range live {
+		schema := map[string]any{"type": "object"}
+		if len(pt.InputSchema) > 0 {
+			schema = pt.InputSchema
+		}
+		desc := strings.TrimSpace(pt.Description)
+		if desc == "" {
+			desc = "Plugin tool exposed by " + pt.PluginID
+		}
+		out = append(out, discoveredTool{
+			Name:        dynamicPluginToolName(pt.PluginID, pt.Name),
+			Category:    "plugins",
+			Description: "[plugin:" + pt.PluginID + "] " + desc,
+			ReadOnly:    false,
+			InputSchema: schema,
+			PluginID:    pt.PluginID,
+			PluginTool:  pt.Name,
+		})
+	}
+	return out
+}
+
+func (cat *toolCatalog) allDiscoverable() []discoveredTool {
+	dyn := cat.dynamicPluginEntries()
+	out := make([]discoveredTool, 0, len(cat.entries)+len(dyn))
+	for _, e := range cat.entries {
+		out = append(out, discoveredTool{
+			Name:        e.name,
+			Category:    e.category,
+			Description: e.description,
+			ReadOnly:    e.readOnly,
+			InputSchema: e.inputSchema,
+		})
+	}
+	out = append(out, dyn...)
+	return out
+}
+
+func (cat *toolCatalog) searchDescription() string {
+	counts := map[string]int{}
+	for _, e := range cat.entries {
+		counts[e.category]++
+	}
+	var parts []string
+	for _, info := range categoryOrder {
+		count := counts[info.Name]
+		if count == 0 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d: %s)", info.Name, count, info.Description))
+	}
+	return "Search FuseDocs tools and load full JSON input schemas on demand. " +
+		"Call with no arguments for the category directory, or filter with category, query, or names. " +
+		"Categories: " + strings.Join(parts, "; ") + "."
+}
+
+func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        searchToolName,
+		Description: cat.searchDescription(),
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
+	}, func(_ context.Context, _ *sdk.CallToolRequest, in searchToolsInput) (*sdk.CallToolResult, searchToolsResult, error) {
+		all := cat.allDiscoverable()
+		category := strings.ToLower(strings.TrimSpace(in.Category))
+		query := strings.TrimSpace(in.Query)
+		hasFilter := category != "" || query != "" || len(in.Names) > 0
+
+		if !hasFilter {
+			byCat := map[string][]toolSummary{}
+			for _, t := range all {
+				byCat[t.Category] = append(byCat[t.Category], toolSummary{
+					Name:        t.Name,
+					Description: oneLineSummary(t.Description),
+					ReadOnly:    t.ReadOnly,
+				})
+			}
+			dirs := make([]categoryDirectory, 0, len(categoryOrder))
+			for _, info := range categoryOrder {
+				list := byCat[info.Name]
+				if len(list) == 0 {
+					continue
+				}
+				dirs = append(dirs, categoryDirectory{
+					Name:        info.Name,
+					Description: info.Description,
+					Count:       len(list),
+					Tools:       list,
+				})
+			}
+			return nil, searchToolsResult{
+				Mode:       "directory",
+				Categories: dirs,
+				TotalTools: len(all),
+			}, nil
+		}
+
+		nameSet := map[string]bool{}
+		for _, rawName := range in.Names {
+			trimmed := strings.TrimSpace(rawName)
+			if trimmed == "" {
+				continue
+			}
+			nameSet[trimmed] = true
+			if !strings.HasPrefix(trimmed, "fusedocs_") {
+				nameSet["fusedocs_"+trimmed] = true
+			}
+		}
+		queryTokens := strings.Fields(strings.ToLower(query))
+
+		type scored struct {
+			tool  discoveredTool
+			score int
+		}
+		var hits []scored
+		for _, item := range all {
+			if category != "" && item.Category != category {
+				continue
+			}
+			if len(nameSet) > 0 && !nameSet[item.Name] {
+				continue
+			}
+			score := 0
+			if len(queryTokens) > 0 {
+				nameLower := strings.ToLower(item.Name)
+				catLower := strings.ToLower(item.Category)
+				descLower := strings.ToLower(item.Description)
+				haystack := nameLower + " " + catLower + " " + descLower
+				matched := true
+				for _, tok := range queryTokens {
+					switch {
+					case strings.Contains(nameLower, tok):
+						score += 3
+					case strings.Contains(catLower, tok):
+						score += 2
+					case strings.Contains(haystack, tok):
+						score++
+					default:
+						matched = false
+					}
+					if !matched {
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+			}
+			hits = append(hits, scored{tool: item, score: score})
+		}
+		if len(queryTokens) > 0 {
+			slices.SortStableFunc(hits, func(a, b scored) int {
+				if a.score != b.score {
+					return b.score - a.score
+				}
+				return strings.Compare(a.tool.Name, b.tool.Name)
+			})
+		}
+		tools := make([]discoveredTool, 0, len(hits))
+		for _, h := range hits {
+			tools = append(tools, h.tool)
+		}
+		return nil, searchToolsResult{
+			Mode:       "schemas",
+			Tools:      tools,
+			TotalTools: len(tools),
+		}, nil
+	})
+
+	server.AddTool(&sdk.Tool{
+		Name:        callToolName,
+		Description: "Execute a FuseDocs tool discovered via fusedocs_search_tools. Pass the exact fusedocs_* tool name and its JSON arguments object.",
+		InputSchema: callToolInputSchema,
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly},
+	}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		var in callToolInput
+		dec := json.NewDecoder(strings.NewReader(string(req.Params.Arguments)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return toolErrorResult("invalid fusedocs_call_tool arguments: " + err.Error()), nil
+		}
+		name := strings.TrimSpace(in.Name)
+		if name == "" {
+			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "tool name is required"}).Error()), nil
+		}
+		if name == searchToolName || name == callToolName {
+			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "cannot invoke search or dispatch meta-tools recursively"}).Error()), nil
+		}
+		if entry, ok := cat.byName[name]; ok {
+			return entry.invoke(ctx, req, in.Arguments)
+		}
+		// Check live dynamic plugin tools in read-write mode.
+		if !cat.readOnly && cat.plugins != nil && strings.HasPrefix(name, "fusedocs_plugin_") {
+			for _, pt := range cat.plugins.Tools() {
+				if dynamicPluginToolName(pt.PluginID, pt.Name) == name {
+					return invokeDynamicPluginTool(ctx, cat.plugins, pt, in.Arguments), nil
+				}
+			}
+		}
+		if cat.readOnly && (cat.writeNames[name] || strings.HasPrefix(name, "fusedocs_plugin_")) {
+			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "tool " + name + " is not allowed in read-only mode"}).Error()), nil
+		}
+		return toolErrorResult(domainError(&model.Error{Code: model.ErrNotFound, Message: "unknown tool " + name}).Error()), nil
+	})
+}
+
+func invokeDynamicPluginTool(ctx context.Context, manager *plugins.Manager, pt plugins.Tool, rawArgs json.RawMessage) *sdk.CallToolResult {
+	var argMap map[string]any
+	if len(rawArgs) > 0 && string(rawArgs) != "null" {
+		if err := json.Unmarshal(rawArgs, &argMap); err != nil {
+			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "plugin tool arguments must be a JSON object"}).Error())
+		}
+	}
+	res, err := manager.CallTool(ctx, pt.PluginID, pt.Name, argMap)
+	if err != nil {
+		return toolErrorResult(domainError(err).Error())
+	}
+	out := pluginToolResult{PluginID: pt.PluginID, Name: pt.Name, Result: res}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return toolErrorResult("failed to encode plugin tool result")
+	}
+	return &sdk.CallToolResult{
+		Content:           []sdk.Content{&sdk.TextContent{Text: string(encoded)}},
+		StructuredContent: out,
+	}
+}

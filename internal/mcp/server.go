@@ -6,19 +6,105 @@ import (
 	"errors"
 	"strings"
 
+	"fusedocs/internal/ai"
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
+	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func NewServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager) *sdk.Server {
-	return newServer(workspace, exports, manager, false)
+// CatalogMode controls whether tools/list exposes progressive Search Mode
+// (default) or the flat full catalog (?mode=full / --full).
+type CatalogMode string
+
+const (
+	ModeSearch CatalogMode = "search"
+	ModeFull   CatalogMode = "full"
+)
+
+type categoryInfo struct {
+	Name        string
+	Description string
 }
 
-func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, readOnly bool) *sdk.Server {
+var categoryOrder = []categoryInfo{
+	{Name: "workspace", Description: "workspace status and project settings"},
+	{Name: "folders", Description: "one-level vault folders"},
+	{Name: "documents", Description: "notes, search, duplicate, import, and editing"},
+	{Name: "templates", Description: "reusable document templates"},
+	{Name: "styles", Description: "style profiles and Dhivehi registers"},
+	{Name: "revisions", Description: "snapshots and version restore"},
+	{Name: "media", Description: "vault assets/ media files"},
+	{Name: "exports", Description: "Markdown, HTML, DOCX, and PDF export"},
+	{Name: "settings", Description: "non-secret workspace settings"},
+	{Name: "batch", Description: "atomic multi-command transactions"},
+	{Name: "plugins", Description: "Plugins 2.0 and live plugin tools"},
+	{Name: "skills", Description: "Agent Skills (SKILL.md / skills.md) discovery and management"},
+	{Name: "attachments", Description: "run-scoped chat attachments"},
+}
+
+type toolEntry struct {
+	name          string
+	category      string
+	description   string
+	summary       string
+	readOnly      bool
+	inputSchema   map[string]any
+	resolvedInput *jsonschema.Resolved
+	addToServer   func(*sdk.Server)
+	invoke        func(context.Context, *sdk.CallToolRequest, json.RawMessage) (*sdk.CallToolResult, error)
+}
+
+type toolCatalog struct {
+	readOnly   bool
+	plugins    *plugins.Manager
+	entries    []*toolEntry
+	byName     map[string]*toolEntry
+	writeNames map[string]bool
+}
+
+func newToolCatalog(readOnly bool, p *plugins.Manager) *toolCatalog {
+	return &toolCatalog{
+		readOnly:   readOnly,
+		plugins:    p,
+		byName:     map[string]*toolEntry{},
+		writeNames: map[string]bool{},
+	}
+}
+
+func buildCatalog(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool) *toolCatalog {
+	cat := newToolCatalog(readOnly, manager)
+	registerTools(cat, workspace, exports, manager, skillsManager)
+	registerAttachments(cat, files)
+	return cat
+}
+
+// NewServer constructs a read-write MCP server in default Search Mode.
+func NewServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager) *sdk.Server {
+	return newServer(workspace, exports, manager, skillsManager, nil, false, ModeSearch)
+}
+
+// NewServerWithMode constructs a read-write MCP server in the requested mode.
+func NewServerWithMode(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, mode CatalogMode) *sdk.Server {
+	return newServer(workspace, exports, manager, skillsManager, nil, false, mode)
+}
+
+func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, mode CatalogMode) *sdk.Server {
+	cat := buildCatalog(workspace, exports, manager, skillsManager, files, readOnly)
+	return serverFromCatalog(cat, mode)
+}
+
+func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "FuseDocs", Version: "1.0.0"}, nil)
-	registerTools(server, workspace, exports, manager, readOnly)
+	if mode == ModeFull {
+		for _, entry := range cat.entries {
+			entry.addToServer(server)
+		}
+		return server
+	}
+	registerSearchMode(server, cat)
 	return server
 }
 
@@ -35,16 +121,116 @@ func domainError(err error) error {
 	return errors.New("workspace operation failed")
 }
 
-func tool[In, Out any](s *sdk.Server, readOnly bool, name, description string, fn func(context.Context, *sdk.CallToolRequest, In) (Out, error)) {
-	if readOnly && !readTool(name) {
+func oneLineSummary(description string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(description), "\n")
+	if len(line) > 160 {
+		return line[:157] + "..."
+	}
+	return line
+}
+
+func tool[In, Out any](cat *toolCatalog, category, name, description string, fn func(context.Context, *sdk.CallToolRequest, In) (Out, error)) {
+	toolRaw(cat, category, name, description, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		out, err := fn(ctx, req, in)
+		return nil, out, err
+	})
+}
+
+func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, fn func(context.Context, *sdk.CallToolRequest, In) (*sdk.CallToolResult, Out, error)) {
+	fullName := "fusedocs_" + name
+	isRead := readTool(name)
+	if !isRead {
+		cat.writeNames[fullName] = true
+	}
+	if cat.readOnly && !isRead {
 		return
 	}
-	sdk.AddTool(s, &sdk.Tool{Name: "fusedocs_" + name, Description: description, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: readTool(name)}},
-		func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			out, err := fn(ctx, req, in)
-			if err != nil {
-				return nil, out, domainError(err)
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic("fusedocs mcp schema for " + fullName + ": " + err.Error())
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		panic("fusedocs mcp resolve schema for " + fullName + ": " + err.Error())
+	}
+	schemaBytes, err := json.Marshal(schema)
+	if err != nil {
+		panic("fusedocs mcp marshal schema for " + fullName + ": " + err.Error())
+	}
+	var schemaMap map[string]any
+	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
+		panic("fusedocs mcp decode schema for " + fullName + ": " + err.Error())
+	}
+	entry := &toolEntry{
+		name:          fullName,
+		category:      category,
+		description:   description,
+		summary:       oneLineSummary(description),
+		readOnly:      isRead,
+		inputSchema:   schemaMap,
+		resolvedInput: resolved,
+		addToServer: func(s *sdk.Server) {
+			sdk.AddTool(s, &sdk.Tool{
+				Name:        fullName,
+				Description: description,
+				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: isRead},
+			}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+				res, out, err := fn(ctx, req, in)
+				if err != nil {
+					return nil, out, domainError(err)
+				}
+				return res, out, nil
+			})
+		},
+		invoke: func(ctx context.Context, outer *sdk.CallToolRequest, rawArgs json.RawMessage) (*sdk.CallToolResult, error) {
+			if len(rawArgs) == 0 || string(rawArgs) == "null" {
+				rawArgs = json.RawMessage(`{}`)
 			}
-			return nil, out, nil
-		})
+			var generic any
+			if err := json.Unmarshal(rawArgs, &generic); err != nil {
+				return toolErrorResult("invalid arguments JSON: " + err.Error()), nil
+			}
+			if err := resolved.Validate(generic); err != nil {
+				return toolErrorResult("invalid arguments for " + fullName + ": " + err.Error()), nil
+			}
+			var in In
+			if err := json.Unmarshal(rawArgs, &in); err != nil {
+				return toolErrorResult("invalid arguments for " + fullName + ": " + err.Error()), nil
+			}
+			innerReq := &sdk.CallToolRequest{
+				Params: &sdk.CallToolParamsRaw{
+					Name:      fullName,
+					Arguments: rawArgs,
+				},
+			}
+			if outer != nil {
+				innerReq.Session = outer.Session
+				innerReq.Extra = outer.Extra
+			}
+			res, out, err := fn(ctx, innerReq, in)
+			if err != nil {
+				return toolErrorResult(domainError(err).Error()), nil
+			}
+			if res != nil {
+				return res, nil
+			}
+			encoded, err := json.Marshal(out)
+			if err != nil {
+				return toolErrorResult("failed to encode tool result"), nil
+			}
+			return &sdk.CallToolResult{
+				Content:           []sdk.Content{&sdk.TextContent{Text: string(encoded)}},
+				StructuredContent: out,
+			}, nil
+		},
+	}
+	cat.entries = append(cat.entries, entry)
+	cat.byName[fullName] = entry
+}
+
+func toolErrorResult(msg string) *sdk.CallToolResult {
+	return &sdk.CallToolResult{
+		IsError: true,
+		Content: []sdk.Content{&sdk.TextContent{Text: msg}},
+	}
 }

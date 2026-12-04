@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { Film, Minus, Monitor, Moon, Music, Plus, RefreshCw, Sun, Trash2, Upload } from '@lucide/svelte'
+  import { Eye, Film, Minus, Monitor, Moon, Music, Pencil, Plus, RefreshCw, Sun, Trash2, Upload } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
+  import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
   import { workspace, type MediaItem } from '../api/workspace'
   import { fonts, importedFonts, uiFonts, validFontName } from '../editor/fonts.svelte'
   import { encodeMediaPath } from '../media'
@@ -39,11 +40,161 @@
   let confirmingMedia = $state<string | null>(null)
   let mediaRequest = 0
 
+  let skillItems = $state<SkillInfo[]>([])
+  let skillsLoading = $state(false)
+  let skillsBusy = $state(false)
+  let skillsError = $state('')
+  let confirmingSkill = $state<string | null>(null)
+  let creatingSkill = $state(false)
+  let newSkillName = $state('')
+  let newSkillDesc = $state('')
+  let newSkillBody = $state('')
+  let newSkillInput = $state<HTMLInputElement>()
+  let activeSkill = $state<SkillDetail | null>(null)
+  let activeSkillDraft = $state('')
+  let skillsRequest = 0
+
   $effect(() => {
     const path = studio.folder?.path
     void path
     void loadMedia()
+    void loadSkills()
   })
+
+  $effect(() => {
+    const off = onSkillsChanged(() => { void loadSkills() })
+    return () => { off() }
+  })
+
+  function skillSourceLabel(source: SkillSource) {
+    if (source === SkillSource.SourceUser) return 'User'
+    if (source === SkillSource.SourceVault) return 'Vault'
+    return 'Built-in'
+  }
+
+  async function loadSkills(reload = false) {
+    const request = ++skillsRequest
+    skillsLoading = true
+    skillsError = ''
+    try {
+      const items = reload ? await skillsService.ReloadSkills() : await skillsService.ListSkills()
+      if (request === skillsRequest) {
+        skillItems = items ?? []
+        if (confirmingSkill && !skillItems.some(item => item.name === confirmingSkill)) confirmingSkill = null
+        if (activeSkill && !skillItems.some(item => item.name === activeSkill?.skill.name)) activeSkill = null
+      }
+    } catch (cause) {
+      if (request === skillsRequest) skillsError = errorMessage(cause)
+    } finally {
+      if (request === skillsRequest) skillsLoading = false
+    }
+  }
+
+  async function toggleSkill(skill: SkillInfo) {
+    if (skillsBusy) return
+    skillsBusy = true
+    skillsError = ''
+    try {
+      const updated = await skillsService.ToggleSkill(skill.name, !skill.enabled)
+      skillItems = skillItems.map(item => item.name === updated.name ? updated : item)
+      if (activeSkill?.skill.name === updated.name) {
+        activeSkill = { ...activeSkill, skill: updated }
+      }
+    } catch (cause) {
+      skillsError = errorMessage(cause)
+    } finally {
+      skillsBusy = false
+    }
+  }
+
+  async function openSkill(name: string) {
+    if (skillsBusy) return
+    if (activeSkill?.skill.name === name) {
+      activeSkill = null
+      return
+    }
+    skillsBusy = true
+    skillsError = ''
+    creatingSkill = false
+    try {
+      const detail = await skillsService.GetSkill(name)
+      activeSkill = detail
+      activeSkillDraft = detail.raw
+    } catch (cause) {
+      skillsError = errorMessage(cause)
+    } finally {
+      skillsBusy = false
+    }
+  }
+
+  async function openNewSkill() {
+    if (creatingSkill) {
+      creatingSkill = false
+      return
+    }
+    activeSkill = null
+    skillsError = ''
+    creatingSkill = true
+    await tick()
+    newSkillInput?.focus()
+  }
+
+  async function submitNewSkill(event: SubmitEvent) {
+    event.preventDefault()
+    if (skillsBusy) return
+    const name = newSkillName.trim().toLowerCase()
+    const description = newSkillDesc.trim()
+    if (!name || !description) return
+    skillsBusy = true
+    skillsError = ''
+    try {
+      const created = await skillsService.CreateSkill(name, description, newSkillBody, '')
+      newSkillName = ''
+      newSkillDesc = ''
+      newSkillBody = ''
+      creatingSkill = false
+      activeSkill = created
+      activeSkillDraft = created.raw
+      await loadSkills()
+    } catch (cause) {
+      skillsError = errorMessage(cause)
+    } finally {
+      skillsBusy = false
+    }
+  }
+
+  async function saveActiveSkill(event: SubmitEvent) {
+    event.preventDefault()
+    if (!activeSkill || !activeSkill.skill.editable || skillsBusy) return
+    skillsBusy = true
+    skillsError = ''
+    try {
+      const updated = await skillsService.UpdateSkill(activeSkill.skill.name, '', '', activeSkillDraft)
+      activeSkill = updated
+      activeSkillDraft = updated.raw
+      await loadSkills()
+    } catch (cause) {
+      skillsError = errorMessage(cause)
+    } finally {
+      skillsBusy = false
+    }
+  }
+
+  async function deleteSkill(name: string) {
+    if (skillsBusy) return
+    skillsBusy = true
+    skillsError = ''
+    try {
+      await skillsService.DeleteSkill(name)
+      confirmingSkill = null
+      if (activeSkill?.skill.name === name) activeSkill = null
+      await loadSkills()
+    } catch (cause) {
+      skillsError = errorMessage(cause)
+    } finally {
+      skillsBusy = false
+    }
+  }
 
   async function loadMedia() {
     const request = ++mediaRequest
@@ -298,6 +449,126 @@
   {/if}
   {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
 </section>
+
+<section class="settings-section" aria-labelledby="settings-skills">
+  <div class="section-heading">
+    <h3 id="settings-skills">Skills</h3>
+    <div class="font-actions">
+      <button type="button" class="ghost" aria-expanded={creatingSkill} disabled={skillsBusy}
+        title="Create a custom SKILL.md skill"
+        onclick={() => void openNewSkill()}>
+        <Plus size={14} strokeWidth={1.75} />New Skill
+      </button>
+      <button type="button" class="ghost" disabled={skillsLoading || skillsBusy}
+        title="Reload bundled, user, and vault skills"
+        onclick={() => void loadSkills(true)}>
+        <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
+      </button>
+    </div>
+  </div>
+  <p class="setting-hint">Toggle default or custom Agent Skills (SKILL.md). Disabled skills stay out of AI prompts.</p>
+
+  {#if creatingSkill}
+    <form class="skill-editor" onsubmit={submitNewSkill}>
+      <div class="skill-form-row">
+        <label>
+          <span>Skill name</span>
+          <input bind:this={newSkillInput} bind:value={newSkillName} dir="ltr" spellcheck="false" autocomplete="off"
+            placeholder="my-writing-skill" pattern="[a-z0-9][a-z0-9_-]*" maxlength="64" required />
+        </label>
+        <label>
+          <span>Description</span>
+          <input bind:value={newSkillDesc} dir="auto" placeholder="Short summary shown to AI" maxlength="300" required />
+        </label>
+      </div>
+      <label>
+        <span>Instructions (Markdown)</span>
+        <textarea bind:value={newSkillBody} dir="auto" rows={5} placeholder="# Instructions&#10;Write clear guidelines loaded on demand."></textarea>
+      </label>
+      <div class="skill-editor-actions">
+        <button type="button" class="ghost" disabled={skillsBusy} onclick={() => { creatingSkill = false }}>{t('cancel')}</button>
+        <button type="submit" class="primary" disabled={skillsBusy || !newSkillName.trim() || !newSkillDesc.trim()}>Create</button>
+      </div>
+    </form>
+  {/if}
+
+  {#if skillsLoading && !skillItems.length}
+    <p class="setting-hint" role="status">Loading skills…</p>
+  {:else if !skillItems.length}
+    <p class="setting-hint">No skills discovered.</p>
+  {:else}
+    <ul class="skill-list" aria-label="Agent Skills">
+      {#each skillItems as skill (skill.name)}
+        <li class="skill-row" class:disabled={!skill.enabled}>
+          <span class="skill-info">
+            <span class="skill-title">
+              <code class="skill-name" dir="ltr">{skill.name}</code>
+              <span class="skill-badge" class:user={skill.source === SkillSource.SourceUser}
+                class:vault={skill.source === SkillSource.SourceVault}>{skillSourceLabel(skill.source)}</span>
+            </span>
+            <small class="skill-desc" dir="auto" title={skill.description}>{skill.description}</small>
+          </span>
+          <span class="skill-controls">
+            {#if confirmingSkill === skill.name}
+              <button type="button" class="ghost small-btn" disabled={skillsBusy} onclick={() => { confirmingSkill = null }}>{t('cancel')}</button>
+              <button type="button" class="danger small-btn" disabled={skillsBusy} onclick={() => void deleteSkill(skill.name)}>{t('delete')}</button>
+            {:else}
+              <button type="button" class="ghost icon" disabled={skillsBusy}
+                aria-pressed={activeSkill?.skill.name === skill.name}
+                title={skill.editable ? 'Edit SKILL.md' : 'View SKILL.md'}
+                aria-label={(skill.editable ? 'Edit ' : 'View ') + skill.name}
+                onclick={() => void openSkill(skill.name)}>
+                {#if skill.editable}<Pencil size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
+              </button>
+              {#if skill.editable}
+                <button type="button" class="ghost icon" disabled={skillsBusy}
+                  title="Delete user skill"
+                  aria-label={t('delete') + ' · ' + skill.name}
+                  onclick={() => { confirmingSkill = skill.name }}>
+                  <Trash2 size={14} strokeWidth={1.75} />
+                </button>
+              {/if}
+              <button type="button" class="skill-switch" role="switch" aria-checked={skill.enabled} disabled={skillsBusy}
+                title={skill.enabled ? 'Disable skill' : 'Enable skill'}
+                aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name}
+                onclick={() => void toggleSkill(skill)}>
+                <span class="skill-knob"></span>
+              </button>
+            {/if}
+          </span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if activeSkill}
+    <form class="skill-editor" onsubmit={saveActiveSkill}>
+      <div class="skill-editor-head">
+        <span class="skill-title">
+          <code class="skill-name" dir="ltr">{activeSkill.skill.name}/{activeSkill.skill.filename || 'SKILL.md'}</code>
+          <span class="skill-badge">{skillSourceLabel(activeSkill.skill.source)}</span>
+        </span>
+        {#if activeSkill.files?.length}
+          <small class="skill-meta">{activeSkill.files.length} companion file(s)</small>
+        {/if}
+      </div>
+      {#if activeSkill.skill.editable}
+        <textarea bind:value={activeSkillDraft} dir="auto" rows={8} aria-label="SKILL.md content"></textarea>
+        <div class="skill-editor-actions">
+          <button type="button" class="ghost" disabled={skillsBusy} onclick={() => { activeSkill = null }}>{t('cancel')}</button>
+          <button type="submit" class="primary" disabled={skillsBusy || activeSkillDraft === activeSkill.raw}>{t('save')}</button>
+        </div>
+      {:else}
+        <pre class="skill-preview" dir="auto">{activeSkill.raw}</pre>
+        <div class="skill-editor-actions">
+          <button type="button" class="ghost" onclick={() => { activeSkill = null }}>{t('close')}</button>
+        </div>
+      {/if}
+    </form>
+  {/if}
+
+  {#if skillsError}<p class="error" role="alert">{skillsError}</p>{/if}
+</section>
 {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
 
 <style>
@@ -393,5 +664,113 @@
   .media-orphan { color: var(--quiet); }
   .media-confirm { display: flex; align-items: center; gap: 4px; flex: none; }
   .media-confirm button { min-block-size: 26px; padding-inline: 8px; font-size: .75rem; }
-  @media (max-width: 520px) { .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+
+  .skill-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-block-size: 260px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--chrome);
+  }
+  .skill-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    min-inline-size: 0;
+    transition: opacity 120ms ease-out;
+  }
+  .skill-row + .skill-row { border-block-start: 1px solid var(--line); }
+  .skill-row.disabled .skill-info { opacity: .62; }
+  .skill-info { flex: 1; min-inline-size: 0; display: grid; gap: 2px; }
+  .skill-title { display: flex; align-items: center; gap: 6px; min-inline-size: 0; flex-wrap: wrap; }
+  .skill-name { font-size: .8125rem; font-weight: 600; color: var(--ink); }
+  .skill-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--pill);
+    color: var(--muted);
+    font-size: .6875rem;
+    font-weight: 550;
+    line-height: 1.45;
+  }
+  .skill-badge.user { background: var(--selection); color: var(--accent); }
+  .skill-badge.vault { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+  .skill-desc {
+    color: var(--muted);
+    font-size: .75rem;
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .skill-meta { color: var(--quiet); font-size: .75rem; }
+  .skill-controls { display: flex; align-items: center; gap: 4px; flex: none; }
+  .small-btn { min-block-size: 26px; padding-inline: 8px; font-size: .75rem; }
+  .skill-switch {
+    flex: none;
+    justify-content: flex-start;
+    inline-size: 34px;
+    min-block-size: 20px;
+    block-size: 20px;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--field-line);
+    transition: background-color 140ms ease-out;
+  }
+  .skill-switch:hover:not(:disabled) { background: var(--quiet); }
+  .skill-switch[aria-checked="true"], .skill-switch[aria-checked="true"]:hover:not(:disabled) { background: var(--accent-solid); }
+  .skill-knob {
+    inline-size: 16px;
+    block-size: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 28%);
+    transition: transform 140ms ease-out;
+  }
+  .skill-switch[aria-checked="true"] .skill-knob { transform: translateX(14px); }
+  .skill-editor {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--chrome);
+  }
+  .skill-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .skill-form-row { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr); gap: 8px; }
+  .skill-editor textarea {
+    inline-size: 100%;
+    border: 1px solid var(--field-line);
+    background: var(--surface);
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: .8125rem;
+    line-height: 1.5;
+  }
+  .skill-preview {
+    margin: 0;
+    padding: 10px;
+    max-block-size: 220px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: .78rem;
+    line-height: 1.5;
+  }
+  .skill-editor-actions { display: flex; justify-content: flex-end; gap: 6px; }
+  @media (prefers-reduced-motion: reduce) {
+    .skill-row, .skill-switch, .skill-knob { transition: none; }
+  }
+  @media (max-width: 520px) {
+    .setting-row, .skill-form-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  }
 </style>

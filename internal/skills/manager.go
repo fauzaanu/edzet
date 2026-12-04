@@ -1,0 +1,928 @@
+package skills
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"fusedocs/internal/model"
+)
+
+const (
+	// Changed is the desktop event emitted after skills or enabled state change.
+	Changed       = "skills:changed"
+	stateFileName = "skills-state.json"
+	userSkillsDir = "skills"
+	maxListed     = 200
+)
+
+// Source identifies where a skill is loaded from.
+type Source string
+
+const (
+	SourceBundled Source = "bundled"
+	SourceUser    Source = "user"
+	SourceVault   Source = "vault"
+)
+
+// Skill is the Level-1 progressive disclosure metadata for a skill.
+type Skill struct {
+	Name          string            `json:"name"`
+	Description   string            `json:"description"`
+	Source        Source            `json:"source"`
+	Enabled       bool              `json:"enabled"`
+	Editable      bool              `json:"editable"`
+	License       string            `json:"license,omitempty"`
+	Compatibility string            `json:"compatibility,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	AllowedTools  []string          `json:"allowedTools,omitempty"`
+	HasReferences bool              `json:"hasReferences"`
+	Filename      string            `json:"filename,omitempty"`
+}
+
+// SkillFile describes a companion file under references/ or assets/.
+type SkillFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// SkillDetail is the Level-2 disclosure payload for a skill.
+type SkillDetail struct {
+	Skill Skill       `json:"skill"`
+	Body  string      `json:"body"`
+	Raw   string      `json:"raw"`
+	Files []SkillFile `json:"files"`
+}
+
+// ChangedEvent notifies desktop views when skills change.
+type ChangedEvent struct {
+	Operation string `json:"operation"`
+	Name      string `json:"name,omitempty"`
+}
+
+// CreateInput creates a new user skill under <dataDir>/skills/<name>/SKILL.md.
+type CreateInput struct {
+	Name          string            `json:"name"`
+	Description   string            `json:"description,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	Raw           string            `json:"raw,omitempty"`
+	License       string            `json:"license,omitempty"`
+	Compatibility string            `json:"compatibility,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	AllowedTools  []string          `json:"allowedTools,omitempty"`
+}
+
+// UpdateInput updates an existing user skill.
+type UpdateInput struct {
+	Name          string            `json:"name"`
+	Description   string            `json:"description,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	Raw           string            `json:"raw,omitempty"`
+	License       string            `json:"license,omitempty"`
+	Compatibility string            `json:"compatibility,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
+	AllowedTools  []string          `json:"allowedTools,omitempty"`
+}
+
+type stateFile struct {
+	Version  int             `json:"version"`
+	Disabled map[string]bool `json:"disabled"`
+}
+
+type resolvedEntry struct {
+	skill    Skill
+	parsed   parsedSkill
+	files    []SkillFile
+	diskBase string // parent skills root directory for disk-backed skills
+	dirName  string // skill folder name inside diskBase
+}
+
+// Manager discovers, toggles, reads, and manages Agent Skills across bundled,
+// user (<dataDir>/skills/), and vault (<vaultRoot>/.fusedocs/skills/) sources.
+type Manager struct {
+	dataDir   string
+	vaultRoot func() string
+	onChange  func(ChangedEvent)
+
+	mu          sync.Mutex
+	stateLoaded bool
+	disabled    map[string]bool
+	bundled     *bundledSet
+}
+
+// NewManager creates a skills manager rooted at dataDir. vaultRoot may return
+// the currently open vault path (or empty string if none is open).
+func NewManager(dataDir string, vaultRoot func() string, onChange func(ChangedEvent)) *Manager {
+	return &Manager{
+		dataDir:   dataDir,
+		vaultRoot: vaultRoot,
+		onChange:  onChange,
+		disabled:  map[string]bool{},
+		bundled:   builtins(),
+	}
+}
+
+func modelErrNotFound() model.ErrorCode { return model.ErrNotFound }
+
+// List returns all effective skills (vault overrides user overrides bundled),
+// sorted by name.
+func (m *Manager) List() ([]Skill, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.ensureStateLocked(); err != nil {
+		return nil, err
+	}
+	entries := m.resolveAllLocked()
+	result := make([]Skill, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, entry.skill)
+	}
+	return result, nil
+}
+
+// EnabledSkills returns only currently enabled skills for Level-1 prompt injection.
+func (m *Manager) EnabledSkills() ([]Skill, error) {
+	all, err := m.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Skill, 0, len(all))
+	for _, item := range all {
+		if item.Enabled {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+// Get returns Level-2 skill detail (metadata, Markdown body, full raw document,
+// and companion files).
+func (m *Manager) Get(name string) (SkillDetail, error) {
+	if !ValidName(name) {
+		return SkillDetail{}, invalid("invalid skill name")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.ensureStateLocked(); err != nil {
+		return SkillDetail{}, err
+	}
+	entry, ok := m.resolveOneLocked(name)
+	if !ok {
+		return SkillDetail{}, failure(model.ErrNotFound, "skill not found")
+	}
+	files := slices.Clone(entry.files)
+	if files == nil {
+		files = []SkillFile{}
+	}
+	return SkillDetail{
+		Skill: entry.skill,
+		Body:  entry.parsed.Body,
+		Raw:   entry.parsed.Raw,
+		Files: files,
+	}, nil
+}
+
+// ReadFile returns Level-3 companion file content under references/ or assets/,
+// confined strictly via os.Root (or embed.FS for bundled skills).
+func (m *Manager) ReadFile(name, relPath string) (string, error) {
+	if !ValidName(name) {
+		return "", invalid("invalid skill name")
+	}
+	if !validCompanionPath(relPath) {
+		return "", invalid("skill file path must be a relative path inside references/ or assets/")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.ensureStateLocked(); err != nil {
+		return "", err
+	}
+	entry, ok := m.resolveOneLocked(name)
+	if !ok {
+		return "", failure(model.ErrNotFound, "skill not found")
+	}
+	if entry.skill.Source == SourceBundled {
+		return m.bundled.readCompanion(name, relPath)
+	}
+	return readDiskCompanion(entry.diskBase, entry.dirName, relPath)
+}
+
+// Toggle enables or disables any discovered skill (bundled, user, or vault)
+// and persists the disabled state.
+func (m *Manager) Toggle(name string, enabled bool) (Skill, error) {
+	if !ValidName(name) {
+		return Skill{}, invalid("invalid skill name")
+	}
+	m.mu.Lock()
+	if err := m.ensureStateLocked(); err != nil {
+		m.mu.Unlock()
+		return Skill{}, err
+	}
+	entry, ok := m.resolveOneLocked(name)
+	if !ok {
+		m.mu.Unlock()
+		return Skill{}, failure(model.ErrNotFound, "skill not found")
+	}
+	if enabled {
+		delete(m.disabled, name)
+	} else {
+		m.disabled[name] = true
+	}
+	if err := m.saveStateLocked(); err != nil {
+		m.mu.Unlock()
+		return Skill{}, err
+	}
+	entry.skill.Enabled = enabled
+	m.mu.Unlock()
+	m.emit(ChangedEvent{Operation: "toggle", Name: name})
+	return entry.skill, nil
+}
+
+// Create creates a new user skill in <dataDir>/skills/<name>/SKILL.md.
+func (m *Manager) Create(in CreateInput) (SkillDetail, error) {
+	raw, name, err := prepareSkillContent(in.Name, in.Description, in.Body, in.Raw, in.License, in.Compatibility, in.Metadata, in.AllowedTools)
+	if err != nil {
+		return SkillDetail{}, err
+	}
+	m.mu.Lock()
+	if err := m.ensureStateLocked(); err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, err
+	}
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	if err := os.MkdirAll(userDir, 0755); err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not prepare skills directory")
+	}
+	root, err := os.OpenRoot(userDir)
+	if err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not open skills directory")
+	}
+	defer root.Close()
+	if _, err := root.Lstat(name); err == nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrConflict, "a user skill with that name already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not inspect skills directory")
+	}
+	if err := root.Mkdir(name, 0755); err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not create skill directory")
+	}
+	skillRoot, err := root.OpenRoot(name)
+	if err != nil {
+		_ = root.Remove(name)
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not open new skill directory")
+	}
+	defer skillRoot.Close()
+	if err := writeRootFile(skillRoot, DefaultFilename, []byte(raw)); err != nil {
+		_ = root.Remove(name)
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not write SKILL.md")
+	}
+	delete(m.disabled, name)
+	_ = m.saveStateLocked()
+	entry, ok := m.resolveOneLocked(name)
+	m.mu.Unlock()
+	if !ok {
+		return SkillDetail{}, failure(model.ErrUnavailable, "created skill could not be loaded")
+	}
+	m.emit(ChangedEvent{Operation: "create", Name: name})
+	return detailFromEntry(entry), nil
+}
+
+// Update replaces the SKILL.md / skills.md document of an existing user skill.
+func (m *Manager) Update(in UpdateInput) (SkillDetail, error) {
+	if !ValidName(in.Name) {
+		return SkillDetail{}, invalid("invalid skill name")
+	}
+	m.mu.Lock()
+	if err := m.ensureStateLocked(); err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, err
+	}
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	existing, ok := loadDiskSkill(userDir, in.Name, SourceUser, true, !m.disabled[in.Name])
+	if !ok {
+		// Distinguish bundled/vault read-only skill vs truly missing skill.
+		if resolved, found := m.resolveOneLocked(in.Name); found && resolved.skill.Source != SourceUser {
+			m.mu.Unlock()
+			return SkillDetail{}, invalid("only user skills can be edited directly")
+		}
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrNotFound, "user skill not found")
+	}
+	desc := in.Description
+	body := in.Body
+	license := in.License
+	compat := in.Compatibility
+	meta := in.Metadata
+	allowed := in.AllowedTools
+	if in.Raw == "" {
+		if strings.TrimSpace(desc) == "" {
+			desc = existing.parsed.Description
+		}
+		if body == "" {
+			body = existing.parsed.Body
+		}
+		if license == "" {
+			license = existing.parsed.License
+		}
+		if compat == "" {
+			compat = existing.parsed.Compatibility
+		}
+		if meta == nil {
+			meta = existing.parsed.Metadata
+		}
+		if allowed == nil {
+			allowed = existing.parsed.AllowedTools
+		}
+	}
+	raw, name, err := prepareSkillContent(in.Name, desc, body, in.Raw, license, compat, meta, allowed)
+	if err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, err
+	}
+	root, err := os.OpenRoot(userDir)
+	if err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not open skills directory")
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		m.mu.Unlock()
+		return SkillDetail{}, invalid("user skill folder is not a regular directory")
+	}
+	skillRoot, err := root.OpenRoot(name)
+	if err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not open skill directory")
+	}
+	defer skillRoot.Close()
+	filename := existing.skill.Filename
+	if filename == "" {
+		filename = DefaultFilename
+	}
+	if err := writeRootFile(skillRoot, filename, []byte(raw)); err != nil {
+		m.mu.Unlock()
+		return SkillDetail{}, failure(model.ErrUnavailable, "could not update skill file")
+	}
+	entry, ok := m.resolveOneLocked(name)
+	m.mu.Unlock()
+	if !ok {
+		return SkillDetail{}, failure(model.ErrUnavailable, "updated skill could not be loaded")
+	}
+	m.emit(ChangedEvent{Operation: "update", Name: name})
+	return detailFromEntry(entry), nil
+}
+
+// Delete removes a user skill from <dataDir>/skills/<name>. Bundled and vault
+// skills cannot be deleted.
+func (m *Manager) Delete(name string) error {
+	if !ValidName(name) {
+		return invalid("invalid skill name")
+	}
+	m.mu.Lock()
+	if err := m.ensureStateLocked(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	if _, ok := loadDiskSkill(userDir, name, SourceUser, true, true); !ok {
+		if resolved, found := m.resolveOneLocked(name); found && resolved.skill.Source != SourceUser {
+			m.mu.Unlock()
+			return invalid("only user skills can be deleted")
+		}
+		m.mu.Unlock()
+		return failure(model.ErrNotFound, "user skill not found")
+	}
+	root, err := os.OpenRoot(userDir)
+	if err != nil {
+		m.mu.Unlock()
+		return failure(model.ErrUnavailable, "could not open skills directory")
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		m.mu.Unlock()
+		return invalid("user skill folder is not a regular directory")
+	}
+	if err := removeRootTree(root, name); err != nil {
+		m.mu.Unlock()
+		return failure(model.ErrUnavailable, "could not delete skill directory")
+	}
+	// If no bundled/vault fallback remains, clean up any saved disabled flag.
+	if _, stillExists := m.resolveOneLocked(name); !stillExists {
+		delete(m.disabled, name)
+		_ = m.saveStateLocked()
+	}
+	m.mu.Unlock()
+	m.emit(ChangedEvent{Operation: "delete", Name: name})
+	return nil
+}
+
+// Reload re-reads persisted toggle state from disk and re-scans all sources.
+func (m *Manager) Reload() ([]Skill, error) {
+	m.mu.Lock()
+	m.stateLoaded = false
+	if err := m.ensureStateLocked(); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	entries := m.resolveAllLocked()
+	result := make([]Skill, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, entry.skill)
+	}
+	m.mu.Unlock()
+	m.emit(ChangedEvent{Operation: "reload"})
+	return result, nil
+}
+
+func (m *Manager) emit(event ChangedEvent) {
+	if m.onChange != nil {
+		m.onChange(event)
+	}
+}
+
+func (m *Manager) ensureStateLocked() error {
+	if m.stateLoaded {
+		return nil
+	}
+	m.disabled = map[string]bool{}
+	path := filepath.Join(m.dataDir, stateFileName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		m.stateLoaded = true
+		return nil
+	}
+	if err != nil {
+		return failure(model.ErrUnavailable, "could not read skills state")
+	}
+	var state stateFile
+	if err := json.Unmarshal(data, &state); err == nil && state.Disabled != nil {
+		for k, v := range state.Disabled {
+			if v && ValidName(k) {
+				m.disabled[k] = true
+			}
+		}
+	}
+	m.stateLoaded = true
+	return nil
+}
+
+func (m *Manager) saveStateLocked() error {
+	if err := os.MkdirAll(m.dataDir, 0755); err != nil {
+		return failure(model.ErrUnavailable, "could not prepare FuseDocs data directory")
+	}
+	disabled := map[string]bool{}
+	for k, v := range m.disabled {
+		if v && ValidName(k) {
+			disabled[k] = true
+		}
+	}
+	data, err := json.MarshalIndent(stateFile{Version: 1, Disabled: disabled}, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp, err := os.CreateTemp(m.dataDir, ".skills-state-*")
+	if err != nil {
+		return failure(model.ErrUnavailable, "could not write skills state")
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return failure(model.ErrUnavailable, "could not secure skills state")
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return failure(model.ErrUnavailable, "could not write skills state")
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return failure(model.ErrUnavailable, "could not sync skills state")
+	}
+	if err := tmp.Close(); err != nil {
+		return failure(model.ErrUnavailable, "could not close skills state")
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(m.dataDir, stateFileName)); err != nil {
+		return failure(model.ErrUnavailable, "could not save skills state")
+	}
+	return nil
+}
+
+// resolveAllLocked collects skills with precedence: vault > user > bundled.
+func (m *Manager) resolveAllLocked() []resolvedEntry {
+	byName := map[string]resolvedEntry{}
+
+	// 1. Bundled defaults (lowest precedence, enabled by default unless disabled).
+	if m.bundled != nil {
+		for _, name := range m.bundled.names {
+			b := m.bundled.byName[name]
+			byName[name] = resolvedEntry{
+				skill: Skill{
+					Name:          b.parsed.Name,
+					Description:   b.parsed.Description,
+					Source:        SourceBundled,
+					Enabled:       !m.disabled[name],
+					Editable:      false,
+					License:       b.parsed.License,
+					Compatibility: b.parsed.Compatibility,
+					Metadata:      b.parsed.Metadata,
+					AllowedTools:  b.parsed.AllowedTools,
+					HasReferences: len(b.files) > 0,
+					Filename:      b.filename,
+				},
+				parsed: b.parsed,
+				files:  b.files,
+			}
+		}
+	}
+
+	// 2. User skills (<dataDir>/skills/).
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	for _, entry := range scanDiskSkills(userDir, SourceUser, true, m.disabled) {
+		byName[entry.skill.Name] = entry
+	}
+
+	// 3. Vault skills (<vaultRoot>/.fusedocs/skills/).
+	if m.vaultRoot != nil {
+		if rootPath := strings.TrimSpace(m.vaultRoot()); rootPath != "" {
+			if vaultSkillsDir, ok := safeVaultSkillsDir(rootPath); ok {
+				for _, entry := range scanDiskSkills(vaultSkillsDir, SourceVault, false, m.disabled) {
+					byName[entry.skill.Name] = entry
+				}
+			}
+		}
+	}
+
+	out := make([]resolvedEntry, 0, len(byName))
+	for _, entry := range byName {
+		out = append(out, entry)
+	}
+	slices.SortFunc(out, func(a, b resolvedEntry) int {
+		return strings.Compare(a.skill.Name, b.skill.Name)
+	})
+	return out
+}
+
+func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
+	// Check highest precedence first: vault -> user -> bundled.
+	if m.vaultRoot != nil {
+		if rootPath := strings.TrimSpace(m.vaultRoot()); rootPath != "" {
+			if vaultSkillsDir, ok := safeVaultSkillsDir(rootPath); ok {
+				if entry, found := loadDiskSkill(vaultSkillsDir, name, SourceVault, false, !m.disabled[name]); found {
+					return entry, true
+				}
+			}
+		}
+	}
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	if entry, found := loadDiskSkill(userDir, name, SourceUser, true, !m.disabled[name]); found {
+		return entry, true
+	}
+	if m.bundled != nil {
+		if b, ok := m.bundled.byName[name]; ok {
+			return resolvedEntry{
+				skill: Skill{
+					Name:          b.parsed.Name,
+					Description:   b.parsed.Description,
+					Source:        SourceBundled,
+					Enabled:       !m.disabled[name],
+					Editable:      false,
+					License:       b.parsed.License,
+					Compatibility: b.parsed.Compatibility,
+					Metadata:      b.parsed.Metadata,
+					AllowedTools:  b.parsed.AllowedTools,
+					HasReferences: len(b.files) > 0,
+					Filename:      b.filename,
+				},
+				parsed: b.parsed,
+				files:  b.files,
+			}, true
+		}
+	}
+	return resolvedEntry{}, false
+}
+
+// safeVaultSkillsDir verifies <vaultRoot>/.fusedocs/skills exists as real
+// non-symlink directories confined inside vaultRoot using os.Root.
+func safeVaultSkillsDir(vaultPath string) (string, bool) {
+	root, err := os.OpenRoot(vaultPath)
+	if err != nil {
+		return "", false
+	}
+	defer root.Close()
+	info, err := root.Lstat(".fusedocs")
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", false
+	}
+	metaRoot, err := root.OpenRoot(".fusedocs")
+	if err != nil {
+		return "", false
+	}
+	defer metaRoot.Close()
+	sInfo, err := metaRoot.Lstat("skills")
+	if err != nil || !sInfo.IsDir() || sInfo.Mode()&os.ModeSymlink != 0 {
+		return "", false
+	}
+	return filepath.Join(vaultPath, ".fusedocs", "skills"), true
+}
+
+func scanDiskSkills(baseDir string, source Source, editable bool, disabled map[string]bool) []resolvedEntry {
+	info, err := os.Lstat(baseDir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	dirEntries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return nil
+	}
+	var results []resolvedEntry
+	for _, de := range dirEntries {
+		if len(results) >= maxListed {
+			break
+		}
+		name := de.Name()
+		if !ValidName(name) || !de.IsDir() || de.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if entry, ok := loadDiskSkill(baseDir, name, source, editable, !disabled[name]); ok {
+			results = append(results, entry)
+		}
+	}
+	return results
+}
+
+func loadDiskSkill(baseDir, name string, source Source, editable, enabled bool) (resolvedEntry, bool) {
+	if !ValidName(name) {
+		return resolvedEntry{}, false
+	}
+	baseRoot, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return resolvedEntry{}, false
+	}
+	defer baseRoot.Close()
+	info, err := baseRoot.Lstat(name)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return resolvedEntry{}, false
+	}
+	skillRoot, err := baseRoot.OpenRoot(name)
+	if err != nil {
+		return resolvedEntry{}, false
+	}
+	defer skillRoot.Close()
+
+	docName, raw, err := readDiskSkillDoc(skillRoot)
+	if err != nil {
+		return resolvedEntry{}, false
+	}
+	parsed, err := parseSkillDocument(raw)
+	if err != nil || parsed.Name != name {
+		return resolvedEntry{}, false
+	}
+	files := listDiskCompanionFiles(skillRoot)
+	return resolvedEntry{
+		skill: Skill{
+			Name:          parsed.Name,
+			Description:   parsed.Description,
+			Source:        source,
+			Enabled:       enabled,
+			Editable:      editable,
+			License:       parsed.License,
+			Compatibility: parsed.Compatibility,
+			Metadata:      parsed.Metadata,
+			AllowedTools:  parsed.AllowedTools,
+			HasReferences: len(files) > 0,
+			Filename:      docName,
+		},
+		parsed:   parsed,
+		files:    files,
+		diskBase: baseDir,
+		dirName:  name,
+	}, true
+}
+
+func readDiskSkillDoc(skillRoot *os.Root) (string, string, error) {
+	entries, err := fs.ReadDir(skillRoot.FS(), ".")
+	if err != nil {
+		return "", "", err
+	}
+	best := ""
+	for _, entry := range entries {
+		if entry.IsDir() || !isSkillDocName(entry.Name()) {
+			continue
+		}
+		if best == "" || skillDocPriority(entry.Name()) < skillDocPriority(best) {
+			best = entry.Name()
+		}
+	}
+	if best == "" {
+		return "", "", fs.ErrNotExist
+	}
+	info, err := skillRoot.Lstat(best)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return "", "", invalid("skill document must be a regular file")
+	}
+	if info.Size() > MaxFileBytes {
+		return "", "", invalid("skill document exceeds 256 KiB")
+	}
+	f, err := skillRoot.Open(best)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil {
+		return "", "", err
+	}
+	return best, string(data), nil
+}
+
+func listDiskCompanionFiles(skillRoot *os.Root) []SkillFile {
+	var files []SkillFile
+	for _, sub := range []string{"references", "assets"} {
+		info, err := skillRoot.Lstat(sub)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		walkDiskSubdir(skillRoot, sub, &files)
+	}
+	slices.SortFunc(files, func(a, b SkillFile) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return files
+}
+
+func walkDiskSubdir(skillRoot *os.Root, relDir string, out *[]SkillFile) {
+	if len(*out) >= maxListed {
+		return
+	}
+	entries, err := fs.ReadDir(skillRoot.FS(), relDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if len(*out) >= maxListed {
+			return
+		}
+		child := relDir + "/" + entry.Name()
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		info, err := skillRoot.Lstat(child)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if info.IsDir() {
+			walkDiskSubdir(skillRoot, child, out)
+			continue
+		}
+		if info.Mode().IsRegular() && validCompanionPath(child) {
+			*out = append(*out, SkillFile{Path: child, Size: info.Size()})
+		}
+	}
+}
+
+func readDiskCompanion(baseDir, skillName, relPath string) (string, error) {
+	baseRoot, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return "", failure(model.ErrUnavailable, "skills directory is unavailable")
+	}
+	defer baseRoot.Close()
+	dirInfo, err := baseRoot.Lstat(skillName)
+	if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+		return "", failure(model.ErrNotFound, "skill not found")
+	}
+	skillRoot, err := baseRoot.OpenRoot(skillName)
+	if err != nil {
+		return "", failure(model.ErrUnavailable, "skill directory is unavailable")
+	}
+	defer skillRoot.Close()
+
+	// Check every path segment via Lstat to reject symlinks anywhere along the path.
+	segments := strings.Split(relPath, "/")
+	prefix := ""
+	for i, seg := range segments {
+		if prefix == "" {
+			prefix = seg
+		} else {
+			prefix += "/" + seg
+		}
+		info, err := skillRoot.Lstat(prefix)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", failure(model.ErrNotFound, "skill file not found")
+		}
+		if err != nil {
+			return "", failure(model.ErrUnavailable, "could not inspect skill file")
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", invalid("skill file path cannot traverse symlinks")
+		}
+		if i < len(segments)-1 {
+			if !info.IsDir() {
+				return "", invalid("skill file path is invalid")
+			}
+		} else {
+			if !info.Mode().IsRegular() {
+				return "", invalid("skill file must be a regular file")
+			}
+			if info.Size() > MaxFileBytes {
+				return "", invalid("skill file exceeds 256 KiB")
+			}
+		}
+	}
+	f, err := skillRoot.Open(relPath)
+	if err != nil {
+		return "", failure(model.ErrNotFound, "skill file not found")
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil {
+		return "", failure(model.ErrUnavailable, "could not read skill file")
+	}
+	text := string(data)
+	if err := validateTextContent(text, "skill file"); err != nil {
+		return "", err
+	}
+	return text, nil
+}
+
+func prepareSkillContent(name, description, body, raw, license, compatibility string, metadata map[string]string, allowedTools []string) (string, string, error) {
+	if strings.TrimSpace(raw) != "" {
+		parsed, err := parseSkillDocument(raw)
+		if err != nil {
+			return "", "", err
+		}
+		if name != "" && parsed.Name != name {
+			return "", "", invalid("frontmatter name %q does not match skill name %q", parsed.Name, name)
+		}
+		return parsed.Raw, parsed.Name, nil
+	}
+	rendered, err := renderSkillDocument(name, description, license, compatibility, metadata, allowedTools, body)
+	if err != nil {
+		return "", "", err
+	}
+	return rendered, strings.TrimSpace(name), nil
+}
+
+func writeRootFile(root *os.Root, filename string, data []byte) error {
+	f, err := root.OpenFile(filename, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// removeRootTree removes a directory tree confined inside root without
+// following symlinks.
+func removeRootTree(root *os.Root, rel string) error {
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return root.Remove(rel)
+	}
+	entries, err := fs.ReadDir(root.FS(), rel)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := removeRootTree(root, rel+"/"+entry.Name()); err != nil {
+			return err
+		}
+	}
+	return root.Remove(rel)
+}
+
+func detailFromEntry(entry resolvedEntry) SkillDetail {
+	files := slices.Clone(entry.files)
+	if files == nil {
+		files = []SkillFile{}
+	}
+	return SkillDetail{
+		Skill: entry.skill,
+		Body:  entry.parsed.Body,
+		Raw:   entry.parsed.Raw,
+		Files: files,
+	}
+}

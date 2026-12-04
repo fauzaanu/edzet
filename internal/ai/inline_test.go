@@ -19,6 +19,7 @@ import (
 
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
 	"fusedocs/internal/store"
 )
 
@@ -188,7 +189,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loop, err := mcp.StartLoopback(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil))
+	loop, err := mcp.StartLoopback(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil), skills.NewManager(dir, workspace.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

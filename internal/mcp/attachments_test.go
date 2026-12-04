@@ -15,12 +15,13 @@ import (
 	"fusedocs/internal/export"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
 )
 
 func TestRunScopedReadAttachment(t *testing.T) {
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
-	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil))
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +81,12 @@ func TestRunScopedReadAttachment(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("run did not receive an MCP grant")
 	}
-	session := overHTTP(t, access.URL, access.Token)
+	session := overHTTP(t, access.URL+"?mode=full", access.Token)
 	tools := catalog(t, session)
 	if !strings.Contains(tools["fusedocs_read_attachment"], `"readOnlyHint":true`) || tools["fusedocs_update_document"] != "" {
 		t.Fatal("unexpected read-only run catalog")
 	}
-	root := overHTTP(t, loop.URL, loop.Token)
+	root := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 	if catalog(t, root)["fusedocs_read_attachment"] != "" {
 		t.Fatal("attachment tool appeared in the external catalog")
 	}

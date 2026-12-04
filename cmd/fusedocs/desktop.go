@@ -25,6 +25,7 @@ import (
 	"fusedocs/internal/mcp"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
 	"fusedocs/internal/store"
 	"fusedocs/internal/vault"
 
@@ -41,6 +42,7 @@ func init() {
 	application.RegisterEvent[ai.Event](ai.RunEvent)
 	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
 	application.RegisterEvent[plugins.ToolCallEvent](plugins.ToolCall)
+	application.RegisterEvent[skills.ChangedEvent](skills.Changed)
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -106,7 +108,12 @@ func runDesktop() error {
 			desktopApp.Event.Emit(plugins.ToolCall, call)
 		}
 	})
-	loopback, err := mcp.StartLoopback(domain, exports, pluginManager)
+	skillsManager := skills.NewManager(dir, domain.OpenVaultPath, func(event skills.ChangedEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(skills.Changed, event)
+		}
+	})
+	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)
 	if err != nil {
 		_ = workspace.Close()
 		_ = lease.Close()
@@ -114,12 +121,15 @@ func runDesktop() error {
 	}
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)
 	assistant := app.NewAI(domain, runner)
-	// Chat prompts name the plugin tools that are live when the message is sent.
-	assistant.SetPluginTools(func() []ai.PluginTool {
-		tools := pluginManager.Tools()
-		result := make([]ai.PluginTool, len(tools))
-		for i, tool := range tools {
-			result[i] = ai.PluginTool{PluginID: tool.PluginID, Name: tool.Name, Description: tool.Description}
+	// Inject currently enabled Level-1 skills into minimal AI prompts.
+	assistant.SetSkills(func() []ai.SkillSummary {
+		list, err := skillsManager.EnabledSkills()
+		if err != nil {
+			return nil
+		}
+		result := make([]ai.SkillSummary, len(list))
+		for i, item := range list {
+			result[i] = ai.SkillSummary{Name: item.Name, Description: item.Description}
 		}
 		return result
 	})
@@ -163,6 +173,7 @@ func runDesktop() error {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					AttachToWindow(window).PromptForSingleSelection()
 			})),
+			application.NewService(desktop.NewSkillsService(skillsManager)),
 			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {
 				return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()

@@ -60,13 +60,12 @@ type ApplyInlineRequest struct {
 type AI struct {
 	workspace *Workspace
 	runner    *ai.Runner
-	// pluginTools lists the plugin tools that chat can call right now.
-	pluginTools func() []ai.PluginTool
+	// skills lists currently enabled Level-1 skill summaries for prompt injection.
+	skills func() []ai.SkillSummary
 }
 
-// SetPluginTools supplies the live plugin tools named in chat prompts. Call
-// it before the first chat starts.
-func (a *AI) SetPluginTools(list func() []ai.PluginTool) { a.pluginTools = list }
+// SetSkills supplies the currently enabled Level-1 skills injected into AI prompts.
+func (a *AI) SetSkills(list func() []ai.SkillSummary) { a.skills = list }
 
 func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
@@ -108,9 +107,6 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	context, err := a.writingContext(ctx, request.Scope)
 	if err != nil {
 		return "", err
-	}
-	if a.pluginTools != nil {
-		context.PluginTools = a.pluginTools()
 	}
 	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, SessionID: request.SessionID,
 		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History})
@@ -168,7 +164,11 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
 		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
 	if request.Action == "design_html" {
-		run.Prompt = ai.HTMLDesignPrompt(d.Kind, d.Title, request.Instruction)
+		writingContext, err := a.writingContext(ctx, scope)
+		if err != nil {
+			return "", err
+		}
+		run.Prompt = ai.HTMLDesignPrompt(writingContext, d.Kind, d.Title, request.Instruction)
 	} else if request.Action == "imagine" {
 		folder, err := a.workspace.GetOpenFolder(ctx)
 		if err != nil || folder.Path == "" || folder.Workspace.ID != scope.ProjectID {
@@ -296,6 +296,9 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 			return c, err
 		}
 		c.Style = &style
+	}
+	if a.skills != nil {
+		c.Skills = a.skills()
 	}
 	return c, nil
 }

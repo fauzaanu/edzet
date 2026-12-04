@@ -7,18 +7,26 @@ import (
 	"fusedocs/internal/app"
 	"fusedocs/internal/model"
 	"fusedocs/internal/plugins"
+	"fusedocs/internal/skills"
 	"fusedocs/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
+	return RunStdioWithMode(ctx, dir, ModeSearch, transport)
+}
+
+func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transport sdk.Transport) error {
+	if mode == "" {
+		mode = ModeSearch
+	}
 	lease, err := app.AcquireOwner(dir)
 	if errors.Is(err, model.ErrBusy) {
 		owner, readErr := app.ReadOwner(dir)
 		if readErr != nil || owner.URL == "" {
 			return err
 		}
-		proxy, closeProxy, err := ownerProxy(ctx, owner)
+		proxy, closeProxy, err := ownerProxy(ctx, owner, mode)
 		if err != nil {
 			return err
 		}
@@ -48,7 +56,8 @@ func RunStdio(ctx context.Context, dir string, transport sdk.Transport) error {
 		stopWatching()
 		<-done
 	}()
-	return runProtocol(ctx, NewServer(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil)), transport)
+	skillsManager := skills.NewManager(dir, workspace.OpenVaultPath, nil)
+	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil), skillsManager, mode), transport)
 }
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {
