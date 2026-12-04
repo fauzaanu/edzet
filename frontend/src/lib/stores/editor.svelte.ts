@@ -1,10 +1,14 @@
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
-import { RevisionSource, type Document, type Revision } from '../api/workspace'
+import { DocumentDirection, RevisionSource, type Document, type Revision } from '../api/workspace'
+import { normalizeDocumentDirection } from '../editor/direction'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 
 const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
-const documentFields = ({ title, body, styleId }: Document) => ({ title, body, styleId })
+const modelDirection = (value: string | undefined) => normalizeDocumentDirection(value) as DocumentDirection
+const documentFields = ({ title, body, styleId, direction }: Document) => ({
+  title, body, styleId, direction: modelDirection(direction),
+})
 
 class Editor {
   draft = $state<Draft | null>(null)
@@ -44,7 +48,7 @@ class Editor {
     return true
   }
 
-  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'styleId'>>) {
+  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'styleId' | 'direction'>>) {
     if (!this.draft || this.locked) return
     Object.assign(this.draft.document, patch)
     this.schedule()
@@ -97,6 +101,7 @@ class Editor {
         title: live.title === sent.title ? base.document.title : live.title,
         body: live.body === sent.body ? base.document.body : live.body,
         styleId: live.styleId === sent.styleId ? base.document.styleId : live.styleId,
+        direction: live.direction === sent.direction ? base.document.direction : live.direction,
       }
     }
     return base
@@ -164,6 +169,7 @@ class Editor {
       ...(current.title !== previous.title && { title: current.title }),
       ...(current.body !== previous.body && { body: current.body }),
       ...(current.styleId !== previous.styleId && { styleId: current.styleId }),
+      ...(current.direction !== previous.direction && { direction: current.direction }),
     })
   }
 

@@ -50,7 +50,7 @@ func (w *Workspace) DuplicateDocument(ctx context.Context, id string) (model.Doc
 		}
 		result, err = tx.CreateDocument(ctx, model.Document{ProjectID: source.ProjectID, FolderID: source.FolderID,
 			Kind: source.Kind, CustomTypeID: source.CustomTypeID, Title: copyTitle(source.Title, titles), Body: source.Body,
-			HTMLCSS: source.HTMLCSS, StyleID: source.StyleID, Position: position})
+			HTMLCSS: source.HTMLCSS, Direction: source.Direction, StyleID: source.StyleID, Position: position})
 		if err != nil {
 			return err
 		}

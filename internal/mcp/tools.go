@@ -125,16 +125,17 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return page[model.DocumentMatch]{Items: items}, err
 	})
 	tool(cat, "documents", "create_document", "Create a Markdown document as a .fuse file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID string             `json:"projectId"`
-		FolderID  *string            `json:"folderId,omitempty"`
-		Kind      model.DocumentKind `json:"kind"`
-		Title     string             `json:"title,omitempty"`
-		Body      string             `json:"body,omitempty"`
-		HTMLCSS   *string            `json:"htmlCss,omitempty"`
-		StyleID   *string            `json:"styleId,omitempty"`
-		Position  int                `json:"position,omitempty"`
+		ProjectID string                  `json:"projectId"`
+		FolderID  *string                 `json:"folderId,omitempty"`
+		Kind      model.DocumentKind      `json:"kind"`
+		Title     string                  `json:"title,omitempty"`
+		Body      string                  `json:"body,omitempty"`
+		HTMLCSS   *string                 `json:"htmlCss,omitempty"`
+		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
+		StyleID   *string                 `json:"styleId,omitempty"`
+		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, Direction: in.Direction, StyleID: in.StyleID, Position: in.Position})
 	})
 	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style, publication CSS and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
@@ -153,13 +154,14 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 	tool(cat, "documents", "update_document", "Update supplied document fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
-		Kind     model.DocumentKind `json:"kind,omitempty"`
-		Title    string             `json:"title,omitempty"`
-		Body     string             `json:"body,omitempty"`
-		HTMLCSS  *string            `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
-		FolderID *string            `json:"folderId,omitempty"`
-		StyleID  *string            `json:"styleId,omitempty"`
-		Position int                `json:"position,omitempty"`
+		Kind      model.DocumentKind      `json:"kind,omitempty"`
+		Title     string                  `json:"title,omitempty"`
+		Body      string                  `json:"body,omitempty"`
+		HTMLCSS   *string                 `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
+		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
+		FolderID  *string                 `json:"folderId,omitempty"`
+		StyleID   *string                 `json:"styleId,omitempty"`
+		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
 		return patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
 	})

@@ -41,9 +41,21 @@ export interface Document {
     "title": string;
     "body": string;
     "htmlCss"?: string | null;
+    "direction"?: DocumentDirection;
     "styleId": string | null;
     "position": number;
 }
+
+export enum DocumentDirection {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    DirectionAuto = "auto",
+    DirectionRTL = "rtl",
+    DirectionLTR = "ltr",
+};
 
 export enum DocumentKind {
     /**
@@ -92,6 +104,7 @@ export interface DocumentSnapshot {
     "title": string;
     "body": string;
     "htmlCss"?: string | null;
+    "direction"?: DocumentDirection;
     "styleId": string | null;
     "letter"?: LetterMetadata | null;
     "outline"?: StoryOutline | null;

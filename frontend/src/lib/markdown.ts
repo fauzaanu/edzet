@@ -1,5 +1,6 @@
 import { Lexer, Marked, Parser, Renderer, type Token, type Tokens, type Links } from 'marked'
 import { localMarkdownMedia } from './media'
+import { detectBlockDirection } from './editor/direction'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
 
@@ -49,16 +50,25 @@ function escapeHtml(text: string): string {
 }
 
 class MarkdownRenderer extends Renderer {
-  private readonly blockDirection: string
+  private readonly autoDirection: boolean
+  private readonly vaultMedia: boolean
+  private listDepth = 0
 
-  constructor(direction: MarkdownDirection, private readonly vaultMedia: boolean) {
+  constructor(direction: MarkdownDirection, vaultMedia: boolean) {
     super()
-    this.blockDirection = direction === 'auto' ? ' dir="auto"' : ''
+    this.autoDirection = direction === 'auto'
+    this.vaultMedia = vaultMedia
+  }
+
+  private dirAttr(raw?: string): string {
+    if (!this.autoDirection || this.listDepth > 0) return ''
+    const detected = raw ? detectBlockDirection(raw) : null
+    return ` dir="${detected ?? 'auto'}"`
   }
 
   html(token: Tokens.HTML | Tokens.Tag): string {
     const escaped = escapeHtml(token.text)
-    return token.block ? `<p class="literal-html"${this.blockDirection}>${escaped}</p>\n` : escaped
+    return token.block ? `<p class="literal-html"${this.dirAttr(token.raw)}>${escaped}</p>\n` : escaped
   }
 
   text(token: Tokens.Text | Tokens.Escape): string {
@@ -98,7 +108,7 @@ class MarkdownRenderer extends Renderer {
   }
 
   heading(token: Tokens.Heading): string {
-    return super.heading(token).replace(/^<h[1-6]/, tag => tag + this.blockDirection)
+    return super.heading(token).replace(/^<h[1-6]/, tag => tag + this.dirAttr(token.raw))
   }
 
   paragraph(token: Tokens.Paragraph): string {
@@ -107,28 +117,34 @@ class MarkdownRenderer extends Renderer {
       const figure = this.renderImage(image as Tokens.Image, true)
       if (figure !== undefined) return figure
     }
-    return super.paragraph(token).replace(/^<p>/, `<p${this.blockDirection}>`)
+    return super.paragraph(token).replace(/^<p>/, `<p${this.dirAttr(token.raw)}>`)
   }
 
   blockquote(token: Tokens.Blockquote): string {
-    return super.blockquote(token).replace(/^<blockquote>/, `<blockquote${this.blockDirection}>`)
+    return super.blockquote(token).replace(/^<blockquote>/, `<blockquote${this.dirAttr(token.raw)}>`)
   }
 
   list(token: Tokens.List): string {
-    return super.list(token).replace(/^<[ou]l/, tag => tag + this.blockDirection)
+    const attr = this.dirAttr(token.raw)
+    this.listDepth++
+    try {
+      return super.list(token).replace(/^<[ou]l/, tag => tag + attr)
+    } finally {
+      this.listDepth--
+    }
   }
 
   listitem(token: Tokens.ListItem): string {
     const task = token.task ? ' class="task-list-item"' : ''
-    return super.listitem(token).replace(/^<li>/, `<li${this.blockDirection}${task}>`)
+    return super.listitem(token).replace(/^<li>/, `<li${task}>`)
   }
 
   table(token: Tokens.Table): string {
-    return `<div class="markdown-table"${this.blockDirection}>${super.table(token)}</div>\n`
+    return `<div class="markdown-table"${this.dirAttr(token.raw)}>${super.table(token)}</div>\n`
   }
 
   tablecell(token: Tokens.TableCell): string {
-    return super.tablecell(token).replace(/^<t[hd]/, tag => tag + this.blockDirection)
+    return super.tablecell(token)
   }
 }
 

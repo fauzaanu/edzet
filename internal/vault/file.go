@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"fusedocs/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -111,7 +112,10 @@ func (f File) String(key string) string {
 	return value
 }
 
-const htmlCSSKey = "html_css"
+const (
+	htmlCSSKey   = "html_css"
+	directionKey = "direction"
+)
 
 func (f File) HTMLCSS() *string {
 	if css := f.String(htmlCSSKey); css != "" {
@@ -128,6 +132,29 @@ func (f *File) SetHTMLCSS(css *string) error {
 		return f.Set(htmlCSSKey, "")
 	}
 	return nil
+}
+
+func (f File) Direction() model.DocumentDirection {
+	if dir, ok := model.NormalizeDirection(model.DocumentDirection(f.String(directionKey))); ok {
+		return dir
+	}
+	return model.DirectionAuto
+}
+
+func (f *File) Delete(key string) {
+	if i := f.index(key); i >= 0 {
+		mapping := f.front.Content[0]
+		mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+	}
+}
+
+func (f *File) SetDirection(direction model.DocumentDirection) error {
+	normalized, ok := model.NormalizeDirection(direction)
+	if !ok || normalized == model.DirectionAuto {
+		f.Delete(directionKey)
+		return nil
+	}
+	return f.Set(directionKey, string(normalized))
 }
 
 func (f File) Title(name string) string {
@@ -160,7 +187,7 @@ func (f File) Bytes() ([]byte, error) {
 	if !utf8.ValidString(f.Body) {
 		return nil, fmt.Errorf("expected UTF-8 Markdown")
 	}
-	if len(f.front.Content) == 0 {
+	if len(f.front.Content) == 0 || (f.front.Content[0].Kind == yaml.MappingNode && len(f.front.Content[0].Content) == 0) {
 		return []byte(f.Body), nil
 	}
 	var out bytes.Buffer

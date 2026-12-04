@@ -259,7 +259,7 @@
       const source = editor.draft?.document.id === id ? editor.draft.document : await writing.GetDocument(id)
       const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(source.kind) ? source.kind : DocumentKind.DocumentNote
       await library.CreateTemplate({ ...record(), projectId: source.projectId, name, kind,
-        content: { kind, title: source.title, body: source.body, htmlCss: source.htmlCss ?? null, styleId: source.styleId, sections: [] } })
+        content: { kind, title: source.title, body: source.body, htmlCss: source.htmlCss ?? null, direction: source.direction, styleId: source.styleId, sections: [] } })
     })
   }
 

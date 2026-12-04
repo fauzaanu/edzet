@@ -136,11 +136,15 @@ func readNumbering(root *wordNode) map[string]map[int]numberingLevel {
 			}
 			depth := index
 			// FuseDocs exports nested lists as individual single-level sequences
-			// with a right indent measured in 360-twip steps.
+			// with a right or left indent measured in 360-twip steps.
 			if n.val("multiLevelType") == "singleLevel" {
-				right := nonnegative(level.child("pPr").child("ind").attr("right"), 0, 3240)
-				if right >= 360 && right%360 == 0 {
-					depth = right/360 - 1
+				ind := level.child("pPr").child("ind")
+				indent := nonnegative(ind.attr("right"), 0, 3240)
+				if indent == 0 {
+					indent = nonnegative(ind.attr("left"), 0, 3240)
+				}
+				if indent >= 360 && indent%360 == 0 {
+					depth = indent/360 - 1
 				}
 			}
 			levels[index] = numberingLevel{format: level.val("numFmt"), start: nonnegative(level.val("start"), 1, 999_999_999), depth: depth}

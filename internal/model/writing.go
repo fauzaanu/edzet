@@ -1,6 +1,31 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
+
+type DocumentDirection string
+
+const (
+	DirectionAuto DocumentDirection = "auto"
+	DirectionRTL  DocumentDirection = "rtl"
+	DirectionLTR  DocumentDirection = "ltr"
+)
+
+// NormalizeDirection canonicalizes a document direction string and reports whether it is valid.
+func NormalizeDirection(value DocumentDirection) (DocumentDirection, bool) {
+	switch DocumentDirection(strings.ToLower(strings.TrimSpace(string(value)))) {
+	case "", DirectionAuto:
+		return DirectionAuto, true
+	case DirectionRTL:
+		return DirectionRTL, true
+	case DirectionLTR:
+		return DirectionLTR, true
+	default:
+		return "", false
+	}
+}
 
 type DocumentKind string
 
@@ -56,15 +81,16 @@ type ContentType struct {
 
 type Document struct {
 	Record
-	CustomTypeID *string      `json:"customTypeId"`
-	ProjectID    string       `json:"projectId"`
-	FolderID     *string      `json:"folderId"`
-	Kind         DocumentKind `json:"kind"`
-	Title        string       `json:"title"`
-	Body         string       `json:"body"`
-	HTMLCSS      *string      `json:"htmlCss,omitempty"`
-	StyleID      *string      `json:"styleId"`
-	Position     int          `json:"position"`
+	CustomTypeID *string           `json:"customTypeId"`
+	ProjectID    string            `json:"projectId"`
+	FolderID     *string           `json:"folderId"`
+	Kind         DocumentKind      `json:"kind"`
+	Title        string            `json:"title"`
+	Body         string            `json:"body"`
+	HTMLCSS      *string           `json:"htmlCss,omitempty"`
+	Direction    DocumentDirection `json:"direction,omitempty"`
+	StyleID      *string           `json:"styleId"`
+	Position     int               `json:"position"`
 }
 
 // LetterMetadata, StoryOutline and Section are legacy details kept inside
@@ -99,16 +125,17 @@ type Section struct {
 }
 
 type DocumentSnapshot struct {
-	CustomTypeID   *string         `json:"customTypeId,omitempty"`
-	CustomTypeName string          `json:"customTypeName,omitempty"`
-	Kind           DocumentKind    `json:"kind"`
-	Title          string          `json:"title"`
-	Body           string          `json:"body"`
-	HTMLCSS        *string         `json:"htmlCss,omitempty"`
-	StyleID        *string         `json:"styleId"`
-	Letter         *LetterMetadata `json:"letter,omitempty"`
-	Outline        *StoryOutline   `json:"outline,omitempty"`
-	Sections       []Section       `json:"sections"`
+	CustomTypeID   *string           `json:"customTypeId,omitempty"`
+	CustomTypeName string            `json:"customTypeName,omitempty"`
+	Kind           DocumentKind      `json:"kind"`
+	Title          string            `json:"title"`
+	Body           string            `json:"body"`
+	HTMLCSS        *string           `json:"htmlCss,omitempty"`
+	Direction      DocumentDirection `json:"direction,omitempty"`
+	StyleID        *string           `json:"styleId"`
+	Letter         *LetterMetadata   `json:"letter,omitempty"`
+	Outline        *StoryOutline     `json:"outline,omitempty"`
+	Sections       []Section         `json:"sections"`
 }
 
 type Revision struct {

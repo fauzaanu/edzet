@@ -390,6 +390,49 @@ func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDocumentDirectionRoundTrip(t *testing.T) {
+	w, _, root, opened, _ := workspace(t)
+	ctx := t.Context()
+	filename := filepath.Join(root, "Worksheet.fuse")
+	source := "---\nfuse: 1\ntitle: Worksheet\ndirection: rtl\ncustom: keep me\n---\n\n1. މުސްކުޅި\n"
+	check(t, os.WriteFile(filename, []byte(source), 0600))
+	require[app.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))
+	docs := require[[]model.Document](t)(w.ListDocuments(ctx, opened.Workspace.ID, nil))
+	if len(docs) != 1 || docs[0].Direction != model.DirectionRTL {
+		t.Fatalf("expected indexed direction rtl, got %+v", docs)
+	}
+
+	edit := docs[0]
+	edit.Direction = model.DirectionLTR
+	updated := require[model.Document](t)(w.UpdateDocument(ctx, edit, edit.Version))
+	readFile := func() vault.File {
+		t.Helper()
+		return require[vault.File](t)(vault.Parse(filename, require[[]byte](t)(os.ReadFile(filename))))
+	}
+	file := readFile()
+	if updated.Direction != model.DirectionLTR || file.Direction() != model.DirectionLTR || file.String("custom") != "keep me" {
+		t.Fatalf("direction ltr did not persist: %+v, %q", updated, file.String("direction"))
+	}
+
+	copied := require[model.Document](t)(w.DuplicateDocument(ctx, updated.ID))
+	if copied.Direction != model.DirectionLTR {
+		t.Fatalf("duplicate lost direction: %+v", copied)
+	}
+
+	updated.Direction = model.DirectionAuto
+	autoDoc := require[model.Document](t)(w.UpdateDocument(ctx, updated, updated.Version))
+	file = readFile()
+	if autoDoc.Direction != model.DirectionAuto || file.Has("direction") || file.String("custom") != "keep me" {
+		t.Fatalf("auto direction should be omitted from frontmatter: %+v, has=%v", autoDoc, file.Has("direction"))
+	}
+
+	// Invalid direction is rejected cleanly.
+	autoDoc.Direction = model.DocumentDirection("diagonal")
+	if _, err := w.UpdateDocument(ctx, autoDoc, autoDoc.Version); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected validation error, got %v", err)
+	}
+}
+
 func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
 	w, _, root, opened, _ := workspace(t)
 	ctx, project := t.Context(), opened.Workspace.ID

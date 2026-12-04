@@ -9,6 +9,7 @@
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { readSelection, type TextSelection } from './selection'
+  import { detectBlockDirection, normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
   import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
   import InlineReview, { type InlineCommand, type SelectionAction } from '../ai/InlineReview.svelte'
@@ -19,10 +20,12 @@
   import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
   import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
 
-  let { documentId, value, oninput, onsetup, onoutline, label, disabled = false }: {
+  let { documentId, title = '', value, direction = 'auto', oninput, onsetup, onoutline, label, disabled = false }: {
     documentId: string
+    title?: string
     onsetup: () => void
     value: string
+    direction?: DocumentDirection
     onoutline?: (headings: OutlineHeading[]) => void
     oninput: (value: string) => void
     label?: string
@@ -147,6 +150,11 @@
     ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
   ])
   let displayed = $derived(composing ? composingValue : editing ? body.slice(editing.start, editing.end) : '')
+  let explicitDirection = $derived(normalizeDocumentDirection(direction))
+  let resolvedDocumentDirection = $derived(resolveDocumentDirection(explicitDirection, body, title))
+  let activeBlockDirection = $derived(explicitDirection === 'auto'
+    ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
+    : explicitDirection)
 
   $effect(() => {
     const next = value
@@ -1066,7 +1074,7 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [displayed, settings.fontStack, settings.appearance.fontSize,
+    void [displayed, resolvedDocumentDirection, activeBlockDirection, settings.fontStack, settings.appearance.fontSize,
       settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
@@ -1078,7 +1086,7 @@
 
 
 {#snippet activeBlock()}
-  <div class="grow-text writing-input" hidden={imagePreview}>
+  <div class="grow-text writing-input" dir={activeBlockDirection} hidden={imagePreview}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
     <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
     <textarea
@@ -1087,7 +1095,8 @@
       aria-label={label ?? t('writingCanvas')}
       aria-controls={showSlash && !commandDraft ? menuId : undefined}
       aria-activedescendant={showSlash && !commandDraft && activeItem >= 0 ? menuId + '-' + activeItem : undefined}
-      dir="auto"
+      dir={activeBlockDirection}
+      lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
       readonly={readOnly}
       value={displayed}
@@ -1143,15 +1152,19 @@
   </div>
   {#if imagePreview}
     <div class="writing-preview">
-      <MarkdownContent text={displayed} vaultMedia />
+      <MarkdownContent text={displayed} direction={activeBlockDirection} vaultMedia />
     </div>
   {/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
-<div class="writing-body" bind:this={writingBody} dir="ltr" oncontextmenu={previewMenu}>
+<div class="writing-body" bind:this={writingBody} dir={resolvedDocumentDirection}
+  lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}>
   {#each blocks as block, index (block ? index : 'active-' + editSession)}
     {#if block}
+      {@const blockDirection = explicitDirection === 'auto'
+        ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
+        : explicitDirection}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
       <div class="writing-preview" data-block-start={block.start} role="group" tabindex={disabled || inline ? -1 : 0}
         aria-label={t('editBlock')} onpointerdown={event => {
@@ -1163,7 +1176,7 @@
             void editBlock(block, block.raw.length)
           }
         }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-        <MarkdownContent text={block.raw} token={block.token} vaultMedia />
+        <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
       </div>
     {:else}
       {@render activeBlock()}

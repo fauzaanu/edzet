@@ -21,6 +21,7 @@
   import PluginsView from './lib/components/PluginsView.svelte'
   import { plugins } from './lib/plugins/runtime.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
+  import { normalizeDocumentDirection } from './lib/editor/direction'
   import Conflict from './lib/modals/Conflict.svelte'
   import Settings from './lib/modals/Settings.svelte'
   import Style from './lib/modals/Style.svelte'
@@ -305,7 +306,8 @@
                 {@const document = editor.draft.document}
                 {#key document.id}
                   <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
-                    <ThaanaEditor bind:this={livePreview} documentId={document.id} value={document.body}
+                    <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                      direction={normalizeDocumentDirection(document.direction)}
                       disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
                       oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                   </fieldset>

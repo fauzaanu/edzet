@@ -283,6 +283,9 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	if err := file.SetHTMLCSS(document.HTMLCSS); err != nil {
 		return err
 	}
+	if err := file.SetDirection(document.Direction); err != nil {
+		return err
+	}
 	details := vaultDetails{Letter: snapshot.Letter, Outline: snapshot.Outline, Sections: snapshot.Sections}
 	if document.Kind != model.DocumentNote || file.String("kind") != "" {
 		if err := file.Set("kind", document.Kind); err != nil {

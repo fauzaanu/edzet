@@ -24,19 +24,20 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
   p, dd { orphans: 2; widows: 2; }
   dd, .closing, .literal-html { white-space: pre-wrap; }
   h3, h4, h5, h6 { line-height: 1.4; break-after: avoid; }
-  ul, ol { padding-inline-start: 1.5em; }
+  ul, ol { padding-inline-start: 1.5em; padding-inline-end: 0; }
+  li { text-align: start; }
   ul > li:has(> input[type="checkbox"]), ul > li:has(> p > input[type="checkbox"]) { list-style: none; }
   blockquote { border-inline-start: 2px solid #aaa; margin-inline: 0; padding-inline-start: .75em; }
   hr { border: 0; border-block-start: 1px solid #aaa; }
   table { border-collapse: collapse; max-width: 100%; }
-  th, td { border: 1px solid #ccc; padding: .25em .55em; }
-  pre { white-space: pre-wrap; text-align: left; padding: .5em; background: #f5f5f5; }
-  code { font-family: monospace; }
+  th, td { border: 1px solid #ccc; padding: .25em .55em; text-align: start; }
+  pre { direction: ltr; unicode-bidi: isolate; white-space: pre-wrap; text-align: left; padding: .5em; background: #f5f5f5; }
+  code { direction: ltr; unicode-bidi: isolate; font-family: monospace; }
   mark { color: inherit; background: #fde7a1; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   dl { margin-block: 1em 1.5em; }
   dt { font-weight: bold; }
-  dd { margin: 0 0 .5em; }
-  .official header { border-bottom: 1px solid; margin-bottom: 1.5em; }
+  dd { margin-inline: 0; margin-block: 0 .5em; }
+  .official header { border-block-end: 1px solid; margin-block-end: 1.5em; }
   .closing { margin-block-start: 2em; }
   @media screen { main { padding-block: 1rem; } }
 </style>
@@ -46,9 +47,9 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 </style>
 {{end}}</head>
 <body><main class="{{.Variant}}">
-<header>{{if .Title}}<h1 dir="auto">{{.Title}}</h1>{{end}}
-{{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd dir="auto">{{.Text}}</dd>{{end}}</dl>{{end}}</header>
-{{range .Blocks}}{{if .Heading}}<h2 dir="auto">{{.Text}}</h2>{{else if .Closing}}<p dir="auto" class="closing">{{.Text}}</p>{{else}}{{.HTML}}{{end}}
+<header>{{if .Title}}<h1{{if .AutoDirection}} dir="auto"{{end}}>{{.Title}}</h1>{{end}}
+{{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd{{if $.AutoDirection}} dir="auto"{{end}}>{{.Text}}</dd>{{end}}</dl>{{end}}</header>
+{{range .Blocks}}{{if .Heading}}<h2{{if $.AutoDirection}} dir="auto"{{end}}>{{.Text}}</h2>{{else if .Closing}}<p{{if $.AutoDirection}} dir="auto"{{end}} class="closing">{{.Text}}</p>{{else}}{{.HTML}}{{end}}
 {{end}}</main></body>
 </html>
 `))

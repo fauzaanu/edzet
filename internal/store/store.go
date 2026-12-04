@@ -37,7 +37,10 @@ var aiUsageMigration string
 //go:embed migrations/006_html_design.sql
 var htmlDesignMigration string
 
-const schemaVersion = 7
+//go:embed migrations/007_document_direction.sql
+var documentDirectionMigration string
+
+const schemaVersion = 8
 
 type Store struct {
 	db *sql.DB
@@ -208,6 +211,17 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if err := migrateEnglishSeeds(ctx, tx); err != nil {
 			return err
 		}
+		fallthrough
+	case 7:
+		hasDirection, err := hasColumn(ctx, tx, "documents", "direction")
+		if err != nil {
+			return err
+		}
+		if !hasDirection {
+			if _, err := tx.ExecContext(ctx, documentDirectionMigration); err != nil {
+				return err
+			}
+		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 	}
@@ -226,6 +240,27 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func hasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // Keep the seed namespace stable so existing vault style and template IDs still resolve.

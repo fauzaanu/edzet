@@ -16,11 +16,18 @@ const visibleDocuments = visibleFolders + `, visible_documents AS (
 	AND (d.folder_id IS NULL OR EXISTS (SELECT 1 FROM visible_folders f WHERE f.id = d.folder_id))
 ) `
 
-const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css"
+const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css, direction"
 
 func scanDocument(row scanner) (model.Document, error) {
 	var d model.Document
-	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID, &d.HTMLCSS)...)
+	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID, &d.HTMLCSS, &d.Direction)...)
+	if err == nil {
+		if normalized, ok := model.NormalizeDirection(d.Direction); ok {
+			d.Direction = normalized
+		} else {
+			d.Direction = model.DirectionAuto
+		}
+	}
 	return d, classify(err)
 }
 
@@ -38,6 +45,11 @@ func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *s
 }
 
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
+	direction, ok := model.NormalizeDirection(d.Direction)
+	if !ok {
+		return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
+	}
+	d.Direction = direction
 	d.Record = newRecord()
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := validateFolder(ctx, tx, d.ProjectID, d.FolderID); err != nil {
@@ -50,9 +62,9 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO documents
-			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''))`,
-			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS); err != nil {
+			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css, direction)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)`,
+			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction); err != nil {
 			return err
 		}
 		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
@@ -87,12 +99,21 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		if d.Kind == "" {
 			d.Kind = current.Kind
 		}
+		if d.Direction == "" {
+			d.Direction = current.Direction
+		} else {
+			direction, ok := model.NormalizeDirection(d.Direction)
+			if !ok {
+				return failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
+			}
+			d.Direction = direction
+		}
 		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?, style_id = ?,
-			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), '') WHERE id = ?`,
-			d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.ID)
+			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ? WHERE id = ?`,
+			d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, d.ID)
 		if err != nil || current.Kind == d.Kind {
 			return err
 		}
@@ -186,7 +207,11 @@ func requireRow(result sql.Result, err error) error {
 }
 
 func captureSnapshot(ctx context.Context, db reader, d model.Document) (model.DocumentSnapshot, error) {
-	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, HTMLCSS: d.HTMLCSS, StyleID: d.StyleID, Sections: []model.Section{}}
+	direction, ok := model.NormalizeDirection(d.Direction)
+	if !ok {
+		direction = model.DirectionAuto
+	}
+	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, HTMLCSS: d.HTMLCSS, Direction: direction, StyleID: d.StyleID, Sections: []model.Section{}}
 	switch d.Kind {
 	case model.DocumentKindCustom:
 		item, err := getContentType(ctx, db, *d.CustomTypeID)

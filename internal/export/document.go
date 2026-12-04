@@ -13,15 +13,16 @@ const (
 )
 
 type Document struct {
-	Media     *vault.Disk
-	HTMLCSS   *string
-	Title     string
-	Language  string
-	Direction string
-	Kind      model.DocumentKind
-	Variant   model.LetterVariant
-	Metadata  []Field
-	Blocks    []Block
+	Media         *vault.Disk
+	HTMLCSS       *string
+	Title         string
+	Language      string
+	Direction     string
+	AutoDirection bool
+	Kind          model.DocumentKind
+	Variant       model.LetterVariant
+	Metadata      []Field
+	Blocks        []Block
 }
 
 type Field struct {
@@ -68,15 +69,13 @@ func FromSnapshot(snapshot model.DocumentSnapshot) Document {
 	if snapshot.Letter != nil && snapshot.Letter.Closing != "" {
 		d.Blocks = append(d.Blocks, Block{Text: snapshot.Letter.Closing, Closing: true})
 	}
-	d.detectLanguage()
+	d.detectLanguage(snapshot.Direction)
 	return d
 }
 
-// detectLanguage sets the direction from the rendered text, including the
-// Dhivehi labels of letters and stories. Exports stay right to left when any
-// Thaana or Arabic is present, since RTL documents often quote English; text
-// without either is English, left to right.
-func (d *Document) detectLanguage() {
+// detectLanguage sets the language from the rendered text and resolves the
+// document direction from the explicit preference or detected RTL script.
+func (d *Document) detectLanguage(explicit model.DocumentDirection) {
 	var counts vault.ScriptCounts
 	counts.Add(d.Title)
 	for _, field := range d.Metadata {
@@ -87,12 +86,24 @@ func (d *Document) detectLanguage() {
 		counts.Add(block.Text)
 	}
 	switch {
-	case counts.Thaana > 0 && counts.Thaana >= counts.Arabic:
+	case counts.Thaana > 0 && counts.Thaana >= counts.Arabic && counts.Thaana >= counts.OtherRTL:
 		d.Language, d.Direction = "dv", "rtl"
-	case counts.Arabic > 0:
+	case counts.Arabic > 0 && counts.Arabic >= counts.OtherRTL:
 		d.Language, d.Direction = "ar", "rtl"
+	case counts.OtherRTL > 0:
+		d.Language, d.Direction = "he", "rtl"
 	default:
 		d.Language, d.Direction = "en", "ltr"
+	}
+	switch normalized, ok := model.NormalizeDirection(explicit); {
+	case ok && normalized == model.DirectionRTL:
+		d.Direction = "rtl"
+		d.AutoDirection = false
+	case ok && normalized == model.DirectionLTR:
+		d.Direction = "ltr"
+		d.AutoDirection = false
+	default:
+		d.AutoDirection = true
 	}
 }
 

@@ -371,8 +371,37 @@ label input, label select, label textarea { color: var(--ink); font-size: .875re
   color: var(--muted);
   font-size: 12px;
 }
-.studio-status button { min-block-size: 24px; padding: 1px 6px; }
-.studio-status .counts { margin-inline-start: auto; color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
+.studio-status > button { min-block-size: 24px; padding: 1px 6px; }
+.studio-status .status-meta { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
+.studio-status .counts { color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
+.direction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.direction-pill .direction-option {
+  min-block-size: 18px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.direction-pill .direction-option:hover:not(:disabled):not([aria-pressed="true"]) {
+  color: var(--ink);
+  background: var(--hover);
+}
+.direction-pill .direction-option[aria-pressed="true"] {
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: var(--raise-1);
+}
 .workspace-error { inline-size: 100%; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center; color: var(--danger); }
 
 dialog {
@@ -483,6 +512,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   line-height: 1.6;
   font-synthesis: weight style;
   overflow-wrap: anywhere;
+  text-align: start;
 }
 .writing-preview .markdown-content {
   padding-inline: 8px;
@@ -494,16 +524,18 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .writing-preview .markdown-content > :last-child { margin-block-end: 0; }
 .writing-preview .markdown-content:empty { min-block-size: 1lh; }
 .markdown-content > :first-child { margin-block-start: 0; }
-.markdown-content p { margin-block: .55em; }
+.markdown-content p { margin-block: .55em; text-align: start; }
 .markdown-content .literal-html { white-space: pre-wrap; }
-.markdown-content :is(h1, h2, h3, h4, h5, h6) { margin-block: 1em .35em; line-height: 1.35; }
+.markdown-content :is(h1, h2, h3, h4, h5, h6) { margin-block: 1em .35em; line-height: 1.35; text-align: start; }
 .markdown-content h1 { font-size: 1.6em; }
 .markdown-content h2 { font-size: 1.4em; }
 .markdown-content h3 { font-size: 1.25em; }
 .markdown-content h4 { font-size: 1.12em; }
 .markdown-content h5, .markdown-content h6 { font-size: 1em; }
-.markdown-content blockquote { border-inline-start: 2px solid var(--line); margin-inline: 0; padding-inline-start: .75em; }
-.markdown-content ul, .markdown-content ol { padding-inline-start: 1.5em; }
+.markdown-content blockquote { border-inline-start: 2px solid var(--line); margin-inline: 0; padding-inline-start: .75em; text-align: start; }
+.markdown-content ul, .markdown-content ol { margin-block: .55em; margin-inline: 0; padding-inline-start: 1.5em; padding-inline-end: 0; }
+.markdown-content li { text-align: start; }
+.markdown-content li > p { margin-block: .35em; }
 .markdown-content ul > .task-list-item { list-style: none; }
 .markdown-content .task-list-item input { margin-inline: 0 .35em; vertical-align: middle; }
 .markdown-content hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 1em; }
@@ -534,8 +566,8 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   color: var(--muted);
   font-size: .8em;
 }
-.markdown-content pre { overflow: auto; background: var(--chrome); border-radius: 6px; padding: .65em; text-align: left; }
-.markdown-content code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.markdown-content pre { direction: ltr; unicode-bidi: isolate; overflow: auto; background: var(--chrome); border-radius: 6px; padding: .65em; text-align: left; }
+.markdown-content code { direction: ltr; unicode-bidi: isolate; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .markdown-content :not(pre) > code { background: var(--surface); border-radius: 3px; padding: .08em .25em; }
 .markdown-content a { color: var(--accent); }
 .markdown-content mark {

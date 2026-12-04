@@ -16,21 +16,26 @@ const (
 )
 
 func DOCX(d Document) ([]byte, error) {
+	docRTL := d.Direction == "rtl"
 	var document bytes.Buffer
 	fmt.Fprintf(&document, `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="%s" xmlns:r="%s"><w:body>`, wordNS, relationshipNS)
-	markdown := wordMarkdown{out: &document, vaultMedia: d.Media != nil}
-	wordParagraph(&document, d.Title, 1)
+	markdown := wordMarkdown{out: &document, vaultMedia: d.Media != nil, docRTL: docRTL}
+	wordParagraph(&document, d.Title, 1, docRTL)
 	for _, field := range d.Metadata {
-		wordParagraph(&document, field.Label+"\n"+field.Text, 0)
+		wordParagraph(&document, field.Label+"\n"+field.Text, 0, docRTL)
 	}
 	for _, block := range d.Blocks {
 		if block.Heading > 0 || block.Closing {
-			wordParagraph(&document, block.Text, block.Heading)
+			wordParagraph(&document, block.Text, block.Heading, docRTL)
 		} else {
 			markdown.write(block.Text)
 		}
 	}
-	document.WriteString(`<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900" w:header="450" w:footer="450" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>`)
+	document.WriteString(`<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="900" w:right="900" w:bottom="900" w:left="900" w:header="450" w:footer="450" w:gutter="0"/>`)
+	if docRTL {
+		document.WriteString(`<w:bidi/>`)
+	}
+	document.WriteString(`</w:sectPr></w:body></w:document>`)
 
 	var out bytes.Buffer
 	archive := zip.NewWriter(&out)
@@ -65,13 +70,13 @@ func DOCX(d Document) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func wordParagraph(out *bytes.Buffer, text string, heading int) {
+func wordParagraph(out *bytes.Buffer, text string, heading int, docRTL bool) {
 	if text == "" {
 		return
 	}
 	style := wordRunStyle{heading: heading}
-	startWordParagraph(out, wordBlockStyle{wordRunStyle: style})
-	writeWordLines(out, text, style)
+	startWordParagraph(out, wordBlockStyle{wordRunStyle: style, docRTL: docRTL})
+	writeWordLines(out, text, style, docRTL)
 	out.WriteString(`</w:p>`)
 }
 
@@ -89,7 +94,11 @@ func startWordParagraph(out *bytes.Buffer, style wordBlockStyle) {
 			out.WriteString(`<w:bottom w:val="single" w:sz="4" w:space="4" w:color="AAAAAA"/>`)
 		}
 		if style.quoteDepth > 0 {
-			out.WriteString(`<w:right w:val="single" w:sz="12" w:space="8" w:color="AAAAAA"/>`)
+			if style.docRTL {
+				out.WriteString(`<w:right w:val="single" w:sz="12" w:space="8" w:color="AAAAAA"/>`)
+			} else {
+				out.WriteString(`<w:left w:val="single" w:sz="12" w:space="8" w:color="AAAAAA"/>`)
+			}
 		}
 		out.WriteString(`</w:pBdr>`)
 	}
@@ -97,17 +106,25 @@ func startWordParagraph(out *bytes.Buffer, style wordBlockStyle) {
 	if style.code {
 		align = "left"
 		out.WriteString(`<w:shd w:val="clear" w:fill="F5F5F5"/><w:bidi w:val="0"/>`)
-	} else {
+	} else if style.docRTL {
 		out.WriteString(`<w:bidi/>`)
 	}
 	out.WriteString(`<w:spacing w:after="180" w:line="360" w:lineRule="auto"/>`)
 	if style.quoteDepth > 0 || (style.listDepth > 0 && style.numberID == 0) {
-		fmt.Fprintf(out, `<w:ind w:right="%d"/>`, 360*(style.quoteDepth+style.listDepth))
+		if style.docRTL {
+			fmt.Fprintf(out, `<w:ind w:right="%d"/>`, 360*(style.quoteDepth+style.listDepth))
+		} else {
+			fmt.Fprintf(out, `<w:ind w:left="%d"/>`, 360*(style.quoteDepth+style.listDepth))
+		}
 	}
 	switch align {
 	case "left", "center", "right":
 	default:
-		align = "right"
+		if style.docRTL {
+			align = "right"
+		} else {
+			align = "left"
+		}
 	}
 	fmt.Fprintf(out, `<w:jc w:val="%s"/>`, align)
 	if style.heading > 0 {
@@ -116,21 +133,21 @@ func startWordParagraph(out *bytes.Buffer, style wordBlockStyle) {
 	out.WriteString(`</w:pPr>`)
 }
 
-func writeWordLines(out *bytes.Buffer, text string, style wordRunStyle) {
+func writeWordLines(out *bytes.Buffer, text string, style wordRunStyle, defaultRTL bool) {
 	for index, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		if index > 0 {
 			out.WriteString(wordBreak)
 		}
-		writeWordRuns(out, line, style)
+		writeWordRuns(out, line, style, defaultRTL)
 	}
 }
 
-func writeWordRuns(out *bytes.Buffer, line string, style wordRunStyle) {
+func writeWordRuns(out *bytes.Buffer, line string, style wordRunStyle, defaultRTL bool) {
 	start := 0
-	rtl := true
+	rtl := defaultRTL
 	hasStrong := false
 	for index, r := range line {
-		nextRTL := r >= '\u0780' && r <= '\u07bf' || unicode.In(r, unicode.Arabic, unicode.Hebrew)
+		nextRTL := r >= '\u0780' && r <= '\u07bf' || unicode.In(r, unicode.Arabic, unicode.Hebrew, unicode.Syriac, unicode.Nko)
 		if !nextRTL && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			continue
 		}

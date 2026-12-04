@@ -13,6 +13,7 @@ import (
 
 type wordMarkdown struct {
 	vaultMedia bool
+	docRTL     bool
 	out        *bytes.Buffer
 	source     []byte
 	lists      []wordList
@@ -27,6 +28,7 @@ type wordList struct {
 
 type wordBlockStyle struct {
 	wordRunStyle
+	docRTL     bool
 	quoteDepth int
 	listDepth  int
 	numberID   int
@@ -43,7 +45,7 @@ type wordRunStyle struct {
 
 func (w *wordMarkdown) write(body string) {
 	w.source = []byte(body)
-	w.blocks(parseMarkdown(w.source), wordBlockStyle{})
+	w.blocks(parseMarkdown(w.source), wordBlockStyle{docRTL: w.docRTL})
 }
 
 func (w *wordMarkdown) blocks(parent ast.Node, style wordBlockStyle) {
@@ -82,7 +84,7 @@ func (w *wordMarkdown) block(node ast.Node, style wordBlockStyle) {
 		w.out.WriteString(`</w:p>`)
 	case *ast.HTMLBlock:
 		startWordParagraph(w.out, style)
-		writeWordLines(w.out, strings.TrimSuffix(string(node.Text(w.source)), "\n"), style.wordRunStyle)
+		writeWordLines(w.out, strings.TrimSuffix(string(node.Text(w.source)), "\n"), style.wordRunStyle, w.docRTL)
 		w.out.WriteString(`</w:p>`)
 	case *gfm.Table:
 		if style.numberID != 0 {
@@ -126,7 +128,11 @@ func (w *wordMarkdown) list(list *ast.List, style wordBlockStyle) {
 }
 
 func (w *wordMarkdown) table(table *gfm.Table, style wordBlockStyle) {
-	w.out.WriteString(`<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>`)
+	w.out.WriteString(`<w:tbl><w:tblPr>`)
+	if w.docRTL {
+		w.out.WriteString(`<w:bidiVisual/>`)
+	}
+	w.out.WriteString(`<w:tblW w:w="0" w:type="auto"/><w:tblBorders>`)
 	for _, side := range []string{"top", "left", "bottom", "right", "insideH", "insideV"} {
 		fmt.Fprintf(w.out, `<w:%s w:val="single" w:sz="4" w:color="CCCCCC"/>`, side)
 	}
@@ -167,14 +173,14 @@ func (w *wordMarkdown) inline(node ast.Node, style wordRunStyle) {
 		if !node.IsRaw() {
 			value = util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(value)))
 		}
-		writeWordRuns(w.out, string(value), style)
+		writeWordRuns(w.out, string(value), style, w.docRTL)
 		if node.HardLineBreak() || node.SoftLineBreak() {
 			w.out.WriteString(wordBreak)
 		}
 	case *ast.String:
-		writeWordRuns(w.out, string(node.Value), style)
+		writeWordRuns(w.out, string(node.Value), style, w.docRTL)
 	case *ast.RawHTML:
-		writeWordRuns(w.out, string(node.Text(w.source)), style)
+		writeWordRuns(w.out, string(node.Text(w.source)), style, w.docRTL)
 	case *ast.Emphasis:
 		style.bold = style.bold || node.Level == 2
 		style.italic = style.italic || node.Level == 1
@@ -207,7 +213,7 @@ func (w *wordMarkdown) inline(node ast.Node, style wordRunStyle) {
 				label = mediaCaption(name, label)
 			}
 		}
-		writeWordRuns(w.out, label, style)
+		writeWordRuns(w.out, label, style, w.docRTL)
 	case *ast.Link:
 		style.link = w.startLink(safeLink(node.Destination, true))
 		w.inlines(node, style)
@@ -216,7 +222,7 @@ func (w *wordMarkdown) inline(node ast.Node, style wordRunStyle) {
 		}
 	case *ast.AutoLink:
 		style.link = w.startLink(autolinkURL(node, w.source))
-		writeWordRuns(w.out, string(node.Label(w.source)), style)
+		writeWordRuns(w.out, string(node.Label(w.source)), style, w.docRTL)
 		if style.link {
 			w.out.WriteString(`</w:hyperlink>`)
 		}
@@ -252,14 +258,18 @@ func (w *wordMarkdown) relationships() string {
 func (w *wordMarkdown) numbering() string {
 	var out strings.Builder
 	fmt.Fprintf(&out, `<w:numbering xmlns:w="%s">`, wordNS)
+	align, side := "left", "left"
+	if w.docRTL {
+		align, side = "right", "right"
+	}
 	// Each list has its own sequence, including nested lists and non-1 starts.
 	for index, list := range w.lists {
 		format, label, start := "bullet", "•", 1
 		if list.ordered {
 			format, label, start = "decimal", "%1.", list.start
 		}
-		fmt.Fprintf(&out, `<w:abstractNum w:abstractNumId="%d"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="%d"/><w:numFmt w:val="%s"/><w:suff w:val="space"/><w:lvlText w:val="%s"/><w:lvlJc w:val="right"/><w:pPr><w:ind w:right="%d" w:hanging="240"/></w:pPr></w:lvl></w:abstractNum>`,
-			index, start, format, label, 360*list.depth)
+		fmt.Fprintf(&out, `<w:abstractNum w:abstractNumId="%d"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="%d"/><w:numFmt w:val="%s"/><w:suff w:val="space"/><w:lvlText w:val="%s"/><w:lvlJc w:val="%s"/><w:pPr><w:ind w:%s="%d" w:hanging="240"/></w:pPr></w:lvl></w:abstractNum>`,
+			index, start, format, label, align, side, 360*list.depth)
 	}
 	for index := range w.lists {
 		fmt.Fprintf(&out, `<w:num w:numId="%d"><w:abstractNumId w:val="%d"/></w:num>`, index+1, index)

@@ -299,3 +299,48 @@ func TestEnglishDocumentExportsLeftToRight(t *testing.T) {
 		t.Fatalf("Dhivehi document exported as %s/%s", d.Language, d.Direction)
 	}
 }
+
+func TestExplicitDocumentDirectionExports(t *testing.T) {
+	rtlEnglish := FromSnapshot(model.DocumentSnapshot{
+		Kind:      model.DocumentNote,
+		Title:     "Worksheet",
+		Body:      "1. First item\n\n```go\nfmt.Println(1)\n```",
+		Direction: model.DirectionRTL,
+	})
+	if rtlEnglish.Direction != "rtl" {
+		t.Fatalf("expected rtl, got %q", rtlEnglish.Direction)
+	}
+	html, err := Render(t.Context(), rtlEnglish, model.ExportHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, string(html), []string{`lang="en" dir="rtl"`, "li { text-align: start; }", `<pre dir="ltr"><code>`}, []string{`<h1 dir="auto">`})
+
+	ltrDhivehi := FromSnapshot(model.DocumentSnapshot{
+		Kind:      model.DocumentNote,
+		Title:     "ސިޓީ",
+		Body:      "1. މުސްކުޅި\n   - ހ. މ",
+		Direction: model.DirectionLTR,
+	})
+	if ltrDhivehi.Direction != "ltr" {
+		t.Fatalf("expected ltr, got %q", ltrDhivehi.Direction)
+	}
+	html, err = Render(t.Context(), ltrDhivehi, model.ExportHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, string(html), []string{`lang="dv" dir="ltr"`}, []string{`dir="rtl"`})
+
+	docx, err := Render(t.Context(), ltrDhivehi, model.ExportDOCX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(docx), int64(len(docx)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	numberingXML := readWordPart(t, archive, "word/numbering.xml")
+	requireMarkup(t, numberingXML, []string{`w:lvlJc w:val="left"`, `w:left="720"`}, []string{`w:lvlJc w:val="right"`})
+	documentXML := readWordPart(t, archive, "word/document.xml")
+	requireMarkup(t, documentXML, []string{`<w:jc w:val="left"/>`}, []string{`<w:bidiVisual/>`})
+}
