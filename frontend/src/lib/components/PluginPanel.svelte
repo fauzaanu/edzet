@@ -28,6 +28,7 @@
 {#if error}<p class="error" role="alert" dir="auto">{error}</p>{/if}
 
 <style>
-  .plugin-panel { min-inline-size: 0; overflow-wrap: anywhere; font-size: .875rem; }
+  .plugin-panel { min-inline-size: 0; padding-inline: 2px; overflow-wrap: anywhere; font-size: var(--fs-13); }
   .plugin-panel:empty { display: none; }
+  .error { padding: 6px 8px; font-size: var(--fs-13); }
 </style>

@@ -66,13 +66,13 @@
     <p title={file.filename}>{saved[0]}<bdi>{file.filename}</bdi>{saved[1]}</p>
   </div>
   <button class="icon ghost dismiss" type="button" onclick={dismiss} title={t('dismissExport')} aria-label={t('dismissExport')}>
-    <X size={16} />
+    <X size={15} strokeWidth={1.75} />
   </button>
   <div class="actions">
-    <button class="primary" type="button" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
+    <button class="primary sm" type="button" aria-disabled={busy} onclick={() => void launch(openExportedFile)}>
       <ExternalLink size={14} />{t('openExport')}
     </button>
-    <button type="button" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
+    <button class="secondary sm" type="button" aria-disabled={busy} title={revealTitle} aria-label={revealTitle}
       onclick={() => void launch(revealExportedFile)}>
       <FolderOpen size={15} /><span lang="en">{manager}</span>
     </button>
@@ -83,37 +83,36 @@
 <style>
   .toast {
     position: absolute;
-    z-index: 3;
-    inset-block-end: 12px;
-    inset-inline-end: 12px;
+    z-index: 4;
+    inset-block-end: 40px;
+    inset-inline-end: 16px;
     inline-size: max-content;
-    min-inline-size: min(17rem, calc(100% - 24px));
-    max-inline-size: min(24rem, calc(100% - 24px));
+    min-inline-size: min(18rem, calc(100% - 32px));
+    max-inline-size: min(24rem, calc(100% - 32px));
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px 8px;
-    padding: 9px;
-    background: color-mix(in srgb, var(--chrome) 94%, transparent);
-    border: 1px solid var(--field-line);
-    border-radius: 12px;
-    box-shadow: var(--glass-shadow);
-    font-size: .875rem;
+    gap: 8px;
+    padding: 10px 8px 12px 12px;
+    background: var(--elevated);
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    font-size: var(--fs-13);
   }
-  .summary { display: flex; align-items: center; gap: 8px; min-inline-size: 0; font-weight: 600; }
+  .summary { display: flex; align-items: center; gap: 10px; min-inline-size: 0; font-weight: 500; }
   .summary p { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .check {
     display: grid;
     place-items: center;
     flex: none;
-    inline-size: 26px;
-    block-size: 26px;
+    inline-size: 24px;
+    block-size: 24px;
     border-radius: 50%;
-    background: var(--pill);
+    background: var(--success-tint);
+    color: var(--success);
   }
-  .dismiss { inline-size: 28px; min-block-size: 28px; }
+  .dismiss { inline-size: 28px; min-block-size: 28px; color: var(--quiet); }
   .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-inline-start: 34px; }
-  .actions button { min-block-size: 30px; }
-  .actions button[aria-disabled="true"] { opacity: .56; cursor: default; }
+  .actions button[aria-disabled="true"] { background: var(--surface); color: var(--quiet); box-shadow: none; cursor: default; }
   .error { grid-column: 1 / -1; padding-inline-start: 34px; }
 </style>

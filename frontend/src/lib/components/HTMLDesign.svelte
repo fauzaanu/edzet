@@ -22,6 +22,7 @@
   let operationError = $state('')
   let previewError = $state('')
   let preview = $state<{ html: string; version: number; css: string | null }>()
+  let promptInput = $state<HTMLInputElement>()
   let destroyed = false
 
   const document = $derived(editor.draft?.document)
@@ -106,6 +107,12 @@
     }
   }
 
+  /** With no prompt yet, the button invites the user to write one. */
+  function designWithAI() {
+    if (prompt.trim()) void generate()
+    else promptInput?.focus()
+  }
+
   function editCSS(value: string) {
     if (draftCss === null) editVersion = version
     draftCss = value
@@ -137,70 +144,131 @@
 </script>
 
 <section class="designer" hidden={!visible} aria-label={t('htmlDesignPreview')}>
-  <div class="controls">
+  <div class="command-bar" role="group" aria-label={t('designWithAI')}>
     {#if assistant.defaultProvider}
-      <form onsubmit={event => { event.preventDefault(); void generate() }}>
-        <input bind:value={prompt} dir="auto" maxlength="4000" aria-label={t('describeDesign')}
+      <form onsubmit={event => { event.preventDefault(); designWithAI() }}>
+        <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+        <input bind:this={promptInput} bind:value={prompt} dir="auto" maxlength="4000" aria-label={t('describeDesign')}
           placeholder={t('describeDesign')} disabled={thinking || saving} />
-        <button class="primary" type="submit" disabled={!prompt.trim() || thinking || saving}>
-          <Sparkles size={15} />{t('designWithAI')}
-        </button>
         {#if runId && thinking}
-          <button type="button" class="ghost" onclick={() => void assistant.stop(runId)} disabled={run?.stopRequested}>{t('cancel')}</button>
+          <button type="button" class="ghost sm" onclick={() => void assistant.stop(runId)} disabled={run?.stopRequested}>{t('cancel')}</button>
         {/if}
+        <button class="sm" class:primary={!!prompt.trim()} class:secondary={!prompt.trim()} type="submit" disabled={thinking || saving}
+          title={prompt.trim() ? t('designWithAI') : t('describeDesign')}>{t('designWithAI')}</button>
       </form>
     {:else}
-      <button type="button" class="ghost" onclick={onsetup}><Sparkles size={15} />{t('aiSetup')}</button>
+      <button type="button" class="ghost sm setup" onclick={onsetup}><Sparkles size={15} strokeWidth={1.75} />{t('aiSetup')}</button>
     {/if}
-
-    <div class="design-actions">
-      {#if draftCss !== null}
-        <button type="button" class="primary" disabled={!canKeep || saving || thinking} onclick={() => void save()}>{t('keep')}</button>
-      {/if}
-      {#if runId && assistant.defaultProvider}
-        <button type="button" class="ghost" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate()}>{t('retry')}</button>
-      {/if}
-      {#if draftCss !== null || runId}
-        <button type="button" class="ghost" disabled={saving || thinking} onclick={discard}>{t('discard')}</button>
-      {/if}
-      <button type="button" class="ghost" title={t('resetDesign')} aria-label={t('resetDesign')} disabled={!savedCss || thinking || saving}
-        onclick={() => void save(true)}><RotateCcw size={16} />{t('reset')}</button>
-      <button type="button" class="ghost" aria-expanded={drawer} aria-controls="design-css" title={t('editDesignCSS')}
-        onclick={() => { drawer = !drawer }}><CodeXml size={16} />CSS</button>
-    </div>
-
-    {#if thinking}
-      <div class="design-progress" role="status">
-        <Thinking text={run?.thinking ?? ''} live />
+    {#if draftCss !== null || runId}
+      <div class="review-actions">
+        {#if draftCss !== null}
+          <button type="button" class="primary sm" disabled={!canKeep || saving || thinking} onclick={() => void save()}>{t('keep')}</button>
+        {/if}
+        {#if runId && assistant.defaultProvider}
+          <button type="button" class="ghost sm" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate()}>{t('retry')}</button>
+        {/if}
+        <button type="button" class="ghost sm" disabled={saving || thinking} onclick={discard}>{t('discard')}</button>
       </div>
     {/if}
-    <textarea id="design-css" dir="ltr" hidden={!drawer} spellcheck={false} disabled={saving || thinking}
-      aria-label={t('editDesignCSS')} value={draftCss ?? savedCss}
-      oninput={event => editCSS(event.currentTarget.value)}></textarea>
-    {#if operationError || previewError || stale}
-      <p class="error" role="alert" dir="auto">{operationError || previewError || t('designChanged')}</p>
-    {/if}
+    <span class="bar-divider" aria-hidden="true"></span>
+    <button type="button" class="ghost sm icon" title={t('resetDesign')} aria-label={t('resetDesign')} disabled={!savedCss || thinking || saving}
+      onclick={() => void save(true)}><RotateCcw size={15} strokeWidth={1.75} /></button>
+    <button type="button" class="ghost sm icon" aria-pressed={drawer} aria-expanded={drawer} aria-controls="design-css"
+      title={t('editDesignCSS')} aria-label={t('editDesignCSS')}
+      onclick={() => { drawer = !drawer }}><CodeXml size={15} strokeWidth={1.75} /></button>
   </div>
+
+  {#if thinking || drawer || operationError || previewError || stale}
+    <div class="design-panel">
+      {#if thinking}
+        <div class="design-progress" role="status">
+          <Thinking text={run?.thinking ?? ''} live />
+        </div>
+      {/if}
+      <textarea id="design-css" dir="ltr" hidden={!drawer} spellcheck={false} disabled={saving || thinking}
+        aria-label={t('editDesignCSS')} value={draftCss ?? savedCss}
+        oninput={event => editCSS(event.currentTarget.value)}></textarea>
+      {#if operationError || previewError || stale}
+        <p class="error" role="alert" dir="auto">{operationError || previewError || t('designChanged')}</p>
+      {/if}
+    </div>
+  {/if}
   {#if preview}
     <iframe title={t('htmlDesignPreview')} sandbox="" srcdoc={preview.html}></iframe>
   {/if}
 </section>
 
 <style>
-  .designer { display: flex; flex: 1; flex-direction: column; min-block-size: 0; padding: clamp(8px, 2vw, 22px); gap: 12px; background: var(--frame); }
-  .controls {
+  .designer {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-block-size: 0;
+    padding: 16px 0 0;
+  }
+  .designer[hidden] { display: none; }
+
+  /* One floating 40px command bar above the sheet. */
+  .command-bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    inline-size: min(816px, calc(100% - 48px));
+    min-block-size: 40px;
+    padding: 4px 4px 4px 12px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+  }
+  form { flex: 1 1 16rem; display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  form > :global(svg) { flex: none; color: var(--accent); }
+  form input {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 30px;
+    padding-inline: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--fs-control);
+  }
+  form input:focus-visible { box-shadow: none; border-color: transparent; }
+  .setup { margin-inline-start: -8px; color: var(--accent); }
+  .review-actions { display: flex; align-items: center; gap: 4px; }
+  .bar-divider { inline-size: 1px; block-size: 18px; margin-inline: 4px; background: var(--line); }
+  .command-bar .icon { color: var(--muted); }
+  .command-bar .icon:hover:not(:disabled) { color: var(--ink); }
+  .command-bar .icon[aria-pressed="true"] { color: var(--accent); }
+
+  .design-panel {
     display: grid;
     gap: 8px;
-    padding: 10px;
-    background: var(--glass);
-    backdrop-filter: blur(16px);
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    box-shadow: var(--sheen);
+    inline-size: min(816px, calc(100% - 48px));
+    margin-block-start: 8px;
+    padding: 8px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
   }
-  form, .design-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  form input { flex: 1 1 12rem; }
-  .controls > button { justify-self: start; }
-  textarea { inline-size: 100%; min-block-size: 8rem; font: .88rem/1.5 ui-monospace, monospace; }
-  iframe { flex: 1; min-block-size: 220px; inline-size: 100%; border: 1px solid var(--bezel); border-radius: 8px; background: white; }
+  textarea {
+    inline-size: 100%;
+    min-block-size: 9rem;
+    font: 12.5px/1.55 var(--mono-font);
+  }
+  .error { padding-inline: 4px; font-size: var(--fs-13); }
+
+  /* The preview is the paper: same sheet, same shadow as the editor. */
+  iframe {
+    flex: 1 0 320px;
+    inline-size: min(816px, calc(100% - 48px));
+    margin: 24px auto 48px;
+    border: 0;
+    border-radius: var(--r-paper);
+    background: #fff;
+    box-shadow: var(--paper-shadow);
+  }
 </style>

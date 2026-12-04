@@ -140,7 +140,7 @@ class MarkdownRenderer extends Renderer {
   }
 
   table(token: Tokens.Table): string {
-    return `<div class="markdown-table"${this.dirAttr(token.raw)}>${super.table(token)}</div>\n`
+    return `<div class="markdown-table"${this.dirAttr(token.raw)}>${super.table(numericColumnsAligned(token))}</div>\n`
   }
 
   tablecell(token: Tokens.TableCell): string {
@@ -163,6 +163,26 @@ export function stripMarkdownPreview(source: string, limit = 450): string {
 
 export function markdownReferences(text: string): Links | undefined {
   if (/^ {0,3}\[[^\n]+\]:/m.test(text)) return markdown.lexer(text).links
+}
+
+// A figure, optionally signed, with a currency or a short unit: 4,120 · 18% · 22 min · $1.5k.
+const NUMERIC_CELL = /^[-+\u2212]?[$\u20ac\u00a3]?\d[\d,.\s]*(?:%|[a-z]{1,3})?$/i
+
+/** Aligns columns that hold only figures to the end edge, as editorial tables do. */
+function numericColumnsAligned(token: Tokens.Table): Tokens.Table {
+  const numeric = token.align.map((align, column) => {
+    if (align) return false
+    const cells = token.rows.map(row => row[column]?.text.trim() ?? '').filter(Boolean)
+    return cells.length > 0 && cells.every(text => NUMERIC_CELL.test(text))
+  })
+  if (!numeric.some(Boolean)) return token
+  const right = <T extends Tokens.TableCell>(cell: T, column: number): T => numeric[column] ? { ...cell, align: 'right' } : cell
+  return {
+    ...token,
+    align: token.align.map((align, column) => numeric[column] ? 'right' : align),
+    header: token.header.map(right),
+    rows: token.rows.map(row => row.map(right)),
+  }
 }
 
 export function markdownBlocks(text: string, links?: Links) {

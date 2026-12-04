@@ -80,8 +80,8 @@
         <button type="button" id={id + '-' + index} role="option" aria-selected={index === active}
           aria-disabled={item.disabled || undefined} tabindex="-1" title={item.title || item.token}
           onmousedown={event => event.preventDefault()} onclick={() => { if (!item.disabled) onpick(index) }}>
-          {#if item.icon}<item.icon size={16} strokeWidth={1.75} />{/if}
-          <span dir="auto">{item.label}</span>
+          <span class="tile" aria-hidden="true">{#if item.icon}<item.icon size={14} strokeWidth={1.75} />{/if}</span>
+          <span class="label" dir="auto">{item.label}</span>
           {#if item.token !== item.label}<code dir="ltr">{item.token}</code>{/if}
           {#if item.detail}<small>{item.detail}</small>{/if}
         </button>
@@ -93,30 +93,44 @@
 
 <style>
   .slash-menu {
-    inline-size: min(21rem, calc(100vw - 16px));
-    max-block-size: min(304px, calc(100vh - 16px));
-    padding: 4px;
-    font-size: .875rem;
+    inline-size: min(20rem, calc(100vw - 16px));
+    max-block-size: min(320px, calc(100vh - 16px));
+    padding: 6px;
+    font-size: var(--fs-control);
   }
   .slash-menu:popover-open { display: flex; flex-direction: column; }
   .slash-menu.with-command { inline-size: min(29rem, calc(100vw - 16px)); }
-  .options { position: relative; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+  .options { position: relative; display: grid; gap: 1px; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
   button {
     display: flex;
     justify-content: start;
     inline-size: 100%;
-    min-block-size: 29px;
-    padding: 4px 7px;
-    gap: 7px;
-    border: 1px solid transparent;
+    min-block-size: 32px;
+    padding: 0 8px 0 6px;
+    gap: 10px;
+    border: 0;
+    border-radius: 8px;
     background: transparent;
     box-shadow: none;
+    font-weight: 450;
     text-align: start;
   }
-  button[aria-selected='true'], button:hover { background: var(--hover); border-color: var(--line); }
-  button[aria-disabled='true'] { color: var(--muted); opacity: .7; cursor: default; }
-  span { min-inline-size: 0; overflow-wrap: anywhere; }
-  code { margin-inline-start: auto; }
-  small { flex: none; color: var(--quiet); }
-  p { margin: 0; padding: 5px 7px; color: var(--quiet); font-size: .75rem; }
+  button[aria-selected='true'], button:hover:not(:disabled) { background: var(--hover); }
+  button[aria-selected='true'] .tile { background: var(--elevated); color: var(--accent); box-shadow: var(--raise-1); }
+  button[aria-disabled='true'] { color: var(--quiet); cursor: default; }
+  .tile {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 20px;
+    block-size: 20px;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .tile:empty { background: transparent; }
+  .label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  code { margin-inline-start: auto; color: var(--quiet); font-size: var(--fs-11); }
+  small { flex: none; color: var(--quiet); font-size: var(--fs-12); }
+  p { margin: 4px 0 0; padding: 6px 8px 2px; border-block-start: 1px solid var(--line); color: var(--quiet); font-size: var(--fs-12); }
 </style>

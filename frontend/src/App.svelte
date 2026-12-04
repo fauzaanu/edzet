@@ -37,6 +37,7 @@
   let chatOpen = $state(false)
   let pluginsOpen = $state(false)
   let chat = $state<ReturnType<typeof BottomChat>>()
+  let chatBlockSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
   let setupFocusHarness = $state<string>()
@@ -53,7 +54,7 @@
   let drop = $state<Drop | null>(null)
   const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || editor.draft)))
   const canvasMinWidth = 320
-  const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width + 4, canvasMinWidth + 8))
+  const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width, canvasMinWidth))
   const workspaceItems = $derived([
     ...docks.filter(item => item.side === 'left'),
     { id: 'canvas' as const },
@@ -268,6 +269,7 @@
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
     ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={goHome}
+    onreview={() => { panel = 'conflict' }}
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
   <div class="workspace-region">
@@ -278,58 +280,72 @@
     {/if}
     <PluginToasts />
     {#if pluginsOpen}
-      <PluginsView onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
+      <!-- Plugins cover the workspace but stop above the chat dock, so chat stays usable. -->
+      <div class="plugins-layer" style:inset-block-end={(chatOpen ? chatBlockSize : 0) + 'px'}>
+        <PluginsView onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
+      </div>
     {/if}
 
     <!-- The workspace stays mounted under the Plugins view, so the editor keeps its state. -->
-    <div class="workspace-scroll" dir="ltr" inert={pluginsOpen}>
+    <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
         ondragleave={event => {
           if (!(event.relatedTarget instanceof Node) || !workspaceSurface.contains(event.relatedTarget)) drop = null
         }}>
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
-            <main class="writing-pane" bind:this={writingSurface} dir="ltr">
-              {#if studio.error}
-                <div class="workspace-error">
-                  <p role="alert">{studio.error}</p>
-                  <button onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
-                </div>
-              {/if}
-              {#if studio.importError}
-                <div class="workspace-error">
-                  <p role="alert" dir="auto">{studio.importError}</p>
-                  <button onclick={() => { studio.importError = '' }}>{t('close')}</button>
-                </div>
-              {/if}
-              {#if editor.draft}
-                {@const document = editor.draft.document}
-                {#key document.id}
-                  <fieldset class="canvas" hidden={htmlView} disabled={editor.locked || studio.switching} aria-label={t('document')}>
-                    <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
-                      direction={normalizeDocumentDirection(document.direction)}
-                      disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
-                      oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
-                  </fieldset>
-                  <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
-                {/key}
-                <Status onreview={() => { panel = 'conflict' }} />
-              {:else}
-                <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
-                  onimport={() => void importDocuments()} />
-              {/if}
-            </main>
+            <div class="canvas-column">
+              <div class="canvas-stage" inert={pluginsOpen}>
+                <main class="writing-pane" bind:this={writingSurface} dir="ltr">
+                  {#if studio.error}
+                    <div class="workspace-error">
+                      <p role="alert">{studio.error}</p>
+                      <button class="ghost" onclick={() => { studio.error = ''; void studio.refresh() }}>{t('retry')}</button>
+                    </div>
+                  {/if}
+                  {#if studio.importError}
+                    <div class="workspace-error">
+                      <p role="alert" dir="auto">{studio.importError}</p>
+                      <button class="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</button>
+                    </div>
+                  {/if}
+                  {#if editor.draft}
+                    {@const document = editor.draft.document}
+                    {#key document.id}
+                      <article class="sheet" hidden={htmlView}>
+                        <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
+                          <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                            direction={normalizeDocumentDirection(document.direction)}
+                            disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
+                            oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
+                        </fieldset>
+                      </article>
+                      <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
+                    {/key}
+                  {:else}
+                    <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
+                      onimport={() => void importDocuments()} />
+                  {/if}
+                </main>
+                {#if editor.draft}<Status onreview={() => { panel = 'conflict' }} />{/if}
+              </div>
+              <div class="chat-dock" bind:offsetHeight={chatBlockSize}>
+                <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
+              </div>
+            </div>
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
-            <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title} ondrag={startDrag} ondragend={endDrag}>
-              {#if item.id === 'files'}
-                <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
-              {:else if item.id === 'outline'}
-                <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
-              {:else if pluginPanel}
-                {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
-              {/if}
-            </DockPanel>
+            <div class="dock-slot" inert={pluginsOpen}>
+              <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title} ondrag={startDrag} ondragend={endDrag}>
+                {#if item.id === 'files'}
+                  <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
+                {:else if item.id === 'outline'}
+                  <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+                {:else if pluginPanel}
+                  {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
+                {/if}
+              </DockPanel>
+            </div>
           {/if}
         {/each}
 
@@ -337,8 +353,6 @@
       </div>
     </div>
   </div>
-
-  <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
 
   <ContextMenu />
 
@@ -354,20 +368,33 @@
 </div>
 
 <style>
-  .workspace-region { position: relative; min-inline-size: 0; }
+  .workspace-region { position: relative; min-inline-size: 0; min-block-size: 0; }
   .workspace-scroll { block-size: 100%; overflow-x: auto; }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
-  .writing-pane { flex: 1 0 320px; overflow-wrap: anywhere; }
+  .plugins-layer { position: absolute; z-index: 3; inset: 0; background: var(--frame); }
+
+  /* The canvas column holds the desk, the status strip and the chat dock, so
+     side docks keep their full height when chat opens. */
+  .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
+  .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+  .writing-pane { flex: 1; overflow-wrap: anywhere; }
+  .chat-dock { flex: none; min-inline-size: 0; }
+
+  /* Side docks recede: a calm chrome tone and one hairline on the inner edge. */
+  .dock-slot { display: contents; }
+  .workspace :global(.dock-panel) { border: 0; border-radius: 0; box-shadow: none; background: var(--chrome); }
+  .workspace :global(.dock-panel[data-side="left"]) { border-inline-end: 1px solid var(--line); }
+  .workspace :global(.dock-panel[data-side="right"]) { border-inline-start: 1px solid var(--line); }
+
   .dock-indicator {
     position: absolute;
     z-index: 2;
-    inset-block: 5px;
+    inset-block: 6px;
     inline-size: 14px;
     transform: translateX(-50%);
     pointer-events: none;
     border: 1px solid var(--accent);
     border-radius: 6px;
     background: var(--selection);
-    backdrop-filter: blur(8px);
   }
 </style>

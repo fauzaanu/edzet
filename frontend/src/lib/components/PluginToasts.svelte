@@ -10,7 +10,7 @@
       <div class="plugin-toast" class:failed={toast.failed} role={toast.failed ? 'alert' : 'status'}>
         <p dir="auto"><strong>{toast.source}</strong>{toast.message}</p>
         <button class="icon ghost" type="button" title={t('dismiss')} aria-label={t('dismiss')}
-          onclick={() => plugins.dismissToast(toast.id)}><X size={15} /></button>
+          onclick={() => plugins.dismissToast(toast.id)}><X size={14} strokeWidth={1.75} /></button>
       </div>
     {/each}
   </div>
@@ -19,9 +19,9 @@
 <style>
   .plugin-toasts {
     position: absolute;
-    z-index: 3;
-    inset-block-end: 12px;
-    inset-inline: 12px;
+    z-index: 4;
+    inset-block-end: 40px;
+    inset-inline: 16px;
     display: grid;
     justify-items: center;
     gap: 6px;
@@ -32,18 +32,16 @@
     align-items: start;
     gap: 6px;
     max-inline-size: min(26rem, 100%);
-    padding: 7px 7px 7px 12px;
+    padding: 6px 6px 6px 12px;
     pointer-events: auto;
-    background: var(--glass);
-    backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid var(--bezel);
-    border-radius: 12px;
-    box-shadow: var(--glass-shadow);
-    font-size: .875rem;
+    background: var(--elevated);
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    font-size: var(--fs-13);
   }
-  .plugin-toast.failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--bezel)); }
-  p { min-inline-size: 0; padding-block: 3px; overflow-wrap: anywhere; white-space: pre-wrap; }
-  strong { margin-inline-end: 6px; font-weight: 650; color: var(--muted); }
+  .plugin-toast.failed { box-shadow: inset 3px 0 0 var(--danger), var(--raise-popover); }
+  p { min-inline-size: 0; padding-block: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  strong { margin-inline-end: 6px; font-weight: 600; color: var(--muted); }
   .failed strong { color: var(--danger); }
-  button { flex: none; inline-size: 24px; min-block-size: 24px; }
+  button { flex: none; inline-size: 24px; min-block-size: 24px; border-radius: 6px; color: var(--quiet); }
 </style>

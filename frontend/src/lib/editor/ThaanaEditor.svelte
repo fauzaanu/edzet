@@ -5,6 +5,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
+  import type { Token } from 'marked'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
@@ -150,11 +151,18 @@
     ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
   ])
   let displayed = $derived(composing ? composingValue : editing ? body.slice(editing.start, editing.end) : '')
+  // The block type drives vertical rhythm on the paper (see .writing-body in app.css).
+  let activeKind = $derived(editing ? blockKind(markdownBlocks(displayed)[0]?.token) : 'p')
   let explicitDirection = $derived(normalizeDocumentDirection(direction))
   let resolvedDocumentDirection = $derived(resolveDocumentDirection(explicitDirection, body, title))
   let activeBlockDirection = $derived(explicitDirection === 'auto'
     ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
     : explicitDirection)
+
+  function blockKind(token?: Token): string {
+    if (!token) return 'p'
+    return token.type === 'heading' ? 'h' + token.depth : token.type
+  }
 
   $effect(() => {
     const next = value
@@ -1086,7 +1094,7 @@
 
 
 {#snippet activeBlock()}
-  <div class="grow-text writing-input" dir={activeBlockDirection} hidden={imagePreview}>
+  <div class="grow-text writing-input" data-block={activeKind} dir={activeBlockDirection} hidden={imagePreview}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
     <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
     <textarea
@@ -1135,12 +1143,12 @@
             {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
             <button class="ghost icon" type="button" aria-label={tool.label} title={description}
               onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}>
-              <tool.icon size={15} strokeWidth={1.8} />
+              <tool.icon size={15} strokeWidth={1.75} />
             </button>
           {/each}
           <button class="ghost selection-ai-trigger" type="button" title={t('editSelectionAI') + ' (' + command + 'J)'}
             aria-keyshortcuts="Meta+J Control+J" onpointerdown={event => event.preventDefault()} onclick={openSelectionAI}>
-            <Sparkles size={15} strokeWidth={1.8} /> AI
+            <Sparkles size={15} strokeWidth={1.75} /> AI
           </button>
           {#each plugins.selectionActions as action (action.key)}
             <button class="ghost plugin-action" type="button" title={action.title || action.label}
@@ -1166,7 +1174,7 @@
         ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
         : explicitDirection}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-      <div class="writing-preview" data-block-start={block.start} role="group" tabindex={disabled || inline ? -1 : 0}
+      <div class="writing-preview" data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || inline ? -1 : 0}
         aria-label={t('editBlock')} onpointerdown={event => {
           if (editing && !interactive(event.target)) event.preventDefault()
         }}
@@ -1252,70 +1260,97 @@
 {/if}
 
 <style>
+  /* Selection toolbar: a sleek 32px pill. */
   .format-bubble {
     position: fixed;
     inset: auto;
     margin: 0;
-    gap: 1px;
+    gap: 2px;
     inline-size: max-content;
     max-inline-size: calc(100vw - 16px);
-    padding: 4px;
-    background: var(--glass);
-    backdrop-filter: blur(20px) saturate(160%);
-    border: 1px solid var(--bezel);
-    border-radius: 8px;
-    box-shadow: var(--glass-shadow);
+    padding: 2px;
+    background: var(--elevated);
+    border: 0;
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    color: var(--ink);
   }
-  .format-bubble:popover-open { display: flex; flex-wrap: wrap; }
-  .format-bubble > button { inline-size: 27px; min-block-size: 27px; }
+  .format-bubble:popover-open { display: flex; flex-wrap: wrap; align-items: center; }
+  .format-bubble > button {
+    inline-size: 28px;
+    min-block-size: 28px;
+    padding: 0;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+  .format-bubble > button:hover:not(:disabled) { color: var(--ink); }
   .format-bubble > .selection-ai-trigger {
+    position: relative;
     inline-size: auto;
-    gap: 4px;
-    margin-inline-start: 4px;
-    padding-inline: 7px;
-    border-inline-start: 1px solid var(--bezel);
-    border-radius: 0 5px 5px 0;
+    gap: 5px;
+    margin-inline-start: 5px;
+    padding-inline: 8px 10px;
     color: var(--accent);
-    font-size: .8125rem;
+    font-size: var(--fs-13);
     font-weight: 600;
   }
-  .format-bubble > .plugin-action { inline-size: auto; padding-inline: 7px; font-size: .8125rem; }
+  .format-bubble > .selection-ai-trigger:hover:not(:disabled) { color: var(--accent); background: var(--accent-tint); }
+  .format-bubble > .selection-ai-trigger::before {
+    content: '';
+    position: absolute;
+    inset-block: 7px;
+    inset-inline-start: -4px;
+    inline-size: 1px;
+    background: var(--line);
+  }
+  .format-bubble > .plugin-action { inline-size: auto; padding-inline: 8px; font-size: var(--fs-13); }
   .format-bubble.selection-ai:popover-open {
     flex-flow: column nowrap;
+    align-items: stretch;
+    gap: 0;
     inline-size: min(24rem, calc(100vw - 16px));
-    max-block-size: min(21rem, calc(100vh - 16px));
+    max-block-size: min(22rem, calc(100vh - 16px));
+    padding: 6px;
   }
 
+  /* Inline AI command bar inside the slash menu. */
   .slash-command {
     display: flex;
     align-items: center;
     flex: none;
-    gap: 5px;
-    padding: 3px;
+    gap: 6px;
+    min-block-size: 40px;
+    padding: 4px 4px 4px 6px;
+    border-block-end: 1px solid var(--line);
+    margin-block-end: 4px;
   }
   .chip {
     display: inline-flex;
     align-items: center;
     flex: none;
-    gap: 3px;
-    min-block-size: 24px;
-    padding: 2px 6px;
-    border-radius: 999px;
-    background: var(--pill);
-    font-size: 11px;
+    gap: 4px;
+    min-block-size: 22px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
     white-space: nowrap;
   }
-  .ai-chip { color: var(--accent); }
+  button.chip:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); color: var(--ink); }
+  .ai-chip { background: var(--accent-tint); color: var(--accent); }
   .chip:is(.model-chip, .implicit) {
     display: block;
     max-inline-size: 35%;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: 22px;
   }
   .implicit { color: var(--quiet); }
-  .slash-command input { flex: 1; min-inline-size: 0; padding-inline: 7px; }
-  .slash-command input:focus-visible { outline-offset: -2px; }
-  .send { flex: none; inline-size: 28px; min-block-size: 28px; padding: 0; }
-  .command-error { margin: 4px 8px; }
+  .slash-command input { flex: 1; min-inline-size: 0; min-block-size: 28px; padding-inline: 4px; border: 0; background: transparent; font-size: var(--fs-control); }
+  .send { flex: none; inline-size: 28px; min-block-size: 28px; padding: 0; border-radius: 8px; }
+  .command-error { margin: 4px 8px; font-size: var(--fs-12); }
   .writing-input[hidden] { display: none; }
 </style>

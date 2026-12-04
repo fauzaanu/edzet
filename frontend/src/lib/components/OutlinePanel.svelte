@@ -8,7 +8,7 @@
 {#if headings.length}
   <nav aria-label={t('outlinePanel')}>
     {#each headings as item (item.start)}
-      <button class="ghost" type="button" style:--indent={(item.depth - 1) * 11 + 'px'}
+      <button class="ghost" type="button" class:top={item.depth === 1} style:--indent={(item.depth - 1) * 12 + 'px'}
         onclick={() => onjump(item.start)}><bdi>{item.label}</bdi></button>
     {/each}
   </nav>
@@ -17,8 +17,22 @@
 {/if}
 
 <style>
-  nav { display: grid; gap: 2px; }
-  button { justify-content: start; min-inline-size: 0; padding-inline-start: calc(7px + var(--indent)); text-align: start; }
+  nav { display: grid; gap: 1px; padding-block: 2px 8px; }
+  button {
+    justify-content: start;
+    min-inline-size: 0;
+    min-block-size: 28px;
+    padding: 3px 8px 3px calc(8px + var(--indent));
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-weight: 450;
+    line-height: 1.35;
+    white-space: normal;
+    text-align: start;
+  }
+  button:hover:not(:disabled) { color: var(--ink); }
+  button.top { color: var(--ink); font-weight: 500; }
   bdi { overflow-wrap: anywhere; }
-  .empty { padding: 6px; color: var(--muted); font-size: .875rem; }
+  .empty { padding: 6px 8px; color: var(--quiet); font-size: var(--fs-13); }
 </style>

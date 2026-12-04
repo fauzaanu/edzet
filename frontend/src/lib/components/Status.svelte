@@ -2,18 +2,23 @@
   import { t } from '../i18n.svelte'
   import { DocumentDirection as ModelDirection } from '../api/workspace'
   import { normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from '../editor/direction'
+  import { measureDocument } from '../editor/stats'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
   let { onreview }: { onreview: () => void } = $props()
-  const words = new Intl.Segmenter('dv', { granularity: 'word' })
-  const graphemes = new Intl.Segmenter('dv', { granularity: 'grapheme' })
+  const number = new Intl.NumberFormat('en')
   let text = $derived(editor.draft?.document.body ?? '')
   let title = $derived(editor.draft?.document.title ?? '')
   let currentDirection = $derived(normalizeDocumentDirection(editor.draft?.document.direction))
   let resolvedDirection = $derived(resolveDocumentDirection(currentDirection, text, title))
-  let wordCount = $derived([...words.segment(text)].filter(word => word.isWordLike).length)
-  let characterCount = $derived([...graphemes.segment(text)].length)
+  // Same counting as the Reading Stats plugin, so both always agree.
+  let stats = $derived(measureDocument(text))
+  let countsTitle = $derived([
+    number.format(stats.words) + ' ' + t(stats.words === 1 ? 'word' : 'words'),
+    number.format(stats.characters) + ' ' + t(stats.characters === 1 ? 'character' : 'characters'),
+    t('readingTimeTitle').replace('{n}', String(stats.readingMinutes)),
+  ].join(' · '))
 
   const options: readonly { id: DocumentDirection; labelKey: 'directionAuto' | 'directionRTL' | 'directionLTR' }[] = [
     { id: 'auto', labelKey: 'directionAuto' },
@@ -34,15 +39,23 @@
 </script>
 
 <footer class="studio-status">
+  <span class="counts" title={countsTitle}>
+    <span>{number.format(stats.words)} {t(stats.words === 1 ? 'word' : 'words')}</span>
+    <span class="sep" aria-hidden="true">·</span>
+    <span>{number.format(stats.characters)} {t('charsShort')}</span>
+    {#if stats.readingMinutes}
+      <span class="sep" aria-hidden="true">·</span>
+      <span>{stats.readingMinutes} {t('minShort')}</span>
+    {/if}
+  </span>
   {#if editor.conflict || editor.error}
-    <span role="status">{editor.conflict ? t('conflictNotice') : editor.error}</span>
-  {/if}
-  {#if editor.conflict}<button onclick={onreview} title={t('resolveConflict')}>{t('review')}</button>
-  {:else if editor.error && editor.dirty}<button onclick={() => void editor.flush()}>{t('retry')}</button>{/if}
-  <div class="status-meta">
-    <span class="counts">
-      {wordCount} {t(wordCount === 1 ? 'word' : 'words')} · {characterCount} {t(characterCount === 1 ? 'character' : 'characters')}
+    <span class="status-alert">
+      <span role="status" title={editor.conflict ? t('conflictNotice') : editor.error}>{editor.conflict ? t('conflictNotice') : editor.error}</span>
+      {#if editor.conflict}<button class="danger" onclick={onreview} title={t('resolveConflict')}>{t('review')}</button>
+      {:else if editor.error && editor.dirty}<button class="danger" onclick={() => void editor.flush()}>{t('retry')}</button>{/if}
     </span>
+  {/if}
+  <div class="status-meta">
     <div class="direction-pill" role="group" aria-label={t('documentDirection')} title={t('documentDirection')}>
       {#each options as option (option.id)}
         {@const description = optionTitle(option.id)}

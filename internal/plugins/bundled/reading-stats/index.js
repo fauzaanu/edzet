@@ -16,7 +16,9 @@ function readableText(markdown) {
     .replace(/[*_~`=]+/g, '')
 }
 
-/** Counts what is in a Markdown body. Thaana marks stay part of their word. */
+/** Counts what is in a Markdown body. Thaana marks stay part of their word.
+ *  The FuseDocs status strip uses the same rules (frontend/src/lib/editor/stats.ts),
+ *  so the panel and the strip always show the same numbers. */
 export function measure(markdown) {
   const text = readableText(typeof markdown === 'string' ? markdown : '')
   const words = text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0
@@ -70,7 +72,8 @@ export function activate(api) {
 
       const update = stats => {
         root.classList.toggle('reading-stats-empty', !stats)
-        time.textContent = !stats ? 'Open a document' : stats.words ? stats.readingMinutes + ' min read' : 'Start writing'
+        time.textContent = !stats ? 'Open a document to see stats' : stats.words ? stats.readingMinutes + ' min read' : 'Start writing'
+        grid.hidden = !stats
         for (const key of Object.keys(values)) values[key].textContent = stats ? number.format(stats[key]) : '–'
       }
       update(current())

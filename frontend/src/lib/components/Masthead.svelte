@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, CloudUpload, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { CircleAlert, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -19,10 +19,11 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, onreview, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
+    onreview: () => void
     active: boolean
     pluginsOpen: boolean
     ontoggleplugins: () => void
@@ -34,9 +35,15 @@
   } = $props()
   // Document tools step aside while the Plugins view covers the canvas.
   const active = $derived(documentOpen && !pluginsOpen)
-  let saveLabel = $derived(editor.conflict || editor.error ? t('saveError')
+  const saveFailed = $derived(!!editor.conflict || !!editor.error)
+  const saveLabel = $derived(saveFailed ? t('notSaved')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
-  const SaveIcon = $derived(editor.conflict || editor.error ? CircleAlert : editor.saving || editor.dirty ? CloudUpload : Check)
+
+  /** A failed save opens the conflict review, or retries when nothing conflicts. */
+  function resolveSave() {
+    if (editor.conflict) onreview()
+    else void editor.flush()
+  }
 
   let exporting = false
   let notice = $state('')
@@ -169,57 +176,67 @@
     {:else if active}
       <span class="crumb-divider" aria-hidden="true">/</span>
       <bdi class="document-crumb" title={studio.document?.title || t('untitled')}>{studio.document?.title || t('untitled')}</bdi>
-      <span class="save-status" class:pending={editor.saving || editor.dirty} class:failed={editor.conflict || !!editor.error}
-        title={saveLabel} role="status">
-        <SaveIcon size={13} strokeWidth={2} />
-        <span class="sr-only">{saveLabel}</span>
-      </span>
+      {#if saveFailed}
+        <button type="button" class="save-failed" title={editor.conflict ? t('resolveConflict') : editor.error || t('saveError')}
+          onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} />{saveLabel}</button>
+      {:else}
+        <span class="save-status" class:pending={editor.saving || editor.dirty} class:saving={editor.saving}
+          role="status">{saveLabel}</span>
+      {/if}
     {/if}
   </nav>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
+    <div class="masthead-group">
+      {#if active}
+        <button class="ghost labelled" type="button" aria-pressed={htmlView}
+          title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
+          <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
+        </button>
+      {/if}
+      {#each plugins.mastheadButtons as button (button.key)}
+        <button type="button" class="ghost plugin-button" title={button.title || button.label}
+          onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
+          <span dir="auto">{button.label}</span>
+        </button>
+      {/each}
+      <button id="plugins-toggle" type="button" class="ghost labelled" aria-pressed={pluginsOpen}
+        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
+        <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
+      </button>
+      <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
+        aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
+        <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
+      </button>
+    </div>
+    <!-- Document tools appear only while a document is open. -->
     {#if active}
-      <button class="ghost labelled" type="button" aria-pressed={htmlView}
-        title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
-        <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
-      </button>
-    {/if}
-    {#each plugins.mastheadButtons as button (button.key)}
-      <button type="button" class="ghost plugin-button" title={button.title || button.label}
-        onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
-        <span dir="auto">{button.label}</span>
-      </button>
-    {/each}
-    <button id="plugins-toggle" type="button" class="ghost labelled" aria-pressed={pluginsOpen}
-      title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
-      <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
-    </button>
-    <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
-      aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
-      <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
-    </button>
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled" disabled={!active || studio.switching} width="16rem">
-      {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
-      {#snippet children(close)}
-        <ExportOptions onexport={format => void runExport(close, format)}
-          onpluginexport={format => void runExport(close, undefined, format)} />
-      {/snippet}
-    </Popover>
-    <span class="masthead-divider" aria-hidden="true"></span>
-    {#key studio.document?.id}
-      <Popover label={t('history')} triggerClass="icon ghost" disabled={!active || studio.switching} width="21rem">
-        {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
-        {#snippet children(close)}<HistoryOptions onpreview={item => { close(); void openRevision(item) }} />{/snippet}
+      <Popover label={t('export')} title={t('exportFormats')} triggerClass="secondary labelled export-trigger" disabled={studio.switching} width="16rem">
+        {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
+        {#snippet children(close)}
+          <ExportOptions onexport={format => void runExport(close, format)}
+            onpluginexport={format => void runExport(close, undefined, format)} />
+        {/snippet}
       </Popover>
-    {/key}
-    <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
-      {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
-      {#snippet children(close)}
-        <MoreOptions outline={active} onselect={panel => {
-          close()
-          onopen(panel)
-        }} />
-      {/snippet}
-    </Popover>
+    {/if}
+    <div class="masthead-group">
+      {#if active}
+        {#key studio.document?.id}
+          <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="21rem">
+            {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
+            {#snippet children(close)}<HistoryOptions onpreview={item => { close(); void openRevision(item) }} />{/snippet}
+          </Popover>
+        {/key}
+      {/if}
+      <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
+        {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
+        {#snippet children(close)}
+          <MoreOptions outline={active} onselect={panel => {
+            close()
+            onopen(panel)
+          }} />
+        {/snippet}
+      </Popover>
+    </div>
   </nav>
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
@@ -247,7 +264,7 @@
 
 <style>
   .revision-meta { color: var(--muted); font-size: .8125rem; }
-  .plugin-button { max-inline-size: 11rem; padding-inline: 8px; font-size: .8125rem; }
+  .plugin-button { max-inline-size: 11rem; padding-inline: 8px; }
   .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
 
   .export-notice {
@@ -261,10 +278,10 @@
     font-size: .8125rem;
   }
   .export-notice:not(:empty) {
-    padding: 7px 11px;
-    border: 1px solid var(--bezel);
-    border-radius: 8px;
+    padding: 8px 12px;
+    border-radius: var(--r-control);
     background: var(--elevated);
-    box-shadow: var(--raise-2);
+    box-shadow: var(--raise-popover);
   }
+  .export-notice.error:not(:empty) { color: var(--danger); }
 </style>

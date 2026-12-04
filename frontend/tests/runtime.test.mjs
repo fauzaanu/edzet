@@ -600,8 +600,10 @@ test('the built-in starter plugins work against the real plugin API', async () =
   assert.equal(time.textContent, 'Start writing')
   assert.equal(await editor.open(null), true)
   await flush()
-  assert.equal(time.textContent, 'Open a document')
+  assert.equal(time.textContent, 'Open a document to see stats')
   assert.equal(container.children[0].classList.contains('reading-stats-empty'), true)
+  // The empty state is one calm line, not a grid of placeholder values.
+  assert.equal(container.children[0].children[1].hidden, true)
   cleanupPanel()
 
   backend.registry = []
