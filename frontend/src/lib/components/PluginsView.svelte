@@ -1,8 +1,9 @@
 <script lang="ts">
   import {
-    ArrowLeft, Bot, Download, FolderPlus, GitBranch, HardDrive, Package, Puzzle, RefreshCw, Search, Sparkles, Trash2, Wrench,
+    FolderPlus, Gauge, Icon, ListTree, MessageSquareQuote, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
+    type LucideIconNode,
   } from '@lucide/svelte'
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { pluginService, SourceKind, type PluginInfo } from '../api/plugins'
   import { t } from '../i18n.svelte'
@@ -12,6 +13,27 @@
   type Tab = 'installed' | 'starters' | 'tools'
   let { onclose, onbuild }: { onclose: () => void; onbuild: () => void } = $props()
 
+  // Page-local chrome copy (English-only UI). Shared strings stay in i18n.svelte.ts.
+  const copy = {
+    tabStarters: 'Starters',
+    tabTools: 'Tools',
+    installGitHub: 'Install GitHub',
+    installHeading: 'Install from GitHub',
+    addFolder: 'Add Folder',
+    reloadAll: 'Reload all plugins',
+    cancel: 'Cancel',
+    optional: 'Optional',
+    refPlaceholder: 'main',
+    inviteTitle: 'Build a custom plugin',
+    inviteHint: 'Describe what you need. Chat writes, installs and loads it live.',
+    colTool: 'Tool',
+    colPlugin: 'Plugin',
+    colInputs: 'Inputs',
+    colDescription: 'Description',
+    stylesheet: 'Stylesheet',
+    stylesheetTitle: 'Adds reading and publication styles',
+  }
+
   const bundled = (plugin: PluginInfo) => plugin.source === SourceKind.SourceBundled
   let tab = $state<Tab>(plugins.list.some(plugin => !bundled(plugin)) ? 'installed' : 'starters')
   let query = $state('')
@@ -20,20 +42,43 @@
   /** The action in progress: 'install', 'local', 'reload' or a plugin id. */
   let busy = $state('')
   let error = $state('')
+  /** The action that produced `error`, so install failures stay inside the GitHub popover. */
+  let failed = $state('')
   /** The plugin whose Remove button is waiting for a second click. */
   let confirming = $state('')
   let confirmTimer: ReturnType<typeof setTimeout>
+  let installOpen = $state(false)
   let view: HTMLElement
   let heading: HTMLHeadingElement
+  let installTrigger = $state<HTMLButtonElement>()
+  let installForm = $state<HTMLDivElement>()
+  let repoInput = $state<HTMLInputElement>()
   const titleId = $props.id()
 
-  const sources = {
-    [SourceKind.SourceBundled]: { label: 'pluginSourceBundled', icon: Package },
-    [SourceKind.SourceCustom]: { label: 'pluginSourceCustom', icon: Bot },
-    [SourceKind.SourceGitHub]: { label: 'pluginSourceGitHub', icon: GitBranch },
-    [SourceKind.SourceLocal]: { label: 'pluginSourceLocal', icon: HardDrive },
-    [SourceKind.$zero]: { label: 'pluginSourceLocal', icon: HardDrive },
+  const sourceLabels = {
+    [SourceKind.SourceBundled]: 'pluginSourceBundled',
+    [SourceKind.SourceCustom]: 'pluginSourceCustom',
+    [SourceKind.SourceGitHub]: 'pluginSourceGitHub',
+    [SourceKind.SourceLocal]: 'pluginSourceLocal',
+    [SourceKind.$zero]: 'pluginSourceLocal',
   } as const
+
+  // Lucide 1.x ships no brand marks, so the GitHub glyph is drawn in Lucide's stroke style.
+  const githubMark: LucideIconNode[] = [
+    ['path', { d: 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4' }],
+    ['path', { d: 'M9 18c-4.51 2-5-2-7-2' }],
+  ]
+  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree } as const
+  const glyphOf = (plugin: PluginInfo) =>
+    glyphs[plugin.id as keyof typeof glyphs] ?? (plugin.source === SourceKind.SourceCustom ? Sparkles : Puzzle)
+
+  /** A calm, deterministic tile hue per plugin id, chosen from a curated palette. */
+  const hues = [214, 262, 326, 22, 168, 142, 192, 288, 4, 44]
+  function hueOf(id: string) {
+    let hash = 2166136261
+    for (let index = 0; index < id.length; index++) hash = Math.imul(hash ^ id.charCodeAt(index), 16777619)
+    return hues[(hash >>> 0) % hues.length]
+  }
 
   const needle = $derived(query.trim().toLowerCase())
   const matches = (...fields: string[]) => !needle || fields.some(field => field.toLowerCase().includes(needle))
@@ -41,12 +86,14 @@
   const starters = $derived(plugins.list.filter(bundled))
   const shown = $derived((tab === 'starters' ? starters : installed)
     .filter(plugin => matches(plugin.name, plugin.id, plugin.description, plugin.author)))
-  const tools = $derived(plugins.aiTools.filter(tool => matches(tool.name, tool.description, tool.pluginId)))
+  const tools = $derived(plugins.aiTools.filter(tool => matches(tool.name, tool.description, tool.pluginId, pluginName(tool.pluginId))))
   const tabs = $derived([
-    { id: 'installed', label: t('pluginTabInstalled'), count: installed.length },
-    { id: 'starters', label: t('pluginTabStarters'), count: starters.length },
-    { id: 'tools', label: t('pluginTabTools'), count: plugins.aiTools.length },
+    { id: 'installed', label: t('pluginTabInstalled'), count: installed.length, hint: t('pluginNoneHint') },
+    { id: 'starters', label: copy.tabStarters, count: starters.length, hint: t('pluginStartersHint') },
+    { id: 'tools', label: copy.tabTools, count: plugins.aiTools.length, hint: t('pluginToolsHint') },
   ] as const)
+  const inviting = $derived(tab === 'installed' && !needle && installed.length <= 2)
+  const reloadable = $derived(plugins.list.some(plugin => plugin.enabled))
 
   onMount(() => {
     void plugins.sync()
@@ -59,29 +106,72 @@
   onDestroy(() => clearTimeout(confirmTimer))
 
   async function run(key: string, action: () => Promise<unknown>) {
-    if (busy) return
+    if (busy) return false
     busy = key
-    error = ''
+    error = failed = ''
     confirming = ''
+    let ok = true
     try {
       await action()
     } catch (cause) {
+      ok = false
       error = errorMessage(cause)
+      failed = key
     } finally {
       // The registry is the source of truth, including after a failed action.
       await plugins.sync()
       busy = ''
     }
+    return ok
   }
 
-  function install(event: SubmitEvent) {
+  async function openInstall() {
+    if (installOpen) return closeInstall()
+    installOpen = true
+    if (failed === 'install') error = failed = ''
+    await tick()
+    repoInput?.focus()
+  }
+
+  function closeInstall(restoreFocus = true) {
+    installOpen = false
+    if (failed === 'install') error = failed = ''
+    if (restoreFocus) installTrigger?.focus()
+  }
+
+  async function install(event: SubmitEvent) {
     event.preventDefault()
     if (!repo.trim()) return
-    void run('install', async () => {
+    const ok = await run('install', async () => {
       await pluginService.InstallPluginFromGitHub(repo.trim(), ref.trim())
       repo = ref = ''
       tab = 'installed'
     })
+    if (ok) closeInstall()
+  }
+
+  function popoverKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && !event.isComposing) {
+      // Escape closes only the popover, never the whole view.
+      event.preventDefault()
+      event.stopPropagation()
+      closeInstall()
+      return
+    }
+    if (event.key !== 'Tab' || !installForm) return
+    // Keep keyboard focus inside the popover while it is open.
+    const focusable = [...installForm.querySelectorAll<HTMLElement>('input, button')].filter(node => !(node as HTMLButtonElement).disabled)
+    if (!focusable.length) return
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+  }
+
+  function outside(event: PointerEvent) {
+    if (!installOpen || !(event.target instanceof Node)) return
+    if (installForm?.contains(event.target) || installTrigger?.contains(event.target)) return
+    closeInstall(false)
   }
 
   function addLocal() {
@@ -112,40 +202,60 @@
     return state === 'loading' ? { label: t('pluginLoading'), tone: 'loading' } : { label: t('pluginEnabled'), tone: 'on' }
   }
 
-  /** What a loaded plugin has registered, as short chips. */
-  function capabilities(id: string) {
+  /** What a plugin adds, as human-readable chips. Names of the entries go in the chip tooltip. */
+  function capabilities(plugin: PluginInfo, loaded: boolean) {
     void hookState.revision
+    const id = plugin.id
     const own = <T extends { pluginId: string }>(entries: T[]) => entries.filter(entry => entry.pluginId === id)
-    const counted = (count: number, one: string, many: string) => count ? [count + ' ' + (count === 1 ? one : many)] : []
-    return [
-      ...own(plugins.slashCommands).map(command => '/' + command.token),
-      ...counted(own(plugins.aiTools).length, 'AI tool', 'AI tools'),
-      ...counted(own(plugins.panels).length, 'panel', 'panels'),
-      ...counted(own(plugins.mastheadButtons).length, 'button', 'buttons'),
-      ...counted(own(plugins.selectionActions).length, 'selection action', 'selection actions'),
-      ...counted(own(plugins.exportFormats).length, 'export format', 'export formats'),
-      ...counted(hooks.countForPlugin(id), 'hook', 'hooks'),
-    ]
+    const chip = (names: string[], one: string, many: string) =>
+      names.length ? [{ label: names.length + ' ' + (names.length === 1 ? one : many), title: names.join(', ') }] : []
+    const runtime = loaded ? [
+      ...chip(own(plugins.slashCommands).map(command => '/' + command.token), 'command', 'commands'),
+      ...chip(own(plugins.aiTools).map(tool => tool.name), 'AI tool', 'AI tools'),
+      ...chip(own(plugins.panels).map(panel => panel.title || panel.dockId), 'panel', 'panels'),
+      ...chip(own(plugins.mastheadButtons).map(button => button.label), 'button', 'buttons'),
+      ...chip(own(plugins.selectionActions).map(action => action.label), 'selection action', 'selection actions'),
+      ...chip(own(plugins.exportFormats).map(format => format.label), 'export format', 'export formats'),
+      ...chip(Array.from({ length: hooks.countForPlugin(id) }, () => ''), 'hook', 'hooks').map(item => ({ ...item, title: 'Editor and export hooks' })),
+    ] : []
+    const styles = plugin.styles?.length ? [{ label: copy.stylesheet, title: copy.stylesheetTitle }] : []
+    return [...runtime, ...styles]
   }
 
   function origin(plugin: PluginInfo) {
-    if (plugin.source === SourceKind.SourceGitHub) return plugin.repo + (plugin.ref ? ' @ ' + plugin.ref : '')
-    return plugin.source === SourceKind.SourceLocal ? plugin.path : ''
+    if (plugin.source === SourceKind.SourceGitHub) {
+      return plugin.repo + (plugin.ref ? ' @ ' + plugin.ref : '') + (plugin.commit ? ' · ' + plugin.commit.slice(0, 7) : '')
+    }
+    if (plugin.source === SourceKind.SourceLocal) return plugin.path
+    return plugin.source === SourceKind.SourceBundled ? t('pluginSourceBundledTitle')
+      : plugin.source === SourceKind.SourceCustom ? t('pluginSourceCustomTitle') : ''
   }
 
-  function parameters(schema: Record<string, unknown>) {
-    const properties = schema.properties
-    return properties !== null && typeof properties === 'object' ? Object.keys(properties) : []
+  function parameters(schema: Record<string, unknown> | null) {
+    const properties = schema?.properties
+    const required = Array.isArray(schema?.required) ? schema.required as unknown[] : []
+    if (properties === null || typeof properties !== 'object') return []
+    return Object.entries(properties as Record<string, { type?: unknown; description?: unknown }>).map(([name, spec]) => ({
+      name,
+      required: required.includes(name),
+      title: [typeof spec?.type === 'string' ? spec.type : '', typeof spec?.description === 'string' ? spec.description : '']
+        .filter(Boolean).join(' · ') || name,
+    }))
   }
 
-  const pluginName = (id: string) => plugins.list.find(plugin => plugin.id === id)?.name ?? id
+  function pluginName(id: string) {
+    return plugins.list.find(plugin => plugin.id === id)?.name ?? id
+  }
 
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
     // Escape clears a filled search field first.
     if (event.target instanceof HTMLInputElement && event.target.value) return
     event.preventDefault()
+    // The view's DOM is gone before its teardown runs, so return focus to the masthead toggle here.
+    const restore = view.contains(document.activeElement)
     onclose()
+    if (restore) queueMicrotask(() => document.getElementById('plugins-toggle')?.focus())
   }
 
   function tabKey(event: KeyboardEvent, index: number) {
@@ -158,53 +268,66 @@
   }
 </script>
 
+<svelte:window onpointerdown={outside} />
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="plugins-view" aria-labelledby={titleId} bind:this={view} onkeydown={keydown}>
   <div class="page">
-    <header class="hero">
-      <div class="lead">
-        <button class="ghost back" type="button" title={t('pluginBackTitle')} onclick={onclose}>
-          <ArrowLeft size={15} strokeWidth={1.75} />{t('pluginBack')}
-        </button>
-        <div class="title">
-          <span class="mark" aria-hidden="true"><Puzzle size={20} strokeWidth={1.75} /></span>
-          <div>
-            <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
-            <p>{t('pluginsIntro')}</p>
-          </div>
-        </div>
+    <header class="head">
+      <div class="heading">
+        <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
+        <p>{t('pluginsIntro')}</p>
       </div>
-      <div class="hero-actions">
+      <div class="actions">
         <button class="primary" type="button" title={t('pluginBuildTitle')} onclick={onbuild}>
           <Sparkles size={15} strokeWidth={1.75} />{t('pluginBuild')}
         </button>
-        <button type="button" title={t('pluginAddLocalTitle')} disabled={!!busy} onclick={addLocal}>
-          <FolderPlus size={15} strokeWidth={1.75} />{t('pluginAddLocal')}
+        <div class="anchor">
+          <button class="secondary" type="button" bind:this={installTrigger} title={copy.installHeading}
+            aria-haspopup="dialog" aria-expanded={installOpen} aria-controls={titleId + '-install'} onclick={openInstall}>
+            <span class="glyph" aria-hidden="true"><Icon iconNode={githubMark} size={15} strokeWidth={1.75} /></span>{copy.installGitHub}
+          </button>
+          {#if installOpen}
+            <div id={titleId + '-install'} class="install" role="dialog" tabindex="-1" aria-labelledby={titleId + '-install-title'}
+              bind:this={installForm} onkeydown={popoverKey}>
+              <form onsubmit={install}>
+                <h2 id={titleId + '-install-title'}>{copy.installHeading}</h2>
+                <label class="field">
+                  <span>{t('pluginRepo')}</span>
+                  <input bind:this={repoInput} bind:value={repo} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    maxlength="200" placeholder={t('pluginRepoPlaceholder')} disabled={!!busy} />
+                </label>
+                <label class="field">
+                  <span>{t('pluginRef')}<em>{copy.optional}</em></span>
+                  <input bind:value={ref} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="200"
+                    placeholder={copy.refPlaceholder} disabled={!!busy} />
+                </label>
+                {#if error && failed === 'install'}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
+                <div class="install-foot">
+                  <button class="ghost" type="button" onclick={() => closeInstall()}>{copy.cancel}</button>
+                  <button class="primary" type="submit" title={t('pluginInstallTitle')} disabled={!!busy || !repo.trim()}>
+                    {t(busy === 'install' ? 'pluginInstalling' : 'pluginInstall')}
+                  </button>
+                </div>
+              </form>
+            </div>
+          {/if}
+        </div>
+        <button class="secondary" type="button" title={t('pluginAddLocalTitle')} disabled={!!busy} onclick={addLocal}>
+          <FolderPlus size={15} strokeWidth={1.75} />{copy.addFolder}
         </button>
-        <button class="ghost" type="button" title={t('pluginReloadAllTitle')}
-          disabled={!!busy || !plugins.list.some(plugin => plugin.enabled)}
-          onclick={() => void run('reload', () => plugins.reloadAll())}>
-          <RefreshCw size={15} strokeWidth={1.75} />{t('pluginReloadAll')}
+        <button class="ghost icon reload" class:spinning={busy === 'reload'} type="button" title={copy.reloadAll} aria-label={copy.reloadAll}
+          disabled={!!busy || !reloadable} onclick={() => void run('reload', () => plugins.reloadAll())}>
+          <RefreshCw size={16} strokeWidth={1.75} />
         </button>
       </div>
     </header>
 
-    <form class="install" aria-label={t('pluginInstallLabel')} onsubmit={install}>
-      <GitBranch size={15} strokeWidth={1.75} aria-hidden="true" />
-      <input class="repo" bind:value={repo} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="200"
-        aria-label={t('pluginRepo')} placeholder={t('pluginRepoPlaceholder')} disabled={!!busy} />
-      <input class="ref" bind:value={ref} dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="200"
-        aria-label={t('pluginRef')} placeholder={t('pluginRefPlaceholder')} disabled={!!busy} />
-      <button type="submit" title={t('pluginInstallTitle')} disabled={!!busy || !repo.trim()}>
-        <Download size={15} strokeWidth={1.75} />{t(busy === 'install' ? 'pluginInstalling' : 'pluginInstall')}
-      </button>
-    </form>
-
     <div class="bar">
-      <div class="tabs" role="tablist" aria-label={t('pluginTabs')}>
+      <div class="segments" role="tablist" aria-label={t('pluginTabs')}>
         {#each tabs as item, index (item.id)}
-          <button id={titleId + '-tab-' + item.id} class="ghost" type="button" role="tab" aria-selected={tab === item.id}
-            aria-controls={titleId + '-panel'} tabindex={tab === item.id ? 0 : -1}
+          <button id={titleId + '-tab-' + item.id} type="button" role="tab" aria-selected={tab === item.id}
+            aria-controls={titleId + '-panel'} tabindex={tab === item.id ? 0 : -1} title={item.hint}
             onclick={() => { tab = item.id }} onkeydown={event => tabKey(event, index)}>
             {item.label}<span class="count">{item.count}</span>
           </button>
@@ -217,263 +340,453 @@
       </label>
     </div>
 
-    {#if error || plugins.listError}<p class="alert" role="alert" dir="auto">{error || plugins.listError}</p>{/if}
+    <p class="trust"><ShieldAlert size={14} strokeWidth={1.75} aria-hidden="true" />{t('pluginTrust')}</p>
+
+    {#if (error && failed !== 'install') || plugins.listError}
+      <p class="alert" role="alert" dir="auto">{error && failed !== 'install' ? error : plugins.listError}</p>
+    {/if}
 
     <div id={titleId + '-panel'} class="panel" role="tabpanel" aria-labelledby={titleId + '-tab-' + tab}>
       {#if tab === 'tools'}
-        <p class="hint">{t('pluginToolsHint')}</p>
         {#if tools.length}
-          <ul class="tools">
-            {#each tools as tool (tool.key)}
-              {@const names = parameters(tool.inputSchema)}
-              <li>
-                <span class="tool-icon" aria-hidden="true"><Wrench size={15} strokeWidth={1.75} /></span>
-                <div class="tool-body">
-                  <div class="tool-head">
-                    <code dir="ltr">{tool.name}</code>
-                    <span class="tool-owner">{t('pluginToolFrom')} <bdi>{pluginName(tool.pluginId)}</bdi></span>
-                  </div>
-                  <p dir="auto">{tool.description}</p>
-                  <div class="chips" dir="ltr">
-                    {#each names as name (name)}<span class="chip">{name}</span>{:else}<span class="chip quiet">{t('pluginToolNoArgs')}</span>{/each}
-                  </div>
-                </div>
-              </li>
-            {/each}
-          </ul>
+          <div class="table-scroll">
+            <table class="tools">
+              <colgroup><col class="c-tool" /><col class="c-plugin" /><col class="c-inputs" /><col /></colgroup>
+              <thead>
+                <tr><th scope="col">{copy.colTool}</th><th scope="col">{copy.colPlugin}</th><th scope="col">{copy.colInputs}</th><th scope="col">{copy.colDescription}</th></tr>
+              </thead>
+              <tbody>
+                {#each tools as tool (tool.key)}
+                  {@const inputs = parameters(tool.inputSchema)}
+                  <tr>
+                    <td><code dir="ltr" title={tool.name}>{tool.name}</code></td>
+                    <td class="owner"><bdi title={pluginName(tool.pluginId)}>{pluginName(tool.pluginId)}</bdi></td>
+                    <td>
+                      <span class="inputs" dir="ltr">
+                        {#each inputs as input (input.name)}
+                          <span class="param" class:optional={!input.required} title={input.title}>{input.name}</span>
+                        {:else}<span class="none">{t('pluginToolNoArgs')}</span>{/each}
+                      </span>
+                    </td>
+                    <td class="description" dir="auto" title={tool.description}>{tool.description}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {:else}
           <div class="empty">
-            <Wrench size={22} strokeWidth={1.5} aria-hidden="true" />
+            <span class="empty-icon" aria-hidden="true">{#if needle}<Search size={18} strokeWidth={1.75} />{:else}<Wrench size={18} strokeWidth={1.75} />{/if}</span>
             <strong>{t(needle ? 'pluginNoMatch' : 'pluginToolsNone')}</strong>
             {#if !needle}<p>{t('pluginToolsNoneHint')}</p>{/if}
           </div>
         {/if}
       {:else}
-        {#if tab === 'starters'}<p class="hint">{t('pluginStartersHint')}</p>{/if}
         {#if shown.length}
-          <ul class="cards">
+          <ul class="list">
             {#each shown as plugin (plugin.id)}
-              {@const source = sources[plugin.source]}
               {@const state = stateOf(plugin)}
               {@const problem = problemOf(plugin)}
-              {@const adds = plugin.enabled && state.tone === 'on' ? capabilities(plugin.id) : []}
+              {@const adds = capabilities(plugin, plugin.enabled && state.tone === 'on')}
               {@const from = origin(plugin)}
-              <li class="card" class:enabled={plugin.enabled} aria-busy={busy === plugin.id}>
-                <div class="card-head">
-                  <span class="tile" aria-hidden="true"><source.icon size={17} strokeWidth={1.75} /></span>
-                  <div class="names">
-                    <h2><bdi>{plugin.name}</bdi><span class="version" dir="ltr">{plugin.version}</span></h2>
-                    <div class="badges">
-                      <span class="badge" class:ai={plugin.source === SourceKind.SourceCustom}
-                        title={plugin.source === SourceKind.SourceBundled ? t('pluginSourceBundledTitle')
-                          : plugin.source === SourceKind.SourceCustom ? t('pluginSourceCustomTitle') : from}>{t(source.label)}</span>
-                      <span class="badge state {state.tone}" role="status">{state.label}</span>
-                    </div>
+              {@const github = plugin.source === SourceKind.SourceGitHub}
+              {@const Glyph = glyphOf(plugin)}
+              <li class="row" aria-busy={busy === plugin.id}>
+                <span class="tile" style:--hue={hueOf(plugin.id)} aria-hidden="true">
+                  {#if github}<Icon iconNode={githubMark} size={18} strokeWidth={1.75} />{:else}<Glyph size={18} strokeWidth={1.75} />{/if}
+                </span>
+                <div class="body">
+                  <div class="name">
+                    <h2><bdi>{plugin.name}</bdi></h2>
+                    {#if plugin.version}<span class="version" dir="ltr">{plugin.version}</span>{/if}
+                    {#if state.tone === 'on'}
+                      <span class="dot" role="img" aria-label={state.label} title={state.label}></span>
+                    {:else if state.tone !== 'off'}
+                      <span class="state {state.tone}" role="status">{state.label}</span>
+                    {/if}
                   </div>
-                  <button class="switch" type="button" role="switch" aria-checked={plugin.enabled} disabled={!!busy}
-                    aria-label={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable') + ' ' + plugin.name}
-                    title={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable')}
-                    onclick={() => void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, !plugin.enabled))}>
-                    <span class="knob"></span>
-                  </button>
+                  {#if plugin.description}<p class="description" dir="auto" title={plugin.description}>{plugin.description}</p>{/if}
+                  <div class="meta">
+                    <span class="source" title={from}>
+                      {#if plugin.author}<bdi>{plugin.author}</bdi><span class="sep" aria-hidden="true">·</span>{/if}{t(sourceLabels[plugin.source])}
+                    </span>
+                    {#if adds.length}
+                      <span class="chips" aria-label={t('pluginCapabilities')}>
+                        {#each adds as item (item.label)}<span class="pill chip" title={item.title}>{item.label}</span>{/each}
+                      </span>
+                    {/if}
+                  </div>
+                  {#if problem}<p class="problem" role="alert" dir="auto">{problem}</p>{/if}
                 </div>
-                {#if plugin.description}<p class="description" dir="auto">{plugin.description}</p>{/if}
-                {#if adds.length}
-                  <div class="chips" aria-label={t('pluginCapabilities')}>
-                    {#each adds as item (item)}<span class="chip" dir="ltr">{item}</span>{/each}
-                  </div>
-                {/if}
-                {#if problem}<p class="alert" role="alert" dir="auto">{problem}</p>{/if}
-                <div class="card-foot">
-                  <p class="meta" dir="ltr">
-                    {#if plugin.author}<span dir="auto">{t('pluginBy')} {plugin.author}</span>{/if}
-                    {#if from}<bdi title={from}>{from}</bdi>{/if}
-                    {#if plugin.commit}<code>{plugin.commit.slice(0, 7)}</code>{/if}
-                  </p>
+                <div class="side">
                   {#if !bundled(plugin)}
-                    {@const github = plugin.source === SourceKind.SourceGitHub}
-                    <div class="card-actions">
-                      <button class="ghost" type="button" disabled={!!busy} title={t(github ? 'pluginUpdateTitle' : 'pluginReloadTitle')}
+                    <div class="row-actions" class:held={confirming === plugin.id}>
+                      <button class="ghost sm" type="button" disabled={!!busy} title={t(github ? 'pluginUpdateTitle' : 'pluginReloadTitle')}
                         onclick={() => void run(plugin.id, () => pluginService.UpdatePlugin(plugin.id))}>
-                        <RefreshCw size={14} strokeWidth={1.75} />{t(github ? 'pluginUpdate' : 'reload')}
+                        <RefreshCw size={13} strokeWidth={1.75} />{t(github ? 'pluginUpdate' : 'reload')}
                       </button>
-                      <button class="ghost danger" class:confirm={confirming === plugin.id} type="button" disabled={!!busy}
+                      <button class="ghost sm danger" class:confirm={confirming === plugin.id} type="button" disabled={!!busy}
                         title={t(plugin.source === SourceKind.SourceLocal ? 'pluginRemoveLocalTitle' : 'pluginRemoveManagedTitle')}
                         onclick={() => remove(plugin)}>
-                        <Trash2 size={14} strokeWidth={1.75} />{t(confirming === plugin.id ? 'pluginRemoveConfirm' : 'pluginRemove')}
+                        <Trash2 size={13} strokeWidth={1.75} />{t(confirming === plugin.id ? 'pluginRemoveConfirm' : 'pluginRemove')}
                       </button>
                     </div>
                   {/if}
+                  <button class="switch" type="button" role="switch" aria-checked={plugin.enabled} disabled={!!busy}
+                    aria-label={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable') + ' ' + plugin.name}
+                    title={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable')}
+                    onclick={() => void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, !plugin.enabled))}></button>
                 </div>
               </li>
             {/each}
           </ul>
-        {:else if !plugins.listError}
+        {:else if needle && !plugins.listError}
           <div class="empty">
-            <Puzzle size={22} strokeWidth={1.5} aria-hidden="true" />
-            <strong>{t(needle ? 'pluginNoMatch' : 'pluginNone')}</strong>
-            {#if !needle && tab === 'installed'}
-              <p>{t('pluginNoneHint')}</p>
-              <button class="primary" type="button" title={t('pluginBuildTitle')} onclick={onbuild}>
-                <Sparkles size={15} strokeWidth={1.75} />{t('pluginBuild')}
-              </button>
-            {/if}
+            <span class="empty-icon" aria-hidden="true"><Search size={18} strokeWidth={1.75} /></span>
+            <strong>{t('pluginNoMatch')}</strong>
+          </div>
+        {:else if tab === 'starters' && !plugins.listError}
+          <div class="empty">
+            <span class="empty-icon" aria-hidden="true"><Puzzle size={18} strokeWidth={1.75} /></span>
+            <strong>{t('pluginNone')}</strong>
+          </div>
+        {/if}
+        {#if inviting && !plugins.listError}
+          <div class="invite">
+            <span class="invite-tile" aria-hidden="true"><Sparkles size={18} strokeWidth={1.75} /></span>
+            <div class="invite-body">
+              <strong>{installed.length ? copy.inviteTitle : t('pluginNone')}</strong>
+              <p>{installed.length ? copy.inviteHint : t('pluginNoneHint')}</p>
+            </div>
+            <button class="secondary" type="button" title={t('pluginBuildTitle')} onclick={onbuild}>
+              <Sparkles size={15} strokeWidth={1.75} />{t('pluginBuild')}
+            </button>
           </div>
         {/if}
       {/if}
     </div>
-
-    <p class="note">{t('pluginTrust')}</p>
   </div>
 </section>
 
 <style>
+  /* Full-screen studio on the app frame: no outer card, one calm centered column. */
   .plugins-view {
     position: absolute;
+    inset: 0;
     z-index: 2;
-    inset: 6px;
     overflow: auto;
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    background: var(--paper);
-    box-shadow: var(--raise-1);
+    background: var(--frame);
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
-  .page { display: grid; gap: 18px; max-inline-size: 1120px; margin-inline: auto; padding: 20px clamp(18px, 4vw, 44px) 32px; }
-
-  .hero { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 24px; }
-  .lead { display: grid; gap: 12px; min-inline-size: 0; }
-  .back { justify-self: start; margin-inline-start: -8px; padding-inline: 8px; color: var(--muted); font-size: .8125rem; }
-  .title { display: flex; align-items: center; gap: 12px; }
-  .mark {
-    display: grid; place-items: center; flex: none; inline-size: 40px; block-size: 40px;
-    border-radius: 11px; background: var(--selection); color: var(--accent);
+  .page {
+    display: flex;
+    flex-direction: column;
+    max-inline-size: 1040px;
+    margin-inline: auto;
+    padding: 40px clamp(20px, 4vw, 40px) 48px;
   }
-  h1 { font-size: 1.5rem; font-weight: 650; letter-spacing: -.015em; line-height: 1.2; }
+
+  /* Header: title block left, one row of 32px controls right. */
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
+  .heading { display: grid; gap: 4px; min-inline-size: 0; }
+  h1 { font-size: var(--fs-22); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
   h1:focus-visible { outline: none; }
-  .title p { color: var(--muted); font-size: .875rem; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .heading p { color: var(--muted); font-size: var(--fs-control); line-height: 1.4; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .actions > button, .anchor > button { block-size: var(--h-control); min-block-size: var(--h-control); }
+  .actions .secondary { background: var(--surface); color: var(--ink); }
+  .actions .secondary[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
+  .glyph { display: inline-flex; }
+  .reload { color: var(--muted); }
+  .reload:hover:not(:disabled) { color: var(--ink); }
+  .reload.spinning :global(svg) { animation: spin 900ms linear infinite; }
+  @keyframes spin { to { rotate: 360deg; } }
 
+  /* GitHub install: compact elevated popover instead of a permanent input wall. */
+  .anchor { position: relative; }
   .install {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 6px 6px 12px;
-    border: 1px solid var(--bezel); border-radius: 10px; background: var(--chrome); color: var(--quiet);
+    position: absolute;
+    z-index: 5;
+    inset-block-start: calc(100% + 6px);
+    inset-inline-end: 0;
+    display: grid;
+    gap: 12px;
+    inline-size: 320px;
+    padding: 14px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    animation: rise 140ms var(--ease);
   }
-  .install input { background: var(--paper); box-shadow: inset 0 0 0 1px var(--field-line); color: var(--ink); }
-  .install .repo { flex: 3 1 14rem; }
-  .install .ref { flex: 1 1 9rem; }
+  @keyframes rise { from { opacity: 0; translate: 0 -4px; } }
+  .install form { display: grid; gap: 12px; }
+  .install h2 { font-size: var(--fs-13); font-weight: 600; }
+  .field { display: grid; gap: 5px; }
+  .field span { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
+  .field em { color: var(--quiet); font-style: normal; font-weight: 400; }
+  .field input { block-size: var(--h-control); }
+  .install-foot { display: flex; justify-content: flex-end; gap: 6px; padding-block-start: 2px; }
 
+  /* Tab row: one segmented control with live counts, search right-aligned. */
   .bar {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
-    border-block-end: 1px solid var(--line);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-block-start: 28px;
   }
-  .tabs { display: flex; gap: 2px; }
-  .tabs button {
-    position: relative; min-block-size: 34px; padding-inline: 10px; border-radius: 7px 7px 0 0;
-    color: var(--muted); font-size: .875rem;
+  .segments {
+    display: inline-flex;
+    gap: 2px;
+    block-size: var(--h-control);
+    padding: 2px;
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
-  .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; }
-  .tabs button[aria-selected="true"]::after {
-    content: ''; position: absolute; inset-inline: 8px; inset-block-end: -1px; block-size: 2px;
-    border-radius: 2px; background: var(--accent);
+  .segments button {
+    gap: 7px;
+    min-block-size: 0;
+    block-size: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-weight: 500;
   }
-  .count {
-    min-inline-size: 18px; padding-inline: 5px; border-radius: 999px; background: var(--pill);
-    color: var(--muted); font-size: .6875rem; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums;
+  .segments button:hover:not([aria-selected="true"]) { background: transparent; color: var(--ink); }
+  .segments button[aria-selected="true"] {
+    background: light-dark(var(--elevated), color-mix(in srgb, #fff 8%, var(--elevated)));
+    color: var(--ink);
+    box-shadow: var(--raise-1);
   }
+  .count { color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .segments button[aria-selected="true"] .count { color: var(--muted); }
+
   .search {
-    display: flex; grid-auto-flow: column; align-items: center; gap: 6px; flex: 0 1 15rem; margin-block-end: 6px;
-    padding-inline: 9px; border-radius: 7px; background: var(--surface); color: var(--quiet);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    inline-size: 240px;
+    max-inline-size: 100%;
+    block-size: var(--h-control);
+    padding-inline: 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--quiet);
+    transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
-  .search:focus-within { box-shadow: 0 0 0 3px var(--selection), 0 0 0 1px var(--focus-ring); }
-  .search input { flex: 1; padding-inline: 0; background: transparent; }
-  .search input:focus-visible { box-shadow: none; }
+  .search:hover:not(:focus-within) { border-color: var(--line); }
+  .search:focus-within { border-color: var(--accent-solid); box-shadow: var(--ring); }
+  .search input {
+    flex: 1;
+    min-block-size: 0;
+    block-size: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+  }
+  .search input:is(:focus-visible, :hover) { border: 0; box-shadow: none; }
+
+  /* Trust note pinned under the tab row at the same place on every tab. */
+  .trust {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin-block: 14px 16px;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+  }
+  .trust :global(svg) { flex: none; margin-block-start: 2px; color: var(--quiet); }
+
+  .alert {
+    margin-block-end: 12px;
+    padding: 8px 11px;
+    border-radius: var(--r-control);
+    overflow-wrap: anywhere;
+    font-size: var(--fs-13);
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+  .install .alert { margin: 0; }
 
   .panel { display: grid; gap: 12px; }
-  .hint, .note { color: var(--muted); font-size: .8125rem; }
-  .note { padding-block-start: 4px; color: var(--quiet); }
-  .alert {
-    padding: 8px 11px; border-radius: 8px; overflow-wrap: anywhere; font-size: .8125rem;
-    background: color-mix(in srgb, var(--danger) 9%, transparent); color: var(--danger);
-  }
 
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-  .card {
-    display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; padding: 14px;
-    border: 1px solid var(--bezel); border-radius: 12px; background: var(--elevated); box-shadow: var(--raise-1);
-    transition: border-color 120ms ease-out, opacity 120ms ease-out;
+  /* Extension list: crisp rows on one paper surface, hairlines between rows. */
+  .list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
+    overflow: hidden;
   }
-  .card.enabled { border-color: color-mix(in srgb, var(--accent) 34%, var(--bezel)); }
-  .card[aria-busy="true"] { opacity: .6; }
-  .card-head { display: flex; align-items: start; gap: 10px; }
+  .row {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    min-block-size: 64px;
+    padding: 14px 16px;
+    transition: background-color 120ms var(--ease), opacity 120ms var(--ease);
+  }
+  .row + .row { border-block-start: 1px solid var(--line); }
+  .row:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+  .row[aria-busy="true"] { opacity: .6; }
   .tile {
-    display: grid; place-items: center; flex: none; inline-size: 34px; block-size: 34px;
-    border-radius: 9px; background: var(--surface); color: var(--muted);
+    display: grid;
+    place-items: center;
+    align-self: start;
+    inline-size: 36px;
+    block-size: 36px;
+    border-radius: 8px;
+    background: light-dark(hsl(var(--hue) 75% 50% / 12%), hsl(var(--hue) 70% 60% / 15%));
+    color: light-dark(hsl(var(--hue) 60% 38%), hsl(var(--hue) 80% 74%));
   }
-  .card.enabled .tile { background: var(--selection); color: var(--accent); }
-  .names { flex: 1; display: grid; gap: 5px; min-inline-size: 0; }
-  h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; font-size: .9375rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
-  .version { color: var(--quiet); font-size: .75rem; font-weight: 500; }
-  .badges, .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .badge, .chip {
-    display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
-    background: var(--pill); color: var(--muted); font-size: .6875rem; font-weight: 550; line-height: 1.55;
+  .body { display: grid; gap: 3px; min-inline-size: 0; }
+  .name { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  h2 {
+    min-inline-size: 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .badge.ai { background: var(--selection); color: var(--accent); }
-  .badge.state { gap: 5px; background: transparent; padding-inline: 2px; }
-  .badge.state::before { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--quiet); }
-  .badge.state.on { color: var(--success); }
-  .badge.state.on::before { background: var(--success); }
-  .badge.state.failed { color: var(--danger); }
-  .badge.state.failed::before { background: var(--danger); }
-  .chip { border-radius: 6px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .6875rem; font-weight: 500; }
-  .chip.quiet { font-family: inherit; color: var(--quiet); }
-  .description { color: var(--muted); font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .version { flex: none; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .dot { flex: none; align-self: center; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--success); }
+  .state { flex: none; font-size: var(--fs-12); font-weight: 500; }
+  .state.failed { color: var(--danger); }
+  .state.loading { color: var(--quiet); }
+  .description {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 3px; min-inline-size: 0; }
+  .source { display: inline-flex; align-items: center; gap: 6px; color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
+  .sep { color: var(--field-line); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { cursor: default; }
+  .problem { margin-block-start: 4px; color: var(--danger); font-size: var(--fs-12); overflow-wrap: anywhere; }
 
-  .switch {
-    flex: none; justify-content: flex-start; inline-size: 36px; min-block-size: 22px; block-size: 22px; padding: 2px;
-    border-radius: 999px; background: var(--field-line); transition: background-color 140ms ease-out;
-  }
-  .switch:hover:not(:disabled) { background: var(--quiet); }
-  .switch[aria-checked="true"], .switch[aria-checked="true"]:hover:not(:disabled) { background: var(--accent-solid); }
-  .knob {
-    inline-size: 18px; block-size: 18px; border-radius: 50%; background: #fff;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 28%); transition: transform 140ms ease-out;
-  }
-  .switch[aria-checked="true"] .knob { transform: translateX(14px); }
+  .side { display: flex; align-items: center; gap: 12px; }
+  .row-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 120ms var(--ease); }
+  .row:hover .row-actions, .row-actions:focus-within, .row-actions.held { opacity: 1; }
+  .row-actions button { gap: 5px; padding-inline: 8px; color: var(--muted); font-size: var(--fs-12); }
+  .row-actions button:hover:not(:disabled) { color: var(--ink); }
+  .row-actions button.danger:hover:not(:disabled), .row-actions button.confirm { color: var(--danger); }
+  .row-actions button.confirm { background: var(--danger-tint); }
 
-  .card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-block-start: auto; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-inline-size: 0; color: var(--quiet); font-size: .75rem; }
-  .meta bdi { max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-actions { display: flex; gap: 2px; margin-inline: auto -6px; }
-  .card-actions button { min-block-size: 26px; padding-inline: 7px; color: var(--muted); font-size: .75rem; }
-  .card-actions button.danger:hover:not(:disabled), .card-actions button.confirm { color: var(--danger); }
-  .card-actions button.confirm { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+  /* Invitation row: keeps a sparse Installed tab from looking empty. */
+  .invite {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    min-block-size: 64px;
+    padding: 14px 16px;
+    border: 1px dashed var(--field-line);
+    border-radius: var(--r-card);
+  }
+  .invite-tile {
+    display: grid;
+    place-items: center;
+    inline-size: 36px;
+    block-size: 36px;
+    border-radius: 8px;
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+  .invite-body { display: grid; gap: 2px; min-inline-size: 0; }
+  .invite strong { font-size: 14px; font-weight: 600; }
+  .invite p { color: var(--muted); font-size: var(--fs-13); }
+  .invite button { background: var(--surface); color: var(--ink); }
 
-  .tools { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .tools li {
-    display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--bezel); border-radius: 12px;
-    background: var(--elevated); box-shadow: var(--raise-1);
+  /* Tools: a real table with hairlines between rows and no outer card. */
+  .table-scroll { overflow-x: auto; }
+  .tools { inline-size: 100%; min-inline-size: 640px; border-collapse: collapse; table-layout: fixed; }
+  .c-tool { inline-size: 190px; }
+  .c-plugin { inline-size: 170px; }
+  .c-inputs { inline-size: 180px; }
+  .tools th {
+    block-size: 32px;
+    padding: 0 12px;
+    border-block-end: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    text-align: start;
   }
-  .tool-icon {
-    display: grid; place-items: center; flex: none; inline-size: 30px; block-size: 30px;
-    border-radius: 8px; background: var(--selection); color: var(--accent);
+  .tools td {
+    block-size: 40px;
+    padding: 0 12px;
+    border-block-end: 1px solid var(--line);
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .tool-body { display: grid; gap: 5px; min-inline-size: 0; }
-  .tool-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-  .tool-head code { color: var(--ink); font-size: .875rem; font-weight: 600; }
-  .tool-owner { color: var(--quiet); font-size: .75rem; }
-  .tool-body p { color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
+  .tools :is(th, td):first-child { padding-inline-start: 4px; }
+  .tools tbody tr:hover td { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+  .tools code { color: var(--ink); font-family: var(--mono-font); font-size: var(--fs-13); font-weight: 500; }
+  .owner bdi { color: var(--ink); }
+  .inputs { display: flex; gap: 4px; overflow: hidden; }
+  .param {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    block-size: 20px;
+    padding-inline: 6px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--mono-font);
+    font-size: 11.5px;
+  }
+  .param.optional { color: var(--muted); }
+  .none { color: var(--quiet); font-size: var(--fs-12); }
 
   .empty {
-    display: grid; justify-items: center; gap: 6px; padding: 44px 16px; border: 1px dashed var(--field-line);
-    border-radius: 12px; color: var(--quiet); text-align: center;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 40px 16px;
+    color: var(--quiet);
+    text-align: center;
   }
-  .empty strong { color: var(--ink); font-size: .9375rem; font-weight: 600; }
-  .empty p { max-inline-size: 30rem; color: var(--muted); font-size: .8125rem; }
-  .empty button { margin-block-start: 8px; }
+  .empty-icon {
+    display: grid;
+    place-items: center;
+    inline-size: 36px;
+    block-size: 36px;
+    margin-block-end: 4px;
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+  .empty p { max-inline-size: 30rem; color: var(--muted); font-size: var(--fs-13); }
 
+  @media (max-width: 720px) {
+    .search { inline-size: 100%; }
+    .row-actions { opacity: 1; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .card, .switch, .knob { transition: none; }
+    .row, .row-actions, .search, .install { transition: none; animation: none; }
+    .reload.spinning :global(svg) { animation: none; }
   }
 </style>
