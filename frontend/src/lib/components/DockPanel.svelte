@@ -87,6 +87,7 @@
 </aside>
 
 <style>
+  /* A recessed, borderless dock: flat chrome separated from the desk by one hairline. */
   .dock-panel {
     position: relative;
     flex: none;
@@ -94,63 +95,75 @@
     flex-direction: column;
     min-block-size: 0;
     background: var(--chrome);
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    box-shadow: var(--raise-1);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
+  .dock-panel[data-side="left"] { border-inline-end: 1px solid var(--line); }
+  .dock-panel[data-side="right"] { border-inline-start: 1px solid var(--line); }
   .dock-header {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
     min-block-size: 32px;
-    padding: 0 4px 0 12px;
+    padding: 4px 6px 0 12px;
     color: var(--quiet);
     cursor: grab;
     user-select: none;
   }
   .dock-header:active { cursor: grabbing; }
+  /* The one tracked eyebrow style the design system allows, at the top of a dock. */
   .dock-title {
     flex: 1;
     min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: .6875rem;
-    font-weight: 650;
-    letter-spacing: .06em;
+    font-size: var(--fs-11, 11px);
+    font-weight: 600;
+    letter-spacing: .04em;
     text-transform: uppercase;
   }
-  .dock-header button { inline-size: 24px; min-block-size: 24px; border-radius: 5px; color: var(--quiet); }
-  .dock-header button:hover:not(:disabled) { color: var(--ink); }
+  .dock-header button {
+    inline-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+    border-radius: var(--r-chip, 6px);
+    background: transparent;
+    color: var(--quiet);
+  }
+  .dock-header button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   .dock-controls { display: flex; gap: 1px; }
   .dock-controls button:disabled { display: none; }
   @media (hover: hover) {
-    .dock-controls { opacity: 0; transition: opacity 120ms ease-out; }
+    .dock-controls { opacity: 0; transition: opacity 120ms var(--ease, ease-out); }
     .dock-header:is(:hover, :focus-within) .dock-controls { opacity: 1; }
   }
   .dock-content { flex: 1; min-block-size: 0; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; }
+  /* Files owns its full-bleed rows and footer; other docks keep the 6px gutter. */
+  .dock-panel[data-dock="files"] .dock-content { padding: 0; }
   .resize {
     position: absolute;
     z-index: 1;
-    inset-block: 10px;
+    inset-block: 0;
     inline-size: 9px;
     display: grid;
     place-items: center;
     cursor: col-resize;
     touch-action: none;
   }
-  [data-side="left"] .resize { right: -8px; }
-  [data-side="right"] .resize { left: -8px; }
+  [data-side="left"] .resize { right: -5px; }
+  [data-side="right"] .resize { left: -5px; }
   /* The separator shows a slim bar, never a focus outline box. */
   .resize:focus, .resize:focus-visible { outline: none; }
   .resize::after {
     content: '';
     inline-size: 2px;
     block-size: 100%;
-    border-radius: 2px;
     background: transparent;
-    transition: background-color 120ms ease-out;
+    transition: background-color 120ms var(--ease, ease-out);
   }
   .resize:hover::after, .resize:active::after { background: var(--field-line); }
-  .resize:focus-visible::after { background: var(--accent); }
+  .resize:focus-visible::after { background: var(--accent-solid); }
 </style>

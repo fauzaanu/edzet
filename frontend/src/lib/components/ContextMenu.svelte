@@ -1,25 +1,64 @@
+<script module lang="ts">
+  import type { MenuAction, MenuEntry } from '../stores/contextMenu.svelte'
+
+  /** A menu row that opens a nested menu instead of running an action. */
+  export type SubmenuAction = MenuAction & { submenu: MenuEntry[] }
+  export type MenuItem = MenuEntry | SubmenuAction
+
+  export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+  /** Platform-correct label for the primary modifier shortcut, such as ⌘D or Ctrl+D. */
+  export const modKey = (key: string) => (isMac ? '⌘' : 'Ctrl+') + key
+
+  /** Matches a keydown to a shortcut label shown in the menu. */
+  export function matchesShortcut(event: KeyboardEvent, shortcut: string | undefined) {
+    if (!shortcut) return false
+    const mod = event.metaKey || event.ctrlKey
+    if (shortcut === 'F2') return event.key === 'F2' && !mod
+    if (shortcut === '⌫') return (event.key === 'Backspace' || event.key === 'Delete') && !mod
+    const combo = /^(?:⌘|Ctrl\+)(.)$/.exec(shortcut)
+    return !!combo && mod && !event.altKey && event.key.toLowerCase() === combo[1].toLowerCase()
+  }
+</script>
+
 <script lang="ts">
+  import { ChevronRight } from '@lucide/svelte'
   import { tick } from 'svelte'
-  import { contextMenu, type MenuAction } from '../stores/contextMenu.svelte'
+  import { contextMenu } from '../stores/contextMenu.svelte'
+
+  /** Space kept between the menu and every viewport edge. */
+  const EDGE = 12
+  /** The menu opens just past the pointer so the clicked label stays readable. */
+  const OFFSET = 2
 
   let surface = $state<HTMLDivElement>()
   let left = $state(0)
   let top = $state(0)
+  let openSub = $state<number | null>(null)
+  let subSurface = $state<HTMLDivElement>()
+  let subFlip = $state(false)
+  let subShift = $state(0)
 
-  const items = () => [...(surface?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+  const isSub = (entry: MenuItem): entry is SubmenuAction => entry !== 'divider' && 'submenu' in entry
+  const rows = (root: HTMLElement | undefined) =>
+    [...(root?.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)') ?? [])]
 
   $effect(() => {
     const menu = contextMenu.current
     const panel = surface
     if (!menu || !panel) return
+    openSub = null
     panel.showPopover()
-    const edge = 8
     const { width, height } = panel.getBoundingClientRect()
     const viewportWidth = document.documentElement.clientWidth
     const viewportHeight = document.documentElement.clientHeight
-    left = Math.max(edge, Math.min(menu.x, viewportWidth - width - edge))
-    top = Math.max(edge, menu.y + height > viewportHeight - edge ? menu.y - height : menu.y)
-    void tick().then(() => items()[0]?.focus({ preventScroll: true }))
+    // Flip to the other side of the pointer when the preferred side would clip.
+    let x = menu.x + OFFSET
+    if (x + width > viewportWidth - EDGE) x = menu.x - OFFSET - width
+    let y = menu.y + OFFSET
+    if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
+    left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
+    top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
+    void tick().then(() => rows(panel)[0]?.focus({ preventScroll: true }))
 
     const outside = (event: Event) => {
       if (!event.composedPath().includes(panel)) contextMenu.close(event.type !== 'pointerdown')
@@ -39,20 +78,83 @@
     }
   })
 
+  /** Places an open submenu beside its row, flipping or shifting to stay on screen. */
+  $effect(() => {
+    const sub = subSurface
+    if (openSub === null || !sub || !surface) return
+    subFlip = false
+    subShift = 0
+    void tick().then(() => {
+      const rect = sub.getBoundingClientRect()
+      const viewportWidth = document.documentElement.clientWidth
+      const viewportHeight = document.documentElement.clientHeight
+      subFlip = rect.right > viewportWidth - EDGE
+      subShift = Math.min(0, viewportHeight - EDGE - rect.bottom)
+    })
+  })
+
+  async function showSub(index: number, focus: boolean) {
+    openSub = index
+    if (!focus) return
+    await tick()
+    rows(subSurface)[0]?.focus({ preventScroll: true })
+  }
+
+  function closeSub(focusParent: boolean) {
+    const index = openSub
+    openSub = null
+    if (focusParent && index !== null) surface?.querySelector<HTMLButtonElement>(`:scope > button[data-index="${index}"]`)?.focus()
+  }
+
+  function runShortcut(event: KeyboardEvent, entries: MenuItem[]) {
+    for (const entry of entries) {
+      if (entry === 'divider' || entry.disabled) continue
+      if (isSub(entry)) {
+        if (runShortcut(event, entry.submenu)) return true
+      } else if (matchesShortcut(event, entry.shortcut)) {
+        event.preventDefault()
+        choose(entry)
+        return true
+      }
+    }
+    return false
+  }
+
   function keydown(event: KeyboardEvent) {
-    if (event.isComposing) return
+    if (event.isComposing || !contextMenu.current) return
+    const inSub = openSub !== null && !!subSurface?.contains(document.activeElement)
+    if (event.key === 'Escape' && inSub) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeSub(true)
+      return
+    }
     if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault()
       event.stopPropagation()
       contextMenu.close()
       return
     }
-    const list = items()
-    const index = list.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === 'ArrowLeft' && inSub) {
+      event.preventDefault()
+      closeSub(true)
+      return
+    }
+    const focused = document.activeElement
+    if (!inSub && focused instanceof HTMLButtonElement && focused.dataset.submenu !== undefined
+      && (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      void showSub(Number(focused.dataset.index), true)
+      return
+    }
+    if (runShortcut(event, contextMenu.current.entries as MenuItem[])) return
+    const list = rows(inSub ? subSurface : surface)
+    const index = list.indexOf(focused as HTMLButtonElement)
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: list.length - 1 }[event.key]
     if (next === undefined || !list.length) return
     event.preventDefault()
     list[(next + list.length) % list.length].focus()
+    if (!inSub) openSub = null
   }
 
   function choose(entry: MenuAction) {
@@ -61,58 +163,109 @@
   }
 </script>
 
+{#snippet item(entry: MenuAction, index: number, sub: boolean)}
+  {@const nested = !sub && isSub(entry)}
+  <button type="button" role="menuitem" class:danger={entry.danger} disabled={entry.disabled}
+    data-index={sub ? undefined : index} data-submenu={nested ? '' : undefined}
+    aria-haspopup={nested ? 'menu' : undefined} aria-expanded={nested ? openSub === index : undefined}
+    class:open={nested && openSub === index}
+    onpointerenter={() => { if (!sub) { if (nested) void showSub(index, false); else openSub = null } }}
+    onclick={() => { if (nested) void showSub(index, true); else choose(entry) }}>
+    <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
+    <span class="menu-label">{entry.label}</span>
+    {#if nested}
+      <ChevronRight class="menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
+    {:else if entry.shortcut}
+      <kbd>{entry.shortcut}</kbd>
+    {/if}
+  </button>
+{/snippet}
+
 {#if contextMenu.current}
+  {@const entries = contextMenu.current.entries as MenuItem[]}
   <div class="context-menu" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
     style:left={left + 'px'} style:top={top + 'px'} onkeydown={keydown} oncontextmenu={event => event.preventDefault()}>
-    {#each contextMenu.current.entries as entry, index (index)}
+    {#each entries as entry, index (index)}
       {#if entry === 'divider'}
         <hr />
       {:else}
-        <button type="button" role="menuitem" class:danger={entry.danger} disabled={entry.disabled}
-          onclick={() => choose(entry)}>
-          <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={14} strokeWidth={1.75} />{/if}</span>
-          <span class="menu-label">{entry.label}</span>
-          {#if entry.shortcut}<kbd>{entry.shortcut}</kbd>{/if}
-        </button>
+        {@render item(entry, index, false)}
+        {#if isSub(entry) && openSub === index}
+          <div class="submenu" class:flip={subFlip} bind:this={subSurface} role="menu" tabindex="-1" aria-label={entry.label}
+            style:translate={`0 ${subShift}px`}>
+            {#each entry.submenu as child, childIndex (childIndex)}
+              {#if child === 'divider'}<hr />{:else}{@render item(child, childIndex, true)}{/if}
+            {/each}
+          </div>
+        {/if}
       {/if}
     {/each}
   </div>
 {/if}
 
 <style>
+  .context-menu, .submenu {
+    min-inline-size: 13.5rem;
+    max-inline-size: min(20rem, calc(100vw - 24px));
+    padding: 6px;
+    color: var(--ink);
+    background: var(--elevated);
+    border: 0;
+    border-radius: var(--r-card, 12px);
+    box-shadow: var(--raise-popover);
+    font-size: var(--fs-13, 13px);
+  }
   .context-menu {
     position: fixed;
     inset: auto;
     margin: 0;
-    min-inline-size: 13.5rem;
-    max-inline-size: min(20rem, calc(100vw - 16px));
-    padding: 4px;
-    color: var(--ink);
-    background: var(--glass);
-    backdrop-filter: blur(24px) saturate(170%);
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    box-shadow: var(--raise-3);
-    font-size: .8125rem;
+    overflow: visible;
   }
+  .submenu {
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: calc(100% - 4px);
+    /* Absolute with an auto top sits right under its row; pull it up to align. */
+    margin-block-start: -34px;
+    min-inline-size: 11rem;
+  }
+  .submenu.flip { inset-inline-start: auto; inset-inline-end: calc(100% - 4px); }
   button {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
     gap: 8px;
     inline-size: 100%;
     min-block-size: 28px;
-    padding: 3px 8px 3px 6px;
-    border-radius: 6px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-control, 8px);
     background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13, 13px);
+    font-weight: 400;
     text-align: start;
     justify-content: stretch;
   }
-  button:is(:hover, :focus-visible):not(:disabled) { outline: none; background: var(--accent-solid); color: var(--on-accent); }
-  button:is(:hover, :focus-visible):not(:disabled) :is(.menu-icon, kbd) { color: inherit; }
+  button:is(:hover, :focus-visible, .open):not(:disabled) {
+    outline: none;
+    background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%));
+  }
+  button:disabled { color: var(--quiet); }
   button.danger { color: var(--danger); }
-  button.danger:is(:hover, :focus-visible):not(:disabled) { background: var(--danger-solid); color: #fff; }
+  button.danger:is(:hover, :focus-visible):not(:disabled) { background: var(--danger-tint); }
+  button.danger .menu-icon { color: var(--danger); }
   .menu-icon { display: inline-flex; color: var(--muted); }
-  .menu-label { overflow: hidden; text-overflow: ellipsis; }
-  kbd { color: var(--quiet); font: inherit; font-size: .75rem; letter-spacing: .02em; }
-  hr { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
+  .menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button :global(.menu-chevron) { color: var(--quiet); margin-inline-end: -2px; }
+  kbd {
+    padding-inline-start: 16px;
+    color: var(--quiet);
+    font: inherit;
+    font-size: var(--fs-12, 12px);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .02em;
+    text-align: end;
+  }
+  hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
 </style>

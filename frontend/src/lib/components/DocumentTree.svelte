@@ -1,7 +1,64 @@
+<script module lang="ts">
+  /** Removes Markdown syntax from a search snippet so it reads as plain prose. */
+  export function plainSnippet(text: string) {
+    return text
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, '')
+      .replace(/(^|\s)#{1,6}(?=\s)/g, '$1')
+      .replace(/(^|\s)>+(?=\s)/g, '$1')
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/(^|\s)(?:[-*+]\s+)?\[[ xX]\](?=\s)/g, '$1')
+      .replace(/(^|\s)\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?(?=\s|$)/g, '$1')
+      .replace(/\s*\|\s*/g, ' ')
+      .replace(/\*\*|__|~~|`+/g, '')
+      .replace(/(^|[^\p{L}\p{N}*])[*_](?=\S)([^*_]*?\S)[*_](?![\p{L}\p{N}*])/gu, '$1$2')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  /** Centers a snippet on the first match, about 40 characters either side. */
+  export function excerpt(raw: string, needle: string, radius = 40) {
+    const leading = raw.startsWith('…')
+    const trailing = raw.endsWith('…')
+    const text = plainSnippet(raw.replace(/^…|…$/g, ''))
+    const at = needle ? text.toLowerCase().indexOf(needle.toLowerCase()) : -1
+    if (at < 0) return (leading ? '…' : '') + text + (trailing ? '…' : '')
+    let start = Math.max(0, at - radius)
+    let end = Math.min(text.length, at + needle.length + radius)
+    if (start > 0) {
+      const space = text.indexOf(' ', start)
+      if (space >= 0 && space < at) start = space + 1
+    }
+    if (end < text.length) {
+      const space = text.lastIndexOf(' ', end)
+      if (space > at + needle.length) end = space
+    }
+    return (start > 0 || leading ? '…' : '') + text.slice(start, end) + (end < text.length || trailing ? '…' : '')
+  }
+
+  /** Splits text into plain and matching parts for <mark> highlighting. */
+  export function highlight(text: string, needle: string) {
+    const parts: { text: string; hit: boolean }[] = []
+    const lower = text.toLowerCase()
+    const target = needle.toLowerCase()
+    let from = 0
+    if (target) {
+      for (let at = lower.indexOf(target); at >= 0; at = lower.indexOf(target, from)) {
+        if (at > from) parts.push({ text: text.slice(from, at), hit: false })
+        parts.push({ text: text.slice(at, at + target.length), hit: true })
+        from = at + target.length
+      }
+    }
+    if (from < text.length) parts.push({ text: text.slice(from), hit: false })
+    return parts
+  }
+</script>
+
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, FilePlus, FileText, FileUp, Folder as FolderIcon, FolderInput,
-    FolderOpen, FolderPlus, LayoutTemplate, Pencil, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+    Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder } from '../api/workspace'
@@ -11,6 +68,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { tick } from 'svelte'
+  import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
@@ -31,21 +89,32 @@
   let collapsed = $state<Record<string, boolean>>({})
   let busy = $state(false)
   let error = $state('')
-  let filtering = $state(false)
   let query = $state('')
   let filterInput = $state<HTMLInputElement>()
   let treeRoot = $state<HTMLElement>()
   let templateName = $state('')
+  /** The row whose context menu is open, so it stays visibly targeted. */
+  let menuTarget = $state<string | null>(null)
   const needle = $derived(query.trim().toLocaleLowerCase())
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
-  // Content matches come from SearchDocuments; filenames still filter locally.
+  // Content matches come from SearchDocuments; titles still match locally.
   let contentHits = $state.raw<Map<string, string>>(new Map())
   let searchRequest = 0
-  const showsDocument = (item: Document) => matches(item.title || t('untitled')) || contentHits.has(item.id)
-  const visibleDocuments = (parent: string | null) => studio.documents
-    .filter(item => item.folderId === parent && showsDocument(item))
-  const visibleFolders = $derived(studio.folders.filter(folder => !needle || matches(folder.name)
-    || studio.documents.some(item => item.folderId === folder.id && showsDocument(item))))
+  const titleOf = (item: Document) => item.title || t('untitled')
+  const folderName = (id: string | null) => id ? studio.folders.find(folder => folder.id === id)?.name ?? '' : ''
+  const childDocuments = (parent: string | null) => studio.documents.filter(item => item.folderId === parent)
+
+  /** Search results are flat: title matches first, then documents that match only in their text. */
+  const titleResults = $derived(needle ? studio.documents.filter(item => matches(titleOf(item))) : [])
+  const textResults = $derived.by(() => {
+    if (!needle) return []
+    const byId = new Map(studio.documents.map(item => [item.id, item]))
+    return [...contentHits].flatMap(([id, snippet]) => {
+      const item = byId.get(id)
+      return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(snippet, needle) }] : []
+    })
+  })
+  const resultCount = $derived(titleResults.length + textResults.length)
 
   $effect(() => {
     const text = query.trim()
@@ -116,6 +185,7 @@
   async function createInTree(type: 'folder' | 'document', parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
+    query = ''
     const result: { item?: NonNullable<typeof renaming> } = {}
     await run(async () => {
       if (projectId !== studio.projectId) return false
@@ -267,36 +337,53 @@
   let orderLength = $derived(target ? siblings(target).length : 0)
   let targetName = $derived(target?.type === 'document' ? target.row.title : target?.row.name)
 
-  async function toggleFilter() {
-    filtering = !filtering
-    if (!filtering) {
-      query = ''
-      return
-    }
-    await tick()
-    filterInput?.focus()
+  function clearSearch(refocus = true) {
+    query = ''
+    if (refocus) filterInput?.focus()
   }
 
-  /** Moves focus between visible rows with the arrow keys. */
+  /** Moves focus between visible rows with the arrow keys and runs row shortcuts. */
   function navigate(event: KeyboardEvent) {
     const current = event.target
-    if (!(current instanceof HTMLElement) || !current.matches('.tree-item') || !treeRoot) return
-    const items = [...treeRoot.querySelectorAll<HTMLElement>('.tree-item')]
+    if (!(current instanceof HTMLElement) || !current.matches('.ft-item') || !treeRoot) return
+    const items = [...treeRoot.querySelectorAll<HTMLElement>('.ft-item')]
     const index = items.indexOf(current)
     const folder = current.dataset.folder
+    const document = current.dataset.document ? studio.documents.find(item => item.id === current.dataset.document) : undefined
+    const row: Target | undefined = folder
+      ? (studio.folders.find(item => item.id === folder) ? { type: 'folder', row: studio.folders.find(item => item.id === folder)! } : undefined)
+      : document ? { type: 'document', row: document } : undefined
     let next: number | undefined
     if (event.key === 'ArrowDown') next = index + 1
-    else if (event.key === 'ArrowUp') next = index - 1
+    else if (event.key === 'ArrowUp') {
+      if (index === 0 && needle) {
+        event.preventDefault()
+        filterInput?.focus()
+        return
+      }
+      next = index - 1
+    }
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = items.length - 1
     else if (folder && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
       event.preventDefault()
       collapsed[folder] = event.key === 'ArrowLeft'
       return
-    } else if (event.key === 'F2') {
+    } else if (row && !busy && matchesShortcut(event, 'F2')) {
       event.preventDefault()
-      const row = folder ? studio.folders.find(item => item.id === folder) : studio.documents.find(item => item.id === current.dataset.document)
-      if (row) void beginRename(folder ? { type: 'folder', row: row as Folder } : { type: 'document', row: row as Document })
+      void beginRename(row)
+      return
+    } else if (row && !busy && matchesShortcut(event, '⌫')) {
+      event.preventDefault()
+      open('delete', row)
+      return
+    } else if (document && !busy && matchesShortcut(event, modKey('D'))) {
+      event.preventDefault()
+      void duplicate(document)
+      return
+    } else if (event.key === 'Escape' && needle) {
+      event.preventDefault()
+      clearSearch()
       return
     }
     if (next === undefined) return
@@ -321,36 +408,46 @@
     }
   }
 
+  /** Opens a row menu and keeps that row marked until the menu closes. */
+  function openMenu(event: MouseEvent, id: string, entries: MenuItem[]) {
+    menuTarget = id
+    contextMenu.open(event, entries as MenuEntry[], () => { if (menuTarget === id) menuTarget = null })
+    if (!contextMenu.current) menuTarget = null
+  }
+
   function documentMenu(event: MouseEvent, document: Document) {
     const item: Target = { type: 'document', row: document }
-    contextMenu.open(event, [
-      { label: 'Open', icon: FileText, disabled: studio.switching, run: () => select(document.id) },
+    openMenu(event, document.id, [
+      { label: 'Open', icon: FileText, shortcut: '↩', disabled: studio.switching, run: () => select(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
-      { label: 'Duplicate', icon: Copy, disabled: busy, run: () => duplicate(document) },
+      { label: 'Duplicate', icon: Copy, shortcut: modKey('D'), disabled: busy, run: () => duplicate(document) },
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
+      { label: 'Move to…', icon: FolderInput, disabled: busy, run: () => open('manage', item, document.folderId ?? '') },
       'divider',
-      { label: 'Export Markdown', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
-      { label: 'Export Word', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
-      { label: 'Export PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
+      { label: t('export'), icon: FileDown, run: () => {}, submenu: [
+        { label: 'Markdown', icon: Hash, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
+        { label: 'Word', icon: FileType, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
+        { label: 'PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
+        { label: 'HTML', icon: FileCode, run: () => exportFrom(document, ExportFormat.ExportHTML) },
+      ] },
       'divider',
-      { label: 'Move…', icon: FolderInput, disabled: busy, run: () => open('manage', item, document.folderId ?? '') },
-      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: () => open('delete', item) },
+      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
     ])
   }
 
   function folderMenu(event: MouseEvent, folder: Folder) {
     const item: Target = { type: 'folder', row: folder }
-    contextMenu.open(event, [
+    openMenu(event, folder.id, [
       { label: t('newDocument'), icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       'divider',
-      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: () => open('delete', item) },
+      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
     ])
   }
 
   function spaceMenu(event: MouseEvent) {
-    if (event.target instanceof Element && event.target.closest('.tree-row')) return
+    if (event.target instanceof Element && event.target.closest('.ft-row')) return
     const ready = !!studio.project && !busy && !studio.switching
     contextMenu.open(event, [
       { label: t('newDocument'), icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
@@ -358,145 +455,202 @@
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       'divider',
       { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
-      { label: t('openFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
+      { label: t('openFolder'), icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
     ] satisfies MenuEntry[])
   }
+
+  const ready = $derived(!!studio.project && !busy && !studio.switching)
 </script>
 
 {#snippet inlineRename(value: string)}
-  <input class="tree-rename" bind:this={renameInput} {value} dir="auto" aria-label={renameLabel}
+  <input class="ft-rename" bind:this={renameInput} {value} dir="auto" aria-label={renameLabel}
     onblur={event => finishRename(event.currentTarget.value)}
     onkeydown={event => {
       if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
       event.preventDefault()
       event.stopPropagation()
-      const row = event.currentTarget.closest('.tree-row')
+      const row = event.currentTarget.closest('.ft-row')
       finishRename(event.currentTarget.value, event.key === 'Escape')
-      void tick().then(() => row?.querySelector<HTMLElement>('.tree-item')?.focus())
+      void tick().then(() => row?.querySelector<HTMLElement>('.ft-item')?.focus())
     }} />
 {/snippet}
 
-{#snippet documents(parent: string | null)}
-  {#each visibleDocuments(parent) as document (document.id)}
-    {@const title = document.title || t('untitled')}
-    {@const snippet = needle && !matches(title) ? contentHits.get(document.id) : undefined}
-    <li class="tree-row" class:current={editor.draft?.document.id === document.id} class:with-snippet={!!snippet}
+{#snippet marked(text: string)}{#each highlight(text, needle) as part, index (index)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{/snippet}
+
+{#snippet moreButton(label: string, onclick: (event: MouseEvent) => void)}
+  <button class="ft-action" type="button" disabled={busy} title="More actions" aria-label={'More actions · ' + label}
+    aria-haspopup="menu" {onclick}><Ellipsis size={15} strokeWidth={1.75} /></button>
+{/snippet}
+
+{#snippet documents(parent: string | null, depth: number)}
+  {#each childDocuments(parent) as document (document.id)}
+    {@const title = titleOf(document)}
+    {@const active = editor.draft?.document.id === document.id}
+    <li class="ft-row" class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-        <button class="tree-item" data-document={document.id} title={snippet ? title + ' · ' + snippet : title}
-          aria-current={editor.draft?.document.id === document.id ? 'page' : undefined}
+        <button class="ft-item" type="button" data-document={document.id} title={title}
+          aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <span class="chevron-spacer" aria-hidden="true"></span><FileText size={14} strokeWidth={1.75} />
-          {#if snippet}
-            <span class="tree-label"><bdi>{title}</bdi><small class="tree-snippet" dir="auto">{snippet}</small></span>
-          {:else}<bdi>{title}</bdi>{/if}
+          <span class="ft-twisty" aria-hidden="true"></span>
+          <FileText class="ft-glyph" size={14} strokeWidth={1.75} aria-hidden="true" />
+          <bdi class="ft-label">{title}</bdi>
         </button>
-        <span class="tree-actions">
-          <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel + ' · ' + title}
-            onclick={() => void beginRename({ type: 'document', row: document })}><Pencil size={13} strokeWidth={1.75} /></button>
-          <button class="icon tree-menu" disabled={busy} title={t('delete')} aria-label={t('delete') + ' · ' + title}
-            onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={13} strokeWidth={1.75} /></button>
-        </span>
+        <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
       {/if}
     </li>
   {/each}
 {/snippet}
 
 {#snippet tree()}
-  <ul class="tree-branch" role="presentation">
-    {#each visibleFolders as folder (folder.id)}
-      {@const expanded = !collapsed[folder.id] || !!needle}
+  <ul class="ft-branch" role="presentation">
+    {#each studio.folders as folder (folder.id)}
+      {@const expanded = !collapsed[folder.id]}
       <li data-import-folder={folder.id}>
-        <div class="tree-row" oncontextmenu={event => folderMenu(event, folder)} role="presentation">
+        <div class="ft-row folder" class:menu-open={menuTarget === folder.id} style:--depth={0}
+          oncontextmenu={event => folderMenu(event, folder)} role="presentation">
           {#if renaming?.row.id === folder.id}
             {@render inlineRename(folder.name)}
           {:else}
-            <button class="tree-item" data-folder={folder.id} aria-expanded={expanded} title={folder.name}
+            <button class="ft-item" type="button" data-folder={folder.id} aria-expanded={expanded} title={folder.name}
               onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}
               ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
-              {#if expanded}<ChevronDown class="chevron" size={12} strokeWidth={2} />{:else}<ChevronRight class="chevron" size={12} strokeWidth={2} />{/if}
-              {#if expanded}<FolderOpen size={14} strokeWidth={1.75} />{:else}<FolderIcon size={14} strokeWidth={1.75} />{/if}<bdi>{folder.name}</bdi>
+              <span class="ft-twisty" class:open={expanded} aria-hidden="true"><ChevronRight size={14} strokeWidth={2} /></span>
+              {#if expanded}<FolderOpen class="ft-glyph" size={15} strokeWidth={1.75} aria-hidden="true" />{:else}<FolderIcon class="ft-glyph" size={15} strokeWidth={1.75} aria-hidden="true" />{/if}
+              <bdi class="ft-label">{folder.name}</bdi>
             </button>
-            <span class="tree-actions">
-              <button class="icon tree-menu" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                onclick={() => void createInTree('document', folder.id)}><FilePlus size={13} strokeWidth={1.75} /></button>
-              <button class="icon tree-menu" disabled={busy} title={renameLabel} aria-label={renameLabel + ' · ' + folder.name}
-                onclick={() => void beginRename({ type: 'folder', row: folder })}><Pencil size={13} strokeWidth={1.75} /></button>
-              <button class="icon tree-menu" disabled={busy} title={t('delete')} aria-label={t('delete') + ' · ' + folder.name}
-                onclick={() => open('delete', { type: 'folder', row: folder })}><Trash2 size={13} strokeWidth={1.75} /></button>
+            <span class="ft-actions">
+              <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
+                onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+              {@render moreButton(folder.name, event => folderMenu(event, folder))}
             </span>
           {/if}
         </div>
         {#if expanded}
-          <ul class="tree-branch" role="presentation">{@render documents(folder.id)}</ul>
+          <ul class="ft-branch nested" role="presentation">{@render documents(folder.id, 1)}</ul>
         {/if}
       </li>
     {/each}
-    {@render documents(null)}
+    {@render documents(null, 0)}
   </ul>
 {/snippet}
 
+{#snippet result(document: Document, snippet: string | undefined)}
+  {@const title = titleOf(document)}
+  {@const folder = folderName(document.folderId)}
+  {@const active = editor.draft?.document.id === document.id}
+  <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
+    oncontextmenu={event => documentMenu(event, document)}>
+    <button class="ft-item" type="button" data-document={document.id} title={folder ? folder + ' / ' + title : title}
+      aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
+      <FileText class="ft-glyph" size={14} strokeWidth={1.75} aria-hidden="true" />
+      <span class="result-text">
+        <span class="result-head">
+          <bdi class="ft-label">{#if snippet}{title}{:else}{@render marked(title)}{/if}</bdi>
+          {#if folder}<bdi class="result-folder">{folder}</bdi>{/if}
+        </span>
+        {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
+      </span>
+    </button>
+  </li>
+{/snippet}
+
+{#snippet results()}
+  <p class="result-count" role="status">{resultCount === 1 ? '1 result' : resultCount + ' results'}</p>
+  {#if titleResults.length}
+    <p class="result-group" id="ft-group-titles">Titles</p>
+    <ul class="ft-branch" aria-labelledby="ft-group-titles">
+      {#each titleResults as document (document.id)}{@render result(document, undefined)}{/each}
+    </ul>
+  {/if}
+  {#if textResults.length}
+    <p class="result-group" id="ft-group-text">In text</p>
+    <ul class="ft-branch" aria-labelledby="ft-group-text">
+      {#each textResults as hit (hit.item.id)}{@render result(hit.item, hit.snippet)}{/each}
+    </ul>
+  {/if}
+  {#if !resultCount}
+    <p class="ft-empty">No matches for “<bdi>{query.trim()}</bdi>”</p>
+  {/if}
+{/snippet}
+
 <div class="document-tree">
-  <div class="tree-header">
+  <div class="ft-header">
     <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
-      triggerClass="ghost vault-trigger" width="17rem" disabled={busy || studio.switching}>
+      triggerClass="ghost vault-switcher" width="16rem" disabled={busy || studio.switching}>
       {#snippet trigger()}
-        <bdi>{studio.folder?.name ?? t('folder')}</bdi><ChevronDown size={12} strokeWidth={2} />
+        <FolderIcon class="vault-glyph" size={16} strokeWidth={1.75} aria-hidden="true" />
+        <bdi class="vault-name">{studio.folder?.name ?? t('folder')}</bdi>
+        <ChevronDown class="vault-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
       {/snippet}
       {#snippet children(close)}
-        <div class="vault-menu">
-          <button class="ghost popover-row" onclick={() => { close(); void studio.openFolder() }}>
-            <FolderOpen size={15} strokeWidth={1.75} /> {t('openFolder')}…
-          </button>
+        <div class="ft-menu">
           {#if studio.recentFolders.length}
-            <span class="vault-label">{t('recentFolders')}</span>
+            <span class="ft-menu-label">{t('recentFolders')}</span>
             {#each studio.recentFolders as path (path)}
-              <button class="ghost popover-row" title={path} aria-current={path === studio.folder?.path ? 'location' : undefined}
-                onclick={() => { close(); void studio.openFolder(path) }}>
+              {@const currentVault = path === studio.folder?.path}
+              <button class="ft-menu-row" type="button" title={path} aria-current={currentVault ? 'location' : undefined}
+                onclick={() => { close(); if (!currentVault) void studio.openFolder(path) }}>
                 <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
               </button>
             {/each}
+            <hr />
           {/if}
+          <button class="ft-menu-row" type="button" onclick={() => { close(); void studio.openFolder() }}>
+            <FolderOpen size={15} strokeWidth={1.75} /><span>{t('openFolder')}</span>
+          </button>
+          <button class="ft-menu-row" type="button" disabled={studio.switching || !studio.folder}
+            onclick={() => { close(); void studio.refreshFolder() }}>
+            <RefreshCw size={15} strokeWidth={1.75} /><span>{t('refreshFolder')}</span>
+          </button>
         </div>
       {/snippet}
     </Popover>
-    <div class="tree-tools">
-      <button class="ghost icon" type="button" disabled={busy || !studio.project} title={t('createDocument')} aria-label={t('createDocument')}
-        onclick={() => void createInTree('document')}><FilePlus size={14} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" disabled={busy || !studio.project} title={t('createFolder')} aria-label={t('createFolder')}
-        onclick={() => void createInTree('folder')}><FolderPlus size={14} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" disabled={busy || studio.switching || !studio.folder} title={t('importDocument')} aria-label={t('importDocument')}
-        onclick={onimport}><FileUp size={14} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" aria-pressed={filtering} title="Search files and text" aria-label="Search files and text"
-        onclick={() => void toggleFilter()}><Search size={14} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" disabled={studio.switching || !studio.folder} title={t('refreshFolder')} aria-label={t('refreshFolder')}
-        onclick={() => void studio.refreshFolder()}><RefreshCw size={13} strokeWidth={1.75} /></button>
+    <div class="ft-toolbar">
+      <Popover label="New" title="New document, folder or import" triggerClass="secondary sm new-trigger" width="13rem"
+        disabled={!ready}>
+        {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" /><span>New</span>{/snippet}
+        {#snippet children(close)}
+          <div class="ft-menu">
+            <button class="ft-menu-row" type="button" onclick={() => { close(); void createInTree('document') }}>
+              <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+            </button>
+            <button class="ft-menu-row" type="button" onclick={() => { close(); void createInTree('folder') }}>
+              <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
+            </button>
+            <hr />
+            <button class="ft-menu-row" type="button" disabled={!studio.folder} onclick={() => { close(); onimport() }}>
+              <FileUp size={15} strokeWidth={1.75} /><span>{t('importDocument')}…</span>
+            </button>
+          </div>
+        {/snippet}
+      </Popover>
+      <label class="ft-search">
+        <Search size={14} strokeWidth={1.75} aria-hidden="true" />
+        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search" aria-label="Search file names and text"
+          autocomplete="off" spellcheck="false"
+          onkeydown={event => {
+            if (event.isComposing) return
+            if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); clearSearch() }
+            if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item')?.focus() }
+            if (event.key === 'Enter') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item')?.click() }
+          }} />
+        {#if query}
+          <button class="ft-clear" type="button" aria-label="Clear search" title="Clear search" onclick={() => clearSearch()}><X size={13} strokeWidth={2} /></button>
+        {/if}
+      </label>
     </div>
   </div>
-  {#if filtering}
-    <div class="tree-filter">
-      <Search size={13} strokeWidth={1.75} aria-hidden="true" />
-      <input bind:this={filterInput} bind:value={query} dir="auto" placeholder="Search files" aria-label="Search file names and text"
-        onkeydown={event => {
-          if (event.key === 'Escape') { event.preventDefault(); void toggleFilter() }
-          if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.tree-item')?.focus() }
-        }} />
-      {#if query}
-        <button class="ghost icon" type="button" aria-label="Clear search" title="Clear search" onclick={() => { query = ''; filterInput?.focus() }}><X size={12} /></button>
-      {/if}
-    </div>
-  {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
-  <div class="tree-scroll" bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
-    {#if studio.project}{@render tree()}{/if}
-    {#if needle && !visibleFolders.length && !visibleDocuments(null).length}
-      <p class="tree-empty">No matching files</p>
+  <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
+    {#if studio.project}
+      {#if needle}{@render results()}{:else}{@render tree()}{/if}
     {/if}
-    {#if error && !action}<p role="alert" class="error tree-error">{error}</p>{/if}
+    {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
   <SidebarUsage />
 </div>
@@ -545,61 +699,259 @@
 {/if}
 
 <style>
-  .document-tree { display: flex; flex-direction: column; flex: 1; min-block-size: 0; }
-  .tree-header {
-    flex: none;
+  .document-tree {
+    /* Opaque row tints match --hover and --selection over --chrome, so hover actions can fade over them. */
+    --row-hover: color-mix(in srgb, light-dark(rgb(16 24 40), rgb(255 255 255)) light-dark(4.5%, 5.5%), var(--chrome));
+    --row-selected: color-mix(in srgb, var(--accent-solid) light-dark(10%, 18%), var(--chrome));
     display: flex;
-    align-items: center;
-    gap: 2px;
-    min-block-size: 30px;
-    padding-inline: 2px 0;
-    margin-block-end: 2px;
+    flex-direction: column;
+    flex: 1;
+    min-block-size: 0;
   }
-  .tree-header :global(.vault-trigger) {
+
+  /* Header row 1: the vault switcher. Row 2: New and search. */
+  .ft-header { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 2px 6px 8px; }
+  .ft-header :global(.vault-switcher) {
+    inline-size: 100%;
+    min-block-size: var(--h-compact);
+    justify-content: start;
+    gap: 8px;
+    padding: 0 8px;
+    border-radius: var(--r-control);
+    color: var(--ink);
+    font-size: var(--fs-control);
+    font-weight: 600;
+  }
+  .ft-header :global(.vault-switcher[aria-expanded="true"]) { background: var(--hover); }
+  .ft-header :global(.vault-glyph), .ft-header :global(.vault-chevron) { color: var(--quiet); }
+  .ft-header :global(.vault-name) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ft-header :global(.vault-chevron) { margin-inline-start: auto; }
+  .ft-toolbar { display: flex; align-items: center; gap: 6px; }
+  .ft-toolbar :global(.new-trigger) {
+    flex: none;
+    gap: 4px;
+    padding-inline: 8px 10px;
+    color: var(--ink);
+  }
+  .ft-toolbar :global(.new-trigger[aria-expanded="true"]) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
+  .ft-search {
     flex: 1;
     min-inline-size: 0;
-    min-block-size: 26px;
-    justify-content: start;
-    gap: 4px;
-    padding-inline: 6px;
-    border-radius: 6px;
-    font-size: .8125rem;
-    font-weight: 650;
-  }
-  .tree-header :global(.vault-trigger svg) { color: var(--quiet); }
-  .tree-header :global(bdi) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tree-tools { display: flex; flex: none; gap: 0; }
-  .tree-tools button { inline-size: 24px; min-block-size: 24px; border-radius: 5px; color: var(--quiet); }
-  .tree-tools button:hover:not(:disabled) { color: var(--ink); }
-  .tree-tools button[aria-pressed="true"] { color: var(--accent); background: var(--selection); }
-  .tree-filter {
-    flex: none;
     display: flex;
     align-items: center;
     gap: 6px;
-    margin: 0 2px 6px;
+    block-size: var(--h-compact);
     padding-inline: 8px 3px;
-    border: 1px solid var(--field-line);
-    border-radius: 7px;
-    background: var(--paper);
+    border: 1px solid transparent;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--quiet);
+    cursor: text;
+    transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+  }
+  .ft-search:hover { border-color: var(--line); }
+  .ft-search:focus-within { border-color: var(--accent-solid); box-shadow: var(--ring); }
+  .ft-search input {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+  }
+  .ft-search input::-webkit-search-cancel-button { appearance: none; }
+  .ft-search input:is(:focus-visible, :hover) { outline: none; box-shadow: none; border-color: transparent; }
+  .ft-clear {
+    flex: none;
+    inline-size: 22px;
+    min-block-size: 22px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
     color: var(--quiet);
   }
-  .tree-filter:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px var(--selection); }
-  .tree-filter input { flex: 1; min-block-size: 26px; padding: 0; background: transparent; font-size: .8125rem; color: var(--ink); }
-  .tree-filter input:focus-visible { box-shadow: none; }
-  .tree-filter button { inline-size: 20px; min-block-size: 20px; }
-  .tree-scroll { flex: 1; min-block-size: 0; overflow: auto; padding-block-end: 8px; scrollbar-width: thin; }
-  .tree-empty { padding: 8px 10px; color: var(--quiet); font-size: .8125rem; }
-  .tree-label { display: grid; min-inline-size: 0; text-align: start; }
-  .tree-label bdi, .tree-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tree-snippet { color: var(--quiet); font-size: .75rem; font-weight: 400; }
-  .with-snippet :global(.tree-item) { min-block-size: 40px; }
-  .tree-error { padding: 6px 8px; font-size: .8125rem; }
-  .vault-menu { display: grid; gap: 1px; }
-  .vault-menu button { min-inline-size: 0; }
-  .vault-menu button[aria-current] { background: var(--hover); }
-  .vault-menu bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .vault-label { padding: 8px 8px 3px; color: var(--quiet); font-size: .6875rem; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
-  .tree-rename { flex: 1; min-inline-size: 0; min-block-size: 26px; padding-inline: 8px; font-size: .8125rem; border: 1px solid var(--focus-ring); background: var(--paper); }
+  .ft-clear:hover:not(:disabled) { color: var(--ink); }
+
+  /* Popovers from this header sit on the elevated surface. */
+  .ft-header :global([popover]) {
+    padding: 6px;
+    background: var(--elevated);
+    backdrop-filter: none;
+    border: 0;
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+  }
+  .ft-menu { display: grid; gap: 0; }
+  .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
+  .ft-menu-label { padding: 6px 8px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
+  .ft-menu-row {
+    display: flex;
+    justify-content: start;
+    gap: 8px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: var(--h-compact);
+    padding: 0 8px;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 400;
+  }
+  .ft-menu-row :global(svg) { color: var(--muted); }
+  .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
+  .ft-menu-row[aria-current] { font-weight: 500; }
+  .ft-menu-row[aria-current]::after { content: ''; margin-inline-start: auto; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent-solid); }
+  .ft-menu-row bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* The tree keeps at least 160px; the usage footer yields first. */
+  .tree-scroll {
+    flex: 1 1 auto;
+    min-block-size: 160px;
+    overflow: auto;
+    padding-block-end: 8px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--field-line) transparent;
+  }
+
+  .ft-branch { position: relative; list-style: none; margin: 0; padding: 0; }
+  /* Indent guides: 1px hairlines at half strength, shown while the sidebar is hovered. */
+  .ft-branch.nested::before {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-start: 20px;
+    border-inline-start: 1px solid var(--line);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms var(--ease);
+  }
+  .document-tree:hover .ft-branch.nested::before { opacity: .5; }
+
+  /*
+   * Every row pill shares one inset (6px each side), so hover and active line up
+   * exactly. Depth indents the content inside the pill, never the pill itself.
+   */
+  .ft-row {
+    --row-bg: var(--chrome);
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-block-size: var(--h-compact);
+    margin: 0 6px 1px;
+    border-radius: var(--r-control);
+    color: var(--ink);
+    background: transparent;
+  }
+  .ft-row:hover { --row-bg: var(--row-hover); background: var(--hover); }
+  .ft-row.menu-open { --row-bg: var(--row-hover); background: var(--hover); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+  .ft-row.current { --row-bg: var(--row-selected); background: var(--selection); }
+  .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+  .ft-item {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: var(--h-compact);
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 0 8px 0 calc(8px + var(--depth, 0) * 20px);
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font-size: var(--fs-13);
+    font-weight: 400;
+    text-align: start;
+  }
+  .ft-item:hover:not(:disabled) { background: transparent; }
+  .ft-item:focus-visible { outline: none; }
+  .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ft-twisty { flex: none; display: inline-grid; place-items: center; inline-size: 14px; color: var(--quiet); transition: rotate 140ms var(--ease); }
+  .ft-twisty.open { rotate: 90deg; }
+  .ft-row :global(.ft-glyph) { flex: none; color: var(--quiet); }
+  .current .ft-item { font-weight: 500; }
+
+  /* Hover actions fade in over the label end, on the row's own tint. */
+  .ft-actions { display: flex; align-items: center; gap: 0; padding-inline-end: 3px; }
+  .ft-action {
+    flex: none;
+    inline-size: 22px;
+    min-block-size: 22px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--quiet);
+  }
+  .ft-action:hover:not(:disabled) { background: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 9%)); color: var(--ink); }
+  @media (hover: hover) {
+    .ft-actions {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-end: 0;
+      padding-inline-start: 20px;
+      border-radius: 0 var(--r-control) var(--r-control) 0;
+      background: linear-gradient(to right, transparent, var(--row-bg) 16px);
+      visibility: hidden;
+    }
+    .ft-row:is(:hover, .menu-open, :has(:focus-visible)) .ft-actions { visibility: visible; }
+  }
+
+  .ft-rename {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: var(--h-compact);
+    margin-inline-start: calc(var(--depth, 0) * 20px + 26px);
+    padding: 0 8px;
+    border: 1px solid var(--accent-solid);
+    border-radius: var(--r-control);
+    background: var(--paper);
+    box-shadow: var(--ring);
+    font-size: var(--fs-13);
+  }
+  .folder .ft-rename { margin-inline-start: 26px; }
+
+  /* Search results: a flat, scannable list grouped by where the match is. */
+  .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
+  .result .ft-item { align-items: start; gap: 8px; padding-block: 5px; }
+  .result :global(.ft-glyph) { margin-block-start: 2px; }
+  /* Result titles wrap instead of truncating, so the highlighted match stays visible. */
+  .result .ft-label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .result-text { display: grid; gap: 2px; min-inline-size: 0; flex: 1; }
+  .result-head { display: flex; align-items: baseline; gap: 6px; min-inline-size: 0; }
+  .result-folder { flex: none; max-inline-size: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: var(--fs-12); }
+  .result-snippet {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.45;
+    white-space: normal;
+  }
+  mark {
+    padding: 0 1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
+    color: var(--ink);
+  }
+  .ft-empty { padding: 8px 14px; color: var(--quiet); font-size: var(--fs-13); }
+  .ft-error { padding: 6px 14px; font-size: var(--fs-13); }
   .manage-target { font-weight: 600; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ft-twisty, .ft-branch.nested::before { transition: none; }
+  }
 </style>
