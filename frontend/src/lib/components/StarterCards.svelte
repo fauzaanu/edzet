@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { BookOpen, FilePlus, FileText, Mail, NotebookPen, PenLine, Pencil, ScrollText, Trash2 } from '@lucide/svelte'
-  import { stripMarkdownPreview } from '../markdown'
+  import { FilePlus, Pencil, Plus, Trash2 } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind, library, record, type Template } from '../api/workspace'
@@ -9,8 +8,21 @@
   import { studio } from '../stores/workspace.svelte'
   import { contextMenu } from '../stores/contextMenu.svelte'
   import Modal from './Modal.svelte'
+  import PaperThumbnail from './PaperThumbnail.svelte'
 
-  let { blank = false, oncreated }: { blank?: boolean; oncreated: () => void } = $props()
+  /** Portrait mini-paper proportions shared by every template tile. */
+  const TILE_RATIO = '132 / 170'
+
+  let { blank = false, layout = 'grid', oncreated }: {
+    /** Lead the gallery with a "Blank document" tile. */
+    blank?: boolean
+    /** `row`: one horizontally scrolling strip (Home). `grid`: wrapping gallery (Templates dialog). */
+    layout?: 'row' | 'grid'
+    oncreated: () => void
+  } = $props()
+  let gallery = $state<HTMLDivElement>()
+  let fadeStart = $state(false)
+  let fadeEnd = $state(false)
   let busy = $state(false)
   let error = $state('')
   let editing = $state<Template | null>(null)
@@ -63,15 +75,25 @@
     if (template) void change(() => library.DeleteTemplate(template.id, template.version))
   }
 
-  function templateIcon(template: Template) {
-    switch (template.kind) {
-      case DocumentKind.DocumentLetter: return template.content?.letter?.variant === 'personal' ? Mail : ScrollText
-      case DocumentKind.DocumentStory: return BookOpen
-      case DocumentKind.DocumentEssay: return PenLine
-      case DocumentKind.DocumentNote: return NotebookPen
-      default: return FileText
-    }
+  /** Fades the strip's edges only where more templates are scrolled out of view. */
+  function measure() {
+    const strip = gallery
+    if (!strip || layout !== 'row') { fadeStart = fadeEnd = false; return }
+    const max = strip.scrollWidth - strip.clientWidth
+    const offset = Math.abs(strip.scrollLeft)
+    fadeStart = offset > 2
+    fadeEnd = max - offset > 2
   }
+
+  $effect(() => {
+    const strip = gallery
+    void studio.templates.length
+    if (!strip) return
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  })
 
   async function create(template?: Template) {
     const projectId = studio.projectId
@@ -105,28 +127,33 @@
 </script>
 
 {#if !studio.project}
-  <p>{t('folderForTemplates')}</p>
+  <p class="templates-empty">{t('folderForTemplates')}</p>
 {:else}
-  <div class="starter-grid" aria-busy={busy}>
-    {#if blank}
-      <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create()}>
-        <FilePlus size={18} strokeWidth={1.65} />
-        <strong>{t('blankPage')}</strong>
-        <span>{t('emptyDocument')}</span>
-      </button>
-    {/if}
-    {#each studio.templates as template (template.id)}
-      {@const Icon = templateIcon(template)}
-      <div class="starter-slot" role="presentation" oncontextmenu={event => templateMenu(event, template)}>
-        <button class="starter-card" type="button" disabled={busy || studio.switching} onclick={() => void create(template)}>
-          <Icon size={18} strokeWidth={1.65} />
-          <strong dir="auto">{template.name}</strong>
-          <span dir="auto">{stripMarkdownPreview(template.content?.body ?? '') || t('emptyDocument')}</span>
-        </button>
-        <button class="icon ghost card-edit" type="button" disabled={busy} title="Edit template"
-          aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
-      </div>
-    {/each}
+  <div class="gallery-frame" class:row={layout === 'row'} data-fade-start={fadeStart || undefined} data-fade-end={fadeEnd || undefined}>
+    <div class="gallery" bind:this={gallery} onscroll={measure} aria-busy={busy} role="list" aria-label="Templates">
+      {#if blank}
+        <div class="tile" role="listitem">
+          <button class="tile-open blank" type="button" disabled={busy || studio.switching}
+            title="Create an empty document" onclick={() => void create()}>
+            <PaperThumbnail ratio={TILE_RATIO}>
+              <span class="plus"><Plus size={24} strokeWidth={1.6} /></span>
+            </PaperThumbnail>
+            <span class="tile-name">Blank document</span>
+          </button>
+        </div>
+      {/if}
+      {#each studio.templates as template (template.id)}
+        <div class="tile" role="listitem" oncontextmenu={event => templateMenu(event, template)}>
+          <button class="tile-open" type="button" disabled={busy || studio.switching}
+            title={'New document from ' + template.name} onclick={() => void create(template)}>
+            <PaperThumbnail body={template.content?.body ?? ''} ratio={TILE_RATIO} fontSize={5.6} lines={18} />
+            <span class="tile-name" dir="auto">{template.name}</span>
+          </button>
+          <button class="tile-edit" type="button" disabled={busy} title="Edit template"
+            aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
+        </div>
+      {/each}
+    </div>
   </div>
 {/if}
 {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -159,55 +186,111 @@
 {/if}
 
 <style>
-  .starter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .starter-slot { position: relative; display: grid; min-inline-size: 0; }
-  .card-edit {
-    position: absolute;
-    inset-block-start: 8px;
-    inset-inline-end: 8px;
-    inline-size: 26px;
-    min-block-size: 26px;
-    border-radius: 6px;
-    color: var(--quiet);
-    opacity: 0;
-    transition: opacity 120ms ease-out;
-  }
-  .starter-slot:is(:hover, :focus-within) .card-edit { opacity: 1; }
-  .card-edit:hover:not(:disabled) { color: var(--ink); background: var(--hover); }
-  .toolbar-gap { flex: 1; }
-  .danger-text { color: var(--danger, #b42318); }
-  .starter-card {
+  .templates-empty { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+  .gallery-frame { position: relative; min-inline-size: 0; }
+  .gallery {
     display: grid;
-    align-content: start;
-    justify-content: stretch;
-    justify-items: start;
-    gap: 5px;
-    min-block-size: 112px;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 20px 16px;
+    padding: 4px;
+    margin: -4px;
+  }
+  .row .gallery {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 4px;
+    /* Room for the hover lift, shadow and focus ring inside the scroller's clip. */
+    padding: 8px 4px 14px;
+    margin: -8px -4px -14px;
+    scrollbar-width: none;
+  }
+  .row .gallery::-webkit-scrollbar { display: none; }
+  .row[data-fade-end] .gallery { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+  .row[data-fade-start] .gallery { -webkit-mask-image: linear-gradient(to right, transparent, #000 40px); mask-image: linear-gradient(to right, transparent, #000 40px); }
+  .row[data-fade-start][data-fade-end] .gallery {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 56px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 56px), transparent);
+  }
+  .tile { position: relative; display: grid; min-inline-size: 0; }
+  .row .tile { flex: none; inline-size: 132px; scroll-snap-align: start; }
+
+  /* The whole tile is one button; only the sheet moves. */
+  .tile-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+    gap: 10px;
+    justify-items: stretch;
+    min-block-size: 0;
     min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     white-space: normal;
-    padding: 16px;
     text-align: start;
-    background: var(--elevated);
-    border: 1px solid var(--bezel);
-    border-radius: 12px;
-    box-shadow: var(--raise-1);
     font-weight: 400;
-    transition: transform 140ms ease-out, box-shadow 140ms ease-out, border-color 140ms ease-out;
   }
-  .starter-card :global(svg) { margin-block-end: 6px; color: var(--accent); }
-  .starter-card span { color: var(--muted); }
-  .starter-card:hover:not(:disabled) { background: var(--elevated); border-color: var(--field-line); box-shadow: var(--raise-2); transform: translateY(-1px); }
-  .starter-card strong, .starter-card span { overflow-wrap: anywhere; }
-  .starter-card strong { font-size: .9375rem; font-weight: 600; color: var(--ink); }
-  .starter-card span {
-    display: -webkit-box;
+  .tile-open:hover:not(:disabled), .tile-open:active:not(:disabled) { background: transparent; }
+  .tile-open:focus-visible { outline: none; }
+  .tile-open:focus-visible :global(.paper-thumbnail) { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+  .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail),
+  .tile:has(.tile-open:hover:not(:disabled)) .tile-edit {
+    transform: translateY(-2px);
+  }
+  .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
+  .tile-open:disabled { color: inherit; }
+  .tile-open:disabled :global(.paper-thumbnail) { opacity: .7; }
+
+  .tile-name {
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    font-size: .8125rem;
-    line-height: 1.55;
+    padding-inline: 2px;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 500;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  @container (max-width: 560px) { .starter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (prefers-reduced-motion: reduce) { .starter-card, .card-edit { transition: none; } }
+
+  /* Blank document: the primary way in, so it carries the accent. */
+  .plus {
+    display: grid;
+    place-items: center;
+    inline-size: 44px;
+    block-size: 44px;
+    border-radius: 50%;
+    color: var(--accent);
+    background: var(--accent-tint);
+    transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 150ms var(--ease);
+  }
+  .blank:hover:not(:disabled) :global(.paper-thumbnail) {
+    box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-popover);
+  }
+  .blank:hover:not(:disabled) .plus { color: var(--on-accent); background: var(--accent-solid); }
+  .blank:disabled .plus { color: var(--quiet); background: var(--surface); }
+
+  .tile-edit {
+    position: absolute;
+    inset-block-start: 6px;
+    inset-inline-end: 6px;
+    inline-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--muted);
+    background: var(--elevated);
+    box-shadow: var(--raise-1);
+    opacity: 0;
+    transition: opacity 120ms var(--ease), transform 150ms var(--ease), color 120ms var(--ease);
+  }
+  .tile:is(:hover, :focus-within) .tile-edit { opacity: 1; }
+  .tile-edit:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, var(--elevated)); }
+
+  .toolbar-gap { flex: 1; }
+  .danger-text { color: var(--danger); }
+  @media (prefers-reduced-motion: reduce) { .plus, .tile-edit { transition: none; } }
 </style>
