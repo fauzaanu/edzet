@@ -108,14 +108,18 @@ test('groups explicit thinking-level variants while keeping non-variant IDs inta
   assert.equal(opus.label, 'Claude Opus 5.5')
   assert.equal(opus.shortLabel, 'Opus 5.5')
   assert.equal(opus.hasExplicitVariants, false)
-  assert.deepEqual(opus.levels, ['default', 'low', 'medium', 'high'])
+  assert.deepEqual(opus.levels, ['low', 'medium', 'high'])
+  // No Default level: a model with levels starts at Low and sends it.
+  assert.equal(picker.pickInitialLevel(opus), 'low')
+  assert.equal(picker.effortForLevel(opus, picker.pickInitialLevel(opus)), 'low')
+  assert.equal(picker.pickInitialLevel({ ...opus, levels: ['medium', 'high'] }), 'medium')
   assert.equal(picker.resolveRawModelId(opus, 'high'), 'claude-opus-5-5')
   assert.equal(picker.effortForLevel(opus, 'high'), 'high')
   assert.equal(picker.effortForLevel(opus, 'extra'), '')
   assert.equal(picker.effortForLevel(hydrogen, 'high'), '')
 
   // A model whose provider reports no efforts offers no Thinking Level.
-  assert.deepEqual(entries[3].levels, ['default'])
+  assert.deepEqual(entries[3].levels, [])
   assert.equal(picker.effortForLevel(entries[3], 'high'), '')
 
   const matched = picker.findEntryAndLevel(entries, 'gemini-4-hydrogen-high')
@@ -261,7 +265,9 @@ test('modelPicker store switches providers, pins favorites, and persists thinkin
   // Switch provider to Codex with Extra thinking level
   const gpt = modelPickerStore.entriesFor('codex').find(e => e.baseId === 'gpt-5.4')
   assert.ok(gpt)
-  assert.deepEqual(gpt.levels, ['default', 'low', 'medium', 'high', 'extra', 'max'])
+  assert.deepEqual(gpt.levels, ['low', 'medium', 'high', 'extra', 'max'])
+  // Before the user picks a level the run sends Low.
+  assert.equal(modelPickerStore.effortFor('codex', 'gpt-5.4'), 'low')
   modelPickerStore.selectEntry(gpt, 'extra')
   assert.equal(assistantStore.defaultProvider, 'codex')
   assert.equal(assistantStore.selectedModel('codex'), 'gpt-5.4')
@@ -272,6 +278,23 @@ test('modelPicker store switches providers, pins favorites, and persists thinkin
   assert.equal(modelPickerStore.effortFor('antigravity', 'gemini-4-hydrogen-high'), '')
   assert.equal(modelPickerStore.effortFor('claude', 'haiku'), '')
   assert.equal(modelPickerStore.effortFor('codex', ''), '')
+  // A stored Default from an older build falls back to Low.
+  localStorage.setItem('edzet.model-thinking.v1', JSON.stringify({ 'claude:opus': 'default' }))
+  assert.deepEqual(picker.loadThinkingMap(), {})
+})
+
+test('marks the models that are great at Dhivehi', () => {
+  const fit = (harness, baseId, label = baseId) => picker.dhivehiFit({ harness, baseId, label, isDefault: false })
+  assert.deepEqual(fit('antigravity', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen'), { great: true, rank: 'best' })
+  assert.deepEqual(fit('openrouter', 'google/gemini-4-hydrogen'), { great: true, rank: 'best' })
+  assert.deepEqual(fit('antigravity', 'gemini-4-neon', 'Gemini 4 Neon'), { great: true, rank: '' })
+  assert.deepEqual(fit('antigravity', 'claude-opus-5-5', 'Claude Opus 5.5'), { great: true, rank: '' })
+  assert.deepEqual(fit('claude', 'haiku', 'Haiku'), { great: true, rank: 'cheapest' })
+  assert.deepEqual(fit('claude', 'opus', 'Opus'), { great: true, rank: '' })
+  assert.deepEqual(fit('openrouter', 'anthropic/claude-haiku-5-5', 'Anthropic: Claude Haiku 5.5'), { great: true, rank: 'cheapest' })
+  assert.deepEqual(fit('codex', 'gpt-6.2-sol', 'GPT-6.2-Sol'), { great: false, rank: '' })
+  assert.deepEqual(fit('openrouter', 'openai/gpt-hydrogen'), { great: false, rank: '' })
+  assert.deepEqual(picker.dhivehiFit({ harness: 'claude', baseId: '', label: 'Default', isDefault: true }), { great: false, rank: '' })
 })
 
 test('resolves keyboard shortcuts (⌘1-⌘9, Arrow keys, Enter, Escape)', () => {

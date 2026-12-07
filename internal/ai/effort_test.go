@@ -3,6 +3,7 @@ package ai
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -52,5 +53,18 @@ func TestClaudeEffortFlag(t *testing.T) {
 	}
 	if got := claudeEffort("minimal"); !reflect.DeepEqual(got, []string{"--effort", "low"}) {
 		t.Fatalf("minimal flag = %v", got)
+	}
+}
+
+func TestParseClaudeEfforts(t *testing.T) {
+	help := []byte("  --effort <level>                      Effort level for the current session\n                                        (low, medium, high, xhigh, max)\n")
+	if got := parseClaudeEfforts(help); !slices.Equal(got, []string{"low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("efforts = %v", got)
+	}
+	if got := parseClaudeEfforts([]byte("  --effort <level>  Effort (low, high, turbo)")); !slices.Equal(got, []string{"low", "high"}) {
+		t.Fatalf("unknown levels kept: %v", got)
+	}
+	if got := parseClaudeEfforts([]byte("no effort flag")); !slices.Equal(got, claudeEfforts) {
+		t.Fatalf("fallback = %v", got)
 	}
 }

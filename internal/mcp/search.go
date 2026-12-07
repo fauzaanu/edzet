@@ -25,7 +25,7 @@ type searchToolsInput struct {
 
 type toolSummary struct {
 	Name        string `json:"name"`
-	Description string `json:"description"`
+	Description string `json:"description,omitempty"`
 	ReadOnly    bool   `json:"readOnly"`
 }
 
@@ -51,6 +51,45 @@ type searchToolsResult struct {
 	Categories []categoryDirectory `json:"categories,omitempty"`
 	Tools      []discoveredTool    `json:"tools,omitempty"`
 	TotalTools int                 `json:"totalTools"`
+	// Omitted names matching tools left out to keep the result small; fetch
+	// them with names.
+	Omitted []string `json:"omitted,omitempty"`
+}
+
+// searchResultBudget keeps one edzet_search_tools result under about 10 KB,
+// which agents such as Antigravity read without spilling it to a file.
+const searchResultBudget = 10 << 10
+
+// fitSchemas keeps the best-ranked tools whose schemas fit the budget and
+// names the rest. The first match is always returned whole.
+func fitSchemas(tools []discoveredTool) searchToolsResult {
+	result := searchToolsResult{Mode: "schemas", TotalTools: len(tools)}
+	used := 256
+	for _, tool := range tools {
+		data, _ := json.Marshal(tool)
+		if len(result.Tools) > 0 && used+len(data) > searchResultBudget {
+			result.Omitted = append(result.Omitted, tool.Name)
+			used += len(tool.Name) + 3
+			continue
+		}
+		used += len(data) + 1
+		result.Tools = append(result.Tools, tool)
+	}
+	return result
+}
+
+// fitDirectory drops per-tool descriptions when the directory is over the
+// budget, keeping every tool name.
+func fitDirectory(dirs []categoryDirectory) []categoryDirectory {
+	if data, _ := json.Marshal(dirs); len(data) <= searchResultBudget {
+		return dirs
+	}
+	for i := range dirs {
+		for j := range dirs[i].Tools {
+			dirs[i].Tools[j].Description = ""
+		}
+	}
+	return dirs
 }
 
 type callToolInput struct {
@@ -183,7 +222,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 			}
 			return nil, searchToolsResult{
 				Mode:       "directory",
-				Categories: dirs,
+				Categories: fitDirectory(dirs),
 				TotalTools: len(all),
 			}, nil
 		}
@@ -253,11 +292,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		for _, h := range hits {
 			tools = append(tools, h.tool)
 		}
-		return nil, searchToolsResult{
-			Mode:       "schemas",
-			Tools:      tools,
-			TotalTools: len(tools),
-		}, nil
+		return nil, fitSchemas(tools), nil
 	})
 
 	server.AddTool(&sdk.Tool{

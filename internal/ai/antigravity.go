@@ -332,9 +332,29 @@ type acpInitialization struct {
 			Resume json.RawMessage `json:"resume"`
 		} `json:"sessionCapabilities"`
 		MCP struct {
-			HTTP bool `json:"http"`
+			// HTTP is nil when the agent does not advertise it either way.
+			HTTP *bool `json:"http"`
 		} `json:"mcpCapabilities"`
 	} `json:"agentCapabilities"`
+	Agent struct {
+		Name string `json:"name"`
+	} `json:"agentInfo"`
+}
+
+// acpAntigravityAgent is the agentInfo name of the Antigravity ACP server.
+const acpAntigravityAgent = "Antigravity ACP Server"
+
+// takesHTTPMCP reports whether Edzet's HTTP MCP server can be passed in
+// session/new. An explicit answer wins. Antigravity 1.5.22 and later stopped
+// advertising mcpCapabilities while still accepting HTTP mcpServers, so only
+// that agent is trusted without the flag; session/new still fails closed if
+// it rejects the server. Any other agent that does not advertise HTTP MCP is
+// refused.
+func (i acpInitialization) takesHTTPMCP() bool {
+	if i.Capabilities.MCP.HTTP != nil {
+		return *i.Capabilities.MCP.HTTP
+	}
+	return i.Agent.Name == acpAntigravityAgent
 }
 
 // resumes reports ACP session/resume support, which reopens a session
@@ -440,7 +460,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	initCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
 	init, err := client.initialize(initCtx)
 	cancel()
-	if err != nil || (!imagine && !init.Capabilities.MCP.HTTP) {
+	if err != nil || (!imagine && !init.takesHTTPMCP()) {
 		return "Antigravity ACP could not initialize with HTTP MCP support. Check its installation."
 	}
 	if req.SessionID != "" && !init.Capabilities.LoadSession && !init.resumes() {

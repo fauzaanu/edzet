@@ -1,13 +1,15 @@
 import type { Model } from '../api/ai'
 import { providers, type HarnessId } from './providers'
 
-export type ThinkingLevel = 'default' | 'low' | 'medium' | 'high' | 'extra' | 'max'
+export type ThinkingLevel = 'low' | 'medium' | 'high' | 'extra' | 'max'
+/** A model's level variants, plus `default` for its bare ID without a level suffix. */
+export type VariantKey = ThinkingLevel | 'default'
 export type PickerTab = 'favorites' | HarnessId
 
-export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ['default', 'low', 'medium', 'high', 'extra', 'max']
+export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ['low', 'medium', 'high', 'extra', 'max']
 
 /** The provider reasoning effort each Thinking Level sends to the backend. */
-export const LEVEL_EFFORT: Record<Exclude<ThinkingLevel, 'default'>, string> = {
+export const LEVEL_EFFORT: Record<ThinkingLevel, string> = {
   low: 'low',
   medium: 'medium',
   high: 'high',
@@ -16,7 +18,6 @@ export const LEVEL_EFFORT: Record<Exclude<ThinkingLevel, 'default'>, string> = {
 }
 
 export const THINKING_LABELS: Record<ThinkingLevel, string> = {
-  default: 'Default',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
@@ -37,7 +38,7 @@ export interface ModelEntry {
   rawModelId: string
   isDefault: boolean
   hasExplicitVariants: boolean
-  variants: Partial<Record<ThinkingLevel, ModelVariant>>
+  variants: Partial<Record<VariantKey, ModelVariant>>
   levels: ThinkingLevel[]
   /** Reasoning efforts the provider accepts for a model without effort variants. */
   efforts: string[]
@@ -49,7 +50,7 @@ const THINKING_STORAGE_KEY = 'edzet.model-thinking.v1'
 const VARIANT_ID_PATTERN = /^(.*?)[-_](low|medium|high|extra|xhigh|max)$/i
 const VARIANT_LABEL_PATTERN = /\s*(?:\((low|medium|high|extra|xhigh|extra\s*high|max)\)|[-–—]\s*(low|medium|high|extra|xhigh|extra\s*high|max)|\b(low|medium|high|extra|xhigh|max))$/i
 
-function normalizeLevelToken(token: string): Exclude<ThinkingLevel, 'default'> | null {
+function normalizeLevelToken(token: string): ThinkingLevel | null {
   const clean = token.toLowerCase().replace(/\s+/g, '')
   if (clean === 'low') return 'low'
   if (clean === 'medium') return 'medium'
@@ -66,7 +67,7 @@ function normalizeLevelToken(token: string): Exclude<ThinkingLevel, 'default'> |
 export function parseVariantId(
   id: string,
   label: string,
-): { baseId: string; baseLabel: string; level: Exclude<ThinkingLevel, 'default'> | null } {
+): { baseId: string; baseLabel: string; level: ThinkingLevel | null } {
   const trimmedId = id.trim()
   const trimmedLabel = (label || trimmedId).trim()
   if (!trimmedId) return { baseId: '', baseLabel: trimmedLabel || 'Default', level: null }
@@ -116,16 +117,16 @@ export function shortModelName(label: string, baseId = ''): string {
  * with no reported efforts offers no Thinking Level at all.
  */
 export function levelsForEfforts(efforts: readonly string[] | null | undefined): ThinkingLevel[] {
-  const supported = THINKING_LEVEL_ORDER.filter(level => level !== 'default' && efforts?.includes(LEVEL_EFFORT[level]))
-  return ['default', ...supported]
+  return THINKING_LEVEL_ORDER.filter(level => efforts?.includes(LEVEL_EFFORT[level]))
 }
 
 /**
- * The effort to send with a run: empty for the provider default, for models
- * whose ID already carries the level, and for levels the model does not take.
+ * The effort to send with a run. Every model that takes levels gets one; it is
+ * empty only for the Default model, for models whose ID already carries the
+ * level, and for models without levels.
  */
 export function effortForLevel(entry: ModelEntry | undefined, level: ThinkingLevel): string {
-  if (!entry || entry.isDefault || entry.hasExplicitVariants || level === 'default') return ''
+  if (!entry || entry.isDefault || entry.hasExplicitVariants) return ''
   const effort = LEVEL_EFFORT[level]
   return entry.levels.includes(level) && entry.efforts.includes(effort) ? effort : ''
 }
@@ -150,7 +151,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
       isDefault: true,
       hasExplicitVariants: false,
       variants: {},
-      levels: ['default'],
+      levels: [],
       efforts: [],
     })
   }
@@ -167,7 +168,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
         isDefault: true,
         hasExplicitVariants: false,
         variants: {},
-        levels: ['default'],
+        levels: [],
         efforts: [],
       })
       continue
@@ -210,7 +211,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
     if (entry.isDefault) continue
     if (entry.hasExplicitVariants) {
       const present = THINKING_LEVEL_ORDER.filter(level => Boolean(entry.variants[level]))
-      entry.levels = present.length ? present : ['default']
+      entry.levels = present
       entry.rawModelId = resolveRawModelId(entry, pickInitialLevel(entry))
     } else {
       entry.levels = levelsForEfforts(entry.efforts)
@@ -220,12 +221,14 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
   return entries
 }
 
+/**
+ * The level a run uses: the user's saved pick when the model offers it,
+ * otherwise Low, or the model's lowest level when it has no Low.
+ */
 export function pickInitialLevel(entry: ModelEntry, savedLevel?: ThinkingLevel): ThinkingLevel {
   if (savedLevel && entry.levels.includes(savedLevel)) return savedLevel
-  if (entry.levels.includes('default')) return 'default'
-  if (entry.levels.includes('medium')) return 'medium'
-  if (entry.levels.includes('high')) return 'high'
-  return entry.levels[0] ?? 'default'
+  if (entry.levels.includes('low')) return 'low'
+  return entry.levels[0] ?? 'low'
 }
 
 /**
@@ -235,26 +238,8 @@ export function pickInitialLevel(entry: ModelEntry, savedLevel?: ThinkingLevel):
 export function resolveRawModelId(entry: ModelEntry, level: ThinkingLevel): string {
   if (entry.isDefault) return ''
   if (entry.hasExplicitVariants) {
-    const exact = entry.variants[level]
-    if (exact) return exact.id
-    if (level === 'default') {
-      return (
-        entry.variants.default?.id ??
-        entry.variants.medium?.id ??
-        entry.variants.high?.id ??
-        entry.variants.low?.id ??
-        entry.variants.extra?.id ??
-        entry.rawModelId
-      )
-    }
-    return (
-      entry.variants.default?.id ??
-      entry.variants.medium?.id ??
-      entry.variants.high?.id ??
-      entry.variants.low?.id ??
-      entry.variants.extra?.id ??
-      entry.rawModelId
-    )
+    const exact = entry.variants[level] ?? entry.variants[pickInitialLevel(entry)]
+    return exact?.id ?? entry.variants.default?.id ?? entry.rawModelId
   }
   return entry.rawModelId
 }
@@ -270,7 +255,7 @@ export function findEntryAndLevel(
 ): { entry: ModelEntry | undefined; level: ThinkingLevel } {
   if (!rawModelId) {
     const def = entries.find(item => item.isDefault) ?? entries[0]
-    return { entry: def, level: 'default' }
+    return { entry: def, level: def ? pickInitialLevel(def, savedLevel) : 'low' }
   }
 
   for (const entry of entries) {
@@ -286,7 +271,31 @@ export function findEntryAndLevel(
     }
   }
 
-  return { entry: undefined, level: savedLevel ?? 'default' }
+  return { entry: undefined, level: savedLevel ?? 'low' }
+}
+
+export interface DhivehiFit {
+  /** Every Gemini and Claude model, from any provider, writes Dhivehi well. */
+  great: boolean
+  /** `best` is Gemini Hydrogen at Low thinking; `cheapest` is Claude Haiku. */
+  rank: 'best' | 'cheapest' | ''
+}
+
+/**
+ * Marks the models that are great at Dhivehi: all Gemini and Claude models,
+ * whichever provider offers them (Claude Code models are all Claude). Claude
+ * Haiku is the cheapest of them and Gemini Hydrogen, at Low thinking, is the
+ * best overall.
+ */
+export function dhivehiFit(entry: Pick<ModelEntry, 'harness' | 'baseId' | 'label' | 'isDefault'>): DhivehiFit {
+  if (entry.isDefault) return { great: false, rank: '' }
+  const text = `${entry.baseId} ${entry.label}`.toLowerCase()
+  const gemini = /\bgemini\b/.test(text)
+  const claude = entry.harness === 'claude' || /\bclaude\b/.test(text)
+  if (!gemini && !claude) return { great: false, rank: '' }
+  if (gemini && /hydrogen/.test(text)) return { great: true, rank: 'best' }
+  if (claude && /haiku/.test(text)) return { great: true, rank: 'cheapest' }
+  return { great: true, rank: '' }
 }
 
 export function favoriteKey(harness: HarnessId, baseId: string): string {

@@ -289,7 +289,9 @@ func TestAntigravityModelDiscovery(t *testing.T) {
 		scenario string
 		want     []Model
 	}{
-		{"discover", []Model{{Label: "Default"}, {ID: fakeACPModel, Label: "Hydrogen"}, {ID: "other-model", Label: "Other"}}},
+		// Models without effort variants take the session's thought_level.
+		{"discover", []Model{{Label: "Default"}, {ID: fakeACPModel, Label: "Hydrogen"},
+			{ID: "other-model", Label: "Other", Efforts: []string{"low", "high"}}}},
 		{"discover-signed-out", []Model{{Label: "Default"}}},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
@@ -504,6 +506,8 @@ func TestACPAgentProcess(t *testing.T) {
 		"options": []map[string]string{{"value": fakeACPModel, "name": "Hydrogen"}, {"value": "other-model", "name": "Other"}}}}
 	if scenario == "discover" {
 		require(request.Servers != nil && len(request.Servers) == 0, "model discovery configured MCP")
+		config = append(config, map[string]any{"id": "thought_level", "category": "thought_level", "type": "select",
+			"options": []map[string]string{{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}, {"value": "odd", "name": "Odd"}}})
 		reply(setup, map[string]any{"sessionId": sid, "configOptions": config,
 			"models": map[string]any{"availableModels": []map[string]string{{"modelId": fakeACPModel, "name": "Duplicate"}}}})
 		return
@@ -700,4 +704,27 @@ func TestACPAgentProcess(t *testing.T) {
 	update(sid, "agent_message_chunk", "ދިވެހި "+fakeACPToken[:32])
 	update(sid, "agent_message_chunk", fakeACPToken[32:])
 	reply(prompt, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"totalTokens": 12}})
+}
+
+func TestAntigravityHTTPMCPCapability(t *testing.T) {
+	parse := func(raw string) acpInitialization {
+		var init acpInitialization
+		if err := json.Unmarshal([]byte(raw), &init); err != nil {
+			t.Fatal(err)
+		}
+		return init
+	}
+	cases := map[string]bool{
+		// agy 1.5.22+ omits mcpCapabilities but accepts HTTP mcpServers.
+		`{"agentCapabilities":{},"agentInfo":{"name":"Antigravity ACP Server"}}`:                                 true,
+		`{"agentCapabilities":{"mcpCapabilities":{"http":true}}}`:                                                true,
+		`{"agentCapabilities":{"mcpCapabilities":{"http":false}},"agentInfo":{"name":"Antigravity ACP Server"}}`: false,
+		`{"agentCapabilities":{}}`:                                    false,
+		`{"agentCapabilities":{},"agentInfo":{"name":"Other Agent"}}`: false,
+	}
+	for raw, want := range cases {
+		if got := parse(raw).takesHTTPMCP(); got != want {
+			t.Errorf("%s: takesHTTPMCP = %v, want %v", raw, got, want)
+		}
+	}
 }

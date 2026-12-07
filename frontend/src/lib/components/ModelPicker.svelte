@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Check, ChevronDown, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
+  import { Check, ChevronDown, Languages, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import {
+    dhivehiFit,
     filterModelEntries,
     isMacPlatform,
     resolvePickerKeyAction,
@@ -80,7 +81,7 @@
   })
 
   const inspectedLevel = $derived.by((): ThinkingLevel => {
-    if (!inspectedEntry) return 'default'
+    if (!inspectedEntry) return 'low'
     return modelPicker.effectiveThinkingLevel(inspectedEntry)
   })
 
@@ -479,6 +480,7 @@
               {@const starred = modelPicker.isFavorite(entry.harness, entry.baseId)}
               {@const ready = assistant.available(entry.harness)}
               {@const shortcut = shortcutLabel(index, mac)}
+              {@const fit = dhivehiFit(entry)}
               <div
                 class="model-row"
                 class:highlighted={isHighlighted}
@@ -500,6 +502,14 @@
                     </span>
                   {/if}
                   <span class="row-label" dir="auto">{entry.label}</span>
+                  {#if fit.great}
+                    {@const tip = fit.rank === 'best' ? 'Best overall for Dhivehi, at Low thinking' : fit.rank === 'cheapest' ? 'Cheapest model great at Dhivehi' : 'Great at Dhivehi'}
+                    <span class="dhivehi-tag" title={tip}>
+                      <Languages size={12} strokeWidth={2} aria-hidden="true" />
+                      {#if fit.rank}<span aria-hidden="true">{fit.rank === 'best' ? 'Best' : 'Cheapest'}</span>{/if}
+                      <span class="sr-only">{tip}</span>
+                    </span>
+                  {/if}
                 </button>
 
                 <div class="row-trailing">
@@ -845,6 +855,15 @@
     display: inline-flex;
     align-items: center;
     flex: none;
+  }
+  .dhivehi-tag {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
   }
   .row-label {
     min-inline-size: 0;

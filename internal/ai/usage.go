@@ -51,7 +51,7 @@ type HarnessUsage struct {
 const (
 	quotaUnavailableCodex       = "Codex did not report rate limits. Sign in with a ChatGPT plan to see them."
 	quotaUnavailableClaude      = "Claude Code reports quota only during a run. It appears after your next Claude run with a Claude subscription."
-	quotaUnavailableAntigravity = "Antigravity did not report quota. Check that agy is signed in."
+	quotaUnavailableAntigravity = "agy usage reported no quota. It reads the agy CLI's own sign-in, not Edzet's Antigravity profile, so sign in with agy in a terminal to see it."
 	quotaUnavailableOpenRouter  = "OpenRouter bills per request and has no quota window."
 	claudeQuotaFile             = "claude-quota.json"
 )

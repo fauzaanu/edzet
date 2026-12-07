@@ -1,5 +1,6 @@
 import { providers, type HarnessId } from '../ai/providers'
 import {
+  dhivehiFit,
   effortForLevel,
   favoriteKey,
   findEntryAndLevel,
@@ -52,8 +53,8 @@ class ModelPickerStore {
     return added
   }
 
-  getThinkingLevel(harness: HarnessId, baseId: string): ThinkingLevel {
-    return this.thinkingLevels[thinkingKey(harness, baseId)] ?? 'default'
+  getThinkingLevel(harness: HarnessId, baseId: string): ThinkingLevel | undefined {
+    return this.thinkingLevels[thinkingKey(harness, baseId)]
   }
 
   effectiveThinkingLevel(entry: ModelEntry): ThinkingLevel {
@@ -68,13 +69,14 @@ class ModelPickerStore {
   setThinkingLevel(harness: HarnessId, baseId: string, level: ThinkingLevel): void {
     const key = thinkingKey(harness, baseId)
     const next = { ...this.thinkingLevels }
-    if (level === 'default') delete next[key]
-    else next[key] = level
+    next[key] = level
     this.thinkingLevels = next
     saveThinkingMap(next)
   }
 
   selectEntry(entry: ModelEntry, explicitLevel?: ThinkingLevel): void {
+    // Gemini Hydrogen is the best Dhivehi model at Low thinking, so picking it uses Low.
+    if (!explicitLevel && dhivehiFit(entry).rank === 'best') explicitLevel = 'low'
     const saved = this.getThinkingLevel(entry.harness, entry.baseId)
     const level = pickInitialLevel(entry, explicitLevel ?? saved)
     const rawModelId = resolveRawModelId(entry, level)
@@ -96,7 +98,7 @@ class ModelPickerStore {
     }
   }
 
-  /** The reasoning effort to send for a harness and raw model ID, or '' for the default. */
+  /** The reasoning effort to send for a harness and raw model ID: the picked level, Low until the user picks another, or '' for models without levels. */
   effortFor(harness: HarnessId, rawModelId: string): string {
     const entries = this.entriesFor(harness)
     const { entry } = findEntryAndLevel(entries, rawModelId)
@@ -113,7 +115,7 @@ class ModelPickerStore {
         harness: undefined,
         entry: undefined,
         rawModelId: '',
-        thinkingLevel: 'default' as ThinkingLevel,
+        thinkingLevel: 'low' as ThinkingLevel,
         modelLabel: '',
         effortLabel: '',
       }
@@ -127,10 +129,10 @@ class ModelPickerStore {
       ? entry.hasExplicitVariants
         ? saved.level
         : pickInitialLevel(entry, this.getThinkingLevel(harness, entry.baseId))
-      : ('default' as ThinkingLevel)
+      : ('low' as ThinkingLevel)
 
     const modelLabel = entry?.label ?? (rawModelId || 'Default')
-    const effortLabel = thinkingLevel !== 'default' ? THINKING_LABELS[thinkingLevel] : ''
+    const effortLabel = entry?.levels.includes(thinkingLevel) ? THINKING_LABELS[thinkingLevel] : ''
 
     return {
       provider,

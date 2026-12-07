@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -365,5 +367,36 @@ func TestCodexAppServerIdleTimeout(t *testing.T) {
 	run, published := runCodexFixture(t, "silent", Request{Prompt: "Hello"})
 	if run.Status != "failed" || published[len(published)-1].Text != idleFailure() {
 		t.Fatalf("stalled run was not failed by the idle watchdog: %s %q", run.Status, published[len(published)-1].Text)
+	}
+}
+
+func TestReadCodexModelList(t *testing.T) {
+	requests, input := io.Pipe()
+	output, replies := io.Pipe()
+	go func() {
+		scanner := bufio.NewScanner(requests)
+		reply := func(line string) { _, _ = io.WriteString(replies, line+"\n") }
+		for scanner.Scan() {
+			var request struct {
+				ID     int            `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+			}
+			_ = json.Unmarshal(scanner.Bytes(), &request)
+			switch {
+			case request.Method == "initialize":
+				reply(`{"id":1,"result":{}}`)
+			case request.Method == "model/list" && request.Params["cursor"] == nil:
+				reply(`{"method":"note"}`)
+				reply(`{"id":2,"result":{"data":[{"id":"gpt-sol","displayName":"GPT Sol","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"ultra"},{"reasoningEffort":"high"}]},{"id":"secret","displayName":"Hidden","hidden":true}],"nextCursor":"p2"}}`)
+			case request.Method == "model/list":
+				reply(`{"id":3,"result":{"data":[{"id":"gpt-luna","displayName":"GPT Luna","hidden":false,"supportedReasoningEfforts":[]},{"id":"bad id","displayName":"Bad"}],"nextCursor":null}}`)
+			}
+		}
+	}()
+	models, ok := readCodexModels(input, output)
+	want := []Model{{ID: "gpt-sol", Label: "GPT Sol", Efforts: []string{"low", "high"}}, {ID: "gpt-luna", Label: "GPT Luna"}}
+	if !ok || !reflect.DeepEqual(models, want) {
+		t.Fatalf("model/list = %+v, %v; want %+v", models, ok, want)
 	}
 }

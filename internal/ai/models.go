@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"edzet/internal/version"
 )
 
 type Harness struct {
@@ -112,40 +115,19 @@ func listModels(ctx context.Context, id, dir string) []Model {
 	}
 	switch id {
 	case "codex":
-		home, _ := os.UserHomeDir()
-		file, err := os.Open(filepath.Join(home, ".codex", "models_cache.json"))
-		if err != nil {
-			return result
+		models, ok := codexListModels(ctx, path, dir)
+		if !ok {
+			models = codexCachedModels()
 		}
-		defer file.Close()
-		var catalog struct {
-			Models []struct {
-				Slug       string `json:"slug"`
-				Label      string `json:"display_name"`
-				Visibility string `json:"visibility"`
-				Levels     []struct {
-					Effort string `json:"effort"`
-				} `json:"supported_reasoning_levels"`
-			}
-		}
-		if json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&catalog) != nil {
-			return result
-		}
-		for _, m := range catalog.Models {
-			if m.Visibility == "list" && safeModel.MatchString(m.Slug) {
-				levels := make([]string, 0, len(m.Levels))
-				for _, level := range m.Levels {
-					levels = append(levels, level.Effort)
-				}
-				result = append(result, Model{ID: m.Slug, Label: bounded(m.Label, 100), Efforts: knownEfforts(levels)})
-			}
-		}
+		result = append(result, models...)
 	case "claude":
-		// Claude Code 2.1 aliases for the latest model of each family.
-		// Haiku takes no effort level.
-		result = append(result, Model{ID: "fable", Label: "Fable", Efforts: claudeEfforts},
-			Model{ID: "opus", Label: "Opus", Efforts: claudeEfforts},
-			Model{ID: "sonnet", Label: "Sonnet", Efforts: claudeEfforts}, Model{ID: "haiku", Label: "Haiku"})
+		// Claude Code has no model listing command, so these are its
+		// documented aliases for the latest model of each family. The effort
+		// levels come from its --help. Haiku takes no effort level.
+		efforts := claudeHelpEfforts(ctx, path)
+		result = append(result, Model{ID: "fable", Label: "Fable", Efforts: efforts},
+			Model{ID: "opus", Label: "Opus", Efforts: efforts},
+			Model{ID: "sonnet", Label: "Sonnet", Efforts: efforts}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
 		result = append(result, antigravityModels(ctx, path, dir)...)
 	}
@@ -162,6 +144,186 @@ func listModels(ctx context.Context, id, dir string) []Model {
 		clean = append(clean, m)
 	}
 	return clean
+}
+
+// claudeHelpEffort finds the documented --effort levels in `claude --help`,
+// such as "--effort <level>  Effort level ... (low, medium, high, xhigh, max)".
+var claudeHelpEffort = regexp.MustCompile(`--effort <level>[^(]*\(([a-z, ]+)\)`)
+
+// claudeHelpEfforts reads the effort levels this Claude Code documents,
+// falling back to the Claude Code 2.1 levels.
+func claudeHelpEfforts(ctx context.Context, path string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--help")
+	configureProcess(cmd)
+	cmd.Dir, cmd.Env = os.TempDir(), childEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return claudeEfforts
+	}
+	return parseClaudeEfforts(out)
+}
+
+func parseClaudeEfforts(help []byte) []string {
+	match := claudeHelpEffort.FindSubmatch(help)
+	if match == nil {
+		return claudeEfforts
+	}
+	var levels []string
+	for _, level := range strings.Split(string(match[1]), ",") {
+		levels = append(levels, strings.TrimSpace(level))
+	}
+	if efforts := knownEfforts(levels); len(efforts) > 0 {
+		return efforts
+	}
+	return claudeEfforts
+}
+
+// codexListModels asks the Codex app-server for its picker models with the
+// supported model/list request, page by page.
+func codexListModels(ctx context.Context, path, dir string) ([]Model, bool) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "app-server")
+	configureProcess(cmd)
+	cmd.Dir, cmd.Env, cmd.Stderr = dir, childEnv(), io.Discard
+	if cmd.Dir == "" {
+		cmd.Dir = os.TempDir()
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, false
+	}
+	defer stdin.Close()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, false
+	}
+	stopReading := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopReading()
+	defer func() {
+		_ = stdin.Close()
+		_ = cmd.Cancel()
+		_ = cmd.Wait()
+	}()
+	return readCodexModels(stdin, stdout)
+}
+
+// codexModelPages bounds how many model/list pages discovery reads.
+const codexModelPages = 5
+
+func readCodexModels(input io.Writer, output io.Reader) ([]Model, bool) {
+	scanner := bufio.NewScanner(io.LimitReader(output, 4<<20))
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	readResult := func(id int) (json.RawMessage, bool) {
+		for scanner.Scan() {
+			var response struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID != nil && *response.ID == id {
+				return response.Result, len(response.Error) == 0 && len(response.Result) > 0
+			}
+		}
+		return nil, false
+	}
+	send := func(message map[string]any) bool {
+		data, err := json.Marshal(message)
+		if err != nil {
+			return false
+		}
+		_, err = input.Write(append(data, '\n'))
+		return err == nil
+	}
+	if !send(map[string]any{"method": "initialize", "id": 1, "params": map[string]any{
+		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": version.Version}}}) {
+		return nil, false
+	}
+	if _, ok := readResult(1); !ok || !send(map[string]any{"method": "initialized"}) {
+		return nil, false
+	}
+	var models []Model
+	cursor := ""
+	for page := 0; page < codexModelPages; page++ {
+		params := map[string]any{"limit": 100}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		id := 2 + page
+		if !send(map[string]any{"method": "model/list", "id": id, "params": params}) {
+			return nil, false
+		}
+		raw, ok := readResult(id)
+		var list struct {
+			Data []struct {
+				ID      string `json:"id"`
+				Label   string `json:"displayName"`
+				Hidden  bool   `json:"hidden"`
+				Efforts []struct {
+					Effort string `json:"reasoningEffort"`
+				} `json:"supportedReasoningEfforts"`
+			} `json:"data"`
+			Next *string `json:"nextCursor"`
+		}
+		if !ok || json.Unmarshal(raw, &list) != nil {
+			return nil, false
+		}
+		for _, m := range list.Data {
+			if m.Hidden || !safeModel.MatchString(m.ID) {
+				continue
+			}
+			levels := make([]string, 0, len(m.Efforts))
+			for _, level := range m.Efforts {
+				levels = append(levels, level.Effort)
+			}
+			models = append(models, Model{ID: m.ID, Label: bounded(m.Label, 100), Efforts: knownEfforts(levels)})
+		}
+		if list.Next == nil || *list.Next == "" {
+			return models, true
+		}
+		cursor = *list.Next
+	}
+	return models, true
+}
+
+// codexCachedModels reads Codex's models_cache.json when the app-server
+// cannot list models.
+func codexCachedModels() []Model {
+	home, _ := os.UserHomeDir()
+	file, err := os.Open(filepath.Join(home, ".codex", "models_cache.json"))
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	var catalog struct {
+		Models []struct {
+			Slug       string `json:"slug"`
+			Label      string `json:"display_name"`
+			Visibility string `json:"visibility"`
+			Levels     []struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
+		}
+	}
+	if json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&catalog) != nil {
+		return nil
+	}
+	var models []Model
+	for _, m := range catalog.Models {
+		if m.Visibility == "list" && safeModel.MatchString(m.Slug) {
+			levels := make([]string, 0, len(m.Levels))
+			for _, level := range m.Levels {
+				levels = append(levels, level.Effort)
+			}
+			models = append(models, Model{ID: m.Slug, Label: bounded(m.Label, 100), Efforts: knownEfforts(levels)})
+		}
+	}
+	return models
 }
 
 // Discovery uses the existing Edzet sign-in. Only an explicitly started
@@ -184,17 +346,38 @@ func antigravityModels(ctx context.Context, path, dir string) []Model {
 	return acpModels(session)
 }
 
+// acpEffortSuffix reports whether an agy model ID ends in an effort level.
+func acpEffortSuffix(id string) bool {
+	i := strings.LastIndex(id, "-")
+	return i > 0 && acpEffort.MatchString(id[i+1:])
+}
+
 // acpModels lists agy's models. availableModels carries one ID per model and
 // effort level, such as gemini-4-neon-high, while the model config option
 // lists base IDs that equal one of those at the default effort. A base ID is
-// listed only when no effort variant of it is.
+// listed only when no effort variant of it is. A model without effort
+// variants takes the session's thought_level config option, so it lists those
+// levels as its efforts.
 func acpModels(session acpSession) []Model {
 	var models []Model
 	seen := map[string]bool{}
+	var thoughtLevels []string
+	for _, option := range session.Options {
+		if option.Category == "thought_level" && option.Type == "select" {
+			for _, value := range option.Values {
+				thoughtLevels = append(thoughtLevels, value.Value)
+			}
+		}
+	}
+	thoughtLevels = knownEfforts(thoughtLevels)
 	add := func(id, name string) {
 		if safeModel.MatchString(id) && !seen[id] {
 			seen[id] = true
-			models = append(models, Model{ID: id, Label: bounded(name, 100)})
+			model := Model{ID: id, Label: bounded(name, 100)}
+			if !acpEffortSuffix(id) {
+				model.Efforts = thoughtLevels
+			}
+			models = append(models, model)
 		}
 	}
 	variant := func(base string) bool {

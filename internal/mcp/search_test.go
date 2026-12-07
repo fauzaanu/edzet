@@ -95,8 +95,14 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"category":"documents"}`), &docTools); err != nil {
 		t.Fatal(err)
 	}
-	if docTools.Mode != "schemas" || len(docTools.Tools) != 10 {
+	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 10 || docTools.TotalTools != 10 || len(docTools.Tools) == 0 {
 		t.Fatalf("documents category = %+v", docTools)
+	}
+	// Every search result stays under about 10 KB; left-out tools are named.
+	for _, args := range []string{`{}`, `{"category":"documents"}`, `{"query":"document"}`} {
+		if raw := successful(t, searchSession, "search_tools", args); len(raw) > searchResultBudget {
+			t.Fatalf("search_tools %s returned %d bytes, over the %d byte budget", args, len(raw), searchResultBudget)
+		}
 	}
 	for _, item := range docTools.Tools {
 		if len(item.InputSchema) == 0 || item.InputSchema["type"] != "object" {
