@@ -144,7 +144,7 @@ To build Edzet you need:
 - Node.js and npm
 - macOS 15 or later on Apple Silicon, with the Xcode command line tools, for the macOS app
 
-The `Makefile` also has Windows and Linux packaging targets. macOS is the platform the project is packaged and checked on day to day.
+The `Makefile` also has Windows and Linux packaging targets. macOS is the platform the project is packaged and checked on day to day. GitHub Actions builds and tests macOS and Linux; Windows is not checked in CI.
 
 AI is optional. To use it, install and sign in to at least one of:
 
@@ -174,6 +174,8 @@ Other targets:
 | `make package-linux` | `release/Edzet-linux-<arch>.tar.gz` |
 | `make package-all` | All three platforms |
 | `make check-cross` | Compiles for Windows and Linux without packaging |
+| `make hooks` | Enables the pre-push local CI gate for this clone |
+| `make ci` | Runs the GitHub Actions jobs locally against `HEAD` (needs Docker) |
 | `make icons` | Regenerates the icons from `build/icons/edzet.svg` |
 
 Frontend checks run from `frontend/`:

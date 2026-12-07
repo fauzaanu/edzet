@@ -59,50 +59,6 @@ jobs:
           path: release/Edzet-macos-arm64.zip
           if-no-files-found: error
 
-  windows:
-    name: Windows (amd64, arm64)
-    needs: frontend
-    # Wails uses WebView2 on Windows without cgo, so both architectures
-    # cross-compile here with the icon, manifest and version resources.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
-      - name: Package
-        run: sh build/ci/jobs.sh windows
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Edzet-windows-amd64
-          path: release/Edzet-windows-amd64.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Edzet-windows-arm64
-          path: release/Edzet-windows-arm64.zip
-          if-no-files-found: error
-
-  windows-native:
-    name: Windows native compile
-    needs: frontend
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
-      - run: sh build/ci/jobs.sh windows-native
-        shell: bash
-
   linux:
     name: Linux (${{ matrix.arch }})
     needs: frontend

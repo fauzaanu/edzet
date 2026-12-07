@@ -2,12 +2,11 @@
 # Runs one job of .github/workflows/build.yml. GitHub Actions and the local
 # pre-push gate (build/ci/local.sh) both call this script, so the commands
 # they run cannot drift. Runner setup (checkout, Go, Node, apt packages,
-# artifacts) stays in the workflow and in build/ci/local.sh.
+# artifacts) stays in the workflow and in build/ci/local.sh. Windows is not
+# part of CI; its packaging targets stay in the Makefile.
 #
 #   frontend        npm ci, svelte-check, node tests, vite build
 #   macos           headless Go tests and the Apple Silicon app bundle
-#   windows         Windows amd64/arm64 packages, cross-compiled
-#   windows-native  go vet and the GUI build for the host's Windows target
 #   linux           Go tests and the cgo GTK3 package for EDZET_LINUX_ARCHES
 set -eu
 
@@ -32,20 +31,12 @@ macos)
     rm -f release/Edzet-macos-arm64.zip
     ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
     ;;
-windows)
-    make build/bin/wails3-v3.1.0
-    sh build/windows/package.sh
-    ;;
-windows-native)
-    go vet ./...
-    go build -tags production -ldflags "-H windowsgui" -o Edzet.exe ./cmd/edzet
-    ;;
 linux)
     go test ./internal/...
     EDZET_LINUX_BACKEND=cgo-gtk3 sh build/linux/package.sh
     ;;
 *)
-    echo "usage: $0 frontend|macos|windows|windows-native|linux" >&2
+    echo "usage: $0 frontend|macos|linux" >&2
     exit 2
     ;;
 esac

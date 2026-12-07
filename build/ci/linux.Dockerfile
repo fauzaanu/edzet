@@ -1,4 +1,4 @@
-# Ubuntu 24.04 image for the Linux and Windows jobs of the local CI gate,
+# Ubuntu 24.04 image for the Linux jobs of the local CI gate,
 # matching the ubuntu-24.04 GitHub runners: the GTK packages from
 # build/ci/linux-packages.txt and the Go version from go.mod.
 FROM ubuntu:24.04

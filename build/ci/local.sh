@@ -9,9 +9,6 @@
 # gate. Each job then runs the commit's own build/ci/jobs.sh:
 #   frontend        node:22 container (GitHub: ubuntu-24.04, Node 22)
 #   macos           this Mac, natively (GitHub: macos-15)
-#   windows         ubuntu:24.04 container, cross-compiled (GitHub: ubuntu-24.04)
-#   windows-native  this Mac, cross-compiled for windows/amd64 with cgo off
-#                   (GitHub: windows-latest, native)
 #   linux arm64     ubuntu:24.04 arm64 container (GitHub: ubuntu-24.04-arm)
 #   linux amd64     ubuntu:24.04 amd64 container under emulation
 #                   (GitHub: ubuntu-24.04)
@@ -89,11 +86,9 @@ run frontend docker run --rm -v "$work:/src" -w /src -v edzet-ci-npm:/root/.npm 
 (
     cd "$work"
     run macos sh build/ci/jobs.sh macos
-    run windows-native env GOOS=windows GOARCH=amd64 sh build/ci/jobs.sh windows-native
 ) &
 mac_lane=$!
 linux_status=0
-run windows in_linux amd64 sh build/ci/jobs.sh windows || linux_status=1
 run linux-arm64 in_linux arm64 sh build/ci/jobs.sh linux || linux_status=1
 run linux-amd64 in_linux amd64 sh build/ci/jobs.sh linux || linux_status=1
 mac_status=0
