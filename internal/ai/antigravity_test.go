@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"edzet/internal/vault"
 )
@@ -119,6 +120,121 @@ func TestAntigravityACP(t *testing.T) {
 				t.Fatal("ACP MCP credentials were persisted to settings")
 			}
 		})
+	}
+}
+
+// agy 1.5 identifies MCP calls by name alone, without ACP metadata.
+func TestAntigravityPermissionByName(t *testing.T) {
+	options := `"options":[{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]`
+	named := func(name string) acpToolCall { return acpToolCall{ID: "call", Kind: "other", Name: name} }
+	meta := func(server, tool string) acpToolCall {
+		return acpToolCall{ID: "call", Kind: "other", Meta: acpToolIdentity{Server: server, Name: tool}}
+	}
+	search := named("mcp_edzet_edzet_search_tools")
+	kind := func(tool acpToolCall, kind string) acpToolCall { tool.Kind = kind; return tool }
+	conflictingMeta := search
+	conflictingMeta.Meta = acpToolIdentity{Server: "elsewhere", Name: "edzet_search_tools"}
+	for _, tc := range []struct {
+		label                string
+		announced, requested acpToolCall
+		want                 string
+	}{
+		{"search", search, search, "yes"},
+		{"dispatch", named("mcp_edzet_edzet_call_tool"), named("mcp_edzet_edzet_call_tool"), "yes"},
+		{"other server", named("mcp_other_edzet_x"), named("mcp_other_edzet_x"), "no"},
+		{"shell name", named("mcp_edzet_run_command"), named("mcp_edzet_run_command"), "no"},
+		{"bare name", named("edzet_search_tools"), named("edzet_search_tools"), "no"},
+		{"built-in", named("run_command"), named("run_command"), "no"},
+		{"execute kind", kind(search, "execute"), kind(search, "execute"), "no"},
+		{"edit kind", search, kind(search, "edit"), "no"},
+		{"renamed", search, named("mcp_edzet_edzet_delete_document"), "no"},
+		{"renamed to built-in", search, named("run_command"), "no"},
+		{"conflicting metadata", search, conflictingMeta, "no"},
+		{"metadata wins over name", conflictingMeta, conflictingMeta, "no"},
+		{"metadata then name", meta("edzet", "edzet_search_tools"), search, "yes"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			client := &acpClient{session: "s", prompting: true, stream: newStream("antigravity", fakeACPToken, nil),
+				tools: map[string]acpToolIdentity{}}
+			client.observeTool(tc.announced, true)
+			raw, err := json.Marshal(tc.requested)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := client.permission(json.RawMessage(`{"sessionId":"s",` + options + `,"toolCall":` + string(raw) + `}`))
+			if got["optionId"] != tc.want {
+				t.Fatalf("outcome %v, want %s", got, tc.want)
+			}
+			if (client.denied == "") != (tc.want == "yes") {
+				t.Fatalf("denied tool = %q", client.denied)
+			}
+		})
+	}
+}
+
+func TestAntigravityFailureMessages(t *testing.T) {
+	for scenario, want := range map[string]string{
+		"fail-rpc":        "Antigravity reported error -32603: model unavailable for Bearer [redacted] token=[redacted]",
+		"fail-disconnect": "Antigravity disconnected before finishing its reply",
+		"fail-denied":     "Antigravity stopped without replying after Edzet denied the tool mcp_other_edzet_x",
+		"fail-refusal":    "Antigravity refused this request",
+		"fail-tokens":     "Antigravity reached its token limit before replying",
+		"fail-turns":      "Antigravity reached its turn limit before replying",
+		"fail-cancelled":  "Antigravity cancelled the turn before replying",
+		"fail-empty":      "Antigravity finished with an empty reply",
+		"fail-name-only":  "",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			path := fakeACPBinary(t, "agy", scenario)
+			t.Setenv("PATH", filepath.Dir(path))
+			var events []Event
+			runner := NewRunner(t.TempDir(), func(context.Context, bool, []AttachedFile, func(Event)) (Access, func()) {
+				return Access{"http://127.0.0.1:1/mcp", fakeACPToken}, func() {}
+			}, func(event Event) { events = append(events, event) }, nil)
+			defer runner.Close()
+			id, err := runner.Start(Request{Harness: "antigravity", Prompt: "Write in Thaana.", ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.mu.Lock()
+			done := runner.runs[id].done
+			runner.mu.Unlock()
+			select {
+			case <-done:
+			case <-time.After(8 * time.Second):
+				t.Fatal("ACP run did not finish")
+			}
+			run, err := runner.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := run.Events[len(run.Events)-1]
+			if want == "" {
+				if run.Status != "done" || run.Text != "ދިވެހި" {
+					t.Fatalf("name-only turn: %s %q", run.Status, last.Text)
+				}
+			} else if run.Status != "failed" || last.Text != want {
+				t.Fatalf("%s: %q, want %q", run.Status, last.Text, want)
+			}
+			// Tool activity comes only from the run-scoped MCP server.
+			for _, event := range events {
+				if event.Kind == "mcp" {
+					t.Fatal("ACP tool update was shown as activity")
+				}
+			}
+		})
+	}
+}
+
+func TestAntigravityFailureMessageBounds(t *testing.T) {
+	client := &acpClient{stream: newStream("antigravity", fakeACPToken, nil)}
+	got := client.promptFailure(&acpRPCError{Code: 1, Message: strings.Repeat("ދ", 1000) + "\n" + fakeACPToken})
+	if len(got) > 340 || !utf8.ValidString(got) || strings.ContainsAny(got, "\n") {
+		t.Fatalf("unbounded message: %d bytes", len(got))
+	}
+	got = client.promptFailure(&acpRPCError{Code: 1, Message: strings.Repeat("x", 280) + " " + fakeACPToken})
+	if strings.Contains(got, fakeACPToken[:8]) {
+		t.Fatal("truncation exposed part of the token")
 	}
 }
 
@@ -486,6 +602,32 @@ func TestACPAgentProcess(t *testing.T) {
 			}
 		}
 		reply(prompt, map[string]string{"stopReason": "end_turn"})
+		return
+	}
+	if strings.HasPrefix(scenario, "fail-") {
+		nameOnly := func(callID, name, want string) {
+			tool := map[string]any{"toolCallId": callID, "kind": "other", "name": name, "title": "Run " + name}
+			tool["sessionUpdate"] = "tool_call"
+			send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": sid, "update": tool}})
+			ask(sid, tool, want)
+		}
+		switch scenario {
+		case "fail-rpc":
+			send(acpMessage{ID: prompt.ID, Error: &acpRPCError{Code: -32603, Message: "model unavailable\nfor Bearer " + fakeACPToken + " token=hunter2"}})
+		case "fail-disconnect":
+		case "fail-denied":
+			nameOnly("other", "mcp_other_edzet_x", selectNo)
+			reply(prompt, map[string]string{"stopReason": "end_turn"})
+		case "fail-name-only":
+			nameOnly("search", "mcp_edzet_edzet_search_tools", selectYes)
+			nameOnly("shell", "mcp_edzet_run_command", selectNo)
+			update(sid, "agent_message_chunk", "ދިވެހި")
+			reply(prompt, map[string]string{"stopReason": "end_turn"})
+		default:
+			reasons := map[string]string{"fail-refusal": "refusal", "fail-tokens": "max_tokens",
+				"fail-turns": "max_turn_requests", "fail-cancelled": "cancelled", "fail-empty": "end_turn"}
+			reply(prompt, map[string]string{"stopReason": reasons[scenario]})
+		}
 		return
 	}
 	identity := map[string]string{"mcpServerName": "edzet", "mcpToolName": "edzet_get_document"}

@@ -2,10 +2,12 @@ package ai
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -133,6 +135,7 @@ type acpClient struct {
 	stream    *stream
 	prompting bool
 	tools     map[string]acpToolIdentity
+	denied    string // the last tool refused during this prompt
 	image     *acpImageOutput
 }
 
@@ -467,17 +470,64 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		}
 	}
 	client.prompting = true
+	var turn struct {
+		StopReason string `json:"stopReason"`
+	}
 	err = client.call(ctx, "session/prompt", map[string]any{
 		"sessionId": session.ID, "prompt": []map[string]string{{"type": "text", "text": input}},
-	}, nil)
-	if err == nil && imagine {
+	}, &turn)
+	if err != nil {
+		return client.promptFailure(err)
+	}
+	if imagine {
 		return client.image.save(ctx, client.profile, session.ID, req, emit)
 	}
-	if err != nil || strings.TrimSpace(stream.reply) == "" {
-		return "Antigravity returned no usable response"
+	if strings.TrimSpace(stream.reply) == "" {
+		return client.emptyTurn(turn.StopReason)
 	}
 	stream.flush()
 	return ""
+}
+
+// clean makes agent-supplied text safe to show as part of a failure message.
+func (c *acpClient) clean(text string, limit int) string {
+	// Redact before truncating so a cut cannot leave part of a secret behind.
+	text = strings.Join(strings.Fields(c.stream.redact(text)), " ")
+	return bounded(text, limit)
+}
+
+func (c *acpClient) promptFailure(err error) string {
+	var rpcErr *acpRPCError
+	switch {
+	case errors.As(err, &rpcErr):
+		failure := fmt.Sprintf("Antigravity reported error %d", rpcErr.Code)
+		if message := c.clean(rpcErr.Message, 300); message != "" {
+			failure += ": " + message
+		}
+		return failure
+	case errors.Is(err, errACPTransport):
+		return "Antigravity disconnected before finishing its reply"
+	default:
+		return "Antigravity sent a response Edzet could not read"
+	}
+}
+
+// emptyTurn explains a prompt that finished without any reply text.
+func (c *acpClient) emptyTurn(stopReason string) string {
+	switch {
+	case stopReason == "refusal":
+		return "Antigravity refused this request"
+	case stopReason == "max_tokens":
+		return "Antigravity reached its token limit before replying"
+	case stopReason == "max_turn_requests":
+		return "Antigravity reached its turn limit before replying"
+	case c.denied != "":
+		return "Antigravity stopped without replying after Edzet denied the tool " + c.denied
+	case stopReason == "cancelled":
+		return "Antigravity cancelled the turn before replying"
+	default:
+		return "Antigravity finished with an empty reply"
+	}
 }
 
 func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
@@ -537,6 +587,23 @@ type acpToolIdentity struct {
 	Name   string `json:"mcpToolName"`
 }
 
+// identity prefers ACP metadata. agy 1.5 sends none and only names an MCP call
+// mcp_<server>_<tool>.
+func (t acpToolCall) identity() acpToolIdentity {
+	if t.Meta != (acpToolIdentity{}) {
+		return t.Meta
+	}
+	if name, ok := strings.CutPrefix(t.Name, "mcp_edzet_"); ok && acpEdzetTool.MatchString(name) {
+		return acpToolIdentity{Server: "edzet", Name: name}
+	}
+	return acpToolIdentity{}
+}
+
+// conflicts reports whether a later message about a call identifies another tool.
+func (t acpToolCall) conflicts(original acpToolIdentity) bool {
+	return (t.Meta != (acpToolIdentity{}) || t.Name != "") && t.identity() != original
+}
+
 func (i acpToolIdentity) edzet() bool {
 	return i.Server == "edzet" && acpEdzetTool.MatchString(i.Name)
 }
@@ -563,14 +630,14 @@ func (c *acpClient) observeTool(tool acpToolCall, first bool) {
 		return
 	}
 	if first {
-		if tool.mcpKind() && tool.Meta.edzet() && len(c.tools) < eventLimit {
-			c.tools[tool.ID] = tool.Meta
+		if identity := tool.identity(); tool.mcpKind() && identity.edzet() && len(c.tools) < eventLimit {
+			c.tools[tool.ID] = identity
 		}
 		return
 	}
 	if original, ok := c.tools[tool.ID]; ok &&
 		(!tool.mcpKind() || tool.Status == "completed" || tool.Status == "failed" ||
-			(tool.Meta != (acpToolIdentity{}) && tool.Meta != original)) {
+			tool.conflicts(original)) {
 		delete(c.tools, tool.ID)
 	}
 }
@@ -591,7 +658,7 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	tool := request.Tool
 	identity := c.tools[tool.ID]
 	delete(c.tools, tool.ID)
-	allow := tool.mcpKind() && identity.edzet() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
+	allow := tool.mcpKind() && identity.edzet() && !tool.conflicts(identity)
 	if c.image != nil {
 		allow = identity == (acpToolIdentity{}) && tool.canGenerateImage()
 	} else if tool.Kind == "read" && len(tool.Locations) == 1 {
@@ -600,6 +667,8 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	kind := "reject_once"
 	if allow {
 		kind = "allow_once"
+	} else if c.stream != nil {
+		c.denied = c.clean(cmp.Or(tool.Name, tool.Meta.Name, tool.Kind, "(unnamed)"), 80)
 	}
 	for _, option := range request.Options {
 		if option.Kind == kind && option.ID != "" {

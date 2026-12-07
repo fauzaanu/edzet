@@ -360,3 +360,47 @@ func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// Antigravity inline runs are allowed to call edzet_call_tool, so the run's
+// grant has to refuse every write that dispatcher can name.
+func TestReadOnlyGrantCannotMutateThroughCallTool(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	w, exports, changes := testWorkspace(t, dir)
+	if err := w.InitVault(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	loop, err := StartLoopback(w, exports, pm, skills.NewManager(dir, w.OpenVaultPath, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	writes := loop.rootCatalog.writeNames
+	for _, name := range []string{"edzet_update_document", "edzet_create_document", "edzet_delete_document", "edzet_update_document_design"} {
+		if !writes[name] {
+			t.Fatalf("%s is not classed as a write", name)
+		}
+	}
+	for len(changes) > 0 {
+		<-changes
+	}
+	access, revoke := loop.Grant(t.Context(), true, nil, func(ai.Event) {})
+	defer revoke()
+	session := overHTTP(t, access.URL, access.Token)
+	for name := range writes {
+		if res := call(t, session, "call_tool", `{"name":"`+name+`","arguments":{}}`); !res.IsError ||
+			!strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
+			t.Fatalf("read-only call_tool did not refuse %s: %+v", name, res.Content)
+		}
+	}
+	full := catalog(t, overHTTP(t, access.URL+"?mode=full", access.Token))
+	for name := range writes {
+		if _, ok := full[name]; ok {
+			t.Fatalf("read-only grant exposes %s directly", name)
+		}
+	}
+	if len(changes) != 0 {
+		t.Fatalf("read-only run changed the workspace: %+v", <-changes)
+	}
+}
