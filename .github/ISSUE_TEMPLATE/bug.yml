@@ -1,0 +1,23 @@
+name: Bug report
+description: Something is broken or behaves wrongly
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: Include what you expected instead. Remove API keys and private writing.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Operating system and Edzet version or commit
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: AI provider and model, if involved

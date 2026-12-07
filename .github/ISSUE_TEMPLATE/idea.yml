@@ -1,0 +1,14 @@
+name: Feature idea
+description: Recorded for later. New features are on hold until the core is stable.
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What would you like to do, and why
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: Plugin
+      options:
+        - label: I checked whether a plugin could do this (docs/PLUGINS.md)
