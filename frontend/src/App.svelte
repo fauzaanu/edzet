@@ -325,7 +325,8 @@
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
-                            oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
+                            oninput={body => editor.editDocument({ body })} onsetup={openSetup}
+                            ondesign={htmlDesign.enabled ? () => void toggleHTML() : undefined} />
                         </fieldset>
                       </article>
                       {#if htmlDesign.enabled}

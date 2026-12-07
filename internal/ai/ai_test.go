@@ -244,3 +244,15 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 		t.Fatalf("skills.md custom skill not readable: %+v, %v", detail, err)
 	}
 }
+
+func TestTranslationPromptCarriesTheChosenRegister(t *testing.T) {
+	plain := InlinePrompt(WritingContext{}, "translate", "English", "", "ރަށް")
+	if strings.Contains(plain, "Style:") || !strings.HasSuffix(plain, "Source text:\nރަށް") {
+		t.Fatalf("plain translation prompt changed:\n%s", plain)
+	}
+	styled := InlinePrompt(WritingContext{}, "translate", "English", "Use a formal, ceremonial tone.", "ރަށް")
+	style := strings.Index(styled, "Style: Use a formal, ceremonial tone.\n")
+	if style < 0 || style > strings.Index(styled, "Source text:") {
+		t.Fatalf("register must precede the source text:\n%s", styled)
+	}
+}

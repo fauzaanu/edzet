@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Bold, ClipboardPaste, Code, Copy, Heading1, Heading2, Heading3, Highlighter, ImagePlus, Italic, Link, List, ListOrdered, Puzzle, Quote, Scissors, Slash, Sparkles, Strikethrough, TextSelect } from '@lucide/svelte'
+  import { Bold, ClipboardPaste, Code, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect } from '@lucide/svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
@@ -12,19 +12,19 @@
   import { readSelection, type TextSelection } from './selection'
   import { detectBlockDirection, normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
-  import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
-  import InlineReview, { type InlineCommand, type SelectionAction } from '../ai/InlineReview.svelte'
-  import { assistant } from '../stores/assistant.svelte'
-  import SlashMenu, { commands, type SlashItem } from './SlashMenu.svelte'
-  import SelectionAI from './SelectionAI.svelte'
-  import { firstCommandToken, matchingModels, showInTopLayer, slashAt, type CaretAnchor } from './slash'
+  import InlineSlip, { type SlipBlock, type SlipReview, type SlipTarget } from './InlineSlip.svelte'
+  import { blockCommands } from './commands'
+  import { isActionsShortcut, locateSelection, slashOpensActions, trimScope, type ScopeKind } from './inlineActions'
+  import { showInTopLayer, type CaretAnchor } from './slash'
   import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
   import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
 
-  let { documentId, title = '', value, direction = 'auto', oninput, onsetup, onoutline, label, disabled = false }: {
+  let { documentId, title = '', value, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
     title?: string
     onsetup: () => void
+    /** Opens the HTML Design view while its plugin is on. */
+    ondesign?: () => void
     value: string
     direction?: DocumentDirection
     onoutline?: (headings: OutlineHeading[]) => void
@@ -44,77 +44,38 @@
   let measure: HTMLDivElement
   let bubble = $state<HTMLDivElement>()
   let anchor = $state<CaretAnchor | null>(null)
-  const menuId = $props.id()
-  let selectionAI = $state.raw<{ source: string; caret: TextSelection } | null>(null)
-  let selectionPending = $state(false)
-  let slash = $state<ReturnType<typeof slashAt>>(null)
-  let slashAnchor = $state<CaretAnchor | null>(null)
-  let active = $state(0)
-  let dismissed = false
-  let launching = false
+  // The inline action slip. It opens in the page flow under the block it works on.
+  type OpenSlip = SlipTarget & {
+    /** Start of the block the slip is anchored under, or null for a new line. */
+    block: number | null
+    /** Opened while typing, so closing returns to the caret. */
+    fromCanvas: boolean
+    slash: boolean
+  }
+  let slip = $state.raw<OpenSlip | null>(null)
+  let slipSession = $state(0)
+  let slipBusy = $state(false)
+  let slipReview = $state.raw<SlipReview | null>(null)
+  let slipView = $state<ReturnType<typeof InlineSlip>>()
+  // A slash typed again where the slip was just dismissed is an ordinary character.
+  let literalSlash: { offset: number; body: string } | null = null
+  // Where the margin mark sits while text is selected.
+  let selectionTop = $state<number | null>(null)
+  let pageSelection = $state.raw<{ block: number; start: number; end: number; top: number } | null>(null)
   let composing = $state(false)
   let importingMedia = $state(false)
   let mediaError = $state<'mediaImportError' | 'mediaEditChanged' | null>(null)
-  let commandDraft = $state<{
-    text: string; offset: number; source: string; anchor: CaretAnchor
-    harness: HarnessId | null; model: string | null
-    action: 'insert' | 'imagine'
-  } | null>(null)
-  let promptInput: HTMLInputElement
-  let picking = $state<'provider' | 'model' | null>(null)
-  let commandError = $state('')
-  let inline = $state.raw<{ command: InlineCommand; source: string; caret: TextSelection } | null>(null)
-  let inlineBody = $state<string | null>(null)
-  let inlineEditable = $state(false)
-  let readOnly = $derived(!!inline && !inlineEditable)
-  let imagine = $derived(commandDraft?.action === 'imagine')
-  let imagePreview = $derived(inline?.command.action === 'imagine' && inlineBody !== null && inlineBody !== inline.source)
-  let provider = $derived(providers.find(item => item.id === commandDraft?.harness))
-  let defaultProvider = $derived(providers.find(item => item.id === assistant.defaultProvider))
-  let defaultImageProvider = $derived(imageProviders.find(item => item.id === assistant.defaultImageProvider))
-  let models = $derived(provider ? [{ id: '', label: t('defaultModel') },
-    ...(imagine ? assistant.imageModelChoices(provider.id) : assistant.modelChoices(provider.id))] : [])
-  let commandMatches = $derived(commands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
-  // Commands that plugins registered follow the built-in ones.
-  let pluginMatches = $derived(plugins.slashCommands.filter(item => ('/' + item.token).startsWith(slash?.text.toLowerCase() ?? '')))
-  let items = $derived.by((): SlashItem[] => {
-    if (!commandDraft) {
-      return slash ? [
-        ...commandMatches.map(item => ({ ...item, token: '/' + item.token, label: t(item.label) })),
-        ...pluginMatches.map(item => ({ token: '/' + item.token, label: item.name, icon: Puzzle, title: item.description })),
-      ] : []
-    }
-    const query = picking ? '' : commandDraft.text.trimStart()
-    if (/\s/.test(query)) return []
-    if (provider) {
-      return commandDraft.model === null
-        ? matchingModels(models, query).map(model => ({ token: model.id || 'default', label: model.label }))
-        : []
-    }
-    const choices = imagine ? imageProviders : providers
-    const implicit = imagine ? assistant.defaultImageProvider : assistant.defaultProvider
-    return choices.filter(item => item.token.startsWith(query.toLowerCase())).map(item => ({
-      token: item.token, label: item.label,
-      detail: implicit === item.id ? t('defaultModel') :
-        t(!assistant.harnesses ? 'checking' : item.id === 'openrouter'
-          ? assistant.available(item.id) ? 'configured' : 'notConfigured'
-          : assistant.available(item.id) ? 'installed' : 'missing'),
-      disabled: !(imagine ? assistant.imageAvailable(item.id) : assistant.available(item.id)),
-    }))
+  let slipBlocks = $derived<SlipBlock[]>([
+    ...blockCommands.map(item => ({ token: item.token, label: t(item.label), icon: item.icon })),
+    ...plugins.slashCommands.map(item => ({ token: item.token, label: item.name, icon: Puzzle })),
+  ])
+  let reviewParts = $derived.by(() => {
+    let index = 0
+    return slipReview?.segments.map(segment => 'del' in segment ? { ...segment, index: index++ } : segment) ?? null
   })
-  let activeItem = $derived(items[active] && !items[active].disabled ? active :
-    commandDraft ? -1 : items.findIndex(item => !item.disabled))
-  let hint = $derived(provider && commandDraft?.model === null && !assistant.models[provider.id] ? t('checking') : '')
-  let menuAnchor = $derived(commandDraft?.anchor ?? slashAnchor)
-  let showSlash = $derived(!!menuAnchor && (!!commandDraft || !!items.length) && !inline && !importingMedia &&
-    !composing)
   let viewportWidth = $state(window.innerWidth)
   let viewportHeight = $state(window.innerHeight)
 
-  $effect(() => {
-    const id = provider?.id
-    if (id && assistant.available(id)) void assistant.discover(id)
-  })
   let bubbleWidth = $state(0)
   let bubbleHeight = $state(0)
   let frame = 0
@@ -127,7 +88,7 @@
     { id: 'highlight', icon: Highlighter, label: t('highlight'), shortcut: command + shift + 'H' },
     { id: 'strike', icon: Strikethrough, label: t('strike'), shortcut: command + shift + 'X' },
     { id: 'code', icon: Code, label: t('inlineCode'), shortcut: command + '`' },
-    { id: 'link', icon: Link, label: t('link'), shortcut: command + 'K' },
+    { id: 'link', icon: Link, label: t('link'), shortcut: command + shift + 'K' },
     { id: 'heading1', icon: Heading1, label: t('heading1') },
     { id: 'heading2', icon: Heading2, label: t('heading2') },
     { id: 'heading3', icon: Heading3, label: t('heading3') },
@@ -136,10 +97,10 @@
     { id: 'quote', icon: Quote, label: t('blockquote') },
   ] as const)
   const shortcuts: Record<string, Format> = {
-    b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', k: 'link',
+    b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', 'shift+k': 'link',
   }
   let composingValue = $state('')
-  let body = $derived(inlineBody ?? documentText.replace(/\r\n?/g, '\n'))
+  let body = $derived(documentText.replace(/\r\n?/g, '\n'))
   let prefix = $derived(editing ? body.slice(0, editing.start) : body)
   let suffix = $derived(editing ? body.slice(editing.end) : '')
   let references = $derived(markdownReferences(body))
@@ -150,6 +111,16 @@
     ...(editing ? [null] : []),
     ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
   ])
+  // The slip renders before this block index, directly under the block it works on.
+  let slipIndex = $derived.by(() => {
+    if (!slip) return -1
+    const target = slip.block
+    const anchored = target === null ? -1 : blocks.findIndex(item => item?.start === target)
+    if (anchored >= 0) return anchored + 1
+    const at = slip.caret
+    const next = blocks.findIndex(item => !!item && item.start >= at)
+    return next < 0 ? blocks.length : next
+  })
   let displayed = $derived(composing ? composingValue : editing ? body.slice(editing.start, editing.end) : '')
   // The block type drives vertical rhythm on the paper (see .writing-body in app.css).
   let activeKind = $derived(editing ? blockKind(markdownBlocks(displayed)[0]?.token) : 'p')
@@ -169,7 +140,7 @@
     untrack(() => {
       if (next === documentText) return
       documentText = next
-      if (!inline) endEdit()
+      endEdit()
       // Offsets from before an outside change no longer point at the same text.
       lastSelection = null
     })
@@ -180,7 +151,7 @@
   })
 
   export async function focusBlock(start: number) {
-    if (!inline && !composing && !importingMedia) endEdit()
+    if (!composing && !importingMedia) endEdit()
     await tick()
     const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
       ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
@@ -200,23 +171,12 @@
   }
 
   function acceptInput(text: string) {
-    if (!editing || readOnly) return
+    if (!editing) return
     const padding = text ? editing.padding : undefined
     const start = editing.start + (padding?.before.length ?? 0)
     const next = prefix + (padding?.before ?? '') + text + (padding?.after ?? '') + suffix
-    if (inline && inline.command.action !== 'insert') {
-      const before = inline.source.slice(0, inline.caret.start)
-      const after = inline.source.slice(inline.caret.end)
-      if (next.length < before.length + after.length || !next.startsWith(before) || !next.endsWith(after)) {
-        const caret = Math.max(before.length - start, Math.min(canvas.selectionStart, displayed.length))
-        canvas.value = displayed
-        canvas.setSelectionRange(caret, caret)
-        return
-      }
-    }
     if (text || !editing.padding) editing = { start, end: start + text.length }
-    if (inline) inlineBody = next
-    else updateDocument(next)
+    updateDocument(next)
   }
 
   function startEmptyBlock(offset = body.length) {
@@ -228,12 +188,14 @@
   }
 
   async function editBlock(block: ActiveBlock, start: number, end = start, direction: TextSelection['direction'] = 'none') {
-    if (disabled || inline || composing || importingMedia) return
-    closeCommand(false)
-    closeSelectionAI(false)
-    anchor = slashAnchor = slash = null
+    if (disabled || composing || importingMedia) return
+    if (slip) {
+      // A run stays read-only until it is applied or discarded.
+      if (slipBusy) return
+      dropSlip()
+    }
+    anchor = null
     undo = null
-    dismissed = true
     movingFocus = true
     editing = block
     editSession++
@@ -251,13 +213,13 @@
   let lastSelection: { start: number; end: number; body: string } | null = null
 
   function liveSelection(): EditorSelection | null {
-    if (!editing || inline || composing || !canvas?.isConnected) return null
+    if (!editing || slip || composing || !canvas?.isConnected) return null
     const local = readSelection(canvas)
     return { start: editing.start + local.start, end: editing.start + local.end, text: local.text }
   }
 
   function pluginSelection(): EditorSelection | null {
-    if (inline) return null
+    if (slip) return null
     const live = liveSelection()
     if (live) return live
     if (!lastSelection || lastSelection.body !== body) return null
@@ -266,7 +228,7 @@
   }
 
   function pluginReplace(start: number, end: number, text: string) {
-    if (disabled || inline || composing || importingMedia || !Number.isInteger(start) || !Number.isInteger(end) ||
+    if (disabled || slip || composing || importingMedia || !Number.isInteger(start) || !Number.isInteger(end) ||
         start < 0 || end < start || end > body.length) return false
     if (start === end && !text) return true
     if (editing && canvas?.isConnected && !canvas.matches(':disabled') && start >= editing.start && end <= editing.end) {
@@ -284,15 +246,15 @@
 
   function runPluginSelection(action: SelectionActionEntry) {
     const selection = liveSelection()
-    if (!selection || selection.start === selection.end || readOnly || canvas.matches(':disabled')) return
+    if (!selection || selection.start === selection.end || canvas.matches(':disabled')) return
     plugins.runSelectionAction(action, selection)
   }
 
   function endEdit() {
     const selection = liveSelection()
     if (selection) lastSelection = { start: selection.start, end: selection.end, body }
-    closeSelectionAI(false)
-    anchor = slashAnchor = slash = null
+    anchor = null
+    selectionTop = null
     editing = null
     undo = null
   }
@@ -309,7 +271,7 @@
   async function checkBlur() {
     await tick()
     const focus = document.activeElement
-    if (!movingFocus && !composing && !importingMedia && !inline && !commandDraft &&
+    if (!movingFocus && !composing && !importingMedia &&
       focus !== canvas && !bubble?.contains(focus) && !focus?.closest('.context-menu')) endEdit()
     queuePosition()
   }
@@ -329,7 +291,7 @@
   }
 
   function blockKey(event: KeyboardEvent) {
-    if (!editing || inline || event.shiftKey || event.altKey) return false
+    if (!editing || event.shiftKey || event.altKey) return false
     const { selectionStart: start, selectionEnd: end, value: text } = canvas
     if (start !== end) return false
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -374,21 +336,20 @@
 
   function input(event: Event) {
     if (replacing) return
-    const { data, inputType, isComposing } = event as InputEvent
+    const { inputType, isComposing } = event as InputEvent
     if (composing || isComposing) {
       composingValue = canvas.value
       return
     }
     undo = null
+    literalSlash = null
     acceptInput(canvas.value)
-    syncSlash(true)
-    if (slash?.action && inputType === 'insertText' && data === ' ') beginCommand(slash, slash.action)
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     queuePosition()
   }
 
   function alignBlockToCaret() {
-    if (!editing || inline || !canvas || document.activeElement !== canvas) return
+    if (!editing || !canvas || document.activeElement !== canvas) return
     const { start, end, direction } = readSelection(canvas)
     if (start !== end && !canvas.value.includes('\n')) return
     const parts = markdownBlocks(canvas.value)
@@ -399,14 +360,18 @@
     else if (start === end) void startEmptyBlock(offset + start)
   }
 
+  // A slash opens the actions on an empty line only. Mid-sentence, and while
+  // an IME is composing, it is an ordinary character.
   function beforeInput(event: InputEvent) {
-    if (inlineEditable && inline && inline.command.action !== 'insert' && (
-      (editing?.start ?? 0) + canvas.selectionStart < inline.caret.start ||
-      (editing?.start ?? 0) + canvas.selectionEnd > body.length - (inline.source.length - inline.caret.end)
-    )) {
-      event.preventDefault()
+    if (event.isComposing || composing || event.inputType !== 'insertText' || event.data !== '/' || !editing) return
+    const { selectionStart: start, selectionEnd: end } = canvas
+    if (!slashOpensActions(canvas.value, start, end, false)) return
+    if (literalSlash && literalSlash.offset === editing.start + start && literalSlash.body === body) {
+      literalSlash = null
       return
     }
+    event.preventDefault()
+    openFromCanvas(true)
   }
 
   async function undoFallback() {
@@ -420,24 +385,19 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.isComposing || composing || readOnly) return
-    if (event.key === 'Escape' && !inline) {
+    if (event.isComposing || composing) return
+    if (event.key === 'Escape') {
       event.preventDefault()
       void exitBlock()
       return
     }
     if (!(event.metaKey || event.ctrlKey || event.altKey)) {
-      if (slash && !event.shiftKey && slashKey(event)) return
       blockKey(event)
       return
     }
-    if (event.altKey) return
+    // The window handler opens the inline actions.
+    if (event.altKey || isActionsShortcut(event)) return
     const key = event.key.toLowerCase()
-    if (key === 'j' && !event.shiftKey && !inline && canvas.selectionStart !== canvas.selectionEnd) {
-      event.preventDefault()
-      if (!event.repeat) openSelectionAI()
-      return
-    }
     if (key === 'z' && !event.shiftKey && undo && canvas.value === undo.after) {
       event.preventDefault()
       void undoFallback()
@@ -451,7 +411,7 @@
   }
 
   function formatText(format: Format) {
-    if (composing || readOnly || canvas.matches(':disabled')) return
+    if (composing || canvas.matches(':disabled')) return
     const selection = readSelection(canvas)
     replaceText(formatSelection(canvas.value, selection, format))
   }
@@ -471,19 +431,7 @@
     }
     acceptInput(canvas.value)
     canvas.setSelectionRange(edit.start + edit.from, edit.start + edit.to, selection.direction)
-    syncSlash(true)
     queuePosition()
-  }
-
-  function syncSlash(edited = false) {
-    if (edited) dismissed = false
-    const next = !!canvas && !dismissed && !commandDraft && !inline && !composing && document.activeElement === canvas
-      && !canvas.matches(':disabled')
-      && canvas.selectionStart === canvas.selectionEnd ? slashAt(canvas.value, canvas.selectionEnd) : null
-    if ((next || slash) && (next?.start !== slash?.start || next?.text !== slash?.text)) {
-      slash = next
-      active = 0
-    }
   }
 
   function caretRect(offset: number) {
@@ -509,52 +457,25 @@
     const pane = canvas.closest('.writing-pane')
     if (!rect || !pane) return
     const bounds = pane.getBoundingClientRect()
-    const dock = pane.querySelector('.inline-pill')?.getBoundingClientRect()
     const top = bounds.top + 10
-    const bottom = (dock?.top ?? bounds.bottom) - 12
+    const bottom = bounds.bottom - 12
     if (rect.bottom > bottom) pane.scrollTop += rect.bottom - bottom
     else if (rect.top < top) pane.scrollTop -= top - rect.top
   }
 
-  function caretAnchor(offset: number) {
-    const rect = caretRect(offset)
-    if (!canvas || !rect) return null
-    const top = rect.top - canvas.scrollTop
-    const bottom = rect.bottom - canvas.scrollTop
-    const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
-    if (!rect.height || bottom < (pane?.top ?? 0) || top > (pane?.bottom ?? viewportHeight)) return null
-    return { x: rect.x - canvas.scrollLeft, top, bottom }
-  }
-
-  function pick(index: number) {
-    const item = items[index]
-    if (!item || item.disabled) return
-    if (commandDraft) {
-      if (provider) {
-        commandDraft.model = item.token === 'default' ? '' : item.token
-      } else {
-        commandDraft.harness = providers.find(itemProvider => itemProvider.token === item.token)?.id ?? null
-        commandDraft.model = null
-      }
-      if (!picking) commandDraft.text = ''
-      picking = null
-      active = -1
-      promptInput.focus()
-      return
-    }
-    if (!slash) return
-    const { start, end } = slash
-    const block = commandMatches[index]
+  // Inserts a Markdown block or runs a plugin command at the caret the slip was opened on.
+  async function runBlockCommand(token: string) {
+    const at = slip?.caret
+    if (at === undefined || slipBusy) return
+    dropSlip()
+    await editAt(at)
+    if (!editing || !canvas?.isConnected || document.activeElement !== canvas) return
+    const start = canvas.selectionStart
+    const end = canvas.selectionEnd
+    const block = blockCommands.find(item => item.token === token)
     if (!block) {
-      const command = pluginMatches[index - commandMatches.length]
-      if (!command) return
-      // Remove the typed token, then let the plugin act at the caret.
-      replaceText({ start, end, text: '', from: 0, to: 0 })
-      plugins.runSlashCommand(command)
-      return
-    }
-    if (block.token === 'ai' || block.token === 'imagine') {
-      beginCommand(slash, block.token === 'imagine' ? 'imagine' : 'insert')
+      const command = plugins.slashCommands.find(item => item.token === token)
+      if (command) plugins.runSlashCommand(command)
       return
     }
     if ('media' in block) {
@@ -591,7 +512,7 @@
   }
 
   function canImportMedia() {
-    return !!canvas?.isConnected && !canvas.matches(':disabled') && !composing && !inline
+    return !!canvas?.isConnected && !canvas.matches(':disabled') && !composing && !slip
   }
 
   async function insertMedia(start: number, end: number, load: () => Promise<string[]>) {
@@ -639,7 +560,7 @@
     const transfer = event.dataTransfer
     if (transfer?.types.includes('Files')) {
       event.preventDefault()
-      transfer.dropEffect = !disabled && !inline && !composing && !importingMedia ? 'copy' : 'none'
+      transfer.dropEffect = !disabled && !slipBusy && !composing && !importingMedia ? 'copy' : 'none'
     }
   }
 
@@ -667,218 +588,143 @@
     }))
   }
 
-  function slashKey(event: KeyboardEvent) {
-    const usable = items.map((item, index) => item.disabled ? -1 : index).filter(index => index >= 0)
-    if (usable.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      event.preventDefault()
-      const current = usable.indexOf(activeItem)
-      const next = event.key === 'ArrowDown' ? (current + 1) % usable.length
-        : current <= 0 ? usable.length - 1 : current - 1
-      active = usable[next]
-      return true
+  function openSlip(next: { kind: ScopeKind; start: number; end: number; caret: number; fromCanvas?: boolean; slash?: boolean },
+    initial = '') {
+    if (disabled || composing || importingMedia || slipBusy) return
+    dropSlip()
+    endEdit()
+    window.getSelection()?.removeAllRanges()
+    const source = body
+    const all = markdownBlocks(source, references)
+    const inside = next.kind === 'line' ? undefined : all.find(item => item.start <= next.start && item.end >= next.end)
+    const block = next.kind === 'line' ? undefined : inside ?? all.find(item => item.end > next.start)
+    slip = {
+      source, kind: next.kind, caret: next.caret, inBlock: !!inside, initial,
+      scope: { start: next.start, end: next.end, text: source.slice(next.start, next.end) },
+      block: block?.start ?? null, fromCanvas: !!next.fromCanvas, slash: !!next.slash,
     }
-    const choice = activeItem
-    if (choice >= 0 && (event.key === 'Tab' || event.key === 'Enter')) {
-      event.preventDefault()
-      if (!event.repeat) pick(choice)
-      return true
-    }
-    return false
+    slipSession++
+    pageSelection = null
   }
 
-  function beginCommand(trigger: NonNullable<typeof slash>, action: 'insert' | 'imagine') {
-    const { start, end } = trigger
-    const position = caretAnchor(start) ?? slashAnchor
-    if (!position) return
-    const image = action === 'imagine'
-    if (image && assistant.harnesses && !assistant.defaultImageProvider) {
-      replaceText({ start, end, text: '', from: 0, to: 0 })
-      onsetup()
-      return
-    }
-    const before = canvas.value
-    commandDraft = { action, text: '', offset: start, harness: null, model: null,
-      source: before.slice(0, start) + before.slice(end), anchor: position }
-    picking = null
-    active = -1
-    commandError = ''
-    replaceText({ start, end, text: '', from: 0, to: 0 })
+  function dropSlip() {
+    slip = null
+    slipReview = null
+    slipBusy = false
   }
 
-  function updateCommand(text: string) {
-    if (!commandDraft) return
-    const draft = commandDraft
-    picking = null
-    commandError = ''
-    active = -1
-    let input = text.trimStart()
-    const image = draft.action === 'imagine'
-    const alias = firstCommandToken(input, true)?.toLowerCase()
-    const typedProvider = !draft.harness && (image ? imageProviders : providers).find(item => item.token === alias &&
-      (image ? assistant.imageAvailable(item.id) : assistant.available(item.id)))
-    if (typedProvider) {
-      draft.harness = typedProvider.id
-      input = input.slice(typedProvider.token.length).trimStart()
-    }
-    if (draft.harness && draft.model === null) {
-      const token = firstCommandToken(input, true)
-      const model = token && typedModel(draft.harness, token, image)
-      if (model) {
-        draft.model = model.id
-        input = input.slice(token.length).trimStart()
-      }
-    }
-    draft.text = input
-    if (promptInput.value !== input) promptInput.value = input
-  }
-
-  function typedModel(harness: HarnessId, token: string, image: boolean) {
-    const choices = [{ id: '' }, ...(image ? assistant.imageModelChoices(harness) : assistant.modelChoices(harness))]
-    const discovered = choices.find(item => (item.id || 'default').toLowerCase() === token.toLowerCase())
-    if (discovered) return discovered
-    if (harness === 'openrouter') {
-      if (!image && /^[a-z\d][a-z\d._-]*\/[a-z\d][a-z\d._:-]*$/i.test(token)) return { id: token }
-      return
-    }
-    // A model can be used before the CLI catalog refreshes.
-    const modelName = /^(?:gemini-|gpt-|claude-|o[1-9](?:-|$))[a-z0-9._:/-]*(?:\[1m\])?$/i
-    if (modelName.test(token)) return { id: token }
-  }
-
-  function changeChoice(choice: 'provider' | 'model') {
-    if (!commandDraft) return
-    if (choice === 'provider') commandDraft.harness = null
-    commandDraft.model = null
-    picking = choice
-    active = -1
-    promptInput.focus()
-  }
-
-  function closeCommand(restoreFocus: boolean) {
-    if (!commandDraft) return
-    const { offset, source } = commandDraft
-    commandDraft = null
-    if (restoreFocus && canvas?.isConnected && !canvas.matches(':disabled')) {
-      canvas.focus({ preventScroll: true })
-      if (canvas.value === source) canvas.setSelectionRange(offset, offset)
-    }
-    void checkBlur()
-  }
-
-  function focusCommand(node: HTMLInputElement) {
-    void tick().then(() => { if (node.isConnected) node.focus({ preventScroll: true }) })
-  }
-
-  function commandKey(event: KeyboardEvent) {
-    if (event.isComposing) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      closeCommand(true)
-      return
-    }
-    if (event.key === 'Backspace' && commandDraft && !commandDraft.text &&
-        (commandDraft.model !== null || commandDraft.harness)) {
-      event.preventDefault()
-      changeChoice(commandDraft.model !== null ? 'model' : 'provider')
-      return
-    }
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || slashKey(event)) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      if (!event.repeat) void launchAI()
-    }
-  }
-
-  function closeCommandOnEscape(event: KeyboardEvent) {
-    if (event.key === 'Escape') commandKey(event)
-  }
-
-  async function launchAI() {
-    const draft = commandDraft
-    if (!draft || launching || inline || !draft.text.trim()) return
-    if (!editing || canvas?.value !== draft.source) {
-      commandError = t('inlineSelectionChanged')
-      return
-    }
-    launching = true
-    const { text, source } = draft
-    try {
-      const image = draft.action === 'imagine'
-      if (!assistant.harnesses || (image && !assistant.defaultImageProvider)) await assistant.detect()
-      const alias = firstCommandToken(text)?.toLowerCase()
-      const typedProvider = !draft.harness && (image ? imageProviders : providers).find(item => item.token === alias)
-      const requested = draft.harness ?? (typedProvider ? typedProvider.id : undefined)
-      const harness = image
-        ? requested && assistant.imageAvailable(requested) ? requested : assistant.defaultImageProvider
-        : requested ?? assistant.defaultProvider
-      if (!sameTrigger()) return
-      if (!harness || !(image ? assistant.imageAvailable(harness) : assistant.available(harness))) {
-        closeCommand(false)
-        onsetup()
+  /** Opens the actions on the selection, the paragraph being typed, or the empty line at the caret. */
+  function openFromCanvas(slash = false) {
+    if (!editing || !canvas?.isConnected || canvas.matches(':disabled')) return
+    const local = readSelection(canvas)
+    const offset = editing.start
+    const text = canvas.value
+    if (!slash && local.start !== local.end) {
+      const scope = trimScope(text, local.start, local.end)
+      if (scope.end > scope.start) {
+        openSlip({ kind: 'selection', start: offset + scope.start, end: offset + scope.end, caret: offset + scope.end, fromCanvas: true })
         return
       }
-      if (requested && (image ? assistant.imageAvailable(requested) : assistant.available(requested))) {
-        await assistant.discover(requested)
-      }
-      if (!sameTrigger()) return
-      let prompt = (typedProvider ? text.slice(typedProvider.token.length) : text).trim()
-      let model = draft.model
-      if (model === null && requested) {
-        const token = firstCommandToken(prompt)
-        const match = token && typedModel(requested, token, image)
-        if (match) {
-          model = match.id
-          prompt = prompt.slice(token.length).trimStart()
-        }
-      }
-      if (!prompt) {
-        draft.harness = harness
-        draft.model = requested === harness ? model : null
-        draft.text = ''
-        return
-      }
-      if (!editing) return
-      const offset = editing.start + draft.offset
-      const caret: TextSelection = { start: offset, end: offset, text: '', direction: 'none' }
-      inline = { command: { action: draft.action, harness, instruction: prompt,
-        model: (requested === harness ? model : null) ??
-          (image ? assistant.selectedImageModel(harness) : assistant.selectedModel(harness)) },
-        source: body, caret }
-      closeCommand(true)
-    } finally {
-      launching = false
     }
-
-    function sameTrigger() {
-      return !!canvas?.isConnected && commandDraft === draft && commandDraft?.text === text &&
-        !canvas.matches(':disabled') && canvas.value === source
+    if (slash || slashOpensActions(text, local.end, local.end, false)) {
+      const at = offset + local.end
+      openSlip({ kind: 'line', start: at, end: at, caret: at, fromCanvas: true, slash })
+      return
     }
+    const scope = trimScope(text, 0, text.length)
+    openSlip({ kind: 'paragraph', start: offset + scope.start, end: offset + scope.end, caret: offset + local.end, fromCanvas: true })
   }
 
-  function openSelectionAI() {
-    if (inline || launching || composing || importingMedia || canvas.matches(':disabled')) return
-    const caret = readSelection(canvas)
-    if (caret.start === caret.end) return
-    positionBubble()
-    if (anchor) selectionAI = { source: canvas.value, caret }
+  /** Opens the actions on a rendered block, or on the words selected in it. */
+  function openFromBlock(block: BlockRange & { raw: string }) {
+    const selected = pageSelection?.block === block.start ? pageSelection : null
+    if (selected) {
+      openSlip({ kind: 'selection', start: block.start + selected.start, end: block.start + selected.end,
+        caret: block.start + selected.end })
+      return
+    }
+    const scope = trimScope(block.raw, 0, block.raw.length)
+    if (scope.end === scope.start) openSlip({ kind: 'line', start: block.end, end: block.end, caret: block.end })
+    else openSlip({ kind: 'paragraph', start: block.start + scope.start, end: block.start + scope.end, caret: block.end })
+  }
+
+  function actionsShortcut(event: KeyboardEvent) {
+    if (!isActionsShortcut(event) || event.defaultPrevented || disabled || !writingBody?.offsetParent) return
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const field = target.closest('input, textarea, select, [contenteditable]')
+    if (target.closest('dialog, [popover], .context-menu') || (field && field !== canvas) ||
+        !(writingBody.contains(target) || target === document.body)) return
+    event.preventDefault()
+    if (event.repeat || slip) return
+    if (target === canvas) return openFromCanvas()
+    const all = blocks.filter(item => item !== null)
+    const start = Number(target.closest<HTMLElement>('.writing-preview[data-block-start]')?.dataset.blockStart
+      ?? pageSelection?.block ?? NaN)
+    const remembered = lastSelection
+    const block = all.find(item => item.start === start)
+      ?? (editing && canvas?.isConnected ? undefined : all.find(item => remembered?.body === body
+        && item.start <= remembered.start && item.end >= remembered.start) ?? all[0])
+    if (block) openFromBlock(block)
+    else if (editing && canvas?.isConnected) openFromCanvas()
+    else openSlip({ kind: 'line', start: body.length, end: body.length, caret: body.length })
+  }
+
+  async function editAt(start: number, end = start) {
+    const block = markdownBlocks(body, references).find(item => item.start <= start && item.end >= end)
+    if (block) await editBlock(block, start - block.start, end - block.start)
+    else await startEmptyBlock(Math.min(start, body.length))
+  }
+
+  async function closeSlip(applied: boolean, refocus: boolean) {
+    const closed = slip
+    if (!closed) return
+    dropSlip()
+    if (applied) documentText = value
+    if (!refocus) return
+    await tick()
+    if (applied || !closed.fromCanvas) {
+      const block = markdownBlocks(body, references).find(item => item.end >= closed.scope.start)
+      if (block) await focusBlock(block.start)
+      else await startEmptyBlock()
+      return
+    }
+    if (closed.kind === 'selection') await editAt(closed.scope.start, closed.scope.end)
+    else await editAt(closed.caret)
+    if (closed.slash && editing) literalSlash = { offset: closed.caret, body }
+  }
+
+  // The text changed under a finished review. Open the actions again on the same place.
+  function reopenSlip(instruction: string) {
+    const closed = slip
+    if (!closed) return
+    dropSlip()
+    const all = markdownBlocks(body, references)
+    const block = all.find(item => item.start <= closed.scope.start && item.end > closed.scope.start) ?? all.at(-1)
+    if (closed.kind === 'line' || !block) {
+      const at = Math.min(closed.caret, body.length)
+      openSlip({ kind: 'line', start: at, end: at, caret: at }, instruction)
+      return
+    }
+    const scope = trimScope(block.raw, 0, block.raw.length)
+    openSlip({ kind: 'paragraph', start: block.start + scope.start, end: block.start + scope.end, caret: block.end }, instruction)
   }
 
   /** Inserts text at the caret through the native editing path so Undo keeps working. */
   function insertAtCaret(text: string) {
-    if (readOnly || composing || canvas.matches(':disabled')) return
+    if (composing || canvas.matches(':disabled')) return
     canvas.focus({ preventScroll: true })
     if (!document.execCommand('insertText', false, text)) {
       const { start, end } = readSelection(canvas)
       canvas.setRangeText(text, start, end, 'end')
       acceptInput(canvas.value)
-      syncSlash(true)
     }
   }
 
   function canvasMenu(event: MouseEvent) {
     const selection = readSelection(canvas)
     const selected = selection.start !== selection.end
-    const editable = !readOnly && !canvas.matches(':disabled') && !inline
+    const editable = !canvas.matches(':disabled')
     const restore = () => {
       canvas.focus({ preventScroll: true })
       canvas.setSelectionRange(selection.start, selection.end, selection.direction)
@@ -905,10 +751,10 @@
         { label: t('italic'), icon: Italic, shortcut: command + 'I', run: () => { restore(); formatText('italic') } },
         { label: t('highlight'), icon: Highlighter, shortcut: command + shift + 'H', run: () => { restore(); formatText('highlight') } },
         'divider',
-        { label: 'Ask AI', icon: Sparkles, shortcut: command + 'J', run: async () => { restore(); await tick(); openSelectionAI() } },
+        { label: 'Actions', icon: PenLine, shortcut: command + 'K', run: () => { restore(); openFromCanvas() } },
       ] satisfies MenuEntry[] : []),
       ...(editable && !selected ? [
-        { label: 'Insert command', icon: Slash, shortcut: '/', run: () => { restore(); insertAtCaret('/') } },
+        { label: 'Actions', icon: PenLine, shortcut: command + 'K', run: () => { restore(); openFromCanvas() } },
       ] satisfies MenuEntry[] : []),
     ], () => void checkBlur())
   }
@@ -927,114 +773,38 @@
     ])
   }
 
-  function closeSelectionAI(restoreFocus: boolean) {
-    if (!selectionAI) return
-    const { caret, source } = selectionAI
-    selectionAI = null
-    if (restoreFocus && canvas?.isConnected && !canvas.hidden && !canvas.matches(':disabled')) {
-      canvas.focus({ preventScroll: true })
-      if (canvas.value === source) canvas.setSelectionRange(caret.start, caret.end, caret.direction)
-    }
-    queuePosition()
-  }
-
-  async function runSelectionAI(action: SelectionAction, choice?: AIChoice) {
-    const target = selectionAI
-    if (!target || launching || inline || (action.action === 'translate' && !target.caret.text.trim())) return
-    const isCurrent = () => selectionAI === target && !!canvas?.isConnected
-      && !canvas.matches(':disabled') && canvas.value === target.source
-    launching = selectionPending = true
-    try {
-      if (!assistant.defaultProvider) await assistant.detect()
-      const harness = choice?.harness ?? assistant.defaultProvider
-      if (!isCurrent()) return
-      if (!harness || !assistant.available(harness)) {
-        closeSelectionAI(true)
-        onsetup()
-        return
-      }
-      if (assistant.preference.models[harness]) await assistant.discover(harness)
-      if (!isCurrent()) return
-      closeSelectionAI(true)
-      if (!editing) return
-      const { caret } = target
-      inline = { command: { ...action, harness, model: choice?.model ?? assistant.selectedModel(harness) }, source: body,
-        caret: { ...caret, start: editing.start + caret.start, end: editing.start + caret.end } }
-    } finally {
-      launching = selectionPending = false
-    }
-  }
-
-  function selectionEscape(event: KeyboardEvent) {
+  function bubbleEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.isComposing || !bubble?.contains(document.activeElement)) return
     event.preventDefault()
     event.stopPropagation()
-    if (selectionAI) closeSelectionAI(true)
-    else {
-      canvas.focus({ preventScroll: true })
-      anchor = null
-    }
-  }
-
-  async function streamInline(next: string, offset: number) {
-    if (!inline || !editing) return
-    editing = { start: editing.start, end: editing.end + next.length - body.length }
-    inlineBody = next
-    const local = offset - editing.start
-    await tick()
-    if (imagePreview || inlineBody !== next || !canvas?.isConnected) return
-    canvas.setSelectionRange(local, local)
-    revealCaret()
-  }
-
-  async function closeInline(kept: boolean) {
-    if (!inline || !editing) return
-    const imageOffset = inline.command.action === 'imagine' ? inline.caret.start : null
-    const local = readSelection(canvas)
-    const caret = kept
-      ? { ...local, start: editing.start + local.start, end: editing.start + local.end }
-      : inline.caret
-    documentText = value
-    inline = null
-    inlineBody = null
-    inlineEditable = false
-    if (kept && imageOffset !== null) {
-      const imageStart = imageOffset + (body.slice(imageOffset).match(/^\s*/)?.[0].length ?? 0)
-      await focusBlock(imageStart)
-      return
-    }
-    const block = markdownBlocks(body, references).find(item => item.start <= caret.start && item.end >= caret.end)
-    if (block) await editBlock(block, caret.start - block.start, caret.end - block.start, caret.direction)
-    else await startEmptyBlock(Math.min(caret.end, body.length))
+    canvas.focus({ preventScroll: true })
+    anchor = null
   }
 
   function positionBubble() {
-    const start = selectionAI?.caret.start ?? canvas?.selectionStart
-    const end = selectionAI?.caret.end ?? canvas?.selectionEnd
+    const start = canvas?.selectionStart
+    const end = canvas?.selectionEnd
     const focus = document.activeElement
-    if (!canvas || canvas.hidden || canvas.matches(':disabled') || composing || importingMedia || inline
-        || (focus !== canvas && !bubble?.contains(focus)) || start === end || (selectionAI && canvas.value !== selectionAI.source)) {
-      closeSelectionAI(false)
+    const node = measure?.firstChild
+    if (!canvas?.isConnected || canvas.matches(':disabled') || composing || importingMedia || slip
+        || (focus !== canvas && !bubble?.contains(focus)) || start === end || !(node instanceof Text) || node.length < end) {
       anchor = null
-      return
-    }
-    const node = measure.firstChild
-    if (!(node instanceof Text) || node.length < end) {
-      closeSelectionAI(false)
-      anchor = null
+      selectionTop = null
       return
     }
     const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
     const range = document.createRange()
     range.setStart(node, start)
     range.setEnd(node, end)
-    const rects = [...range.getClientRects()].map(rect => new DOMRect(
+    const all = [...range.getClientRects()].filter(rect => rect.width > 0)
+    // The margin mark follows the first selected line.
+    const origin = canvas.parentElement!.getBoundingClientRect().top
+    selectionTop = all[0] ? all[0].top - origin + (all[0].height - 22) / 2 : null
+    const rects = all.map(rect => new DOMRect(
       rect.left - canvas.scrollLeft, rect.top - canvas.scrollTop, rect.width, rect.height,
-    )).filter(rect => rect.width > 0 &&
-      rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight))
+    )).filter(rect => rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight))
     const first = rects[0]
     if (!first) {
-      closeSelectionAI(false)
       anchor = null
       return
     }
@@ -1044,24 +814,39 @@
     anchor = { x: (left + right) / 2, top: first.top, bottom: first.bottom }
   }
 
+  // Words selected in a rendered block move its margin mark beside them.
+  function trackPageSelection() {
+    const selection = window.getSelection()
+    let next: typeof pageSelection = null
+    if (selection && !selection.isCollapsed && selection.rangeCount && !slip && writingBody) {
+      const range = selection.getRangeAt(0)
+      const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)
+        ?.closest<HTMLElement>('.writing-preview[data-block-start]')
+      const element = owner(range.startContainer)
+      if (element && element === owner(range.endContainer) && writingBody.contains(element)) {
+        const start = Number(element.dataset.blockStart)
+        const block = blocks.find(item => item?.start === start)
+        const found = block ? locateSelection(block.raw, selection.toString()) : null
+        const rect = range.getClientRects()[0]
+        if (found && rect) {
+          next = { block: start, ...found, top: rect.top - element.getBoundingClientRect().top + (rect.height - 22) / 2 }
+        }
+      }
+    }
+    if (next?.block !== pageSelection?.block || next?.start !== pageSelection?.start || next?.end !== pageSelection?.end
+        || next?.top !== pageSelection?.top) pageSelection = next
+  }
+
   function queuePosition() {
     if (frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
-      syncSlash()
-      slashAnchor = slash ? caretAnchor(slash.end) : null
-      if (commandDraft) {
-        const position = caretAnchor(commandDraft.offset)
-        if (position) commandDraft.anchor = position
-      }
       positionBubble()
+      trackPageSelection()
     })
   }
 
   onMount(() => {
-    function closeFromOutside(event: PointerEvent) {
-      if (selectionAI && (!bubble || !event.composedPath().includes(bubble))) closeSelectionAI(false)
-    }
     const observer = new ResizeObserver(queuePosition)
     observer.observe(writingBody)
     const detachBridge = editorBridge.attach({
@@ -1069,10 +854,8 @@
       getSelection: pluginSelection,
       replaceRange: pluginReplace,
     })
-    window.addEventListener('pointerdown', closeFromOutside, true)
     window.addEventListener('scroll', queuePosition, true)
     return () => {
-      window.removeEventListener('pointerdown', closeFromOutside, true)
       window.removeEventListener('scroll', queuePosition, true)
       observer.disconnect()
       detachBridge()
@@ -1089,24 +872,31 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={selectionEscape} />
-<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
+<svelte:document onselectionchange={queuePosition} onkeydown={bubbleEscape} />
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={actionsShortcut} />
 
+
+{#snippet mark(selected: boolean, top: number | null, line: boolean, open: () => void)}
+  <button type="button" class="margin-mark" class:selected tabindex="-1" style:top={top === null ? undefined : top + 'px'}
+    aria-label={selected ? 'Selection actions' : line ? 'New line actions' : 'Paragraph actions'}
+    title={(selected ? 'Selection actions' : 'Actions') + ' (' + command + 'K)'} aria-keyshortcuts="Meta+K Control+K"
+    disabled={disabled || slipBusy} onpointerdown={event => event.preventDefault()}
+    onmousedown={event => event.preventDefault()} onclick={event => { event.stopPropagation(); open() }}>
+    {#if line}<Plus size={15} strokeWidth={1.9} />{:else}<PenLine size={14} strokeWidth={1.9} />{/if}
+  </button>
+{/snippet}
 
 {#snippet activeBlock()}
-  <div class="grow-text writing-input" data-block={activeKind} dir={activeBlockDirection} hidden={imagePreview}>
+  <div class="grow-text writing-input" data-block={activeKind} dir={activeBlockDirection}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
-    <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '\u200b'}</div>
+    <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '​'}</div>
     <textarea
       bind:this={canvas}
       class="thaana-canvas"
       aria-label={label ?? t('writingCanvas')}
-      aria-controls={showSlash && !commandDraft ? menuId : undefined}
-      aria-activedescendant={showSlash && !commandDraft && activeItem >= 0 ? menuId + '-' + activeItem : undefined}
       dir={activeBlockDirection}
       lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
-      readonly={readOnly}
       value={displayed}
       onbeforeinput={beforeInput}
       oninput={input}
@@ -1124,44 +914,42 @@
       oncompositionend={() => {
         composing = false
         acceptInput(canvas.value)
-        syncSlash(true)
         void checkBlur()
       }}
     ></textarea>
-    {#if anchor && !inline}
-      <div class="format-bubble" class:selection-ai={selectionAI} role="group" aria-label={t(selectionAI ? 'selectionAI' : 'formatText')}
+    {@render mark(selectionTop !== null, selectionTop, !displayed.trim(), () => openFromCanvas())}
+    {#if anchor}
+      <div class="format-bubble" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
         style:top={Math.max(8, Math.min(
           anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
         onfocusout={checkBlur}>
-        {#if selectionAI}
-          <SelectionAI pending={selectionPending} onrun={(action, choice) => void runSelectionAI(action, choice)} />
-        {:else}
-          {#each tools as tool (tool.id)}
-            {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
-            <button class="ghost icon" type="button" aria-label={tool.label} title={description}
-              onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}>
-              <tool.icon size={15} strokeWidth={1.75} />
-            </button>
-          {/each}
-          <button class="ghost selection-ai-trigger" type="button" title={t('editSelectionAI') + ' (' + command + 'J)'}
-            aria-keyshortcuts="Meta+J Control+J" onpointerdown={event => event.preventDefault()} onclick={openSelectionAI}>
-            <Sparkles size={15} strokeWidth={1.75} /> AI
+        {#each tools as tool (tool.id)}
+          {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
+          <button class="ghost icon" type="button" aria-label={tool.label} title={description}
+            onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}>
+            <tool.icon size={15} strokeWidth={1.75} />
           </button>
-          {#each plugins.selectionActions as action (action.key)}
-            <button class="ghost plugin-action" type="button" title={action.title || action.label}
-              onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>
-          {/each}
-        {/if}
+        {/each}
+        {#each plugins.selectionActions as action (action.key)}
+          <button class="ghost plugin-action" type="button" title={action.title || action.label}
+            onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>
+        {/each}
       </div>
     {/if}
   </div>
-  {#if imagePreview}
-    <div class="writing-preview">
-      <MarkdownContent text={displayed} direction={activeBlockDirection} vaultMedia />
-    </div>
+{/snippet}
+
+{#snippet slipSurface()}
+  {#if slip}
+    {#key slipSession}
+      <InlineSlip bind:this={slipView} {documentId} target={slip} {body} blocks={slipBlocks}
+        bind:review={slipReview} bind:busy={slipBusy} {onsetup} {ondesign}
+        onclose={(applied, refocus) => void closeSlip(applied, refocus)}
+        onblock={token => void runBlockCommand(token)} onreopen={reopenSlip} />
+    {/key}
   {/if}
 {/snippet}
 
@@ -1169,95 +957,55 @@
 <div class="writing-body" bind:this={writingBody} dir={resolvedDocumentDirection}
   lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}>
   {#each blocks as block, index (block ? index : 'active-' + editSession)}
+    {#if index === slipIndex}{@render slipSurface()}{/if}
     {#if block}
       {@const blockDirection = explicitDirection === 'auto'
         ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
         : explicitDirection}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-      <div class="writing-preview" data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || inline ? -1 : 0}
-        aria-label={t('editBlock')} onpointerdown={event => {
-          if (editing && !interactive(event.target)) event.preventDefault()
-        }}
-        onclick={event => clickBlock(event, block)} onkeydown={event => {
-          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-            event.preventDefault()
-            void editBlock(block, block.raw.length)
-          }
-        }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-        <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
-      </div>
+      {#if slip && slip.block === block.start && slip.source === body}
+        <!-- The text the open slip works on. Its diff shows here, in the page. -->
+        <div class="writing-preview writing-target" data-block-start={block.start} data-block={blockKind(block.token)}>
+          {#if slip.inBlock && (reviewParts || slip.kind === 'selection')}
+            <div class="target-text" dir={blockDirection}>{body.slice(block.start, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
+              aria-label={(part.del ? 'Replace “' + part.del + '” with “' + part.ins + '”. ' : 'Add “' + part.ins + '”. ') + (kept ? 'Kept' : 'Reverted') + '. Press to toggle.'}
+              onclick={() => slipView?.toggle(part.index)} onkeydown={event => {
+                if ((event.key === 'Enter' || event.key === ' ') && !event.isComposing && !event.metaKey && !event.ctrlKey) {
+                  event.preventDefault()
+                  slipView?.toggle(part.index)
+                }
+              }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, block.end)}</div>
+          {:else}
+            <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
+          {/if}
+        </div>
+      {:else}
+        {@const selected = pageSelection?.block === block.start ? pageSelection : null}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
+        <div class="writing-preview" data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
+          aria-label={t('editBlock')} onpointerdown={event => {
+            if (editing && !interactive(event.target)) event.preventDefault()
+          }}
+          onclick={event => clickBlock(event, block)} onkeydown={event => {
+            if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+              event.preventDefault()
+              void editBlock(block, block.raw.length)
+            }
+          }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
+          <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
+          {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
+        </div>
+      {/if}
     {:else}
       {@render activeBlock()}
     {/if}
   {/each}
+  {#if slipIndex === blocks.length}{@render slipSurface()}{/if}
   <button class="writing-append ghost" type="button" aria-label={t('appendBlock')}
-    disabled={disabled || !!inline} onclick={() => void startEmptyBlock()}
+    disabled={disabled || slipBusy} onclick={() => void startEmptyBlock()}
     ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>
 </div>
 
-{#if inline}
-  <InlineReview {documentId} command={inline.command} selection={inline.caret}
-    source={inline.source} preview={inlineBody} bind:editable={inlineEditable}
-    onstream={streamInline} onclose={closeInline} />
-{/if}
 {#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
-
-
-{#snippet commandBar()}
-  <div class="slash-command"
-    role="group" aria-label={imagine ? 'Generate image' : t('aiCommand')} onfocusout={event => {
-    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) closeCommand(false)
-  }}>
-    {#if imagine}
-      <span class="chip ai-chip"><ImagePlus size={13} strokeWidth={1.75} /> Imagine</span>
-    {:else}
-      <span class="chip ai-chip"><Sparkles size={13} strokeWidth={1.75} /> AI</span>
-    {/if}
-    {#if provider}
-      <button class="chip" type="button" title={t('changeProvider')} onmousedown={event => event.preventDefault()}
-        onkeydown={closeCommandOnEscape} onclick={() => changeChoice('provider')}>
-        {provider.token}
-      </button>
-      {#if commandDraft?.model != null}
-        <button class="chip model-chip" type="button" title={commandDraft.model || 'Change model'}
-          aria-label={'Change model: ' + (commandDraft.model || 'Default')}
-          onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
-          onclick={() => changeChoice('model')}>
-          {commandDraft.model || 'Default'}
-        </button>
-      {/if}
-    {:else if imagine && defaultImageProvider && picking !== 'provider'}
-      <button class="chip implicit" type="button" title={t('chooseProvider')}
-        onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
-        onclick={() => changeChoice('provider')}>
-        {defaultImageProvider.label} · {assistant.selectedImageModel(defaultImageProvider.id) || 'Default'}
-      </button>
-    {:else if !imagine && defaultProvider && picking !== 'provider'}
-      <button class="chip implicit" type="button" title={t('chooseProvider')}
-        onmousedown={event => event.preventDefault()} onkeydown={closeCommandOnEscape}
-        onclick={() => changeChoice('provider')}>
-        {defaultProvider.token} · {assistant.selectedModel(defaultProvider.id) || 'Default'}
-      </button>
-    {/if}
-    <input bind:this={promptInput} aria-label={imagine ? 'Image prompt' : t('aiPrompt')}
-      placeholder={imagine ? 'Describe an image' : t('writePrompt')}
-      dir={imagine ? 'ltr' : 'auto'} spellcheck="false" autocomplete="off" value={commandDraft?.text ?? ''}
-      role="combobox" aria-autocomplete="list" aria-expanded={!!items.length}
-      aria-controls={items.length ? menuId : undefined}
-      aria-activedescendant={activeItem >= 0 ? menuId + '-' + activeItem : undefined}
-      use:focusCommand oninput={event => updateCommand(event.currentTarget.value)} onkeydown={commandKey} />
-    <button type="button" class="primary send" aria-label={imagine ? 'Generate image' : t('sendPrompt')}
-      title={imagine ? 'Generate image' : t('sendPrompt')}
-      onmousedown={event => event.preventDefault()} disabled={!commandDraft?.text.trim()}
-      onkeydown={closeCommandOnEscape} onclick={() => void launchAI()}>↵</button>
-  </div>
-  {#if commandError}<p class="error command-error" role="alert">{commandError}</p>{/if}
-{/snippet}
-
-{#if showSlash && menuAnchor}
-  <SlashMenu id={menuId} {items} active={activeItem} anchor={menuAnchor}
-    {viewportWidth} {viewportHeight} {hint} commandBar={commandDraft ? commandBar : undefined} onpick={pick} />
-{/if}
 
 <style>
   /* Selection toolbar: a sleek 32px pill. */
@@ -1284,73 +1032,87 @@
     color: var(--muted);
   }
   .format-bubble > button:hover:not(:disabled) { color: var(--ink); }
-  .format-bubble > .selection-ai-trigger {
-    position: relative;
-    inline-size: auto;
-    gap: 5px;
-    margin-inline-start: 5px;
-    padding-inline: 8px 10px;
-    color: var(--accent);
-    font-size: var(--fs-13);
-    font-weight: 600;
-  }
-  .format-bubble > .selection-ai-trigger:hover:not(:disabled) { color: var(--accent); background: var(--accent-tint); }
-  .format-bubble > .selection-ai-trigger::before {
-    content: '';
-    position: absolute;
-    inset-block: 7px;
-    inset-inline-start: -4px;
-    inline-size: 1px;
-    background: var(--line);
-  }
   .format-bubble > .plugin-action { inline-size: auto; padding-inline: 8px; font-size: var(--fs-13); }
-  .format-bubble.selection-ai:popover-open {
-    flex-flow: column nowrap;
-    align-items: stretch;
-    gap: 0;
-    inline-size: min(24rem, calc(100vw - 16px));
-    max-block-size: min(22rem, calc(100vh - 16px));
-    padding: 6px;
-  }
 
-  /* Inline AI command bar inside the slash menu. */
-  .slash-command {
-    display: flex;
-    align-items: center;
-    flex: none;
-    gap: 6px;
-    min-block-size: 40px;
-    padding: 4px 4px 4px 6px;
-    border-block-end: 1px solid var(--line);
-    margin-block-end: 4px;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    gap: 4px;
-    min-block-size: 22px;
-    padding: 0 7px;
+  /* Blocks are focusable so the keyboard can reach them. Focus shows as a rule
+     in the margin, never as a box drawn around the text. */
+  .writing-preview { position: relative; }
+  .writing-preview:is(:focus, :focus-visible) { outline: none; }
+  .writing-preview:focus-visible { border-radius: 0; box-shadow: inset 2px 0 0 var(--focus-ring); }
+  .writing-body[dir='rtl'] .writing-preview:focus-visible { box-shadow: inset -2px 0 0 var(--focus-ring); }
+  .writing-append:is(:focus, :focus-visible) { outline: none; }
+  .writing-append:focus-visible { background: linear-gradient(var(--focus-ring), var(--focus-ring)) no-repeat left top / 2px 1.6em; }
+  .writing-body[dir='rtl'] .writing-append:focus-visible { background-position: right top; }
+
+  /* Margin mark: one quiet handle per block. It moves beside a selection and
+     fills in. It sits in the margin, never on the text. */
+  .margin-mark {
+    position: absolute;
+    top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
+    left: -20px;
+    display: grid;
+    place-items: center;
+    inline-size: 20px;
+    block-size: 22px;
+    min-block-size: 0;
+    padding: 0;
     border: 0;
-    border-radius: var(--r-chip);
-    background: var(--surface);
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
     color: var(--muted);
-    font-size: var(--fs-12);
-    font-weight: 500;
-    white-space: nowrap;
+    font-size: inherit;
+    line-height: inherit;
+    opacity: .35;
+    cursor: pointer;
+    transition: opacity 120ms var(--ease), top 120ms var(--ease);
   }
-  button.chip:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); color: var(--ink); }
-  .ai-chip { background: var(--accent-tint); color: var(--accent); }
-  .chip:is(.model-chip, .implicit) {
-    display: block;
-    max-inline-size: 35%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 22px;
+  .writing-body[dir='rtl'] .margin-mark { left: auto; right: -20px; }
+  :is(.writing-preview, .writing-input):is(:hover, :focus-within) > .margin-mark { opacity: 1; }
+  .margin-mark:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) { opacity: 1; background: var(--accent-solid); color: #fff; }
+  .margin-mark:disabled { opacity: .18; cursor: default; }
+  /* Rendered headings carry their own top margin and line size. */
+  .writing-preview[data-block='h1'] { --mark-line: 2.4em; }
+  .writing-preview[data-block='h2'] { --mark-gap: 2.32em; --mark-line: 1.885em; }
+  .writing-preview[data-block='h3'] { --mark-gap: 1.56em; --mark-line: 1.68em; }
+  .writing-preview[data-block='h4'] { --mark-gap: 1.26em; --mark-line: 1.52em; }
+  .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h2'] { --mark-gap: .51em; }
+  .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h3'] { --mark-gap: .42em; }
+  .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h4'] { --mark-gap: .37em; }
+  .writing-preview:first-child { --mark-gap: 0em; }
+
+  /* The text an open slip works on, joined to the slip by a rule in the margin. */
+  .writing-target { border-radius: 0; box-shadow: inset 2px 0 0 var(--accent-solid); cursor: default; }
+  .writing-body[dir='rtl'] .writing-target { box-shadow: inset -2px 0 0 var(--accent-solid); }
+  .target-text { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
+  .target-text mark {
+    padding-block: 2px;
+    border-radius: 3px;
+    background: var(--accent-tint);
+    color: inherit;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
-  .implicit { color: var(--quiet); }
-  .slash-command input { flex: 1; min-inline-size: 0; min-block-size: 28px; padding-inline: 4px; border: 0; background: transparent; font-size: var(--fs-control); }
-  .send { flex: none; inline-size: 28px; min-block-size: 28px; padding: 0; border-radius: 8px; }
-  .command-error { margin: 4px 8px; font-size: var(--fs-12); }
-  .writing-input[hidden] { display: none; }
+  /* Each change is a toggle: kept, or reverted to the original words. */
+  .change { padding-block: 2px; border-radius: 4px; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .change:hover { background: var(--hover); }
+  .change:is(:focus, :focus-visible) { outline: none; }
+  .change:focus-visible { background: var(--hover); box-shadow: 0 0 0 2px var(--focus-ring); }
+  .change del { color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .change ins {
+    border-radius: 3px;
+    background: var(--success-tint);
+    color: var(--success);
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
+  }
+  .change[aria-pressed='false'] del { color: inherit; text-decoration: underline dotted; text-underline-offset: 5px; }
+  .change[aria-pressed='false'] ins { display: none; }
+  .change.added[aria-pressed='false'] ins { display: inline; background: transparent; color: var(--quiet); text-decoration: line-through; }
+
+  @media (prefers-reduced-motion: reduce) { .margin-mark { transition: none; } }
+  /* Marks belong to the editor and never reach paper. */
+  @media print { .margin-mark { display: none; } }
 </style>

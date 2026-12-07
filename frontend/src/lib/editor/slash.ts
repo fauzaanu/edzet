@@ -1,53 +1,5 @@
 export type CaretAnchor = { x: number; top: number; bottom: number }
 
-export function popoverPosition(anchor: CaretAnchor, width: number, height: number,
-  viewportWidth: number, viewportHeight: number) {
-  const margin = 8
-  const below = anchor.bottom + margin
-  const above = anchor.top - margin - height
-  const maxTop = viewportHeight - height - margin
-  return {
-    left: Math.max(margin, Math.min(anchor.x, viewportWidth - width - margin)),
-    top: Math.max(margin, Math.min(below > maxTop && above >= margin ? above : below, maxTop)),
-  }
-}
-
 export function showInTopLayer(node: HTMLElement) {
   node.showPopover()
-}
-
-export function slashAt(value: string, caret: number) {
-  const before = value.slice(caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1, caret)
-  const ai = /(?:^|\s)(\/(ai|imagine)[ \t]+)$/i.exec(before)
-  const command = /(?:^|\s)(\/(?:[a-z0-9][a-z0-9-]*)?)$/i.exec(before)
-  const match = ai ?? command
-  if (!match || (value[caret] && !/\s/.test(value[caret]))) return null
-  return { start: caret - match[1].length, end: caret, text: match[1],
-    action: ai ? ai[2].toLowerCase() === 'imagine' ? 'imagine' as const : 'insert' as const : null }
-}
-
-export function firstCommandToken(text: string, requireSpace = false) {
-  return (requireSpace ? /^(\S+)\s+/ : /^(\S+)/).exec(text)?.[1]
-}
-
-export function matchingModels<T extends { id: string }>(models: readonly T[], query: string) {
-  const words = query.toLowerCase().split(/[-_.:/]+/).filter(Boolean)
-  function score(id: string) {
-    id = (id || 'default').toLowerCase()
-    if (id === query.toLowerCase()) return 0
-    if (id.startsWith(query.toLowerCase())) return 1
-    let offset = 0
-    for (const word of words) {
-      const match = id.indexOf(word, offset)
-      if (match < 0) return Infinity
-      offset = match + word.length
-    }
-    // A bare separator is not a model query.
-    return words.length ? 2 + id.length : Infinity
-  }
-  if (!query) return [...models]
-  return models.map(item => ({ item, score: score(item.id) }))
-    .filter(match => Number.isFinite(match.score))
-    .sort((a, b) => a.score - b.score || a.item.id.localeCompare(b.item.id))
-    .map(match => match.item)
 }
