@@ -6,11 +6,11 @@ import (
 	"errors"
 	"strings"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -121,7 +121,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "Fusedocs", Version: "1.0.0"}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: "1.0.0"}, nil)
 	if mode == ModeFull {
 		// A full catalog lists what is enabled now. A tool whose plugin is
 		// turned off later still refuses to run.
@@ -165,7 +165,7 @@ func tool[In, Out any](cat *toolCatalog, category, name, description string, fn 
 }
 
 func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, fn func(context.Context, *sdk.CallToolRequest, In) (*sdk.CallToolResult, Out, error)) {
-	fullName := "fusedocs_" + name
+	fullName := "edzet_" + name
 	isRead := readTool(name)
 	if !isRead {
 		cat.writeNames[fullName] = true
@@ -175,19 +175,19 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	}
 	schema, err := jsonschema.For[In](nil)
 	if err != nil {
-		panic("fusedocs mcp schema for " + fullName + ": " + err.Error())
+		panic("edzet mcp schema for " + fullName + ": " + err.Error())
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
-		panic("fusedocs mcp resolve schema for " + fullName + ": " + err.Error())
+		panic("edzet mcp resolve schema for " + fullName + ": " + err.Error())
 	}
 	schemaBytes, err := json.Marshal(schema)
 	if err != nil {
-		panic("fusedocs mcp marshal schema for " + fullName + ": " + err.Error())
+		panic("edzet mcp marshal schema for " + fullName + ": " + err.Error())
 	}
 	var schemaMap map[string]any
 	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
-		panic("fusedocs mcp decode schema for " + fullName + ": " + err.Error())
+		panic("edzet mcp decode schema for " + fullName + ": " + err.Error())
 	}
 	var entry *toolEntry
 	entry = &toolEntry{

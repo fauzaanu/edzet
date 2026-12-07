@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/skills"
+	"edzet/internal/model"
+	"edzet/internal/skills"
 )
 
 func TestHarnessIsolation(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexCommand(access, "test-session", nil), " ")
-	for _, want := range []string{`mcp_servers.fusedocs={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="FUSEDOCS_MCP_TOKEN",default_tools_approval_mode="approve"}`,
+	for _, want := range []string{`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`,
 		`sandbox_mode="read-only"`, "--disable shell_tool", "--ignore-user-config", "exec resume", "test-session -- -"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)
@@ -32,7 +32,7 @@ func TestHarnessIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(claudeArgs, " ")
-	for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__fusedocs__*", "--restricted"} {
+	for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__edzet__*", "--restricted"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("Claude argument missing %q", want)
 		}
@@ -58,7 +58,7 @@ func TestHarnessIsolation(t *testing.T) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	server := config.MCPServers["fusedocs"]
+	server := config.MCPServers["edzet"]
 	if len(config.MCPServers) != 1 || server.URL != access.URL || server.Headers["Authorization"] != "Bearer "+access.Token {
 		t.Fatal("wrong local server configuration")
 	}
@@ -162,12 +162,12 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 	if len(bare) > 300 {
 		t.Fatalf("bare chat prompt is too verbose (%d bytes):\n%s", len(bare), bare)
 	}
-	for _, want := range []string{"fusedocs_search_tools", "fusedocs_call_tool", "project=project-1", "document=doc-1"} {
+	for _, want := range []string{"edzet_search_tools", "edzet_call_tool", "project=project-1", "document=doc-1"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("bare chat prompt missing %q", want)
 		}
 	}
-	for _, removed := range []string{"api.ai.registerTool", "fusedocs_create_plugin", "Available skills", "main.official"} {
+	for _, removed := range []string{"api.ai.registerTool", "edzet_create_plugin", "Available skills", "main.official"} {
 		if strings.Contains(bare, removed) {
 			t.Errorf("bare chat prompt still contains removed prose %q", removed)
 		}
@@ -197,8 +197,8 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 	}
 
 	withDefaults := ChatPrompt(WritingContext{Skills: summaries()}, scope, "Hello")
-	if !strings.Contains(withDefaults, "fusedocs_read_skill") {
-		t.Fatal("chat prompt missing fusedocs_read_skill instruction")
+	if !strings.Contains(withDefaults, "edzet_read_skill") {
+		t.Fatal("chat prompt missing edzet_read_skill instruction")
 	}
 	for _, name := range []string{"writing-assistant", "dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer"} {
 		if !strings.Contains(withDefaults, "- "+name+": ") {

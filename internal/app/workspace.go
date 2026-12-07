@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 func (w *Workspace) GetWorkspace(ctx context.Context) (model.Workspace, error) {

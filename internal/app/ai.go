@@ -6,11 +6,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/ai"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 )
 
 type ChatRequest struct {

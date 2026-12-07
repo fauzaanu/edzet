@@ -1,7 +1,7 @@
 # Go and native build output
 /build/bin/
 /bin/
-/fusedocs
+/edzet
 *.test
 *.out
 *.exe
@@ -25,7 +25,9 @@
 # macOS
 .DS_Store
 
-# Local Fusedocs workspace vaults
+# Local Edzet workspace vaults
+/.edzet-workspaces/
+# Earlier name; existing vaults keep these folders.
 /.fusedocs-workspaces/
 /.dives-workspaces/
 

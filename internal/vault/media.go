@@ -14,11 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"edzet/internal/legacy"
 	"github.com/google/uuid"
 )
 
 const (
-	MediaPrefix = "/fusedocs-media/"
+	MediaPrefix = "/edzet-media/"
 	// Keep the base64 Wails call below its maximum request size.
 	MaxMediaBytes = 16 << 20
 )
@@ -112,7 +113,7 @@ func (d *Disk) importMedia(filename string, source io.Reader, limit int64) (stri
 	}
 	defer assets.Close()
 
-	temp := ".fusedocs-media-" + uuid.NewString()
+	temp := ".edzet-media-" + uuid.NewString()
 	file, err := assets.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return "", err
@@ -168,6 +169,9 @@ func (d *Disk) OpenMedia(name string) (*os.File, MediaType, error) {
 func MediaMiddleware(open func() (*Disk, error), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, mediaRequest := strings.CutPrefix(r.URL.Path, MediaPrefix)
+		if !mediaRequest {
+			name, mediaRequest = strings.CutPrefix(r.URL.Path, legacy.MediaPrefix)
+		}
 		if !mediaRequest {
 			next.ServeHTTP(w, r)
 			return

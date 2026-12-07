@@ -26,7 +26,7 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 	if tool == "" {
 		return "", fmt.Errorf("PDF import needs pdftotext from Poppler. Install poppler-utils (Linux) or Poppler for Windows, then import again")
 	}
-	dir, err := os.MkdirTemp("", "fusedocs-import-")
+	dir, err := os.MkdirTemp("", "edzet-import-")
 	if err != nil {
 		return "", err
 	}

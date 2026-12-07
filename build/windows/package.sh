@@ -1,15 +1,15 @@
 #!/bin/sh
-# Cross-compiles native Windows desktop builds of Fusedocs from macOS, Linux
+# Cross-compiles native Windows desktop builds of Edzet from macOS, Linux
 # or Windows (Git Bash). Wails uses WebView2 on Windows, so no cgo or C
 # toolchain is involved. Output, per architecture:
-#   release/Fusedocs-windows-<arch>/Fusedocs.exe (+ README.txt)
-#   release/Fusedocs-windows-<arch>.zip
+#   release/Edzet-windows-<arch>/Edzet.exe (+ README.txt)
+#   release/Edzet-windows-<arch>.zip
 # The previous release stays in place unless the new build verifies.
 set -eu
 
 cd "$(dirname "$0")/../.."
-version=${FUSEDOCS_VERSION:-0.1.0}
-arches=${FUSEDOCS_WINDOWS_ARCHES:-"amd64 arm64"}
+version=${EDZET_VERSION:-0.1.0}
+arches=${EDZET_WINDOWS_ARCHES:-"amd64 arm64"}
 wails=${WAILS:-build/bin/wails3-v3.1.0}
 
 if [ ! -f frontend/dist/index.html ]; then
@@ -22,23 +22,23 @@ if [ ! -x "$wails" ]; then
 fi
 case "$version" in
     *[!0-9.]* | "" | .* | *. | *..*)
-        echo "FUSEDOCS_VERSION must be numeric, such as 0.1.0." >&2
+        echo "EDZET_VERSION must be numeric, such as 0.1.0." >&2
         exit 1
         ;;
 esac
 version4=$(printf '%s.0.0.0' "$version" | cut -d. -f1-4)
 
 mkdir -p release
-stage=$(mktemp -d release/.fusedocs-windows.XXXXXX)
+stage=$(mktemp -d release/.edzet-windows.XXXXXX)
 cleanup() {
     for arch in amd64 arm64; do
-        [ -f "cmd/fusedocs/rsrc_windows_$arch.syso" ] && rm -f "cmd/fusedocs/rsrc_windows_$arch.syso"
+        [ -f "cmd/edzet/rsrc_windows_$arch.syso" ] && rm -f "cmd/edzet/rsrc_windows_$arch.syso"
     done
     find "$stage" -depth -delete
 }
 trap cleanup EXIT
 
-sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/Fusedocs.exe.manifest.in >"$stage/Fusedocs.exe.manifest"
+sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/Edzet.exe.manifest.in >"$stage/Edzet.exe.manifest"
 sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/info.json.in >"$stage/info.json"
 
 archive() { # archive <zip> <dir-name> (run inside $stage)
@@ -61,21 +61,21 @@ for arch in $arches; do
             exit 1
             ;;
     esac
-    name="Fusedocs-windows-$arch"
+    name="Edzet-windows-$arch"
     out="$stage/$name"
     mkdir -p "$out"
-    syso="cmd/fusedocs/rsrc_windows_$arch.syso"
+    syso="cmd/edzet/rsrc_windows_$arch.syso"
     # The resource object carries the icon, DPI-aware manifest and version
     # info. Go links *_windows_<arch>.syso files automatically.
-    "$wails" generate syso -arch "$arch" -icon build/windows/Fusedocs.ico \
-        -manifest "$stage/Fusedocs.exe.manifest" -info "$stage/info.json" -out "$syso"
+    "$wails" generate syso -arch "$arch" -icon build/windows/Edzet.ico \
+        -manifest "$stage/Edzet.exe.manifest" -info "$stage/info.json" -out "$syso"
     GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -tags production -trimpath \
-        -ldflags "-H windowsgui -s -w" -o "$out/Fusedocs.exe" ./cmd/fusedocs
+        -ldflags "-H windowsgui -s -w" -o "$out/Edzet.exe" ./cmd/edzet
     rm -f "$syso"
-    description=$(file -b "$out/Fusedocs.exe")
-    printf '%s: %s\n' "$name/Fusedocs.exe" "$description"
+    description=$(file -b "$out/Edzet.exe")
+    printf '%s: %s\n' "$name/Edzet.exe" "$description"
     if ! printf '%s\n' "$description" | grep -Eq "$expect"; then
-        echo "$name/Fusedocs.exe is not a Windows GUI $arch executable." >&2
+        echo "$name/Edzet.exe is not a Windows GUI $arch executable." >&2
         exit 1
     fi
     install -m 644 build/windows/README.txt "$out/README.txt"
@@ -86,7 +86,7 @@ done
 # Publish only after every architecture verified. A replaced folder moves into
 # the stage first, so it is removed with the stage instead of before the swap.
 for arch in $arches; do
-    name="Fusedocs-windows-$arch"
+    name="Edzet-windows-$arch"
     if [ -e "release/$name" ]; then
         mv "release/$name" "$stage/previous-$arch"
     fi

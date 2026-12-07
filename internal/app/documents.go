@@ -3,9 +3,9 @@ package app
 import (
 	"context"
 
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 func (w *Workspace) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {

@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds Linux desktop releases of Fusedocs:
-#   release/Fusedocs-linux-<arch>/  (fusedocs, fusedocs.desktop, fusedocs.png,
+# Builds Linux desktop releases of Edzet:
+#   release/Edzet-linux-<arch>/  (edzet, edzet.desktop, edzet.png,
 #                                    install.sh, README)
-#   release/Fusedocs-linux-<arch>.tar.gz
+#   release/Edzet-linux-<arch>.tar.gz
 #
-# FUSEDOCS_LINUX_BACKEND picks how Wails reaches GTK and WebKitGTK:
+# EDZET_LINUX_BACKEND picks how Wails reaches GTK and WebKitGTK:
 #   purego-gtk3  CGO-free, loads GTK 3 + WebKit2GTK 4.1 at runtime. Cross-
 #                compiles from any host (default off Linux).
 #   cgo-gtk3     links GTK 3 + WebKit2GTK 4.1 with cgo. Needs libgtk-3-dev and
@@ -18,8 +18,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 host_os=$(uname -s)
 host_arch=$(go env GOHOSTARCH)
-arches=${FUSEDOCS_LINUX_ARCHES:-}
-backend=${FUSEDOCS_LINUX_BACKEND:-auto}
+arches=${EDZET_LINUX_ARCHES:-}
+backend=${EDZET_LINUX_BACKEND:-auto}
 
 if [ ! -f frontend/dist/index.html ]; then
     echo "frontend/dist is empty. Build the frontend first (make frontend)." >&2
@@ -39,7 +39,7 @@ case "$backend" in
     cgo-gtk3) tags=production,gtk3 cgo=1 ;;
     cgo) tags=production cgo=1 ;;
     *)
-        echo "Unknown FUSEDOCS_LINUX_BACKEND: $backend" >&2
+        echo "Unknown EDZET_LINUX_BACKEND: $backend" >&2
         exit 1
         ;;
 esac
@@ -58,7 +58,7 @@ esac
 if [ "$cgo" = 1 ]; then
     if [ "$host_os" != Linux ]; then
         echo "The $backend backend links GTK with cgo and must build on Linux." >&2
-        echo "Use FUSEDOCS_LINUX_BACKEND=purego-gtk3 to cross-compile from $host_os." >&2
+        echo "Use EDZET_LINUX_BACKEND=purego-gtk3 to cross-compile from $host_os." >&2
         exit 1
     fi
     arches=${arches:-$host_arch}
@@ -75,7 +75,7 @@ else
 fi
 
 mkdir -p release
-stage=$(mktemp -d release/.fusedocs-linux.XXXXXX)
+stage=$(mktemp -d release/.edzet-linux.XXXXXX)
 trap 'find "$stage" -depth -delete' EXIT
 
 for arch in $arches; do
@@ -87,33 +87,33 @@ for arch in $arches; do
             exit 1
             ;;
     esac
-    name="Fusedocs-linux-$arch"
+    name="Edzet-linux-$arch"
     out="$stage/$name"
     mkdir -p "$out"
     GOOS=linux GOARCH="$arch" CGO_ENABLED="$cgo" go build -tags "$tags" -trimpath \
-        -ldflags "-s -w" -o "$out/fusedocs" ./cmd/fusedocs
-    description=$(file -b "$out/fusedocs")
-    printf '%s: %s\n' "$name/fusedocs" "$description"
+        -ldflags "-s -w" -o "$out/edzet" ./cmd/edzet
+    description=$(file -b "$out/edzet")
+    printf '%s: %s\n' "$name/edzet" "$description"
     if ! printf '%s\n' "$description" | grep -Eq "$expect"; then
-        echo "$name/fusedocs is not a Linux $arch executable." >&2
+        echo "$name/edzet is not a Linux $arch executable." >&2
         exit 1
     fi
-    install -m 644 build/linux/fusedocs.desktop "$out/fusedocs.desktop"
-    install -m 644 build/linux/fusedocs.png "$out/fusedocs.png"
+    install -m 644 build/linux/edzet.desktop "$out/edzet.desktop"
+    install -m 644 build/linux/edzet.png "$out/edzet.png"
     install -m 755 build/linux/install.sh "$out/install.sh"
-    FUSEDOCS_README_ARCH=$arch FUSEDOCS_README_NOTE=$note FUSEDOCS_README_RUNTIME=$runtime awk '
-        { gsub(/@ARCH@/, ENVIRON["FUSEDOCS_README_ARCH"]); gsub(/@BACKEND_NOTE@/, ENVIRON["FUSEDOCS_README_NOTE"]) }
-        /^@RUNTIME@$/ { print ENVIRON["FUSEDOCS_README_RUNTIME"]; next }
+    EDZET_README_ARCH=$arch EDZET_README_NOTE=$note EDZET_README_RUNTIME=$runtime awk '
+        { gsub(/@ARCH@/, ENVIRON["EDZET_README_ARCH"]); gsub(/@BACKEND_NOTE@/, ENVIRON["EDZET_README_NOTE"]) }
+        /^@RUNTIME@$/ { print ENVIRON["EDZET_README_RUNTIME"]; next }
         { print }' build/linux/README.in >"$out/README"
     if command -v desktop-file-validate >/dev/null 2>&1; then
-        desktop-file-validate "$out/fusedocs.desktop"
+        desktop-file-validate "$out/edzet.desktop"
     fi
     (cd "$stage" && COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name")
     tar -tzf "$stage/$name.tar.gz" >/dev/null
 done
 
 for arch in $arches; do
-    name="Fusedocs-linux-$arch"
+    name="Edzet-linux-$arch"
     if [ -e "release/$name" ]; then
         mv "release/$name" "$stage/previous-$arch"
     fi

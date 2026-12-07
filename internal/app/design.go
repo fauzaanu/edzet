@@ -1,14 +1,14 @@
 package app
 
 import (
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
+	"edzet/internal/export"
+	"edzet/internal/model"
 )
 
 // HTML Design belongs to the built-in html-design plugin. While the plugin is
 // off, the design_html inline action and the designed PDF format are refused
 // and HTML exports ignore the saved design. Saved designs stay in SQLite and
-// in .fuse frontmatter, so turning the plugin on again restores them.
+// in document frontmatter, so turning the plugin on again restores them.
 
 // SetHTMLDesign supplies the plugin state. Without it, HTML Design is on.
 func (w *Workspace) SetHTMLDesign(enabled func() bool) { w.htmlDesign = enabled }

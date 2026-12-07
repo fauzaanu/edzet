@@ -7,20 +7,20 @@ import (
 	"slices"
 	"strings"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
-	searchToolName = "fusedocs_search_tools"
-	callToolName   = "fusedocs_call_tool"
+	searchToolName = "edzet_search_tools"
+	callToolName   = "edzet_call_tool"
 )
 
 type searchToolsInput struct {
 	Category string   `json:"category,omitempty" jsonschema:"Filter by one category name (e.g. documents, folders, skills, plugins)"`
 	Query    string   `json:"query,omitempty" jsonschema:"Keyword search across tool name, description, and category"`
-	Names    []string `json:"names,omitempty" jsonschema:"Exact fusedocs_* tool names to fetch full JSON schemas for"`
+	Names    []string `json:"names,omitempty" jsonschema:"Exact edzet_* tool names to fetch full JSON schemas for"`
 }
 
 type toolSummary struct {
@@ -63,7 +63,7 @@ var callToolInputSchema = json.RawMessage(`{
   "properties": {
     "name": {
       "type": "string",
-      "description": "Exact fusedocs_* tool name discovered via fusedocs_search_tools"
+      "description": "Exact edzet_* tool name discovered via edzet_search_tools"
     },
     "arguments": {
       "type": "object",
@@ -75,7 +75,7 @@ var callToolInputSchema = json.RawMessage(`{
 }`)
 
 func dynamicPluginToolName(pluginID, toolName string) string {
-	return "fusedocs_plugin_" + pluginID + "__" + toolName
+	return "edzet_plugin_" + pluginID + "__" + toolName
 }
 
 func (cat *toolCatalog) dynamicPluginEntries() []discoveredTool {
@@ -143,7 +143,7 @@ func (cat *toolCatalog) searchDescription() string {
 		}
 		parts = append(parts, fmt.Sprintf("%s (%d: %s)", info.Name, count, info.Description))
 	}
-	return "Search Fusedocs tools and load full JSON input schemas on demand. " +
+	return "Search Edzet tools and load full JSON input schemas on demand. " +
 		"Call with no arguments for the category directory, or filter with category, query, or names. " +
 		"Categories: " + strings.Join(parts, "; ") + "."
 }
@@ -195,8 +195,8 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 				continue
 			}
 			nameSet[trimmed] = true
-			if !strings.HasPrefix(trimmed, "fusedocs_") {
-				nameSet["fusedocs_"+trimmed] = true
+			if !strings.HasPrefix(trimmed, "edzet_") {
+				nameSet["edzet_"+trimmed] = true
 			}
 		}
 		queryTokens := strings.Fields(strings.ToLower(query))
@@ -262,7 +262,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 
 	server.AddTool(&sdk.Tool{
 		Name:        callToolName,
-		Description: "Execute a Fusedocs tool discovered via fusedocs_search_tools. Pass the exact fusedocs_* tool name and its JSON arguments object.",
+		Description: "Execute an Edzet tool discovered via edzet_search_tools. Pass the exact edzet_* tool name and its JSON arguments object.",
 		InputSchema: callToolInputSchema,
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly},
 	}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -270,7 +270,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		dec := json.NewDecoder(strings.NewReader(string(req.Params.Arguments)))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&in); err != nil {
-			return toolErrorResult("invalid fusedocs_call_tool arguments: " + err.Error()), nil
+			return toolErrorResult("invalid edzet_call_tool arguments: " + err.Error()), nil
 		}
 		name := strings.TrimSpace(in.Name)
 		if name == "" {
@@ -283,14 +283,14 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 			return entry.invoke(ctx, req, in.Arguments)
 		}
 		// Check live dynamic plugin tools in read-write mode.
-		if !cat.readOnly && cat.plugins != nil && strings.HasPrefix(name, "fusedocs_plugin_") {
+		if !cat.readOnly && cat.plugins != nil && strings.HasPrefix(name, "edzet_plugin_") {
 			for _, pt := range cat.plugins.Tools() {
 				if dynamicPluginToolName(pt.PluginID, pt.Name) == name {
 					return invokeDynamicPluginTool(ctx, cat.plugins, pt, in.Arguments), nil
 				}
 			}
 		}
-		if cat.readOnly && (cat.writeNames[name] || strings.HasPrefix(name, "fusedocs_plugin_")) {
+		if cat.readOnly && (cat.writeNames[name] || strings.HasPrefix(name, "edzet_plugin_")) {
 			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "tool " + name + " is not allowed in read-only mode"}).Error()), nil
 		}
 		return toolErrorResult(domainError(&model.Error{Code: model.ErrNotFound, Message: "unknown tool " + name}).Error()), nil

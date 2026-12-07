@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func scanSetting(row scanner) (model.Setting, error) {

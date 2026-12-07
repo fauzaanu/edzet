@@ -50,6 +50,7 @@ let MCPActivityComponent
 
 before(async () => {
   server = await createServer({
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-modelPicker', import.meta.url)),
     root,
     configFile: false,
     appType: 'custom',
@@ -351,10 +352,10 @@ test('Thinking renders a collapsed disclosure with a measured duration and no ra
 
 test('MCP activity renders a compact tool pill with status and keeps arguments collapsed', () => {
   const { html } = renderSvelte(MCPActivityComponent, {
-    props: { call: { kind: 'mcp', callId: 'c1', toolName: 'fusedocs_update_document', status: 'Running',
+    props: { call: { kind: 'mcp', callId: 'c1', toolName: 'edzet_update_document', status: 'Running',
       arguments: '{"id":"doc-1","apiKey":"sk-live-secret"}' } },
   })
-  assert.ok(html.includes('fusedocs_update_document'))
+  assert.ok(html.includes('edzet_update_document'))
   assert.ok(html.includes('Running'))
   assert.ok(html.includes('aria-expanded="false"'))
   assert.equal(html.includes('sk-live-secret'), false)

@@ -14,16 +14,16 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
+	"edzet/internal/ai"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	vaultDir := t.TempDir()
-	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	if err := w.InitVault(t.Context()); err != nil {
@@ -37,7 +37,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = loop.Close() })
 
-	// 1. Default tools/list exposes ONLY fusedocs_search_tools and fusedocs_call_tool
+	// 1. Default tools/list exposes ONLY edzet_search_tools and edzet_call_tool
 	//    with a dramatically smaller schema footprint than ?mode=full.
 	searchSession := overHTTP(t, loop.URL, loop.Token)
 	fullSession := overHTTP(t, loop.URL+"?mode=full", loop.Token)
@@ -62,7 +62,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	// Verify search tool description lists available categories and omits attachments when none exist.
 	for _, catName := range []string{"workspace", "folders", "documents", "templates", "styles", "revisions", "media", "exports", "design", "settings", "batch", "plugins", "skills"} {
 		if !strings.Contains(searchCat[searchToolName], catName) {
-			t.Errorf("fusedocs_search_tools description missing category %q", catName)
+			t.Errorf("edzet_search_tools description missing category %q", catName)
 		}
 	}
 	if strings.Contains(searchCat[searchToolName], "attachments") {
@@ -111,60 +111,60 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	}
 	foundSnap := false
 	for _, item := range queryHits.Tools {
-		if item.Name == "fusedocs_create_snapshot" {
+		if item.Name == "edzet_create_snapshot" {
 			foundSnap = true
 		}
 	}
 	if !foundSnap {
-		t.Fatalf("query 'snapshot' did not return fusedocs_create_snapshot: %+v", queryHits.Tools)
+		t.Fatalf("query 'snapshot' did not return edzet_create_snapshot: %+v", queryHits.Tools)
 	}
 
 	// 5. Exact-name lookup.
 	var named searchToolsResult
-	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"names":["fusedocs_create_document","fusedocs_update_project"]}`), &named); err != nil {
+	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"names":["edzet_create_document","edzet_update_project"]}`), &named); err != nil {
 		t.Fatal(err)
 	}
 	if len(named.Tools) != 2 {
 		t.Fatalf("exact name lookup returned %d tools", len(named.Tools))
 	}
 
-	// 6. Execute discovered tools via fusedocs_call_tool (including patch with null clearing).
+	// 6. Execute discovered tools via edzet_call_tool (including patch with null clearing).
 	var projects page[model.Project]
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"fusedocs_list_projects","arguments":{}}`), &projects); err != nil || len(projects.Items) == 0 {
+	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_list_projects","arguments":{}}`), &projects); err != nil || len(projects.Items) == 0 {
 		t.Fatalf("call_tool list_projects = %+v, %v", projects, err)
 	}
 	project := projects.Items[0]
 	var created model.Document
 	if err := json.Unmarshal(successful(t, searchSession, "call_tool",
-		`{"name":"fusedocs_create_document","arguments":{"projectId":"`+project.ID+`","kind":"note","title":"Progressive","body":"Hello"}}`), &created); err != nil || created.Title != "Progressive" {
+		`{"name":"edzet_create_document","arguments":{"projectId":"`+project.ID+`","kind":"note","title":"Progressive","body":"Hello"}}`), &created); err != nil || created.Title != "Progressive" {
 		t.Fatalf("call_tool create_document = %+v, %v", created, err)
 	}
 	// Unknown field is rejected by schema validation.
-	if bad := call(t, searchSession, "call_tool", `{"name":"fusedocs_create_document","arguments":{"projectId":"`+project.ID+`","kind":"note","customTypeId":"nope"}}`); !bad.IsError {
+	if bad := call(t, searchSession, "call_tool", `{"name":"edzet_create_document","arguments":{"projectId":"`+project.ID+`","kind":"note","customTypeId":"nope"}}`); !bad.IsError {
 		t.Fatal("call_tool accepted unknown schema field")
 	}
 	// Recursive meta-tool invocation is rejected.
-	if bad := call(t, searchSession, "call_tool", `{"name":"fusedocs_call_tool","arguments":{"name":"fusedocs_get_workspace"}}`); !bad.IsError {
+	if bad := call(t, searchSession, "call_tool", `{"name":"edzet_call_tool","arguments":{"name":"edzet_get_workspace"}}`); !bad.IsError {
 		t.Fatal("call_tool permitted recursive dispatch")
 	}
 	// Patch with explicit null works identically to direct mode.
 	var style model.StyleProfile
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"fusedocs_create_style","arguments":{"name":"Formal","register":"formal"}}`), &style); err != nil {
+	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_create_style","arguments":{"name":"Formal","register":"formal"}}`), &style); err != nil {
 		t.Fatal(err)
 	}
 	var withStyle model.Project
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"fusedocs_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(project.Version)+`,"defaultStyleId":"`+style.ID+`"}}`), &withStyle); err != nil || withStyle.DefaultStyleID == nil {
+	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(project.Version)+`,"defaultStyleId":"`+style.ID+`"}}`), &withStyle); err != nil || withStyle.DefaultStyleID == nil {
 		t.Fatalf("set defaultStyleId = %+v, %v", withStyle, err)
 	}
 	var cleared model.Project
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"fusedocs_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(withStyle.Version)+`,"defaultStyleId":null}}`), &cleared); err != nil || cleared.DefaultStyleID != nil {
+	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(withStyle.Version)+`,"defaultStyleId":null}}`), &cleared); err != nil || cleared.DefaultStyleID != nil {
 		t.Fatalf("clear defaultStyleId = %+v, %v", cleared, err)
 	}
 }
 
 func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 	vaultDir := t.TempDir()
-	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	if err := w.InitVault(t.Context()); err != nil {
@@ -199,17 +199,17 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 		go func() { _ = pm.ResolveToolCall(ev.CallID, `{"ok":true,"remaining":120}`, "") }()
 	})
 
-	// 1. Dynamic plugin tool is discoverable in plugins category & executable directly via fusedocs_call_tool.
+	// 1. Dynamic plugin tool is discoverable in plugins category & executable directly via edzet_call_tool.
 	rwSession := overHTTP(t, loop.URL, loop.Token)
 	var pluginSearch searchToolsResult
 	if err := json.Unmarshal(successful(t, rwSession, "search_tools", `{"category":"plugins","query":"word goal"}`), &pluginSearch); err != nil {
 		t.Fatal(err)
 	}
-	if len(pluginSearch.Tools) != 1 || pluginSearch.Tools[0].Name != "fusedocs_plugin_word-goal__check_goal" || pluginSearch.Tools[0].PluginID != "word-goal" {
+	if len(pluginSearch.Tools) != 1 || pluginSearch.Tools[0].Name != "edzet_plugin_word-goal__check_goal" || pluginSearch.Tools[0].PluginID != "word-goal" {
 		t.Fatalf("dynamic plugin discovery = %+v", pluginSearch.Tools)
 	}
 	var dynRes pluginToolResult
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_plugin_word-goal__check_goal","arguments":{"target":500}}`), &dynRes); err != nil {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_plugin_word-goal__check_goal","arguments":{"target":500}}`), &dynRes); err != nil {
 		t.Fatal(err)
 	}
 	if dynRes.PluginID != "word-goal" || dynRes.Name != "check_goal" {
@@ -229,17 +229,17 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range roPlugins.Tools {
-		if !item.ReadOnly || strings.HasPrefix(item.Name, "fusedocs_plugin_") {
+		if !item.ReadOnly || strings.HasPrefix(item.Name, "edzet_plugin_") {
 			t.Fatalf("read-only search returned non-read tool: %+v", item)
 		}
 	}
-	for _, forbidden := range []string{"fusedocs_create_document", "fusedocs_create_skill", "fusedocs_toggle_skill", "fusedocs_plugin_word-goal__check_goal"} {
+	for _, forbidden := range []string{"edzet_create_document", "edzet_create_skill", "edzet_toggle_skill", "edzet_plugin_word-goal__check_goal"} {
 		if res := call(t, roSession, "call_tool", `{"name":"`+forbidden+`","arguments":{}}`); !res.IsError {
 			t.Fatalf("read-only call_tool permitted %s", forbidden)
 		}
 	}
 
-	// 3. Run-scoped attachments: discoverable in attachments category and executable via fusedocs_call_tool (including ImageContent).
+	// 3. Run-scoped attachments: discoverable in attachments category and executable via edzet_call_tool (including ImageContent).
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -285,38 +285,38 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 		t.Fatal("attachment-scoped search description missing attachments category")
 	}
 	var attTools searchToolsResult
-	if err := json.Unmarshal(successful(t, attSession, "search_tools", `{"category":"attachments"}`), &attTools); err != nil || len(attTools.Tools) != 1 || attTools.Tools[0].Name != "fusedocs_read_attachment" {
+	if err := json.Unmarshal(successful(t, attSession, "search_tools", `{"category":"attachments"}`), &attTools); err != nil || len(attTools.Tools) != 1 || attTools.Tools[0].Name != "edzet_read_attachment" {
 		t.Fatalf("attachments search = %+v, %v", attTools, err)
 	}
 	// Drain search_tools Running+Done activity events.
 	<-attEvents
 	<-attEvents
-	imgRes := call(t, attSession, "call_tool", `{"name":"fusedocs_read_attachment","arguments":{"path":`+jsonQuote(imgPtr.Path)+`}}`)
+	imgRes := call(t, attSession, "call_tool", `{"name":"edzet_read_attachment","arguments":{"path":`+jsonQuote(imgPtr.Path)+`}}`)
 	if imgRes.IsError || len(imgRes.Content) == 0 {
 		t.Fatalf("read_attachment image failed: %+v", imgRes)
 	}
 	if _, ok := imgRes.Content[0].(*sdk.ImageContent); !ok {
 		t.Fatalf("expected ImageContent from call_tool(read_attachment), got %T", imgRes.Content[0])
 	}
-	// Verify resolved activity emitted fusedocs_read_attachment!
-	if e := <-attEvents; e.ToolName != "fusedocs_read_attachment" || e.Status != "Running" {
+	// Verify resolved activity emitted edzet_read_attachment!
+	if e := <-attEvents; e.ToolName != "edzet_read_attachment" || e.Status != "Running" {
 		t.Fatalf("unexpected attachment activity: %+v", e)
 	}
-	if e := <-attEvents; e.ToolName != "fusedocs_read_attachment" || e.Status != "Done" {
+	if e := <-attEvents; e.ToolName != "edzet_read_attachment" || e.Status != "Done" {
 		t.Fatalf("unexpected attachment activity end: %+v", e)
 	}
 	var mdOut attachmentText
-	if err := json.Unmarshal(successful(t, attSession, "call_tool", `{"name":"fusedocs_read_attachment","arguments":{"path":`+jsonQuote(txtPtr.Path)+`}}`), &mdOut); err != nil || !strings.Contains(mdOut.Markdown, "Hello from attachment") {
+	if err := json.Unmarshal(successful(t, attSession, "call_tool", `{"name":"edzet_read_attachment","arguments":{"path":`+jsonQuote(txtPtr.Path)+`}}`), &mdOut); err != nil || !strings.Contains(mdOut.Markdown, "Hello from attachment") {
 		t.Fatalf("read_attachment markdown = %+v, %v", mdOut, err)
 	}
 
 	// 4. Skills MCP tools via Search Mode (list, create, read, read_skill_file, update, toggle, delete).
 	var listedSkills page[skills.Skill]
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 5 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 5 {
 		t.Fatalf("list_skills = %+v, %v", listedSkills, err)
 	}
 	var createdSkill skills.SkillDetail
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_create_skill","arguments":{"name":"editorial-guide","description":"Editorial style checklist","body":"# Checklist\nCheck sources."}}`), &createdSkill); err != nil || createdSkill.Skill.Name != "editorial-guide" {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_create_skill","arguments":{"name":"editorial-guide","description":"Editorial style checklist","body":"# Checklist\nCheck sources."}}`), &createdSkill); err != nil || createdSkill.Skill.Name != "editorial-guide" {
 		t.Fatalf("create_skill = %+v, %v", createdSkill, err)
 	}
 	// Add a companion reference file on disk and verify Level-3 read via MCP.
@@ -328,25 +328,25 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	var readDetail skills.SkillDetail
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_read_skill","arguments":{"name":"editorial-guide"}}`), &readDetail); err != nil || !readDetail.Skill.HasReferences || len(readDetail.Files) != 1 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_read_skill","arguments":{"name":"editorial-guide"}}`), &readDetail); err != nil || !readDetail.Skill.HasReferences || len(readDetail.Files) != 1 {
 		t.Fatalf("read_skill = %+v, %v", readDetail, err)
 	}
 	var readRef skillFileContent
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_read_skill_file","arguments":{"name":"editorial-guide","path":"references/tone.md"}}`), &readRef); err != nil || readRef.Content != "Keep tone crisp." {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_read_skill_file","arguments":{"name":"editorial-guide","path":"references/tone.md"}}`), &readRef); err != nil || readRef.Content != "Keep tone crisp." {
 		t.Fatalf("read_skill_file = %+v, %v", readRef, err)
 	}
-	if bad := call(t, rwSession, "call_tool", `{"name":"fusedocs_read_skill_file","arguments":{"name":"editorial-guide","path":"../SKILL.md"}}`); !bad.IsError {
+	if bad := call(t, rwSession, "call_tool", `{"name":"edzet_read_skill_file","arguments":{"name":"editorial-guide","path":"../SKILL.md"}}`); !bad.IsError {
 		t.Fatal("read_skill_file accepted path traversal")
 	}
 	var toggled skills.Skill
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_toggle_skill","arguments":{"name":"plugin-builder","enabled":false}}`), &toggled); err != nil || toggled.Enabled {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_toggle_skill","arguments":{"name":"plugin-builder","enabled":false}}`), &toggled); err != nil || toggled.Enabled {
 		t.Fatalf("toggle_skill = %+v, %v", toggled, err)
 	}
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_update_skill","arguments":{"name":"editorial-guide","description":"Updated editorial checklist","body":"# Updated"}}`), &readDetail); err != nil || readDetail.Skill.Description != "Updated editorial checklist" {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_update_skill","arguments":{"name":"editorial-guide","description":"Updated editorial checklist","body":"# Updated"}}`), &readDetail); err != nil || readDetail.Skill.Description != "Updated editorial checklist" {
 		t.Fatalf("update_skill = %+v, %v", readDetail, err)
 	}
 	var deleted operationResult
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"fusedocs_delete_skill","arguments":{"name":"editorial-guide"}}`), &deleted); err != nil || !deleted.OK {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_delete_skill","arguments":{"name":"editorial-guide"}}`), &deleted); err != nil || !deleted.OK {
 		t.Fatalf("delete_skill = %+v, %v", deleted, err)
 	}
 }

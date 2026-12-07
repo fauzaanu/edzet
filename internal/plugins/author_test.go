@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 var starterPlugins = []string{"callouts", "editorial-theme", "html-design", "reading-stats", "toc-generator"}
@@ -245,7 +245,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 		t.Fatalf("manifest edit: %+v, %v", renamed, err)
 	}
 
-	// A linked local folder is never read or written through Fusedocs.
+	// A linked local folder is never read or written through Edzet.
 	if _, err := manager.AddLocal(writePlugin(t, validManifest, nil)); err != nil {
 		t.Fatal(err)
 	}

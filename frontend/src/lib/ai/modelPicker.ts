@@ -31,8 +31,8 @@ export interface ModelEntry {
   levels: ThinkingLevel[]
 }
 
-const FAVORITES_STORAGE_KEY = 'fusedocs.model-favorites.v1'
-const THINKING_STORAGE_KEY = 'fusedocs.model-thinking.v1'
+const FAVORITES_STORAGE_KEY = 'edzet.model-favorites.v1'
+const THINKING_STORAGE_KEY = 'edzet.model-thinking.v1'
 
 const VARIANT_ID_PATTERN = /^(.*?)[-_](low|medium|high|extra|xhigh)$/i
 const VARIANT_LABEL_PATTERN = /\s*(?:\((low|medium|high|extra|xhigh|extra\s*high)\)|[-–—]\s*(low|medium|high|extra|xhigh|extra\s*high)|\b(low|medium|high|extra|xhigh))$/i

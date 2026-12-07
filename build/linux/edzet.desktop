@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Edzet
+GenericName=Writing Studio
+Comment=Dhivehi and Thaana writing studio
+Exec=edzet
+Icon=edzet
+Terminal=false
+Categories=Office;WordProcessor;
+Keywords=Dhivehi;Thaana;Writing;Letters;Stories;
+StartupNotify=true
+StartupWMClass=edzet

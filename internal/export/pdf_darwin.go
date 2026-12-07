@@ -23,13 +23,13 @@ import (
 	"time"
 	"unsafe"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
-const pdfHelper = "--fusedocs-webkit-pdf"
+const pdfHelper = "--edzet-webkit-pdf"
 
 func init() {
-	if len(os.Args) != 3 || os.Args[1] != pdfHelper || os.Getenv("FUSEDOCS_WEBKIT_PDF") != "1" {
+	if len(os.Args) != 3 || os.Args[1] != pdfHelper || os.Getenv("EDZET_WEBKIT_PDF") != "1" {
 		return
 	}
 	// WebKit and AppKit must start on the process's original main thread.
@@ -57,7 +57,7 @@ func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "fusedocs-pdf-")
+	dir, err := os.MkdirTemp("", "edzet-pdf-")
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, pdfHelper, path)
-	cmd.Env = []string{"FUSEDOCS_WEBKIT_PDF=1", "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir()}
+	cmd.Env = []string{"EDZET_WEBKIT_PDF=1", "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir()}
 	cmd.Stdin = bytes.NewReader(markup)
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -103,7 +103,7 @@ func nativeRender(markup []byte, destination string) error {
 		path = C.CString(destination)
 		defer C.free(unsafe.Pointer(path))
 	}
-	switch status := C.fusedocsRenderDocument(html, path); status {
+	switch status := C.edzetRenderDocument(html, path); status {
 	case 0:
 		return nil
 	case 1:

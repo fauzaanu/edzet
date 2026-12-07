@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 const cloneTimeout = 2 * time.Minute
@@ -130,16 +130,16 @@ func (m *Manager) clone(ctx context.Context, owner, name, ref string) (*staged, 
 		return nil, failure(model.ErrUnavailable, "git is not installed, so GitHub plugins cannot be fetched")
 	}
 	if err := os.MkdirAll(m.pluginsDir(), 0700); err != nil {
-		return nil, failure(model.ErrUnavailable, "Fusedocs plugins folder is unavailable")
+		return nil, failure(model.ErrUnavailable, "Edzet plugins folder is unavailable")
 	}
 	root, err := m.openManaged()
 	if err != nil {
-		return nil, failure(model.ErrUnavailable, "Fusedocs plugins folder is unavailable")
+		return nil, failure(model.ErrUnavailable, "Edzet plugins folder is unavailable")
 	}
 	root.Close()
 	dir, err := os.MkdirTemp(m.pluginsDir(), ".staging-")
 	if err != nil {
-		return nil, failure(model.ErrUnavailable, "Fusedocs plugins folder is unavailable")
+		return nil, failure(model.ErrUnavailable, "Edzet plugins folder is unavailable")
 	}
 	clone := &staged{dir: dir, repo: filepath.Join(dir, "repo")}
 
@@ -220,7 +220,7 @@ func gitEnvironment() []string {
 // promote moves a staged clone to <data>/plugins/<id>. An existing copy is
 // parked inside the staging directory and restored if the move fails.
 func (m *Manager) promote(clone *staged) error {
-	unavailable := failure(model.ErrUnavailable, "plugin could not be installed into the Fusedocs plugins folder")
+	unavailable := failure(model.ErrUnavailable, "plugin could not be installed into the Edzet plugins folder")
 	root, err := m.openManaged()
 	if err != nil {
 		return unavailable
@@ -246,7 +246,7 @@ func (m *Manager) promote(clone *staged) error {
 	return nil
 }
 
-// discard deletes a staging directory, which Fusedocs created under its own
+// discard deletes a staging directory, which Edzet created under its own
 // plugins folder.
 func (m *Manager) discard(clone *staged) {
 	if clone == nil || filepath.Dir(clone.dir) != m.pluginsDir() || !strings.HasPrefix(filepath.Base(clone.dir), ".staging-") {

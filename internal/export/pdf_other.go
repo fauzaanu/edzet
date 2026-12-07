@@ -13,7 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
 )
 
 // Outside the macOS WebKit build, PDFs are printed by a locally installed
@@ -24,8 +25,8 @@ import (
 const (
 	maxPDFMarkup = 16 << 20
 	pdfTimeout   = 60 * time.Second
-	// FUSEDOCS_PDF_BROWSER names a specific browser executable to use.
-	pdfBrowserEnv = "FUSEDOCS_PDF_BROWSER"
+	// EDZET_PDF_BROWSER names a specific browser executable to use.
+	pdfBrowserEnv = "EDZET_PDF_BROWSER"
 )
 
 var errNoPDFBrowser = &model.Error{
@@ -36,11 +37,11 @@ var errNoPDFBrowser = &model.Error{
 func noBrowserMessage() string {
 	switch runtime.GOOS {
 	case "windows":
-		return "PDF export needs Microsoft Edge or Google Chrome. Install one, or set FUSEDOCS_PDF_BROWSER to its msedge.exe or chrome.exe path, then export again."
+		return "PDF export needs Microsoft Edge or Google Chrome. Install one, or set EDZET_PDF_BROWSER to its msedge.exe or chrome.exe path, then export again."
 	case "linux":
-		return "PDF export needs Chromium or Google Chrome. Install the chromium or google-chrome-stable package, or set FUSEDOCS_PDF_BROWSER to the browser path, then export again."
+		return "PDF export needs Chromium or Google Chrome. Install the chromium or google-chrome-stable package, or set EDZET_PDF_BROWSER to the browser path, then export again."
 	default:
-		return "PDF export needs Google Chrome, Microsoft Edge or Chromium. Install one, or set FUSEDOCS_PDF_BROWSER to the browser path, then export again."
+		return "PDF export needs Google Chrome, Microsoft Edge or Chromium. Install one, or set EDZET_PDF_BROWSER to the browser path, then export again."
 	}
 }
 
@@ -52,7 +53,7 @@ func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "fusedocs-pdf-")
+	dir, err := os.MkdirTemp("", "edzet-pdf-")
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +146,7 @@ func pdfBrowserEnvironment(dir string) []string {
 }
 
 func findPDFBrowser() (string, error) {
-	if override := strings.TrimSpace(os.Getenv(pdfBrowserEnv)); override != "" {
+	if override := strings.TrimSpace(legacy.Getenv("PDF_BROWSER")); override != "" {
 		if !filepath.IsAbs(override) {
 			return "", &model.Error{Code: model.ErrValidation, Message: pdfBrowserEnv + " must be an absolute path to a browser executable"}
 		}

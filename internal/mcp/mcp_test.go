@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
-	"fusedocs/internal/store"
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
+	"edzet/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -108,7 +108,7 @@ func catalog(t *testing.T, s *sdk.ClientSession) map[string]string {
 
 func call(t *testing.T, s *sdk.ClientSession, name, args string) *sdk.CallToolResult {
 	t.Helper()
-	result, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "fusedocs_" + name, Arguments: json.RawMessage(args)})
+	result, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "edzet_" + name, Arguments: json.RawMessage(args)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func successful(t *testing.T, s *sdk.ClientSession, name, args string) []byte {
 
 func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	vaultDir := t.TempDir()
-	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
 	dir := t.TempDir()
 	lease, err := app.AcquireOwner(dir)
 	if err != nil {
@@ -154,11 +154,11 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("second owner: %v", err)
 	}
 
-	// Default Search Mode exposes only fusedocs_search_tools and fusedocs_call_tool across HTTP and stdio.
+	// Default Search Mode exposes only edzet_search_tools and edzet_call_tool across HTTP and stdio.
 	searchHTTP := overHTTP(t, loop.URL, loop.Token)
 	searchProxy := stdio(t, dir)
 	searchCatalog := catalog(t, searchHTTP)
-	if len(searchCatalog) != 2 || searchCatalog["fusedocs_search_tools"] == "" || searchCatalog["fusedocs_call_tool"] == "" {
+	if len(searchCatalog) != 2 || searchCatalog["edzet_search_tools"] == "" || searchCatalog["edzet_call_tool"] == "" {
 		t.Fatalf("default search catalog = %v", searchCatalog)
 	}
 	if got := catalog(t, searchProxy); !reflect.DeepEqual(searchCatalog, got) {
@@ -187,7 +187,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
 		"create_glossary_entry", "list_references", "create_content_type", "reorder_sections"} {
-		if _, ok := actual["fusedocs_"+removed]; ok {
+		if _, ok := actual["edzet_"+removed]; ok {
 			t.Errorf("obsolete tool %s is still advertised", removed)
 		}
 	}
@@ -195,7 +195,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("got %d tools", len(actual))
 	}
 	for _, name := range strings.Fields(expected) {
-		if _, ok := actual["fusedocs_"+name]; !ok {
+		if _, ok := actual["edzet_"+name]; !ok {
 			t.Errorf("missing tool %s", name)
 		}
 	}
@@ -216,7 +216,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	}
 	id := standaloneWorkspaces.Items[0].ID
 	successful(t, standaloneSession, "create_document", `{"projectId":"`+id+`","kind":"note","title":"From MCP","body":"# Standalone"}`)
-	raw, err := os.ReadFile(filepath.Join(vaultDir, "From MCP.fuse"))
+	raw, err := os.ReadFile(filepath.Join(vaultDir, "From MCP.edzet"))
 	if err != nil || !strings.Contains(string(raw), "# Standalone") {
 		t.Fatalf("standalone write did not reach the vault: %v", err)
 	}
@@ -356,21 +356,21 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	// Default Search Mode on a read-only grant resolves inner tool names and redacts secrets in chat activity.
 	searchSession := overHTTP(t, access.URL, access.Token)
 	searchCat := catalog(t, searchSession)
-	if len(searchCat) != 2 || searchCat["fusedocs_search_tools"] == "" || searchCat["fusedocs_call_tool"] == "" {
+	if len(searchCat) != 2 || searchCat["edzet_search_tools"] == "" || searchCat["edzet_call_tool"] == "" {
 		t.Fatalf("read-only search catalog = %v", searchCat)
 	}
-	successful(t, searchSession, "call_tool", `{"name":"fusedocs_get_workspace","arguments":{}}`)
+	successful(t, searchSession, "call_tool", `{"name":"edzet_get_workspace","arguments":{}}`)
 	for _, status := range []string{"Running", "Done"} {
 		e := <-events
-		if e.ToolName != "fusedocs_get_workspace" || e.Status != status || e.CallID == "" {
+		if e.ToolName != "edzet_get_workspace" || e.Status != status || e.CallID == "" {
 			t.Fatalf("unexpected resolved activity %#v", e)
 		}
 	}
-	if res := call(t, searchSession, "call_tool", `{"name":"fusedocs_get_project","arguments":{"id":"`+access.Token+`"}}`); !res.IsError {
+	if res := call(t, searchSession, "call_tool", `{"name":"edzet_get_project","arguments":{"id":"`+access.Token+`"}}`); !res.IsError {
 		t.Fatal("expected failed lookup via call_tool")
 	}
 	first, last := <-events, <-events
-	if first.ToolName != "fusedocs_get_project" || first.CallID != last.CallID || last.Status != "Failed" || strings.Contains(first.Arguments, access.Token) {
+	if first.ToolName != "edzet_get_project" || first.CallID != last.CallID || last.Status != "Failed" || strings.Contains(first.Arguments, access.Token) {
 		t.Fatalf("failed search-mode activity did not resolve, correlate or redact: %#v -> %#v", first, last)
 	}
 
@@ -378,19 +378,19 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	session := overHTTP(t, access.URL+"?mode=full", access.Token)
 	readOnly := catalog(t, session)
 	for _, write := range []string{"create_document", "duplicate_document", "import_media", "delete_media", "batch", "create_skill", "toggle_skill"} {
-		if _, ok := readOnly["fusedocs_"+write]; ok {
+		if _, ok := readOnly["edzet_"+write]; ok {
 			t.Fatalf("inline catalog advertises %s", write)
 		}
 	}
 	for _, read := range []string{"search_documents", "list_media", "get_document", "list_revisions", "list_skills", "read_skill", "read_skill_file"} {
-		if _, ok := readOnly["fusedocs_"+read]; !ok {
+		if _, ok := readOnly["edzet_"+read]; !ok {
 			t.Fatalf("inline catalog lacks %s", read)
 		}
 	}
 	successful(t, session, "get_workspace", "{}")
 	for _, status := range []string{"Running", "Done"} {
 		e := <-events
-		if e.ToolName != "fusedocs_get_workspace" || e.Status != status || e.CallID == "" {
+		if e.ToolName != "edzet_get_workspace" || e.Status != status || e.CallID == "" {
 			t.Fatalf("unexpected activity %#v", e)
 		}
 	}
@@ -417,7 +417,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 
 func TestSearchDuplicateAndMediaTools(t *testing.T) {
 	vaultDir := t.TempDir()
-	t.Setenv("FUSEDOCS_VAULT_DIR", vaultDir)
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
 	session := stdioFull(t, t.TempDir())
 	decode := func(target any, name string, args map[string]any) {
 		t.Helper()
@@ -460,7 +460,7 @@ func TestSearchDuplicateAndMediaTools(t *testing.T) {
 	if copied.Title != "Harbour (Copy)" || copied.Body != doc.Body {
 		t.Fatalf("duplicate = %+v", copied)
 	}
-	if raw, err := os.ReadFile(filepath.Join(vaultDir, "Harbour (Copy).fuse")); err != nil || !strings.Contains(string(raw), copied.ID) {
+	if raw, err := os.ReadFile(filepath.Join(vaultDir, "Harbour (Copy).edzet")); err != nil || !strings.Contains(string(raw), copied.ID) {
 		t.Fatalf("duplicate file: %v", err)
 	}
 
@@ -483,7 +483,7 @@ func TestSearchDuplicateAndMediaTools(t *testing.T) {
 	if !strings.Contains(failed("delete_media", map[string]any{"path": "assets/cover art.png"}), "used by 2") {
 		t.Fatal("referenced media was deleted without force")
 	}
-	for _, path := range []string{"../escape.png", "assets/../Harbour.fuse", "Harbour.fuse", "assets/missing.png", "assets/sub/x.png"} {
+	for _, path := range []string{"../escape.png", "assets/../Harbour.edzet", "Harbour.edzet", "assets/missing.png", "assets/sub/x.png"} {
 		failed("delete_media", map[string]any{"path": path, "force": true})
 	}
 	decode(&operationResult{}, "delete_media", map[string]any{"path": "assets/unused.mp3"})
@@ -492,7 +492,7 @@ func TestSearchDuplicateAndMediaTools(t *testing.T) {
 	if len(media.Items) != 0 {
 		t.Fatalf("deleted media still listed: %+v", media)
 	}
-	if _, err := os.Stat(filepath.Join(vaultDir, "Harbour.fuse")); err != nil {
+	if _, err := os.Stat(filepath.Join(vaultDir, "Harbour.edzet")); err != nil {
 		t.Fatalf("media deletion touched a document: %v", err)
 	}
 	failed("batch", map[string]any{"commands": []map[string]any{{"operation": "create_glossary_entry", "target": map[string]any{"id": "x", "version": 1}}}})
@@ -563,16 +563,16 @@ func TestPluginTools(t *testing.T) {
 	access, revoke := loop.Grant(t.Context(), true, nil, func(ai.Event) {})
 	defer revoke()
 	readOnly := catalog(t, overHTTP(t, access.URL+"?mode=full", access.Token))
-	if _, ok := readOnly["fusedocs_list_plugins"]; !ok {
+	if _, ok := readOnly["edzet_list_plugins"]; !ok {
 		t.Fatal("read-only catalog lacks list_plugins")
 	}
-	for _, name := range []string{"fusedocs_list_plugins", "fusedocs_get_plugin", "fusedocs_read_plugin_file", "fusedocs_list_plugin_tools"} {
+	for _, name := range []string{"edzet_list_plugins", "edzet_get_plugin", "edzet_read_plugin_file", "edzet_list_plugin_tools"} {
 		if _, ok := readOnly[name]; !ok {
 			t.Fatalf("read-only catalog lacks %s", name)
 		}
 	}
-	for _, name := range []string{"fusedocs_enable_plugin", "fusedocs_disable_plugin", "fusedocs_create_plugin",
-		"fusedocs_update_plugin_file", "fusedocs_reload_plugins", "fusedocs_call_plugin_tool"} {
+	for _, name := range []string{"edzet_enable_plugin", "edzet_disable_plugin", "edzet_create_plugin",
+		"edzet_update_plugin_file", "edzet_reload_plugins", "edzet_call_plugin_tool"} {
 		if _, ok := readOnly[name]; ok {
 			t.Fatalf("read-only catalog advertises %s", name)
 		}

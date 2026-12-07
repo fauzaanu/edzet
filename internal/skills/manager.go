@@ -11,7 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"fusedocs/internal/model"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
 )
 
 const (
@@ -104,7 +105,7 @@ type resolvedEntry struct {
 }
 
 // Manager discovers, toggles, reads, and manages Agent Skills across bundled,
-// user (<dataDir>/skills/), and vault (<vaultRoot>/.fusedocs/skills/) sources.
+// user (<dataDir>/skills/), and vault (<vaultRoot>/.edzet/skills/) sources.
 type Manager struct {
 	dataDir   string
 	vaultRoot func() string
@@ -496,7 +497,7 @@ func (m *Manager) ensureStateLocked() error {
 
 func (m *Manager) saveStateLocked() error {
 	if err := os.MkdirAll(m.dataDir, 0755); err != nil {
-		return failure(model.ErrUnavailable, "could not prepare Fusedocs data directory")
+		return failure(model.ErrUnavailable, "could not prepare Edzet data directory")
 	}
 	disabled := map[string]bool{}
 	for k, v := range m.disabled {
@@ -572,14 +573,10 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 		byName[entry.skill.Name] = entry
 	}
 
-	// 3. Vault skills (<vaultRoot>/.fusedocs/skills/).
-	if m.vaultRoot != nil {
-		if rootPath := strings.TrimSpace(m.vaultRoot()); rootPath != "" {
-			if vaultSkillsDir, ok := safeVaultSkillsDir(rootPath); ok {
-				for _, entry := range scanDiskSkills(vaultSkillsDir, SourceVault, false, m.disabled) {
-					byName[entry.skill.Name] = entry
-				}
-			}
+	// 3. Vault skills (<vaultRoot>/.edzet/skills/, plus the earlier folder).
+	for _, vaultSkillsDir := range slices.Backward(m.vaultSkillsDirs()) {
+		for _, entry := range scanDiskSkills(vaultSkillsDir, SourceVault, false, m.disabled) {
+			byName[entry.skill.Name] = entry
 		}
 	}
 
@@ -595,13 +592,9 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 
 func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
 	// Check highest precedence first: vault -> user -> bundled.
-	if m.vaultRoot != nil {
-		if rootPath := strings.TrimSpace(m.vaultRoot()); rootPath != "" {
-			if vaultSkillsDir, ok := safeVaultSkillsDir(rootPath); ok {
-				if entry, found := loadDiskSkill(vaultSkillsDir, name, SourceVault, false, !m.disabled[name]); found {
-					return entry, true
-				}
-			}
+	for _, vaultSkillsDir := range m.vaultSkillsDirs() {
+		if entry, found := loadDiskSkill(vaultSkillsDir, name, SourceVault, false, !m.disabled[name]); found {
+			return entry, true
 		}
 	}
 	userDir := filepath.Join(m.dataDir, userSkillsDir)
@@ -632,19 +625,38 @@ func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
 	return resolvedEntry{}, false
 }
 
-// safeVaultSkillsDir verifies <vaultRoot>/.fusedocs/skills exists as real
+// vaultSkillsDirs lists the open vault's skill folders, highest precedence
+// first. Skills left in the folder older versions used stay available.
+func (m *Manager) vaultSkillsDirs() []string {
+	if m.vaultRoot == nil {
+		return nil
+	}
+	rootPath := strings.TrimSpace(m.vaultRoot())
+	if rootPath == "" {
+		return nil
+	}
+	var dirs []string
+	for _, meta := range []string{".edzet", legacy.VaultDir} {
+		if dir, ok := safeVaultSkillsDir(rootPath, meta); ok {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// safeVaultSkillsDir verifies <vaultRoot>/<meta>/skills exists as real
 // non-symlink directories confined inside vaultRoot using os.Root.
-func safeVaultSkillsDir(vaultPath string) (string, bool) {
+func safeVaultSkillsDir(vaultPath, meta string) (string, bool) {
 	root, err := os.OpenRoot(vaultPath)
 	if err != nil {
 		return "", false
 	}
 	defer root.Close()
-	info, err := root.Lstat(".fusedocs")
+	info, err := root.Lstat(meta)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", false
 	}
-	metaRoot, err := root.OpenRoot(".fusedocs")
+	metaRoot, err := root.OpenRoot(meta)
 	if err != nil {
 		return "", false
 	}
@@ -653,7 +665,7 @@ func safeVaultSkillsDir(vaultPath string) (string, bool) {
 	if err != nil || !sInfo.IsDir() || sInfo.Mode()&os.ModeSymlink != 0 {
 		return "", false
 	}
-	return filepath.Join(vaultPath, ".fusedocs", "skills"), true
+	return filepath.Join(vaultPath, meta, "skills"), true
 }
 
 func scanDiskSkills(baseDir string, source Source, editable bool, disabled map[string]bool) []resolvedEntry {

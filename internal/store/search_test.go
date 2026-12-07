@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestSearchDocumentsTitleBodyFolderAndLimits(t *testing.T) {

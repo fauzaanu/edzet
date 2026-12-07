@@ -6,24 +6,36 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Fusedocs Document</string>
+      <string>Edzet Document</string>
       <key>CFBundleTypeExtensions</key>
-      <array><string>fuse</string></array>
+      <array><string>edzet</string></array>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
       <string>Owner</string>
       <key>LSItemContentTypes</key>
+      <array><string>com.edzet.document</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Edzet Document (.fuse)</string>
+      <key>CFBundleTypeExtensions</key>
+      <array><string>fuse</string></array>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
       <array><string>app.fusedocs.document</string></array>
     </dict>
   </array>
-  <key>UTExportedTypeDeclarations</key>
+  <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>
       <key>UTTypeIdentifier</key>
       <string>app.fusedocs.document</string>
       <key>UTTypeDescription</key>
-      <string>Fusedocs Document</string>
+      <string>Edzet Document (.fuse)</string>
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.plain-text</string>
@@ -36,20 +48,39 @@
       </dict>
     </dict>
   </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>com.edzet.document</string>
+      <key>UTTypeDescription</key>
+      <string>Edzet Document</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.plain-text</string>
+        <string>net.daringfireball.markdown</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>edzet</string></array>
+      </dict>
+    </dict>
+  </array>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Fusedocs</string>
+  <string>Edzet</string>
   <key>CFBundleExecutable</key>
-  <string>fusedocs</string>
+  <string>edzet</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>app.fusedocs.studio</string>
+  <string>com.edzet.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Fusedocs</string>
+  <string>Edzet</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

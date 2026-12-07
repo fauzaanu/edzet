@@ -3,7 +3,7 @@ package export
 import (
 	"context"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 type FormatInfo struct {

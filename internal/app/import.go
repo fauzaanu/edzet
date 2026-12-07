@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fusedocs/internal/convert"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/convert"
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 	"github.com/google/uuid"
 )
 

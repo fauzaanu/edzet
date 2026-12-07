@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 )
 
 func TestImportMedia(t *testing.T) {
@@ -171,7 +171,7 @@ func TestListAndDeleteMediaConfinedToAssets(t *testing.T) {
 	external := filepath.Join(outside, "secret.png")
 	check(t, os.WriteFile(external, []byte("outside"), 0600))
 	check(t, os.Symlink(external, filepath.Join(root, "assets", "link.png")))
-	check(t, os.WriteFile(filepath.Join(root, "assets", ".fusedocs-media-temp.png"), []byte("temp"), 0600))
+	check(t, os.WriteFile(filepath.Join(root, "assets", ".edzet-media-temp.png"), []byte("temp"), 0600))
 	check(t, os.WriteFile(filepath.Join(root, "assets", "notes.txt"), []byte("text"), 0600))
 	check(t, os.MkdirAll(filepath.Join(root, "assets", "nested.png"), 0755))
 	check(t, os.WriteFile(filepath.Join(root, "Root.png"), []byte("root"), 0600))
@@ -182,7 +182,7 @@ func TestListAndDeleteMediaConfinedToAssets(t *testing.T) {
 		t.Fatalf("media listing = %+v", files)
 	}
 	for _, path := range []string{"../secret.png", "assets/../Root.png", "Root.png", "assets/", "assets/link.png",
-		"assets/nested.png", "assets/notes.txt", "assets/.fusedocs-media-temp.png", "assets/missing.png", `assets\b photo.png`, "/assets/b photo.png"} {
+		"assets/nested.png", "assets/notes.txt", "assets/.edzet-media-temp.png", "assets/missing.png", `assets\b photo.png`, "/assets/b photo.png"} {
 		if err := disk.DeleteMedia(path); err == nil {
 			t.Errorf("deleted %q", path)
 		}

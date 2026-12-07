@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
-	"fusedocs/internal/store"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
+	"edzet/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -34,17 +34,17 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 		return runProtocol(ctx, proxy, transport)
 	}
 	if err != nil {
-		return errors.New("could not acquire Fusedocs workspace")
+		return errors.New("could not acquire Edzet workspace")
 	}
 	defer lease.Close()
 	db, err := store.Open(ctx, dir)
 	if err != nil {
-		return errors.New("could not open Fusedocs workspace")
+		return errors.New("could not open Edzet workspace")
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
 	if err := workspace.InitVault(ctx); err != nil {
-		return errors.New("could not open Fusedocs folder")
+		return errors.New("could not open Edzet folder")
 	}
 	watchCtx, stopWatching := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -67,7 +67,7 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {
 	if err := server.Run(ctx, transport); err != nil && ctx.Err() == nil {
-		return errors.New("Fusedocs stdio MCP session ended with a transport error")
+		return errors.New("Edzet stdio MCP session ended with a transport error")
 	}
 	return nil
 }

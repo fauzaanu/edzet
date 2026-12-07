@@ -24,7 +24,7 @@ export function localMarkdownMedia(href: string) {
   if (parts.some(part => !part || part === '..' || part === '.')) return
   const name = parts.at(-1)!
   const kind = mediaKind(name)
-  if (kind) return { kind, name, url: '/fusedocs-media/' + encodeMediaPath(path) }
+  if (kind) return { kind, name, url: '/edzet-media/' + encodeMediaPath(path) }
 }
 
 export function mediaMarkdown(path: string) {

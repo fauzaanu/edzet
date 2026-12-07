@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
@@ -81,7 +81,7 @@ func TestUserSkillsCRUDAndSkillsMdAlias(t *testing.T) {
 		Description:  "Structured note conventions",
 		Body:         "# Custom Notes\nAlways use bullet points.",
 		License:      "MIT",
-		AllowedTools: []string{"fusedocs_get_document", "fusedocs_update_document"},
+		AllowedTools: []string{"edzet_get_document", "edzet_update_document"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestVaultSkillsPrecedenceAndConfinement(t *testing.T) {
 	}
 
 	// Vault skill overrides bundled writing-assistant AND adds a project skill.
-	vaultSkillDir := filepath.Join(vaultDir, ".fusedocs", "skills", "writing-assistant")
+	vaultSkillDir := filepath.Join(vaultDir, ".edzet", "skills", "writing-assistant")
 	if err := os.MkdirAll(filepath.Join(vaultSkillDir, "references"), 0755); err != nil {
 		t.Fatal(err)
 	}

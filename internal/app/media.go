@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/vault"
+	"edzet/internal/model"
+	"edzet/internal/vault"
 )
 
 // OpenMediaVault captures the active vault for an operation without holding

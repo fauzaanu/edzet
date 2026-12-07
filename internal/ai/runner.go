@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 	"github.com/google/uuid"
 )
 
@@ -174,7 +174,7 @@ func (r *Runner) Start(req Request) (string, error) {
 			err := r.usage.FinishAIUsage(usageCtx, id, terminal.Status, utf8.RuneCountInString(state.Text))
 			cancelUsage()
 			if err != nil {
-				log.Print("Fusedocs could not update AI usage for a completed run")
+				log.Print("Edzet could not update AI usage for a completed run")
 			}
 		}
 		r.emit(id, terminal)
@@ -330,7 +330,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	cmd.Dir = dir
 	cmd.Env = childEnv()
 	if access.Token != "" && req.Harness == "codex" {
-		cmd.Env = append(cmd.Env, "FUSEDOCS_MCP_TOKEN="+access.Token)
+		cmd.Env = append(cmd.Env, "EDZET_MCP_TOKEN="+access.Token)
 	}
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stderr = io.Discard

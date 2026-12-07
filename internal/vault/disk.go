@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"edzet/internal/legacy"
 	"github.com/google/uuid"
 )
 
@@ -98,7 +100,7 @@ func (d *Disk) Write(path string, data []byte, create bool) error {
 		}
 		return fmt.Errorf("expected a regular file: %s", path)
 	}
-	temp := filepath.Join(filepath.Dir(native), ".fusedocs-write-"+uuid.NewString())
+	temp := filepath.Join(filepath.Dir(native), ".edzet-write-"+uuid.NewString())
 	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
@@ -153,7 +155,7 @@ func (d *Disk) Remove(path string) error {
 }
 
 func (d *Disk) PurgeStaged(path string) error {
-	if filepath.Base(path) != path || !strings.HasPrefix(path, ".fusedocs-delete-") {
+	if filepath.Base(path) != path || !strings.HasPrefix(path, ".edzet-delete-") {
 		return fmt.Errorf("invalid staged removal path")
 	}
 	return d.root.RemoveAll(path)
@@ -240,7 +242,7 @@ func (d *Disk) Scan() ([]Entry, error) {
 			}
 			continue
 		}
-		if name == ".git" || strings.HasPrefix(name, ".fusedocs-") || strings.HasPrefix(name, ".dives-") {
+		if hiddenDirectory(name) {
 			continue
 		}
 		files, err := fs.ReadDir(root, name)
@@ -267,6 +269,13 @@ func (d *Disk) Scan() ([]Entry, error) {
 	return entries, nil
 }
 
+// hiddenDirectory skips Git's folder and the app's own staging folders,
+// including those older versions left behind.
+func hiddenDirectory(name string) bool {
+	return name == ".git" || slices.ContainsFunc([]string{".edzet-", legacy.StagingPrefix, ".dives-"},
+		func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+}
+
 // CountDocuments counts the documents Scan would list, from directory names
 // alone, so a folder card can show its size without reading every file.
 func (d *Disk) CountDocuments() (int, error) {
@@ -284,7 +293,7 @@ func (d *Disk) CountDocuments() (int, error) {
 			}
 			continue
 		}
-		if name == ".git" || strings.HasPrefix(name, ".fusedocs-") || strings.HasPrefix(name, ".dives-") {
+		if hiddenDirectory(name) {
 			continue
 		}
 		files, err := fs.ReadDir(root, name)

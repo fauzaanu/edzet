@@ -143,7 +143,7 @@ class Workspace {
       } else {
         for (const file of files) {
           try {
-            if (!/\.(pdf|docx?|rtf|odt|webarchive|html?|md|markdown|txt|fuse|dives)$/i.test(file.name)) {
+            if (!/\.(pdf|docx?|rtf|odt|webarchive|html?|md|markdown|txt|edzet|fuse|dives)$/i.test(file.name)) {
               throw new Error(t('importFileType'))
             }
             if (file.size > 16 * 1024 * 1024) throw new Error(t('importFileTooLarge'))

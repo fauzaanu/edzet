@@ -1,4 +1,4 @@
-// Renders the Fusedocs SVG master to a square PNG with AppKit's built-in SVG
+// Renders the Edzet SVG master to a square PNG with AppKit's built-in SVG
 // support. It draws offscreen into a bitmap and never opens a window.
 // Usage: swift build/icons/render.swift <input.svg> <output.png> <pixels>
 import AppKit

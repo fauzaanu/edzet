@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
+	"edzet/internal/ai"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
 )
 
 func TestRunScopedReadAttachment(t *testing.T) {
@@ -83,11 +83,11 @@ func TestRunScopedReadAttachment(t *testing.T) {
 	}
 	session := overHTTP(t, access.URL+"?mode=full", access.Token)
 	tools := catalog(t, session)
-	if !strings.Contains(tools["fusedocs_read_attachment"], `"readOnlyHint":true`) || tools["fusedocs_update_document"] != "" {
+	if !strings.Contains(tools["edzet_read_attachment"], `"readOnlyHint":true`) || tools["edzet_update_document"] != "" {
 		t.Fatal("unexpected read-only run catalog")
 	}
 	root := overHTTP(t, loop.URL+"?mode=full", loop.Token)
-	if catalog(t, root)["fusedocs_read_attachment"] != "" {
+	if catalog(t, root)["edzet_read_attachment"] != "" {
 		t.Fatal("attachment tool appeared in the external catalog")
 	}
 	for _, pointer := range pointers {

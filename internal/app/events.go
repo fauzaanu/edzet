@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 const WorkspaceChanged = "workspace:changed"

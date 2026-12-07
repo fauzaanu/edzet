@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestWritingFormats(t *testing.T) {

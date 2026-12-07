@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 	"github.com/google/uuid"
 )
 

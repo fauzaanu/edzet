@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestAttachmentPointerValidation(t *testing.T) {

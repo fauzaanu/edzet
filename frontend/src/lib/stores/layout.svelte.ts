@@ -14,8 +14,8 @@ const defaults: readonly Dock[] = [
   { id: 'files', side: 'left', width: 244, visible: true },
   { id: 'outline', side: 'right', width: 224, visible: false },
 ]
-const key = 'fusedocs.workspace-layout'
-const comfortableKey = 'fusedocs.comfortable-width'
+const key = 'edzet.workspace-layout'
+const comfortableKey = 'edzet.comfortable-width'
 
 function savedComfortable() {
   try { return localStorage.getItem(comfortableKey) === '1' } catch { return false }

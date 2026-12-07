@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
-	"fusedocs/internal/vault"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
+	"edzet/internal/vault"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -128,7 +128,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.SearchDocuments(ctx, in.Query, in.FolderID, in.Limit)
 		return page[model.DocumentMatch]{Items: items}, err
 	})
-	tool(cat, "documents", "create_document", "Create a Markdown document as a .fuse file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "create_document", "Create a Markdown document as an .edzet file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string                  `json:"projectId"`
 		FolderID  *string                 `json:"folderId,omitempty"`
 		Kind      model.DocumentKind      `json:"kind"`
@@ -143,7 +143,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
 	})
-	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to a Fusedocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to an Edzet note in the open vault. Pass standard base64 for .edzet, .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
 		Filename   string `json:"filename" jsonschema:"Filename with its extension"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Base64-encoded bytes, up to 2 MiB decoded"`
@@ -259,7 +259,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "revisions", "create_snapshot", "Save a named snapshot of a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SnapshotRequest) (model.Revision, error) {
 		return w.CreateSnapshot(ctx, in)
 	})
-	tool(cat, "revisions", "restore_revision", "Restore a document to a saved revision. Fusedocs snapshots the current text first.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
+	tool(cat, "revisions", "restore_revision", "Restore a document to a saved revision. Edzet snapshots the current text first.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
 		return w.RestoreRevision(ctx, in)
 	})
 
@@ -282,7 +282,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return mediaImport{Path: path, Markdown: mediaMarkdown(path)}, nil
 	})
 	tool(cat, "media", "delete_media", "Delete one file from the open vault's assets folder, such as assets/cover.png. A file that documents still reference is kept unless force is true.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Path  string `json:"path" jsonschema:"Vault path from fusedocs_list_media, such as assets/cover.png"`
+		Path  string `json:"path" jsonschema:"Vault path from edzet_list_media, such as assets/cover.png"`
 		Force bool   `json:"force,omitempty" jsonschema:"Delete even when documents reference the file"`
 	}) (operationResult, error) {
 		err := w.DeleteMedia(ctx, in.Path, in.Force)
@@ -333,14 +333,14 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "plugins", "disable_plugin", "Disable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
 		return p.SetEnabled(in.ID, false)
 	})
-	tool(cat, "plugins", "get_plugin", "Get a plugin with the files in its folder. editable tells whether fusedocs_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
+	tool(cat, "plugins", "get_plugin", "Get a plugin with the files in its folder. editable tells whether edzet_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
 		return p.Inspect(in.ID)
 	})
-	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Fusedocs-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Edzet-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
 		content, err := p.ReadFile(in.ID, in.Path)
 		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
 	})
-	tool(cat, "plugins", "create_plugin", "Create a custom Fusedocs plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "create_plugin", "Create a custom Edzet plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		ID          string `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
@@ -364,7 +364,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		err := p.Reload(in.ID)
 		return operationResult{OK: err == nil}, err
 	})
-	tool(cat, "plugins", "list_plugin_tools", "List the tools that enabled plugins expose, with their input schemas. Run one with fusedocs_call_plugin_tool.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.Tool], error) {
+	tool(cat, "plugins", "list_plugin_tools", "List the tools that enabled plugins expose, with their input schemas. Run one with edzet_call_plugin_tool.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.Tool], error) {
 		return page[plugins.Tool]{Items: p.Tools()}, nil
 	})
 	tool(cat, "plugins", "call_plugin_tool", "Run a tool of an enabled plugin in the open desktop app and return its JSON result.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -522,5 +522,5 @@ func registerDesignTools(cat *toolCatalog, w *app.Workspace) {
 		d, err = w.UpdateDocument(ctx, d, in.Version)
 		return designOf(d), err
 	})
-	cat.gate(plugins.HTMLDesign, "fusedocs_get_document_design", "fusedocs_update_document_design")
+	cat.gate(plugins.HTMLDesign, "edzet_get_document_design", "edzet_update_document_design")
 }

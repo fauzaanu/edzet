@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 )
 
-const openRouterTestKey = "sk-or-v1-fusedocs-test-only"
+const openRouterTestKey = "sk-or-v1-edzet-test-only"
 
 func TestOpenRouterKey(t *testing.T) {
 	dir := t.TempDir()
@@ -139,7 +139,7 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 		if json.NewDecoder(req.Body).Decode(&body) != nil || !body.Stream || len(body.Messages) != 1 ||
 			body.Model != openRouterModel || body.Messages[0].Content != "Write a sentence." ||
 			req.Method != http.MethodPost || req.URL.Path != "/chat/completions" ||
-			req.Header.Get("HTTP-Referer") != "https://fusedocs.local" || req.Header.Get("X-Title") != "Fusedocs" ||
+			req.Header.Get("HTTP-Referer") != "https://edzet.com" || req.Header.Get("X-Title") != "Edzet" ||
 			req.Header.Get("Authorization") != "Bearer "+openRouterTestKey {
 			t.Error("unexpected streaming request")
 		}
@@ -158,7 +158,7 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 			return
 		}
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"sk-or-v1-\"}}]}\n\n")
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"fusedocs-test-only!\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"edzet-test-only!\"},\"finish_reason\":\"stop\"}]}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer server.Close()

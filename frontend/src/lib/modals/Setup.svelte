@@ -195,7 +195,7 @@
         <button type="submit" class="primary" disabled={checking || savingKey || !key.trim()}>{t('save')}</button>
       </div>
     </form>
-    <p class="helper">Stored by Fusedocs on this Mac. The key is never shown again.</p>
+    <p class="helper">Stored by Edzet on this Mac. The key is never shown again.</p>
   {:else}
     <div class="key-row">
       <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />

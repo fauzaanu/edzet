@@ -7,11 +7,13 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"edzet/internal/legacy"
 )
 
 // AssetPrefix is the webview route for plugin files:
-// /fusedocs-plugins/<id>/<relative path>.
-const AssetPrefix = "/fusedocs-plugins/"
+// /edzet-plugins/<id>/<relative path>.
+const AssetPrefix = "/edzet-plugins/"
 
 // Only code, data and raster images are served. SVG is left out because it can
 // carry script.
@@ -34,6 +36,9 @@ var assetTypes = map[string]string{
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, ok := strings.CutPrefix(r.URL.Path, AssetPrefix)
+		if !ok {
+			rest, ok = strings.CutPrefix(r.URL.Path, legacy.PluginPrefix)
+		}
 		if !ok {
 			next.ServeHTTP(w, r)
 			return

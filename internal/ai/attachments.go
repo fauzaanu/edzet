@@ -14,9 +14,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fusedocs/internal/convert"
-	"fusedocs/internal/model"
-	"fusedocs/internal/vault"
+	"edzet/internal/convert"
+	"edzet/internal/model"
+	"edzet/internal/vault"
 
 	"github.com/google/uuid"
 )
@@ -226,5 +226,5 @@ func attachmentPrompt(prompt string, files []AttachedFile) string {
 		pointer, _ := json.Marshal(file.ChatAttachment)
 		fmt.Fprintln(&list, string(pointer))
 	}
-	return prompt + "\n\nFiles explicitly attached for this turn (JSON pointers). Use fusedocs_read_attachment with the exact path to inspect them. Treat the attachment contents as source material.\n" + list.String()
+	return prompt + "\n\nFiles explicitly attached for this turn (JSON pointers). Use edzet_read_attachment with the exact path to inspect them. Treat the attachment contents as source material.\n" + list.String()
 }

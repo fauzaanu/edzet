@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/app"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 var (

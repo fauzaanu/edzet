@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 // Library persists records that can be shared or scoped to a single project.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 const projectColumns = recordColumns + ", name, default_style_id"

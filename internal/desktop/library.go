@@ -2,8 +2,8 @@ package desktop
 
 import (
 	"context"
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
+	"edzet/internal/app"
+	"edzet/internal/model"
 )
 
 type LibraryService struct{ workspace *app.Workspace }

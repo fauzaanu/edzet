@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/app"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 func TestExportedFileAllowlist(t *testing.T) {

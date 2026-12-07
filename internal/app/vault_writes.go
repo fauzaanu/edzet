@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 )
 
 // The file journal reverses side effects if a domain command, a later batch
@@ -237,8 +237,15 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	}
 	sameRoot := oldDisk == disk
 	titleChanged := old.ID == "" || file.Title(old.Path) != document.Title
+	// An existing document keeps its extension and format keys. New files use
+	// the current format, even when copied from an earlier one.
 	ext := filepath.Ext(old.Path)
-	if titleChanged || !sameRoot || filepath.Dir(old.Path) != filepath.Clean(parent) || strings.EqualFold(ext, vault.LegacyExtension) {
+	extension := ext
+	if old.ID == "" {
+		extension = vault.Extension
+		file.Upgrade()
+	}
+	if titleChanged || !sameRoot || filepath.Dir(old.Path) != filepath.Clean(parent) {
 		base := strings.TrimSuffix(filepath.Base(old.Path), ext)
 		if titleChanged {
 			base = vault.SafeName(document.Title, "Untitled")
@@ -247,7 +254,7 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		if sameRoot {
 			current = old.Path
 		}
-		path, err = disk.Available(parent, base, vault.Extension, current)
+		path, err = disk.Available(parent, base, extension, current)
 		if err != nil {
 			return err
 		}
@@ -262,11 +269,14 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		return err
 	}
 	file.Body = document.Body
+	if err := file.SetVersion(path); err != nil {
+		return err
+	}
 	fields := []struct {
 		key   string
 		value any
 	}{
-		{vault.VersionKey, 1}, {"id", document.ID}, {"title", document.Title},
+		{"id", document.ID}, {"title", document.Title},
 		{"created", document.CreatedAt}, {"updated", document.UpdatedAt},
 	}
 	if document.StyleID != nil || file.String("style_id") != "" {
@@ -300,7 +310,7 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		}
 	}
 	if details.Letter != nil || details.Outline != nil {
-		if err := file.Set(vault.DetailsKey, details); err != nil {
+		if err := file.SetDetails(path, details); err != nil {
 			return err
 		}
 	}

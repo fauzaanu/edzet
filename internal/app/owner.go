@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 const ownerDescriptorName = "workspace-owner.json"
@@ -31,7 +31,7 @@ func AcquireOwner(dir string) (*OwnerLease, error) {
 	lock, err := lockOwnerFile(filepath.Join(dir, "workspace-owner.lock"))
 	if err != nil {
 		if errors.Is(err, errOwnerLocked) {
-			return nil, &model.Error{Code: model.ErrBusy, Message: "Fusedocs workspace is already open in another process"}
+			return nil, &model.Error{Code: model.ErrBusy, Message: "Edzet workspace is already open in another process"}
 		}
 		return nil, err
 	}

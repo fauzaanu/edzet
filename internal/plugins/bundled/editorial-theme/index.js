@@ -1,4 +1,4 @@
-// Editorial Theme: a built-in Fusedocs plugin.
+// Editorial Theme: a built-in Edzet plugin.
 // styles.css restyles the writing canvas. The html:css filter below puts a
 // matching stylesheet under the document's own design, so a saved design
 // still wins wherever the two disagree.

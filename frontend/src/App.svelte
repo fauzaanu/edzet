@@ -49,7 +49,7 @@
   let writingSurface = $state<HTMLElement>()
   let livePreview = $state<ReturnType<typeof ThaanaEditor>>()
   let headings = $state.raw<OutlineHeading[]>([])
-  const positionKey = 'fusedocs.reading-positions'
+  const positionKey = 'edzet.reading-positions'
   const positions = new Map<string, number>()
   let visibleDocument: string | undefined
   let dragging = $state<PanelId | null>(null)
@@ -160,7 +160,7 @@
 
   function startDrag(id: PanelId, event: DragEvent) {
     if (!event.dataTransfer) return
-    event.dataTransfer.setData('application/x-fusedocs-panel', id)
+    event.dataTransfer.setData('application/x-edzet-panel', id)
     event.dataTransfer.effectAllowed = 'move'
     dragging = id
   }

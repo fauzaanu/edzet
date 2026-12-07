@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"sync"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
+	"edzet/internal/app"
+	"edzet/internal/model"
 )
 
 type ExportService struct {

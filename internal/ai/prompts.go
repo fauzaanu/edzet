@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 // SkillSummary is the Level-1 metadata injected into prompts for one enabled skill.
@@ -28,13 +28,13 @@ var registers = map[model.Register]string{
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
-	b.WriteString("You are the Fusedocs writing assistant.\n")
+	b.WriteString("You are the Edzet writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')
 	}
-	b.WriteString("Tools: use fusedocs_search_tools to inspect categories/schemas and fusedocs_call_tool to run tools.\n")
+	b.WriteString("Tools: use edzet_search_tools to inspect categories/schemas and edzet_call_tool to run tools.\n")
 	if block := skillsBlock(c.Skills); block != "" {
 		b.WriteString(block)
 		b.WriteByte('\n')
@@ -46,7 +46,7 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 
 func InlinePrompt(c WritingContext, action, language, instruction, source string) string {
 	var b strings.Builder
-	b.WriteString("You are the Fusedocs writing assistant.\n")
+	b.WriteString("You are the Edzet writing assistant.\n")
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')
@@ -118,7 +118,7 @@ func skillsBlock(list []SkillSummary) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Available skills (load via fusedocs_read_skill only when relevant):\n")
+	b.WriteString("Available skills (load via edzet_read_skill only when relevant):\n")
 	for _, item := range list {
 		desc := strings.TrimSpace(item.Description)
 		runes := []rune(desc)

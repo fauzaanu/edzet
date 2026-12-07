@@ -54,7 +54,7 @@ globalThis.setTimeout = (...args) => { const timer = startTimer(...args); timer.
 
 // ---- The desktop backend: generated bindings call these by method name. ----
 const methodNames = new Map()
-const bindings = root + 'bindings/fusedocs/internal/desktop/'
+const bindings = root + 'bindings/edzet/internal/desktop/'
 for (const file of readdirSync(bindings)) {
   const source = readFileSync(bindings + file, 'utf8')
   for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) {
@@ -81,38 +81,38 @@ const handlers = {
     return { cancelled: false, path: '/exports/' + filename, filename }
   },
 }
-globalThis.__fusedocsCall = (id, args) => {
+globalThis.__edzetCall = (id, args) => {
   const name = methodNames.get(id)
   if (!handlers[name]) return Promise.reject(new Error('unstubbed binding ' + name))
   return Promise.resolve().then(() => handlers[name](...args))
 }
-globalThis.__fusedocsEvents = backend.listeners
+globalThis.__edzetEvents = backend.listeners
 const wailsRuntime = `
-  export const Call = { ByID: (id, ...args) => globalThis.__fusedocsCall(id, args) }
+  export const Call = { ByID: (id, ...args) => globalThis.__edzetCall(id, args) }
   export const Create = new Proxy({}, { get: () => () => value => value })
   export class CancellablePromise extends Promise {}
   export const Browser = { OpenURL: async () => undefined }
   export const Events = { On(name, listener) {
-    globalThis.__fusedocsEvents.set(name, listener)
-    return () => globalThis.__fusedocsEvents.delete(name)
+    globalThis.__edzetEvents.set(name, listener)
+    return () => globalThis.__edzetEvents.delete(name)
   } }
 `
 
-// ---- Plugin packages, served where the desktop app serves /fusedocs-plugins/. ----
+// ---- Plugin packages, served where the desktop app serves /edzet-plugins/. ----
 const sources = {}
 const imported = []
 globalThis.__log = []
 const servePlugins = {
-  name: 'fusedocs-test-plugins',
+  name: 'edzet-test-plugins',
   enforce: 'pre',
   resolveId(id) {
     if (id === '@wailsio/runtime') return '\0wails-runtime'
-    if (id.startsWith('/fusedocs-plugins/')) return '\0' + id
+    if (id.startsWith('/edzet-plugins/')) return '\0' + id
   },
   load(id) {
     if (id === '\0wails-runtime') return wailsRuntime
-    if (!id.startsWith('\0/fusedocs-plugins/')) return
-    const [, pluginId, file] = /^\0\/fusedocs-plugins\/([^/]+)\/([^?]+)/.exec(id)
+    if (!id.startsWith('\0/edzet-plugins/')) return
+    const [, pluginId, file] = /^\0\/edzet-plugins\/([^/]+)\/([^?]+)/.exec(id)
     imported.push(id.slice(1))
     if (sources[pluginId]?.[file] === undefined) throw new Error('404 ' + file)
     return sources[pluginId][file]
@@ -171,7 +171,7 @@ const pluginDocks = () => layout.active.filter(dock => dock.id.startsWith('plugi
 const take = () => globalThis.__log.splice(0)
 
 before(async () => {
-  server = await createServer({ root, configFile: false, logLevel: 'silent', appType: 'custom',
+  server = await createServer({ cacheDir: fileURLToPath(new URL('../node_modules/.vite-runtime', import.meta.url)), root, configFile: false, logLevel: 'silent', appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
     // Without this the real desktop runtime is loaded from node_modules instead of the stub below.
     ssr: { noExternal: ['@wailsio/runtime'] },
@@ -193,11 +193,11 @@ test('an enabled plugin loads, activates and registers through the API', async (
 
   assert.deepEqual(plugins.status.alpha, { state: 'active', error: '' })
   assert.deepEqual(take(), ['alpha:evaluate', 'alpha:activate:alpha@2.3.0', 'alpha:ready:alpha'])
-  assert.match(imported[0], /^\/fusedocs-plugins\/alpha\/index\.js\?v=1-/)
+  assert.match(imported[0], /^\/edzet-plugins\/alpha\/index\.js\?v=1-/)
   assert.deepEqual(counts(), { commands: 1, buttons: 1, panels: 1, selection: 1, exports: 1 })
   assert.equal(hooks.countForPlugin('alpha'), 7)
   assert.deepEqual(head.children.map(node => [node.tagName, node.dataset.pluginId]), [['link', 'alpha'], ['style', 'alpha']])
-  assert.match(head.children[0].href, /^\/fusedocs-plugins\/alpha\/theme\.css\?v=1-/)
+  assert.match(head.children[0].href, /^\/edzet-plugins\/alpha\/theme\.css\?v=1-/)
   assert.equal(head.children[1].textContent, '.alpha { color: red }')
   assert.deepEqual(pluginDocks(), ['plugin:alpha:stats'])
   assert.deepEqual(layout.active.find(dock => dock.id === 'plugin:alpha:stats'), { id: 'plugin:alpha:stats', side: 'left', width: 264, visible: true })
@@ -470,7 +470,7 @@ test('AI tools sync to the backend, answer tool calls and leave with their plugi
   assert.equal(backend.toolSyncs.length, syncs + 1)
   assert.deepEqual(backend.toolSyncs.at(-1).map(tool => tool.name), ['count_words', 'explode', 'nothing'])
 
-  // A reload request without a plugin id, as fusedocs_reload_plugins sends, loads every plugin afresh.
+  // A reload request without a plugin id, as edzet_reload_plugins sends, loads every plugin afresh.
   const loads = () => imported.filter(url => url.includes('/toolbox/index.js')).length
   const before = loads()
   backend.listeners.get('plugins:changed')({ data: { operation: 'reload', pluginId: '' } })
@@ -512,7 +512,7 @@ test('the built-in starter plugins work against the real plugin API', async () =
   const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
   const ids = ['callouts', 'editorial-theme', 'html-design', 'reading-stats', 'toc-generator']
   backend.registry = ids.map(id => {
-    const declared = JSON.parse(readFileSync(new URL(id + '/fusedocs-plugin.json', bundled), 'utf8'))
+    const declared = JSON.parse(readFileSync(new URL(id + '/edzet-plugin.json', bundled), 'utf8'))
     assert.equal(declared.id, id)
     sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
     for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
@@ -619,7 +619,7 @@ test('HTML Design shows only while its built-in plugin is enabled and keeps the 
   const { htmlDesign, designEnabledIn, exportCSS, designPDFFormat } = await server.ssrLoadModule('/src/lib/htmlDesign/feature.svelte.ts')
   const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
   const register = (id, enabled) => {
-    const declared = JSON.parse(readFileSync(new URL(id + '/fusedocs-plugin.json', bundled), 'utf8'))
+    const declared = JSON.parse(readFileSync(new URL(id + '/edzet-plugin.json', bundled), 'utf8'))
     sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
     for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
     return manifest(id, { name: declared.name, styles: declared.styles ?? [], source: 'bundled', path: '', enabled })

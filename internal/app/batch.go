@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 const MaxBatchCommands = 64

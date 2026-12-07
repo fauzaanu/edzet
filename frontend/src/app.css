@@ -1,12 +1,12 @@
 /* Thaana-only aliases. Thaana fonts ship Latin glyphs that look like a serif
    fallback, so these faces cover only the Thaana block and Arabic punctuation;
    Latin text always falls through to the system sans-serif. */
-@font-face { font-family: "Fusedocs MV Faseyha"; src: local("MV Faseyha"), local("MVFaseyha"), local("MV Faseyha Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
-@font-face { font-family: "Fusedocs Faruma"; src: local("Faruma"), local("Faruma Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
-@font-face { font-family: "Fusedocs Noto Sans Thaana"; src: local("Noto Sans Thaana"), local("NotoSansThaana-Regular"), local("Noto Sans Thaana Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
+@font-face { font-family: "Edzet MV Faseyha"; src: local("MV Faseyha"), local("MVFaseyha"), local("MV Faseyha Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
+@font-face { font-family: "Edzet Faruma"; src: local("Faruma"), local("Faruma Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
+@font-face { font-family: "Edzet Noto Sans Thaana"; src: local("Noto Sans Thaana"), local("NotoSansThaana-Regular"), local("Noto Sans Thaana Regular"); unicode-range: U+0780-07BF, U+060C, U+061B, U+061F, U+FDF2; font-weight: 100 900; }
 
 :root {
-  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "Fusedocs MV Faseyha", "Fusedocs Faruma", "Fusedocs Noto Sans Thaana", sans-serif;
+  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "Edzet MV Faseyha", "Edzet Faruma", "Edzet Noto Sans Thaana", sans-serif;
   --mono-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-family: var(--ui-font);
   font-size: 14px;

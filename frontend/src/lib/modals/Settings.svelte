@@ -559,7 +559,7 @@
               <li class="media-row">
                 <span class="media-thumb" aria-hidden="true">
                   {#if item.kind === 'image' && !brokenThumbs[item.path]}
-                    <img src={'/fusedocs-media/' + encodeMediaPath(item.path)} alt="" loading="lazy"
+                    <img src={'/edzet-media/' + encodeMediaPath(item.path)} alt="" loading="lazy"
                       onerror={() => { brokenThumbs[item.path] = true }} />
                   {:else if item.kind === 'image'}
                     <ImageOff size={16} strokeWidth={1.6} />
@@ -646,7 +646,7 @@
           </button>
           {#if skillView === 'new'}
             {@render paneHead('New Skill')}
-            <p class="helper">Saved as a user skill in your Fusedocs app data.</p>
+            <p class="helper">Saved as a user skill in your Edzet app data.</p>
             <form class="skill-form" onsubmit={submitNewSkill}>
               <div class="skill-form-row">
                 <label>

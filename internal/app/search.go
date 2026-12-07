@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 // SearchDocuments searches document titles and bodies in the open vault. A

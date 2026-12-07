@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 // ContentTypes reads legacy custom document types. Older custom documents and
-// revisions still validate against them; Fusedocs no longer edits them.
+// revisions still validate against them; Edzet no longer edits them.
 func (s *Store) ContentTypes() Library[model.ContentType] {
 	return Library[model.ContentType]{s, "content_types", []string{"name", "description"},
 		func(item *model.ContentType) (*model.Record, **string, []any) {

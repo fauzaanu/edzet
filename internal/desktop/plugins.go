@@ -3,8 +3,8 @@ package desktop
 import (
 	"context"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
 )
 
 // PluginService exposes the plugin registry to the desktop webview.

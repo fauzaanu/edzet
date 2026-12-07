@@ -3,10 +3,10 @@ package desktop
 import (
 	"context"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/convert"
-	"fusedocs/internal/model"
-	"fusedocs/internal/vault"
+	"edzet/internal/app"
+	"edzet/internal/convert"
+	"edzet/internal/model"
+	"edzet/internal/vault"
 )
 
 type WorkspaceService struct {

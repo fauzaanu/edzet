@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 	"github.com/google/uuid"
 )
 
@@ -22,7 +23,7 @@ const (
 	vaultPathKey     model.SettingKey = "vaultPath"
 	recentVaultsKey  model.SettingKey = "recentVaults"
 	openVaultsKey    model.SettingKey = "openVaults"
-	compatibilityDir                  = ".fusedocs-workspaces"
+	compatibilityDir                  = ".edzet-workspaces"
 )
 
 func (w *Workspace) InitVault(ctx context.Context) error {
@@ -30,7 +31,7 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if override := os.Getenv("FUSEDOCS_VAULT_DIR"); override != "" {
+	if override := legacy.Getenv("VAULT_DIR"); override != "" {
 		path = override
 	}
 	if path == "" {
@@ -38,7 +39,7 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		path = store.NamedDirectory(filepath.Join(home, "Documents"))
+		path = legacy.Directory(filepath.Join(home, "Documents"), "")
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return err
@@ -425,7 +426,7 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 			}
 			var details vaultDetails
 			var snapshot *model.DocumentSnapshot
-			if found, err := item.File.Decode(vault.DetailsKey, &details); err != nil {
+			if found, err := item.File.Details(item.Path, &details); err != nil {
 				return fmt.Errorf("%s: invalid writing details: %w", item.Path, err)
 			} else if found {
 				snapshot = &model.DocumentSnapshot{Letter: details.Letter, Outline: details.Outline, Sections: details.Sections}
@@ -484,4 +485,4 @@ type vaultDetails struct {
 	Sections []model.Section       `yaml:"sections,omitempty"`
 }
 
-func stagedName() string { return ".fusedocs-delete-" + uuid.NewString() }
+func stagedName() string { return ".edzet-delete-" + uuid.NewString() }

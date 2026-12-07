@@ -12,7 +12,7 @@ import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
 import { editorBridge, type EditorSelection } from './editorBridge'
 import type {
-  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, FusedocsPluginAPI, MastheadButton, PanelDefinition,
+  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, MastheadButton, PanelDefinition,
   PanelHandle, PluginEditorAPI, PluginModule, SelectionAction, SlashCommand,
 } from './types'
 
@@ -64,7 +64,7 @@ function requireText(value: unknown, what: string, limit: number) {
   return text
 }
 
-/** Labels stay as short as the rest of the Fusedocs chrome. */
+/** Labels stay as short as the rest of the Edzet chrome. */
 function requireLabel(value: unknown, what: string) {
   const label = requireText(value, what, 28)
   if (label.split(' ').length > 3) throw new TypeError(what + ' must be at most three words.')
@@ -89,7 +89,7 @@ function withTimeout<T>(work: T | PromiseLike<T>, ms: number, what: string) {
 }
 
 function assetURL(id: string, path: string, token: string) {
-  return '/fusedocs-plugins/' + id + '/' + path.split('/').map(encodeURIComponent).join('/') + '?v=' + token
+  return '/edzet-plugins/' + id + '/' + path.split('/').map(encodeURIComponent).join('/') + '?v=' + token
 }
 
 function activeDocument(): PluginDocument | null {
@@ -512,7 +512,7 @@ class PluginRuntime {
     return this.track(instance, () => write(read().filter(item => item !== entry)))
   }
 
-  private createAPI(plugin: PluginInfo, instance: Instance): FusedocsPluginAPI {
+  private createAPI(plugin: PluginInfo, instance: Instance): EdzetPluginAPI {
     const id = plugin.id
     const live = () => {
       if (!instance.active) throw new Error('Plugin ' + id + ' is not active.')

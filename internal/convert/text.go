@@ -6,7 +6,7 @@ import (
 	stdhtml "html"
 	"strings"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -71,6 +71,10 @@ func setMetadata(file *vault.File, filename string) error {
 		if err := file.Set(field.key, field.value); err != nil {
 			return err
 		}
+	}
+	// The import becomes a new document, so it takes the current format keys.
+	if vault.IsDocument(filename) {
+		file.Upgrade()
 	}
 	return file.Set(vault.VersionKey, 1)
 }

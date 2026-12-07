@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 func TestBackgroundScanKeepsPendingFolderUntilItHasADocument(t *testing.T) {

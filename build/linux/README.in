@@ -1,4 +1,4 @@
-Fusedocs for Linux (@ARCH@)
+Edzet for Linux (@ARCH@)
 =========================
 
 Desktop backend: @BACKEND_NOTE@
@@ -7,18 +7,19 @@ Runtime packages
 @RUNTIME@
 
 Run from this folder:
-  ./fusedocs
+  ./edzet
 
 Install for the current user (adds a launcher and icon):
   ./install.sh
 
-Where Fusedocs keeps data
-- Workspace database and settings: ${XDG_CONFIG_HOME:-~/.config}/Fusedocs
-- Documents vault: ~/Documents/Fusedocs
+Where Edzet keeps data
+- Workspace database and settings: ${XDG_CONFIG_HOME:-~/.config}/Edzet
+- Documents vault: ~/Documents/Edzet
+- Folders created under the earlier name stay in use where they are.
 
 Optional tools
 - PDF export uses Chromium or Google Chrome in headless mode. Set
-  FUSEDOCS_PDF_BROWSER to a browser path to choose one.
+  EDZET_PDF_BROWSER to a browser path to choose one.
 - .doc and .rtf import uses LibreOffice when it is installed.
 - PDF import uses pdftotext (poppler-utils) when it is installed.
 - Open and Reveal for exports use xdg-open.
@@ -26,4 +27,4 @@ Optional tools
   you have installed and signed in to.
 
 Headless MCP server for external clients:
-  ./fusedocs mcp
+  ./edzet mcp

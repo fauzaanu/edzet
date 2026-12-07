@@ -1,4 +1,4 @@
-// Package store owns the SQLite connection and persistence for a Fusedocs workspace.
+// Package store owns the SQLite connection and persistence for an Edzet workspace.
 package store
 
 import (
@@ -14,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
 	"github.com/google/uuid"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -41,7 +42,10 @@ var htmlDesignMigration string
 //go:embed migrations/007_document_direction.sql
 var documentDirectionMigration string
 
-const schemaVersion = 8
+const (
+	schemaVersion = 8
+	databaseName  = "workspace.sqlite"
+)
 
 type Store struct {
 	db *sql.DB
@@ -65,14 +69,14 @@ func (s *Store) Atomic(ctx context.Context, fn func(*Store) error) error {
 }
 
 func DefaultDirectory() (string, error) {
-	if dir := os.Getenv("FUSEDOCS_DATA_DIR"); dir != "" {
+	if dir := legacy.Getenv("DATA_DIR"); dir != "" {
 		return dir, nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return NamedDirectory(dir), nil
+	return legacy.Directory(dir, databaseName), nil
 }
 
 // Open takes a dedicated workspace directory, creating it if needed. The
@@ -88,7 +92,7 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	if err := restrictMode(dir, true); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "workspace.sqlite")
+	path := filepath.Join(dir, databaseName)
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if err := restrictMode(path+suffix, false); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err

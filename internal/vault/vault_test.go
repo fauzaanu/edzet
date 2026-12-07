@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
-	"fusedocs/internal/vault"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
 )
 
 func require[T any](t *testing.T) func(T, error) T {
@@ -111,14 +111,14 @@ func TestWorkspaceDiskOperations(t *testing.T) {
 	doc := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: id, FolderID: &a.ID, Kind: model.DocumentNote, Title: "Story", Body: "# Draft"}))
 	duplicate := require[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: id, FolderID: &a.ID, Kind: model.DocumentNote, Title: "Story", Body: "Second"}))
 	read := func(path string) string { return string(require[[]byte](t)(os.ReadFile(filepath.Join(root, path)))) }
-	if !strings.Contains(read("Drafts/Story.fuse"), doc.ID) || !strings.Contains(read("Drafts/Story 2.fuse"), duplicate.ID) {
-		t.Fatal("create did not allocate distinct .fuse files")
+	if !strings.Contains(read("Drafts/Story.edzet"), doc.ID) || !strings.Contains(read("Drafts/Story 2.edzet"), duplicate.ID) {
+		t.Fatal("create did not allocate distinct .edzet files")
 	}
 
 	doc.Title, doc.Body = "Revised", "Updated **Markdown**"
 	doc = require[model.Document](t)(w.UpdateDocument(ctx, doc, doc.Version))
 	doc = require[model.Document](t)(w.MoveDocument(ctx, model.DocumentMove{VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version}, ProjectID: id, FolderID: &b.ID}))
-	if !strings.Contains(read("Archive/Revised.fuse"), doc.Body) {
+	if !strings.Contains(read("Archive/Revised.edzet"), doc.Body) {
 		t.Fatal("document update or move did not reach disk")
 	}
 	b.Name = "Final"
@@ -126,13 +126,13 @@ func TestWorkspaceDiskOperations(t *testing.T) {
 	if _, err := w.MoveFolder(ctx, model.FolderMove{VersionedID: model.VersionedID{ID: b.ID, Version: b.Version}, ParentID: &a.ID}); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("nested folder move must be rejected: %v", err)
 	}
-	if !strings.Contains(read("Final/Revised.fuse"), doc.Body) {
+	if !strings.Contains(read("Final/Revised.edzet"), doc.Body) {
 		t.Fatal("folder rename did not carry its documents")
 	}
 	require[model.WorkspaceChangedEvent](t)(w.DeleteDocument(ctx, doc.ID, doc.Version))
 	require[model.WorkspaceChangedEvent](t)(w.DeleteFolder(ctx, a.ID, a.Version))
 	require[model.WorkspaceChangedEvent](t)(w.DeleteFolder(ctx, b.ID, b.Version))
-	for _, path := range []string{"Archive", "Final", "Drafts", "Final/Revised.fuse"} {
+	for _, path := range []string{"Archive", "Final", "Drafts", "Final/Revised.edzet"} {
 		if _, err := os.Stat(filepath.Join(root, path)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("old path remains: %s: %v", path, err)
 		}
@@ -207,7 +207,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 		t.Fatal("switch mixed folder contents")
 	}
 	restarted := app.NewWorkspace(db, nil)
-	t.Setenv("FUSEDOCS_VAULT_DIR", "")
+	t.Setenv("EDZET_VAULT_DIR", "")
 	check(t, restarted.InitVault(ctx))
 	if got := require[model.OpenFolder](t)(restarted.GetOpenFolder(ctx)); got != other {
 		t.Fatalf("selected folder was not persisted: %+v", got)
@@ -229,7 +229,7 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	t.Setenv("FUSEDOCS_VAULT_DIR", root)
+	t.Setenv("EDZET_VAULT_DIR", root)
 	db := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
 	defer db.Close()
 	w := app.NewWorkspace(db, nil)
@@ -248,45 +248,47 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 		t.Fatal("legacy workspace identity changed")
 	}
 	recent := require[[]string](t)(w.ListRecentFolders(ctx))
-	if len(recent) != 2 || !strings.Contains(string(require[[]byte](t)(os.ReadFile(filepath.Join(recent[1], "Second.fuse")))), "# Portable") {
+	if len(recent) != 2 || !strings.Contains(string(require[[]byte](t)(os.ReadFile(filepath.Join(recent[1], "Second.edzet")))), "# Portable") {
 		t.Fatalf("secondary workspace migration missing: %v", recent)
 	}
-	path := filepath.Join(opened.Path, "Letters", "Invitation.fuse")
+	path := filepath.Join(opened.Path, "Letters", "Invitation.edzet")
 	raw := require[[]byte](t)(os.ReadFile(path))
 	if !strings.Contains(string(raw), "މަރިޔަމް") || !strings.Contains(string(raw), "Join us") || len(require[[]model.Revision](t)(w.ListRevisions(ctx, doc.ID))) != 1 {
 		t.Fatalf("migration lost letter details or history: %s", raw)
 	}
 
-	// Open an older copy with a fresh sidecar and upgrade it on save.
-	portableRoot := t.TempDir()
-	legacy := strings.NewReplacer("\nfuse: 1", "\ndives: 1", "\nfuse_details:", "\ndives_details:").Replace(string(raw))
-	legacyPath := filepath.Join(portableRoot, "Invitation.DIVES")
-	check(t, os.WriteFile(legacyPath, []byte(legacy), 0600))
-	check(t, os.WriteFile(filepath.Join(portableRoot, "Invitation.fuse"), []byte("An existing document"), 0600))
-	portableDB := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
-	defer portableDB.Close()
-	portable := app.NewWorkspace(portableDB, nil)
-	require[model.OpenFolder](t)(portable.OpenFolder(ctx, portableRoot))
-	if letter := require[model.Revision](t)(portable.CreateSnapshot(ctx, model.SnapshotRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: require[model.Document](t)(portable.GetDocument(ctx, doc.ID)).Version}, Source: model.RevisionUser})).Snapshot.Letter; letter == nil || letter.Recipient != "މަރިޔަމް" || letter.Variant != model.LetterPersonal {
-		t.Fatalf("portable letter lost metadata: %+v", letter)
-	}
-	if got := string(require[[]byte](t)(os.ReadFile(legacyPath))); got != legacy {
-		t.Fatal("opening the vault rewrote the legacy file")
-	}
-	saved := require[model.Document](t)(portable.GetDocument(ctx, doc.ID))
-	saved.Body = "Join us tomorrow"
-	require[model.Document](t)(portable.UpdateDocument(ctx, saved, saved.Version))
-	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy path still exists after save: %v", err)
-	}
-	upgraded := string(require[[]byte](t)(os.ReadFile(filepath.Join(portableRoot, "Invitation 2.fuse"))))
-	if !strings.Contains(upgraded, "\nfuse: 1\n") || !strings.Contains(upgraded, "\nfuse_details:") ||
-		!strings.Contains(upgraded, "މަރިޔަމް") || !strings.Contains(upgraded, saved.Body) ||
-		strings.Contains(upgraded, "\ndives:") || strings.Contains(upgraded, "\ndives_details:") {
-		t.Fatalf("unexpected upgraded document: %s", upgraded)
-	}
-	if occupied := string(require[[]byte](t)(os.ReadFile(filepath.Join(portableRoot, "Invitation.fuse")))); occupied != "An existing document" {
-		t.Fatal("upgrading the legacy file replaced another document")
+	// Open older copies with a fresh sidecar. Saving keeps their name and keys.
+	for _, old := range []struct{ extension, key string }{{".fuse", "fuse"}, {".DIVES", "dives"}} {
+		portableRoot := t.TempDir()
+		earlier := strings.NewReplacer("\nedzet: 1", "\n"+old.key+": 1", "\nedzet_details:", "\n"+old.key+"_details:").Replace(string(raw))
+		earlierPath := filepath.Join(portableRoot, "Invitation"+old.extension)
+		check(t, os.WriteFile(earlierPath, []byte(earlier), 0600))
+		portableDB := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
+		defer portableDB.Close()
+		portable := app.NewWorkspace(portableDB, nil)
+		require[model.OpenFolder](t)(portable.OpenFolder(ctx, portableRoot))
+		if letter := require[model.Revision](t)(portable.CreateSnapshot(ctx, model.SnapshotRequest{VersionedID: model.VersionedID{ID: doc.ID, Version: require[model.Document](t)(portable.GetDocument(ctx, doc.ID)).Version}, Source: model.RevisionUser})).Snapshot.Letter; letter == nil || letter.Recipient != "މަރިޔަމް" || letter.Variant != model.LetterPersonal {
+			t.Fatalf("portable letter lost metadata: %+v", letter)
+		}
+		if got := string(require[[]byte](t)(os.ReadFile(earlierPath))); got != earlier {
+			t.Fatalf("opening the vault rewrote the %s file", old.extension)
+		}
+		saved := require[model.Document](t)(portable.GetDocument(ctx, doc.ID))
+		saved.Body = "Join us tomorrow"
+		saved = require[model.Document](t)(portable.UpdateDocument(ctx, saved, saved.Version))
+		kept := string(require[[]byte](t)(os.ReadFile(earlierPath)))
+		for _, want := range []string{"\n" + old.key + ": 1\n", "\n" + old.key + "_details:", "މަރިޔަމް", saved.Body} {
+			if !strings.Contains(kept, want) {
+				t.Fatalf("saved %s lost %q: %s", old.extension, want, kept)
+			}
+		}
+		if strings.Contains(kept, "edzet") {
+			t.Fatalf("saved %s was migrated: %s", old.extension, kept)
+		}
+		// A new title renames the file but keeps its format.
+		saved.Title = "Renamed"
+		require[model.Document](t)(portable.UpdateDocument(ctx, saved, saved.Version))
+		require[[]byte](t)(os.ReadFile(filepath.Join(portableRoot, "Renamed"+old.extension)))
 	}
 }
 
@@ -451,8 +453,8 @@ func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
 	source := docs[0]
 
 	copied := require[model.Document](t)(w.DuplicateDocument(ctx, source.ID))
-	raw := string(require[[]byte](t)(os.ReadFile(filepath.Join(root, "Essays", "Monsoon (Copy).fuse"))))
-	for _, want := range []string{"title: Monsoon (Copy)", "id: " + copied.ID, "- weather", "- ދިވެހި", "reviewer: Aishath # kept by another tool", "Rain over the lagoon."} {
+	raw := string(require[[]byte](t)(os.ReadFile(filepath.Join(root, "Essays", "Monsoon (Copy).edzet"))))
+	for _, want := range []string{"edzet: 1", "edzet_details:", "title: Monsoon (Copy)", "id: " + copied.ID, "- weather", "- ދިވެހި", "reviewer: Aishath # kept by another tool", "Rain over the lagoon."} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("duplicate lost %q:\n%s", want, raw)
 		}
@@ -464,7 +466,7 @@ func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
 	source.Body = "Rain over the lagoon, again."
 	require[model.Document](t)(w.UpdateDocument(ctx, source, source.Version))
 	saved := string(require[[]byte](t)(os.ReadFile(filepath.Join(root, "Essays", "Monsoon.fuse"))))
-	for _, want := range []string{"- weather", "reviewer: Aishath # kept by another tool", "fuse_details:", "recipient: Legacy", "custom_type_id: legacy-type", "again."} {
+	for _, want := range []string{"- weather", "reviewer: Aishath # kept by another tool", "fuse: 1", "fuse_details:", "recipient: Legacy", "custom_type_id: legacy-type", "again."} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("save lost %q:\n%s", want, saved)
 		}
@@ -497,11 +499,11 @@ func TestVaultMediaListingAndOrphans(t *testing.T) {
 	if err := w.DeleteMedia(ctx, orphan, true); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("missing media delete: %v", err)
 	}
-	if err := w.DeleteMedia(ctx, "Cover.fuse", true); !errors.Is(err, model.ErrValidation) {
+	if err := w.DeleteMedia(ctx, "Cover.edzet", true); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("document delete through media: %v", err)
 	}
 	check(t, w.DeleteMedia(ctx, used, true))
-	if _, err := os.Stat(filepath.Join(root, "Cover.fuse")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "Cover.edzet")); err != nil {
 		t.Fatalf("media deletion touched a document: %v", err)
 	}
 	if items := require[[]model.MediaItem](t)(w.ListMedia(ctx)); len(items) != 0 {
@@ -516,7 +518,7 @@ func TestFolderCardsKeepOrderCountsAndRemoval(t *testing.T) {
 	check(t, os.Mkdir(filepath.Join(first, "Notes"), 0o755))
 	check(t, os.WriteFile(filepath.Join(first, "Notes", "Two.md.dives"), []byte("Two"), 0o644))
 	check(t, os.WriteFile(filepath.Join(first, "Notes", "skip.txt"), []byte("not a document"), 0o644))
-	t.Setenv("FUSEDOCS_VAULT_DIR", first)
+	t.Setenv("EDZET_VAULT_DIR", first)
 	db := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
 	defer db.Close()
 	w := app.NewWorkspace(db, nil)

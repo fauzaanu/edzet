@@ -3,8 +3,8 @@ package mcp
 import (
 	"context"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/model"
+	"edzet/internal/ai"
+	"edzet/internal/model"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

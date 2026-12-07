@@ -1,4 +1,4 @@
-// Package vault implements Fusedocs' portable YAML and Markdown files and confined
+// Package vault implements Edzet' portable YAML and Markdown files and confined
 // filesystem operations. SQLite indexes those files in the application layer.
 package vault
 
@@ -7,23 +7,84 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	Extension       = ".fuse"
-	LegacyExtension = ".dives"
-	VersionKey      = "fuse"
-	DetailsKey      = "fuse_details"
+	Extension  = ".edzet"
+	VersionKey = "edzet"
+	DetailsKey = "edzet_details"
 )
+
+// format is one generation of the document format. Existing files keep their
+// extension and keys when saved; only new documents use the current format.
+type format struct{ extension, version, details string }
+
+// formats is ordered newest first.
+var formats = []format{
+	{Extension, VersionKey, DetailsKey},
+	{".fuse", "fuse", "fuse_details"},
+	{".dives", "dives", "dives_details"},
+}
+
+// Extensions returns the extensions of every readable document format.
+func Extensions() []string {
+	result := make([]string, len(formats))
+	for i, item := range formats {
+		result[i] = item.extension
+	}
+	return result
+}
 
 func IsDocument(name string) bool {
 	ext := filepath.Ext(name)
-	return strings.EqualFold(ext, Extension) || strings.EqualFold(ext, LegacyExtension)
+	return slices.ContainsFunc(formats, func(item format) bool { return strings.EqualFold(ext, item.extension) })
+}
+
+// key picks the frontmatter key to use for the file at name: the one for its
+// own format if present, then any other the file already has, and otherwise
+// the one its format writes.
+func (f File) key(name string, of func(format) string) string {
+	own := formats[0]
+	for _, item := range formats {
+		if strings.EqualFold(filepath.Ext(name), item.extension) {
+			own = item
+		}
+	}
+	for _, item := range append([]format{own}, formats...) {
+		if f.Has(of(item)) {
+			return of(item)
+		}
+	}
+	return of(own)
+}
+
+func versionKey(item format) string { return item.version }
+func detailsKey(item format) string { return item.details }
+
+// SetVersion marks the format version of the file saved at name.
+func (f *File) SetVersion(name string) error { return f.Set(f.key(name, versionKey), 1) }
+
+// Details decodes the writing details of the file at name.
+func (f File) Details(name string, value any) (bool, error) {
+	return f.Decode(f.key(name, detailsKey), value)
+}
+
+// SetDetails saves writing details into the file saved at name.
+func (f *File) SetDetails(name string, value any) error { return f.Set(f.key(name, detailsKey), value) }
+
+// Upgrade renames earlier format keys to the current ones. Use it only on the
+// content of a document that is about to be written as a new file.
+func (f *File) Upgrade() {
+	for _, item := range formats[1:] {
+		f.renameKey(item.version, VersionKey)
+		f.renameKey(item.details, DetailsKey)
+	}
 }
 
 // File retains the YAML syntax tree so fields owned by other tools survive saves.
@@ -56,10 +117,6 @@ func Parse(name string, data []byte) (File, error) {
 			if len(result.front.Content) > 0 && result.front.Content[0].Kind != yaml.MappingNode {
 				return File{}, fmt.Errorf("%s: frontmatter must be a mapping", name)
 			}
-			if IsDocument(name) {
-				result.renameLegacyKey("dives", VersionKey)
-				result.renameLegacyKey("dives_details", DetailsKey)
-			}
 			body := rest[next:]
 			if bytes.HasPrefix(body, []byte("\r\n")) {
 				body = body[2:]
@@ -87,7 +144,7 @@ func (f File) index(key string) int {
 
 func (f File) Has(key string) bool { return f.index(key) >= 0 }
 
-func (f *File) renameLegacyKey(old, current string) {
+func (f *File) renameKey(old, current string) {
 	if i := f.index(old); i >= 0 {
 		mapping := f.front.Content[0]
 		if f.Has(current) {

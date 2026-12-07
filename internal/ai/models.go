@@ -121,7 +121,7 @@ func listModels(ctx context.Context, id, dir string) []Model {
 	return clean
 }
 
-// Discovery uses the existing Fusedocs sign-in. Only an explicitly started
+// Discovery uses the existing Edzet sign-in. Only an explicitly started
 // writing turn can ask the ACP agent to start the native sign-in flow.
 func antigravityModels(ctx context.Context, path, dir string) []Model {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)

@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/app"
-	"fusedocs/internal/mcp"
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/mcp"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/plugins"
-	"fusedocs/internal/skills"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/skills"
+	"edzet/internal/store"
 )
 
 func TestInlineReviewAppliesSavedUTF16TargetWithSnapshot(t *testing.T) {
@@ -172,7 +172,7 @@ finished:
 // Enable explicitly to exercise the named CLI's native login on an isolated
 // workspace. The test makes one provider request and one local MCP mutation.
 func TestLiveHarnessMCP(t *testing.T) {
-	harness := os.Getenv("FUSEDOCS_TEST_LIVE_HARNESS")
+	harness := os.Getenv("EDZET_TEST_LIVE_HARNESS")
 	if harness == "" {
 		t.Skip("requires explicitly selected native CLI login")
 	}
@@ -197,8 +197,8 @@ func TestLiveHarnessMCP(t *testing.T) {
 	events := make(chan ai.Event, 512)
 	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e }, db)
 	defer runner.Close()
-	request := ai.Request{Harness: harness, Prompt: "Call the Fusedocs MCP tool fusedocs_create_document with projectId " + project.ID +
-		", kind note and title Fusedocs live verification, then reply with the word READY. Use the MCP tool before responding."}
+	request := ai.Request{Harness: harness, Prompt: "Call the Edzet MCP tool edzet_create_document with projectId " + project.ID +
+		", kind note and title Edzet live verification, then reply with the word READY. Use the MCP tool before responding."}
 	if harness == "codex" {
 		var pngData bytes.Buffer
 		if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
@@ -213,7 +213,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 			t.Fatal(err)
 		}
 		request.Attachments = []ai.ChatAttachment{picture, note}
-		request.Prompt += " Also use fusedocs_read_attachment to read the attached note.html and include its marker word in the reply."
+		request.Prompt += " Also use edzet_read_attachment to read the attached note.html and include its marker word in the reply."
 	}
 	runID, err := runner.Start(request)
 	if err != nil {
@@ -227,10 +227,10 @@ func TestLiveHarnessMCP(t *testing.T) {
 			if event.RunID != runID {
 				t.Fatal("unmatched event")
 			}
-			if event.Kind == "mcp" && event.ToolName == "fusedocs_create_document" && event.Status == "Done" {
+			if event.Kind == "mcp" && event.ToolName == "edzet_create_document" && event.Status == "Done" {
 				completed = true
 			}
-			if event.Kind == "mcp" && event.ToolName == "fusedocs_read_attachment" && event.Status == "Done" {
+			if event.Kind == "mcp" && event.ToolName == "edzet_read_attachment" && event.Status == "Done" {
 				read = true
 			}
 			if event.Kind == "status" && event.Status == "failed" {
@@ -247,7 +247,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, document := range documents {
-					if document.Title == "Fusedocs live verification" {
+					if document.Title == "Edzet live verification" {
 						return
 					}
 				}

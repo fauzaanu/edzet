@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 // Plugins run in the desktop webview, so a tool that a plugin registers with
@@ -110,7 +110,7 @@ func (m *Manager) Tools() []Tool {
 // CallTool runs a plugin tool in the webview and waits for its JSON result.
 func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments map[string]any) (any, error) {
 	if !slices.ContainsFunc(m.Tools(), func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name }) {
-		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call fusedocs_list_plugin_tools for the current tools")
+		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call edzet_list_plugin_tools for the current tools")
 	}
 	if arguments == nil {
 		arguments = map[string]any{}
@@ -129,7 +129,7 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	}
 	m.toolMu.Unlock()
 	if dispatch == nil {
-		return nil, failure(model.ErrUnavailable, "plugin tools run in the Fusedocs desktop app, which is not open")
+		return nil, failure(model.ErrUnavailable, "plugin tools run in the Edzet desktop app, which is not open")
 	}
 	defer func() {
 		m.toolMu.Lock()

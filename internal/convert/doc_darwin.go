@@ -30,7 +30,7 @@ func legacyDocument(ctx context.Context, extension string, data []byte) (string,
 			return "", err
 		}
 	}
-	dir, err := os.MkdirTemp("", "fusedocs-import-")
+	dir, err := os.MkdirTemp("", "edzet-import-")
 	if err != nil {
 		return "", err
 	}

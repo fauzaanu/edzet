@@ -1,6 +1,6 @@
 package desktop
 
-import "fusedocs/internal/skills"
+import "edzet/internal/skills"
 
 // SkillsService exposes Agent Skills (SKILL.md / skills.md) management to the desktop webview.
 type SkillsService struct {

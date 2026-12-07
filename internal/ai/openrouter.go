@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 
 	"github.com/google/uuid"
 )
@@ -86,7 +86,7 @@ func (p *openRouter) setKey(key string) error {
 		return errors.New("invalid OpenRouter API key")
 	}
 	if err := p.writeKey(key); err != nil {
-		return errors.New("could not update the Fusedocs OpenRouter key file")
+		return errors.New("could not update the Edzet OpenRouter key file")
 	}
 	return nil
 }
@@ -153,8 +153,8 @@ func (p *openRouter) listModels(ctx context.Context) []Model {
 }
 
 func (p *openRouter) do(req *http.Request) (*http.Response, error) {
-	req.Header.Set("HTTP-Referer", "https://fusedocs.local")
-	req.Header.Set("X-Title", "Fusedocs")
+	req.Header.Set("HTTP-Referer", "https://edzet.com")
+	req.Header.Set("X-Title", "Edzet")
 	return p.client.Do(req)
 }
 

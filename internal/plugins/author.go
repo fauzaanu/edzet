@@ -13,7 +13,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
 )
 
 // Plugin authoring lets AI chat and other MCP clients write plugins. Every
@@ -46,7 +47,7 @@ api.hooks.addAction(name, fn) for app:ready, document:open, document:close, docu
 api.hooks.addFilter(name, fn) for document:beforeSave ({ title, body }), markdown:beforeRender (sync, Markdown), markdown:afterRender (sync, HTML), html:css (publication CSS), ai:prompt, ai:response
 api.storage.get() and api.storage.set(object) persist one JSON object per plugin.
 api.workspace: listDocuments(), getDocument(id), createDocument({ title, body }), updateDocument(id, { title, body }), listFolders()
-Rules: ids use lowercase letters, digits and hyphens. Labels have at most three words. Build panel DOM with document.createElement and textContent. Style with the app's CSS variables: var(--ink), var(--muted), var(--accent), var(--bezel), var(--surface), var(--pill). Fusedocs removes everything a plugin registered when it is disabled or reloaded.`
+Rules: ids use lowercase letters, digits and hyphens. Labels have at most three words. Build panel DOM with document.createElement and textContent. Style with the app's CSS variables: var(--ink), var(--muted), var(--accent), var(--bezel), var(--surface), var(--pill). Edzet removes everything a plugin registered when it is disabled or reloaded.`
 
 var authoredExtensions = []string{".js", ".mjs", ".css", ".json", ".md"}
 
@@ -60,7 +61,7 @@ type PluginFile struct {
 type PluginDetail struct {
 	Plugin Plugin       `json:"plugin"`
 	Files  []PluginFile `json:"files"`
-	// Editable reports whether Fusedocs may change the plugin's files.
+	// Editable reports whether Edzet may change the plugin's files.
 	Editable bool `json:"editable"`
 }
 
@@ -93,11 +94,11 @@ func authoredContent(content, what string) error {
 }
 
 // openPlugin opens the folder of a managed plugin. The folder must be a real
-// directory directly inside the Fusedocs plugins folder.
+// directory directly inside the Edzet plugins folder.
 func (m *Manager) openPlugin(plugin Plugin) (*os.Root, error) {
 	unavailable := failure(model.ErrUnavailable, "plugin folder is unavailable")
 	if !plugin.Source.managed() || !ValidID(plugin.ID) || !m.validRecord(plugin) {
-		return nil, failure(model.ErrValidation, "plugin directory is not managed by Fusedocs")
+		return nil, failure(model.ErrValidation, "plugin directory is not managed by Edzet")
 	}
 	managed, err := m.openManaged()
 	if err != nil {
@@ -162,7 +163,7 @@ func listFiles(root *os.Root) []PluginFile {
 }
 
 // Inspect returns a plugin with the files in its folder. A linked local
-// folder is not listed, because Fusedocs only loads it and never browses it.
+// folder is not listed, because Edzet only loads it and never browses it.
 func (m *Manager) Inspect(id string) (PluginDetail, error) {
 	plugin, err := m.Get(id)
 	if err != nil {
@@ -216,7 +217,7 @@ func (m *Manager) ReadFile(id, name string) (string, error) {
 			return "", missing
 		}
 	default:
-		return "", invalid("files of a linked local folder are not read through Fusedocs")
+		return "", invalid("files of a linked local folder are not read through Edzet")
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxAuthoredBytes+1))
@@ -293,7 +294,7 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 	if m.find(manifest.ID) >= 0 {
 		return Plugin{}, failure(model.ErrConflict, "a plugin with id "+manifest.ID+" is already installed")
 	}
-	unavailable := failure(model.ErrUnavailable, "Fusedocs plugins folder is unavailable")
+	unavailable := failure(model.ErrUnavailable, "Edzet plugins folder is unavailable")
 	if err := os.MkdirAll(m.pluginsDir(), 0700); err != nil {
 		return Plugin{}, unavailable
 	}
@@ -304,7 +305,7 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 	defer managed.Close()
 	// A leftover folder is never overwritten or adopted.
 	if _, err := managed.Lstat(manifest.ID); err == nil {
-		return Plugin{}, failure(model.ErrConflict, "a folder named "+manifest.ID+" already exists in the Fusedocs plugins folder")
+		return Plugin{}, failure(model.ErrConflict, "a folder named "+manifest.ID+" already exists in the Edzet plugins folder")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Plugin{}, unavailable
 	}
@@ -362,9 +363,9 @@ func (m *Manager) WriteFile(id, name, content string) (Plugin, error) {
 	previous := m.records[index].Plugin
 	switch previous.Source {
 	case SourceBundled:
-		return Plugin{}, invalid("built-in plugins are read-only; create a custom plugin with fusedocs_create_plugin instead")
+		return Plugin{}, invalid("built-in plugins are read-only; create a custom plugin with edzet_create_plugin instead")
 	case SourceLocal:
-		return Plugin{}, invalid("a linked local folder is edited outside Fusedocs, then reloaded")
+		return Plugin{}, invalid("a linked local folder is edited outside Edzet, then reloaded")
 	}
 	root, err := m.openPlugin(previous)
 	if err != nil {
@@ -376,9 +377,9 @@ func (m *Manager) WriteFile(id, name, content string) (Plugin, error) {
 		return Plugin{}, err
 	}
 	if !exists && len(listFiles(root)) >= maxAuthoredFiles {
-		return Plugin{}, invalid("a plugin edited through Fusedocs can hold at most %d files", maxAuthoredFiles)
+		return Plugin{}, invalid("a plugin edited through Edzet can hold at most %d files", maxAuthoredFiles)
 	}
-	if name == ManifestName {
+	if name == ManifestName || name == legacy.PluginManifest {
 		// A manifest is only accepted if it keeps the id and names files that exist.
 		manifest, err := parseManifest([]byte(content))
 		if err != nil {

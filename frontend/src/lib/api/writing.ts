@@ -1,5 +1,5 @@
-import { WritingService as writing } from '../../../bindings/fusedocs/internal/desktop'
-import type { Document } from '../../../bindings/fusedocs/internal/model'
+import { WritingService as writing } from '../../../bindings/edzet/internal/desktop'
+import type { Document } from '../../../bindings/edzet/internal/model'
 
 export { writing }
 

@@ -28,7 +28,7 @@ type Preference = {
   imageProvider: HarnessId | ''
   imageModels: Partial<Record<HarnessId, string>>
 }
-const storageKey = 'fusedocs.ai-defaults.v1'
+const storageKey = 'edzet.ai-defaults.v1'
 
 function readPreference(): Preference {
   try {
@@ -272,7 +272,7 @@ class Assistant {
       run.thinking = event.text
       if (previous?.kind === 'thinking') previous.text = extendsThinking ? previous.text + segment : segment
       else if (segment.trim()) run.activity.push({ kind: 'thinking', text: segment.trimStart() })
-    } else if (event.kind === 'mcp' && event.callId && event.toolName?.startsWith('fusedocs_')
+    } else if (event.kind === 'mcp' && event.callId && event.toolName?.startsWith('edzet_')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
       if (previous?.kind === 'mcp') previous.status = event.status

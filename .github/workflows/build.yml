@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FUSEDOCS_VERSION: "0.1.0"
+  EDZET_VERSION: "0.1.0"
 
 jobs:
   frontend:
@@ -61,13 +61,13 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: |
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags production -trimpath \
-            -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/fusedocs ./cmd/fusedocs
+            -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/edzet ./cmd/edzet
           sh build/macos/package.sh
-          ditto -c -k --keepParent release/Fusedocs.app release/Fusedocs-macos-arm64.zip
+          ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Fusedocs-macos-arm64
-          path: release/Fusedocs-macos-arm64.zip
+          name: Edzet-macos-arm64
+          path: release/Edzet-macos-arm64.zip
           if-no-files-found: error
 
   windows:
@@ -91,13 +91,13 @@ jobs:
         run: sh build/windows/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Fusedocs-windows-amd64
-          path: release/Fusedocs-windows-amd64.zip
+          name: Edzet-windows-amd64
+          path: release/Edzet-windows-amd64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Fusedocs-windows-arm64
-          path: release/Fusedocs-windows-arm64.zip
+          name: Edzet-windows-arm64
+          path: release/Edzet-windows-arm64.zip
           if-no-files-found: error
 
   windows-native:
@@ -114,7 +114,7 @@ jobs:
           name: frontend-dist
           path: frontend/dist
       - run: go vet ./...
-      - run: go build -tags production -ldflags "-H windowsgui" -o Fusedocs.exe ./cmd/fusedocs
+      - run: go build -tags production -ldflags "-H windowsgui" -o Edzet.exe ./cmd/edzet
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -146,11 +146,11 @@ jobs:
         run: go test ./internal/...
       - name: Package
         env:
-          FUSEDOCS_LINUX_BACKEND: cgo-gtk3
-          FUSEDOCS_LINUX_ARCHES: ${{ matrix.arch }}
+          EDZET_LINUX_BACKEND: cgo-gtk3
+          EDZET_LINUX_ARCHES: ${{ matrix.arch }}
         run: sh build/linux/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Fusedocs-linux-${{ matrix.arch }}
-          path: release/Fusedocs-linux-${{ matrix.arch }}.tar.gz
+          name: Edzet-linux-${{ matrix.arch }}
+          path: release/Edzet-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error

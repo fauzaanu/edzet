@@ -1,4 +1,4 @@
-// Package plugins manages Fusedocs plugin packages: their manifests, the
+// Package plugins manages Edzet plugin packages: their manifests, the
 // registry of installed plugins, per-plugin settings and the confined asset
 // route that serves plugin code to the desktop webview.
 package plugins
@@ -16,12 +16,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/legacy"
+	"edzet/internal/model"
 )
 
 const (
 	// ManifestName is the file every plugin keeps at its root.
-	ManifestName     = "fusedocs-plugin.json"
+	ManifestName     = "edzet-plugin.json"
 	defaultEntry     = "index.js"
 	maxManifestBytes = 64 << 10
 	maxAssetPath     = 512
@@ -33,7 +34,7 @@ var (
 	permissionPattern = regexp.MustCompile(`^[a-z][a-z0-9:._-]{0,63}$`)
 )
 
-// Manifest is the validated content of fusedocs-plugin.json.
+// Manifest is the validated content of edzet-plugin.json.
 type Manifest struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
@@ -99,6 +100,10 @@ func readManifest(root *os.Root) (Manifest, error) {
 // regular files inside the plugin only.
 func readManifestFrom(open func(name string) (io.ReadCloser, error)) (Manifest, error) {
 	file, err := open(ManifestName)
+	// Plugins written before the rename keep their earlier manifest name.
+	if errors.Is(err, os.ErrNotExist) {
+		file, err = open(legacy.PluginManifest)
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Manifest{}, invalid("%s was not found in the plugin folder", ManifestName)

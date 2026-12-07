@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func (s *Store) MoveFolder(ctx context.Context, move model.FolderMove) (model.Folder, error) {

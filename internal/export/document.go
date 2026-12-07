@@ -4,8 +4,8 @@ package export
 import (
 	"strings"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/vault"
+	"edzet/internal/model"
+	"edzet/internal/vault"
 )
 
 const (

@@ -137,7 +137,7 @@ func officeDocument(ctx context.Context, extension string, data []byte) (string,
 	if office == "" {
 		return "", fmt.Errorf("%s import needs LibreOffice. Install LibreOffice, or save the file as .docx and import it again", extension)
 	}
-	dir, err := os.MkdirTemp("", "fusedocs-import-")
+	dir, err := os.MkdirTemp("", "edzet-import-")
 	if err != nil {
 		return "", err
 	}

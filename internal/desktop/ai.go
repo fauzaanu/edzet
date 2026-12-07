@@ -3,9 +3,9 @@ package desktop
 import (
 	"context"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/app"
-	"fusedocs/internal/model"
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/model"
 )
 
 type AIService struct {

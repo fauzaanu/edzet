@@ -19,7 +19,7 @@ import (
 )
 
 // QuotaWindow is how much of one subscription limit window a CLI reports as
-// left. It never counts Fusedocs runs: the CLIs own the quota.
+// left. It never counts Edzet runs: the CLIs own the quota.
 type QuotaWindow struct {
 	// Group names a set of models that share the window (Antigravity); empty otherwise.
 	Group string `json:"group,omitempty"`
@@ -63,7 +63,7 @@ func usageHarness(id string) string {
 
 // Usage reports quota left per CLI from each CLI's supported source: the
 // Codex app-server rateLimits API, the `agy usage --json` command, and the
-// last rate_limit_event Claude Code streamed during a Fusedocs run.
+// last rate_limit_event Claude Code streamed during an Edzet run.
 func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 	harnesses := r.ListHarnesses()
 	usage := make([]HarnessUsage, len(harnesses))
@@ -197,7 +197,7 @@ func readCodexUsage(input io.Writer, output io.Reader, entry *HarnessUsage) {
 		}
 		return nil
 	}
-	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"fusedocs\",\"title\":\"Fusedocs\",\"version\":\"1\"}}}\n"); err != nil || readResult(1) == nil {
+	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"edzet\",\"title\":\"Edzet\",\"version\":\"1\"}}}\n"); err != nil || readResult(1) == nil {
 		return
 	}
 	if _, err := io.WriteString(input, "{\"method\":\"initialized\"}\n{\"method\":\"account/rateLimits/read\",\"id\":2}\n"); err != nil {
@@ -316,7 +316,7 @@ func antigravityPeriod(window string) string {
 }
 
 // claudeQuota is the last rate_limit_event Claude Code streamed in a
-// Fusedocs run. Claude Code has no command that reports quota on demand.
+// Edzet run. Claude Code has no command that reports quota on demand.
 type claudeQuota struct {
 	ObservedAt string        `json:"observedAt"`
 	Windows    []QuotaWindow `json:"windows"`

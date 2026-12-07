@@ -1,18 +1,18 @@
 ---
 name: plugin-builder
-description: Build, inspect, update, and run Fusedocs Plugins 2.0 extensions, hooks, UI panels, and plugin-exposed AI tools via MCP.
+description: Build, inspect, update, and run Edzet Plugins 2.0 extensions, hooks, UI panels, and plugin-exposed AI tools via MCP.
 ---
 
-# Fusedocs Plugin Builder
+# Edzet Plugin Builder
 
-Fusedocs plugins extend the desktop app and expose live AI tools. Use the `plugins` MCP category to inspect, operate, and author plugins.
+Edzet plugins extend the desktop app and expose live AI tools. Use the `plugins` MCP category to inspect, operate, and author plugins.
 
 ## MCP Workflow
-1. Inspect existing plugins with `fusedocs_list_plugins` and `fusedocs_get_plugin`.
-2. Read built-in starter plugins as working examples via `fusedocs_read_plugin_file` (for example `id: "reading-stats"`, `path: "index.js"`).
-3. Create a custom plugin with `fusedocs_create_plugin` (`id`, `name`, `description`, `entryCode`, optional `stylesCss`). It installs and loads live in the open desktop app unless `enable: false`.
-4. Check `fusedocs_get_plugin` for any load error, refine files with `fusedocs_update_plugin_file`, and trigger `fusedocs_reload_plugins` if needed.
-5. Discover live plugin tools via `fusedocs_list_plugin_tools` (or `fusedocs_search_tools` in category `plugins`) and run them with `fusedocs_call_plugin_tool` (or directly via `fusedocs_call_tool`).
+1. Inspect existing plugins with `edzet_list_plugins` and `edzet_get_plugin`.
+2. Read built-in starter plugins as working examples via `edzet_read_plugin_file` (for example `id: "reading-stats"`, `path: "index.js"`).
+3. Create a custom plugin with `edzet_create_plugin` (`id`, `name`, `description`, `entryCode`, optional `stylesCss`). It installs and loads live in the open desktop app unless `enable: false`.
+4. Check `edzet_get_plugin` for any load error, refine files with `edzet_update_plugin_file`, and trigger `edzet_reload_plugins` if needed.
+5. Discover live plugin tools via `edzet_list_plugin_tools` (or `edzet_search_tools` in category `plugins`) and run them with `edzet_call_plugin_tool` (or directly via `edzet_call_tool`).
 
 ## Plugins 2.0 ES Module API
 A plugin is a self-contained ES module with no build step and no npm imports:
@@ -40,5 +40,5 @@ export function deactivate() { /* optional cleanup */ }
 - IDs use lowercase letters, digits, and hyphens.
 - Button labels have at most three words.
 - Build panel DOM safely with `document.createElement` and `textContent` (avoid raw `innerHTML` with untrusted content).
-- Style with Fusedocs CSS variables: `var(--ink)`, `var(--muted)`, `var(--accent)`, `var(--bezel)`, `var(--surface)`, `var(--pill)`.
+- Style with Edzet CSS variables: `var(--ink)`, `var(--muted)`, `var(--accent)`, `var(--bezel)`, `var(--surface)`, `var(--pill)`.
 - Tell the user what the new plugin adds and how to use it.

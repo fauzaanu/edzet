@@ -2,11 +2,11 @@ WAILS_VERSION := v3.1.0
 WAILS := build/bin/wails3-$(WAILS_VERSION)
 FRONTEND_DEPS := frontend/node_modules/.package-lock.json
 MACOS_MIN_VERSION := 15.0
-FUSEDOCS_VERSION ?= 0.1.0
+EDZET_VERSION ?= 0.1.0
 HOST_OS := $(shell uname -s)
 CROSS_OUT := build/bin/cross
 
-export FUSEDOCS_VERSION
+export EDZET_VERSION
 
 .PHONY: bindings test frontend frontend-assets build package package-macos package-windows \
 	package-linux package-all check-cross check-linux icons clean
@@ -20,7 +20,7 @@ $(FRONTEND_DEPS): frontend/package.json frontend/package-lock.json
 	npm ci --prefix frontend
 
 bindings: $(WAILS)
-	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/fusedocs
+	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/edzet
 
 test:
 	go test ./...
@@ -34,20 +34,20 @@ frontend: bindings frontend-assets
 
 build: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
-		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/fusedocs ./cmd/fusedocs
+		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/edzet ./cmd/edzet
 
-# Apple Silicon app bundle, ad-hoc signed and published to release/Fusedocs.app.
+# Apple Silicon app bundle, ad-hoc signed and published to release/Edzet.app.
 package: package-macos
 
 package-macos: build
 	sh build/macos/package.sh
 
 # Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):
-# release/Fusedocs-windows-{amd64,arm64}.zip
+# release/Edzet-windows-{amd64,arm64}.zip
 package-windows: frontend $(WAILS)
 	WAILS="$(WAILS)" sh build/windows/package.sh
 
-# Linux desktop tarballs: release/Fusedocs-linux-<arch>.tar.gz. On Linux with
+# Linux desktop tarballs: release/Edzet-linux-<arch>.tar.gz. On Linux with
 # libgtk-3-dev and libwebkit2gtk-4.1-dev this links GTK natively; elsewhere it
 # cross-compiles the CGO-free purego backend for amd64 and arm64.
 package-linux: frontend
@@ -62,8 +62,8 @@ check-cross: check-linux
 		echo "== windows/$$arch: vet and desktop build"; \
 		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go vet ./... || exit 1; \
 		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go build -tags production -trimpath -ldflags "-H windowsgui -s -w" \
-			-o $(CROSS_OUT)/windows-$$arch/Fusedocs.exe ./cmd/fusedocs || exit 1; \
-		file $(CROSS_OUT)/windows-$$arch/Fusedocs.exe; \
+			-o $(CROSS_OUT)/windows-$$arch/Edzet.exe ./cmd/edzet || exit 1; \
+		file $(CROSS_OUT)/windows-$$arch/Edzet.exe; \
 	done
 
 check-linux:
@@ -73,17 +73,17 @@ check-linux:
 		echo "== linux/$$arch: vet and desktop build (purego GTK3/WebKit2GTK 4.1)"; \
 		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go vet -tags purego,gtk3 ./... || exit 1; \
 		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -tags production,purego,gtk3 -trimpath -ldflags "-s -w" \
-			-o $(CROSS_OUT)/linux-$$arch/fusedocs ./cmd/fusedocs || exit 1; \
-		file $(CROSS_OUT)/linux-$$arch/fusedocs; \
+			-o $(CROSS_OUT)/linux-$$arch/edzet ./cmd/edzet || exit 1; \
+		file $(CROSS_OUT)/linux-$$arch/edzet; \
 	done
 	@if [ "$(HOST_OS)" = Linux ] && pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null; then \
 		echo "== linux/native: cgo GTK3 desktop build"; \
-		CGO_ENABLED=1 go build -tags production,gtk3 -trimpath -o $(CROSS_OUT)/linux-native/fusedocs ./cmd/fusedocs; \
+		CGO_ENABLED=1 go build -tags production,gtk3 -trimpath -o $(CROSS_OUT)/linux-native/edzet ./cmd/edzet; \
 	else \
 		echo "== linux/native cgo build skipped: needs a Linux host with libgtk-3-dev and libwebkit2gtk-4.1-dev"; \
 	fi
 
-# Regenerates the macOS, Windows and Linux icons from build/icons/fusedocs.svg.
+# Regenerates the macOS, Windows and Linux icons from build/icons/edzet.svg.
 icons:
 	sh build/icons/generate.sh
 

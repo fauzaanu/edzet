@@ -14,7 +14,7 @@ const defaults = {
 export type Preferences = typeof defaults
 
 // Cache the interface font in localStorage for instant paint before SQLite loads.
-const uiFontKey = 'fusedocs.ui-font'
+const uiFontKey = 'edzet.ui-font'
 
 function savedUIFont() {
   try {

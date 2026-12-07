@@ -1,9 +1,0 @@
-{
-  "id": "reading-stats",
-  "name": "Reading Time & Stats",
-  "version": "1.0.0",
-  "description": "Live word, character and paragraph counts with an estimated reading time. Adds a Stats panel, the /stats command and a reading_stats tool for AI chat.",
-  "author": "Fusedocs",
-  "entry": "index.js",
-  "styles": ["styles.css"]
-}

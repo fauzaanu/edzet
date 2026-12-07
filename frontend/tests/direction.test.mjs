@@ -115,6 +115,7 @@ before(async () => {
     export const Events = { On: () => () => undefined }
   `
   server = await createServer({
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-direction', import.meta.url)),
     root,
     configFile: false,
     logLevel: 'silent',

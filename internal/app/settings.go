@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 var settingDefaults = []model.Setting{

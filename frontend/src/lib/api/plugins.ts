@@ -1,6 +1,6 @@
 import { Events } from '@wailsio/runtime'
-import { PluginService } from '../../../bindings/fusedocs/internal/desktop'
-import { SourceKind, type Plugin, type Tool } from '../../../bindings/fusedocs/internal/plugins/models'
+import { PluginService } from '../../../bindings/edzet/internal/desktop'
+import { SourceKind, type Plugin, type Tool } from '../../../bindings/edzet/internal/plugins/models'
 
 export { PluginService as pluginService, SourceKind }
 export type { Plugin as PluginInfo, Tool as PluginToolInfo }

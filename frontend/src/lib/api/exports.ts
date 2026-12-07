@@ -1,5 +1,5 @@
-import { ExportService } from '../../../bindings/fusedocs/internal/desktop'
-import type { ExportFormat } from '../../../bindings/fusedocs/internal/model'
+import { ExportService } from '../../../bindings/edzet/internal/desktop'
+import type { ExportFormat } from '../../../bindings/edzet/internal/model'
 
 export const exportDocument = (documentId: string, format: ExportFormat) =>
   ExportService.ExportDocument({ documentId, format, destination: '' })

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 )
 
 const (
@@ -57,8 +57,8 @@ func prepareACPProfile(base string) (acpProfile, error) {
 	settings, err := json.Marshal(map[string]any{
 		"toolPermission": "request-review", "agentMode": "default", "allowNonWorkspaceAccess": false,
 		"permissions": map[string][]string{
-			"allow": {"mcp(fusedocs/*)", "read_file(" + filepath.Join(profile.data, "brain") + ")",
-				"read_file(" + filepath.Join(profile.data, "mcp", "fusedocs") + ")"},
+			"allow": {"mcp(edzet/*)", "read_file(" + filepath.Join(profile.data, "brain") + ")",
+				"read_file(" + filepath.Join(profile.data, "mcp", "edzet") + ")"},
 			"ask":  {"read_file(" + profile.workspace + ")"},
 			"deny": {"write_file(*)", "command(*)", "unsandboxed(*)", "read_url(*)", "execute_url(*)", "download_url(*)"},
 		},
@@ -326,7 +326,7 @@ func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
 	var init acpInitialization
 	err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": acpVersion, "clientCapabilities": struct{}{},
-		"clientInfo": map[string]string{"name": "fusedocs", "title": "Fusedocs", "version": "1"},
+		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": "1"},
 	}, &init)
 	if err == nil && init.Version != acpVersion {
 		err = errors.New("unsupported Antigravity ACP protocol")
@@ -399,9 +399,9 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		endpoint, err := url.Parse(access.URL)
 		if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" ||
 			endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" || access.Token == "" {
-			return "Could not configure Antigravity's local Fusedocs tools"
+			return "Could not configure Antigravity's local Edzet tools"
 		}
-		servers = append(servers, acpMCPServer{Type: "http", Name: "fusedocs", URL: access.URL,
+		servers = append(servers, acpMCPServer{Type: "http", Name: "edzet", URL: access.URL,
 			Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}})
 	}
 	stream := newStream("antigravity", access.Token, emit)
@@ -438,7 +438,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 			}
 		}
 		if !signedIn {
-			return "Complete Antigravity's Google sign-in to use it in Fusedocs"
+			return "Complete Antigravity's Google sign-in to use it in Edzet"
 		}
 		session, err = setup()
 	}
@@ -530,15 +530,15 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	return nil
 }
 
-var acpFusedocsTool = regexp.MustCompile(`^fusedocs_[a-z][a-z0-9_]*$`)
+var acpEdzetTool = regexp.MustCompile(`^edzet_[a-z][a-z0-9_]*$`)
 
 type acpToolIdentity struct {
 	Server string `json:"mcpServerName"`
 	Name   string `json:"mcpToolName"`
 }
 
-func (i acpToolIdentity) fusedocs() bool {
-	return i.Server == "fusedocs" && acpFusedocsTool.MatchString(i.Name)
+func (i acpToolIdentity) edzet() bool {
+	return i.Server == "edzet" && acpEdzetTool.MatchString(i.Name)
 }
 
 type acpToolCall struct {
@@ -563,7 +563,7 @@ func (c *acpClient) observeTool(tool acpToolCall, first bool) {
 		return
 	}
 	if first {
-		if tool.mcpKind() && tool.Meta.fusedocs() && len(c.tools) < eventLimit {
+		if tool.mcpKind() && tool.Meta.edzet() && len(c.tools) < eventLimit {
 			c.tools[tool.ID] = tool.Meta
 		}
 		return
@@ -591,7 +591,7 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	tool := request.Tool
 	identity := c.tools[tool.ID]
 	delete(c.tools, tool.ID)
-	allow := tool.mcpKind() && identity.fusedocs() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
+	allow := tool.mcpKind() && identity.edzet() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
 	if c.image != nil {
 		allow = identity == (acpToolIdentity{}) && tool.canGenerateImage()
 	} else if tool.Kind == "read" && len(tool.Locations) == 1 {
@@ -622,5 +622,5 @@ func (p acpProfile) canRead(path string) bool {
 		return false
 	}
 	return strings.HasPrefix(real, filepath.Join(data, "brain")+string(os.PathSeparator)) ||
-		strings.HasPrefix(real, filepath.Join(data, "mcp", "fusedocs")+string(os.PathSeparator))
+		strings.HasPrefix(real, filepath.Join(data, "mcp", "edzet")+string(os.PathSeparator))
 }

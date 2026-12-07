@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
+	"edzet/internal/export"
+	"edzet/internal/model"
 
 	"github.com/google/uuid"
 )
@@ -241,7 +241,7 @@ func suggestedName(title string) string {
 	}
 	result := strings.Trim(name.String(), " .")
 	if result == "" {
-		return "Fusedocs"
+		return "Edzet"
 	}
 	return result
 }
@@ -335,7 +335,7 @@ func writeExportFile(dir *os.Root, name string, data []byte, overwrite bool) err
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return err
 	}
-	temporary := ".fusedocs-" + uuid.NewString()
+	temporary := ".edzet-" + uuid.NewString()
 	file, err := dir.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

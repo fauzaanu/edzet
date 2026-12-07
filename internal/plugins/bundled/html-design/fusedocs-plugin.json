@@ -1,8 +1,0 @@
-{
-  "id": "html-design",
-  "name": "HTML Design",
-  "version": "1.0.0",
-  "description": "Design each document as a publication: an HTML preview with editable CSS, Design with AI, designed PDF exports and the document's design in HTML exports. Turning it off keeps saved designs for later.",
-  "author": "Fusedocs",
-  "entry": "index.js"
-}

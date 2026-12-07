@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/ai"
-	"fusedocs/internal/export"
-	"fusedocs/internal/model"
-	"fusedocs/internal/store"
+	"edzet/internal/ai"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 func workspaceFixture(t *testing.T) (*Workspace, *[]WorkspaceChangedEvent, string) {
@@ -63,7 +63,7 @@ func checkError(t *testing.T, got error, code model.ErrorCode) {
 func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := createProject(t, w, "Fusedocs")
+	project := createProject(t, w, "Edzet")
 	project.Name = "Writing"
 	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
 	p2 := createProject(t, w, "Elsewhere")

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestFileURL(t *testing.T) {

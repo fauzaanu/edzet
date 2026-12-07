@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestPluginToolsBridgeToTheWebview(t *testing.T) {

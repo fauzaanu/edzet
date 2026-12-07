@@ -1,8 +1,8 @@
-# Fusedocs architecture and implementation plan
+# Edzet architecture and implementation plan
 
 ## Scope and baseline
 
-Fusedocs is a local desktop writing studio for Dhivehi/Thaana and English Markdown writing. The desktop UI chrome is English-only and left to right (`lang="en"`, `dir="ltr"`), while document content, titles, chat paragraphs and user-entered metadata use `dir="auto"` so Thaana (`RTL`), English (`LTR`) and mixed-script text flow naturally. The writing workspace, vault media, plugins and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs (plus an optional OpenRouter API key).
+Edzet is a local desktop writing studio for Dhivehi/Thaana and English Markdown writing. The desktop UI chrome is English-only and left to right (`lang="en"`, `dir="ltr"`), while document content, titles, chat paragraphs and user-entered metadata use `dir="auto"` so Thaana (`RTL`), English (`LTR`) and mixed-script text flow naturally. The writing workspace, vault media, plugins and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs (plus an optional OpenRouter API key).
 
 Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite 7.3.8, Svelte Vite plugin 6.2.4, TypeScript 5.9.3, svelte-check 4.7.8 and @wailsio/runtime 3.1.0. Use macOS 15.0 as the macOS deployment target, with cross-platform packaging targets in `Makefile` for macOS, Windows and Linux.
 
@@ -22,10 +22,10 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
     macos/{Info.plist,package.sh}
     windows/
     linux/
-  cmd/fusedocs/{main.go,desktop_darwin.go,desktop_other.go}
+  cmd/edzet/{main.go,desktop_darwin.go,desktop_other.go}
   internal/
     model/                          # domain structs, commands, errors, settings
-    vault/                          # .fuse/.dives parsing, safe vault I/O, assets/ media confinement
+    vault/                          # .edzet/.fuse/.dives parsing, safe vault I/O, assets/ media confinement
     convert/                        # document import conversion (PDF, DOCX, HTML, Markdown, etc.)
     store/                          # SQLite WAL store, search, snapshots, migrations/
     app/                            # workspace, documents, search/duplicate, library, media, exports, ai, batch, owner
@@ -58,7 +58,7 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
         ai/{BottomChat,InlineReview,MCPActivity,RunActivity,Thinking}.svelte
         plugins/{core.svelte.ts,runtime.svelte.ts,hooks.ts,editorBridge.ts,types.ts}
         htmlDesign/{HTMLDesign.svelte,feature.svelte.ts}   # HTML Design plugin UI, gated on the html-design plugin
-  release/Fusedocs.app              # verified local macOS app bundle (gitignored)
+  release/Edzet.app              # verified local macOS app bundle (gitignored)
 ```
 
 Keep domain types in `model`, vault filesystem operations in `vault`, SQL and migrations in `store`, authorization-independent application invariants in `app`, transport adapters in `desktop` and `mcp`, renderers in `export`, plugin management in `plugins`, and process management in `ai`. Avoid imports from the core into `desktop` or `mcp`. Start Wails with `application.New`, generated services and the production asset handler. Dispatch the `mcp` subcommand before desktop initialization.
@@ -67,9 +67,9 @@ Pin the Wails CLI in `Makefile`. Generate TypeScript bindings from the same Go v
 
 ## Vault files and SQLite
 
-Default workspace data location is `~/Library/Application Support/Fusedocs/`, with a `FUSEDOCS_DATA_DIR` override. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. The default vault is `~/Documents/Fusedocs`, with a `FUSEDOCS_VAULT_DIR` override.
+Default workspace data location is `~/Library/Application Support/Edzet/`, with an `EDZET_DATA_DIR` override; an existing folder from an earlier name stays in use where it is. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. The default vault is `~/Documents/Edzet`, with an `EDZET_VAULT_DIR` override.
 
-- Documents are stored as portable `.fuse` files using YAML frontmatter (`fuse: 1`) and a Markdown body. Legacy `.dives` files remain readable and opaque unknown YAML frontmatter keys on existing `.fuse`/`.dives` files are preserved across edits and duplicates.
+- New documents are stored as portable `.edzet` files using YAML frontmatter (`edzet: 1`) and a Markdown body. `.fuse` and `.dives` files remain readable and keep their extension and format keys when saved. Opaque unknown YAML frontmatter keys are preserved across edits and duplicates.
 - Vault folders are strictly **one level deep**: every folder sits directly in the vault root (`parentId == nil`). Nested folders are rejected across domain services, Wails, MCP and batch commands.
 - Vault media lives in `assets/` inside the open vault. Listing, importing and deleting media use `os.Root` path confinement, rejecting `..`, nested paths, hidden files, symlinks and unsupported file types.
 - Use one SQLite connection per workspace owner with `journal_mode=WAL`, `foreign_keys=ON` and a bounded busy timeout. Apply versioned migrations transactionally. All IDs are application-generated UUID strings; JSON columns are UTF-8 TEXT checked with `json_valid`; timestamps are UTC RFC 3339 strings.
@@ -104,17 +104,17 @@ Register the following 7 Wails services in `internal/desktop` using `application
 | `PluginService` | `ListPlugins, InstallPluginFromGitHub, AddLocalPlugin, SetPluginEnabled, UpdatePlugin, RemovePlugin, GetPluginSettings, SetPluginSettings, SyncPluginTools, ResolvePluginToolCall` |
 | `SkillsService` | `ListSkills, GetSkill, ToggleSkill, CreateSkill, UpdateSkill, DeleteSkill, ReloadSkills` |
 
-Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF and native print. While the `html-design` plugin is enabled, HTML exports use the saved publication CSS and the designed PDF format (`html_pdf`) is available. While it is off, `html_pdf`, `PreviewHTML` and the `design_html` inline action are refused and HTML exports ignore the saved design, which stays stored. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in a Fusedocs-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
+Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF and native print. While the `html-design` plugin is enabled, HTML exports use the saved publication CSS and the designed PDF format (`html_pdf`) is available. While it is off, `html_pdf`, `PreviewHTML` and the `design_html` inline action are refused and HTML exports ignore the saved design, which stays stored. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in an Edzet-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
 
 ## MCP transport and tools
 
 Use one server registration for desktop Streamable HTTP and standalone stdio. Bind TCP4 on `127.0.0.1:0` and protect `/mcp` with a 32-byte random per-session bearer token. Compare credentials in constant time, validate Host/Origin, avoid browser CORS grants, and bound body size and request lifetime.
 
-Use an exclusive workspace owner lease. When the desktop owns the DB, `fusedocs mcp` proxies tool requests over its authenticated loopback endpoint via an owner-only runtime descriptor. When no owner exists, stdio acquires the lease and opens the DB directly. Use stdout for MCP protocol only and stderr for redacted diagnostics.
+Use an exclusive workspace owner lease. When the desktop owns the DB, `edzet mcp` proxies tool requests over its authenticated loopback endpoint via an owner-only runtime descriptor. When no owner exists, stdio acquires the lease and opens the DB directly. Use stdout for MCP protocol only and stderr for redacted diagnostics.
 
-All tool names begin with `fusedocs_`. Both loopback HTTP and `fusedocs mcp` stdio default to Cloudflare-style **MCP Tool Search Mode**, exposing only `fusedocs_search_tools` (category directory, keyword/category/exact-name lookup returning full JSON input schemas on demand, including live dynamic plugin tools) and `fusedocs_call_tool` (permission-checked, schema-validated execution emitting the resolved inner `fusedocs_*` tool name to chat activity). External clients can opt out to the flat catalog via `?mode=full` on HTTP or `fusedocs mcp --full` on stdio.
+All tool names begin with `edzet_`. Both loopback HTTP and `edzet mcp` stdio default to Cloudflare-style **MCP Tool Search Mode**, exposing only `edzet_search_tools` (category directory, keyword/category/exact-name lookup returning full JSON input schemas on demand, including live dynamic plugin tools) and `edzet_call_tool` (permission-checked, schema-validated execution emitting the resolved inner `edzet_*` tool name to chat activity). External clients can opt out to the flat catalog via `?mode=full` on HTTP or `edzet mcp --full` on stdio.
 
-The full catalog spans **63 static tools** across 13 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `fusedocs_read_attachment` tool when chat runs carry staged attachments.
+The full catalog spans **63 static tools** across 13 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `edzet_read_attachment` tool when chat runs carry staged attachments.
 
 | Category | Count | Tool suffixes |
 | --- | --- | --- |
@@ -127,21 +127,21 @@ The full catalog spans **63 static tools** across 13 categories (the 2 HTML Desi
 | Vault media | 3 | `list_media`, `import_media`, `delete_media` |
 | Exports, settings and batch | 4 | `export_document`, `get_settings`, `update_settings`, `batch` |
 | HTML Design (plugin-gated) | 2 | `get_document_design`, `update_document_design` (document tools no longer take `htmlCss`) |
-| Plugins 2.0 | 10 + dynamic | `list_plugins`, `get_plugin`, `read_plugin_file`, `create_plugin`, `update_plugin_file`, `enable_plugin`, `disable_plugin`, `reload_plugins`, `list_plugin_tools`, `call_plugin_tool` (plus live dynamic `fusedocs_plugin_<id>__<tool>` tools in Search Mode) |
+| Plugins 2.0 | 10 + dynamic | `list_plugins`, `get_plugin`, `read_plugin_file`, `create_plugin`, `update_plugin_file`, `enable_plugin`, `disable_plugin`, `reload_plugins`, `list_plugin_tools`, `call_plugin_tool` (plus live dynamic `edzet_plugin_<id>__<tool>` tools in Search Mode) |
 | Agent Skills | 7 | `list_skills`, `read_skill`, `read_skill_file`, `create_skill`, `update_skill`, `delete_skill`, `toggle_skill` |
 | Run-scoped chat attachment | +1 dynamic | `read_attachment` (registered only on per-run HTTP MCP servers with attached files) |
 
-`fusedocs_batch` executes 1–64 ordered typed domain commands atomically (`update_project`, `create_folder`, `update_folder`, `delete_folder`, `move_folder`, `reorder_folders`, `create_document`, `update_document`, `delete_document`, `duplicate_document`, `move_document`, `reorder_documents`, `create_snapshot`, `restore_revision`, `create_template`, `update_template`, `delete_template`, `apply_template`, `create_style`, `update_style`, `delete_style`, `update_settings`) and rolls back all DB and vault file writes on failure.
+`edzet_batch` executes 1–64 ordered typed domain commands atomically (`update_project`, `create_folder`, `update_folder`, `delete_folder`, `move_folder`, `reorder_folders`, `create_document`, `update_document`, `delete_document`, `duplicate_document`, `move_document`, `reorder_documents`, `create_snapshot`, `restore_revision`, `create_template`, `update_template`, `delete_template`, `apply_template`, `create_style`, `update_style`, `delete_style`, `update_settings`) and rolls back all DB and vault file writes on failure.
 
 ## AI runtime, Plugins 2.0 and frontend
 
-- Start each CLI through an argument array using its installed binary and native login. Give the model only scoped Fusedocs MCP workspace access.
-  - **Codex:** set `default_tools_approval_mode="approve"` on `mcp_servers.fusedocs` with the bearer token in a dedicated child env var, read-only sandboxing and shell disabled.
-  - **Claude Code:** strict isolated MCP configuration and Fusedocs tool allowlist.
-  - **Antigravity:** standard JSON-RPC ACP over stdio via unmodified `agy acp` / `antigravity-acp`, native `oauth-personal` sign-in, authenticated loopback HTTP MCP via ACP `mcpServers`, ACP filesystem/terminal disabled, Fusedocs-owned ACP profile limited to read-only spill and Fusedocs MCP schema directories with writes and shell denied. Never invoke `-p` / `--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
-- **Quota left (`GetUsage`):** per CLI, percent left, window and reset time from each CLI's supported source: Codex app-server `account/rateLimits/read`; `agy usage --json` (per model group); the latest Claude Code stream-json `rate_limit_event` seen in a Fusedocs run, saved owner-only to `<appData>/claude-quota.json` because Claude Code has no on-demand quota command. A window whose reset time has passed shows its full quota. CLIs that report none show `Unavailable` with a reason. OpenRouter has no quota window. Never count Fusedocs runs as quota.
+- Start each CLI through an argument array using its installed binary and native login. Give the model only scoped Edzet MCP workspace access.
+  - **Codex:** set `default_tools_approval_mode="approve"` on `mcp_servers.edzet` with the bearer token in a dedicated child env var, read-only sandboxing and shell disabled.
+  - **Claude Code:** strict isolated MCP configuration and Edzet tool allowlist.
+  - **Antigravity:** standard JSON-RPC ACP over stdio via unmodified `agy acp` / `antigravity-acp`, native `oauth-personal` sign-in, authenticated loopback HTTP MCP via ACP `mcpServers`, ACP filesystem/terminal disabled, Edzet-owned ACP profile limited to read-only spill and Edzet MCP schema directories with writes and shell denied. Never invoke `-p` / `--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
+- **Quota left (`GetUsage`):** per CLI, percent left, window and reset time from each CLI's supported source: Codex app-server `account/rateLimits/read`; `agy usage --json` (per model group); the latest Claude Code stream-json `rate_limit_event` seen in an Edzet run, saved owner-only to `<appData>/claude-quota.json` because Claude Code has no on-demand quota command. A window whose reset time has passed shows its full quota. CLIs that report none show `Unavailable` with a reason. OpenRouter has no quota window. Never count Edzet runs as quota.
 - Normalize provider streams into `ai:run` events with redacted arguments and server-observed MCP call correlation (`Running`, `Done`, `Failed`).
-- **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`; `document-designer` is hidden while the `html-design` plugin is off), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.fusedocs/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
+- **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`; `document-designer` is hidden while the `html-design` plugin is off), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.edzet/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
 - **Plugins 2.0:** Plugins Studio (`PluginsView.svelte`), 5 bundled starter plugins (HTML Design starts enabled; the rest start disabled), GitHub/local/AI-built plugins, lifecycle hooks (`hooks.ts`), editor/export/masthead/panel APIs (`runtime.svelte.ts`), and bidirectional MCP tool execution (`SyncPluginTools` / `ResolvePluginToolCall`).
 - **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels (Files shows each opened folder as a card in the order added, persisted in the `openVaults` setting; only the active card is the open vault and lists every file, with subfolder files slightly indented, while the others stay collapsed with a file count; clicking one switches the single active vault after saving edits, and removing a card never deletes files), live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design view (`htmlDesign/`, shown only while the `html-design` plugin is enabled), resizable full-height right Chat sidebar with the composer pinned at its foot (overlaying the workspace in narrow windows; persisting latest 50 messages and per-harness `SessionID`/model), inline review before apply, revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, vault Media management, and Agent Skills toggle/editor UI).
 
@@ -156,8 +156,8 @@ npm run check --prefix frontend
 npm test --prefix frontend
 npm run build --prefix frontend
 make package-macos
-file release/Fusedocs.app/Contents/MacOS/fusedocs
-codesign --verify --strict release/Fusedocs.app
+file release/Edzet.app/Contents/MacOS/edzet
+codesign --verify --strict release/Edzet.app
 cmp -s AGENTS.md GEMINI.md
 git diff --check
 ```

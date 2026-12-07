@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 )
 
 const fakeACPModel = "gemini-4-hydrogen-low"
@@ -62,8 +62,8 @@ func TestAntigravityACP(t *testing.T) {
 						w.WriteHeader(http.StatusUnauthorized)
 						return
 					}
-					emit(Event{Kind: "mcp", ToolName: "fusedocs_get_document", CallID: "server-call", Status: "Running"})
-					emit(Event{Kind: "mcp", ToolName: "fusedocs_get_document", CallID: "server-call", Status: "Done"})
+					emit(Event{Kind: "mcp", ToolName: "edzet_get_document", CallID: "server-call", Status: "Running"})
+					emit(Event{Kind: "mcp", ToolName: "edzet_get_document", CallID: "server-call", Status: "Done"})
 					w.WriteHeader(http.StatusOK)
 				}))
 				selected = Access{mcp.URL + "/mcp", fakeACPToken}
@@ -105,7 +105,7 @@ func TestAntigravityACP(t *testing.T) {
 					thinking = true
 				}
 				if event.Kind == "mcp" {
-					if event.CallID != "server-call" || event.ToolName != "fusedocs_get_document" {
+					if event.CallID != "server-call" || event.ToolName != "edzet_get_document" {
 						t.Fatal("ACP activity did not use the authoritative run-scoped server events")
 					}
 					mcpStatuses = append(mcpStatuses, event.Status)
@@ -305,12 +305,12 @@ func TestACPAgentProcess(t *testing.T) {
 		require(err == nil && strings.Contains(string(definition), "tools: [generate_image]"), "image agent has no tool allowlist")
 		profile = filepath.Dir(profile)
 	} else {
-		require(filepath.Base(work) == "workspace", "working directory is outside the Fusedocs profile")
+		require(filepath.Base(work) == "workspace", "working directory is outside the Edzet profile")
 	}
 	data := filepath.Join(profile, "profile", "data")
-	require(args[1] == filepath.Dir(data), "wrong Fusedocs profile")
-	schemaDir := filepath.Join(data, "mcp", "fusedocs")
-	schema := filepath.Join(schemaDir, "fusedocs_get_document.json")
+	require(args[1] == filepath.Dir(data), "wrong Edzet profile")
+	schemaDir := filepath.Join(data, "mcp", "edzet")
+	schema := filepath.Join(schemaDir, "edzet_get_document.json")
 	require(os.MkdirAll(schemaDir, 0700) == nil && os.WriteFile(schema, []byte("{}"), 0600) == nil, "could not create fake schema")
 	require(os.Symlink(filepath.Join(data, "settings.json"), filepath.Join(schemaDir, "escape")) == nil, "could not create fake schema symlink")
 
@@ -378,7 +378,7 @@ func TestACPAgentProcess(t *testing.T) {
 	} else {
 		require(len(request.Servers) == 1, "wrong number of run-scoped MCP servers")
 		server = request.Servers[0]
-		require(server.Type == "http" && server.Name == "fusedocs" &&
+		require(server.Type == "http" && server.Name == "edzet" &&
 			strings.HasPrefix(server.URL, "http://127.0.0.1:") && !strings.Contains(server.URL, fakeACPToken) &&
 			slices.Equal(server.Headers, []acpHeader{{"Authorization", "Bearer " + fakeACPToken}}), "wrong ACP HTTP MCP handshake")
 	}
@@ -488,7 +488,7 @@ func TestACPAgentProcess(t *testing.T) {
 		reply(prompt, map[string]string{"stopReason": "end_turn"})
 		return
 	}
-	identity := map[string]string{"mcpServerName": "fusedocs", "mcpToolName": "fusedocs_get_document"}
+	identity := map[string]string{"mcpServerName": "edzet", "mcpToolName": "edzet_get_document"}
 	announce := func(callID string) {
 		send(acpMessage{Method: "session/update", Params: map[string]any{"sessionId": sid, "update": map[string]any{
 			"sessionUpdate": "tool_call", "toolCallId": callID, "kind": "other", "_meta": identity, "title": "call_mcp_tool",
@@ -500,11 +500,11 @@ func TestACPAgentProcess(t *testing.T) {
 	ask(sid, map[string]any{"toolCallId": "shell", "kind": "execute", "_meta": identity}, selectNo)
 	announce("write")
 	ask(sid, map[string]any{"toolCallId": "write", "kind": "edit", "_meta": identity}, selectNo)
-	ask(sid, map[string]any{"kind": "other", "title": "fusedocs_get_document"}, selectNo)
+	ask(sid, map[string]any{"kind": "other", "title": "edzet_get_document"}, selectNo)
 	ask(sid, map[string]any{"toolCallId": "unannounced", "kind": "other", "_meta": identity}, selectNo)
 	announce("conflict")
 	ask(sid, map[string]any{"toolCallId": "conflict", "kind": "other",
-		"_meta": map[string]string{"mcpServerName": "elsewhere", "mcpToolName": "fusedocs_get_document"}}, selectNo)
+		"_meta": map[string]string{"mcpServerName": "elsewhere", "mcpToolName": "edzet_get_document"}}, selectNo)
 	ask("another-session", map[string]any{"kind": "other", "_meta": identity}, `{"outcome":{"outcome":"cancelled"}}`)
 	ask(sid, map[string]any{"kind": "read", "locations": []map[string]string{{"path": schema}}}, selectYes)
 	ask(sid, map[string]any{"kind": "read", "locations": []map[string]string{{"path": filepath.Join(schemaDir, "escape")}}}, selectNo)

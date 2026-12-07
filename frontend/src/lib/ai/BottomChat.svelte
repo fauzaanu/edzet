@@ -41,7 +41,7 @@
   }
 
   let { open, onclose, onsetup }: { open: boolean; onclose: () => void; onsetup: () => void } = $props()
-  const widthKey = 'fusedocs.chat.width'
+  const widthKey = 'edzet.chat.width'
   const minWidth = 300
   const fileLimit = 8
   let viewportWidth = $state(window.innerWidth)
@@ -63,7 +63,7 @@
     projectId: studio.document?.projectId ?? studio.projectId ?? '',
     documentId: studio.document?.id ?? '',
   })
-  const key = $derived('fusedocs.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
+  const key = $derived('edzet.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
   const conversation = $derived(conversations[key])
   const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
   const scopeLabel = $derived(studio.document

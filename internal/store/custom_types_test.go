@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 )
 
 func TestUpgradeV1DocumentsAndDependents(t *testing.T) {

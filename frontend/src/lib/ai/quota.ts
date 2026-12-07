@@ -1,4 +1,4 @@
-// Quota left per AI CLI, as each CLI reports it. Fusedocs never counts its
+// Quota left per AI CLI, as each CLI reports it. Edzet never counts its
 // own runs here: the CLIs own the quota.
 import type { HarnessUsage, QuotaWindow } from '../api/ai'
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"fusedocs/internal/model"
+	"edzet/internal/model"
 	"gopkg.in/yaml.v3"
 )
 

@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"fusedocs/internal/vault"
+	"edzet/internal/vault"
 
 	_ "golang.org/x/image/webp"
 )
@@ -29,7 +29,7 @@ type acpContent struct {
 	MIMEType string `json:"mimeType"`
 }
 
-const acpImageAgent = "fusedocs-imagine"
+const acpImageAgent = "edzet-imagine"
 
 func prepareACPImageWorkspace(parent string) (string, error) {
 	workspace, err := os.MkdirTemp(parent, ".imagine-")
@@ -39,7 +39,7 @@ func prepareACPImageWorkspace(parent string) (string, error) {
 	dir := filepath.Join(workspace, ".agents", "agents")
 	const definition = `---
 name: ` + acpImageAgent + `
-description: Generate a raster image for Fusedocs.
+description: Generate a raster image for Edzet.
 tools: [generate_image]
 mainAgent: true
 subagent: false
@@ -223,7 +223,7 @@ func readACPImage(path string, profile acpProfile, session string) ([]byte, stri
 		path = filepath.Join(profile.workspace, path)
 	}
 	// Paths from the agent are untrusted. The session can return artifacts in
-	// its isolated cwd or its own brain directory inside the Fusedocs profile.
+	// its isolated cwd or its own brain directory inside the Edzet profile.
 	for _, dir := range []string{profile.workspace, filepath.Join(profile.data, "brain", session)} {
 		relative, err := filepath.Rel(dir, path)
 		if err != nil || !filepath.IsLocal(relative) {

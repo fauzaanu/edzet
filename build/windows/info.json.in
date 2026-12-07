@@ -7,12 +7,12 @@
 		"0409": {
 			"FileVersion": "@VERSION@",
 			"ProductVersion": "@VERSION@",
-			"CompanyName": "Fusedocs",
-			"FileDescription": "Fusedocs Dhivehi Writing Studio",
-			"InternalName": "Fusedocs",
-			"OriginalFilename": "Fusedocs.exe",
-			"LegalCopyright": "Fusedocs",
-			"ProductName": "Fusedocs",
+			"CompanyName": "Edzet",
+			"FileDescription": "Edzet Dhivehi Writing Studio",
+			"InternalName": "Edzet",
+			"OriginalFilename": "Edzet.exe",
+			"LegalCopyright": "Edzet",
+			"ProductName": "Edzet",
 			"Comments": "Offline Dhivehi and Thaana writing studio"
 		}
 	}
