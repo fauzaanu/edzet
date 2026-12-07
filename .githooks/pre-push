@@ -1,0 +1,25 @@
+#!/bin/sh
+# Edzet pre-push gate (enabled by: git config core.hooksPath .githooks).
+# For every ref being pushed it rejects commits with AI attribution and runs
+# the full local CI (build/ci/local.sh) on the commit being pushed, not on
+# the working tree. Any failure blocks the push.
+set -eu
+
+remote=$1
+zero=0000000000000000000000000000000000000000
+updates=$(cat)
+
+printf '%s\n' "$updates" | while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -n "${local_sha:-}" ] || continue
+    [ "$local_sha" = "$zero" ] && continue # branch deletion
+    if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        sh build/ci/check-attribution.sh "$local_sha" "^$remote_sha"
+    else
+        sh build/ci/check-attribution.sh "$local_sha" --not --remotes="$remote"
+    fi
+    case "$local_ref" in
+    refs/tags/*) git cat-file -e "$local_sha^{commit}" 2>/dev/null || continue ;;
+    esac
+    echo "pre-push: $local_ref -> $remote_ref"
+    sh build/ci/local.sh "$local_sha" </dev/null
+done

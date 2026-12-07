@@ -28,10 +28,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci --prefix frontend
-      - run: npm run check --prefix frontend
-      # Uses the committed Wails bindings in frontend/bindings.
-      - run: npm run build --prefix frontend
+      # Every job's commands live in build/ci/jobs.sh, which the local
+      # pre-push gate (build/ci/local.sh) runs too.
+      - run: sh build/ci/jobs.sh frontend
       - uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
@@ -52,18 +51,8 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Test
-        # These tests drive native WebKit and PDFKit sessions that need a
-        # logged-in desktop; the remaining suite runs headless.
-        run: go test -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./...
-      - name: Build Apple Silicon app
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
-        run: |
-          GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags production -trimpath \
-            -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/edzet ./cmd/edzet
-          sh build/macos/package.sh
-          ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
+      - name: Test and build Apple Silicon app
+        run: sh build/ci/jobs.sh macos
       - uses: actions/upload-artifact@v4
         with:
           name: Edzet-macos-arm64
@@ -85,10 +74,8 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Install Wails CLI
-        run: make build/bin/wails3-v3.1.0
       - name: Package
-        run: sh build/windows/package.sh
+        run: sh build/ci/jobs.sh windows
       - uses: actions/upload-artifact@v4
         with:
           name: Edzet-windows-amd64
@@ -113,8 +100,8 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - run: go vet ./...
-      - run: go build -tags production -ldflags "-H windowsgui" -o Edzet.exe ./cmd/edzet
+      - run: sh build/ci/jobs.sh windows-native
+        shell: bash
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -136,19 +123,15 @@ jobs:
       - name: Install GTK and WebKitGTK
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev desktop-file-utils
+          xargs -a build/ci/linux-packages.txt sudo apt-get install -y --no-install-recommends
       - uses: actions/download-artifact@v4
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Test
-        run: go test ./internal/...
-      - name: Package
+      - name: Test and package
         env:
-          EDZET_LINUX_BACKEND: cgo-gtk3
           EDZET_LINUX_ARCHES: ${{ matrix.arch }}
-        run: sh build/linux/package.sh
+        run: sh build/ci/jobs.sh linux
       - uses: actions/upload-artifact@v4
         with:
           name: Edzet-linux-${{ matrix.arch }}

@@ -9,11 +9,15 @@ CROSS_OUT := build/bin/cross
 export EDZET_VERSION
 
 .PHONY: bindings test frontend frontend-assets build package package-macos package-windows \
-	package-linux package-all check-cross check-linux icons clean
+	package-linux package-all check-cross check-linux ci hooks icons clean
+
+# The CLI is built without cgo off macOS: with cgo on Linux it needs GTK 4 and
+# WebKitGTK 6.0 headers, and syso generation for Windows never uses them.
+WAILS_CGO := $(if $(filter Darwin,$(HOST_OS)),1,0)
 
 $(WAILS):
 	mkdir -p build/bin
-	GOBIN="$(abspath build/bin)" go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION)
+	CGO_ENABLED=$(WAILS_CGO) GOBIN="$(abspath build/bin)" go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION)
 	mv build/bin/wails3 "$@"
 
 $(FRONTEND_DEPS): frontend/package.json frontend/package-lock.json
@@ -82,6 +86,14 @@ check-linux:
 	else \
 		echo "== linux/native cgo build skipped: needs a Linux host with libgtk-3-dev and libwebkit2gtk-4.1-dev"; \
 	fi
+
+# Runs every GitHub Actions job locally against HEAD (see build/ci/local.sh).
+ci:
+	sh build/ci/local.sh HEAD
+
+# Enables the version-controlled pre-push gate for this clone.
+hooks:
+	git config core.hooksPath .githooks
 
 # Regenerates the macOS, Windows and Linux icons from build/icons/edzet.svg.
 icons:
