@@ -41,14 +41,15 @@
   }
 
   let { open, onclose, onsetup }: { open: boolean; onclose: () => void; onsetup: () => void } = $props()
-  const heightKey = 'fusedocs.chat.height'
-  const minHeight = 190
+  const widthKey = 'fusedocs.chat.width'
+  const minWidth = 300
   const fileLimit = 8
-  let viewportHeight = $state(window.innerHeight)
-  const maxHeight = $derived(Math.max(minHeight, viewportHeight - 180))
-  let requestedHeight = $state(readHeight())
-  const height = $derived(Math.max(minHeight, Math.min(requestedHeight, maxHeight)))
-  let resizeStart: { y: number; height: number; pointer: number } | undefined
+  let viewportWidth = $state(window.innerWidth)
+  // Leave room for a 360px writing canvas; narrow windows let chat overlay instead.
+  const maxWidth = $derived(Math.max(minWidth, viewportWidth - 360))
+  let requestedWidth = $state(readWidth())
+  const width = $derived(Math.max(minWidth, Math.min(requestedWidth, maxWidth)))
+  let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
   let timeline = $state<HTMLDivElement>()
@@ -142,43 +143,43 @@
     prompt?.setSelectionRange(end, end)
   }
 
-  function readHeight() {
+  function readWidth() {
     try {
-      const saved = Number(localStorage.getItem(heightKey))
-      if (Number.isFinite(saved) && saved >= minHeight) return saved
+      const saved = Number(localStorage.getItem(widthKey))
+      if (Number.isFinite(saved) && saved >= minWidth) return saved
     } catch { /* Use the default size. */ }
-    return 320
+    return 400
   }
 
-  function rememberHeight() {
-    try { localStorage.setItem(heightKey, String(requestedHeight)) } catch { /* Keep the session size. */ }
+  function rememberWidth() {
+    try { localStorage.setItem(widthKey, String(requestedWidth)) } catch { /* Keep the session size. */ }
   }
 
   function beginResize(event: PointerEvent) {
     if (event.button !== 0) return
-    resizeStart = { y: event.clientY, height, pointer: event.pointerId }
+    resizeStart = { x: event.clientX, width, pointer: event.pointerId }
     resizing = true
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   function moveResize(event: PointerEvent) {
     if (resizeStart?.pointer !== event.pointerId) return
-    requestedHeight = Math.max(minHeight, Math.min(maxHeight, resizeStart.height + resizeStart.y - event.clientY))
+    requestedWidth = Math.max(minWidth, Math.min(maxWidth, resizeStart.width + resizeStart.x - event.clientX))
   }
 
   function endResize() {
     resizing = false
     if (!resizeStart) return
     resizeStart = undefined
-    rememberHeight()
+    rememberWidth()
   }
 
   function resizeKey(event: KeyboardEvent) {
-    const heights: Record<string, number> = { ArrowUp: height + 16, ArrowDown: height - 16, Home: minHeight, End: maxHeight }
-    if (!(event.key in heights)) return
+    const widths: Record<string, number> = { ArrowLeft: width + 16, ArrowRight: width - 16, Home: minWidth, End: maxWidth }
+    if (!(event.key in widths)) return
     event.preventDefault()
-    requestedHeight = Math.max(minHeight, Math.min(maxHeight, heights[event.key]))
-    rememberHeight()
+    requestedWidth = Math.max(minWidth, Math.min(maxWidth, widths[event.key]))
+    rememberWidth()
   }
 
   function load(storageKey: string): Conversation {
@@ -402,13 +403,13 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={viewportHeight} onkeydown={windowKeydown} />
+<svelte:window bind:innerWidth={viewportWidth} onkeydown={windowKeydown} />
 
-<section id="bottom-chat" class="bottom-chat" class:resizing aria-label="AI Chat" hidden={!open} style:--chat-height={height + 'px'}>
+<section id="bottom-chat" class="bottom-chat" class:resizing aria-label="AI Chat" hidden={!open} style:--chat-width={width + 'px'}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
-  <div class="resize" role="separator" tabindex="0" aria-label="Chat height" aria-orientation="horizontal"
+  <div class="resize" role="separator" tabindex="0" aria-label="Chat width" aria-orientation="vertical"
     title="Drag to resize chat"
-    aria-valuemin={minHeight} aria-valuemax={maxHeight} aria-valuenow={height}
+    aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize} onlostpointercapture={endResize}></div>
   <header class="chat-header">
     <div class="heading">
@@ -545,30 +546,33 @@
   .bottom-chat {
     --column: 720px;
     position: relative;
-    block-size: var(--chat-height);
+    inline-size: var(--chat-width);
+    max-inline-size: 100%;
+    block-size: 100%;
     min-block-size: 0;
     display: grid;
     grid-template-rows: 40px minmax(0, 1fr) auto;
     padding: 0 0 12px;
     background: var(--chrome);
-    border-block-start: 1px solid var(--line);
+    border-inline-start: 1px solid var(--line);
   }
+  .bottom-chat[hidden] { display: none; }
 
   /* Resize grip: a quiet 36x4 handle on a 12px hit area. */
   .resize {
     position: absolute;
     z-index: 2;
-    inset: -6px 0 auto;
-    block-size: 12px;
+    inset: 0 auto 0 -6px;
+    inline-size: 12px;
     display: grid;
     place-items: center;
-    cursor: row-resize;
+    cursor: col-resize;
     touch-action: none;
   }
   .resize::after {
     content: '';
-    inline-size: 36px;
-    block-size: 4px;
+    inline-size: 4px;
+    block-size: 36px;
     border-radius: 2px;
     background: var(--field-line);
     opacity: 0;
@@ -715,7 +719,7 @@
   .grow div, .grow textarea {
     padding: 4px 2px 2px;
     min-block-size: 2.1rem;
-    max-block-size: min(8rem, calc(var(--chat-height) - 160px));
+    max-block-size: 12rem;
     font: inherit;
     font-size: 14.5px;
     line-height: 1.5;

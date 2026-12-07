@@ -39,7 +39,7 @@
   let chatOpen = $state(false)
   let pluginsOpen = $state(false)
   let chat = $state<ReturnType<typeof BottomChat>>()
-  let chatBlockSize = $state(0)
+  let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | null>(null)
   let setupFocusHarness = $state<string>()
@@ -288,8 +288,8 @@
     {/if}
     <PluginToasts />
     {#if pluginsOpen}
-      <!-- Plugins cover the workspace but stop above the chat dock, so chat stays usable. -->
-      <div class="plugins-layer" style:inset-block-end={(chatOpen ? chatBlockSize : 0) + 'px'}>
+      <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
+      <div class="plugins-layer" style:inset-inline-end={(chatOpen ? chatInlineSize : 0) + 'px'}>
         <PluginsView onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
       </div>
     {/if}
@@ -339,9 +339,6 @@
                 </main>
                 {#if editor.draft}<Status onreview={() => { panel = 'conflict' }} />{/if}
               </div>
-              <div class="chat-dock" bind:offsetHeight={chatBlockSize}>
-                <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
-              </div>
             </div>
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
@@ -363,6 +360,12 @@
         {#if drop}<div class="dock-indicator" style:left={drop.offset + 'px'} aria-hidden="true"></div>{/if}
       </div>
     </div>
+
+    <!-- Chat is a full-height right sidebar outside the docks, so right-docked panels sit beside it.
+         It stays mounted while collapsed, keeping active turns and subscriptions alive. -->
+    <div class="chat-sidebar" class:open={chatOpen} bind:offsetWidth={chatInlineSize}>
+      <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
+    </div>
   </div>
 
   {#snippet vaultHeading()}<VaultSwitcher />{/snippet}
@@ -381,17 +384,21 @@
 </div>
 
 <style>
-  .workspace-region { position: relative; min-inline-size: 0; min-block-size: 0; }
-  .workspace-scroll { block-size: 100%; overflow-x: auto; }
+  .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; }
+  .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; }
+  .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
+  .chat-sidebar:not(.open) { display: none; }
+  /* Narrow windows: chat overlays the workspace instead of squeezing the canvas. */
+  @media (max-width: 720px) {
+    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-1); }
+  }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
   .plugins-layer { position: absolute; z-index: 3; inset: 0; background: var(--frame); }
 
-  /* The canvas column holds the desk, the status strip and the chat dock, so
-     side docks keep their full height when chat opens. */
+  /* The canvas column holds the desk and the status strip. */
   .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
-  .chat-dock { flex: none; min-inline-size: 0; }
 
   /* DockPanel owns its chrome tone and inner hairline. */
   .dock-slot { display: contents; }
