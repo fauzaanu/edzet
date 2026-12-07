@@ -326,7 +326,7 @@ func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
 	var init acpInitialization
 	err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": acpVersion, "clientCapabilities": struct{}{},
-		"clientInfo": map[string]string{"name": "fusedocs", "title": "FuseDocs", "version": "1"},
+		"clientInfo": map[string]string{"name": "fusedocs", "title": "Fusedocs", "version": "1"},
 	}, &init)
 	if err == nil && init.Version != acpVersion {
 		err = errors.New("unsupported Antigravity ACP protocol")
@@ -399,7 +399,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		endpoint, err := url.Parse(access.URL)
 		if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" ||
 			endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" || access.Token == "" {
-			return "Could not configure Antigravity's local FuseDocs tools"
+			return "Could not configure Antigravity's local Fusedocs tools"
 		}
 		servers = append(servers, acpMCPServer{Type: "http", Name: "fusedocs", URL: access.URL,
 			Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}})
@@ -438,7 +438,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 			}
 		}
 		if !signedIn {
-			return "Complete Antigravity's Google sign-in to use it in FuseDocs"
+			return "Complete Antigravity's Google sign-in to use it in Fusedocs"
 		}
 		session, err = setup()
 	}
@@ -530,15 +530,15 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	return nil
 }
 
-var acpFuseDocsTool = regexp.MustCompile(`^fusedocs_[a-z][a-z0-9_]*$`)
+var acpFusedocsTool = regexp.MustCompile(`^fusedocs_[a-z][a-z0-9_]*$`)
 
 type acpToolIdentity struct {
 	Server string `json:"mcpServerName"`
 	Name   string `json:"mcpToolName"`
 }
 
-func (i acpToolIdentity) fuseDocs() bool {
-	return i.Server == "fusedocs" && acpFuseDocsTool.MatchString(i.Name)
+func (i acpToolIdentity) fusedocs() bool {
+	return i.Server == "fusedocs" && acpFusedocsTool.MatchString(i.Name)
 }
 
 type acpToolCall struct {
@@ -563,7 +563,7 @@ func (c *acpClient) observeTool(tool acpToolCall, first bool) {
 		return
 	}
 	if first {
-		if tool.mcpKind() && tool.Meta.fuseDocs() && len(c.tools) < eventLimit {
+		if tool.mcpKind() && tool.Meta.fusedocs() && len(c.tools) < eventLimit {
 			c.tools[tool.ID] = tool.Meta
 		}
 		return
@@ -591,7 +591,7 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	tool := request.Tool
 	identity := c.tools[tool.ID]
 	delete(c.tools, tool.ID)
-	allow := tool.mcpKind() && identity.fuseDocs() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
+	allow := tool.mcpKind() && identity.fusedocs() && (tool.Meta == (acpToolIdentity{}) || tool.Meta == identity)
 	if c.image != nil {
 		allow = identity == (acpToolIdentity{}) && tool.canGenerateImage()
 	} else if tool.Kind == "read" && len(tool.Locations) == 1 {

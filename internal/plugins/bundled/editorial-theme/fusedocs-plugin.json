@@ -3,7 +3,7 @@
   "name": "Editorial Theme",
   "version": "1.0.0",
   "description": "A refined serif reading style for the writing canvas with a centered measure, plus a matching publication stylesheet for the HTML view, HTML exports and designed PDFs.",
-  "author": "FuseDocs",
+  "author": "Fusedocs",
   "entry": "index.js",
   "styles": ["styles.css"]
 }

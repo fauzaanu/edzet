@@ -34,17 +34,17 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 		return runProtocol(ctx, proxy, transport)
 	}
 	if err != nil {
-		return errors.New("could not acquire FuseDocs workspace")
+		return errors.New("could not acquire Fusedocs workspace")
 	}
 	defer lease.Close()
 	db, err := store.Open(ctx, dir)
 	if err != nil {
-		return errors.New("could not open FuseDocs workspace")
+		return errors.New("could not open Fusedocs workspace")
 	}
 	defer db.Close()
 	workspace := app.NewWorkspace(db, nil)
 	if err := workspace.InitVault(ctx); err != nil {
-		return errors.New("could not open FuseDocs folder")
+		return errors.New("could not open Fusedocs folder")
 	}
 	watchCtx, stopWatching := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -67,7 +67,7 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {
 	if err := server.Run(ctx, transport); err != nil && ctx.Err() == nil {
-		return errors.New("FuseDocs stdio MCP session ended with a transport error")
+		return errors.New("Fusedocs stdio MCP session ended with a transport error")
 	}
 	return nil
 }

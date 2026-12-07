@@ -129,7 +129,7 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	}
 	m.toolMu.Unlock()
 	if dispatch == nil {
-		return nil, failure(model.ErrUnavailable, "plugin tools run in the FuseDocs desktop app, which is not open")
+		return nil, failure(model.ErrUnavailable, "plugin tools run in the Fusedocs desktop app, which is not open")
 	}
 	defer func() {
 		m.toolMu.Lock()

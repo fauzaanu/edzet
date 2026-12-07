@@ -1,11 +1,11 @@
 ---
 name: plugin-builder
-description: Build, inspect, update, and run FuseDocs Plugins 2.0 extensions, hooks, UI panels, and plugin-exposed AI tools via MCP.
+description: Build, inspect, update, and run Fusedocs Plugins 2.0 extensions, hooks, UI panels, and plugin-exposed AI tools via MCP.
 ---
 
-# FuseDocs Plugin Builder
+# Fusedocs Plugin Builder
 
-FuseDocs plugins extend the desktop app and expose live AI tools. Use the `plugins` MCP category to inspect, operate, and author plugins.
+Fusedocs plugins extend the desktop app and expose live AI tools. Use the `plugins` MCP category to inspect, operate, and author plugins.
 
 ## MCP Workflow
 1. Inspect existing plugins with `fusedocs_list_plugins` and `fusedocs_get_plugin`.
@@ -40,5 +40,5 @@ export function deactivate() { /* optional cleanup */ }
 - IDs use lowercase letters, digits, and hyphens.
 - Button labels have at most three words.
 - Build panel DOM safely with `document.createElement` and `textContent` (avoid raw `innerHTML` with untrusted content).
-- Style with FuseDocs CSS variables: `var(--ink)`, `var(--muted)`, `var(--accent)`, `var(--bezel)`, `var(--surface)`, `var(--pill)`.
+- Style with Fusedocs CSS variables: `var(--ink)`, `var(--muted)`, `var(--accent)`, `var(--bezel)`, `var(--surface)`, `var(--pill)`.
 - Tell the user what the new plugin adds and how to use it.

@@ -36,18 +36,18 @@ build: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
 		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/fusedocs ./cmd/fusedocs
 
-# Apple Silicon app bundle, ad-hoc signed and published to release/FuseDocs.app.
+# Apple Silicon app bundle, ad-hoc signed and published to release/Fusedocs.app.
 package: package-macos
 
 package-macos: build
 	sh build/macos/package.sh
 
 # Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):
-# release/FuseDocs-windows-{amd64,arm64}.zip
+# release/Fusedocs-windows-{amd64,arm64}.zip
 package-windows: frontend $(WAILS)
 	WAILS="$(WAILS)" sh build/windows/package.sh
 
-# Linux desktop tarballs: release/FuseDocs-linux-<arch>.tar.gz. On Linux with
+# Linux desktop tarballs: release/Fusedocs-linux-<arch>.tar.gz. On Linux with
 # libgtk-3-dev and libwebkit2gtk-4.1-dev this links GTK natively; elsewhere it
 # cross-compiles the CGO-free purego backend for amd64 and arm64.
 package-linux: frontend
@@ -62,8 +62,8 @@ check-cross: check-linux
 		echo "== windows/$$arch: vet and desktop build"; \
 		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go vet ./... || exit 1; \
 		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go build -tags production -trimpath -ldflags "-H windowsgui -s -w" \
-			-o $(CROSS_OUT)/windows-$$arch/FuseDocs.exe ./cmd/fusedocs || exit 1; \
-		file $(CROSS_OUT)/windows-$$arch/FuseDocs.exe; \
+			-o $(CROSS_OUT)/windows-$$arch/Fusedocs.exe ./cmd/fusedocs || exit 1; \
+		file $(CROSS_OUT)/windows-$$arch/Fusedocs.exe; \
 	done
 
 check-linux:

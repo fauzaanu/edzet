@@ -143,7 +143,7 @@ func (cat *toolCatalog) searchDescription() string {
 		}
 		parts = append(parts, fmt.Sprintf("%s (%d: %s)", info.Name, count, info.Description))
 	}
-	return "Search FuseDocs tools and load full JSON input schemas on demand. " +
+	return "Search Fusedocs tools and load full JSON input schemas on demand. " +
 		"Call with no arguments for the category directory, or filter with category, query, or names. " +
 		"Categories: " + strings.Join(parts, "; ") + "."
 }
@@ -262,7 +262,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 
 	server.AddTool(&sdk.Tool{
 		Name:        callToolName,
-		Description: "Execute a FuseDocs tool discovered via fusedocs_search_tools. Pass the exact fusedocs_* tool name and its JSON arguments object.",
+		Description: "Execute a Fusedocs tool discovered via fusedocs_search_tools. Pass the exact fusedocs_* tool name and its JSON arguments object.",
 		InputSchema: callToolInputSchema,
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly},
 	}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {

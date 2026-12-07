@@ -22,7 +22,7 @@ export function validFontName(name: string) {
  */
 function family(font: string) {
   if (font === 'system-ui') return null
-  return (thaanaFonts as readonly string[]).includes(font) ? '"FuseDocs ' + font + '"' : '"' + font + '"'
+  return (thaanaFonts as readonly string[]).includes(font) ? '"Fusedocs ' + font + '"' : '"' + font + '"'
 }
 
 function stack(preferred: string[]) {

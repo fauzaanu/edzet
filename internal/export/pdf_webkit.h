@@ -1,14 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 
-@interface FuseDocsPrintNavigation : NSObject <WKNavigationDelegate>
+@interface FusedocsPrintNavigation : NSObject <WKNavigationDelegate>
 @property BOOL finished;
 @property BOOL failed;
 @property BOOL printFinished;
 @property BOOL printSucceeded;
 @end
 
-@implementation FuseDocsPrintNavigation
+@implementation FusedocsPrintNavigation
 - (void)printOperationDidRun:(NSPrintOperation *)operation success:(BOOL)success contextInfo:(void *)contextInfo {
     self.printSucceeded = success;
     self.printFinished = YES;
@@ -38,7 +38,7 @@ static int renderOnMainThread(const char *html, const char *destination) {
             configuration.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
             WKWebView *view = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 700, 950)
                                                  configuration:configuration];
-            FuseDocsPrintNavigation *navigation = [[FuseDocsPrintNavigation alloc] init];
+            FusedocsPrintNavigation *navigation = [[FusedocsPrintNavigation alloc] init];
             NSWindow *activeWindow = NSApp.keyWindow ?: NSApp.mainWindow;
             NSWindow *host = [[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
             host.contentView = view;

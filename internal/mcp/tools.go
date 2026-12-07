@@ -139,7 +139,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
 	})
-	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to a FuseDocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to a Fusedocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
 		Filename   string `json:"filename" jsonschema:"Filename with its extension"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Base64-encoded bytes, up to 2 MiB decoded"`
@@ -255,7 +255,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "revisions", "create_snapshot", "Save a named snapshot of a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.SnapshotRequest) (model.Revision, error) {
 		return w.CreateSnapshot(ctx, in)
 	})
-	tool(cat, "revisions", "restore_revision", "Restore a document to a saved revision. FuseDocs snapshots the current text first.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
+	tool(cat, "revisions", "restore_revision", "Restore a document to a saved revision. Fusedocs snapshots the current text first.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.RestoreRequest) (model.Document, error) {
 		return w.RestoreRevision(ctx, in)
 	})
 
@@ -332,11 +332,11 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "plugins", "get_plugin", "Get a plugin with the files in its folder. editable tells whether fusedocs_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
 		return p.Inspect(in.ID)
 	})
-	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or FuseDocs-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Fusedocs-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
 		content, err := p.ReadFile(in.ID, in.Path)
 		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
 	})
-	tool(cat, "plugins", "create_plugin", "Create a custom FuseDocs plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "create_plugin", "Create a custom Fusedocs plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		ID          string `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`

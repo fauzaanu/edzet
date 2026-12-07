@@ -173,7 +173,7 @@ func (r *Runner) Start(req Request) (string, error) {
 			err := r.usage.FinishAIUsage(usageCtx, id, terminal.Status, utf8.RuneCountInString(state.Text))
 			cancelUsage()
 			if err != nil {
-				log.Print("FuseDocs could not update AI usage for a completed run")
+				log.Print("Fusedocs could not update AI usage for a completed run")
 			}
 		}
 		r.emit(id, terminal)

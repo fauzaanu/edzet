@@ -31,7 +31,7 @@ func AcquireOwner(dir string) (*OwnerLease, error) {
 	lock, err := lockOwnerFile(filepath.Join(dir, "workspace-owner.lock"))
 	if err != nil {
 		if errors.Is(err, errOwnerLocked) {
-			return nil, &model.Error{Code: model.ErrBusy, Message: "FuseDocs workspace is already open in another process"}
+			return nil, &model.Error{Code: model.ErrBusy, Message: "Fusedocs workspace is already open in another process"}
 		}
 		return nil, err
 	}

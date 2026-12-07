@@ -1,4 +1,4 @@
-// Package plugins manages FuseDocs plugin packages: their manifests, the
+// Package plugins manages Fusedocs plugin packages: their manifests, the
 // registry of installed plugins, per-plugin settings and the confined asset
 // route that serves plugin code to the desktop webview.
 package plugins

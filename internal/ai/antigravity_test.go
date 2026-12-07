@@ -305,10 +305,10 @@ func TestACPAgentProcess(t *testing.T) {
 		require(err == nil && strings.Contains(string(definition), "tools: [generate_image]"), "image agent has no tool allowlist")
 		profile = filepath.Dir(profile)
 	} else {
-		require(filepath.Base(work) == "workspace", "working directory is outside the FuseDocs profile")
+		require(filepath.Base(work) == "workspace", "working directory is outside the Fusedocs profile")
 	}
 	data := filepath.Join(profile, "profile", "data")
-	require(args[1] == filepath.Dir(data), "wrong FuseDocs profile")
+	require(args[1] == filepath.Dir(data), "wrong Fusedocs profile")
 	schemaDir := filepath.Join(data, "mcp", "fusedocs")
 	schema := filepath.Join(schemaDir, "fusedocs_get_document.json")
 	require(os.MkdirAll(schemaDir, 0700) == nil && os.WriteFile(schema, []byte("{}"), 0600) == nil, "could not create fake schema")

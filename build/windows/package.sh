@@ -1,9 +1,9 @@
 #!/bin/sh
-# Cross-compiles native Windows desktop builds of FuseDocs from macOS, Linux
+# Cross-compiles native Windows desktop builds of Fusedocs from macOS, Linux
 # or Windows (Git Bash). Wails uses WebView2 on Windows, so no cgo or C
 # toolchain is involved. Output, per architecture:
-#   release/FuseDocs-windows-<arch>/FuseDocs.exe (+ README.txt)
-#   release/FuseDocs-windows-<arch>.zip
+#   release/Fusedocs-windows-<arch>/Fusedocs.exe (+ README.txt)
+#   release/Fusedocs-windows-<arch>.zip
 # The previous release stays in place unless the new build verifies.
 set -eu
 
@@ -38,7 +38,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/FuseDocs.exe.manifest.in >"$stage/FuseDocs.exe.manifest"
+sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/Fusedocs.exe.manifest.in >"$stage/Fusedocs.exe.manifest"
 sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/info.json.in >"$stage/info.json"
 
 archive() { # archive <zip> <dir-name> (run inside $stage)
@@ -61,21 +61,21 @@ for arch in $arches; do
             exit 1
             ;;
     esac
-    name="FuseDocs-windows-$arch"
+    name="Fusedocs-windows-$arch"
     out="$stage/$name"
     mkdir -p "$out"
     syso="cmd/fusedocs/rsrc_windows_$arch.syso"
     # The resource object carries the icon, DPI-aware manifest and version
     # info. Go links *_windows_<arch>.syso files automatically.
-    "$wails" generate syso -arch "$arch" -icon build/windows/FuseDocs.ico \
-        -manifest "$stage/FuseDocs.exe.manifest" -info "$stage/info.json" -out "$syso"
+    "$wails" generate syso -arch "$arch" -icon build/windows/Fusedocs.ico \
+        -manifest "$stage/Fusedocs.exe.manifest" -info "$stage/info.json" -out "$syso"
     GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -tags production -trimpath \
-        -ldflags "-H windowsgui -s -w" -o "$out/FuseDocs.exe" ./cmd/fusedocs
+        -ldflags "-H windowsgui -s -w" -o "$out/Fusedocs.exe" ./cmd/fusedocs
     rm -f "$syso"
-    description=$(file -b "$out/FuseDocs.exe")
-    printf '%s: %s\n' "$name/FuseDocs.exe" "$description"
+    description=$(file -b "$out/Fusedocs.exe")
+    printf '%s: %s\n' "$name/Fusedocs.exe" "$description"
     if ! printf '%s\n' "$description" | grep -Eq "$expect"; then
-        echo "$name/FuseDocs.exe is not a Windows GUI $arch executable." >&2
+        echo "$name/Fusedocs.exe is not a Windows GUI $arch executable." >&2
         exit 1
     fi
     install -m 644 build/windows/README.txt "$out/README.txt"
@@ -86,7 +86,7 @@ done
 # Publish only after every architecture verified. A replaced folder moves into
 # the stage first, so it is removed with the stage instead of before the swap.
 for arch in $arches; do
-    name="FuseDocs-windows-$arch"
+    name="Fusedocs-windows-$arch"
     if [ -e "release/$name" ]; then
         mv "release/$name" "$stage/previous-$arch"
     fi

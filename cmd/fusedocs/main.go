@@ -39,7 +39,7 @@ func run(args []string) error {
 		}
 		dir, err := store.DefaultDirectory()
 		if err != nil {
-			return fmt.Errorf("could not resolve FuseDocs data directory")
+			return fmt.Errorf("could not resolve Fusedocs data directory")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

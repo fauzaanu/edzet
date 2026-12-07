@@ -4,7 +4,7 @@
 // through callbacks that may return a changed value. Callbacks run in
 // ascending priority, and callbacks with the same priority run in the order
 // they were added. A callback that throws is reported and skipped, so one
-// faulty plugin cannot stop the others or FuseDocs.
+// faulty plugin cannot stop the others or Fusedocs.
 //
 // This module has no DOM or Svelte dependency so it can be tested in Node.
 

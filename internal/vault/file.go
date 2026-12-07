@@ -1,4 +1,4 @@
-// Package vault implements FuseDocs' portable YAML and Markdown files and confined
+// Package vault implements Fusedocs' portable YAML and Markdown files and confined
 // filesystem operations. SQLite indexes those files in the application layer.
 package vault
 

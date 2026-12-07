@@ -1,4 +1,4 @@
-// Package store owns the SQLite connection and persistence for a FuseDocs workspace.
+// Package store owns the SQLite connection and persistence for a Fusedocs workspace.
 package store
 
 import (
@@ -72,7 +72,7 @@ func DefaultDirectory() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "FuseDocs"), nil
+	return NamedDirectory(dir), nil
 }
 
 // Open takes a dedicated workspace directory, creating it if needed. The

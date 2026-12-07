@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs FuseDocs for the current user under ~/.local without root.
+# Installs Fusedocs for the current user under ~/.local without root.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 prefix=${PREFIX:-"$HOME/.local"}
@@ -11,4 +11,4 @@ install -Dm644 "$here/.fusedocs.desktop.tmp" "$data/applications/fusedocs.deskto
 rm -f "$here/.fusedocs.desktop.tmp"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -qt "$data/icons/hicolor" >/dev/null 2>&1 || true
-echo "Installed FuseDocs to $prefix/bin/fusedocs"
+echo "Installed Fusedocs to $prefix/bin/fusedocs"

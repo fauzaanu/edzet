@@ -63,11 +63,11 @@ jobs:
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go build -tags production -trimpath \
             -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/fusedocs ./cmd/fusedocs
           sh build/macos/package.sh
-          ditto -c -k --keepParent release/FuseDocs.app release/FuseDocs-macos-arm64.zip
+          ditto -c -k --keepParent release/Fusedocs.app release/Fusedocs-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: FuseDocs-macos-arm64
-          path: release/FuseDocs-macos-arm64.zip
+          name: Fusedocs-macos-arm64
+          path: release/Fusedocs-macos-arm64.zip
           if-no-files-found: error
 
   windows:
@@ -91,13 +91,13 @@ jobs:
         run: sh build/windows/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FuseDocs-windows-amd64
-          path: release/FuseDocs-windows-amd64.zip
+          name: Fusedocs-windows-amd64
+          path: release/Fusedocs-windows-amd64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: FuseDocs-windows-arm64
-          path: release/FuseDocs-windows-arm64.zip
+          name: Fusedocs-windows-arm64
+          path: release/Fusedocs-windows-arm64.zip
           if-no-files-found: error
 
   windows-native:
@@ -114,7 +114,7 @@ jobs:
           name: frontend-dist
           path: frontend/dist
       - run: go vet ./...
-      - run: go build -tags production -ldflags "-H windowsgui" -o FuseDocs.exe ./cmd/fusedocs
+      - run: go build -tags production -ldflags "-H windowsgui" -o Fusedocs.exe ./cmd/fusedocs
 
   linux:
     name: Linux (${{ matrix.arch }})
@@ -151,6 +151,6 @@ jobs:
         run: sh build/linux/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FuseDocs-linux-${{ matrix.arch }}
-          path: release/FuseDocs-linux-${{ matrix.arch }}.tar.gz
+          name: Fusedocs-linux-${{ matrix.arch }}
+          path: release/Fusedocs-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error

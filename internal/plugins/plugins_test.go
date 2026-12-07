@@ -443,7 +443,7 @@ func TestParseRepoAndRef(t *testing.T) {
 // git runs a fixture command with a fixed identity and no signing.
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	command := exec.Command("git", append([]string{"-c", "user.name=FuseDocs Test", "-c", "user.email=test@fusedocs.invalid",
+	command := exec.Command("git", append([]string{"-c", "user.name=Fusedocs Test", "-c", "user.email=test@fusedocs.invalid",
 		"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=/dev/null"}, args...)...)
 	command.Dir = dir
 	command.Env = append(gitEnvironment(), "GIT_CONFIG_NOSYSTEM=1")

@@ -39,10 +39,10 @@ const HTMLDesignSkill = "document-designer"
 var enabledByDefault = map[string]bool{HTMLDesign: true}
 
 const (
-	// SourceBundled plugins ship inside the FuseDocs binary and cannot be
+	// SourceBundled plugins ship inside the Fusedocs binary and cannot be
 	// removed. They start disabled unless enabledByDefault lists them.
 	SourceBundled SourceKind = "bundled"
-	// SourceCustom plugins were written inside FuseDocs, usually by AI chat,
+	// SourceCustom plugins were written inside Fusedocs, usually by AI chat,
 	// and live in the managed plugins folder.
 	SourceCustom SourceKind = "custom"
 	SourceGitHub SourceKind = "github"
@@ -66,7 +66,7 @@ type Plugin struct {
 	Ref  string `json:"ref"`
 	// Commit is the checked-out commit of a GitHub plugin.
 	Commit string `json:"commit"`
-	// Path is the plugin root: a FuseDocs-managed directory for GitHub and
+	// Path is the plugin root: a Fusedocs-managed directory for GitHub and
 	// custom plugins, the user's own linked folder for local ones, and empty
 	// for bundled plugins, which are served from the binary.
 	Path        string `json:"path"`
@@ -96,7 +96,7 @@ type registryFile struct {
 	Plugins []record `json:"plugins"`
 }
 
-// Manager owns the plugin registry of one FuseDocs data directory. The
+// Manager owns the plugin registry of one Fusedocs data directory. The
 // workspace owner process holds the only Manager for that directory.
 type Manager struct {
 	dir      string
@@ -121,7 +121,7 @@ type Manager struct {
 	now       func() time.Time
 }
 
-// NewManager uses dir as the FuseDocs data directory. onChange may be nil.
+// NewManager uses dir as the Fusedocs data directory. onChange may be nil.
 func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	return &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
 		bundled: builtins(), pendingCalls: map[string]chan toolOutcome{}, toolTimeout: toolCallTimeout}
@@ -135,7 +135,7 @@ func (m *Manager) pluginsDir() string { return filepath.Join(m.dir, managedDirec
 
 func (m *Manager) timestamp() string { return m.now().UTC().Format(timestampFormat) }
 
-// managed reports whether FuseDocs owns the plugin's files under its plugins folder.
+// managed reports whether Fusedocs owns the plugin's files under its plugins folder.
 func (k SourceKind) managed() bool { return k == SourceGitHub || k == SourceCustom }
 
 // load reads the registry once. A missing file is an empty registry. Bundled
@@ -429,7 +429,7 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 }
 
 // Remove unregisters a plugin. Only the managed directory of a GitHub or
-// custom plugin under the FuseDocs plugins folder is deleted. A linked local
+// custom plugin under the Fusedocs plugins folder is deleted. A linked local
 // folder is left alone, and a bundled plugin can only be disabled.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
@@ -461,7 +461,7 @@ func (m *Manager) Remove(id string) error {
 // inside an os.Root for the plugins folder, so it cannot follow a symlink out.
 func (m *Manager) removeManaged(plugin Plugin) error {
 	if !ValidID(plugin.ID) || plugin.Path != filepath.Join(m.pluginsDir(), plugin.ID) {
-		return failure(model.ErrValidation, "plugin directory is not managed by FuseDocs")
+		return failure(model.ErrValidation, "plugin directory is not managed by Fusedocs")
 	}
 	root, err := m.openManaged()
 	if errors.Is(err, os.ErrNotExist) {
@@ -477,18 +477,18 @@ func (m *Manager) removeManaged(plugin Plugin) error {
 	return nil
 }
 
-// openManaged opens the FuseDocs-owned plugins folder, refusing a symlink.
+// openManaged opens the Fusedocs-owned plugins folder, refusing a symlink.
 func (m *Manager) openManaged() (*os.Root, error) {
 	info, err := os.Lstat(m.pluginsDir())
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, failure(model.ErrUnavailable, "FuseDocs plugins folder must be a real directory")
+		return nil, failure(model.ErrUnavailable, "Fusedocs plugins folder must be a real directory")
 	}
 	root, err := os.OpenRoot(m.pluginsDir())
 	if err != nil {
-		return nil, failure(model.ErrUnavailable, "FuseDocs plugins folder is unavailable")
+		return nil, failure(model.ErrUnavailable, "Fusedocs plugins folder is unavailable")
 	}
 	return root, nil
 }

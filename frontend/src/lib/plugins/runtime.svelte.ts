@@ -12,7 +12,7 @@ import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
 import { editorBridge, type EditorSelection } from './editorBridge'
 import type {
-  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, FuseDocsPluginAPI, MastheadButton, PanelDefinition,
+  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, FusedocsPluginAPI, MastheadButton, PanelDefinition,
   PanelHandle, PluginEditorAPI, PluginModule, SelectionAction, SlashCommand,
 } from './types'
 
@@ -64,7 +64,7 @@ function requireText(value: unknown, what: string, limit: number) {
   return text
 }
 
-/** Labels stay as short as the rest of the FuseDocs chrome. */
+/** Labels stay as short as the rest of the Fusedocs chrome. */
 function requireLabel(value: unknown, what: string) {
   const label = requireText(value, what, 28)
   if (label.split(' ').length > 3) throw new TypeError(what + ' must be at most three words.')
@@ -512,7 +512,7 @@ class PluginRuntime {
     return this.track(instance, () => write(read().filter(item => item !== entry)))
   }
 
-  private createAPI(plugin: PluginInfo, instance: Instance): FuseDocsPluginAPI {
+  private createAPI(plugin: PluginInfo, instance: Instance): FusedocsPluginAPI {
     const id = plugin.id
     const live = () => {
       if (!instance.active) throw new Error('Plugin ' + id + ' is not active.')

@@ -93,7 +93,7 @@ func (s *bundledSet) read(id, name string) ([]byte, error) {
 
 func (s *bundledSet) manifest(id string) (Manifest, error) {
 	if !s.has(id) {
-		return Manifest{}, invalid("built-in plugin %s is not part of this FuseDocs version", id)
+		return Manifest{}, invalid("built-in plugin %s is not part of this Fusedocs version", id)
 	}
 	return readManifestFrom(func(name string) (io.ReadCloser, error) { return s.open(id, name) })
 }

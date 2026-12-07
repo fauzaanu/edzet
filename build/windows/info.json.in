@@ -7,12 +7,12 @@
 		"0409": {
 			"FileVersion": "@VERSION@",
 			"ProductVersion": "@VERSION@",
-			"CompanyName": "FuseDocs",
-			"FileDescription": "FuseDocs Dhivehi Writing Studio",
-			"InternalName": "FuseDocs",
-			"OriginalFilename": "FuseDocs.exe",
-			"LegalCopyright": "FuseDocs",
-			"ProductName": "FuseDocs",
+			"CompanyName": "Fusedocs",
+			"FileDescription": "Fusedocs Dhivehi Writing Studio",
+			"InternalName": "Fusedocs",
+			"OriginalFilename": "Fusedocs.exe",
+			"LegalCopyright": "Fusedocs",
+			"ProductName": "Fusedocs",
 			"Comments": "Offline Dhivehi and Thaana writing studio"
 		}
 	}

@@ -56,7 +56,7 @@ func openRegularNoFollow(path string) (*os.File, error) {
 	return file, nil
 }
 
-// privateOwnedFile relies on the per-user ACL of the FuseDocs data directory;
+// privateOwnedFile relies on the per-user ACL of the Fusedocs data directory;
 // Windows file modes do not carry owner bits.
 func privateOwnedFile(info fs.FileInfo) bool { return info.Mode().IsRegular() }
 

@@ -50,7 +50,7 @@ func (r *Runner) Usage(ctx context.Context, db *store.Store) ([]HarnessUsage, er
 			entry.Plan = "API"
 		} else if harness.Available {
 			entry.Plan = "Local CLI"
-			// Antigravity usage comes exclusively from FuseDocs' ai_usage table.
+			// Antigravity usage comes exclusively from Fusedocs' ai_usage table.
 			if harness.ID != "antigravity" {
 				probes.Go(func() {
 					r.probeUsage(ctx, harness.ID, entry)
@@ -161,7 +161,7 @@ func readCodexUsage(input io.Writer, output io.Reader, entry *HarnessUsage) {
 		}
 		return nil
 	}
-	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"fusedocs\",\"title\":\"FuseDocs\",\"version\":\"1\"}}}\n"); err != nil || readResult(1) == nil {
+	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"fusedocs\",\"title\":\"Fusedocs\",\"version\":\"1\"}}}\n"); err != nil || readResult(1) == nil {
 		return
 	}
 	if _, err := io.WriteString(input, "{\"method\":\"initialized\"}\n{\"method\":\"account/rateLimits/read\",\"id\":2}\n"); err != nil {

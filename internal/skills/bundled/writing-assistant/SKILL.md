@@ -5,7 +5,7 @@ description: Draft, rewrite, polish, proofread, and structure documents while ho
 
 # Writing Assistant
 
-Follow these guidelines when helping the user write, edit, or refine FuseDocs documents:
+Follow these guidelines when helping the user write, edit, or refine Fusedocs documents:
 
 ## Language and Voice
 - Reply in the language of the latest user message unless the user explicitly asks for another language.

@@ -37,7 +37,7 @@ func (w *Workspace) InitVault(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		path = filepath.Join(home, "Documents", "FuseDocs")
+		path = store.NamedDirectory(filepath.Join(home, "Documents"))
 	}
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return err

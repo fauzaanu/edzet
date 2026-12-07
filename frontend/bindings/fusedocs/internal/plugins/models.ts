@@ -28,7 +28,7 @@ export interface Plugin {
     "commit": string;
 
     /**
-     * Path is the plugin root: a FuseDocs-managed directory for GitHub and
+     * Path is the plugin root: a Fusedocs-managed directory for GitHub and
      * custom plugins, the user's own linked folder for local ones, and empty
      * for bundled plugins, which are served from the binary.
      */
@@ -56,13 +56,13 @@ export enum SourceKind {
     $zero = "",
 
     /**
-     * SourceBundled plugins ship inside the FuseDocs binary and cannot be
+     * SourceBundled plugins ship inside the Fusedocs binary and cannot be
      * removed. They start disabled unless enabledByDefault lists them.
      */
     SourceBundled = "bundled",
 
     /**
-     * SourceCustom plugins were written inside FuseDocs, usually by AI chat,
+     * SourceCustom plugins were written inside Fusedocs, usually by AI chat,
      * and live in the managed plugins folder.
      */
     SourceCustom = "custom",

@@ -1,11 +1,11 @@
 ---
 name: workspace-organizer
-description: Organize FuseDocs vaults with one-level folders, templates, vault media, full-text search, duplication, snapshots, and atomic batch edits.
+description: Organize Fusedocs vaults with one-level folders, templates, vault media, full-text search, duplication, snapshots, and atomic batch edits.
 ---
 
 # Workspace Organizer
 
-Follow these FuseDocs vault invariants when organizing files, folders, media, templates, and revisions:
+Follow these Fusedocs vault invariants when organizing files, folders, media, templates, and revisions:
 
 ## One-Level Folder Rule
 - Vault folders are strictly **one level deep**: every folder lives directly inside the vault root.
@@ -21,4 +21,4 @@ Follow these FuseDocs vault invariants when organizing files, folders, media, te
 ## Templates, Media & Revisions
 - Templates (`templates` category): create reusable templates or instantiate documents with `fusedocs_apply_template`.
 - Vault media (`media` category): files live in `assets/`; check `fusedocs_list_media` to see `documentIds` and `orphan` status before calling `fusedocs_delete_media` (never pass `force: true` on referenced assets without user confirmation).
-- Snapshots (`revisions` category): capture `fusedocs_create_snapshot` before major bulk edits and use `fusedocs_restore_revision` to safely revert (FuseDocs snapshots current text before restoring).
+- Snapshots (`revisions` category): capture `fusedocs_create_snapshot` before major bulk edits and use `fusedocs_restore_revision` to safely revert (Fusedocs snapshots current text before restoring).

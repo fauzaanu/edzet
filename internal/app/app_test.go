@@ -63,7 +63,7 @@ func checkError(t *testing.T, got error, code model.ErrorCode) {
 func TestWorkspaceFoldersDocumentsAndEvents(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
-	project := createProject(t, w, "FuseDocs")
+	project := createProject(t, w, "Fusedocs")
 	project.Name = "Writing"
 	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
 	p2 := createProject(t, w, "Elsewhere")

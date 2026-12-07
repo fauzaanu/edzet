@@ -241,7 +241,7 @@ func suggestedName(title string) string {
 	}
 	result := strings.Trim(name.String(), " .")
 	if result == "" {
-		return "FuseDocs"
+		return "Fusedocs"
 	}
 	return result
 }

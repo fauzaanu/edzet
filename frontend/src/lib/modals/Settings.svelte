@@ -646,7 +646,7 @@
           </button>
           {#if skillView === 'new'}
             {@render paneHead('New Skill')}
-            <p class="helper">Saved as a user skill in your FuseDocs app data.</p>
+            <p class="helper">Saved as a user skill in your Fusedocs app data.</p>
             <form class="skill-form" onsubmit={submitNewSkill}>
               <div class="skill-form-row">
                 <label>

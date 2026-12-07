@@ -145,9 +145,9 @@ func TestWorkspaceCRUDVersionsAndVisibility(t *testing.T) {
 	}
 
 	doc := createDocument(t, s, p.ID, &child.ID, model.DocumentNote)
-	doc.Body = "ދިވެހި (FuseDocs)"
+	doc.Body = "ދިވެހި (Fusedocs)"
 	doc, err = s.UpdateDocument(ctx, doc, 1)
-	if err != nil || doc.Version != 2 || doc.Body != "ދިވެހި (FuseDocs)" {
+	if err != nil || doc.Version != 2 || doc.Body != "ދިވެހި (Fusedocs)" {
 		t.Fatalf("document = %+v, err = %v", doc, err)
 	}
 	_, err = s.UpdateDocument(ctx, doc, 1)
@@ -386,13 +386,13 @@ func TestSQLiteFileURI(t *testing.T) {
 	}{
 		{
 			name: "windows drive path",
-			path: `C:\Users\fauza\AppData\Local\FuseDocs\workspace.db`,
-			want: "file:///C:/Users/fauza/AppData/Local/FuseDocs/workspace.db?" + encoded,
+			path: `C:\Users\fauza\AppData\Local\Fusedocs\workspace.db`,
+			want: "file:///C:/Users/fauza/AppData/Local/Fusedocs/workspace.db?" + encoded,
 		},
 		{
 			name: "windows forward slash drive path",
-			path: "C:/Users/fauza/AppData/Local/FuseDocs/workspace.db",
-			want: "file:///C:/Users/fauza/AppData/Local/FuseDocs/workspace.db?" + encoded,
+			path: "C:/Users/fauza/AppData/Local/Fusedocs/workspace.db",
+			want: "file:///C:/Users/fauza/AppData/Local/Fusedocs/workspace.db?" + encoded,
 		},
 		{
 			name: "windows drive path with spaces hash percent question",

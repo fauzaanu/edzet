@@ -139,7 +139,7 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 		if json.NewDecoder(req.Body).Decode(&body) != nil || !body.Stream || len(body.Messages) != 1 ||
 			body.Model != openRouterModel || body.Messages[0].Content != "Write a sentence." ||
 			req.Method != http.MethodPost || req.URL.Path != "/chat/completions" ||
-			req.Header.Get("HTTP-Referer") != "https://fusedocs.local" || req.Header.Get("X-Title") != "FuseDocs" ||
+			req.Header.Get("HTTP-Referer") != "https://fusedocs.local" || req.Header.Get("X-Title") != "Fusedocs" ||
 			req.Header.Get("Authorization") != "Bearer "+openRouterTestKey {
 			t.Error("unexpected streaming request")
 		}

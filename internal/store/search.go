@@ -82,7 +82,7 @@ func matchDocument(d model.Document, needle string) (model.DocumentMatch, bool) 
 
 // snippet returns about snippetRunes runes of original text around the match.
 // lowered must be strings.ToLower(text); offsets map back by rune count, which
-// ToLower preserves for the scripts FuseDocs writes.
+// ToLower preserves for the scripts Fusedocs writes.
 func snippet(text, lowered string, at, size int) string {
 	runes := []rune(text)
 	start, end := 0, min(len(runes), snippetRunes)

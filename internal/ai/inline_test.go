@@ -197,8 +197,8 @@ func TestLiveHarnessMCP(t *testing.T) {
 	events := make(chan ai.Event, 512)
 	runner := ai.NewRunner(dir, loop.Grant, func(e ai.Event) { events <- e }, db)
 	defer runner.Close()
-	request := ai.Request{Harness: harness, Prompt: "Call the FuseDocs MCP tool fusedocs_create_document with projectId " + project.ID +
-		", kind note and title FuseDocs live verification, then reply with the word READY. Use the MCP tool before responding."}
+	request := ai.Request{Harness: harness, Prompt: "Call the Fusedocs MCP tool fusedocs_create_document with projectId " + project.ID +
+		", kind note and title Fusedocs live verification, then reply with the word READY. Use the MCP tool before responding."}
 	if harness == "codex" {
 		var pngData bytes.Buffer
 		if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
@@ -247,7 +247,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, document := range documents {
-					if document.Title == "FuseDocs live verification" {
+					if document.Title == "Fusedocs live verification" {
 						return
 					}
 				}

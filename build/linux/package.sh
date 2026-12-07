@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds Linux desktop releases of FuseDocs:
-#   release/FuseDocs-linux-<arch>/  (fusedocs, fusedocs.desktop, fusedocs.png,
+# Builds Linux desktop releases of Fusedocs:
+#   release/Fusedocs-linux-<arch>/  (fusedocs, fusedocs.desktop, fusedocs.png,
 #                                    install.sh, README)
-#   release/FuseDocs-linux-<arch>.tar.gz
+#   release/Fusedocs-linux-<arch>.tar.gz
 #
 # FUSEDOCS_LINUX_BACKEND picks how Wails reaches GTK and WebKitGTK:
 #   purego-gtk3  CGO-free, loads GTK 3 + WebKit2GTK 4.1 at runtime. Cross-
@@ -87,7 +87,7 @@ for arch in $arches; do
             exit 1
             ;;
     esac
-    name="FuseDocs-linux-$arch"
+    name="Fusedocs-linux-$arch"
     out="$stage/$name"
     mkdir -p "$out"
     GOOS=linux GOARCH="$arch" CGO_ENABLED="$cgo" go build -tags "$tags" -trimpath \
@@ -113,7 +113,7 @@ for arch in $arches; do
 done
 
 for arch in $arches; do
-    name="FuseDocs-linux-$arch"
+    name="Fusedocs-linux-$arch"
     if [ -e "release/$name" ]; then
         mv "release/$name" "$stage/previous-$arch"
     fi

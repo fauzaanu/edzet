@@ -86,7 +86,7 @@ func (p *openRouter) setKey(key string) error {
 		return errors.New("invalid OpenRouter API key")
 	}
 	if err := p.writeKey(key); err != nil {
-		return errors.New("could not update the FuseDocs OpenRouter key file")
+		return errors.New("could not update the Fusedocs OpenRouter key file")
 	}
 	return nil
 }
@@ -154,7 +154,7 @@ func (p *openRouter) listModels(ctx context.Context) []Model {
 
 func (p *openRouter) do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("HTTP-Referer", "https://fusedocs.local")
-	req.Header.Set("X-Title", "FuseDocs")
+	req.Header.Set("X-Title", "Fusedocs")
 	return p.client.Do(req)
 }
 

@@ -32,7 +32,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// appIcon is the 256 px FuseDocs logo used by the about box and Linux windows.
+// appIcon is the 256 px Fusedocs logo used by the about box and Linux windows.
 //
 //go:embed appicon.png
 var appIcon []byte
@@ -61,11 +61,11 @@ func reportDesktopError(err error) {
 	var fatal *application.FatalError
 	if errors.As(err, &fatal) && fatal.Unwrap() != nil {
 		// Show the cause without the Wails crash-report banner.
-		fmt.Fprintln(os.Stderr, "FuseDocs:", fatal.Unwrap())
+		fmt.Fprintln(os.Stderr, "Fusedocs:", fatal.Unwrap())
 		reportStartupError(fatal.Unwrap())
 		return
 	}
-	fmt.Fprintln(os.Stderr, "FuseDocs:", err)
+	fmt.Fprintln(os.Stderr, "Fusedocs:", err)
 }
 
 func runDesktop() error {
@@ -152,7 +152,7 @@ func runDesktop() error {
 	})
 	defer closeWorkspace()
 	options := application.Options{
-		Name:        "FuseDocs",
+		Name:        "Fusedocs",
 		Description: "Dhivehi Writing Studio",
 		Icon:        appIcon,
 		// Wails debug logs include binding arguments such as the OpenRouter key.
@@ -194,7 +194,7 @@ func runDesktop() error {
 	configurePlatform(&options, dir)
 	desktopApp = application.New(options)
 	windowOptions := application.WebviewWindowOptions{
-		Title:     "FuseDocs",
+		Title:     "Fusedocs",
 		Width:     1080,
 		Height:    760,
 		MinWidth:  640,

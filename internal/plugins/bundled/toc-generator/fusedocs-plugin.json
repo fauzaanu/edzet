@@ -3,6 +3,6 @@
   "name": "Table of Contents",
   "version": "1.0.0",
   "description": "Builds a Markdown table of contents from the headings of the open document. Adds the /toc command and a generate_toc tool for AI chat.",
-  "author": "FuseDocs",
+  "author": "Fusedocs",
   "entry": "index.js"
 }

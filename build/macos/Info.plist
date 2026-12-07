@@ -6,7 +6,7 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>FuseDocs Document</string>
+      <string>Fusedocs Document</string>
       <key>CFBundleTypeExtensions</key>
       <array><string>fuse</string></array>
       <key>CFBundleTypeRole</key>
@@ -23,7 +23,7 @@
       <key>UTTypeIdentifier</key>
       <string>app.fusedocs.document</string>
       <key>UTTypeDescription</key>
-      <string>FuseDocs Document</string>
+      <string>Fusedocs Document</string>
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.plain-text</string>
@@ -39,7 +39,7 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>FuseDocs</string>
+  <string>Fusedocs</string>
   <key>CFBundleExecutable</key>
   <string>fusedocs</string>
   <key>CFBundleIconFile</key>
@@ -49,7 +49,7 @@
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>FuseDocs</string>
+  <string>Fusedocs</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

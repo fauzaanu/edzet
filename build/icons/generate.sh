@@ -8,7 +8,7 @@ if [ "$(uname -s)" != Darwin ]; then
     echo "Icon generation uses AppKit's SVG renderer and iconutil; run it on macOS." >&2
     exit 1
 fi
-command -v magick >/dev/null || { echo "ImageMagick (magick) is required to assemble FuseDocs.ico." >&2; exit 1; }
+command -v magick >/dev/null || { echo "ImageMagick (magick) is required to assemble Fusedocs.ico." >&2; exit 1; }
 
 cd "$(dirname "$0")/../.."
 svg=build/icons/fusedocs.svg
@@ -36,8 +36,8 @@ for size in 256 128 64 48 32 24 16; do
     render "$tight" "$work/ico-$size.png" "$size"
     set -- "$@" "$work/ico-$size.png"
 done
-magick "$@" build/windows/FuseDocs.ico
+magick "$@" build/windows/Fusedocs.ico
 render "$tight" build/linux/fusedocs.png 512
 render "$tight" cmd/fusedocs/appicon.png 256
 
-file build/icons/fusedocs-1024.png build/macos/AppIcon.icns build/windows/FuseDocs.ico build/linux/fusedocs.png cmd/fusedocs/appicon.png
+file build/icons/fusedocs-1024.png build/macos/AppIcon.icns build/windows/Fusedocs.ico build/linux/fusedocs.png cmd/fusedocs/appicon.png

@@ -1,4 +1,4 @@
-/* Reading Time & Stats panel. Colors come from the FuseDocs theme. */
+/* Reading Time & Stats panel. Colors come from the Fusedocs theme. */
 .reading-stats { display: grid; gap: 14px; padding: 4px 8px 12px; }
 .reading-stats-time { margin: 0; color: var(--ink); font-size: 1.375rem; font-weight: 600; letter-spacing: -.01em; }
 .reading-stats-empty .reading-stats-time { color: var(--muted); font-size: .8125rem; font-weight: 400; letter-spacing: 0; }

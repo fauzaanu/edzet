@@ -1,4 +1,4 @@
-// Table of Contents: a built-in FuseDocs plugin.
+// Table of Contents: a built-in Fusedocs plugin.
 // /toc inserts a nested list of the document's headings. AI chat can do the
 // same through the generate_toc tool, which also refreshes an existing list.
 

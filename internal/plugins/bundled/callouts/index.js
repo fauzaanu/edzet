@@ -1,4 +1,4 @@
-// Callouts & Admonitions: a built-in FuseDocs plugin.
+// Callouts & Admonitions: a built-in Fusedocs plugin.
 // A blockquote whose first line is a marker such as [!NOTE] renders as a
 // callout card on the canvas and in chat. The Markdown stays a plain
 // blockquote, so it reads well in any other editor and in exports.

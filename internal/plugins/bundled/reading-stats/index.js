@@ -1,4 +1,4 @@
-// Reading Time & Stats: a built-in FuseDocs plugin.
+// Reading Time & Stats: a built-in Fusedocs plugin.
 // It shows live counts in a dock panel, adds /stats and /reading-time, and
 // lets AI chat measure a document through the reading_stats tool.
 
@@ -17,7 +17,7 @@ function readableText(markdown) {
 }
 
 /** Counts what is in a Markdown body. Thaana marks stay part of their word.
- *  The FuseDocs status strip uses the same rules (frontend/src/lib/editor/stats.ts),
+ *  The Fusedocs status strip uses the same rules (frontend/src/lib/editor/stats.ts),
  *  so the panel and the strip always show the same numbers. */
 export function measure(markdown) {
   const text = readableText(typeof markdown === 'string' ? markdown : '')

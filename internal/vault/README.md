@@ -1,6 +1,6 @@
-# FuseDocs file format
+# Fusedocs file format
 
-A `.fuse` file is UTF-8 text. It contains GitHub Flavored Markdown with optional YAML frontmatter. Frontmatter starts on the first line and ends at the next standalone `---`. FuseDocs writes a blank separator line before the Markdown body.
+A `.fuse` file is UTF-8 text. It contains GitHub Flavored Markdown with optional YAML frontmatter. Frontmatter starts on the first line and ends at the next standalone `---`. Fusedocs writes a blank separator line before the Markdown body.
 
 ```markdown
 ---
@@ -18,8 +18,8 @@ updated: 2026-11-27T18:40:00Z
 - [ ] Review the draft
 ```
 
-A file without a title uses its filename stem. The UUID lets FuseDocs recognize a document when it moves. `style_id` optionally links to a style profile in the local SQLite sidecar. FuseDocs also uses `kind`, `custom_type_id`, and `fuse_details` for writing types, letter fields, outlines, and chapters. Other YAML keys survive edits in FuseDocs.
+A file without a title uses its filename stem. The UUID lets Fusedocs recognize a document when it moves. `style_id` optionally links to a style profile in the local SQLite sidecar. Fusedocs also uses `kind`, `custom_type_id`, and `fuse_details` for writing types, letter fields, outlines, and chapters. Other YAML keys survive edits in Fusedocs.
 
-FuseDocs reads legacy `.dives` documents and their `dives` and `dives_details` metadata. Saving an edit writes the file as `.fuse` with the new metadata keys.
+Fusedocs reads legacy `.dives` documents and their `dives` and `dives_details` metadata. Saving an edit writes the file as `.fuse` with the new metadata keys.
 
-The desktop opens a folder, using `~/Documents/FuseDocs` on first launch or the path in `FUSEDOCS_VAULT_DIR` when set. The SQLite sidecar in `~/Library/Application Support/FuseDocs` indexes files and stores revisions and workspace settings. Set `FUSEDOCS_DATA_DIR` to use a different data directory. The sidebar discovers external changes automatically and also offers Refresh. FuseDocs ignores symlinks, Git's internal directory, and its own hidden staging directories.
+The desktop opens a folder, using `~/Documents/Fusedocs` on first launch or the path in `FUSEDOCS_VAULT_DIR` when set. The SQLite sidecar in `~/Library/Application Support/Fusedocs` indexes files and stores revisions and workspace settings. Set `FUSEDOCS_DATA_DIR` to use a different data directory. The sidebar discovers external changes automatically and also offers Refresh. Fusedocs ignores symlinks, Git's internal directory, and its own hidden staging directories.

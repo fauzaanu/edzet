@@ -27,11 +27,11 @@ func ownerProxy(ctx context.Context, d app.OwnerDescriptor, mode CatalogMode) (*
 	endpoint, err := url.Parse(d.URL)
 	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" ||
 		endpoint.User != nil || endpoint.Path != "/mcp" || endpoint.Fragment != "" || endpoint.RawQuery != "" || !validToken(d.Token) {
-		return nil, nil, errors.New("invalid FuseDocs MCP endpoint")
+		return nil, nil, errors.New("invalid Fusedocs MCP endpoint")
 	}
 	port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
 	if err != nil || port == 0 {
-		return nil, nil, errors.New("invalid FuseDocs MCP port")
+		return nil, nil, errors.New("invalid Fusedocs MCP port")
 	}
 	if mode == ModeFull {
 		endpoint.RawQuery = "mode=full"
@@ -39,26 +39,26 @@ func ownerProxy(ctx context.Context, d app.OwnerDescriptor, mode CatalogMode) (*
 	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
 	client := &http.Client{Transport: bearerTransport{d.Token, transport}, Timeout: 35 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	session, err := sdk.NewClient(&sdk.Implementation{Name: "fusedocs-stdio-proxy", Title: "FuseDocs stdio proxy", Version: "1.0.0"}, nil).Connect(ctx,
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "fusedocs-stdio-proxy", Title: "Fusedocs stdio proxy", Version: "1.0.0"}, nil).Connect(ctx,
 		&sdk.StreamableClientTransport{Endpoint: endpoint.String(), HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 	if err != nil {
 		transport.CloseIdleConnections()
-		return nil, nil, errors.New("could not connect to FuseDocs desktop MCP")
+		return nil, nil, errors.New("could not connect to Fusedocs desktop MCP")
 	}
 	closeProxy := func() { _ = session.Close(); transport.CloseIdleConnections() }
-	proxy := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "FuseDocs", Version: "1.0.0"}, nil)
+	proxy := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "Fusedocs", Version: "1.0.0"}, nil)
 	cursor := ""
 	for {
 		catalog, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
 			closeProxy()
-			return nil, nil, errors.New("could not load FuseDocs desktop MCP tools")
+			return nil, nil, errors.New("could not load Fusedocs desktop MCP tools")
 		}
 		for _, t := range catalog.Tools {
 			proxy.AddTool(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 				result, err := session.CallTool(ctx, &sdk.CallToolParams{Name: r.Params.Name, Arguments: r.Params.Arguments})
 				if err != nil {
-					return nil, errors.New("FuseDocs desktop MCP request failed")
+					return nil, errors.New("Fusedocs desktop MCP request failed")
 				}
 				return result, nil
 			})

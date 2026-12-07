@@ -13,7 +13,7 @@ fi
 mkdir -p release
 stage=$(mktemp -d release/.fusedocs-package.XXXXXX)
 trap 'find "$stage" -depth -delete' EXIT
-app="$stage/FuseDocs.app"
+app="$stage/Fusedocs.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 755 build/bin/fusedocs "$app/Contents/MacOS/fusedocs"
 install -m 644 build/macos/Info.plist "$app/Contents/Info.plist"
@@ -43,9 +43,9 @@ int main(int argc, char **argv) {
     if (errno == EEXIST && renamex_np(argv[1], argv[2], RENAME_SWAP) == 0) {
         return 0;
     }
-    perror("publish FuseDocs app");
+    perror("publish Fusedocs app");
     return 1;
 }
 C
-"$stage/publish" "$app" release/FuseDocs.app
-printf 'App bundle written to %s\n' release/FuseDocs.app
+"$stage/publish" "$app" release/Fusedocs.app
+printf 'App bundle written to %s\n' release/Fusedocs.app

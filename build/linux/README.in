@@ -1,4 +1,4 @@
-FuseDocs for Linux (@ARCH@)
+Fusedocs for Linux (@ARCH@)
 =========================
 
 Desktop backend: @BACKEND_NOTE@
@@ -12,9 +12,9 @@ Run from this folder:
 Install for the current user (adds a launcher and icon):
   ./install.sh
 
-Where FuseDocs keeps data
-- Workspace database and settings: ${XDG_CONFIG_HOME:-~/.config}/FuseDocs
-- Documents vault: ~/Documents/FuseDocs
+Where Fusedocs keeps data
+- Workspace database and settings: ${XDG_CONFIG_HOME:-~/.config}/Fusedocs
+- Documents vault: ~/Documents/Fusedocs
 
 Optional tools
 - PDF export uses Chromium or Google Chrome in headless mode. Set

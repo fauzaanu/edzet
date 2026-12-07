@@ -1,8 +1,8 @@
-# FuseDocs architecture and implementation plan
+# Fusedocs architecture and implementation plan
 
 ## Scope and baseline
 
-FuseDocs is a local desktop writing studio for Dhivehi/Thaana and English Markdown writing. The desktop UI chrome is English-only and left to right (`lang="en"`, `dir="ltr"`), while document content, titles, chat paragraphs and user-entered metadata use `dir="auto"` so Thaana (`RTL`), English (`LTR`) and mixed-script text flow naturally. The writing workspace, vault media, plugins and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs (plus an optional OpenRouter API key).
+Fusedocs is a local desktop writing studio for Dhivehi/Thaana and English Markdown writing. The desktop UI chrome is English-only and left to right (`lang="en"`, `dir="ltr"`), while document content, titles, chat paragraphs and user-entered metadata use `dir="auto"` so Thaana (`RTL`), English (`LTR`) and mixed-script text flow naturally. The writing workspace, vault media, plugins and exports work offline. AI is optional and uses installed, authenticated Codex, Claude Code and Antigravity CLIs (plus an optional OpenRouter API key).
 
 Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite 7.3.8, Svelte Vite plugin 6.2.4, TypeScript 5.9.3, svelte-check 4.7.8 and @wailsio/runtime 3.1.0. Use macOS 15.0 as the macOS deployment target, with cross-platform packaging targets in `Makefile` for macOS, Windows and Linux.
 
@@ -58,7 +58,7 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
         ai/{BottomChat,InlineReview,MCPActivity,RunActivity,Thinking}.svelte
         plugins/{core.svelte.ts,runtime.svelte.ts,hooks.ts,editorBridge.ts,types.ts}
         htmlDesign/{HTMLDesign.svelte,feature.svelte.ts}   # HTML Design plugin UI, gated on the html-design plugin
-  release/FuseDocs.app              # verified local macOS app bundle (gitignored)
+  release/Fusedocs.app              # verified local macOS app bundle (gitignored)
 ```
 
 Keep domain types in `model`, vault filesystem operations in `vault`, SQL and migrations in `store`, authorization-independent application invariants in `app`, transport adapters in `desktop` and `mcp`, renderers in `export`, plugin management in `plugins`, and process management in `ai`. Avoid imports from the core into `desktop` or `mcp`. Start Wails with `application.New`, generated services and the production asset handler. Dispatch the `mcp` subcommand before desktop initialization.
@@ -67,7 +67,7 @@ Pin the Wails CLI in `Makefile`. Generate TypeScript bindings from the same Go v
 
 ## Vault files and SQLite
 
-Default workspace data location is `~/Library/Application Support/FuseDocs/`, with a `FUSEDOCS_DATA_DIR` override. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. The default vault is `~/Documents/FuseDocs`, with a `FUSEDOCS_VAULT_DIR` override.
+Default workspace data location is `~/Library/Application Support/Fusedocs/`, with a `FUSEDOCS_DATA_DIR` override. Store `workspace.sqlite` there with owner-only access, outside the bundle and checkout. The default vault is `~/Documents/Fusedocs`, with a `FUSEDOCS_VAULT_DIR` override.
 
 - Documents are stored as portable `.fuse` files using YAML frontmatter (`fuse: 1`) and a Markdown body. Legacy `.dives` files remain readable and opaque unknown YAML frontmatter keys on existing `.fuse`/`.dives` files are preserved across edits and duplicates.
 - Vault folders are strictly **one level deep**: every folder sits directly in the vault root (`parentId == nil`). Nested folders are rejected across domain services, Wails, MCP and batch commands.
@@ -104,7 +104,7 @@ Register the following 7 Wails services in `internal/desktop` using `application
 | `PluginService` | `ListPlugins, InstallPluginFromGitHub, AddLocalPlugin, SetPluginEnabled, UpdatePlugin, RemovePlugin, GetPluginSettings, SetPluginSettings, SyncPluginTools, ResolvePluginToolCall` |
 | `SkillsService` | `ListSkills, GetSkill, ToggleSkill, CreateSkill, UpdateSkill, DeleteSkill, ReloadSkills` |
 
-Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF and native print. While the `html-design` plugin is enabled, HTML exports use the saved publication CSS and the designed PDF format (`html_pdf`) is available. While it is off, `html_pdf`, `PreviewHTML` and the `design_html` inline action are refused and HTML exports ignore the saved design, which stays stored. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in a FuseDocs-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
+Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF and native print. While the `html-design` plugin is enabled, HTML exports use the saved publication CSS and the designed PDF format (`html_pdf`) is available. While it is off, `html_pdf`, `PreviewHTML` and the `design_html` inline action are refused and HTML exports ignore the saved design, which stays stored. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in a Fusedocs-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
 
 ## MCP transport and tools
 
@@ -135,10 +135,10 @@ The full catalog spans **62 static tools** across 13 categories (the 2 HTML Desi
 
 ## AI runtime, Plugins 2.0 and frontend
 
-- Start each CLI through an argument array using its installed binary and native login. Give the model only scoped FuseDocs MCP workspace access.
+- Start each CLI through an argument array using its installed binary and native login. Give the model only scoped Fusedocs MCP workspace access.
   - **Codex:** set `default_tools_approval_mode="approve"` on `mcp_servers.fusedocs` with the bearer token in a dedicated child env var, read-only sandboxing and shell disabled.
-  - **Claude Code:** strict isolated MCP configuration and FuseDocs tool allowlist.
-  - **Antigravity:** standard JSON-RPC ACP over stdio via unmodified `agy acp` / `antigravity-acp`, native `oauth-personal` sign-in, authenticated loopback HTTP MCP via ACP `mcpServers`, ACP filesystem/terminal disabled, FuseDocs-owned ACP profile limited to read-only spill and FuseDocs MCP schema directories with writes and shell denied. Never invoke `-p` / `--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
+  - **Claude Code:** strict isolated MCP configuration and Fusedocs tool allowlist.
+  - **Antigravity:** standard JSON-RPC ACP over stdio via unmodified `agy acp` / `antigravity-acp`, native `oauth-personal` sign-in, authenticated loopback HTTP MCP via ACP `mcpServers`, ACP filesystem/terminal disabled, Fusedocs-owned ACP profile limited to read-only spill and Fusedocs MCP schema directories with writes and shell denied. Never invoke `-p` / `--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
 - Normalize provider streams into `ai:run` events with redacted arguments and server-observed MCP call correlation (`Running`, `Done`, `Failed`).
 - **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`; `document-designer` is hidden while the `html-design` plugin is off), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.fusedocs/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
 - **Plugins 2.0:** Plugins Studio (`PluginsView.svelte`), 5 bundled starter plugins (HTML Design starts enabled; the rest start disabled), GitHub/local/AI-built plugins, lifecycle hooks (`hooks.ts`), editor/export/masthead/panel APIs (`runtime.svelte.ts`), and bidirectional MCP tool execution (`SyncPluginTools` / `ResolvePluginToolCall`).
@@ -155,8 +155,8 @@ npm run check --prefix frontend
 npm test --prefix frontend
 npm run build --prefix frontend
 make package-macos
-file release/FuseDocs.app/Contents/MacOS/fusedocs
-codesign --verify --strict release/FuseDocs.app
+file release/Fusedocs.app/Contents/MacOS/fusedocs
+codesign --verify --strict release/Fusedocs.app
 cmp -s AGENTS.md GEMINI.md
 git diff --check
 ```

@@ -245,7 +245,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 		t.Fatalf("manifest edit: %+v, %v", renamed, err)
 	}
 
-	// A linked local folder is never read or written through FuseDocs.
+	// A linked local folder is never read or written through Fusedocs.
 	if _, err := manager.AddLocal(writePlugin(t, validManifest, nil)); err != nil {
 		t.Fatal(err)
 	}

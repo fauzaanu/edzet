@@ -496,7 +496,7 @@ func (m *Manager) ensureStateLocked() error {
 
 func (m *Manager) saveStateLocked() error {
 	if err := os.MkdirAll(m.dataDir, 0755); err != nil {
-		return failure(model.ErrUnavailable, "could not prepare FuseDocs data directory")
+		return failure(model.ErrUnavailable, "could not prepare Fusedocs data directory")
 	}
 	disabled := map[string]bool{}
 	for k, v := range m.disabled {

@@ -28,7 +28,7 @@ var registers = map[model.Register]string{
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
-	b.WriteString("You are the FuseDocs writing assistant.\n")
+	b.WriteString("You are the Fusedocs writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
@@ -46,7 +46,7 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 
 func InlinePrompt(c WritingContext, action, language, instruction, source string) string {
 	var b strings.Builder
-	b.WriteString("You are the FuseDocs writing assistant.\n")
+	b.WriteString("You are the Fusedocs writing assistant.\n")
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')

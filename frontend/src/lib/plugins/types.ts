@@ -105,7 +105,7 @@ export interface AIToolDefinition {
   execute(args: Record<string, unknown>): unknown
 }
 
-export interface FuseDocsPluginAPI {
+export interface FusedocsPluginAPI {
   plugin: { id: string; name: string; version: string }
   hooks: {
     addAction(name: string, fn: HookCallback, priority?: number): Dispose
@@ -144,6 +144,6 @@ export interface FuseDocsPluginAPI {
 
 /** What a plugin's entry module exports, either as named exports or as its default export. */
 export interface PluginModule {
-  activate(api: FuseDocsPluginAPI): unknown
+  activate(api: FusedocsPluginAPI): unknown
   deactivate?(): unknown
 }
