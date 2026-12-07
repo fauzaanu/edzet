@@ -322,17 +322,9 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-weight: 450;
   white-space: nowrap;
 }
-.save-status::before {
-  content: '';
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  opacity: .85;
-}
-.save-status.pending::before { background: var(--quiet); }
-.save-status.saving::before { animation: save-pulse 1.2s ease-in-out infinite; }
-@keyframes save-pulse { 50% { opacity: .3; } }
+.save-status svg { flex: none; }
+.save-status.saving svg { animation: save-spin 900ms linear infinite; }
+@keyframes save-spin { to { rotate: 360deg; } }
 .masthead .save-failed {
   flex: none;
   gap: 5px;
@@ -619,7 +611,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 }
 @media (prefers-reduced-motion: reduce) {
   button, :is(button.switch, .switch)::after { transition: none; }
-  .save-status.saving::before { animation: none; }
+  .save-status.saving svg { animation: none; }
 }
 
 /* ==========================================================================

@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    FolderPlus, Gauge, Icon, ListTree, MessageSquareQuote, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
+    FolderPlus, Gauge, Icon, ListTree, MessageSquareQuote, Palette, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick } from 'svelte'
@@ -9,6 +9,7 @@
   import { t } from '../i18n.svelte'
   import { hooks, hookState } from '../plugins/core.svelte'
   import { plugins } from '../plugins/runtime.svelte'
+  import { layout } from '../stores/layout.svelte'
 
   type Tab = 'installed' | 'starters' | 'tools'
   let { onclose, onbuild }: { onclose: () => void; onbuild: () => void } = $props()
@@ -68,7 +69,7 @@
     ['path', { d: 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4' }],
     ['path', { d: 'M9 18c-4.51 2-5-2-7-2' }],
   ]
-  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree } as const
+  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree, 'html-design': Palette } as const
   const glyphOf = (plugin: PluginInfo) =>
     glyphs[plugin.id as keyof typeof glyphs] ?? (plugin.source === SourceKind.SourceCustom ? Sparkles : Puzzle)
 
@@ -271,7 +272,7 @@
 <svelte:window onpointerdown={outside} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="plugins-view" aria-labelledby={titleId} bind:this={view} onkeydown={keydown}>
+<section class="plugins-view" class:comfortable={layout.comfortable} aria-labelledby={titleId} bind:this={view} onkeydown={keydown}>
   <div class="page">
     <header class="head">
       <div class="heading">
@@ -399,9 +400,7 @@
                   <div class="name">
                     <h2><bdi>{plugin.name}</bdi></h2>
                     {#if plugin.version}<span class="version" dir="ltr">{plugin.version}</span>{/if}
-                    {#if state.tone === 'on'}
-                      <span class="dot" role="img" aria-label={state.label} title={state.label}></span>
-                    {:else if state.tone !== 'off'}
+                    {#if state.tone !== 'on' && state.tone !== 'off'}
                       <span class="state {state.tone}" role="status">{state.label}</span>
                     {/if}
                   </div>
@@ -469,7 +468,7 @@
 </section>
 
 <style>
-  /* Full-screen studio on the app frame: no outer card, one calm centered column. */
+  /* Full-screen studio on the app frame: no outer card, the page fills the window. */
   .plugins-view {
     position: absolute;
     inset: 0;
@@ -482,10 +481,10 @@
   .page {
     display: flex;
     flex-direction: column;
-    max-inline-size: 1040px;
-    margin-inline: auto;
-    padding: 40px clamp(20px, 4vw, 40px) 48px;
+    padding: 28px clamp(20px, 3vw, 32px) 40px;
   }
+  /* Comfortable view: the same page in a centred column. */
+  .comfortable .page { max-inline-size: 1040px; margin-inline: auto; padding-block-start: 40px; }
 
   /* Header: title block left, one row of 32px controls right. */
   .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
@@ -663,17 +662,14 @@
     white-space: nowrap;
   }
   .version { flex: none; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .dot { flex: none; align-self: center; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--success); }
   .state { flex: none; font-size: var(--fs-12); font-weight: 500; }
   .state.failed { color: var(--danger); }
   .state.loading { color: var(--quiet); }
   .description {
-    overflow: hidden;
     color: var(--muted);
     font-size: var(--fs-13);
     line-height: 1.45;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 3px; min-inline-size: 0; }
   .source { display: inline-flex; align-items: center; gap: 6px; color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
@@ -732,7 +728,7 @@
   }
   .tools td {
     block-size: 40px;
-    padding: 0 12px;
+    padding: 6px 12px;
     border-block-end: 1px solid var(--line);
     overflow: hidden;
     color: var(--muted);
@@ -740,6 +736,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .tools td.description { overflow: visible; white-space: normal; line-height: 1.45; }
   .tools :is(th, td):first-child { padding-inline-start: 4px; }
   .tools tbody tr:hover td { background: color-mix(in srgb, var(--hover) 60%, transparent); }
   .tools code { color: var(--ink); font-family: var(--mono-font); font-size: var(--fs-13); font-weight: 500; }

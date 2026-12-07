@@ -86,6 +86,6 @@
   .ft-menu-row :global(svg) { color: var(--muted); }
   .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
   .ft-menu-row[aria-current] { font-weight: 500; }
-  .ft-menu-row[aria-current]::after { content: ''; margin-inline-start: auto; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent-solid); }
+  .ft-menu-row[aria-current]::after { content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: .75rem; }
   .ft-menu-row bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

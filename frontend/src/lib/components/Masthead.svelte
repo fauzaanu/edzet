@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { CircleAlert, CodeXml, Ellipsis, FileDown, History, House, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, CodeXml, Ellipsis, FileDown, History, House, LoaderCircle, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -179,7 +179,7 @@
           onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} />{saveLabel}</button>
       {:else}
         <span class="save-status" class:pending={editor.saving || editor.dirty} class:saving={editor.saving}
-          role="status">{saveLabel}</span>
+          role="status">{#if editor.saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !editor.dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}{saveLabel}</span>
       {/if}
     {/if}
   </nav>

@@ -9,6 +9,7 @@
   import { providers, type HarnessId } from '../ai/providers'
   import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
   import { assistant } from '../stores/assistant.svelte'
+  import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Popover from './Popover.svelte'
   import PaperThumbnail from './PaperThumbnail.svelte'
@@ -32,7 +33,10 @@
   const longDate = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric' })
   const fullDate = new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'short' })
 
-  const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3))
+  // One row of recent pages: as many as fit at a steady thumbnail width.
+  let contentWidth = $state(0)
+  const columns = $derived(Math.min(8, Math.max(2, Math.floor((contentWidth - 20) / 260) || 3)))
+  const recent = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, columns))
   const folderNames = $derived(new Map(studio.folders.map(folder => [folder.id, folder.name])))
   const checking = $derived(!assistant.harnesses && !assistant.detectionError)
   const vaultName = $derived(studio.folder?.name || studio.project?.name || '')
@@ -156,9 +160,8 @@
 {/snippet}
 
 {#snippet providerMark(id: HarnessId, tone: Readiness['tone'])}
-  <span class="provider-mark">
+  <span class="provider-mark" class:off={tone === 'off'}>
     <ProviderIcon provider={id} size={15} colored={tone !== 'off'} />
-    <span class="dot {tone}"></span>
   </span>
 {/snippet}
 
@@ -179,8 +182,8 @@
   </Modal>
 {/if}
 
-<div class="start-screen" data-import-zone>
-  <div class="start-content">
+<div class="start-screen" class:comfortable={layout.comfortable} data-import-zone>
+  <div class="start-content" bind:clientWidth={contentWidth}>
     {#if studio.loading}
       <p class="loading" role="status">{t('openingWorkspace')}</p>
     {:else}
@@ -196,7 +199,7 @@
           <div class="section-head">
             <h2 id="home-recent">{t('continueWriting')}</h2>
           </div>
-          <div class="recent-grid">
+          <div class="recent-grid" style:--columns={columns}>
             {#each recent as item (item.id)}
               {@const folder = item.folderId ? folderNames.get(item.folderId) : ''}
               {@const when = edited(item.updatedAt)}
@@ -303,10 +306,10 @@
     flex-direction: column;
     gap: 40px;
     inline-size: 100%;
-    max-inline-size: 920px;
-    margin-inline: auto;
-    padding: 48px clamp(20px, 5cqi, 48px) 20px;
+    padding: 32px clamp(20px, 3cqi, 32px) 20px;
   }
+  /* Comfortable view: the same page in a centred column. */
+  .comfortable .start-content { max-inline-size: 920px; margin-inline: auto; padding-block-start: 48px; }
   .loading { margin: 0; color: var(--muted); font-size: var(--fs-13); }
 
   .greeting { display: grid; gap: 4px; margin-block-end: -8px; }
@@ -339,7 +342,7 @@
   .section-actions button:hover:not(:disabled) { color: var(--ink); }
 
   /* Continue writing: real miniature pages. */
-  .recent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 20px; }
+  .recent-grid { display: grid; grid-template-columns: repeat(var(--columns, 3), minmax(0, 1fr)); gap: 24px 20px; }
   .doc-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -407,20 +410,9 @@
   .vault button:hover:not(:disabled) { color: var(--ink); }
   .providers { display: flex; align-items: center; flex: none; gap: 2px; margin-inline-end: -4px; }
   .providers :global(.provider) { color: var(--muted); }
-  .provider-mark { position: relative; display: inline-grid; place-items: center; }
-  .dot {
-    position: absolute;
-    inset-block-end: -3px;
-    inset-inline-end: -4px;
-    inline-size: 7px;
-    block-size: 7px;
-    border-radius: 50%;
-    box-shadow: 0 0 0 1.5px var(--frame);
-  }
-  .dot.ready { background: var(--success); }
-  .dot.busy { background: var(--warning); }
-  .dot.full { background: var(--danger); }
-  .dot.off { background: transparent; box-shadow: inset 0 0 0 1.25px var(--quiet), 0 0 0 1.5px var(--frame); }
+  /* Readiness reads from the logo itself: brand colour when ready, dimmed monochrome when not. */
+  .provider-mark { display: inline-grid; place-items: center; }
+  .provider-mark.off { opacity: .45; }
   .providers :global(.provider:disabled .provider-mark) { opacity: .6; }
 
   .provider-details { display: grid; gap: 8px; padding: 6px; font-size: var(--fs-13); }
@@ -433,10 +425,6 @@
   .provider-details dd { font-variant-numeric: tabular-nums; }
   .provider-details button { justify-self: start; margin-inline-start: -6px; }
 
-  @container (max-width: 640px) {
-    .recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .recent-grid > :nth-child(3) { display: none; }
-  }
   @container (max-width: 520px) {
     .home-footer { flex-wrap: wrap; }
   }

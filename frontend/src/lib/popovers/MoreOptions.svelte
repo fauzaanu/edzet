@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LayoutGrid, ListTree, PanelRight, Settings, SlidersHorizontal, Terminal } from '@lucide/svelte'
+  import { AlignHorizontalSpaceAround, LayoutGrid, ListTree, PanelRight, Settings, SlidersHorizontal, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -19,6 +19,14 @@
     <tool.icon size={15} strokeWidth={1.75} />{t(tool.label)}
   </button>
 {/each}
+<hr class="popover-divider" />
+<div role="group" aria-labelledby="more-view-title">
+  <p class="group-title" id="more-view-title">{t('view')}</p>
+  <button class="ghost popover-row" type="button" aria-pressed={layout.comfortable} title={t('comfortableWidthTitle')}
+    onclick={() => layout.toggleComfortable()}>
+    <AlignHorizontalSpaceAround size={15} strokeWidth={1.75} />{t('comfortableWidth')}
+  </button>
+</div>
 {#if outline || plugins.panels.length}
   <hr class="popover-divider" />
   <div role="group" aria-labelledby="more-panels-title">

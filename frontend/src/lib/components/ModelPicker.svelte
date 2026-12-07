@@ -576,7 +576,7 @@
         {:else}
           {@const tabProvider = providers.find(item => item.id === activeTab)}
           {@const ready = assistant.available(activeTab)}
-          <span class="footer-dot" class:ready aria-hidden="true"></span>
+          <span class="footer-brand" class:ready><ProviderIcon provider={activeTab} size={13} colored={ready} /></span>
           <span class="footer-label">
             {tabProvider?.label ?? activeTab} · {ready ? 'Ready' : activeTab === 'openrouter' ? 'API key needed' : 'Not installed'}
           </span>
@@ -1034,17 +1034,8 @@
     gap: 7px;
     min-inline-size: 0;
   }
-  .footer-dot {
-    inline-size: 7px;
-    block-size: 7px;
-    border-radius: 50%;
-    background: var(--quiet);
-    flex: none;
-  }
-  .footer-dot.ready {
-    background: var(--success);
-    box-shadow: 0 0 0 3px var(--success-tint);
-  }
+  .footer-brand { display: inline-grid; place-items: center; flex: none; opacity: .5; }
+  .footer-brand.ready { opacity: 1; }
   .footer-label {
     overflow: hidden;
     text-overflow: ellipsis;

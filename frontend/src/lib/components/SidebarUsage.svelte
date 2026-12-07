@@ -33,7 +33,9 @@
   import { onMount } from 'svelte'
   import { ai } from '../api/ai'
   import { t, uiLanguage } from '../i18n.svelte'
+  import type { HarnessId } from '../ai/providers'
   import Popover from './Popover.svelte'
+  import ProviderIcon from './ProviderIcon.svelte'
 
   let { mode = 'sidebar' }: { mode?: UsageMode } = $props()
 
@@ -43,6 +45,7 @@
   let now = $state(Date.now())
   const refreshLabel = $derived(t('refresh') + ' · ' + t('aiUsage'))
   const count = new Intl.NumberFormat(uiLanguage)
+  const brands: Record<string, HarnessId> = { codex: 'codex', claude: 'claude', agy: 'antigravity', antigravity: 'antigravity', openrouter: 'openrouter' }
   const name = (entry: HarnessUsage) => providerNames[entry.harness] ?? entry.label
 
   async function refresh() {
@@ -96,11 +99,15 @@
   </span>
 {/snippet}
 
+{#snippet brand(entry: HarnessUsage, size: number)}
+  {#if brands[entry.harness]}<ProviderIcon provider={brands[entry.harness]} {size} />{/if}
+{/snippet}
+
 {#snippet line(entry: HarnessUsage)}
   {@const { window, period } = bindingWindow(entry)}
   {@const tone = usageTone(window.usedPercent)}
   <span class="line" data-tone={tone}>
-    <span class="dot" aria-hidden="true"></span>
+    <span class="brand">{@render brand(entry, 13)}</span>
     <span class="line-name">{name(entry)}</span>
     {@render bar(window, name(entry) + ' · ' + (period === '5h' ? t('fiveHour') : t('weekly')))}
     <span class="line-value">{window.usedPercent == null ? count.format(window.localRuns) : Math.round(used(window)) + '%'}</span>
@@ -145,7 +152,7 @@
       {@const plan = entry.plan.trim()}
       <section class="provider" aria-label={name(entry)}>
         <div class="provider-head">
-          <span class="dot" data-tone={usageTone(bindingWindow(entry).window.usedPercent)} aria-hidden="true"></span>
+          <span class="brand">{@render brand(entry, 15)}</span>
           <span class="provider-name" title={entry.label}>{name(entry)}</span>
           {#if plan}<span class="pill" class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
         </div>
@@ -180,11 +187,9 @@
 {/if}
 
 <style>
-  /* Footer: yields height first so the file tree keeps room on short windows. */
+  /* Footer: keeps its full height so no meter row clips; the file tree scrolls above it. */
   .sidebar-usage {
-    flex: 0 1 auto;
-    min-block-size: 0;
-    overflow: hidden;
+    flex: none;
     display: flex;
     flex-direction: column;
     padding: 6px;
@@ -198,9 +203,9 @@
     align-content: start;
     gap: 2px;
     inline-size: 100%;
+    block-size: auto;
     min-block-size: 0;
     padding: 5px 6px;
-    overflow: hidden;
     border-radius: var(--r-control);
     font-size: var(--fs-12);
     font-weight: 400;
@@ -220,13 +225,13 @@
 
   .line {
     display: grid;
-    grid-template-columns: 6px 72px minmax(24px, 1fr) 30px 24px;
+    grid-template-columns: 13px 72px minmax(24px, 1fr) 30px 24px;
     align-items: center;
     gap: 8px;
-    min-block-size: 18px;
+    min-block-size: 20px;
     color: var(--muted);
     font-size: var(--fs-12);
-    line-height: 1;
+    line-height: 1.35;
     white-space: nowrap;
   }
   .line-name { overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-align: start; }
@@ -236,14 +241,7 @@
   .line[data-tone="danger"] .line-value { color: var(--danger); }
   .line[data-tone="local"] .line-value { color: var(--muted); }
 
-  .dot {
-    inline-size: 6px;
-    block-size: 6px;
-    border-radius: 50%;
-    background: var(--success);
-  }
-  [data-tone="warning"] > .dot, .dot[data-tone="warning"] { background: var(--warning); }
-  [data-tone="danger"] > .dot, .dot[data-tone="danger"] { background: var(--danger); }
+  .brand { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
 
   /* 4px solid meter, no hatch. */
   .bar {

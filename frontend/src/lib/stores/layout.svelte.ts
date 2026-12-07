@@ -15,6 +15,11 @@ const defaults: readonly Dock[] = [
   { id: 'outline', side: 'right', width: 224, visible: false },
 ]
 const key = 'fusedocs.workspace-layout'
+const comfortableKey = 'fusedocs.comfortable-width'
+
+function savedComfortable() {
+  try { return localStorage.getItem(comfortableKey) === '1' } catch { return false }
+}
 
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
@@ -48,11 +53,18 @@ function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
 class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
+  /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
+  comfortable = $state(savedComfortable())
 
   constructor() {
     const stored = load()
     this.parked = stored.parked
     this.panels = stored.active
+  }
+
+  toggleComfortable() {
+    this.comfortable = !this.comfortable
+    try { localStorage.setItem(comfortableKey, this.comfortable ? '1' : '0') } catch { /* Kept for this session. */ }
   }
 
   get active() {

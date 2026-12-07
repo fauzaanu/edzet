@@ -10,7 +10,7 @@
   import { onMount, untrack } from 'svelte'
   import { slide } from 'svelte/transition'
   import { cubicInOut } from 'svelte/easing'
-  import { Sparkles } from '@lucide/svelte'
+  import { LoaderCircle, Sparkles } from '@lucide/svelte'
   import { ai, type InlineRequest, type InlineSelection } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { t } from '../i18n.svelte'
@@ -210,7 +210,7 @@
   {/if}
   <div class="controls">
     {#if running || (outputReady && !reviewable)}
-      <span class="pulse" aria-hidden="true"></span>
+      <span class="pulse" aria-hidden="true"><LoaderCircle size={13} strokeWidth={2} /></span>
       <span class="provider" title={choiceLabel}>{choiceLabel}</span>
       <button type="button" class="ghost" disabled={run?.stopRequested || (!!run && !activeRun(run.status))}
         onclick={() => runId ? void assistant.stop(runId) : onclose(false)}>{t('stop')}</button>
@@ -315,15 +315,13 @@
   .ins { border-color: var(--success); background: light-dark(rgb(24 128 56 / 12%), rgb(91 185 116 / 12%)); color: var(--ink); }
 
   .pulse {
+    display: inline-grid;
     flex: none;
-    inline-size: 7px;
-    block-size: 7px;
     margin-inline: 2px 3px;
-    border-radius: 50%;
-    background: var(--accent-solid);
-    animation: pulse 1.7s ease-in-out infinite;
+    color: var(--accent);
+    animation: pulse 900ms linear infinite;
   }
-  @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+  @keyframes pulse { to { rotate: 360deg; } }
   .progress { min-inline-size: 0; padding: 6px 4px 6px; border-block-start: 1px solid var(--line); }
   .thinking-heading { font-weight: 600; color: var(--quiet); margin-block-end: 3px; }
   .thinking-feed {
