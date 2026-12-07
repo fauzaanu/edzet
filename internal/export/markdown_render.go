@@ -16,15 +16,27 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-var manuscriptMarkdown = newManuscriptMarkdown(nil)
+// manuscriptMarkdown is the one Markdown engine. Its parser is stateless and
+// shared by every export.
+var manuscriptMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(highlightParser{}, 500))),
+	goldmark.WithRendererOptions(markhtml.WithHardWraps(),
+		renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{}, 100))),
+)
 
-func newManuscriptMarkdown(media *embeddedMedia) goldmark.Markdown {
-	return goldmark.New(
-		goldmark.WithExtensions(extension.GFM),
-		goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(highlightParser{}, 500))),
-		goldmark.WithRendererOptions(markhtml.WithHardWraps(),
-			renderer.WithNodeRenderers(util.Prioritized(safeMarkdownHTML{media: media}, 100))),
-	)
+// newManuscriptRenderer builds only a renderer that embeds vault media for
+// one export, with the same node renderers and options as manuscriptMarkdown.
+// It leaves out the parser, which an export shares.
+func newManuscriptRenderer(media *embeddedMedia) renderer.Renderer {
+	return renderer.NewRenderer(
+		renderer.WithNodeRenderers(
+			util.Prioritized(markhtml.NewRenderer(), 1000),
+			util.Prioritized(extension.NewTableHTMLRenderer(), 500),
+			util.Prioritized(extension.NewStrikethroughHTMLRenderer(), 500),
+			util.Prioritized(extension.NewTaskCheckBoxHTMLRenderer(), 500),
+			util.Prioritized(safeMarkdownHTML{media: media}, 100)),
+		markhtml.WithHardWraps())
 }
 
 func parseMarkdown(source []byte) ast.Node {

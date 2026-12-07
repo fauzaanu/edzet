@@ -231,10 +231,23 @@ const isChange = (segment: DiffSegment): segment is { del: string; ins: string }
 
 /** A word-level comparison. Neighbouring edits join into one change. */
 export function diffWords(before: string, after: string): DiffSegment[] {
-  const a = before.match(/\s+|\S+/g) ?? []
-  const b = after.match(/\s+|\S+/g) ?? []
   if (before === after) return before ? [{ text: before }] : []
-  if (a.length * b.length > 4_000_000) return [{ del: before, ins: after }]
+  const allBefore = before.match(/\s+|\S+/g) ?? []
+  const allAfter = after.match(/\s+|\S+/g) ?? []
+  // Most edits touch a small part of the text. The words both versions start
+  // and end with are set aside, and only what lies between them is compared.
+  const shorter = Math.min(allBefore.length, allAfter.length)
+  let head = 0
+  while (head < shorter && allBefore[head] === allAfter[head]) head++
+  let tail = 0
+  while (tail < shorter - head && allBefore[allBefore.length - 1 - tail] === allAfter[allAfter.length - 1 - tail]) tail++
+  const a = allBefore.slice(head, allBefore.length - tail)
+  const b = allAfter.slice(head, allAfter.length - tail)
+  const leading = allBefore.slice(0, head).join('')
+  const trailing = tail ? allBefore.slice(allBefore.length - tail).join('') : ''
+  if (a.length * b.length > 4_000_000) {
+    return [...(leading ? [{ text: leading }] : []), { del: a.join(''), ins: b.join('') }, ...(trailing ? [{ text: trailing }] : [])]
+  }
   const width = b.length + 1
   const table = new Uint32Array((a.length + 1) * width)
   for (let i = a.length - 1; i >= 0; i--) {
@@ -243,7 +256,7 @@ export function diffWords(before: string, after: string): DiffSegment[] {
         : Math.max(table[(i + 1) * width + j], table[i * width + j + 1])
     }
   }
-  const raw: DiffSegment[] = []
+  const raw: DiffSegment[] = leading ? [{ text: leading }] : []
   const push = (text: string, del: string, ins: string) => {
     const last = raw.at(-1)
     if (text) {
@@ -261,6 +274,7 @@ export function diffWords(before: string, after: string): DiffSegment[] {
     else if (j < b.length && (i === a.length || table[i * width + j + 1] >= table[(i + 1) * width + j])) { push('', '', b[j]); j++ }
     else { push('', a[i], ''); i++ }
   }
+  if (trailing) push(trailing, '', '')
   // White space between two edits belongs to one change, so a phrase toggles whole.
   const joined: DiffSegment[] = []
   for (let index = 0; index < raw.length; index++) {

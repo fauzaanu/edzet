@@ -6,7 +6,6 @@
   import type { HarnessId } from './lib/ai/providers'
   import { presence } from './lib/stores/presence.svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
-  import Setup from './lib/modals/Setup.svelte'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
@@ -20,18 +19,14 @@
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import StartScreen from './lib/components/StartScreen.svelte'
   import Status from './lib/components/Status.svelte'
-  import HTMLDesign from './lib/htmlDesign/HTMLDesign.svelte'
   import { htmlDesign } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
-  import PluginsView from './lib/components/PluginsView.svelte'
   import { plugins } from './lib/plugins/runtime.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
-  import Conflict from './lib/modals/Conflict.svelte'
-  import Settings from './lib/modals/Settings.svelte'
-  import Style from './lib/modals/Style.svelte'
-  import Templates from './lib/modals/Templates.svelte'
+  import { errorMessage } from './lib/api/errors'
+  import { lazy, warm } from './lib/lazy.svelte'
   import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
@@ -83,6 +78,31 @@
   function stopAI() {
     for (const run of aiLocks) void assistant.stop(run.id)
   }
+
+  // Dialogs and full views load on first use, so the writing shell starts without them.
+  const dialogs = {
+    settings: lazy(() => import('./lib/modals/Settings.svelte')),
+    style: lazy(() => import('./lib/modals/Style.svelte')),
+    templates: lazy(() => import('./lib/modals/Templates.svelte')),
+    setup: lazy(() => import('./lib/modals/Setup.svelte')),
+    conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
+  }
+  const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
+  const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
+  const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
+  $effect(() => {
+    if (panel) void dialogs[panel].load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (pluginsOpen) void pluginsView.load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (htmlView && htmlDesign.enabled) void designView.load().catch(loadFailed)
+  })
+  onMount(() => warm([...Object.values(dialogs), pluginsView]))
+  $effect(() => {
+    if (htmlDesign.enabled) return warm([designView])
+  })
 
   const titles = $derived({
     settings: t('settings'), style: t('stylesAndRegisters'),
@@ -312,7 +332,9 @@
     {#if pluginsOpen}
       <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
       <div class="plugins-layer" style:inset-inline-end={(chatOpen ? chatInlineSize : 0) + 'px'}>
-        <PluginsView onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
+        {#if pluginsView.component}
+          <pluginsView.component onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
+        {/if}
       </div>
     {/if}
 
@@ -361,8 +383,8 @@
                             ondesign={htmlDesign.enabled ? () => void toggleHTML() : undefined} />
                         </fieldset>
                       </article>
-                      {#if htmlDesign.enabled}
-                        <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
+                      {#if htmlDesign.enabled && designView.component}
+                        <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
                       {/if}
                     {/key}
                   {:else}
@@ -407,11 +429,11 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}<Settings />
-      {:else if panel === 'style'}<Style />
-      {:else if panel === 'templates'}<Templates oncreated={() => void created()} />
-      {:else if panel === 'setup'}<Setup focusHarness={setupFocusHarness} />
-      {:else}<Conflict ondone={close} />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component />{/if}
+      {:else if panel === 'style'}{#if dialogs.style.component}<dialogs.style.component />{/if}
+      {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
+      {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness} />{/if}
+      {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}
 </div>

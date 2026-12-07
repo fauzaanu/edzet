@@ -12,6 +12,12 @@ func (w *Workspace) ListDocuments(ctx context.Context, projectID string, folderI
 	return w.store.ListDocuments(ctx, projectID, folderID)
 }
 
+// ListProjectDocuments lists the root documents and every top-level folder's
+// documents of a project in one query, in sidebar order.
+func (w *Workspace) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
+	return w.store.ListProjectDocuments(ctx, projectID)
+}
+
 func (w *Workspace) GetDocument(ctx context.Context, id string) (model.Document, error) {
 	return w.store.GetDocument(ctx, id)
 }

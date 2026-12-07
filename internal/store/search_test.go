@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,5 +80,232 @@ func TestSearchDocumentsTitleBodyFolderAndLimits(t *testing.T) {
 		} else {
 			wantError(t, model.ErrValidation, err)
 		}
+	}
+}
+
+func searchIDs(t *testing.T, s *Store, project, query string) []string {
+	t.Helper()
+	results, err := s.SearchDocuments(t.Context(), project, nil, query, 0)
+	if err != nil {
+		t.Fatalf("search %q: %v", query, err)
+	}
+	ids := make([]string, len(results))
+	for i, result := range results {
+		ids[i] = result.ID
+	}
+	return ids
+}
+
+func TestSearchIndexFollowsEveryDocumentWrite(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	ctx := t.Context()
+	p := createProject(t, s, "Index")
+	found := func(query string, want ...string) {
+		t.Helper()
+		got := searchIDs(t, s, p.ID, query)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("search %q = %v, want %v", query, got, want)
+		}
+	}
+	english, err := s.CreateDocument(ctx, model.Document{ProjectID: p.ID, Kind: model.DocumentNote, Title: "Harbour Report", Body: "The Lighthouse keeper waited."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dhivehi, err := s.CreateDocument(ctx, model.Document{ProjectID: p.ID, Kind: model.DocumentNote, Title: "ދިވެހި ލިޔުން", Body: "މި ލިޔުމުގައި ރާއްޖޭގެ ވާހަކަ ހިމެނޭ"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create, for left-to-right and right-to-left text, in any letter case.
+	found("lighthouse", english.ID)
+	found("LIGHTHOUSE KEEPER", english.ID)
+	found("harbour rep", english.ID)
+	found("ރާއްޖޭގެ", dhivehi.ID)
+	found("ދިވެހި ލި", dhivehi.ID)
+	found("no such text")
+
+	// Update replaces what is indexed.
+	english.Body = "The Beacon keeper waited."
+	if english, err = s.UpdateDocument(ctx, english, english.Version); err != nil {
+		t.Fatal(err)
+	}
+	found("lighthouse")
+	found("beacon", english.ID)
+	dhivehi.Title = "އާ ނަން"
+	if dhivehi, err = s.UpdateDocument(ctx, dhivehi, dhivehi.Version); err != nil {
+		t.Fatal(err)
+	}
+	found("ދިވެހި ލި")
+	found("އާ ނަން", dhivehi.ID)
+
+	// A soft-deleted document is not found, and is found again once restored.
+	if err := s.DeleteDocument(ctx, english.ID, english.Version); err != nil {
+		t.Fatal(err)
+	}
+	found("beacon")
+	err = s.Atomic(ctx, func(tx *Store) error {
+		_, err := tx.ImportVaultDocument(ctx, model.Document{Record: model.Record{ID: english.ID, Version: 1}, ProjectID: p.ID,
+			Kind: model.DocumentNote, Title: "Harbour Report", Body: "The Beacon keeper came back."}, "", nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found("beacon keeper came", english.ID)
+
+	// A document imported from a vault file is indexed.
+	var imported model.Document
+	err = s.Atomic(ctx, func(tx *Store) error {
+		imported, err = tx.ImportVaultDocument(ctx, model.Document{ProjectID: p.ID, Kind: model.DocumentNote,
+			Title: "From disk", Body: "ފައިލުން އައި ލިޔުން with Mixed Script"}, "", nil)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found("ފައިލުން އައި", imported.ID)
+	found("mixed script", imported.ID)
+
+	// Queries too short for trigrams, and query syntax, match literally.
+	found("be", english.ID)
+	found("ލި", imported.ID, dhivehi.ID)
+	short, err := s.CreateDocument(ctx, model.Document{ProjectID: p.ID, Kind: model.DocumentNote, Title: `He said "go" AND left*`, Body: "a-b OR c NEAR(d) col:x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found(`said "go" and`, short.ID)
+	found("left*", short.ID)
+	found("a-b or c", short.ID)
+	found("near(d) col:x", short.ID)
+	found(`"`, short.ID)
+	found("xyz* OR beacon")
+
+	// The index holds exactly one row per document, under its rowid and id.
+	var documents, indexed int
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM documents), (SELECT count(*) FROM documents_fts f
+		JOIN documents d ON d.rowid = f.rowid AND d.id = f.id AND f.title = edzet_fold(d.title) AND f.body = edzet_fold(d.body))`).Scan(&documents, &indexed); err != nil || documents != 4 || indexed != 4 {
+		t.Fatalf("index holds %d of %d documents: %v", indexed, documents, err)
+	}
+
+	// A workspace from before the index is indexed when it is opened, and
+	// an index that no longer lines up with its documents is rebuilt.
+	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER documents_fts_insert; DROP TRIGGER documents_fts_update;
+		DROP TRIGGER documents_fts_delete; DROP TABLE documents_fts; PRAGMA user_version = 8`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	s = openTestStore(t, dir)
+	found("beacon keeper came", english.ID)
+	found("އާ ނަން", dhivehi.ID)
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM documents_fts WHERE id = ?", english.ID); err != nil {
+		t.Fatal(err)
+	}
+	found("beacon keeper came")
+	_ = s.Close()
+	s = openTestStore(t, dir)
+	found("beacon keeper came", english.ID)
+}
+
+func TestSearchUsesTheFullTextIndex(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	plan := func(filter string) string {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+visibleDocuments+searchColumns+filter+`
+			AND (?2 = '' OR d.project_id = ?2) AND (?3 IS NULL OR d.folder_id = ?3) ORDER BY d.updated_at DESC, d.id`, `"lighthouse"`, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var steps []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			steps = append(steps, detail)
+		}
+		return strings.Join(steps, "\n")
+	}
+	// The search starts from the full-text index and reaches each matching
+	// document through an index, never by scanning the documents table.
+	indexed := plan("documents_fts MATCH ?")
+	if !strings.HasPrefix(indexed, "SCAN f VIRTUAL TABLE INDEX") {
+		t.Fatalf("a 3+ character search does not start from the full-text index:\n%s", indexed)
+	}
+	for _, alias := range []string{"d", "x"} {
+		if !strings.Contains(indexed, "SEARCH "+alias+" USING ") || strings.Contains(indexed, "SCAN "+alias+"\n") || strings.HasSuffix(indexed, "SCAN "+alias) {
+			t.Fatalf("a 3+ character search scans the documents table:\n%s", indexed)
+		}
+	}
+}
+
+func TestSnippetCopiesOnlyItsWindow(t *testing.T) {
+	text := strings.Repeat("ދިވެހި ", 400) + "The Needle is here" + strings.Repeat(" ލިޔުން", 400)
+	folded := foldCase(text)
+	at := strings.Index(folded, "needle")
+	got := snippet(text, folded, at, len("needle"))
+	if !strings.Contains(got, "Needle is here") || !strings.HasPrefix(got, "…") || !strings.HasSuffix(got, "…") || len([]rune(got)) > snippetRunes+2 {
+		t.Fatalf("snippet = %q", got)
+	}
+	if got := snippet("Short text", "short text", 0, 5); got != "Short text" {
+		t.Fatalf("short snippet = %q", got)
+	}
+	if got := snippet("", "", -1, 3); got != "" {
+		t.Fatalf("empty snippet = %q", got)
+	}
+	// A title-only match shows the start of the body.
+	long := strings.Repeat("word ", 100)
+	if got := snippet(long, long, -1, 4); !strings.HasPrefix(got, "word word") || !strings.HasSuffix(got, "…") || len([]rune(got)) > snippetRunes+1 {
+		t.Fatalf("leading snippet = %q", got)
+	}
+	if allocs := testing.AllocsPerRun(20, func() { snippet(text, folded, at, len("needle")) }); allocs > 8 {
+		t.Fatalf("snippet allocated %v times for one window", allocs)
+	}
+}
+
+func BenchmarkSearchDocuments(b *testing.B) {
+	s, err := Open(b.Context(), b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	ctx := b.Context()
+	p, err := s.CreateProject(ctx, model.Project{Name: "Bench"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	filler := strings.Repeat("Ordinary writing fills this paragraph of the document. ދިވެހި ލިޔުން މިތާ ހުރޭ. ", 60)
+	err = s.Atomic(ctx, func(tx *Store) error {
+		for i := range 1000 {
+			body := filler
+			if i%100 == 7 {
+				body += "The lighthouse keeper waited."
+			}
+			if i%100 == 8 {
+				body += "ރާއްޖޭގެ ތާރީޚު"
+			}
+			if _, err := tx.CreateDocument(ctx, model.Document{ProjectID: p.ID, Kind: model.DocumentNote, Title: fmt.Sprintf("Document %d", i), Body: body}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	for name, query := range map[string]string{"english": "lighthouse keeper", "thaana": "ރާއްޖޭގެ ތާރީޚު", "missing": "zebra crossing"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				results, err := s.SearchDocuments(ctx, p.ID, nil, query, 0)
+				if err != nil || (len(results) != 10) == (name != "missing") {
+					b.Fatalf("search %q = %d results, %v", query, len(results), err)
+				}
+			}
+		})
 	}
 }

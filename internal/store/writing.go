@@ -44,6 +44,17 @@ func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *s
 		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? ORDER BY position, id", projectID, folderID)
 }
 
+// ListProjectDocuments returns, in one query, every document a project shows
+// in its sidebar: the documents at its root, then those of each top-level
+// folder in folder order. It is ListDocuments for the root and for every
+// folder, concatenated.
+func (s *Store) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
+	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+` FROM visible_documents d
+		WHERE project_id = ?1 AND (folder_id IS NULL OR folder_id IN
+			(SELECT id FROM visible_folders WHERE project_id = ?1 AND parent_id IS NULL))
+		ORDER BY folder_id IS NOT NULL, (SELECT position FROM folders WHERE id = d.folder_id), folder_id, position, id`, projectID)
+}
+
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
 	direction, ok := model.NormalizeDirection(d.Direction)
 	if !ok {

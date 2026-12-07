@@ -75,6 +75,10 @@ type Runner struct {
 	attachmentDir string
 	active        map[string]*runState
 	quotaMu       sync.Mutex
+	usageMu       sync.Mutex
+	usageCached   []HarnessUsage
+	usageAt       time.Time
+	usageFlight   *usageFlight
 	root          context.Context
 	stop          context.CancelFunc
 	wg            sync.WaitGroup
@@ -88,8 +92,14 @@ func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store)
 		sessions: make(map[string]Scope), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 }
 
-func (r *Runner) SetOpenRouterKey(key string) error { return r.openRouter.setKey(key) }
-func (r *Runner) HasOpenRouterKey() bool            { return r.openRouter.key() != "" }
+func (r *Runner) SetOpenRouterKey(key string) error {
+	err := r.openRouter.setKey(key)
+	r.usageMu.Lock()
+	r.usageCached = nil
+	r.usageMu.Unlock()
+	return err
+}
+func (r *Runner) HasOpenRouterKey() bool { return r.openRouter.key() != "" }
 
 func (r *Runner) ListHarnesses() []Harness {
 	configured := r.HasOpenRouterKey()

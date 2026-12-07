@@ -142,7 +142,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
 			return err
 		}
-		if err := resyncVault(ctx, tx, disk, project.ID, &event, nil); err != nil {
+		if err := resyncVault(ctx, tx, disk, project.ID, &event, nil, nil); err != nil {
 			return err
 		}
 		recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
@@ -180,6 +180,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		return model.OpenFolder{}, vaultFailure(files.rollback(err))
 	}
 	w.pendingFolders = nil
+	w.snapshot = nil
 	w.opened = opened.Path
 	w.activeProject = opened.Workspace.ID
 	event.project(w.activeProject)
@@ -277,6 +278,12 @@ func (w *Workspace) RefreshVault(ctx context.Context) (WorkspaceChangedEvent, er
 	return w.refreshVault(ctx, false)
 }
 
+// refreshVault brings the database in line with the open folder. The
+// background scan (keepPending) first compares file sizes, modification times
+// and identities with the last sync, and returns without reading a file or
+// opening a transaction when nothing changed. Otherwise only the files that
+// changed are read, before the transaction opens. An explicit refresh reads
+// every file again.
 func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (WorkspaceChangedEvent, error) {
 	event := change("refresh_vault")
 	publish := false
@@ -284,7 +291,8 @@ func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (Workspa
 	defer func() {
 		w.vaultMu.Unlock()
 		if publish {
-			w.emit(event)
+			// Not emit: the scan's own findings do not make its snapshot stale.
+			w.publish(event)
 		}
 	}()
 	if w.opened == "" {
@@ -298,16 +306,27 @@ func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (Workspa
 	if disk.Path != w.opened {
 		return event.WorkspaceChangedEvent, invalid("open folder now resolves to a different location")
 	}
+	scanned, next, unchanged, err := w.scanVault(disk, keepPending)
+	if err != nil {
+		w.snapshot = nil
+		return WorkspaceChangedEvent{}, vaultFailure(err)
+	}
+	if unchanged {
+		return event.WorkspaceChangedEvent, nil
+	}
 	var pending map[string]bool
 	if keepPending {
 		pending = maps.Clone(w.pendingFolders)
 	}
+	w.vaultSyncs++
 	err = w.store.Atomic(ctx, func(tx *store.Store) error {
-		return resyncVault(ctx, tx, disk, w.activeProject, &event, pending)
+		return resyncVault(ctx, tx, disk, w.activeProject, &event, pending, scanned)
 	})
 	if err != nil {
+		w.snapshot = nil
 		return WorkspaceChangedEvent{}, vaultFailure(err)
 	}
+	w.snapshot = next
 	w.pendingFolders = pending
 	publish = len(event.EntityIDs) > 0
 	return event.WorkspaceChangedEvent, nil
@@ -350,10 +369,19 @@ func vaultFailure(err error) error {
 	return &model.Error{Code: model.ErrUnavailable, Message: err.Error()}
 }
 
-func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet, pending map[string]bool) error {
-	scanned, err := disk.Scan()
-	if err != nil {
-		return err
+// resyncVault applies a scan of the folder to the database. scanned is the
+// scan made before the transaction opened; nil scans the folder here, reading
+// every file.
+func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet, pending map[string]bool, scanned []scannedEntry) error {
+	if scanned == nil {
+		entries, err := disk.Scan()
+		if err != nil {
+			return err
+		}
+		scanned = make([]scannedEntry, len(entries))
+		for i, entry := range entries {
+			scanned[i] = scannedEntry{Entry: entry}
+		}
 	}
 	saved, err := tx.VaultEntries(ctx, project)
 	if err != nil {
@@ -373,7 +401,17 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 	used, parents := map[string]bool{}, map[string]string{}
 	for _, item := range scanned {
 		old := byPath[item.Path]
-		preferred := item.File.String("id")
+		// A file the index does not know by path is identified by its
+		// frontmatter, so it is read even if it looked unchanged.
+		if old.ID == "" {
+			if err := item.load(disk); err != nil {
+				return err
+			}
+		}
+		preferred := ""
+		if item.cached == nil {
+			preferred = item.File.String("id")
+		}
 		if old.ID == "" && preferred != "" && !present[byID[preferred].Path] {
 			old = byID[preferred]
 		}
@@ -383,11 +421,10 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 		if used[old.ID] || old.Directory != item.Directory {
 			old = store.VaultEntry{}
 		}
-		css := item.File.HTMLCSS()
-		direction := item.File.Direction()
+		hasCSS, direction := item.design()
 		// Older indexes may already know the file hash but have no cached CSS or direction.
 		if old.ID != "" && old.Path == item.Path && old.Hash == item.Hash &&
-			(css == nil || old.HTMLCSSIndexed) &&
+			(!hasCSS || old.HTMLCSSIndexed) &&
 			(direction == model.DirectionAuto || old.Direction == string(direction)) {
 			used[old.ID] = true
 			if item.Directory {
@@ -401,6 +438,15 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 			}
 			continue
 		}
+		// The index is behind this file, so its content is needed.
+		if err := item.load(disk); err != nil {
+			return err
+		}
+		if !item.Directory {
+			preferred = item.File.String("id")
+		}
+		css := item.File.HTMLCSS()
+		direction = item.File.Direction()
 		parent := optionalString(parents[filepath.Dir(item.Path)])
 		entry := store.VaultEntry{ProjectID: project, Path: item.Path, Key: item.Key, Hash: item.Hash, Directory: item.Directory}
 		if item.Directory {

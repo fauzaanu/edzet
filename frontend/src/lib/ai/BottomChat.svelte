@@ -1,8 +1,9 @@
 <script lang="ts">
   import { ArrowUp, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
+  import { frameTask, streamText } from './frames'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
@@ -121,12 +122,27 @@
     }
   })
 
-  $effect(() => {
-    void [key, conversation?.messages.length, run?.sequence, open]
-    if (open && follow) void tick().then(() => {
+  // A streaming reply can change many times within one frame. The reply text
+  // and the scroll position are brought up to date once per frame: the latest
+  // text is shown, the DOM settles, then the timeline is measured and scrolled
+  // a single time.
+  let liveText = $state('')
+  const frame = frameTask(() => {
+    stream.flush()
+    void tick().then(() => {
       if (timeline && follow) timeline.scrollTop = timeline.scrollHeight
     })
   })
+  const stream = streamText(text => { liveText = text }, frame.request)
+  $effect(() => {
+    const live = run && !run.settled ? run : undefined
+    stream.push(live?.id ?? '', live?.text ?? '')
+  })
+  $effect(() => {
+    void [key, conversation?.messages.length, run?.sequence, open]
+    if (open && follow) frame.request()
+  })
+  onDestroy(frame.cancel)
 
   export async function focusComposer() {
     await tick()
@@ -473,7 +489,7 @@
         <article class="message assistant" aria-label="Assistant" aria-busy="true">
           {@render identity(conversation?.harness, conversation?.model, undefined)}
           <RunActivity items={run.activity} live={!run.text} durations={conversation?.thoughts ?? []} onmeasure={measureThought} />
-          {#if run.text}<div class="reply"><MarkdownContent text={run.text} /></div>{/if}
+          {#if liveText}<div class="reply"><MarkdownContent text={liveText} /></div>{/if}
           {#if run.connectionError || run.error}<p role="alert" class="error" dir="auto">{run.connectionError || run.error}</p>{/if}
         </article>
       {/if}

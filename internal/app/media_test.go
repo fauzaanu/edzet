@@ -1,0 +1,247 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"edzet/internal/model"
+	"edzet/internal/store"
+	"edzet/internal/vault"
+)
+
+func mediaWorkspace(t testing.TB) (*Workspace, string) {
+	t.Helper()
+	db, err := store.Open(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	w := NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, opened.Workspace.ID
+}
+
+// naiveMediaUsers is the reference the indexed lookup must agree with: every
+// document, in sidebar order, whose body contains a spelling of the path.
+func naiveMediaUsers(t *testing.T, w *Workspace, project, path string) []string {
+	t.Helper()
+	ctx := t.Context()
+	documents, err := w.ListDocuments(ctx, project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders, err := w.ListFolders(ctx, project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range folders {
+		inside, err := w.ListDocuments(ctx, project, &folder.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		documents = append(documents, inside...)
+	}
+	users := []string{}
+	for _, document := range documents {
+		if slices.ContainsFunc(vault.MediaReferences(path), func(form string) bool { return strings.Contains(document.Body, form) }) {
+			users = append(users, document.ID)
+		}
+	}
+	return users
+}
+
+func TestMediaReferencesMatchAFullScan(t *testing.T) {
+	w, project := mediaWorkspace(t)
+	ctx := t.Context()
+	media := map[string]string{}
+	for _, name := range []string{"Cover Art.png", "a.jpg", "a.jpg.png", "photo (1).png", "ފޮޓޯ.png", "loose.wav", "twice.png", "legacy.png", "deleted-only.png", "other-project.png"} {
+		path, err := w.ImportMediaBytes(name, "aW1hZ2U=")
+		if err != nil {
+			t.Fatal(err)
+		}
+		media[name] = path
+	}
+	folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: project, Name: "Essays"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(folderID *string, title, body string) model.Document {
+		t.Helper()
+		document, err := w.CreateDocument(ctx, model.Document{ProjectID: project, FolderID: folderID, Kind: model.DocumentNote, Title: title, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return document
+	}
+	parens := strings.NewReplacer("%28", "(", "%29", ")").Replace(vault.MediaURL(media["photo (1).png"]))
+	create(nil, "Encoded", "![Cover]("+vault.MediaURL(media["Cover Art.png"])+") and ![ފޮޓޯ]("+vault.MediaURL(media["ފޮޓޯ.png"])+")")
+	create(nil, "Raw path", "See "+media["Cover Art.png"]+" and "+media["ފޮޓޯ.png"])
+	create(&folder.ID, "Parens", "![]("+parens+") ![]("+vault.MediaURL(media["photo (1).png"])+")")
+	create(&folder.ID, "Prefix", "![]("+media["a.jpg.png"]+")")
+	create(nil, "Twice", "![]("+media["twice.png"]+")\n\n![]("+media["twice.png"]+") assets/ assets/missing.png assets")
+	// Earlier and current media routes both end in the assets path.
+	create(nil, "Earlier route", "<img src=\"/fusedocs-media/"+media["legacy.png"]+"\"> ![](/edzet-media/"+vault.MediaURL(media["legacy.png"])+")")
+	create(&folder.ID, "No media", "Plain writing with no reference. ދިވެހި")
+	gone := create(nil, "Deleted", "![]("+media["deleted-only.png"]+") ![]("+media["Cover Art.png"]+")")
+	if _, err := w.DeleteDocument(ctx, gone.ID, gone.Version); err != nil {
+		t.Fatal(err)
+	}
+	other, err := w.store.CreateProject(ctx, model.Project{Name: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.CreateDocument(ctx, model.Document{ProjectID: other.ID, Kind: model.DocumentNote, Title: "Elsewhere",
+		Body: "![](" + media["other-project.png"] + ")"}); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := w.ListMedia(ctx)
+	if err != nil || len(items) != len(media) {
+		t.Fatalf("media = %d items, %v", len(items), err)
+	}
+	wantUsers := map[string]int{"Cover Art.png": 2, "a.jpg": 1, "a.jpg.png": 1, "photo (1).png": 1, "ފޮޓޯ.png": 2, "loose.wav": 0,
+		"twice.png": 1, "legacy.png": 1, "deleted-only.png": 0, "other-project.png": 0}
+	for _, item := range items {
+		want := naiveMediaUsers(t, w, project, item.Path)
+		if item.DocumentIDs == nil || !slices.Equal(item.DocumentIDs, want) || item.Orphan != (len(want) == 0) {
+			t.Errorf("%s: users = %v orphan = %v, want %v", item.Path, item.DocumentIDs, item.Orphan, want)
+		}
+		if len(item.DocumentIDs) != wantUsers[item.Name] {
+			t.Errorf("%s: %d users, want %d", item.Name, len(item.DocumentIDs), wantUsers[item.Name])
+		}
+	}
+
+	// DeleteMedia refuses a referenced file with the same count, and deletes
+	// an orphan, a file referenced only by a deleted document, and by force.
+	for name, users := range wantUsers {
+		err := w.DeleteMedia(ctx, media[name], false)
+		if users == 0 {
+			if err != nil {
+				t.Errorf("orphan %s was not deleted: %v", name, err)
+			}
+			continue
+		}
+		if !errors.Is(err, model.ErrConflict) || !strings.Contains(err.Error(), fmt.Sprintf("is used by %d document(s)", users)) {
+			t.Errorf("%s: delete = %v, want a conflict naming %d document(s)", name, err, users)
+		}
+	}
+	if err := w.DeleteMedia(ctx, media["Cover Art.png"], true); err != nil {
+		t.Fatal(err)
+	}
+	left, err := w.ListMedia(ctx)
+	if err != nil || len(left) != 6 {
+		t.Fatalf("media after deletes = %d, %v", len(left), err)
+	}
+}
+
+func BenchmarkListMedia(b *testing.B) {
+	w, project := mediaWorkspace(b)
+	ctx := b.Context()
+	paths := make([]string, 200)
+	for i := range paths {
+		path, err := w.ImportMediaBytes(fmt.Sprintf("image %03d.png", i), "aW1hZ2U=")
+		if err != nil {
+			b.Fatal(err)
+		}
+		paths[i] = path
+	}
+	folders := make([]*string, 5)
+	for i := range 4 {
+		folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: project, Name: fmt.Sprintf("Folder %d", i)})
+		if err != nil {
+			b.Fatal(err)
+		}
+		folders[i+1] = &folder.ID
+	}
+	filler := strings.Repeat("Ordinary writing fills this paragraph. ދިވެހި ލިޔުން. ", 150)
+	err := w.store.Atomic(ctx, func(tx *store.Store) error {
+		for i := range 500 {
+			body := filler
+			if i%4 == 0 {
+				body += "![](" + vault.MediaURL(paths[i%len(paths)]) + ")\n\n" + filler + "![](" + vault.MediaURL(paths[(i*7)%len(paths)]) + ")"
+			}
+			if _, err := tx.CreateDocument(ctx, model.Document{ProjectID: project, FolderID: folders[i%len(folders)],
+				Kind: model.DocumentNote, Title: fmt.Sprintf("Document %d", i), Body: body}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		items, err := w.ListMedia(ctx)
+		if err != nil || len(items) != 200 {
+			b.Fatalf("ListMedia = %d, %v", len(items), err)
+		}
+	}
+}
+
+// The one-call listing the sidebar loads must equal the per-folder listings.
+func TestListProjectDocumentsMatchesPerFolderListings(t *testing.T) {
+	w, project := mediaWorkspace(t)
+	ctx := t.Context()
+	var folders []model.Folder
+	for _, name := range []string{"Zebra", "Alpha", "ދިވެހި"} {
+		folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: project, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		folders = append(folders, folder)
+	}
+	for i := range 12 {
+		var folderID *string
+		if i%4 != 0 {
+			folderID = &folders[i%3].ID
+		}
+		document, err := w.CreateDocument(ctx, model.Document{ProjectID: project, FolderID: folderID, Kind: model.DocumentNote,
+			Title: fmt.Sprintf("Document %d", i), Body: "Body"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 5 {
+			if _, err := w.DeleteDocument(ctx, document.ID, document.Version); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want, err := w.ListDocuments(ctx, project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := w.ListFolders(ctx, project, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range listed {
+		inside, err := w.ListDocuments(ctx, project, &folder.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, inside...)
+	}
+	got, err := w.ListProjectDocuments(ctx, project)
+	if err != nil || len(got) != 11 || len(got) != len(want) {
+		t.Fatalf("ListProjectDocuments = %d documents, want %d: %v", len(got), len(want), err)
+	}
+	for i := range want {
+		if got[i].ID != want[i].ID || got[i].Title != want[i].Title || got[i].Version != want[i].Version {
+			t.Fatalf("document %d = %s %q, want %s %q", i, got[i].ID, got[i].Title, want[i].ID, want[i].Title)
+		}
+	}
+	other, err := w.store.CreateProject(ctx, model.Project{Name: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := w.ListProjectDocuments(ctx, other.ID); err != nil || len(empty) != 0 {
+		t.Fatalf("another project lists %d documents: %v", len(empty), err)
+	}
+}

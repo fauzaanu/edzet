@@ -1,9 +1,14 @@
 package ai
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -114,5 +119,153 @@ func TestClaudePlanAllowlist(t *testing.T) {
 		if entry.Plan != tc.want || len(entry.Quota) != 0 {
 			t.Errorf("usage = %+v, want plan %s and no quota", entry, tc.want)
 		}
+	}
+}
+
+// fakeQuotaCLIs installs fake codex, claude and agy that log each invocation.
+func fakeQuotaCLIs(t *testing.T) (log string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts")
+	}
+	dir := t.TempDir()
+	log = filepath.Join(dir, "calls.log")
+	scripts := map[string]string{
+		"codex": `case "$1" in
+app-server) printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"windowDurationMins":300,"usedPercent":25}}}}' ;;
+esac`,
+		"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'`,
+		"agy":    `printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'`,
+	}
+	for name, body := range scripts {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> \"" + log + "\"\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	return log
+}
+
+func loggedCalls(t *testing.T, log string) []string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	slices.Sort(calls)
+	return calls
+}
+
+func usageOf(t *testing.T, usage []HarnessUsage, harness string) HarnessUsage {
+	t.Helper()
+	for _, entry := range usage {
+		if entry.Harness == harness {
+			return entry
+		}
+	}
+	t.Fatalf("no %s entry in %+v", harness, usage)
+	return HarnessUsage{}
+}
+
+func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
+	log := fakeQuotaCLIs(t)
+	r := NewRunner(t.TempDir(), nil, nil, nil)
+	t.Cleanup(r.stop)
+
+	// Callers that overlap share one set of probes.
+	const callers = 8
+	results := make([][]HarnessUsage, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Go(func() {
+			usage, err := r.Usage(t.Context())
+			if err != nil {
+				t.Error(err)
+			}
+			results[i] = usage
+		})
+	}
+	wg.Wait()
+	want := []string{"agy usage --json", "claude auth status", "codex app-server"}
+	if calls := loggedCalls(t, log); !slices.Equal(calls, want) {
+		t.Fatalf("CLI calls = %q, want %q (and never `codex login status`)", calls, want)
+	}
+	for _, usage := range results {
+		codex, claude, agy := usageOf(t, usage, "codex"), usageOf(t, usage, "claude"), usageOf(t, usage, "agy")
+		if codex.Plan != "Plus" || len(codex.Quota) != 1 || codex.Quota[0].LeftPercent != 75 {
+			t.Fatalf("codex = %+v", codex)
+		}
+		if claude.Plan != "Max" || len(claude.Quota) != 0 || claude.Unavailable != quotaUnavailableClaude {
+			t.Fatalf("claude = %+v", claude)
+		}
+		if len(agy.Quota) != 1 || agy.Quota[0].LeftPercent != 50 {
+			t.Fatalf("agy = %+v", agy)
+		}
+		if openRouter := usageOf(t, usage, openRouterID); openRouter.Available || openRouter.Unavailable != quotaUnavailableOpenRouter {
+			t.Fatalf("openrouter = %+v", openRouter)
+		}
+	}
+
+	// A later call within the TTL starts no CLI, and callers cannot change
+	// the reused reading.
+	results[0][0].Quota[0].LeftPercent = 1
+	again, err := r.Usage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := loggedCalls(t, log); len(calls) != 3 {
+		t.Fatalf("a call within the TTL probed again: %q", calls)
+	}
+	if usageOf(t, again, "codex").Quota[0].LeftPercent != 75 {
+		t.Fatal("a caller changed the reused reading")
+	}
+
+	// Quota from a Claude run shows at once, without a new probe.
+	r.saveClaudeQuota([]QuotaWindow{{Period: "5h", LeftPercent: 42, ResetAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}}, time.Now())
+	fresh, err := r.Usage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := usageOf(t, fresh, "claude")
+	if len(claude.Quota) != 1 || claude.Quota[0].LeftPercent != 42 || claude.Unavailable != "" || claude.ObservedAt == "" || claude.Plan != "Max" {
+		t.Fatalf("claude after a run = %+v", claude)
+	}
+	if calls := loggedCalls(t, log); len(calls) != 3 {
+		t.Fatalf("saving Claude quota probed again: %q", calls)
+	}
+
+	// An expired reading is read again.
+	r.usageMu.Lock()
+	r.usageAt = time.Now().Add(-usageTTL)
+	r.usageMu.Unlock()
+	if _, err := r.Usage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := loggedCalls(t, log); len(calls) != 6 {
+		t.Fatalf("an expired reading was reused: %q", calls)
+	}
+}
+
+func TestUsageHonoursCallerCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts")
+	}
+	dir := t.TempDir()
+	// Every CLI is faked so the lookup never falls back to an installed one.
+	for name, body := range map[string]string{"agy": "sleep 2\n", "codex": "exit 0\n", "claude": "exit 0\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	t.Setenv("HOME", t.TempDir())
+	r := NewRunner(t.TempDir(), nil, nil, nil)
+	t.Cleanup(r.stop)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := r.Usage(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Usage did not return when its caller gave up: %v", err)
 	}
 }

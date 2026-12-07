@@ -313,17 +313,103 @@ func (d *Disk) scanDocument(entries []Entry, path string, entry fs.DirEntry) ([]
 	if !entry.Type().IsRegular() || !IsDocument(path) {
 		return entries, nil
 	}
-	data, err := d.Read(path)
+	document, err := d.ReadEntry(path)
 	if err != nil {
 		return nil, err
+	}
+	return append(entries, document), nil
+}
+
+// ReadEntry reads, parses and hashes one document. The path is checked once
+// and the file key comes from that same check.
+func (d *Disk) ReadEntry(path string) (Entry, error) {
+	info, err := d.checked(path)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Entry{}, fmt.Errorf("expected a regular file: %s", path)
+	}
+	native := filepath.FromSlash(path)
+	data, err := d.root.ReadFile(native)
+	if err != nil {
+		return Entry{}, err
 	}
 	file, err := Parse(path, data)
 	if err != nil {
-		return nil, err
+		return Entry{}, err
 	}
-	key, err := d.Key(path)
+	return Entry{Path: path, Key: d.fileKey(native, info), Hash: Hash(data), File: file}, nil
+}
+
+// Meta describes a document or a folder from its directory entry alone: no
+// content is read, parsed or hashed.
+type Meta struct {
+	Path      string
+	Key       string
+	Directory bool
+	Size      int64
+	// ModTime is the modification time in nanoseconds since the Unix epoch.
+	ModTime int64
+}
+
+// ScanMeta lists what Scan would read, in the same order, without opening a
+// document. It also lists folders that hold no document, and the vault root
+// as ".", so a caller can tell from modification times alone that nothing
+// was added, removed or renamed. Symlinks are skipped exactly as in Scan.
+func (d *Disk) ScanMeta() ([]Meta, error) {
+	rootInfo, err := d.root.Stat(".")
 	if err != nil {
 		return nil, err
 	}
-	return append(entries, Entry{Path: path, Key: key, Hash: Hash(data), File: file}), nil
+	root := d.root.FS()
+	children, err := fs.ReadDir(root, ".")
+	if err != nil {
+		return nil, err
+	}
+	metas := []Meta{{Path: ".", Directory: true, ModTime: rootInfo.ModTime().UnixNano()}}
+	document := func(path string, entry fs.DirEntry) error {
+		if !entry.Type().IsRegular() || !IsDocument(path) {
+			return nil
+		}
+		// The entry was just listed as a regular file inside a real folder
+		// of the confined root, so its own lstat describes it. Reads still
+		// check every path component.
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a regular file: %s", path)
+		}
+		metas = append(metas, Meta{Path: path, Key: d.fileKey(filepath.FromSlash(path), info), Size: info.Size(), ModTime: info.ModTime().UnixNano()})
+		return nil
+	}
+	for _, child := range children {
+		name := child.Name()
+		if !child.IsDir() {
+			if err := document(name, child); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if hiddenDirectory(name) {
+			continue
+		}
+		info, err := d.checked(name)
+		if err != nil {
+			return nil, err
+		}
+		metas = append(metas, Meta{Path: name, Key: d.fileKey(name, info), Directory: true, ModTime: info.ModTime().UnixNano()})
+		files, err := fs.ReadDir(root, name)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if err := document(filepath.Join(name, file.Name()), file); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return metas, nil
 }

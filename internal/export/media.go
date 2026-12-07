@@ -39,13 +39,46 @@ func mediaCaption(name, label string) string {
 	return label + " (" + filename + ")"
 }
 
+// embeddedMedia inlines the vault images of one export as data URIs.
 type embeddedMedia struct {
 	disk      *vault.Disk
 	remaining int
+	// cache holds each embedded image by name, so an image the document
+	// shows more than once is read and encoded once. Every occurrence is
+	// still charged to the budget, which bounds the size of the output.
+	cache map[string]embeddedImage
+}
+
+type embeddedImage struct {
+	uri  string
+	size int
 }
 
 func (m *embeddedMedia) image(name string, media vault.MediaType) string {
-	if media.Kind != "image" || media.MIME == "image/svg+xml" || m.remaining == 0 {
+	if media.Kind != "image" || media.MIME == "image/svg+xml" {
+		return ""
+	}
+	if cached, seen := m.cache[name]; seen {
+		if cached.size > m.remaining {
+			return ""
+		}
+		m.remaining -= cached.size
+		return cached.uri
+	}
+	before := m.remaining
+	uri := m.embed(name, media)
+	if uri == "" {
+		return ""
+	}
+	if m.cache == nil {
+		m.cache = map[string]embeddedImage{}
+	}
+	m.cache[name] = embeddedImage{uri: uri, size: before - m.remaining}
+	return uri
+}
+
+func (m *embeddedMedia) embed(name string, media vault.MediaType) string {
+	if m.remaining == 0 {
 		return ""
 	}
 	file, _, err := m.disk.OpenMedia(name)
@@ -56,13 +89,27 @@ func (m *embeddedMedia) image(name string, media vault.MediaType) string {
 
 	limit := min(m.remaining, maxEmbeddedImage)
 	info, err := file.Stat()
-	if err != nil || info.Size() > int64(limit) {
+	if err != nil || info.Size() < 0 || info.Size() > int64(limit) {
 		return ""
 	}
-	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
-	if err != nil || len(data) > limit || http.DetectContentType(data) != media.MIME {
+	data := make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil {
+		return ""
+	}
+	// A file that grew since Stat is over the size that was checked.
+	if n, _ := file.Read(make([]byte, 1)); n != 0 {
+		return ""
+	}
+	if http.DetectContentType(data) != media.MIME {
 		return ""
 	}
 	m.remaining -= len(data)
-	return "data:" + media.MIME + ";base64," + base64.StdEncoding.EncodeToString(data)
+	prefix := "data:" + media.MIME + ";base64,"
+	var uri strings.Builder
+	uri.Grow(len(prefix) + base64.StdEncoding.EncodedLen(len(data)))
+	uri.WriteString(prefix)
+	encoder := base64.NewEncoder(base64.StdEncoding, &uri)
+	_, _ = encoder.Write(data)
+	_ = encoder.Close()
+	return uri.String()
 }

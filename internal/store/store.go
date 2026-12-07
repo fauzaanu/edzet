@@ -43,7 +43,7 @@ var htmlDesignMigration string
 var documentDirectionMigration string
 
 const (
-	schemaVersion = 8
+	schemaVersion = 9
 	databaseName  = "workspace.sqlite"
 )
 
@@ -118,6 +118,10 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	db.SetMaxIdleConns(1)
 	s := &Store{db: db}
 	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open workspace: %w", err)
+	}
+	if err := repairSearchIndex(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
@@ -265,6 +269,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, documentDirectionMigration); err != nil {
 				return err
 			}
+		}
+		fallthrough
+	case 8:
+		if _, err := tx.ExecContext(ctx, documentSearchMigration); err != nil {
+			return err
 		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)

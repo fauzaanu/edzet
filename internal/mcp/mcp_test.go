@@ -24,7 +24,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func testWorkspace(t *testing.T, dir string) (*app.Workspace, *app.Exports, <-chan app.WorkspaceChangedEvent) {
+func testWorkspace(t testing.TB, dir string) (*app.Workspace, *app.Exports, <-chan app.WorkspaceChangedEvent) {
 	t.Helper()
 	db, err := store.Open(t.Context(), dir)
 	if err != nil {
@@ -668,4 +668,90 @@ func TestPluginAuthoringTools(t *testing.T) {
 		t.Fatalf("tools of a disabled plugin: %+v, %v", tools, err)
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "not_found")
+}
+
+// A grant is made for every chat turn and inline action, so it must not
+// rebuild tool schemas or the unused Full Mode server.
+func BenchmarkLoopbackGrant(b *testing.B) {
+	b.Setenv("EDZET_VAULT_DIR", b.TempDir())
+	dir := b.TempDir()
+	w, exports, _ := testWorkspace(b, dir)
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = loop.Close() })
+	emit := func(ai.Event) {}
+	for _, readOnly := range []bool{false, true} {
+		b.Run(fmt.Sprintf("readOnly=%v", readOnly), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, revoke := loop.Grant(b.Context(), readOnly, nil, emit)
+				revoke()
+			}
+		})
+	}
+}
+
+func TestGrantSharesCatalogAndBuildsFullModeLazily(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	w, exports, _ := testWorkspace(t, dir)
+	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	handlers := func(token string) *modeHandlers {
+		loop.mu.Lock()
+		defer loop.mu.Unlock()
+		return loop.runs[token].handlers
+	}
+
+	write, revokeWrite := loop.Grant(t.Context(), false, nil, nil)
+	defer revokeWrite()
+	read, revokeRead := loop.Grant(t.Context(), true, nil, nil)
+	defer revokeRead()
+	again, revokeAgain := loop.Grant(t.Context(), true, nil, nil)
+	defer revokeAgain()
+	if handlers(write.Token).cat != loop.rootCatalog || handlers(read.Token).cat != handlers(again.Token).cat {
+		t.Fatal("runs without attachments must share the base catalogs")
+	}
+	if handlers(read.Token).cat == loop.rootCatalog || !handlers(read.Token).cat.readOnly {
+		t.Fatal("a read-only run must use the read-only catalog")
+	}
+	attached, revokeAttached := loop.Grant(t.Context(), true, []ai.AttachedFile{{ChatAttachment: ai.ChatAttachment{Path: "note.txt"}}}, nil)
+	defer revokeAttached()
+	if cat := handlers(attached.Token).cat; cat == handlers(read.Token).cat || cat.byName["edzet_read_attachment"] == nil {
+		t.Fatal("a run with attachments needs its own catalog")
+	}
+	if handlers(read.Token).cat.byName["edzet_read_attachment"] != nil {
+		t.Fatal("attachment tool leaked into the shared catalog")
+	}
+
+	// Search Mode never builds the flat server; ?mode=full builds it once.
+	if got := catalog(t, overHTTP(t, read.URL, read.Token)); len(got) != 2 {
+		t.Fatalf("search catalog = %v", got)
+	}
+	if handlers(read.Token).full != nil {
+		t.Fatal("Full Mode server was built without a ?mode=full request")
+	}
+	full := catalog(t, overHTTP(t, read.URL+"?mode=full", read.Token))
+	if full["edzet_get_workspace"] == "" || full["edzet_create_document"] != "" {
+		t.Fatalf("read-only full catalog is wrong: %d tools", len(full))
+	}
+	built := handlers(read.Token).full
+	if built == nil {
+		t.Fatal("Full Mode server was not built on demand")
+	}
+	catalog(t, overHTTP(t, read.URL+"?mode=full", read.Token))
+	if handlers(read.Token).full != built {
+		t.Fatal("Full Mode server was rebuilt")
+	}
+
+	// Schemas are derived once per input type and shared.
+	a := buildCatalog(w, exports, loop.plugins, loop.skills, nil, false).byName["edzet_get_document"]
+	if reflect.ValueOf(a.inputSchema).Pointer() != reflect.ValueOf(loop.rootCatalog.byName["edzet_get_document"].inputSchema).Pointer() {
+		t.Fatal("input schema was rebuilt for a second catalog")
+	}
 }

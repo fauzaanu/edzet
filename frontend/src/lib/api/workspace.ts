@@ -10,16 +10,13 @@ export function onWorkspaceChanged(listener: (change: WorkspaceChangedEvent) => 
   return Events.On('workspace:changed', event => listener(event.data))
 }
 
+/** Loads the sidebar tree in two calls, however many folders the vault has. */
 export async function listTree(projectId: string): Promise<{ folders: Folder[]; documents: Document[] }> {
   const [folders, documents] = await Promise.all([
     WorkspaceService.ListFolders(projectId, null),
-    writing.ListDocuments(projectId, null),
+    writing.ListProjectDocuments(projectId),
   ])
-  const children = await Promise.all((folders ?? []).map(folder => writing.ListDocuments(projectId, folder.id)))
-  return {
-    folders: folders ?? [],
-    documents: [...(documents ?? []), ...children.flatMap(child => child ?? [])],
-  }
+  return { folders: folders ?? [], documents: documents ?? [] }
 }
 
 export function record() {

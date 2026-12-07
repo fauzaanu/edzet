@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"edzet/internal/legacy"
 	"edzet/internal/model"
 )
 
@@ -102,11 +103,17 @@ type Manager struct {
 	dir      string
 	onChange func(ChangedEvent)
 
-	mu      sync.Mutex
+	// mu guards the registry. It is never held across manifest reads, so
+	// asset requests and enabled checks do not wait on the disk.
+	mu      sync.RWMutex
 	loaded  bool
 	records []record
 	// bundled holds the built-in plugins. Tests may replace it before first use.
 	bundled *bundledSet
+
+	// manifests caches validated manifests by plugin folder. See manifest().
+	manifestMu sync.Mutex
+	manifests  map[string]cachedManifest
 
 	// The catalog of tools that enabled plugins expose to AI chat, and the
 	// calls waiting for the webview to answer. See tools.go.
@@ -235,6 +242,10 @@ func (m *Manager) lookup(id string) (int, error) {
 }
 
 func (m *Manager) notify(operation, id string) {
+	// Every registry change, update and reload reads manifests afresh.
+	m.manifestMu.Lock()
+	m.manifests = nil
+	m.manifestMu.Unlock()
 	if m.onChange != nil {
 		m.onChange(ChangedEvent{Operation: operation, PluginID: id})
 	}
@@ -245,7 +256,107 @@ func (m *Manager) manifest(plugin Plugin) (Manifest, error) {
 	if plugin.Source == SourceBundled {
 		return m.bundled.manifest(plugin.ID)
 	}
-	return ReadManifest(plugin.Path)
+	return m.cachedManifest(plugin)
+}
+
+// fileStat is what a cached manifest remembers about a file it depends on.
+type fileStat struct {
+	name    string
+	size    int64
+	modTime time.Time
+}
+
+type cachedManifest struct {
+	manifest Manifest
+	// files are the manifest and the files it names, for linked local
+	// folders, which their author edits outside Edzet.
+	files []fileStat
+}
+
+func (c cachedManifest) copy() Manifest {
+	manifest := c.manifest
+	manifest.Styles = slices.Clone(manifest.Styles)
+	manifest.Permissions = slices.Clone(manifest.Permissions)
+	return manifest
+}
+
+// statRegular describes a regular file inside root without reading it.
+func statRegular(root *os.Root, name string) (fileStat, bool) {
+	info, err := root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return fileStat{}, false
+	}
+	return fileStat{name: name, size: info.Size(), modTime: info.ModTime()}, true
+}
+
+// cachedManifest returns a plugin's validated manifest. Edzet owns the files
+// of GitHub and custom plugins, so their manifest is read once and again
+// after an update, write, reload or other registry change. A linked local
+// folder is checked on every call, by file size and modification time, so
+// edits its author makes still show at once. Only valid manifests are kept.
+func (m *Manager) cachedManifest(plugin Plugin) (Manifest, error) {
+	m.manifestMu.Lock()
+	cached, found := m.manifests[plugin.Path]
+	m.manifestMu.Unlock()
+	if found && plugin.Source.managed() {
+		return cached.copy(), nil
+	}
+	root, err := os.OpenRoot(plugin.Path)
+	if err != nil {
+		return Manifest{}, invalid("plugin folder is unavailable")
+	}
+	defer root.Close()
+	if found && unchanged(root, cached.files) {
+		return cached.copy(), nil
+	}
+	manifest, err := readManifest(root)
+	if err != nil {
+		m.manifestMu.Lock()
+		delete(m.manifests, plugin.Path)
+		m.manifestMu.Unlock()
+		return Manifest{}, err
+	}
+	entry := cachedManifest{manifest: manifest}
+	keep := true
+	if !plugin.Source.managed() {
+		name := ManifestName
+		if _, ok := statRegular(root, name); !ok {
+			name = legacy.PluginManifest
+		}
+		for _, name := range append([]string{name, manifest.Entry}, manifest.Styles...) {
+			stat, ok := statRegular(root, name)
+			keep = keep && ok
+			entry.files = append(entry.files, stat)
+		}
+	}
+	if keep {
+		m.manifestMu.Lock()
+		if m.manifests == nil {
+			m.manifests = map[string]cachedManifest{}
+		}
+		m.manifests[plugin.Path] = entry
+		m.manifestMu.Unlock()
+	}
+	return entry.copy(), nil
+}
+
+// unchanged reports whether every file a cached manifest depends on is as it
+// was, and that no current manifest has replaced an earlier-named one.
+func unchanged(root *os.Root, files []fileStat) bool {
+	if len(files) == 0 {
+		return false
+	}
+	if files[0].name != ManifestName {
+		if _, err := root.Stat(ManifestName); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	for _, want := range files {
+		if got, ok := statRegular(root, want.name); !ok || got != want {
+			return false
+		}
+	}
+	return true
 }
 
 // view refreshes the manifest fields from disk without touching the registry.
@@ -277,13 +388,18 @@ func (p *Plugin) apply(manifest Manifest) {
 // List returns every registered plugin in install order.
 func (m *Manager) List() ([]Plugin, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.load(); err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	result := make([]Plugin, len(m.records))
 	for i, item := range m.records {
-		result[i] = m.view(item.Plugin)
+		result[i] = item.Plugin
+	}
+	m.mu.Unlock()
+	// Manifests are read from the snapshot, outside the registry lock.
+	for i := range result {
+		result[i] = m.view(result[i])
 	}
 	return result, nil
 }
@@ -291,12 +407,14 @@ func (m *Manager) List() ([]Plugin, error) {
 // Get returns one registered plugin.
 func (m *Manager) Get(id string) (Plugin, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	index, err := m.lookup(id)
 	if err != nil {
+		m.mu.Unlock()
 		return Plugin{}, err
 	}
-	return m.view(m.records[index].Plugin), nil
+	plugin := m.records[index].Plugin
+	m.mu.Unlock()
+	return m.view(plugin), nil
 }
 
 // AddLocal links a folder on disk. The folder is never copied, modified or
@@ -350,6 +468,14 @@ func (m *Manager) insert(plugin Plugin) error {
 
 // SetEnabled turns a plugin on or off without touching its files.
 func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
+	plugin, err := m.setEnabled(id, enabled)
+	if err != nil {
+		return Plugin{}, err
+	}
+	return m.view(plugin), nil
+}
+
+func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	index, err := m.lookup(id)
@@ -371,7 +497,7 @@ func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
 		}
 		m.notify(operation, id)
 	}
-	return m.view(m.records[index].Plugin), nil
+	return m.records[index].Plugin, nil
 }
 
 // Update fetches a GitHub plugin again. For every other source it re-reads
@@ -539,16 +665,47 @@ func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]an
 
 // enabled returns the registration of an enabled plugin.
 func (m *Manager) enabled(id string) (Plugin, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.load() != nil {
+	if !m.readLock() {
 		return Plugin{}, false
 	}
+	defer m.mu.RUnlock()
 	index := m.find(id)
 	if index < 0 || !m.records[index].Plugin.Enabled {
 		return Plugin{}, false
 	}
 	return m.records[index].Plugin, true
+}
+
+// readLock takes the registry read lock, loading the registry first if this
+// is its first use. It reports false, without the lock, if that fails.
+func (m *Manager) readLock() bool {
+	m.mu.RLock()
+	for !m.loaded {
+		m.mu.RUnlock()
+		m.mu.Lock()
+		err := m.load()
+		m.mu.Unlock()
+		if err != nil {
+			return false
+		}
+		m.mu.RLock()
+	}
+	return true
+}
+
+// enabledIDs returns the ids of the enabled plugins in one lock acquisition.
+func (m *Manager) enabledIDs() map[string]bool {
+	if !m.readLock() {
+		return nil
+	}
+	defer m.mu.RUnlock()
+	ids := make(map[string]bool, len(m.records))
+	for _, item := range m.records {
+		if item.Plugin.Enabled {
+			ids[item.Plugin.ID] = true
+		}
+	}
+	return ids
 }
 
 // IsEnabled reports whether a registered plugin is turned on. A nil Manager

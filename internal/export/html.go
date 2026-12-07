@@ -65,7 +65,7 @@ func HTML(d Document) ([]byte, error) {
 	}
 	markdownRenderer := manuscriptMarkdown.Renderer()
 	if d.Media != nil {
-		markdownRenderer = newManuscriptMarkdown(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia}).Renderer()
+		markdownRenderer = newManuscriptRenderer(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia})
 	}
 	type htmlBlock struct {
 		Block
@@ -75,7 +75,7 @@ func HTML(d Document) ([]byte, error) {
 		Document
 		Blocks    []htmlBlock
 		CustomCSS template.CSS
-	}{Document: d, CustomCSS: template.CSS(css)}
+	}{Document: d, Blocks: make([]htmlBlock, 0, len(d.Blocks)), CustomCSS: template.CSS(css)}
 	for _, block := range d.Blocks {
 		entry := htmlBlock{Block: block}
 		if block.Heading == 0 && !block.Closing {

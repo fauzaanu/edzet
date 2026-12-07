@@ -42,7 +42,7 @@ func TestUpgradeV1DocumentsAndDependents(t *testing.T) {
 		"SELECT json_array(id,document_id,kind,title,body,position,created_at,updated_at,deleted_at) FROM sections",
 		"SELECT json_array(id,document_id,version,label,source,snapshot_json,created_at) FROM revisions",
 		"SELECT sql FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL AND name NOT IN ('content_types_project_name','documents_custom_type','vault_entries_project','ai_usage_created_at') ORDER BY name",
-		"SELECT sql FROM sqlite_schema WHERE type='table' AND name NOT IN ('documents','content_types','vault_entries','vault_roots','ai_usage') ORDER BY name",
+		"SELECT sql FROM sqlite_schema WHERE type='table' AND name NOT IN ('documents','content_types','vault_entries','vault_roots','ai_usage') AND name NOT LIKE 'documents_fts%' ORDER BY name",
 	}
 	read := func(db *sql.DB, query string) []string {
 		t.Helper()

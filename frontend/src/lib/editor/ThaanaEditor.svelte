@@ -4,7 +4,7 @@
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { markdownBlocks, markdownOutline, markdownReferences, type OutlineHeading } from '../markdown'
+  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, type OutlineHeading } from '../markdown'
   import type { Token } from 'marked'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
@@ -105,7 +105,17 @@
   let body = $derived(documentText.replace(/\r\n?/g, '\n'))
   let prefix = $derived(editing ? body.slice(0, editing.start) : body)
   let suffix = $derived(editing ? body.slice(editing.end) : '')
-  let references = $derived(markdownReferences(body))
+  // The text of the block being edited, as saved (an IME composition is not in it yet).
+  let activeText = $derived(editing ? body.slice(editing.start, editing.end) : '')
+  // Reference definitions are read per part. Typing changes only the edited
+  // block, so the text before and after it is not parsed again, and the merged
+  // map keeps its identity until a definition really changes.
+  let prefixReferences = $derived(markdownReferences(prefix))
+  let suffixReferences = $derived(markdownReferences(suffix))
+  let activeReferences = $derived(markdownReferences(activeText))
+  let lastReferences: ReturnType<typeof markdownReferences>
+  let references = $derived.by(() =>
+    lastReferences = mergeReferences(lastReferences, [prefixReferences, activeReferences, suffixReferences]))
   let previousBlocks = $derived(markdownBlocks(prefix, references))
   let nextBlocks = $derived(markdownBlocks(suffix, references))
   let blocks = $derived([
@@ -158,8 +168,20 @@
     })
   })
 
+  // The outline comes from the blocks already parsed for the page. Only the
+  // edited block is read again as the writer types.
+  let previousOutline = $derived(blockOutline(previousBlocks))
+  let nextOutline = $derived(blockOutline(nextBlocks))
+  let activeOutline = $derived(mayHoldHeading(activeText) ? blockOutline(markdownBlocks(activeText, references)) : [])
   $effect(() => {
-    if (onoutline) onoutline(markdownOutline(body))
+    if (!onoutline) return
+    if (!editing) return onoutline(previousOutline)
+    const { start, end } = editing
+    onoutline([
+      ...previousOutline,
+      ...activeOutline.map(item => ({ ...item, start: item.start + start })),
+      ...nextOutline.map(item => ({ ...item, start: item.start + end })),
+    ])
   })
 
   export async function focusBlock(start: number) {

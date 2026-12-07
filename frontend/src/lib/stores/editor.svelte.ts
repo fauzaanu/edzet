@@ -4,11 +4,20 @@ import { DocumentDirection, RevisionSource, type Document, type Revision } from 
 import { normalizeDocumentDirection } from '../editor/direction'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 
-const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
 const modelDirection = (value: string | undefined) => normalizeDocumentDirection(value) as DocumentDirection
 const documentFields = ({ title, body, styleId, direction }: Document) => ({
   title, body, styleId, direction: modelDirection(direction),
 })
+
+/**
+ * Whether two documents differ in a field the editor saves. It compares the
+ * four fields directly and stops at the first difference, so a keystroke in a
+ * long document allocates nothing.
+ */
+export function documentChanged(a: Document, b: Document): boolean {
+  return a.title !== b.title || a.body !== b.body || a.styleId !== b.styleId
+    || modelDirection(a.direction) !== modelDirection(b.direction)
+}
 
 class Editor {
   draft = $state<Draft | null>(null)
@@ -20,7 +29,7 @@ class Editor {
   inlinePaused = $state(false)
   revisions = $state<Revision[]>([])
   revisionDocumentId: string | null = null
-  dirty = $derived(!!this.draft && !!this.saved && changed(documentFields(this.draft.document), documentFields(this.saved.document)))
+  dirty = $derived(!!this.draft && !!this.saved && documentChanged(this.draft.document, this.saved.document))
 
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined

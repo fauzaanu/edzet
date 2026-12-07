@@ -1,9 +1,14 @@
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
+import { batchScope, createChangeBatcher, fullScope, isFullScope, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
 import { editor } from './editor.svelte'
 import { settings } from './settings.svelte'
+
+/** What a refresh was told changed: one event, or a burst merged into one. */
+type Change = Pick<WorkspaceChangedEvent, 'documentIds' | 'versions'>
 
 class Workspace {
   folder = $state<OpenFolder>()
@@ -22,51 +27,128 @@ class Workspace {
   error = $state('')
   importError = $state('')
   private refreshId = 0
+  /** What the refresh in flight reloads. A refresh that replaces it reloads that too. */
+  private inFlight: { scope: RefreshScope; documentIds: string[] } | null = null
+  /** The latest full refresh: when it started and whether it was applied. */
+  private fullRefresh: { started: number; applied: Promise<boolean> } | null = null
 
   connect() {
-    const disconnect = onWorkspaceChanged(change => {
-      void this.refresh(change)
-      if (change.operation === 'update_settings' || change.entityIds?.some(id => settings.has(id))) {
-        void settings.load()
-      }
-    })
+    // A burst of events, or a mutation and its own event, becomes one refresh.
+    const batcher = createChangeBatcher(batch => void this.applyChanges(batch))
+    const disconnect = onWorkspaceChanged(change => batcher.push(change))
     void this.refresh()
     void settings.load()
-    return disconnect
+    return () => {
+      batcher.cancel()
+      disconnect()
+    }
   }
 
-  async refresh(change?: WorkspaceChangedEvent) {
-    const request = ++this.refreshId
+  private async applyChanges(batch: ChangeBatch) {
+    if (batch.operations.includes('update_settings') || batch.entityIds.some(id => settings.has(id))) {
+      void settings.load()
+    }
+    // A full refresh that started after the last event arrived already holds
+    // everything these events announce, so it is not loaded a second time.
+    const covering = this.fullRefresh
+    if (covering && covering.started >= batch.receivedAt && await covering.applied) {
+      await this.refreshRevisions(batch)
+      return
+    }
+    await this.refresh(batch, batchScope(batch))
+  }
+
+  /**
+   * Reloads the workspace. Called with no arguments it reloads everything;
+   * a change event reloads only what its operations can have touched.
+   */
+  refresh(change?: Change, scope: RefreshScope = fullScope): Promise<boolean> {
+    // The newest refresh replaces one in flight, so it also loads what that one would have.
+    const documentIds = [...new Set([...(change?.documentIds ?? []), ...(this.inFlight?.documentIds ?? [])])]
+    if (this.inFlight) scope = unionScope(scope, this.inFlight.scope)
+    if (!this.folder) scope = fullScope
+    this.inFlight = { scope, documentIds }
+    const applied = this.load(++this.refreshId, scope, documentIds, change)
+    if (isFullScope(scope)) this.fullRefresh = { started: performance.now(), applied }
+    return applied
+  }
+
+  private async load(request: number, scope: RefreshScope, documentIds: string[], change?: Change): Promise<boolean> {
     try {
-      const [folder, recent, cards] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders(), workspace.ListFolderCards()])
+      let folder = this.folder
+      let recent: string[] | null = null, cards: FolderCard[] | null = null
+      if (scope.shell || !folder) {
+        [folder, recent, cards] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders(), workspace.ListFolderCards()])
+      }
       const projectId = folder.workspace.id
       const [tree, templates, styles] = await Promise.all([
-        listTree(projectId),
-        library.ListTemplates(projectId),
-        library.ListStyles(projectId),
+        scope.tree === 'full' ? listTree(projectId)
+          : scope.tree === 'documents' ? this.changedLists(projectId, documentIds)
+          : null,
+        scope.library ? library.ListTemplates(projectId) : null,
+        scope.library ? library.ListStyles(projectId) : null,
       ])
-      if (request !== this.refreshId) return
+      if (request !== this.refreshId) return false
+      this.inFlight = null
+      // Compared before the folder is replaced: a newly opened folder has no earlier list.
       const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
-      this.folder = folder
-      this.recentFolders = recent ?? []
-      this.cards = cards ?? []
+      if (scope.shell) {
+        this.folder = folder
+        this.recentFolders = recent ?? []
+        this.cards = cards ?? []
+      }
       this.error = ''
-      this.folders = tree.folders
-      this.documents = tree.documents
-      this.announce(previous, tree.documents)
-      this.templates = templates ?? []
-      this.styles = styles ?? []
+      if (tree) {
+        this.folders = tree.folders
+        this.documents = tree.documents
+        this.announce(previous, tree.documents)
+      }
+      if (scope.library) {
+        this.templates = templates ?? []
+        this.styles = styles ?? []
+      }
       const active = this.document
-      if (!active || active.projectId !== projectId) return
+      if (!tree || !active || active.projectId !== projectId) return true
       const visible = this.documents.find(item => item.id === active.id)
       await editor.reconcile(active.id, visible && Math.max(visible.version, change?.versions?.[active.id] ?? 0), projectId)
-      if (request !== this.refreshId) return
-      if (change?.documentIds?.includes(active.id) && editor.revisionDocumentId === active.id) await editor.listRevisions()
+      if (request !== this.refreshId) return true
+      await this.refreshRevisions(change)
+      return true
     } catch (cause) {
-      if (request === this.refreshId) this.error = errorMessage(cause)
+      if (request === this.refreshId) {
+        this.inFlight = null
+        this.error = errorMessage(cause)
+      }
+      return false
     } finally {
       if (request === this.refreshId) this.loading = false
     }
+  }
+
+  /**
+   * Reloads only the document lists that hold the changed documents: one call
+   * per folder touched, usually one. A document the sidebar does not know yet
+   * reloads the whole tree.
+   */
+  private async changedLists(projectId: string, documentIds: string[]) {
+    const keys = new Set<string | null>()
+    for (const id of documentIds) {
+      const known = this.documents.find(item => item.id === id)
+      if (!known || known.projectId !== projectId) return listTree(projectId)
+      keys.add(known.folderId ?? null)
+    }
+    if (!keys.size || this.projectId !== projectId) return listTree(projectId)
+    const fetched = new Map<string | null, Document[]>()
+    await Promise.all([...keys].map(async key => { fetched.set(key, await writing.ListDocuments(projectId, key) ?? []) }))
+    // A changed document missing from its list has moved or gone: reload the tree.
+    const found = new Set([...fetched.values()].flat().map(item => item.id))
+    if (documentIds.some(id => !found.has(id))) return listTree(projectId)
+    return { folders: this.folders, documents: replaceFolderDocuments(this.documents, this.folders.map(item => item.id), fetched) }
+  }
+
+  private async refreshRevisions(change?: Change) {
+    const active = this.document
+    if (active && change?.documentIds?.includes(active.id) && editor.revisionDocumentId === active.id) await editor.listRevisions()
   }
 
   /** Fires vault:open for a newly opened folder, or document:create and document:delete for changes in it. */
@@ -175,7 +257,8 @@ class Workspace {
     if (this.switching) return
     this.switching = true
     try {
-      if (await editor.open(id)) await this.refresh()
+      // editor.open reads the document itself; the sidebar has not changed.
+      await editor.open(id)
     } catch (cause) {
       this.error = errorMessage(cause)
     } finally {

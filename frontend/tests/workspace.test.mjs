@@ -1,0 +1,279 @@
+// Headless checks for how the workspace store reacts to workspace:changed:
+// bursts merge into one refresh, a refresh reloads only what an operation can
+// have touched, and switching documents reloads nothing. The store runs
+// against a fake backend that counts every call.
+// Run with: npm test
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { after, before, beforeEach, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { createServer } from 'vite'
+import {
+  batchScope, createChangeBatcher, fullScope, isFullScope, mergeChanges, operationScope, replaceFolderDocuments, unionScope,
+} from '../src/lib/stores/changeBatch.ts'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+// ---- pure helpers ----
+
+test('a burst of events merges ids, operations and the highest versions', () => {
+  let batch = mergeChanges(null, { operation: 'update_document', projectIds: ['p'], documentIds: ['a'], entityIds: ['a'], versions: { a: 3 } }, 10)
+  assert.equal(batch.operation, 'update_document')
+  batch = mergeChanges(batch, { operation: 'update_document', projectIds: ['p'], documentIds: ['a', 'b'], entityIds: ['a', 'b'], versions: { a: 2, b: 7 } }, 25)
+  batch = mergeChanges(batch, { operation: 'create_snapshot', projectIds: null, documentIds: ['b'], entityIds: ['r1'], versions: null }, 20)
+  assert.deepEqual(batch, {
+    operation: 'batch', operations: ['update_document', 'create_snapshot'], projectIds: ['p'], documentIds: ['a', 'b'],
+    entityIds: ['a', 'b', 'r1'], versions: { a: 3, b: 7 }, receivedAt: 25,
+  })
+})
+
+test('events inside one window flush once, and the next event opens a new window', () => {
+  const flushed = []
+  const scheduled = []
+  let now = 0
+  const batcher = createChangeBatcher(batch => flushed.push(batch), 60, {
+    set: (run, delay) => { scheduled.push({ run, delay }); return scheduled.length },
+    clear: timer => { scheduled[timer - 1].cleared = true },
+    now: () => now,
+  })
+  for (const id of ['a', 'b', 'c']) {
+    now += 5
+    batcher.push({ operation: 'update_document', documentIds: [id], entityIds: [id], versions: { [id]: 1 } })
+  }
+  assert.equal(scheduled.length, 1, 'one timer for the whole burst')
+  assert.equal(scheduled[0].delay, 60)
+  assert.equal(flushed.length, 0)
+  scheduled[0].run()
+  assert.equal(flushed.length, 1)
+  assert.deepEqual(flushed[0].documentIds, ['a', 'b', 'c'])
+  assert.equal(flushed[0].receivedAt, 15)
+  batcher.push({ operation: 'create_folder', entityIds: ['f'] })
+  assert.equal(scheduled.length, 2)
+  batcher.cancel()
+  assert.equal(scheduled[1].cleared, true)
+  scheduled[1].run()
+  assert.equal(flushed.length, 1, 'a cancelled window flushes nothing')
+})
+
+test('an operation reloads only what it can have touched', () => {
+  for (const operation of ['update_document', 'create_snapshot', 'restore_revision', 'apply_inline_action', 'apply_template']) {
+    assert.deepEqual(operationScope(operation, true), { shell: false, tree: 'documents', library: false }, operation)
+  }
+  for (const operation of ['create_template', 'update_template', 'delete_template', 'create_style', 'update_style']) {
+    assert.deepEqual(operationScope(operation, false), { shell: false, tree: 'none', library: true }, operation)
+  }
+  assert.deepEqual(operationScope('delete_style', true), { shell: false, tree: 'documents', library: true })
+  assert.deepEqual(operationScope('import_media', false), { shell: false, tree: 'none', library: false })
+  for (const operation of ['create_document', 'delete_document', 'move_document', 'duplicate_document', 'reorder_documents',
+    'create_folder', 'update_folder', 'move_folder', 'delete_folder', 'open_folder', 'refresh_vault', 'import_document', 'batch',
+    'remove_folder_card', 'update_project', 'update_settings', 'an_operation_added_later']) {
+    assert.ok(isFullScope(operationScope(operation, true)), operation + ' reloads everything')
+  }
+  assert.deepEqual(batchScope({ operations: ['update_document', 'update_style'], documentIds: ['a'] }), { shell: false, tree: 'documents', library: true })
+  assert.ok(isFullScope(batchScope({ operations: ['update_document', 'create_document'], documentIds: ['a'] })))
+  assert.deepEqual(unionScope({ shell: false, tree: 'documents', library: false }, { shell: true, tree: 'none', library: false }),
+    { shell: true, tree: 'documents', library: false })
+  assert.ok(isFullScope(fullScope))
+})
+
+test('reloaded folder lists replace their part of the tree in sidebar order', () => {
+  const doc = (id, folderId = null) => ({ id, folderId })
+  const documents = [doc('r1'), doc('r2'), doc('a1', 'A'), doc('a2', 'A'), doc('b1', 'B')]
+  const next = replaceFolderDocuments(documents, ['A', 'B'], new Map([['A', [doc('a2', 'A'), doc('a3', 'A')]]]))
+  assert.deepEqual(next.map(item => item.id), ['r1', 'r2', 'a2', 'a3', 'b1'])
+  const root = replaceFolderDocuments(documents, ['B', 'A'], new Map([[null, [doc('r9')]]]))
+  assert.deepEqual(root.map(item => item.id), ['r9', 'b1', 'a1', 'a2'])
+})
+
+// ---- the store against a fake backend ----
+
+const ids = {}
+for (const [file, names] of Object.entries({
+  workspaceservice: ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisions'],
+  libraryservice: ['ListTemplates', 'ListStyles'],
+})) {
+  const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
+  for (const name of names) {
+    ids[source.match(new RegExp(`export function ${name}\\([^]*?ByID\\((\\d+)`))[1]] = name
+  }
+}
+
+const backend = { calls: [], documents: [], folders: [], listeners: [] }
+const reply = {
+  GetOpenFolder: () => ({ path: '/vault', name: 'vault', workspace: { id: 'p', name: 'vault', version: 1 } }),
+  ListRecentFolders: () => ['/vault'],
+  ListFolderCards: () => [{ path: '/vault', name: 'vault', active: true, documents: backend.documents.length, missing: false }],
+  ListFolders: () => backend.folders,
+  GetSettings: () => [],
+  ListDocuments: (_project, folder) => backend.documents.filter(item => (item.folderId ?? null) === folder),
+  ListProjectDocuments: () => backend.documents,
+  GetDocument: id => structuredClone(backend.documents.find(item => item.id === id)),
+  ListRevisions: () => [],
+  ListTemplates: () => [],
+  ListStyles: () => [],
+}
+globalThis.__edzetCall = async (id, ...args) => {
+  const name = ids[id]
+  backend.calls.push(name ?? 'unknown:' + id)
+  return name ? reply[name](...args) : []
+}
+globalThis.__edzetListen = listener => { backend.listeners.push(listener); return () => undefined }
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+})
+const stubWailsPlugin = {
+  name: 'stub-wails-runtime',
+  enforce: 'pre',
+  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  load(id) {
+    if (id === '\0wails-runtime') return `
+      export const Call = { ByID: (...args) => globalThis.__edzetCall(...args) }
+      export const Create = new Proxy({}, { get: () => () => value => value })
+      export class CancellablePromise extends Promise {}
+      export const Browser = { OpenURL: async () => undefined }
+      export const Events = { On: (name, listener) => name === 'workspace:changed' ? globalThis.__edzetListen(listener) : () => undefined }`
+  },
+}
+
+const document = (id, folderId, version = 1, title = id) => ({
+  id, version, title, body: 'Body of ' + id, folderId, projectId: 'p', kind: 'note', styleId: null, direction: 'auto',
+  position: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', deletedAt: null,
+})
+const emit = change => { for (const listener of backend.listeners) listener({ data: { projectIds: ['p'], documentIds: [], entityIds: [], versions: {}, ...change } }) }
+const settle = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms))
+const count = name => backend.calls.filter(call => call === name).length
+
+let server, studio, editor
+before(async () => {
+  server = await createServer({
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-workspace', import.meta.url)),
+    root, configFile: false, appType: 'custom', logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    ssr: { noExternal: ['@wailsio/runtime'] },
+    plugins: [stubWailsPlugin, svelte()],
+    optimizeDeps: { noDiscovery: true },
+  })
+  studio = (await server.ssrLoadModule('/src/lib/stores/workspace.svelte.ts')).studio
+  editor = (await server.ssrLoadModule('/src/lib/stores/editor.svelte.ts')).editor
+  backend.folders = ['A', 'B', 'C'].map((id, position) => ({ id, name: id, projectId: 'p', parentId: null, position, version: 1 }))
+  backend.documents = [document('r1', null), document('a1', 'A'), document('a2', 'A'), document('b1', 'B'), document('c1', 'C')]
+  studio.connect()
+  await settle()
+})
+after(async () => { await server?.close() })
+beforeEach(() => { backend.calls.length = 0 })
+
+test('the tree loads in two calls however many folders the vault has', async () => {
+  await studio.refresh()
+  assert.equal(count('ListFolders'), 1)
+  assert.equal(count('ListProjectDocuments'), 1)
+  assert.equal(count('ListDocuments'), 0, 'no call per folder')
+  assert.deepEqual(studio.documents.map(item => item.id), ['r1', 'a1', 'a2', 'b1', 'c1'])
+  assert.equal(studio.folders.length, 3)
+})
+
+test('switching documents reloads nothing but the document itself', async () => {
+  await studio.selectDocument('a1')
+  assert.deepEqual(backend.calls, ['GetDocument'])
+  assert.equal(editor.draft.document.id, 'a1')
+  await studio.selectDocument('b1')
+  await settle()
+  assert.deepEqual(backend.calls, ['GetDocument', 'GetDocument'])
+  for (const never of ['ListTemplates', 'ListStyles', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments']) {
+    assert.equal(count(never), 0, never)
+  }
+  await studio.selectDocument('a1')
+})
+
+test('a burst of document updates becomes one refresh of one folder list', async () => {
+  backend.documents = backend.documents.map(item => item.id === 'a2' ? document('a2', 'A', 4, 'Renamed outside') : item)
+  for (let version = 2; version <= 4; version++) {
+    emit({ operation: 'update_document', documentIds: ['a2'], entityIds: ['a2'], versions: { a2: version } })
+  }
+  await settle()
+  assert.deepEqual(backend.calls, ['ListDocuments'], 'one call for the folder that holds the document')
+  assert.equal(studio.documents.find(item => item.id === 'a2').title, 'Renamed outside')
+  assert.deepEqual(studio.documents.map(item => item.id), ['r1', 'a1', 'a2', 'b1', 'c1'])
+})
+
+test('a change to the open document still reconciles it, and flags a conflict over unsaved edits', async () => {
+  // Another writer saves the open document: the editor takes the new text.
+  backend.documents = backend.documents.map(item => item.id === 'a1' ? { ...document('a1', 'A', 5), body: 'ދިވެހި remote text' } : item)
+  emit({ operation: 'update_document', documentIds: ['a1'], entityIds: ['a1'], versions: { a1: 5 } })
+  await settle()
+  assert.equal(editor.draft.document.body, 'ދިވެހި remote text')
+  assert.equal(editor.conflict, false)
+  assert.equal(count('ListDocuments'), 1)
+  assert.equal(count('GetDocument'), 1)
+  // With unsaved local edits the remote change is a conflict, never an overwrite.
+  editor.inlinePaused = true
+  editor.editDocument({ body: 'local unsaved edit' })
+  backend.documents = backend.documents.map(item => item.id === 'a1' ? { ...document('a1', 'A', 6), body: 'second remote text' } : item)
+  emit({ operation: 'update_document', documentIds: ['a1'], entityIds: ['a1'], versions: { a1: 6 } })
+  await settle()
+  assert.equal(editor.conflict, true)
+  assert.equal(editor.draft.document.body, 'local unsaved edit')
+  editor.inlinePaused = false
+  editor.resolve(await editor.review(), false)
+  assert.equal(editor.conflict, false)
+})
+
+test('library and media changes leave the tree and the shell alone', async () => {
+  emit({ operation: 'update_style', entityIds: ['s1'] })
+  await settle()
+  assert.deepEqual([...backend.calls].sort(), ['ListStyles', 'ListTemplates'])
+  backend.calls.length = 0
+  emit({ operation: 'import_media' })
+  await settle()
+  assert.deepEqual(backend.calls, [])
+})
+
+test('a structural change reloads everything once', async () => {
+  backend.documents = [...backend.documents, document('b2', 'B')]
+  emit({ operation: 'create_document', documentIds: ['b2'], entityIds: ['b2'], versions: { b2: 1 } })
+  emit({ operation: 'update_document', documentIds: ['b2'], entityIds: ['b2'], versions: { b2: 2 } })
+  await settle()
+  for (const once of ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments', 'ListTemplates', 'ListStyles']) {
+    assert.equal(count(once), 1, once)
+  }
+  assert.deepEqual(studio.documents.map(item => item.id).sort(), ['a1', 'a2', 'b1', 'b2', 'c1', 'r1'])
+  // A document the sidebar does not know yet reloads the whole tree.
+  backend.calls.length = 0
+  backend.documents = [...backend.documents, document('c2', 'C')]
+  emit({ operation: 'update_document', documentIds: ['c2'], entityIds: ['c2'], versions: { c2: 1 } })
+  await settle()
+  assert.equal(count('ListProjectDocuments'), 1)
+  assert.ok(studio.documents.some(item => item.id === 'c2'))
+})
+
+test('a mutation followed by its own refresh does not reload twice', async () => {
+  // The event arrives first, as it does when a call returns, then the caller refreshes.
+  emit({ operation: 'create_folder', entityIds: ['D'] })
+  await studio.refresh()
+  await settle()
+  for (const once of ['GetOpenFolder', 'ListFolders', 'ListProjectDocuments', 'ListTemplates', 'ListStyles']) {
+    assert.equal(count(once), 1, once)
+  }
+  // An event that arrives after the refresh started may announce something newer.
+  backend.calls.length = 0
+  const refreshing = studio.refresh()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  emit({ operation: 'create_folder', entityIds: ['E'] })
+  await refreshing
+  await settle()
+  assert.equal(count('ListProjectDocuments'), 2)
+})
+
+test('the callers that mutate still refresh, and selectDocument no longer does', () => {
+  const store = read('../src/lib/stores/workspace.svelte.ts')
+  const select = store.slice(store.indexOf('async selectDocument'))
+  assert.ok(!/this\.refresh\(/.test(select.slice(0, select.indexOf('\n  }\n'))), 'selectDocument must not reload the workspace')
+  assert.match(store, /createChangeBatcher\(/)
+  assert.ok(!/onWorkspaceChanged\(change => \{\s*void this\.refresh/.test(store), 'events are batched, not refreshed one by one')
+  const api = read('../src/lib/api/workspace.ts')
+  assert.ok(!/folders \?\? \[\]\)\.map\(folder => writing\.ListDocuments/.test(api), 'no ListDocuments call per folder')
+})

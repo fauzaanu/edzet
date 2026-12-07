@@ -40,6 +40,14 @@ export function ListDocuments(projectID: string, folderID: string | null): $Canc
     return $Call.ByID(1212809411, projectID, folderID);
 }
 
+/**
+ * ListProjectDocuments lists the root documents and every folder's documents
+ * of a project in one call, in sidebar order.
+ */
+export function ListProjectDocuments(projectID: string): $CancellablePromise<model$0.Document[] | null> {
+    return $Call.ByID(309062578, projectID);
+}
+
 export function ListRevisions(documentID: string): $CancellablePromise<model$0.Revision[] | null> {
     return $Call.ByID(985165343, documentID);
 }

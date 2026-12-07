@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"edzet/internal/model"
 	"edzet/internal/store"
@@ -39,6 +40,12 @@ type Workspace struct {
 	files          *fileChanges
 	// htmlDesign reports whether the HTML Design plugin is on. See design.go.
 	htmlDesign func() bool
+	// snapshot is the vault as the last sync found it, guarded by vaultMu.
+	// changes counts published workspace changes, and vaultSyncs the sync
+	// transactions the background scan ran. See vault_scan.go.
+	snapshot   *vaultSnapshot
+	changes    atomic.Uint64
+	vaultSyncs int
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
@@ -56,7 +63,14 @@ func addID(ids *[]string, id string) {
 	}
 }
 
+// emit publishes a change made through the app. The next background scan
+// then checks the vault against the database again.
 func (w *Workspace) emit(event changeSet) {
+	w.changes.Add(1)
+	w.publish(event)
+}
+
+func (w *Workspace) publish(event changeSet) {
 	if w.events != nil {
 		w.events.Publish(event.WorkspaceChangedEvent)
 	}

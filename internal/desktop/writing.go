@@ -16,6 +16,12 @@ func (s *WritingService) ListDocuments(ctx context.Context, projectID string, fo
 	return s.workspace.ListDocuments(ctx, projectID, folderID)
 }
 
+// ListProjectDocuments lists the root documents and every folder's documents
+// of a project in one call, in sidebar order.
+func (s *WritingService) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
+	return s.workspace.ListProjectDocuments(ctx, projectID)
+}
+
 func (s *WritingService) GetDocument(ctx context.Context, id string) (model.Document, error) {
 	return s.workspace.GetDocument(ctx, id)
 }

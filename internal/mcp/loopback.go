@@ -19,20 +19,32 @@ import (
 
 const requestTimeout = 25 * time.Second
 
+// modeHandlers serves one catalog in both modes. AI runs use Search Mode, so
+// the flat Full Mode server is only built when a request asks for it.
 type modeHandlers struct {
-	search http.Handler
-	full   http.Handler
+	search   http.Handler
+	cat      *toolCatalog
+	observe  func(*sdk.Server)
+	fullOnce sync.Once
+	full     http.Handler
 }
 
-func (h modeHandlers) forMode(mode CatalogMode) http.Handler {
-	if mode == ModeFull {
-		return h.full
+func (h *modeHandlers) forMode(mode CatalogMode) http.Handler {
+	if mode != ModeFull {
+		return h.search
 	}
-	return h.search
+	h.fullOnce.Do(func() {
+		server := serverFromCatalog(h.cat, ModeFull)
+		if h.observe != nil {
+			h.observe(server)
+		}
+		h.full = httpHandler(server)
+	})
+	return h.full
 }
 
 type capability struct {
-	handlers modeHandlers
+	handlers *modeHandlers
 	ctx      context.Context
 }
 
@@ -43,16 +55,21 @@ type Loopback struct {
 	exports   *app.Exports
 	plugins   *plugins.Manager
 	skills    *skills.Manager
-	root      modeHandlers
+	root      *modeHandlers
 	// rootCatalog serves the owner token. rootDesign is the HTML Design state
 	// the root servers were built with; they are rebuilt when it flips so a
 	// full catalog never lists a turned-off plugin's tools.
 	rootCatalog *toolCatalog
 	rootDesign  bool
-	server      *http.Server
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	runs        map[string]capability
+	// readOnlyCatalog is the shared catalog of read-only runs without
+	// attachments. Catalogs are immutable once built, so runs share them and
+	// keep only their own servers, token and activity observer.
+	readOnlyOnce    sync.Once
+	readOnlyCatalog *toolCatalog
+	server          *http.Server
+	cancel          context.CancelFunc
+	mu              sync.Mutex
+	runs            map[string]capability
 }
 
 func httpHandler(server *sdk.Server) http.Handler {
@@ -60,17 +77,27 @@ func httpHandler(server *sdk.Server) http.Handler {
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
 
-func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) modeHandlers {
+func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers {
 	searchServer := serverFromCatalog(cat, ModeSearch)
-	fullServer := serverFromCatalog(cat, ModeFull)
 	if observe != nil {
 		observe(searchServer)
-		observe(fullServer)
 	}
-	return modeHandlers{
-		search: httpHandler(searchServer),
-		full:   httpHandler(fullServer),
+	return &modeHandlers{search: httpHandler(searchServer), cat: cat, observe: observe}
+}
+
+// runCatalog returns the catalog of one AI run. Only a run with attachments
+// needs its own, for edzet_read_attachment.
+func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
+	if len(files) != 0 {
+		return buildCatalog(l.workspace, l.exports, l.plugins, l.skills, files, readOnly)
 	}
+	if !readOnly {
+		return l.rootCatalog
+	}
+	l.readOnlyOnce.Do(func() {
+		l.readOnlyCatalog = buildCatalog(l.workspace, l.exports, l.plugins, l.skills, nil, true)
+	})
+	return l.readOnlyCatalog
 }
 
 func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager) (*Loopback, error) {
@@ -103,13 +130,13 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.AttachedFile, emit func(ai.Event)) (ai.Access, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
-	cat := buildCatalog(l.workspace, l.exports, l.plugins, l.skills, files, readOnly)
+	cat := l.runCatalog(readOnly, files)
 	redact := ai.TextRedactor(l.Token, token)
-	handlers := newModeHandlers(cat, func(s *sdk.Server) {
-		if emit != nil {
-			observeTools(s, emit, redact)
-		}
-	})
+	var observe func(*sdk.Server)
+	if emit != nil {
+		observe = func(s *sdk.Server) { observeTools(s, emit, redact) }
+	}
+	handlers := newModeHandlers(cat, observe)
 	l.mu.Lock()
 	l.runs[token] = capability{handlers: handlers, ctx: ctx}
 	l.mu.Unlock()
@@ -160,7 +187,7 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		l.mu.Unlock()
-		if selected.handlers.search == nil || selected.ctx.Err() != nil {
+		if selected.handlers == nil || selected.ctx.Err() != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -175,7 +202,7 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // rootHandlers returns the owner's servers, rebuilt if HTML Design was toggled.
-func (l *Loopback) rootHandlers() modeHandlers {
+func (l *Loopback) rootHandlers() *modeHandlers {
 	design := l.plugins.HTMLDesignEnabled()
 	l.mu.Lock()
 	defer l.mu.Unlock()

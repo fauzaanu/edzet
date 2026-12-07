@@ -161,8 +161,40 @@ export function stripMarkdownPreview(source: string, limit = 450): string {
     .slice(0, limit)
 }
 
+/**
+ * Reference link definitions (`[id]: url`) in a stretch of Markdown. Only the
+ * block pass runs: definitions are block-level, so inline text is never parsed.
+ */
 export function markdownReferences(text: string): Links | undefined {
-  if (/^ {0,3}\[[^\n]+\]:/m.test(text)) return markdown.lexer(text).links
+  if (!/^ {0,3}\[[^\n]+\]:/m.test(text)) return undefined
+  const lexer = new Lexer({ ...markdown.defaults })
+  lexer.blockTokens(text.replace(/\r\n?/g, '\n'), [])
+  return lexer.tokens.links
+}
+
+/**
+ * Joins the definitions of consecutive stretches of one document, the first
+ * definition of an id winning as it does in a single parse. Returns `previous`
+ * itself when nothing changed, so blocks parsed against it stay memoized while
+ * the writer types elsewhere.
+ */
+export function mergeReferences(previous: Links | undefined, parts: (Links | undefined)[]): Links | undefined {
+  let merged: Links | undefined
+  for (const part of parts) {
+    if (!part) continue
+    for (const id in part) {
+      merged ??= {}
+      merged[id] ??= part[id]
+    }
+  }
+  if (!merged || !previous) return merged
+  const ids = Object.keys(merged)
+  if (ids.length !== Object.keys(previous).length) return merged
+  for (const id of ids) {
+    const before = previous[id]
+    if (!before || before.href !== merged[id].href || before.title !== merged[id].title) return merged
+  }
+  return previous
 }
 
 // A figure, optionally signed, with a currency or a short unit: 4,120 · 18% · 22 min · $1.5k.
@@ -201,18 +233,108 @@ export function markdownBlocks(text: string, links?: Links) {
 
 export type OutlineHeading = { start: number; depth: number; label: string }
 
+const OUTLINE_HEADING = /^ {0,3}#{1,3}(?:[ \t]|$)/u
+const outlineParser = new Parser(markdown.defaults)
+
+function outlineLabel(heading: Tokens.Heading): string {
+  return outlineParser.parseInline(heading.tokens, outlineParser.textRenderer).trim() || '#'.repeat(heading.depth)
+}
+
 export function markdownOutline(text: string): OutlineHeading[] {
-  const parser = new Parser(markdown.defaults)
   return markdownBlocks(text).flatMap(({ token, start, raw }) => {
-    if (token.type !== 'heading' || !/^ {0,3}#{1,3}(?:[ \t]|$)/u.test(raw)) return []
+    if (token.type !== 'heading' || !OUTLINE_HEADING.test(raw)) return []
     const heading = token as Tokens.Heading
-    return [{ start, depth: heading.depth,
-      label: parser.parseInline(heading.tokens, parser.textRenderer).trim() || '#'.repeat(heading.depth) }]
+    return [{ start, depth: heading.depth, label: outlineLabel(heading) }]
   })
 }
 
+/** Whether a stretch of Markdown can hold an outline heading at all. */
+export function mayHoldHeading(text: string): boolean {
+  return /^ {0,3}#{1,3}(?:[ \t]|$)/mu.test(text)
+}
+
+// A heading's label, kept for as long as its parsed block lives.
+const outlineLabels = new WeakMap<Token, string>()
+
+/**
+ * The outline of blocks that are already parsed, with `shift` added to each
+ * offset. Nothing is parsed again and each label is worked out once per block,
+ * so the outline costs nothing while the writer types in another block.
+ */
+export function blockOutline(blocks: readonly { start: number; raw: string; token: Token }[], shift = 0): OutlineHeading[] {
+  const headings: OutlineHeading[] = []
+  for (const { token, start, raw } of blocks) {
+    if (token.type !== 'heading' || !OUTLINE_HEADING.test(raw)) continue
+    let label = outlineLabels.get(token)
+    if (label === undefined) outlineLabels.set(token, label = outlineLabel(token as Tokens.Heading))
+    headings.push({ start: start + shift, depth: (token as Tokens.Heading).depth, label })
+  }
+  return headings
+}
+
+type RenderOptions = typeof markdown.defaults & { async: false; renderer: MarkdownRenderer }
+
+// One renderer and options object per direction and media mode. A renderer
+// keeps no state between renders: list() restores listDepth in a finally.
+const renderers = new Map<string, RenderOptions>()
+
+function renderOptions(direction: MarkdownDirection, vaultMedia: boolean): RenderOptions {
+  const key = direction + (vaultMedia ? ':media' : ':plain')
+  let options = renderers.get(key)
+  if (!options) {
+    options = { ...markdown.defaults, async: false, gfm: true, breaks: true, renderer: new MarkdownRenderer(direction, vaultMedia) }
+    renderers.set(key, options)
+  }
+  return options
+}
+
+// Rendered HTML of whole strings, most recently used last. Chat messages and
+// previews render the same text again whenever the view updates.
+const CACHE_ENTRIES = 256
+const CACHE_TEXT_LIMIT = 32_000
+const CACHE_CHARACTERS = 2_000_000
+const rendered = new Map<string, string>()
+let renderedCharacters = 0
+
+// Rendered HTML of parsed blocks, which the editor keeps while their source is unchanged.
+const renderedTokens = new WeakMap<Token, Map<string, string>>()
+
+/** Entries and characters held by the render cache, for tests. */
+export function markdownCacheSize() {
+  return { entries: rendered.size, characters: renderedCharacters }
+}
+
+export function clearMarkdownCache() {
+  rendered.clear()
+  renderedCharacters = 0
+}
+
 export function renderMarkdown(text: string, direction: MarkdownDirection, vaultMedia = false, token?: Token): string {
-  const options = { ...markdown.defaults, async: false as const, gfm: true, breaks: true,
-    renderer: new MarkdownRenderer(direction, vaultMedia) }
-  return token ? markdown.parser([token], options) : markdown.parse(text, options)
+  const options = renderOptions(direction, vaultMedia)
+  if (token) {
+    const mode = direction + (vaultMedia ? ':media' : ':plain')
+    let byMode = renderedTokens.get(token)
+    if (!byMode) renderedTokens.set(token, byMode = new Map())
+    let html = byMode.get(mode)
+    if (html === undefined) byMode.set(mode, html = markdown.parser([token], options))
+    return html
+  }
+  if (text.length > CACHE_TEXT_LIMIT) return markdown.parse(text, options)
+  const key = direction + (vaultMedia ? ':1:' : ':0:') + text
+  const hit = rendered.get(key)
+  if (hit !== undefined) {
+    // Move to the end so the least recently used entry is evicted first.
+    rendered.delete(key)
+    rendered.set(key, hit)
+    return hit
+  }
+  const html = markdown.parse(text, options)
+  rendered.set(key, html)
+  renderedCharacters += key.length + html.length
+  for (const [oldest, value] of rendered) {
+    if (rendered.size <= CACHE_ENTRIES && renderedCharacters <= CACHE_CHARACTERS) break
+    rendered.delete(oldest)
+    renderedCharacters -= oldest.length + value.length
+  }
+  return html
 }

@@ -99,17 +99,33 @@ func (m *Manager) Tools() []Tool {
 	catalog := slices.Clone(m.tools)
 	m.toolMu.Unlock()
 	result := []Tool{}
+	if len(catalog) == 0 {
+		return result
+	}
+	enabled := m.enabledIDs()
 	for _, tool := range catalog {
-		if _, enabled := m.enabled(tool.PluginID); enabled {
+		if enabled[tool.PluginID] {
 			result = append(result, tool)
 		}
 	}
 	return result
 }
 
+// hasTool reports whether an enabled plugin exposes the tool right now.
+func (m *Manager) hasTool(pluginID, name string) bool {
+	m.toolMu.Lock()
+	registered := slices.ContainsFunc(m.tools, func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name })
+	m.toolMu.Unlock()
+	if !registered {
+		return false
+	}
+	_, enabled := m.enabled(pluginID)
+	return enabled
+}
+
 // CallTool runs a plugin tool in the webview and waits for its JSON result.
 func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments map[string]any) (any, error) {
-	if !slices.ContainsFunc(m.Tools(), func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name }) {
+	if !m.hasTool(pluginID, name) {
 		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call edzet_list_plugin_tools for the current tools")
 	}
 	if arguments == nil {

@@ -31,22 +31,32 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 	if limit == 0 {
 		limit = DefaultSearchLimit
 	}
-	// SQLite's lower() folds ASCII only, so it narrows the rows and Go applies
-	// full Unicode case folding to confirm each match and build the snippet.
-	needle := strings.ToLower(query)
-	folds := strings.ContainsFunc(query, func(r rune) bool { return r > unicode.MaxASCII && unicode.SimpleFold(r) != r })
-	rows, err := list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+` FROM visible_documents
-		WHERE (? = '' OR project_id = ?) AND (? IS NULL OR folder_id = ?)
-		AND (instr(lower(title), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0 OR ?)
-		ORDER BY updated_at DESC, id`, projectID, projectID, folderID, folderID, query, query, folds)
-	if err != nil {
-		return nil, err
+	// The index holds the folded title and body, so the folded query is a
+	// plain substring of what is indexed. Three or more characters use the
+	// trigram index; shorter queries scan the folded text, which trigrams
+	// cannot serve. Either way only matching rows reach Go.
+	needle := foldCase(query)
+	filter, argument := "documents_fts MATCH ?", `"`+strings.ReplaceAll(needle, `"`, `""`)+`"`
+	if utf8.RuneCountInString(needle) < 3 || strings.ContainsRune(needle, 0) {
+		filter, argument = "(instr(f.title, ?1) > 0 OR instr(f.body, ?1) > 0)", needle
 	}
+	rows, err := s.reader().QueryContext(ctx, visibleDocuments+searchColumns+filter+`
+		AND (?2 = '' OR d.project_id = ?2) AND (?3 IS NULL OR d.folder_id = ?3)
+		ORDER BY d.updated_at DESC, d.id`, argument, projectID, folderID)
+	if err != nil {
+		return nil, classify(err)
+	}
+	defer rows.Close()
 	titled := make([]model.DocumentMatch, 0, limit)
 	bodied := make([]model.DocumentMatch, 0, limit)
-	for _, row := range rows {
-		match, ok := matchDocument(row, needle)
-		if !ok {
+	for rows.Next() && len(titled) < limit {
+		var match model.DocumentMatch
+		var body, foldedTitle, foldedBody string
+		if err := rows.Scan(&match.ID, &match.ProjectID, &match.FolderID, &match.Kind, &match.Title, &match.Version,
+			&match.UpdatedAt, &body, &foldedTitle, &foldedBody); err != nil {
+			return nil, classify(err)
+		}
+		if !matchDocument(&match, body, foldedTitle, foldedBody, needle) {
 			continue
 		}
 		if match.TitleMatch {
@@ -54,9 +64,9 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 		} else {
 			bodied = append(bodied, match)
 		}
-		if len(titled) >= limit {
-			break
-		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, classify(err)
 	}
 	results := append(titled, bodied...)
 	if len(results) > limit {
@@ -65,39 +75,56 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 	return results, nil
 }
 
-func matchDocument(d model.Document, needle string) (model.DocumentMatch, bool) {
-	title := strings.ToLower(d.Title)
-	body := strings.ToLower(d.Body)
-	match := model.DocumentMatch{ID: d.ID, ProjectID: d.ProjectID, FolderID: d.FolderID, Kind: d.Kind,
-		Title: d.Title, Version: d.Version, UpdatedAt: d.UpdatedAt,
-		TitleMatch: strings.Contains(title, needle), Matches: strings.Count(title, needle) + strings.Count(body, needle)}
-	first := strings.Index(body, needle)
+// searchColumns selects only what a match needs, and the folded text from
+// the index so it is not folded again. The join on both rowid and id drops an
+// index row that no longer belongs to its document.
+const searchColumns = `SELECT d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at, d.body, f.title, f.body
+	FROM documents_fts f JOIN documents x ON x.rowid = f.rowid AND x.id = f.id
+	JOIN visible_documents d ON d.id = x.id WHERE `
+
+// matchDocument confirms the match in the folded text and fills in the
+// counts and the snippet.
+func matchDocument(match *model.DocumentMatch, body, foldedTitle, foldedBody, needle string) bool {
+	match.TitleMatch = strings.Contains(foldedTitle, needle)
+	first := strings.Index(foldedBody, needle)
 	match.BodyMatch = first >= 0
 	if !match.TitleMatch && !match.BodyMatch {
-		return match, false
+		return false
 	}
-	match.Snippet = snippet(d.Body, body, first, len(needle))
-	return match, true
+	match.Matches = strings.Count(foldedTitle, needle) + strings.Count(foldedBody, needle)
+	match.Snippet = snippet(body, foldedBody, first, len(needle))
+	return true
 }
 
 // snippet returns about snippetRunes runes of original text around the match.
-// lowered must be strings.ToLower(text); offsets map back by rune count, which
-// ToLower preserves for the scripts Edzet writes.
-func snippet(text, lowered string, at, size int) string {
-	runes := []rune(text)
-	start, end := 0, min(len(runes), snippetRunes)
-	if at >= 0 && utf8.RuneCountInString(lowered) == len(runes) {
-		hit := utf8.RuneCountInString(lowered[:at])
-		width := utf8.RuneCountInString(lowered[at : at+size])
+// folded must be foldCase(text); offsets map back by rune count, which folding
+// preserves for the scripts Edzet writes. Only the window is copied.
+func snippet(text, folded string, at, size int) string {
+	total := utf8.RuneCountInString(text)
+	start, end := 0, min(total, snippetRunes)
+	if at >= 0 && utf8.RuneCountInString(folded) == total {
+		hit := utf8.RuneCountInString(folded[:at])
+		width := utf8.RuneCountInString(folded[at : at+size])
 		start = max(0, hit-snippetRunes/3)
-		end = min(len(runes), max(start+snippetRunes, hit+width))
+		end = min(total, max(start+snippetRunes, hit+width))
 	}
-	out := strings.Join(strings.FieldsFunc(string(runes[start:end]), unicode.IsSpace), " ")
+	from := runeOffset(text, 0, start)
+	to := runeOffset(text, from, end-start)
+	out := strings.Join(strings.FieldsFunc(text[from:to], unicode.IsSpace), " ")
 	if start > 0 {
 		out = "…" + out
 	}
-	if end < len(runes) {
+	if end < total {
 		out += "…"
 	}
 	return out
+}
+
+// runeOffset returns the byte offset count runes after byte offset from.
+func runeOffset(text string, from, count int) int {
+	for ; count > 0 && from < len(text); count-- {
+		_, width := utf8.DecodeRuneInString(text[from:])
+		from += width
+	}
+	return from
 }

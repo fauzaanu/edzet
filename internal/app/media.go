@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,14 +85,18 @@ func (w *Workspace) ListMedia(ctx context.Context) ([]model.MediaItem, error) {
 	if err != nil {
 		return nil, vaultFailure(err)
 	}
-	documents, err := w.projectDocuments(ctx, project)
+	paths := make([]string, len(files))
+	for i, file := range files {
+		paths[i] = file.Path
+	}
+	users, err := w.mediaUsers(ctx, project, paths)
 	if err != nil {
 		return nil, err
 	}
 	items := make([]model.MediaItem, 0, len(files))
-	for _, file := range files {
+	for i, file := range files {
 		item := model.MediaItem{Path: file.Path, Name: file.Name, Size: file.Size, Kind: file.Kind, MIME: file.MIME,
-			ModifiedAt: file.ModTime.UTC().Format(time.RFC3339), DocumentIDs: mediaUsers(file.Path, documents)}
+			ModifiedAt: file.ModTime.UTC().Format(time.RFC3339), DocumentIDs: users[i]}
 		item.Orphan = len(item.DocumentIDs) == 0
 		items = append(items, item)
 	}
@@ -113,12 +118,13 @@ func (w *Workspace) DeleteMedia(ctx context.Context, path string, force bool) er
 	}
 	defer disk.Close()
 	if !force {
-		documents, err := w.projectDocuments(ctx, project)
+		// SQLite checks the bodies; none is loaded to delete one file.
+		users, err := w.store.CountDocumentsContaining(ctx, project, vault.MediaReferences(path))
 		if err != nil {
 			return err
 		}
-		if users := mediaUsers(path, documents); len(users) > 0 {
-			return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("%s is used by %d document(s); confirm to delete it anyway", path, len(users))}
+		if users > 0 {
+			return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("%s is used by %d document(s); confirm to delete it anyway", path, users)}
 		}
 	}
 	if err := disk.DeleteMedia(path); err != nil {
@@ -133,35 +139,60 @@ func (w *Workspace) DeleteMedia(ctx context.Context, path string, force bool) er
 	return nil
 }
 
-func (w *Workspace) projectDocuments(ctx context.Context, project string) ([]model.Document, error) {
-	documents, err := w.store.ListDocuments(ctx, project, nil)
-	if err != nil {
-		return nil, err
-	}
-	folders, err := w.store.ListFolders(ctx, project, nil)
-	if err != nil {
-		return nil, err
-	}
-	for _, folder := range folders {
-		inside, err := w.store.ListDocuments(ctx, project, &folder.ID)
-		if err != nil {
-			return nil, err
-		}
-		documents = append(documents, inside...)
-	}
-	return documents, nil
-}
+// mediaMarker starts every spelling of a media reference.
+const mediaMarker = vault.MediaDir + "/"
 
-func mediaUsers(path string, documents []model.Document) []string {
-	forms := vault.MediaReferences(path)
-	users := []string{}
-	for _, document := range documents {
-		for _, form := range forms {
-			if strings.Contains(document.Body, form) {
-				users = append(users, document.ID)
-				break
+// mediaUsers returns, for each media path, the ids of the documents whose
+// Markdown references it, in sidebar order. One query loads only the bodies
+// that mention the assets folder, and each body is read once: every place it
+// names the assets folder is looked up among the spellings of all the files.
+func (w *Workspace) mediaUsers(ctx context.Context, project string, paths []string) ([][]string, error) {
+	users := make([][]string, len(paths))
+	for i := range users {
+		users[i] = []string{}
+	}
+	if len(paths) == 0 {
+		return users, nil
+	}
+	spellings := map[string][]int{} // reference spelling -> the files it names
+	var lengths []int
+	for i, path := range paths {
+		for _, form := range vault.MediaReferences(path) {
+			if !strings.HasPrefix(form, mediaMarker) {
+				return nil, invalid("media path must be inside %s", mediaMarker)
+			}
+			if _, seen := spellings[form]; !seen && !slices.Contains(lengths, len(form)) {
+				lengths = append(lengths, len(form))
+			}
+			if !slices.Contains(spellings[form], i) {
+				spellings[form] = append(spellings[form], i)
 			}
 		}
 	}
-	return users
+	documents, err := w.store.ListDocumentBodies(ctx, project, mediaMarker)
+	if err != nil {
+		return nil, err
+	}
+	for _, document := range documents {
+		body := document.Body
+		for at := strings.Index(body, mediaMarker); at >= 0; {
+			rest := body[at:]
+			for _, length := range lengths {
+				if length > len(rest) {
+					continue
+				}
+				for _, file := range spellings[rest[:length]] {
+					if list := users[file]; len(list) == 0 || list[len(list)-1] != document.ID {
+						users[file] = append(list, document.ID)
+					}
+				}
+			}
+			next := strings.Index(rest[1:], mediaMarker)
+			if next < 0 {
+				break
+			}
+			at += next + 1
+		}
+	}
+	return users, nil
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"edzet/internal/legacy"
 	"edzet/internal/model"
@@ -21,6 +22,10 @@ const (
 	stateFileName = "skills-state.json"
 	userSkillsDir = "skills"
 	maxListed     = 200
+	// scanTTL bounds how long a disk scan is reused. Edits made through the
+	// manager, and skill folders added or removed by hand, show at once; an
+	// edit made by hand inside an existing skill folder shows within scanTTL.
+	scanTTL = 3 * time.Second
 )
 
 // Source identifies where a skill is loaded from.
@@ -118,6 +123,79 @@ type Manager struct {
 	// hidden leaves out bundled skills that belong to a turned-off feature,
 	// such as document-designer while the HTML Design plugin is off.
 	hidden func(name string) bool
+	// scan is the last scan of the user and vault skill folders, reused by
+	// List and EnabledSkills so a prompt build does not walk the disk.
+	scan *diskScan
+	now  func() time.Time
+}
+
+// diskScan is one scan of the user and vault skill folders, in the order
+// they override each other (later entries win).
+type diskScan struct {
+	vaultRoot string
+	at        time.Time
+	stamps    []dirStamp
+	entries   []resolvedEntry
+}
+
+// dirStamp records a skills folder as the scan found it. Adding or removing
+// a skill folder changes the parent's modification time.
+type dirStamp struct {
+	path    string
+	exists  bool
+	mode    os.FileMode
+	modTime time.Time
+}
+
+func stampDir(path string) dirStamp {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return dirStamp{path: path}
+	}
+	return dirStamp{path: path, exists: true, mode: info.Mode(), modTime: info.ModTime()}
+}
+
+func (m *Manager) invalidateLocked() { m.scan = nil }
+
+func (m *Manager) currentVaultRoot() string {
+	if m.vaultRoot == nil {
+		return ""
+	}
+	return strings.TrimSpace(m.vaultRoot())
+}
+
+// diskEntriesLocked returns the user and vault skills, lowest precedence
+// first, from the cached scan while it is fresh.
+func (m *Manager) diskEntriesLocked() []resolvedEntry {
+	vaultRoot := m.currentVaultRoot()
+	now := time.Now()
+	if m.now != nil {
+		now = m.now()
+	}
+	if scan := m.scan; scan != nil && scan.vaultRoot == vaultRoot {
+		age := now.Sub(scan.at)
+		fresh := age >= 0 && age < scanTTL
+		for i := 0; fresh && i < len(scan.stamps); i++ {
+			fresh = stampDir(scan.stamps[i].path) == scan.stamps[i]
+		}
+		if fresh {
+			return scan.entries
+		}
+	}
+	userDir := filepath.Join(m.dataDir, userSkillsDir)
+	scan := &diskScan{vaultRoot: vaultRoot, at: now, stamps: []dirStamp{stampDir(userDir)}}
+	if vaultRoot != "" {
+		for _, meta := range []string{".edzet", legacy.VaultDir} {
+			scan.stamps = append(scan.stamps,
+				stampDir(filepath.Join(vaultRoot, meta)), stampDir(filepath.Join(vaultRoot, meta, "skills")))
+		}
+	}
+	scan.entries = scanDiskSkills(userDir, SourceUser, true)
+	for _, vaultSkillsDir := range slices.Backward(m.vaultSkillsDirs()) {
+		scan.entries = append(scan.entries, scanDiskSkills(vaultSkillsDir, SourceVault, false)...)
+	}
+	m.scan = scan
+	return scan.entries
 }
 
 // SetHidden leaves out the bundled skills for which hidden returns true. A
@@ -127,6 +205,7 @@ func (m *Manager) SetHidden(hidden func(name string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hidden = hidden
+	m.invalidateLocked()
 }
 
 func (m *Manager) hiddenLocked(name string) bool { return m.hidden != nil && m.hidden(name) }
@@ -243,6 +322,7 @@ func (m *Manager) Toggle(name string, enabled bool) (Skill, error) {
 		m.mu.Unlock()
 		return Skill{}, failure(model.ErrNotFound, "skill not found")
 	}
+	m.invalidateLocked()
 	if enabled {
 		delete(m.disabled, name)
 	} else {
@@ -269,6 +349,7 @@ func (m *Manager) Create(in CreateInput) (SkillDetail, error) {
 		m.mu.Unlock()
 		return SkillDetail{}, err
 	}
+	m.invalidateLocked()
 	userDir := filepath.Join(m.dataDir, userSkillsDir)
 	if err := os.MkdirAll(userDir, 0755); err != nil {
 		m.mu.Unlock()
@@ -324,6 +405,7 @@ func (m *Manager) Update(in UpdateInput) (SkillDetail, error) {
 		m.mu.Unlock()
 		return SkillDetail{}, err
 	}
+	m.invalidateLocked()
 	userDir := filepath.Join(m.dataDir, userSkillsDir)
 	existing, ok := loadDiskSkill(userDir, in.Name, SourceUser, true, !m.disabled[in.Name])
 	if !ok {
@@ -411,6 +493,7 @@ func (m *Manager) Delete(name string) error {
 		m.mu.Unlock()
 		return err
 	}
+	m.invalidateLocked()
 	userDir := filepath.Join(m.dataDir, userSkillsDir)
 	if _, ok := loadDiskSkill(userDir, name, SourceUser, true, true); !ok {
 		if resolved, found := m.resolveOneLocked(name); found && resolved.skill.Source != SourceUser {
@@ -449,6 +532,7 @@ func (m *Manager) Delete(name string) error {
 func (m *Manager) Reload() ([]Skill, error) {
 	m.mu.Lock()
 	m.stateLoaded = false
+	m.invalidateLocked()
 	if err := m.ensureStateLocked(); err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -567,17 +651,12 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 		}
 	}
 
-	// 2. User skills (<dataDir>/skills/).
-	userDir := filepath.Join(m.dataDir, userSkillsDir)
-	for _, entry := range scanDiskSkills(userDir, SourceUser, true, m.disabled) {
+	// 2. User skills (<dataDir>/skills/), then 3. vault skills
+	// (<vaultRoot>/.edzet/skills/, plus the earlier folder). The scan is
+	// shared, so the enabled state is applied to a copy.
+	for _, entry := range m.diskEntriesLocked() {
+		entry.skill.Enabled = !m.disabled[entry.skill.Name]
 		byName[entry.skill.Name] = entry
-	}
-
-	// 3. Vault skills (<vaultRoot>/.edzet/skills/, plus the earlier folder).
-	for _, vaultSkillsDir := range slices.Backward(m.vaultSkillsDirs()) {
-		for _, entry := range scanDiskSkills(vaultSkillsDir, SourceVault, false, m.disabled) {
-			byName[entry.skill.Name] = entry
-		}
 	}
 
 	out := make([]resolvedEntry, 0, len(byName))
@@ -668,12 +747,18 @@ func safeVaultSkillsDir(vaultPath, meta string) (string, bool) {
 	return filepath.Join(vaultPath, meta, "skills"), true
 }
 
-func scanDiskSkills(baseDir string, source Source, editable bool, disabled map[string]bool) []resolvedEntry {
+// scanDiskSkills loads every skill folder in baseDir through one os.Root.
+func scanDiskSkills(baseDir string, source Source, editable bool) []resolvedEntry {
 	info, err := os.Lstat(baseDir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil
 	}
-	dirEntries, err := os.ReadDir(baseDir)
+	baseRoot, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return nil
+	}
+	defer baseRoot.Close()
+	dirEntries, err := fs.ReadDir(baseRoot.FS(), ".")
 	if err != nil {
 		return nil
 	}
@@ -686,7 +771,7 @@ func scanDiskSkills(baseDir string, source Source, editable bool, disabled map[s
 		if !ValidName(name) || !de.IsDir() || de.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		if entry, ok := loadDiskSkill(baseDir, name, source, editable, !disabled[name]); ok {
+		if entry, ok := loadDiskSkillFromRoot(baseRoot, baseDir, name, source, editable, true); ok {
 			results = append(results, entry)
 		}
 	}
@@ -702,6 +787,15 @@ func loadDiskSkill(baseDir, name string, source Source, editable, enabled bool) 
 		return resolvedEntry{}, false
 	}
 	defer baseRoot.Close()
+	return loadDiskSkillFromRoot(baseRoot, baseDir, name, source, editable, enabled)
+}
+
+// loadDiskSkillFromRoot loads one skill folder confined to baseRoot, the
+// opened baseDir.
+func loadDiskSkillFromRoot(baseRoot *os.Root, baseDir, name string, source Source, editable, enabled bool) (resolvedEntry, bool) {
+	if !ValidName(name) {
+		return resolvedEntry{}, false
+	}
 	info, err := baseRoot.Lstat(name)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return resolvedEntry{}, false

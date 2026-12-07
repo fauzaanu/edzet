@@ -4,8 +4,10 @@ package convert
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,19 +17,14 @@ import (
 )
 
 func legacyDocument(ctx context.Context, extension string, data []byte) (string, error) {
+	var parts map[string]*zip.File
 	if extension == ".odt" {
-		parts, err := archiveParts(data)
-		if err != nil {
+		var err error
+		if parts, err = archiveParts(data); err != nil {
 			return "", err
 		}
 		if parts["content.xml"] == nil {
 			return "", fmt.Errorf("ODT is missing its document content")
-		}
-		// Rebuild from verified entries so textutil reads the same names and
-		// bytes we validated, including when local ZIP headers disagree.
-		data, err = verifiedODT(parts)
-		if err != nil {
-			return "", err
 		}
 	}
 	dir, err := os.MkdirTemp("", "edzet-import-")
@@ -37,7 +34,7 @@ func legacyDocument(ctx context.Context, extension string, data []byte) (string,
 	defer os.Remove(dir)
 	source := filepath.Join(dir, "document"+extension)
 	defer os.Remove(source)
-	if err := os.WriteFile(source, data, 0600); err != nil {
+	if err := writeSource(source, data, parts); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -59,16 +56,37 @@ func legacyDocument(ctx context.Context, extension string, data []byte) (string,
 	return htmlMarkdown(out.buffer.Bytes())
 }
 
-func verifiedODT(parts map[string]*zip.File) ([]byte, error) {
-	var data bytes.Buffer
-	writer := zip.NewWriter(&data)
-	copyPart := func(entry *zip.File, method uint16) error {
+// writeSource writes the document textutil will read to an owner-only file.
+func writeSource(source string, data []byte, parts map[string]*zip.File) error {
+	file, err := os.OpenFile(source, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if parts == nil {
+		_, err = file.Write(data)
+	} else {
+		// Rebuild from verified entries so textutil reads the same names and
+		// bytes we validated, including when local ZIP headers disagree.
+		buffered := bufio.NewWriterSize(file, 64<<10)
+		if err = writeVerifiedODT(buffered, parts); err == nil {
+			err = buffered.Flush()
+		}
+	}
+	return errors.Join(err, file.Close())
+}
+
+// writeVerifiedODT streams the verified entries to dst as a new archive.
+// Entries are stored, not deflated: textutil reads the file once and it is
+// then deleted, so compressing it again would only cost time.
+func writeVerifiedODT(dst io.Writer, parts map[string]*zip.File) error {
+	writer := zip.NewWriter(dst)
+	copyPart := func(entry *zip.File) error {
 		reader, err := entry.Open()
 		if err != nil {
 			return err
 		}
 		defer reader.Close()
-		target, err := writer.CreateHeader(&zip.FileHeader{Name: entry.Name, Method: method})
+		target, err := writer.CreateHeader(&zip.FileHeader{Name: entry.Name, Method: zip.Store})
 		if err != nil {
 			return err
 		}
@@ -79,22 +97,19 @@ func verifiedODT(parts map[string]*zip.File) ([]byte, error) {
 		return nil
 	}
 	if mimetype := parts["mimetype"]; mimetype != nil && mimetype.Mode().IsRegular() {
-		if err := copyPart(mimetype, zip.Store); err != nil {
-			return nil, err
+		if err := copyPart(mimetype); err != nil {
+			return err
 		}
 	}
 	for name, entry := range parts {
 		if name == "mimetype" || entry.Mode().IsDir() {
 			continue
 		}
-		if err := copyPart(entry, zip.Deflate); err != nil {
-			return nil, err
+		if err := copyPart(entry); err != nil {
+			return err
 		}
 	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
-	return data.Bytes(), nil
+	return writer.Close()
 }
 
 type limitedOutput struct{ buffer bytes.Buffer }

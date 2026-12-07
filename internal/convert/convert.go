@@ -108,18 +108,50 @@ func archiveParts(data []byte) (map[string]*zip.File, error) {
 	return parts, nil
 }
 
-func partBytes(entry *zip.File) ([]byte, error) {
-	if entry == nil || !entry.Mode().IsRegular() {
+// openPart opens a regular archive entry whose declared size archiveParts
+// has already checked against the archive limit.
+func openPart(entry *zip.File) (io.ReadCloser, error) {
+	if entry == nil || !entry.Mode().IsRegular() || entry.UncompressedSize64 > maxArchiveBytes {
 		return nil, fmt.Errorf("missing document archive part")
 	}
-	r, err := entry.Open()
+	return entry.Open()
+}
+
+// partBytes reads an entry into one buffer of its declared size and rejects
+// an entry that expands to fewer or more bytes.
+func partBytes(entry *zip.File) ([]byte, error) {
+	r, err := openPart(entry)
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	data, err := io.ReadAll(io.LimitReader(r, int64(entry.UncompressedSize64)+1))
-	if err != nil || uint64(len(data)) != entry.UncompressedSize64 {
+	data := make([]byte, entry.UncompressedSize64)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, fmt.Errorf("invalid expanded document archive entry")
+	}
+	// The archive reader reports a wrong size or checksum at the end.
+	if n, err := r.Read(make([]byte, 1)); n != 0 || err != io.EOF {
 		return nil, fmt.Errorf("invalid expanded document archive entry")
 	}
 	return data, nil
+}
+
+// countingReader passes through at most limit bytes and counts them, so a
+// streamed entry can be held to its declared size without buffering it.
+type countingReader struct {
+	reader io.Reader
+	limit  int64
+	read   int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if c.read >= c.limit {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.limit-c.read {
+		p = p[:c.limit-c.read]
+	}
+	n, err := c.reader.Read(p)
+	c.read += int64(n)
+	return n, err
 }

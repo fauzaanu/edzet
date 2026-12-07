@@ -61,11 +61,82 @@ func usageHarness(id string) string {
 	return id
 }
 
+// usageTTL is how long a quota reading is reused. Each reading starts up to
+// three CLI processes, and the sidebar asks often.
+const usageTTL = 30 * time.Second
+
+// usageFlight is one reading in progress that later callers wait on.
+type usageFlight struct {
+	done   chan struct{}
+	result []HarnessUsage
+}
+
+func cloneUsage(usage []HarnessUsage) []HarnessUsage {
+	out := slices.Clone(usage)
+	for i := range out {
+		out[i].Quota = slices.Clone(out[i].Quota)
+		if out[i].Quota == nil {
+			out[i].Quota = []QuotaWindow{}
+		}
+	}
+	return out
+}
+
+// usageHarnesses lists the harnesses with only what a quota reading needs.
+// It skips the `codex login status` probe that ListHarnesses runs to learn
+// about image support.
+func (r *Runner) usageHarnesses() []Harness {
+	list := []Harness{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude Code"}, {ID: "antigravity", Label: "Antigravity"}}
+	for i := range list {
+		_, err := executable(list[i].ID)
+		list[i].Available = err == nil
+	}
+	return append(list, Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
+}
+
 // Usage reports quota left per CLI from each CLI's supported source: the
 // Codex app-server rateLimits API, the `agy usage --json` command, and the
-// last rate_limit_event Claude Code streamed during an Edzet run.
+// last rate_limit_event Claude Code streamed during an Edzet run. A reading
+// is reused for usageTTL and callers that overlap share one set of probes.
 func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
-	harnesses := r.ListHarnesses()
+	r.usageMu.Lock()
+	if r.usageCached != nil && time.Since(r.usageAt) < usageTTL {
+		usage := cloneUsage(r.usageCached)
+		r.usageMu.Unlock()
+		return usage, nil
+	}
+	flight := r.usageFlight
+	if flight == nil {
+		flight = &usageFlight{done: make(chan struct{})}
+		r.usageFlight = flight
+		// The probes outlive the caller that started them, so a caller that
+		// gives up does not fail the ones still waiting.
+		probeCtx := r.root
+		if probeCtx == nil {
+			probeCtx = context.Background()
+		}
+		go func() {
+			flight.result = r.readUsage(probeCtx)
+			r.usageMu.Lock()
+			if probeCtx.Err() == nil {
+				r.usageCached, r.usageAt = flight.result, time.Now()
+			}
+			r.usageFlight = nil
+			r.usageMu.Unlock()
+			close(flight.done)
+		}()
+	}
+	r.usageMu.Unlock()
+	select {
+	case <-flight.done:
+		return cloneUsage(flight.result), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *Runner) readUsage(ctx context.Context) []HarnessUsage {
+	harnesses := r.usageHarnesses()
 	usage := make([]HarnessUsage, len(harnesses))
 	var probes sync.WaitGroup
 	now := time.Now().UTC()
@@ -97,7 +168,26 @@ func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 			}
 		}
 	}
-	return usage, nil
+	return usage
+}
+
+// refreshCachedClaudeQuota puts the quota a Claude run just reported into the
+// reused reading, so it shows without waiting for usageTTL.
+func (r *Runner) refreshCachedClaudeQuota(now time.Time) {
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
+	for i := range r.usageCached {
+		entry := &r.usageCached[i]
+		if entry.Harness != "claude" || !entry.Available {
+			continue
+		}
+		fresh := HarnessUsage{Quota: []QuotaWindow{}}
+		r.loadClaudeQuota(&fresh, now)
+		if len(fresh.Quota) == 0 {
+			continue
+		}
+		entry.Quota, entry.ObservedAt, entry.Unavailable = fresh.Quota, fresh.ObservedAt, ""
+	}
 }
 
 func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessUsage, now time.Time) {
@@ -376,21 +466,29 @@ func (r *Runner) saveClaudeQuota(windows []QuotaWindow, observed time.Time) {
 	if len(windows) == 0 || r.dir == "" {
 		return
 	}
+	if r.writeClaudeQuota(windows, observed) {
+		r.refreshCachedClaudeQuota(time.Now().UTC())
+	}
+}
+
+func (r *Runner) writeClaudeQuota(windows []QuotaWindow, observed time.Time) bool {
 	r.quotaMu.Lock()
 	defer r.quotaMu.Unlock()
 	data, err := json.Marshal(claudeQuota{ObservedAt: observed.UTC().Format(time.RFC3339), Windows: windows})
 	if err != nil {
-		return
+		return false
 	}
 	file, err := os.CreateTemp(r.dir, ".claude-quota-")
 	if err != nil {
-		return
+		return false
 	}
 	name := file.Name()
 	_, writeErr := file.Write(data)
 	if closeErr := file.Close(); writeErr != nil || closeErr != nil || os.Rename(name, filepath.Join(r.dir, claudeQuotaFile)) != nil {
 		_ = os.Remove(name)
+		return false
 	}
+	return true
 }
 
 func (r *Runner) loadClaudeQuota(entry *HarnessUsage, now time.Time) {

@@ -25,11 +25,16 @@ type wordNode struct {
 }
 
 func wordPart(entry *zip.File) (*wordNode, error) {
-	data, err := partBytes(entry)
+	part, err := openPart(entry)
 	if err != nil {
 		return nil, err
 	}
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+	defer part.Close()
+	// The XML is decoded straight from the archive entry, so the expanded
+	// part is never held in memory beside its node tree. One byte past the
+	// declared size is allowed through so an oversized entry is caught.
+	stream := &countingReader{reader: part, limit: int64(entry.UncompressedSize64) + 1}
+	decoder := xml.NewDecoder(stream)
 	root := &wordNode{}
 	stack := []*wordNode{root}
 	count := 0
@@ -60,6 +65,9 @@ func wordPart(entry *zip.File) (*wordNode, error) {
 				return nil, fmt.Errorf("unexpected data outside OOXML root")
 			}
 		}
+	}
+	if uint64(stream.read) != entry.UncompressedSize64 {
+		return nil, fmt.Errorf("invalid expanded document archive entry")
 	}
 	if len(root.children) != 1 {
 		return nil, fmt.Errorf("expected one OOXML root element")

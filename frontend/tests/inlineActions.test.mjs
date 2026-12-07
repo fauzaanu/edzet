@@ -190,3 +190,172 @@ test('labels stay within three words', () => {
   assert.ok(labels.includes('Ask again') && labels.includes('Edit request') && labels.includes('Done'))
   for (const label of labels) assert.ok(shortLabel(label), label + ' is longer than three words')
 })
+
+// The comparison as it was before unchanged words at both ends were set aside:
+// the whole of both texts goes through the table.
+function diffWholeText(before, after) {
+  const a = before.match(/\s+|\S+/g) ?? []
+  const b = after.match(/\s+|\S+/g) ?? []
+  if (before === after) return before ? [{ text: before }] : []
+  const width = b.length + 1
+  const table = new Uint32Array((a.length + 1) * width)
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i * width + j] = a[i] === b[j] ? table[(i + 1) * width + j + 1] + 1
+        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1])
+    }
+  }
+  const raw = []
+  const push = (text, del, ins) => {
+    const last = raw.at(-1)
+    if (text) {
+      if (last && !('del' in last)) last.text += text
+      else raw.push({ text })
+    } else if (last && 'del' in last) { last.del += del; last.ins += ins }
+    else raw.push({ del, ins })
+  }
+  let i = 0, j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { push(a[i], '', ''); i++; j++ }
+    else if (j < b.length && (i === a.length || table[i * width + j + 1] >= table[(i + 1) * width + j])) { push('', '', b[j]); j++ }
+    else { push('', a[i], ''); i++ }
+  }
+  const words = text => text.trim() ? text.trim().split(/\s+/).length : 0
+  const joined = []
+  for (let index = 0; index < raw.length; index++) {
+    const segment = raw[index], previous = joined.at(-1), next = raw[index + 1]
+    const change = item => !!item && 'del' in item
+    const sameKind = change(previous) && change(next) && ((!previous.ins && !next.ins) || (!previous.del && !next.del))
+    if (!change(segment) && (!segment.text.trim() || (sameKind && words(segment.text) === 1)) && change(previous) && change(next)) {
+      previous.del += segment.text + next.del
+      previous.ins += segment.text + next.ins
+      index++
+    } else joined.push({ ...segment })
+  }
+  return joined
+}
+
+const both = segments => [
+  resultText(segments, segments.filter(item => 'del' in item).map(() => false)),
+  resultText(segments, segments.filter(item => 'del' in item).map(() => true)),
+]
+const english = count => Array.from({ length: count }, (_, i) => `word${i % 97}`).join(' ') + '.'
+const dhivehi = count => Array.from({ length: count }, (_, i) => ['ދިވެހި', 'ބަހުން', 'ލިޔެފައިވާ', 'ވާހަކަ', 'ފެރީ', 'މާލެ', 'ރަށް'][i % 7] + (i % 13 ? '' : '،')).join(' ') + '.'
+
+test('unchanged words at both ends are set aside and the diff stays exact', () => {
+  const cases = [
+    ['The ferry leaves at seven.', 'The ferry departs at seven sharp.'],
+    ['One line.', 'One line. And another.'],
+    ['a b a', 'a'], ['a', 'a b a'], ['x a', 'a x a'], ['a b', 'a c a b'], ['a a a', 'a a'], ['a b c', 'c b a'],
+    ['', 'new text'], ['old text', ''], ['same  spacing', 'same spacing'], [' lead', 'lead '],
+    ['މާލެއަށް ފެރީ ފުރަނީ ހަތެއް ޖަހާއިރު.', 'މާލެއަށް ލޯންޗު ފުރަނީ އަށެއް ޖަހާއިރު.'],
+    ['Line one\n\nLine two', 'Line one\n\nLine 2\n\nLine three'],
+  ]
+  // A seeded generator: sentences over a small vocabulary, so alignment ties are common.
+  let seed = 7
+  const random = max => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % max
+  const vocabulary = ['a', 'b', 'c', 'the', 'ފެރީ', 'މާލެ', 'x.', 'and']
+  const sentence = () => Array.from({ length: random(12) }, () => vocabulary[random(vocabulary.length)]).join(random(5) ? ' ' : '  ')
+  for (let i = 0; i < 1500; i++) {
+    const shared = sentence(), end = sentence()
+    cases.push([[shared, sentence(), end].join(' '), [shared, sentence(), end].join(' ')])
+    cases.push([sentence(), sentence()])
+  }
+  let same = 0
+  for (const [before, after] of cases) {
+    const segments = diffWords(before, after)
+    assert.deepEqual(both(segments), [before, after], JSON.stringify([before, after]))
+    const whole = diffWholeText(before, after)
+    assert.equal(changeCount(segments) <= changeCount(whole) + 1, true, JSON.stringify([before, after]))
+    if (JSON.stringify(segments) === JSON.stringify(whole)) same++
+    for (const segment of segments) {
+      assert.ok('del' in segment ? segment.del || segment.ins : segment.text, 'no empty segment')
+    }
+  }
+  assert.deepEqual(diffWords(cases[0][0], cases[0][1]), diffWholeText(cases[0][0], cases[0][1]))
+  // Where two alignments are equally short, the one drawn can differ. On this
+  // vocabulary, built to tie often, most diffs are still the very same.
+  assert.ok(same / cases.length > 0.8, `${same} of ${cases.length} diffs are the same as comparing the whole text`)
+  for (const [before, after] of cases.slice(0, 14)) {
+    assert.equal(changeCount(diffWords(before, after)), changeCount(diffWholeText(before, after)), JSON.stringify([before, after]))
+  }
+})
+
+test('a small edit in a very long text is still shown word by word', () => {
+  for (const [name, make, from, to] of [
+    ['English', english, 'word50 word51', 'word50 changed word51'],
+    ['Dhivehi', dhivehi, 'ފެރީ މާލެ ރަށް ދިވެހި', 'ފެރީ ހުޅުމާލެ ރަށް ދިވެހި'],
+  ]) {
+    const before = make(6000)
+    assert.ok(before.match(/\S+/g).length > 2000)
+    const at = before.indexOf(from, Math.floor(before.length / 2))
+    assert.ok(at > 0, name)
+    const after = before.slice(0, at) + to + before.slice(at + from.length)
+    // Comparing the whole of both texts is past the size the table allows.
+    assert.ok((before.match(/\s+|\S+/g).length) ** 2 > 4_000_000)
+    const started = performance.now()
+    const segments = diffWords(before, after)
+    const took = performance.now() - started
+    assert.deepEqual(both(segments), [before, after], name)
+    assert.equal(changeCount(segments), 1, name + ': one change, not the whole text')
+    assert.equal(segments.length, 3, name)
+    const change = segments.find(item => 'del' in item)
+    assert.ok(change.ins.length < 40 && change.del.length < 40, `${name}: the change is the edited words: ${JSON.stringify(change)}`)
+    assert.equal(mostlyRewritten(segments), false)
+    assert.ok(took < 100, `${name}: ${took.toFixed(1)} ms`)
+  }
+  // Two edits some way apart: the stretch between them is compared, the ends are not.
+  const words = english(6000).split(' ')
+  const edited = [...words]
+  edited[3000] = 'first'
+  edited[3400] = 'second'
+  const segments = diffWords(words.join(' '), edited.join(' '))
+  assert.deepEqual(both(segments), [words.join(' '), edited.join(' ')])
+  assert.deepEqual(segments.filter(item => 'del' in item), [{ del: words[3000], ins: 'first' }, { del: words[3400], ins: 'second' }])
+  // Edits too far apart for the table fall back to one change between them, with the ends left alone.
+  edited[5900] = 'third'
+  const coarse = diffWords(words.join(' '), edited.join(' '))
+  assert.deepEqual(both(coarse), [words.join(' '), edited.join(' ')])
+  assert.equal(changeCount(coarse), 1)
+  assert.equal(coarse[0].text, words.slice(0, 3000).join(' ') + ' ')
+  assert.equal(coarse[2].text, ' ' + words.slice(5901).join(' '))
+})
+
+test('pure insertions, pure deletions and full rewrites in long text', () => {
+  const text = dhivehi(5000)
+  const middle = text.indexOf(' ', Math.floor(text.length / 2))
+  const added = ' އިތުރު ބަހެއް and two words'
+  const inserted = diffWords(text, text.slice(0, middle) + added + text.slice(middle))
+  assert.deepEqual(both(inserted), [text, text.slice(0, middle) + added + text.slice(middle)])
+  assert.equal(changeCount(inserted), 1)
+  const insertion = inserted.find(item => 'del' in item)
+  assert.equal(insertion.del, '')
+  assert.equal(insertion.ins.trim(), added.trim())
+
+  const cut = text.indexOf(' ', middle + 200)
+  const deleted = diffWords(text, text.slice(0, middle) + text.slice(cut))
+  assert.deepEqual(both(deleted), [text, text.slice(0, middle) + text.slice(cut)])
+  assert.equal(changeCount(deleted), 1)
+  assert.equal(deleted.find(item => 'del' in item).ins, '')
+
+  assert.deepEqual(diffWords(text, text + ' More.'), [{ text }, { del: '', ins: ' More.' }])
+  assert.deepEqual(diffWords('Start. ' + text, text), [{ del: 'Start. ', ins: '' }, { text }])
+  assert.deepEqual(diffWords('', text), [{ del: '', ins: text }])
+  assert.deepEqual(diffWords(text, ''), [{ del: text, ins: '' }])
+  assert.deepEqual(diffWords(text, text), [{ text }])
+
+  // Nothing in common: a long full rewrite stays one change and reads as a rewrite.
+  const other = english(5000)
+  const rewritten = diffWords(text, other)
+  assert.deepEqual(both(rewritten), [text, other])
+  assert.equal(changeCount(rewritten), 1)
+  assert.equal(mostlyRewritten(rewritten), true)
+  // A rewrite that keeps only its first and last words keeps them out of the change.
+  const framed = diffWords('Opening ' + text + ' closing', 'Opening ' + other + ' closing')
+  assert.deepEqual(both(framed), ['Opening ' + text + ' closing', 'Opening ' + other + ' closing'])
+  assert.deepEqual(framed[0], { text: 'Opening ' })
+  assert.deepEqual(framed.at(-1), { text: ' closing' })
+  assert.equal(mostlyRewritten(framed), true)
+  // A short full rewrite goes through the table as before.
+  assert.deepEqual(diffWords('The ferry leaves.', 'ފެރީ ފުރަނީ.'), diffWholeText('The ferry leaves.', 'ފެރީ ފުރަނީ.'))
+})

@@ -16,7 +16,7 @@
   import PaperThumbnail from './PaperThumbnail.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
   import StarterCards from './StarterCards.svelte'
-  import Templates from '../modals/Templates.svelte'
+  import { lazy } from '../lazy.svelte'
 
   let { onopenSetup, oncreated, onimport, ontemplates }: {
     onopenSetup: (harnessId?: string) => void
@@ -83,9 +83,11 @@
     return cut > 0 ? { head: full.slice(0, cut + 1), tail: full.slice(cut + 1) } : { head: '', tail: full }
   })
 
+  const templates = lazy(() => import('../modals/Templates.svelte'))
   function openTemplates() {
-    if (ontemplates) ontemplates()
-    else templatesOpen = true
+    if (ontemplates) return ontemplates()
+    templatesOpen = true
+    void templates.load().catch(cause => { studio.error = errorMessage(cause) })
   }
 
   function cardMenu(event: MouseEvent, item: Document) {
@@ -178,7 +180,7 @@
 
 {#if templatesOpen}
   <Modal title={t('templates')} onclose={() => { templatesOpen = false }}>
-    <Templates oncreated={() => { templatesOpen = false; oncreated() }} />
+    {#if templates.component}<templates.component oncreated={() => { templatesOpen = false; oncreated() }} />{/if}
   </Modal>
 {/if}
 

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
+	"sync"
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
@@ -173,22 +175,7 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	if cat.readOnly && !isRead {
 		return
 	}
-	schema, err := jsonschema.For[In](nil)
-	if err != nil {
-		panic("edzet mcp schema for " + fullName + ": " + err.Error())
-	}
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		panic("edzet mcp resolve schema for " + fullName + ": " + err.Error())
-	}
-	schemaBytes, err := json.Marshal(schema)
-	if err != nil {
-		panic("edzet mcp marshal schema for " + fullName + ": " + err.Error())
-	}
-	var schemaMap map[string]any
-	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
-		panic("edzet mcp decode schema for " + fullName + ": " + err.Error())
-	}
+	schemaMap, resolved := inputSchemaFor[In](fullName)
 	var entry *toolEntry
 	entry = &toolEntry{
 		name:          fullName,
@@ -262,6 +249,43 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	}
 	cat.entries = append(cat.entries, entry)
 	cat.byName[fullName] = entry
+}
+
+// cachedSchema is the input schema of one Go input type. Input types are
+// fixed at compile time, so the schema is derived once and shared read-only
+// by every catalog.
+type cachedSchema struct {
+	schemaMap map[string]any
+	resolved  *jsonschema.Resolved
+}
+
+var schemaCache sync.Map // reflect.Type -> cachedSchema
+
+func inputSchemaFor[In any](fullName string) (map[string]any, *jsonschema.Resolved) {
+	key := reflect.TypeFor[In]()
+	if cached, ok := schemaCache.Load(key); ok {
+		entry := cached.(cachedSchema)
+		return entry.schemaMap, entry.resolved
+	}
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic("edzet mcp schema for " + fullName + ": " + err.Error())
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		panic("edzet mcp resolve schema for " + fullName + ": " + err.Error())
+	}
+	schemaBytes, err := json.Marshal(schema)
+	if err != nil {
+		panic("edzet mcp marshal schema for " + fullName + ": " + err.Error())
+	}
+	var schemaMap map[string]any
+	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
+		panic("edzet mcp decode schema for " + fullName + ": " + err.Error())
+	}
+	cached, _ := schemaCache.LoadOrStore(key, cachedSchema{schemaMap: schemaMap, resolved: resolved})
+	entry := cached.(cachedSchema)
+	return entry.schemaMap, entry.resolved
 }
 
 func toolErrorResult(msg string) *sdk.CallToolResult {
