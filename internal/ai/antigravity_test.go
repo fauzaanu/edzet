@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -296,7 +297,7 @@ func TestAntigravityModelDiscovery(t *testing.T) {
 			t.Setenv("PATH", filepath.Dir(path))
 			runner := NewRunner(t.TempDir(), nil, nil, nil)
 			defer runner.Close()
-			if got := runner.ListModels(context.Background(), "antigravity"); !slices.Equal(got, tc.want) {
+			if got := runner.ListModels(context.Background(), "antigravity"); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("model catalog = %+v, want %+v", got, tc.want)
 			}
 		})

@@ -85,11 +85,12 @@ test('groups explicit thinking-level variants while keeping non-variant IDs inta
     { id: 'gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low)' },
     { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
     { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-4-flash', label: 'Gemini 4 Flash' },
     { id: 'imagen-4', label: 'Imagen 4', image: true, imageOnly: true },
   ])
 
-  assert.equal(entries.length, 3)
+  assert.equal(entries.length, 4)
   assert.equal(entries[0].isDefault, true)
   assert.equal(entries[0].label, 'Default')
 
@@ -109,6 +110,13 @@ test('groups explicit thinking-level variants while keeping non-variant IDs inta
   assert.equal(opus.hasExplicitVariants, false)
   assert.deepEqual(opus.levels, ['default', 'low', 'medium', 'high'])
   assert.equal(picker.resolveRawModelId(opus, 'high'), 'claude-opus-5-5')
+  assert.equal(picker.effortForLevel(opus, 'high'), 'high')
+  assert.equal(picker.effortForLevel(opus, 'extra'), '')
+  assert.equal(picker.effortForLevel(hydrogen, 'high'), '')
+
+  // A model whose provider reports no efforts offers no Thinking Level.
+  assert.deepEqual(entries[3].levels, ['default'])
+  assert.equal(picker.effortForLevel(entries[3], 'high'), '')
 
   const matched = picker.findEntryAndLevel(entries, 'gemini-4-hydrogen-high')
   assert.equal(matched.entry?.baseId, 'gemini-4-hydrogen')
@@ -223,11 +231,12 @@ test('modelPicker store switches providers, pins favorites, and persists thinkin
     ],
     codex: [
       { id: '', label: 'Default' },
-      { id: 'gpt-5.4', label: 'GPT-5.4' },
+      { id: 'gpt-5.4', label: 'GPT-5.4', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
     claude: [
       { id: '', label: 'Default' },
-      { id: 'opus', label: 'Opus' },
+      { id: 'opus', label: 'Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { id: 'haiku', label: 'Haiku' },
     ],
   }
 
@@ -252,12 +261,17 @@ test('modelPicker store switches providers, pins favorites, and persists thinkin
   // Switch provider to Codex with Extra thinking level
   const gpt = modelPickerStore.entriesFor('codex').find(e => e.baseId === 'gpt-5.4')
   assert.ok(gpt)
-  assert.deepEqual(gpt.levels, ['default', 'low', 'medium', 'high', 'extra'])
+  assert.deepEqual(gpt.levels, ['default', 'low', 'medium', 'high', 'extra', 'max'])
   modelPickerStore.selectEntry(gpt, 'extra')
   assert.equal(assistantStore.defaultProvider, 'codex')
   assert.equal(assistantStore.selectedModel('codex'), 'gpt-5.4')
   assert.equal(modelPickerStore.activeSelection().modelLabel, 'GPT-5.4')
   assert.equal(modelPickerStore.activeSelection().effortLabel, 'Extra')
+  // The chosen level really reaches the run request as the provider effort.
+  assert.equal(modelPickerStore.effortFor('codex', 'gpt-5.4'), 'xhigh')
+  assert.equal(modelPickerStore.effortFor('antigravity', 'gemini-4-hydrogen-high'), '')
+  assert.equal(modelPickerStore.effortFor('claude', 'haiku'), '')
+  assert.equal(modelPickerStore.effortFor('codex', ''), '')
 })
 
 test('resolves keyboard shortcuts (⌘1-⌘9, Arrow keys, Enter, Escape)', () => {

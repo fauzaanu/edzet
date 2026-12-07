@@ -1,5 +1,6 @@
 import { providers, type HarnessId } from '../ai/providers'
 import {
+  effortForLevel,
   favoriteKey,
   findEntryAndLevel,
   groupProviderModels,
@@ -93,6 +94,14 @@ class ModelPickerStore {
     } else {
       assistant.setModel(entry.harness, rawModelId)
     }
+  }
+
+  /** The reasoning effort to send for a harness and raw model ID, or '' for the default. */
+  effortFor(harness: HarnessId, rawModelId: string): string {
+    const entries = this.entriesFor(harness)
+    const { entry } = findEntryAndLevel(entries, rawModelId)
+    if (!entry || entry.hasExplicitVariants) return ''
+    return effortForLevel(entry, pickInitialLevel(entry, this.getThinkingLevel(harness, entry.baseId)))
   }
 
   activeSelection() {

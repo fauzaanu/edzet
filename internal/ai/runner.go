@@ -33,12 +33,15 @@ type ChatMessage struct {
 type Request struct {
 	Scope                             Scope
 	Harness, Model, SessionID, Prompt string
-	ReadOnly                          bool
-	ReviewTarget                      any
-	SaveImage                         generatedImageWriter
-	Attachments                       []ChatAttachment
-	History                           []ChatMessage
-	attachmentFiles                   []AttachedFile
+	// Effort is the reasoning effort for this run, or empty for the
+	// provider's default.
+	Effort          string
+	ReadOnly        bool
+	ReviewTarget    any
+	SaveImage       generatedImageWriter
+	Attachments     []ChatAttachment
+	History         []ChatMessage
+	attachmentFiles []AttachedFile
 	// touch reports provider activity to the run's idle watchdog.
 	touch func()
 }
@@ -106,7 +109,7 @@ func (r *Runner) Start(req Request) (string, error) {
 	if (!cli && !isOpenRouter) ||
 		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity") ||
 		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
-		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) {
+		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
 	}
 	if len(req.History) > 50 {
@@ -374,7 +377,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		args = codexImageCommand(models)
 		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Use no other tools. Reply briefly when it completes.\n\n" + req.Prompt
 	case "claude":
-		args, err = claudeCommand(dir, access, req.SessionID, models)
+		args, err = claudeCommand(dir, access, req.SessionID, append(models, claudeEffort(req.Effort)...))
 	}
 	if err != nil {
 		return "Could not prepare isolated AI configuration"

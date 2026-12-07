@@ -544,7 +544,7 @@
 
         <div class="thinking-list" role="radiogroup" aria-label="Thinking Level">
           {#if inspectedEntry}
-            {#each inspectedEntry.levels as level (level)}
+            {#each inspectedEntry.levels.length > 1 ? inspectedEntry.levels : [] as level (level)}
               {@const selectedLevel = inspectedLevel === level}
               <button
                 type="button"
@@ -562,6 +562,8 @@
             {/each}
             {#if inspectedEntry.isDefault}
               <p class="thinking-note">Uses harness default</p>
+            {:else if inspectedEntry.levels.length < 2}
+              <p class="thinking-note">Not adjustable for this model</p>
             {/if}
           {/if}
         </div>

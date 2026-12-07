@@ -342,7 +342,8 @@
       const text = thread.text.trim()
       const files = $state.snapshot(thread.files)
       const id = await assistant.startChat({
-        scope: target, harness, model: assistant.selectedModel(harness), sessionId: thread.sessions[harness] ?? '',
+        scope: target, harness, model: assistant.selectedModel(harness),
+        effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)), sessionId: thread.sessions[harness] ?? '',
         message: text, attachments: files, history: harness === 'openrouter' ? history(thread.messages) : [],
       })
       thread.harness = harness

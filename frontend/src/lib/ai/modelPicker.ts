@@ -1,10 +1,19 @@
 import type { Model } from '../api/ai'
 import { providers, type HarnessId } from './providers'
 
-export type ThinkingLevel = 'default' | 'low' | 'medium' | 'high' | 'extra'
+export type ThinkingLevel = 'default' | 'low' | 'medium' | 'high' | 'extra' | 'max'
 export type PickerTab = 'favorites' | HarnessId
 
-export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ['default', 'low', 'medium', 'high', 'extra']
+export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ['default', 'low', 'medium', 'high', 'extra', 'max']
+
+/** The provider reasoning effort each Thinking Level sends to the backend. */
+export const LEVEL_EFFORT: Record<Exclude<ThinkingLevel, 'default'>, string> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  extra: 'xhigh',
+  max: 'max',
+}
 
 export const THINKING_LABELS: Record<ThinkingLevel, string> = {
   default: 'Default',
@@ -12,6 +21,7 @@ export const THINKING_LABELS: Record<ThinkingLevel, string> = {
   medium: 'Medium',
   high: 'High',
   extra: 'Extra',
+  max: 'Max',
 }
 
 export interface ModelVariant {
@@ -29,13 +39,15 @@ export interface ModelEntry {
   hasExplicitVariants: boolean
   variants: Partial<Record<ThinkingLevel, ModelVariant>>
   levels: ThinkingLevel[]
+  /** Reasoning efforts the provider accepts for a model without effort variants. */
+  efforts: string[]
 }
 
 const FAVORITES_STORAGE_KEY = 'edzet.model-favorites.v1'
 const THINKING_STORAGE_KEY = 'edzet.model-thinking.v1'
 
-const VARIANT_ID_PATTERN = /^(.*?)[-_](low|medium|high|extra|xhigh)$/i
-const VARIANT_LABEL_PATTERN = /\s*(?:\((low|medium|high|extra|xhigh|extra\s*high)\)|[-–—]\s*(low|medium|high|extra|xhigh|extra\s*high)|\b(low|medium|high|extra|xhigh))$/i
+const VARIANT_ID_PATTERN = /^(.*?)[-_](low|medium|high|extra|xhigh|max)$/i
+const VARIANT_LABEL_PATTERN = /\s*(?:\((low|medium|high|extra|xhigh|extra\s*high|max)\)|[-–—]\s*(low|medium|high|extra|xhigh|extra\s*high|max)|\b(low|medium|high|extra|xhigh|max))$/i
 
 function normalizeLevelToken(token: string): Exclude<ThinkingLevel, 'default'> | null {
   const clean = token.toLowerCase().replace(/\s+/g, '')
@@ -43,6 +55,7 @@ function normalizeLevelToken(token: string): Exclude<ThinkingLevel, 'default'> |
   if (clean === 'medium') return 'medium'
   if (clean === 'high') return 'high'
   if (clean === 'extra' || clean === 'xhigh' || clean === 'extrahigh') return 'extra'
+  if (clean === 'max') return 'max'
   return null
 }
 
@@ -97,10 +110,24 @@ export function shortModelName(label: string, baseId = ''): string {
   return clean
 }
 
-function defaultLevelsForModel(harness: HarnessId, isDefault: boolean): ThinkingLevel[] {
-  if (isDefault) return ['default']
-  if (harness === 'codex') return ['default', 'low', 'medium', 'high', 'extra']
-  return ['default', 'low', 'medium', 'high']
+/**
+ * Lists the Thinking Levels a model without effort variants really supports:
+ * only the levels whose effort the provider reports for that model. A model
+ * with no reported efforts offers no Thinking Level at all.
+ */
+export function levelsForEfforts(efforts: readonly string[] | null | undefined): ThinkingLevel[] {
+  const supported = THINKING_LEVEL_ORDER.filter(level => level !== 'default' && efforts?.includes(LEVEL_EFFORT[level]))
+  return ['default', ...supported]
+}
+
+/**
+ * The effort to send with a run: empty for the provider default, for models
+ * whose ID already carries the level, and for levels the model does not take.
+ */
+export function effortForLevel(entry: ModelEntry | undefined, level: ThinkingLevel): string {
+  if (!entry || entry.isDefault || entry.hasExplicitVariants || level === 'default') return ''
+  const effort = LEVEL_EFFORT[level]
+  return entry.levels.includes(level) && entry.efforts.includes(effort) ? effort : ''
 }
 
 /**
@@ -124,6 +151,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
       hasExplicitVariants: false,
       variants: {},
       levels: ['default'],
+      efforts: [],
     })
   }
 
@@ -140,6 +168,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
         hasExplicitVariants: false,
         variants: {},
         levels: ['default'],
+        efforts: [],
       })
       continue
     }
@@ -157,6 +186,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
         hasExplicitVariants: level !== null,
         variants: {},
         levels: [],
+        efforts: [],
       }
       byBaseId.set(baseId, entry)
       entries.push(entry)
@@ -172,6 +202,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
       entry.shortLabel = shortModelName(entry.label, baseId)
       entry.rawModelId = model.id
       entry.variants.default = { id: model.id, label: model.label || model.id }
+      entry.efforts = [...(model.efforts ?? [])]
     }
   }
 
@@ -182,7 +213,7 @@ export function groupProviderModels(harness: HarnessId, models: readonly Model[]
       entry.levels = present.length ? present : ['default']
       entry.rawModelId = resolveRawModelId(entry, pickInitialLevel(entry))
     } else {
-      entry.levels = defaultLevelsForModel(harness, false)
+      entry.levels = levelsForEfforts(entry.efforts)
     }
   }
 

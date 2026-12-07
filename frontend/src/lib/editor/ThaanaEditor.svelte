@@ -18,6 +18,8 @@
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
   import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
+  import { presence } from '../stores/presence.svelte'
+  import { blockKey as aiBlockKey } from '../ai/presence'
 
   let { documentId, title = '', value, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
@@ -135,10 +137,20 @@
     return token.type === 'heading' ? 'h' + token.depth : token.type
   }
 
+  // Paragraphs an AI run is reading or writing glow emerald.
+  let glow = $derived(presence.glow(documentId))
+
+  // An AI run takes the document: close the open block. Its text is already
+  // in the draft, so nothing typed is lost. IME composition finishes first.
+  $effect(() => {
+    if (disabled && editing && !composing) untrack(endEdit)
+  })
+
   $effect(() => {
     const next = value
     untrack(() => {
       if (next === documentText) return
+      presence.reloaded(documentId, documentText, next)
       documentText = next
       endEdit()
       // Offsets from before an outside change no longer point at the same text.
@@ -964,7 +976,9 @@
         : explicitDirection}
       {#if slip && slip.block === block.start && slip.source === body}
         <!-- The text the open slip works on. Its diff shows here, in the page. -->
-        <div class="writing-preview writing-target" data-block-start={block.start} data-block={blockKind(block.token)}>
+        {@const targetMode = glow.blocks.get(aiBlockKey(block.raw)) ?? (slipBusy ? 'read' : undefined)}
+        <div class="writing-preview writing-target" class:ai-glow={!!targetMode} data-ai={targetMode}
+          data-block-start={block.start} data-block={blockKind(block.token)}>
           {#if slip.inBlock && (reviewParts || slip.kind === 'selection')}
             <div class="target-text" dir={blockDirection}>{body.slice(block.start, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
               aria-label={(part.del ? 'Replace “' + part.del + '” with “' + part.ins + '”. ' : 'Add “' + part.ins + '”. ') + (kept ? 'Kept' : 'Reverted') + '. Press to toggle.'}
@@ -980,8 +994,10 @@
         </div>
       {:else}
         {@const selected = pageSelection?.block === block.start ? pageSelection : null}
+        {@const aiMode = glow.blocks.get(aiBlockKey(block.raw))}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-        <div class="writing-preview" data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
+        <div class="writing-preview" class:ai-glow={!!aiMode} data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
+          data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
           aria-label={t('editBlock')} onpointerdown={event => {
             if (editing && !interactive(event.target)) event.preventDefault()
           }}
@@ -1112,7 +1128,51 @@
   .change[aria-pressed='false'] ins { display: none; }
   .change.added[aria-pressed='false'] ins { display: inline; background: transparent; color: var(--quiet); text-decoration: line-through; }
 
-  @media (prefers-reduced-motion: reduce) { .margin-mark { transition: none; } }
-  /* Marks belong to the editor and never reach paper. */
-  @media print { .margin-mark { display: none; } }
+  /* AI presence: a rounded emerald glow on the paragraph an AI run works on.
+     Reading is a soft halo with a light sweep; writing adds a gradient rim and
+     a breathing glow. It sits behind the text and never changes its layout. */
+  .ai-glow { isolation: isolate; }
+  .ai-glow > .margin-mark { visibility: hidden; }
+  .ai-glow::before, .ai-glow::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -6px -12px;
+    border-radius: 14px;
+    pointer-events: none;
+  }
+  .ai-glow::before {
+    background:
+      linear-gradient(105deg, transparent 30%, rgb(52 211 153 / 22%) 46%, rgb(167 243 208 / 26%) 50%, rgb(52 211 153 / 22%) 54%, transparent 70%) 0 0 / 250% 100% no-repeat,
+      linear-gradient(135deg, rgb(16 185 129 / 9%), rgb(20 184 166 / 6%));
+    box-shadow: 0 0 22px 2px rgb(16 185 129 / 20%);
+    animation: ai-sweep 1.6s linear infinite;
+  }
+  .ai-glow[data-ai='write']::before {
+    background:
+      linear-gradient(105deg, transparent 25%, rgb(52 211 153 / 30%) 45%, rgb(190 242 100 / 26%) 50%, rgb(45 212 191 / 30%) 55%, transparent 75%) 0 0 / 250% 100% no-repeat,
+      linear-gradient(135deg, rgb(16 185 129 / 16%), rgb(45 212 191 / 12%) 50%, rgb(132 204 22 / 10%));
+    box-shadow: 0 0 30px 6px rgb(16 185 129 / 32%);
+    animation: ai-sweep 1.1s linear infinite, ai-breathe 1.1s ease-in-out infinite alternate;
+  }
+  /* Writing draws a gradient rim around the paragraph. */
+  .ai-glow[data-ai='write']::after {
+    padding: 1.5px;
+    background: linear-gradient(120deg, #10b981, #2dd4bf 40%, #a3e635 70%, #10b981) 0 0 / 300% 300%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: ai-rim 2.4s linear infinite;
+  }
+  @keyframes ai-sweep { from { background-position: 150% 0, 0 0; } to { background-position: -150% 0, 0 0; } }
+  @keyframes ai-breathe { from { box-shadow: 0 0 18px 2px rgb(16 185 129 / 22%); } to { box-shadow: 0 0 34px 8px rgb(16 185 129 / 40%); } }
+  @keyframes ai-rim { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .margin-mark { transition: none; }
+    .ai-glow::before, .ai-glow::after { animation: none; }
+  }
+  /* Marks and AI glows belong to the editor and never reach paper. */
+  @media print { .margin-mark, .ai-glow::before, .ai-glow::after { display: none; } }
 </style>

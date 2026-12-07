@@ -164,8 +164,9 @@ func (p *openRouter) do(req *http.Request) (*http.Response, error) {
 
 type openRouterCatalog struct {
 	Data []struct {
-		ID           string `json:"id"`
-		Name         string `json:"name"`
+		ID           string   `json:"id"`
+		Name         string   `json:"name"`
+		Parameters   []string `json:"supported_parameters"`
 		Architecture struct {
 			Output []string `json:"output_modalities"`
 		} `json:"architecture"`
@@ -204,7 +205,7 @@ func (p *openRouter) fetchModels(ctx context.Context) []Model {
 	redact := TextRedactor(key)
 	models := []Model{{Label: "Default"}}
 	seen := make(map[string]bool)
-	add := func(id, name string, output []string, imagesAPI bool) {
+	add := func(id, name string, output []string, imagesAPI, reasoning bool) {
 		if !safeModel.MatchString(id) || seen[id] || redact(id) != id {
 			return
 		}
@@ -217,17 +218,24 @@ func (p *openRouter) fetchModels(ctx context.Context) []Model {
 			ID: id, Label: bounded(cmp.Or(redact(name), id), 100), Image: image,
 			ImageOnly: image && !slices.Contains(output, "text"), imagesAPI: imagesAPI,
 		})
+		if reasoning {
+			models[len(models)-1].Efforts = openRouterEfforts
+		}
 	}
 	for _, item := range catalog.Data {
-		add(item.ID, item.Name, item.Architecture.Output, false)
+		add(item.ID, item.Name, item.Architecture.Output, false, slices.Contains(item.Parameters, "reasoning"))
 	}
 	for _, item := range images.Data {
 		if slices.Contains(item.Architecture.Output, "image") {
-			add(item.ID, item.Name, item.Architecture.Output, true)
+			add(item.ID, item.Name, item.Architecture.Output, true, false)
 		}
 	}
 	return models
 }
+
+// openRouterEfforts are the reasoning.effort values OpenRouter normalizes
+// across providers for models that take the reasoning parameter.
+var openRouterEfforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 
 type generatedImageWriter func(ctx context.Context, filename, encoded string) (string, error)
 
@@ -357,13 +365,21 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 	}
 	messages = append(messages, openRouterMessage{Role: "user", Content: content})
 	payload := struct {
-		Model      string              `json:"model"`
-		Messages   []openRouterMessage `json:"messages"`
-		Stream     bool                `json:"stream"`
-		Modalities []string            `json:"modalities,omitempty"`
+		Model      string               `json:"model"`
+		Messages   []openRouterMessage  `json:"messages"`
+		Stream     bool                 `json:"stream"`
+		Modalities []string             `json:"modalities,omitempty"`
+		Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
 	}{
 		Model: req.Model, Messages: messages,
 		Stream: req.SaveImage == nil,
+	}
+	if req.Effort != "" && req.SaveImage == nil {
+		effort := req.Effort
+		if effort == "max" {
+			effort = "xhigh"
+		}
+		payload.Reasoning = &openRouterReasoning{Effort: effort}
 	}
 	if req.SaveImage != nil {
 		payload.Modalities = []string{"image", "text"}
@@ -616,4 +632,8 @@ func openRouterImageData(dataURL string) (string, string) {
 		}
 	}
 	return encoded, ext
+}
+
+type openRouterReasoning struct {
+	Effort string `json:"effort"`
 }

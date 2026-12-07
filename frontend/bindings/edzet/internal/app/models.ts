@@ -19,6 +19,7 @@ export interface ChatRequest {
     "scope": ai$0.Scope;
     "harness": string;
     "model": string;
+    "effort"?: string;
     "sessionId": string;
     "message": string;
     "attachments": ai$0.ChatAttachment[] | null;
@@ -29,6 +30,7 @@ export interface InlineRequest {
     "scope": ai$0.Scope;
     "harness": string;
     "model": string;
+    "effort"?: string;
     "action": string;
     "language": string;
     "instruction": string;

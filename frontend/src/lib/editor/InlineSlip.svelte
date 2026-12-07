@@ -37,6 +37,7 @@
   import { hooks } from '../plugins/core.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
+  import { modelPicker } from '../stores/modelPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
   import {
     actionOptions, changeCount, diffWords, insertPadding, jobLabel, mostlyRewritten, resultText, scopeLabel,
@@ -240,6 +241,8 @@
       }
       const inserts = task.action === 'insert' || task.action === 'imagine'
       const selection = inserts ? { start: target.caret, end: target.caret, text: '' } : { ...target.scope }
+      const chosenModel = forImage ? assistant.selectedImageModel(chosen)
+        : chosen === harnessChoice && modelChoice !== undefined ? modelChoice : assistant.selectedModel(chosen)
       request = {
         target: { documentId, version: document.version, selection },
         scope: { projectId: document.projectId, documentId },
@@ -247,8 +250,8 @@
         language: task.action === 'translate' ? task.language : '',
         instruction: task.prompt,
         harness: chosen,
-        model: forImage ? assistant.selectedImageModel(chosen)
-          : chosen === harnessChoice && modelChoice !== undefined ? modelChoice : assistant.selectedModel(chosen),
+        model: chosenModel,
+        effort: forImage ? '' : modelPicker.effortFor(chosen, chosenModel),
       }
       const started = await assistant.startInline(request)
       if (abandoned()) return assistant.discardInline(started)
@@ -500,7 +503,7 @@
             onchange={event => { modelChoice = event.currentTarget.value }}>
             <option value="">{t('defaultModel')}</option>
             {#each harness ? assistant.modelChoices(harness) : [] as item (item.id)}
-              <option value={item.id}>{item.id}</option>
+              <option value={item.id}>{item.label || item.id}</option>
             {/each}
           </select>
         </div>

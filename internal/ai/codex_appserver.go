@@ -598,6 +598,9 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	if req.Model != "" && req.Model != "Default" {
 		turn["model"] = req.Model
 	}
+	if req.Effort != "" {
+		turn["effort"] = req.Effort
+	}
 	var started struct {
 		Turn struct {
 			ID string `json:"id"`

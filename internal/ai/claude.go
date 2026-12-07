@@ -32,3 +32,15 @@ func claudeCommand(dir string, access Access, session string, models []string) (
 	}
 	return args, nil
 }
+
+// claudeEffort passes a reasoning effort as Claude Code's --effort flag,
+// which has no minimal level.
+func claudeEffort(effort string) []string {
+	switch effort {
+	case "":
+		return nil
+	case "minimal":
+		effort = "low"
+	}
+	return []string{"--effort", effort}
+}

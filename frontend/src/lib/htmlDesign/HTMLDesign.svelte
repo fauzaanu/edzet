@@ -9,6 +9,7 @@
   import { t } from '../i18n.svelte'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
+  import { modelPicker } from '../stores/modelPicker.svelte'
   import { filterPublicationCSS, hookState } from '../plugins/core.svelte'
 
   let { documentId, visible, onsetup }: { documentId: string; visible: boolean; onsetup: () => void } = $props()
@@ -95,6 +96,7 @@
       editVersion = current.version
       const id = await assistant.startInline({
         scope: { projectId: current.projectId, documentId }, harness, model: assistant.selectedModel(harness),
+        effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)),
         action: 'design_html', language: '', instruction,
         target: { documentId, version: current.version, selection: null },
       })

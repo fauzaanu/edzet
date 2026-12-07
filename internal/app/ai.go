@@ -17,6 +17,7 @@ type ChatRequest struct {
 	Scope       ai.Scope            `json:"scope"`
 	Harness     string              `json:"harness"`
 	Model       string              `json:"model"`
+	Effort      string              `json:"effort,omitempty"`
 	SessionID   string              `json:"sessionId"`
 	Message     string              `json:"message"`
 	Attachments []ai.ChatAttachment `json:"attachments"`
@@ -44,6 +45,7 @@ type InlineRequest struct {
 	Scope       ai.Scope     `json:"scope"`
 	Harness     string       `json:"harness"`
 	Model       string       `json:"model"`
+	Effort      string       `json:"effort,omitempty"`
 	Action      string       `json:"action"`
 	Language    string       `json:"language"`
 	Instruction string       `json:"instruction"`
@@ -108,7 +110,7 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, SessionID: request.SessionID,
+	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
 		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History})
 }
 
@@ -164,7 +166,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		selection := *target.Selection
 		target.Selection = &selection
 	}
-	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, ReadOnly: true,
+	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, ReadOnly: true,
 		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
 	if request.Action == "design_html" {
 		writingContext, err := a.writingContext(ctx, scope)

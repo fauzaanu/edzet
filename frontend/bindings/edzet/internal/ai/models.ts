@@ -59,6 +59,13 @@ export interface Model {
     "label": string;
     "image"?: boolean;
     "imageOnly"?: boolean;
+
+    /**
+     * Efforts lists the reasoning efforts the provider accepts for this
+     * model, such as low, medium, high, xhigh and max. Empty means the
+     * model has no selectable effort.
+     */
+    "efforts"?: string[] | null;
 }
 
 /**

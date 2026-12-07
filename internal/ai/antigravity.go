@@ -484,6 +484,14 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 			return client.withReason("Antigravity could not select this model", err)
 		}
 	}
+	if params := session.effortSelection(req.Effort); params != nil {
+		effortCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
+		err := client.call(effortCtx, "session/set_config_option", params, nil)
+		cancel()
+		if err != nil {
+			return client.withReason("Antigravity could not set the thinking level", err)
+		}
+	}
 	prompt, err := acpPrompt(input, req.attachmentFiles, init.Capabilities.Prompt.Image && !imagine)
 	if err != nil {
 		return err.Error()
@@ -534,6 +542,26 @@ func (s acpSession) modelSelection(model string) (string, map[string]string) {
 		}
 	}
 	return "session/set_model", map[string]string{"sessionId": s.ID, "modelId": model}
+}
+
+// effortSelection sets agy's thought_level config option when the session
+// offers the requested effort. Model IDs with an effort suffix already
+// carry their level, so nothing is sent for those.
+func (s acpSession) effortSelection(effort string) map[string]string {
+	if effort == "" {
+		return nil
+	}
+	for _, option := range s.Options {
+		if option.Category != "thought_level" || option.Type != "select" {
+			continue
+		}
+		for _, value := range option.Values {
+			if value.Value == effort {
+				return map[string]string{"sessionId": s.ID, "configId": option.ID, "value": effort}
+			}
+		}
+	}
+	return nil
 }
 
 // acpPrompt sends attached images as native ACP image blocks when the agent

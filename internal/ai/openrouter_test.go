@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -98,7 +99,7 @@ func TestOpenRouterCatalog(t *testing.T) {
 		switch req.URL.Path {
 		case "/models":
 			fmt.Fprint(w, `{"data":[
-			{"id":"test/text","name":"Test Text","architecture":{"output_modalities":["text"]}},
+			{"id":"test/text","name":"Test Text","supported_parameters":["reasoning","tools"],"architecture":{"output_modalities":["text"]}},
 			{"id":"test/picture","name":"Test Picture","architecture":{"output_modalities":["image","text"]}},
 			{"id":"test/text","name":"Duplicate"},
 			{"id":"test/audio","architecture":{"output_modalities":["audio"]}},
@@ -117,20 +118,20 @@ func TestOpenRouterCatalog(t *testing.T) {
 	defer server.Close()
 	provider := newOpenRouter(t.TempDir())
 	provider.baseURL = server.URL
-	want := []Model{{Label: "Default"}, {ID: "test/text", Label: "Test Text"}, {ID: "test/picture", Label: "Test Picture", Image: true},
+	want := []Model{{Label: "Default"}, {ID: "test/text", Label: "Test Text", Efforts: openRouterEfforts}, {ID: "test/picture", Label: "Test Picture", Image: true},
 		{ID: "test/flux", Label: "Test Flux", Image: true, ImageOnly: true, imagesAPI: true}}
 	models := provider.listModels(t.Context())
-	if !slices.Equal(models, want) {
+	if !reflect.DeepEqual(models, want) {
 		t.Fatalf("catalog = %+v", models)
 	}
 	models[0].Label = "changed"
 	server.Close()
-	if cached := provider.listModels(t.Context()); !slices.Equal(cached, want) || requests.Load() != 2 {
+	if cached := provider.listModels(t.Context()); !reflect.DeepEqual(cached, want) || requests.Load() != 2 {
 		t.Fatalf("cached catalog = %+v, request count = %d", cached, requests.Load())
 	}
 	offline := newOpenRouter(t.TempDir())
 	offline.baseURL = server.URL
-	if fallback := offline.listModels(t.Context()); !slices.Equal(fallback, openRouterFallback) {
+	if fallback := offline.listModels(t.Context()); !reflect.DeepEqual(fallback, openRouterFallback) {
 		t.Fatalf("offline catalog = %+v", fallback)
 	}
 }
@@ -146,11 +147,12 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 	firstResponse := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		var body struct {
-			Model    string
-			Stream   bool
-			Messages []openRouterMessage
+			Model     string
+			Stream    bool
+			Messages  []openRouterMessage
+			Reasoning struct{ Effort string }
 		}
-		if json.NewDecoder(req.Body).Decode(&body) != nil || !body.Stream || len(body.Messages) != 1 ||
+		if json.NewDecoder(req.Body).Decode(&body) != nil || !body.Stream || len(body.Messages) != 1 || body.Reasoning.Effort != "xhigh" ||
 			body.Model != openRouterModel || body.Messages[0].Content != "Write a sentence." ||
 			req.Method != http.MethodPost || req.URL.Path != "/chat/completions" ||
 			req.Header.Get("HTTP-Referer") != "https://edzet.com" || req.Header.Get("X-Title") != "Edzet" ||
@@ -195,7 +197,7 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 	if err := runner.SetOpenRouterKey(openRouterTestKey); err != nil {
 		t.Fatal(err)
 	}
-	id, err := runner.Start(Request{Harness: openRouterID, Prompt: "Write a sentence."})
+	id, err := runner.Start(Request{Harness: openRouterID, Prompt: "Write a sentence.", Effort: "max"})
 	if err != nil {
 		t.Fatal(err)
 	}

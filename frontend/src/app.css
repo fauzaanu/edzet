@@ -785,16 +785,3 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: 2px;
   padding-inline: .1em;
 }
-
-/* Slash menu surface (SlashMenu.svelte lays out the rows). */
-.slash-menu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  min-block-size: 0;
-  color: var(--ink);
-  border: 0;
-  border-radius: var(--r-card);
-  background: var(--elevated);
-  box-shadow: var(--raise-popover);
-}

@@ -171,7 +171,7 @@ test('no focus box is drawn around text in any state', () => {
 test('margin marks stay out of print, follow the page direction and use no dots', () => {
   const editor = read('../src/lib/editor/ThaanaEditor.svelte')
   const slip = read('../src/lib/editor/InlineSlip.svelte')
-  assert.match(editor, /@media print \{ \.margin-mark \{ display: none; \} \}/)
+  assert.match(editor, /@media print \{ \.margin-mark, \.ai-glow::before, \.ai-glow::after \{ display: none; \} \}/)
   assert.match(slip, /@media print \{\s*\.inline-slip \{ display: none; \}/)
   assert.match(editor, /\.writing-body\[dir='rtl'\] \.margin-mark \{ left: auto; right: -20px; \}/)
   assert.match(editor, /class="margin-mark"[^>]*tabindex="-1"/)

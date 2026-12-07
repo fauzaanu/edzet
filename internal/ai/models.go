@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +26,10 @@ type Model struct {
 	Label     string `json:"label"`
 	Image     bool   `json:"image,omitempty"`
 	ImageOnly bool   `json:"imageOnly,omitempty"`
+	// Efforts lists the reasoning efforts the provider accepts for this
+	// model, such as low, medium, high, xhigh and max. Empty means the
+	// model has no selectable effort.
+	Efforts []string `json:"efforts,omitempty"`
 	// imagesAPI marks an OpenRouter model served only by POST /images.
 	imagesAPI bool
 }
@@ -33,6 +38,27 @@ var executables = map[string]string{"codex": "codex", "claude": "claude", "antig
 
 // acpEffort matches the effort suffix of an agy model ID.
 var acpEffort = regexp.MustCompile(`^(minimal|low|medium|high|xhigh|max)$`)
+
+// effortLevels are the reasoning efforts Edzet can pass to a provider.
+var effortLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// ValidEffort reports whether effort is empty or a known effort level.
+func ValidEffort(effort string) bool { return effort == "" || slices.Contains(effortLevels, effort) }
+
+// knownEfforts keeps the provider's efforts that Edzet can pass, in order.
+func knownEfforts(values []string) []string {
+	var efforts []string
+	for _, level := range effortLevels {
+		if slices.Contains(values, level) {
+			efforts = append(efforts, level)
+		}
+	}
+	return efforts
+}
+
+// claudeEfforts are the --effort levels of Claude Code 2.1.
+var claudeEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 var safeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$`)
 
 func executable(id string) (string, error) {
@@ -97,6 +123,9 @@ func listModels(ctx context.Context, id, dir string) []Model {
 				Slug       string `json:"slug"`
 				Label      string `json:"display_name"`
 				Visibility string `json:"visibility"`
+				Levels     []struct {
+					Effort string `json:"effort"`
+				} `json:"supported_reasoning_levels"`
 			}
 		}
 		if json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&catalog) != nil {
@@ -104,13 +133,19 @@ func listModels(ctx context.Context, id, dir string) []Model {
 		}
 		for _, m := range catalog.Models {
 			if m.Visibility == "list" && safeModel.MatchString(m.Slug) {
-				result = append(result, Model{ID: m.Slug, Label: bounded(m.Label, 100)})
+				levels := make([]string, 0, len(m.Levels))
+				for _, level := range m.Levels {
+					levels = append(levels, level.Effort)
+				}
+				result = append(result, Model{ID: m.Slug, Label: bounded(m.Label, 100), Efforts: knownEfforts(levels)})
 			}
 		}
 	case "claude":
 		// Claude Code 2.1 aliases for the latest model of each family.
-		result = append(result, Model{ID: "fable", Label: "Fable"}, Model{ID: "opus", Label: "Opus"},
-			Model{ID: "sonnet", Label: "Sonnet"}, Model{ID: "haiku", Label: "Haiku"})
+		// Haiku takes no effort level.
+		result = append(result, Model{ID: "fable", Label: "Fable", Efforts: claudeEfforts},
+			Model{ID: "opus", Label: "Opus", Efforts: claudeEfforts},
+			Model{ID: "sonnet", Label: "Sonnet", Efforts: claudeEfforts}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
 		result = append(result, antigravityModels(ctx, path, dir)...)
 	}

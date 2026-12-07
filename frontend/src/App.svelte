@@ -1,6 +1,10 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { Square } from '@lucide/svelte'
+  import ProviderIcon from './lib/components/ProviderIcon.svelte'
+  import type { HarnessId } from './lib/ai/providers'
+  import { presence } from './lib/stores/presence.svelte'
   import { importedFonts } from './lib/editor/fonts.svelte'
   import Setup from './lib/modals/Setup.svelte'
   import BottomChat from './lib/ai/BottomChat.svelte'
@@ -62,6 +66,24 @@
     { id: 'canvas' as const },
     ...docks.filter(item => item.side === 'right'),
   ])
+  // AI presence on the open document: the runs holding it read-only and its glow.
+  const openDocument = $derived(editor.draft?.document.id)
+  const aiLocks = $derived(presence.locking(openDocument))
+  const aiLocked = $derived(aiLocks.length > 0)
+  const aiGlow = $derived(presence.glow(openDocument))
+  const aiActivity = $derived(aiGlow.page === 'write' || [...aiGlow.blocks.values()].includes('write') ? 'write'
+    : aiGlow.page || aiGlow.blocks.size ? 'read' : null)
+
+  // Save typed text before the AI works on the document, so nothing is lost
+  // and the AI's write does not conflict with unsaved edits.
+  $effect(() => {
+    if (aiLocked) untrack(() => void editor.flush())
+  })
+
+  function stopAI() {
+    for (const run of aiLocks) void assistant.stop(run.id)
+  }
+
   const titles = $derived({
     settings: t('settings'), style: t('stylesAndRegisters'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
@@ -320,11 +342,21 @@
                   {#if editor.draft}
                     {@const document = editor.draft.document}
                     {#key document.id}
-                      <article class="sheet" hidden={htmlView}>
-                        <fieldset class="canvas" disabled={editor.locked || studio.switching} aria-label={t('document')}>
+                      <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
+                        hidden={htmlView} aria-busy={aiLocked}>
+                        {#if aiLocked}
+                          <div class="ai-lock" role="status" title="The AI is working on this document. Editing returns when it finishes or you stop it.">
+                            <ProviderIcon provider={aiLocks[0].harness as HarnessId} size={14} />
+                            <span>{aiActivity === 'write' ? 'AI writing' : aiActivity === 'read' ? 'AI reading' : 'AI working'}</span>
+                            <button type="button" class="ghost sm" onclick={stopAI} aria-label="Stop the AI and edit again">
+                              <Square size={11} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />{t('stop')}
+                            </button>
+                          </div>
+                        {/if}
+                        <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
-                            disabled={editor.locked || studio.switching} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
+                            disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
                             oninput={body => editor.editDocument({ body })} onsetup={openSetup}
                             ondesign={htmlDesign.enabled ? () => void toggleHTML() : undefined} />
                         </fieldset>
@@ -400,6 +432,63 @@
   .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
+
+  /* AI presence on the page. A run holding the document shows a calm emerald
+     halo; a whole-document read or write (when no paragraph can be named)
+     glows the page brighter. Never printed. */
+  .sheet.ai-page { position: relative; }
+  .sheet.ai-page::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 0 1px rgb(16 185 129 / 22%), 0 0 28px 2px rgb(16 185 129 / 14%);
+    transition: box-shadow 240ms var(--ease);
+  }
+  .sheet.ai-page[data-ai='read']::after {
+    box-shadow: 0 0 0 1px rgb(16 185 129 / 40%), 0 0 40px 6px rgb(16 185 129 / 24%);
+    animation: page-read 1.4s ease-in-out infinite alternate;
+  }
+  .sheet.ai-page[data-ai='write']::after {
+    padding: 2px;
+    background: linear-gradient(120deg, #10b981, #2dd4bf 35%, #a3e635 65%, #10b981) 0 0 / 300% 300%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    box-shadow: none;
+    filter: drop-shadow(0 0 14px rgb(16 185 129 / 55%));
+    animation: page-rim 2.2s linear infinite;
+  }
+  @keyframes page-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 55%), 0 0 56px 12px rgb(16 185 129 / 32%); } }
+  @keyframes page-rim { to { background-position: 300% 50%; } }
+
+  .ai-lock {
+    position: sticky;
+    z-index: 2;
+    top: 10px;
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    block-size: 30px;
+    margin-block: -46px 16px;
+    padding-inline: 10px 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--paper) 88%, #10b981);
+    box-shadow: 0 0 0 1px rgb(16 185 129 / 45%), 0 0 18px rgb(16 185 129 / 28%);
+    color: light-dark(#047857, #6ee7b7);
+    font-size: var(--fs-13);
+    font-weight: 600;
+  }
+  .ai-lock button { display: inline-flex; align-items: center; gap: 5px; min-block-size: 24px; padding-inline: 8px; border-radius: 999px; color: inherit; }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet.ai-page::after { animation: none; transition: none; }
+  }
+  @media print {
+    .sheet.ai-page::after, .ai-lock { display: none; }
+  }
 
   /* DockPanel owns its chrome tone and inner hairline. */
   .dock-slot { display: contents; }

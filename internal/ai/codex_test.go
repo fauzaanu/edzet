@@ -151,7 +151,8 @@ func TestCodexAppServerProcess(t *testing.T) {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"input"`
-		Model string `json:"model"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
 	}
 	_ = json.Unmarshal(start.Params, &turn)
 	prompt := ""
@@ -196,7 +197,7 @@ func TestCodexAppServerProcess(t *testing.T) {
 	}
 	switch scenario {
 	case "chat":
-		if turn.Model != "gpt-test" {
+		if turn.Model != "gpt-test" || turn.Effort != "xhigh" {
 			fail("model not selected")
 		}
 		item("item/started", "reasoning", "r1", nil)
@@ -305,7 +306,7 @@ func runCodexFixture(t *testing.T, scenario string, req Request) (Run, []Event) 
 }
 
 func TestCodexAppServerChat(t *testing.T) {
-	run, published := runCodexFixture(t, "chat", Request{Model: "gpt-test", Prompt: "Hello"})
+	run, published := runCodexFixture(t, "chat", Request{Model: "gpt-test", Effort: "xhigh", Prompt: "Hello"})
 	if run.Status != "done" || run.Text != "ދިވެހި reply" || run.SessionID != "fixture-session" {
 		t.Fatalf("unexpected run: %s %q %q", run.Status, run.Text, run.SessionID)
 	}

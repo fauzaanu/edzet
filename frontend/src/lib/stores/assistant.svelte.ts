@@ -2,6 +2,7 @@ import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, typ
 import { errorMessage } from '../api/errors'
 import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
 import { hooks } from '../plugins/core.svelte'
+import { presence } from './presence.svelte'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -174,6 +175,7 @@ class Assistant {
     const message = await this.filterPrompt(request.message, { kind: 'chat', action: 'chat',
       harness: request.harness, model: request.model, documentId: request.scope.documentId })
     const id = await ai.StartChat({ ...request, message })
+    presence.start(id, 'chat', request.harness, request.scope)
     this.track(id)
     return id
   }
@@ -182,6 +184,7 @@ class Assistant {
     const instruction = await this.filterPrompt(request.instruction, { kind: 'inline', action: request.action,
       harness: request.harness, model: request.model, documentId: request.target.documentId })
     const id = await ai.StartInlineAction({ ...request, instruction })
+    presence.start(id, 'inline', request.harness, { projectId: request.scope.projectId, documentId: request.target.documentId })
     this.track(id)
     if (request.action === 'imagine') {
       const provider = imageProviders.find(item => item.id === request.harness)
@@ -219,6 +222,8 @@ class Assistant {
     const run = this.runs[id]
     if (!run || run.settled || run.stopRequested) return
     run.stopRequested = true
+    // Stopping always hands the document back, even if the cancel call fails.
+    presence.end(id)
     try {
       await ai.CancelRun(id)
       await this.reconcile(id)
@@ -252,6 +257,8 @@ class Assistant {
       if (!activeRun(snapshot.status)) this.finish(run)
     } catch (error) {
       run.connectionError = errorMessage(error)
+      // A lost connection must never leave the document locked.
+      presence.end(id)
     }
   }
 
@@ -260,6 +267,7 @@ class Assistant {
     if (event.kind === 'status') {
       run.status = event.status ?? run.status
       if (event.status === 'failed') run.error = event.text ?? 'AI run failed.'
+      if (event.status && !activeRun(event.status)) presence.end(run.id)
     } else if (event.kind === 'session') {
       run.sessionId = event.sessionId ?? run.sessionId
     } else if (event.kind === 'response') {
@@ -275,6 +283,7 @@ class Assistant {
     } else if (event.kind === 'mcp' && event.callId && event.toolName?.startsWith('edzet_')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
+      presence.observe(run.id, { callId: event.callId, toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
       if (previous?.kind === 'mcp') previous.status = event.status
       else run.activity.push({
         kind: 'mcp', callId: event.callId, toolName: event.toolName,
@@ -285,6 +294,7 @@ class Assistant {
 
   private finish(run: LiveRun) {
     run.settled = true
+    presence.end(run.id)
     if (this.discardedInlineRuns.delete(run.id)) delete this.runs[run.id]
   }
 }
