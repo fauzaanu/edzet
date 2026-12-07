@@ -200,6 +200,16 @@ npm test        # Node tests
 npm run build   # production assets
 ```
 
+## Versioning
+
+The version is set in [internal/version/VERSION](internal/version/VERSION) and shown in Settings and by `edzet version`. See [CHANGELOG.md](CHANGELOG.md). To bump it:
+
+1. Edit `internal/version/VERSION` (`MAJOR.MINOR.PATCH`).
+2. Run `npm version --no-git-tag-version "$(cat ../internal/version/VERSION)"` in `frontend/`.
+3. Set both version strings in `build/macos/Info.plist`.
+4. Add a `## <version>` entry to `CHANGELOG.md`, noting any database schema upgrade.
+5. Run `go test ./internal/version`, which fails if these disagree.
+
 ## Data and privacy
 
 - **Documents** stay in the vault folder you open. The default is `~/Documents/Edzet`.

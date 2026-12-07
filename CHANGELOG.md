@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0
+
+First numbered release. Edzet is alpha: expect bugs and breaking changes, and keep backups of your writing.
+
+**Upgrading:** this build upgrades the workspace database to schema 9. Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.
+
+- A local desktop Markdown writing studio for any language, with first-class Dhivehi/Thaana support.
+- Vault folders of `.edzet` documents with search, templates, style profiles, revisions, media and PDF, DOCX, Markdown and HTML export.
+- AI chat and inline actions through Codex, Claude Code, Antigravity or OpenRouter.
+- Plugins, Agent Skills and an MCP server.
+- One version number, shown in Settings and by `edzet version`.

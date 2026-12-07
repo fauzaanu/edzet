@@ -9,6 +9,7 @@ import (
 
 	"edzet/internal/mcp"
 	"edzet/internal/store"
+	"edzet/internal/version"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,6 +27,10 @@ func main() {
 func run(args []string) error {
 	if len(args) == 0 {
 		return runDesktop()
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		fmt.Println("Edzet " + version.Version)
+		return nil
 	}
 	if args[0] == "mcp" {
 		mode := mcp.ModeSearch

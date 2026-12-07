@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"edzet/internal/version"
 )
 
 // QuotaWindow is how much of one subscription limit window a CLI reports as
@@ -287,7 +289,7 @@ func readCodexUsage(input io.Writer, output io.Reader, entry *HarnessUsage) {
 		}
 		return nil
 	}
-	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"edzet\",\"title\":\"Edzet\",\"version\":\"1\"}}}\n"); err != nil || readResult(1) == nil {
+	if _, err := io.WriteString(input, "{\"method\":\"initialize\",\"id\":1,\"params\":{\"clientInfo\":{\"name\":\"edzet\",\"title\":\"Edzet\",\"version\":\""+version.Version+"\"}}}\n"); err != nil || readResult(1) == nil {
 		return
 	}
 	if _, err := io.WriteString(input, "{\"method\":\"initialized\"}\n{\"method\":\"account/rateLimits/read\",\"id\":2}\n"); err != nil {

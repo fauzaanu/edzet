@@ -13,6 +13,7 @@ import (
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
+	"edzet/internal/version"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -123,7 +124,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: "1.0.0"}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: version.Version}, nil)
 	if mode == ModeFull {
 		// A full catalog lists what is enabled now. A tool whose plugin is
 		// turned off later still refuses to run.

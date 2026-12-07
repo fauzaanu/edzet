@@ -8,7 +8,7 @@
 set -eu
 
 cd "$(dirname "$0")/../.."
-version=${EDZET_VERSION:-0.1.0}
+version=${EDZET_VERSION:-$(cat internal/version/VERSION)}
 arches=${EDZET_WINDOWS_ARCHES:-"amd64 arm64"}
 wails=${WAILS:-build/bin/wails3-v3.1.0}
 

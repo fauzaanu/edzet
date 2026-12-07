@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"edzet/internal/app"
+	"edzet/internal/version"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -39,14 +40,14 @@ func ownerProxy(ctx context.Context, d app.OwnerDescriptor, mode CatalogMode) (*
 	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
 	client := &http.Client{Transport: bearerTransport{d.Token, transport}, Timeout: 35 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	session, err := sdk.NewClient(&sdk.Implementation{Name: "edzet-stdio-proxy", Title: "Edzet stdio proxy", Version: "1.0.0"}, nil).Connect(ctx,
+	session, err := sdk.NewClient(&sdk.Implementation{Name: "edzet-stdio-proxy", Title: "Edzet stdio proxy", Version: version.Version}, nil).Connect(ctx,
 		&sdk.StreamableClientTransport{Endpoint: endpoint.String(), HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, nil, errors.New("could not connect to Edzet desktop MCP")
 	}
 	closeProxy := func() { _ = session.Close(); transport.CloseIdleConnections() }
-	proxy := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: "1.0.0"}, nil)
+	proxy := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: version.Version}, nil)
 	cursor := ""
 	for {
 		catalog, err := session.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})

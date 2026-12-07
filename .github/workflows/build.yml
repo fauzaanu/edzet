@@ -34,9 +34,6 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  EDZET_VERSION: "0.1.0"
-
 jobs:
   frontend:
     name: Frontend

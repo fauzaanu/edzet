@@ -1,9 +1,12 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig } from 'vite'
 
+const version = readFileSync(new URL('../internal/version/VERSION', import.meta.url), 'utf8').trim()
+
 export default defineConfig({
   base: './',
+  define: { __EDZET_VERSION__: JSON.stringify(version) },
   plugins: [
     svelte(),
     {

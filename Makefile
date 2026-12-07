@@ -2,7 +2,7 @@ WAILS_VERSION := v3.1.0
 WAILS := build/bin/wails3-$(WAILS_VERSION)
 FRONTEND_DEPS := frontend/node_modules/.package-lock.json
 MACOS_MIN_VERSION := 15.0
-EDZET_VERSION ?= 0.1.0
+EDZET_VERSION ?= $(shell cat internal/version/VERSION)
 HOST_OS := $(shell uname -s)
 CROSS_OUT := build/bin/cross
 

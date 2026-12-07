@@ -431,6 +431,7 @@
         </button>
       {/each}
     </div>
+    <p class="app-version">Edzet {__EDZET_VERSION__}</p>
   </nav>
 
   <div class="settings-pane" bind:this={pane} role="tabpanel" id={tabsId + '-panel'}
@@ -728,6 +729,8 @@
 
   /* Left: recessed chrome sidebar with 28px rows. */
   .settings-nav {
+    display: flex;
+    flex-direction: column;
     flex: none;
     inline-size: 180px;
     padding: 10px 8px;
@@ -736,6 +739,7 @@
     border-inline-end: 1px solid var(--line);
   }
   .nav-list { display: grid; gap: 2px; }
+  .app-version { margin: auto 0 0; padding: 8px 8px 0; color: var(--muted); font-size: var(--fs-11); user-select: text; }
   .nav-row {
     justify-content: flex-start;
     gap: 9px;

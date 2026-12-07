@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"edzet/internal/version"
 )
 
 // Codex chat and inline runs use `codex app-server`, the interface Codex
@@ -548,7 +550,7 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	setupCtx, cancel := context.WithTimeout(ctx, codexSetupTimeout)
 	defer cancel()
 	err = server.call(setupCtx, "initialize", map[string]any{
-		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": "1"},
+		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": version.Version},
 	}, nil)
 	if err == nil {
 		err = server.notify("initialized", struct{}{})

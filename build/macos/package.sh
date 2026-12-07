@@ -19,6 +19,9 @@ install -m 755 build/bin/edzet "$app/Contents/MacOS/edzet"
 install -m 644 build/macos/Info.plist "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
 install -m 644 build/macos/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+version=$(cat internal/version/VERSION)
+plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 if ! file "$app/Contents/Resources/AppIcon.icns" | grep -q 'Mac OS X icon'; then
     echo "build/macos/AppIcon.icns is not a valid icon file." >&2

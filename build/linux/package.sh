@@ -16,6 +16,7 @@
 set -eu
 
 cd "$(dirname "$0")/../.."
+version=$(cat internal/version/VERSION)
 host_os=$(uname -s)
 host_arch=$(go env GOHOSTARCH)
 arches=${EDZET_LINUX_ARCHES:-}
@@ -101,8 +102,8 @@ for arch in $arches; do
     install -m 644 build/linux/edzet.desktop "$out/edzet.desktop"
     install -m 644 build/linux/edzet.png "$out/edzet.png"
     install -m 755 build/linux/install.sh "$out/install.sh"
-    EDZET_README_ARCH=$arch EDZET_README_NOTE=$note EDZET_README_RUNTIME=$runtime awk '
-        { gsub(/@ARCH@/, ENVIRON["EDZET_README_ARCH"]); gsub(/@BACKEND_NOTE@/, ENVIRON["EDZET_README_NOTE"]) }
+    EDZET_README_VERSION=$version EDZET_README_ARCH=$arch EDZET_README_NOTE=$note EDZET_README_RUNTIME=$runtime awk '
+        { gsub(/@VERSION@/, ENVIRON["EDZET_README_VERSION"]); gsub(/@ARCH@/, ENVIRON["EDZET_README_ARCH"]); gsub(/@BACKEND_NOTE@/, ENVIRON["EDZET_README_NOTE"]) }
         /^@RUNTIME@$/ { print ENVIRON["EDZET_README_RUNTIME"]; next }
         { print }' build/linux/README.in >"$out/README"
     if command -v desktop-file-validate >/dev/null 2>&1; then

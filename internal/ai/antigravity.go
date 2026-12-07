@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"edzet/internal/vault"
+	"edzet/internal/version"
 )
 
 const (
@@ -347,7 +348,7 @@ func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
 	var init acpInitialization
 	err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": acpVersion, "clientCapabilities": struct{}{},
-		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": "1"},
+		"clientInfo": map[string]string{"name": "edzet", "title": "Edzet", "version": version.Version},
 	}, &init)
 	if err == nil && init.Version != acpVersion {
 		err = errors.New("unsupported Antigravity ACP protocol")
