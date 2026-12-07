@@ -152,6 +152,18 @@ export interface Folder {
     "position": number;
 }
 
+/**
+ * FolderCard is one opened vault folder in the sidebar's ordered card list.
+ * Only the active card is the open vault; the others are remembered paths.
+ */
+export interface FolderCard {
+    "path": string;
+    "name": string;
+    "documents": number;
+    "active": boolean;
+    "missing": boolean;
+}
+
 export interface FolderMove {
     "id": string;
     "version": number;

@@ -508,3 +508,42 @@ func TestVaultMediaListingAndOrphans(t *testing.T) {
 		t.Fatalf("media after delete = %+v", items)
 	}
 }
+
+func TestFolderCardsKeepOrderCountsAndRemoval(t *testing.T) {
+	ctx := t.Context()
+	first, second := t.TempDir(), t.TempDir()
+	check(t, os.WriteFile(filepath.Join(first, "One.fuse"), []byte("---\nfuse: 1\n---\nOne"), 0o644))
+	check(t, os.Mkdir(filepath.Join(first, "Notes"), 0o755))
+	check(t, os.WriteFile(filepath.Join(first, "Notes", "Two.md.dives"), []byte("Two"), 0o644))
+	check(t, os.WriteFile(filepath.Join(first, "Notes", "skip.txt"), []byte("not a document"), 0o644))
+	t.Setenv("FUSEDOCS_VAULT_DIR", first)
+	db := require[*store.Store](t)(store.Open(ctx, t.TempDir()))
+	defer db.Close()
+	w := app.NewWorkspace(db, nil)
+	check(t, w.InitVault(ctx))
+	opened := require[model.OpenFolder](t)(w.OpenFolder(ctx, second))
+	cards := require[[]model.FolderCard](t)(w.ListFolderCards(ctx))
+	if len(cards) != 2 || cards[1].Path != opened.Path || !cards[1].Active || cards[0].Active || cards[0].Documents != 2 || cards[1].Documents != 0 {
+		t.Fatalf("cards = %+v", cards)
+	}
+	// Switching back keeps the order the folders were added in.
+	require[model.OpenFolder](t)(w.OpenFolder(ctx, cards[0].Path))
+	cards = require[[]model.FolderCard](t)(w.ListFolderCards(ctx))
+	if !cards[0].Active || cards[1].Path != opened.Path {
+		t.Fatalf("switch reordered cards: %+v", cards)
+	}
+	if err := w.RemoveFolderCard(ctx, cards[0].Path); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("removing the active card = %v", err)
+	}
+	check(t, w.RemoveFolderCard(ctx, opened.Path))
+	if _, err := os.Stat(opened.Path); err != nil {
+		t.Fatalf("removing a card touched the folder: %v", err)
+	}
+	cards = require[[]model.FolderCard](t)(w.ListFolderCards(ctx))
+	if len(cards) != 1 || !cards[0].Active {
+		t.Fatalf("after removal = %+v", cards)
+	}
+	if _, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: "openVaults", Value: []byte(`[]`)}}); err == nil {
+		t.Fatal("generic settings may not edit the card list")
+	}
+}

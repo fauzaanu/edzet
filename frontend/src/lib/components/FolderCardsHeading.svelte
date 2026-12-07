@@ -1,0 +1,70 @@
+<script lang="ts">
+  import { Folder as FolderIcon, FolderOpen, FolderPlus } from '@lucide/svelte'
+  import { t } from '../i18n.svelte'
+  import { studio } from '../stores/workspace.svelte'
+  import Popover from './Popover.svelte'
+
+  /** Recent folders that are not already cards, offered in the Add folder flow. */
+  const recent = $derived(studio.recentFolders.filter(path => !studio.cards.some(card => card.path === path)))
+  const nameOf = (path: string) => path.split('/').at(-1) || path
+</script>
+
+<!-- The Files dock header: a title and the Add folder action for the folder cards below. -->
+<div class="cards-heading">
+  <span class="cards-title">{t('folders')}</span>
+  <Popover label={t('addFolder')} title={t('addFolder')} triggerClass="ghost icon add-folder-trigger" width="16rem" disabled={studio.switching}>
+    {#snippet trigger()}<FolderPlus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
+    {#snippet children(close)}
+      <div class="ft-menu">
+        <button class="ft-menu-row" type="button" onclick={() => { close(); void studio.openFolder() }}>
+          <FolderOpen size={15} strokeWidth={1.75} /><span>{t('chooseFolder')}</span>
+        </button>
+        {#if recent.length}
+          <hr />
+          <span class="ft-menu-label">{t('recentFolders')}</span>
+          {#each recent as path (path)}
+            <button class="ft-menu-row" type="button" title={path} onclick={() => { close(); void studio.openFolder(path) }}>
+              <FolderIcon size={15} strokeWidth={1.75} /><bdi>{nameOf(path)}</bdi>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/snippet}
+  </Popover>
+</div>
+
+<style>
+  .cards-heading { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 2px; }
+  .cards-title { flex: 1; min-inline-size: 0; padding-inline: 6px; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
+  .cards-heading :global(.add-folder-trigger) { color: var(--muted); }
+  .cards-heading :global(.add-folder-trigger[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
+  .cards-heading :global([popover]) {
+    padding: 6px;
+    background: var(--elevated);
+    backdrop-filter: none;
+    border: 0;
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
+    cursor: default;
+  }
+  .ft-menu { display: grid; gap: 0; }
+  .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
+  .ft-menu-label { padding: 6px 8px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
+  .ft-menu-row {
+    display: flex;
+    justify-content: start;
+    gap: 8px;
+    inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: var(--h-compact);
+    padding: 0 8px;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 400;
+  }
+  .ft-menu-row :global(svg) { color: var(--muted); }
+  .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
+  .ft-menu-row bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>

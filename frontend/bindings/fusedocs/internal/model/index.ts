@@ -21,6 +21,7 @@ export type {
     ExportRequest,
     ExportResult,
     Folder,
+    FolderCard,
     FolderMove,
     LetterMetadata,
     MediaItem,

@@ -1,6 +1,6 @@
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
-import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
 import { settings } from './settings.svelte'
@@ -8,6 +8,8 @@ import { settings } from './settings.svelte'
 class Workspace {
   folder = $state<OpenFolder>()
   recentFolders = $state<string[]>([])
+  /** Opened folders in the order they were added; only the active card is the open vault. */
+  cards = $state<FolderCard[]>([])
   folders = $state<Folder[]>([])
   documents = $state<Document[]>([])
   templates = $state<Template[]>([])
@@ -36,7 +38,7 @@ class Workspace {
   async refresh(change?: WorkspaceChangedEvent) {
     const request = ++this.refreshId
     try {
-      const [folder, recent] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders()])
+      const [folder, recent, cards] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders(), workspace.ListFolderCards()])
       const projectId = folder.workspace.id
       const [tree, templates, styles] = await Promise.all([
         listTree(projectId),
@@ -47,6 +49,7 @@ class Workspace {
       const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
       this.folder = folder
       this.recentFolders = recent ?? []
+      this.cards = cards ?? []
       this.error = ''
       this.folders = tree.folders
       this.documents = tree.documents
@@ -96,6 +99,27 @@ class Workspace {
       this.error = errorMessage(cause)
     } finally {
       this.switching = false
+    }
+  }
+
+  /**
+   * Takes a folder card off the sidebar without touching its files. Removing the
+   * active card first switches to the next available card.
+   */
+  async removeCard(path: string) {
+    if (this.switching) return
+    if (path === this.folder?.path) {
+      const index = this.cards.findIndex(card => card.path === path)
+      const next = [...this.cards.slice(index + 1), ...this.cards.slice(0, index).reverse()].find(card => !card.missing)
+      if (!next) return
+      await this.openFolder(next.path)
+      if (this.folder?.path === path) return
+    }
+    try {
+      await workspace.RemoveFolderCard(path)
+      await this.refresh()
+    } catch (cause) {
+      this.error = errorMessage(cause)
     }
   }
 

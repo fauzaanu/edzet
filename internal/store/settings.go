@@ -70,8 +70,12 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		if path, ok := value.(string); ok && filepath.IsAbs(path) {
 			return nil
 		}
-	case "recentVaults":
-		if paths, ok := value.([]any); ok && len(paths) <= 10 {
+	case "recentVaults", "openVaults":
+		limit := 10
+		if key == "openVaults" {
+			limit = 32
+		}
+		if paths, ok := value.([]any); ok && len(paths) <= limit {
 			for _, value := range paths {
 				path, ok := value.(string)
 				if !ok || !filepath.IsAbs(path) {

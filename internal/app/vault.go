@@ -21,6 +21,7 @@ import (
 const (
 	vaultPathKey     model.SettingKey = "vaultPath"
 	recentVaultsKey  model.SettingKey = "recentVaults"
+	openVaultsKey    model.SettingKey = "openVaults"
 	compatibilityDir                  = ".fusedocs-workspaces"
 )
 
@@ -152,6 +153,19 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		if len(recent) > 10 {
 			recent = recent[:10]
 		}
+		cards, err := readVaultSetting[[]string](ctx, tx, openVaultsKey)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(cards, disk.SameRoot) {
+			cards = append(cards, disk.Path)
+			if len(cards) > 32 {
+				cards = cards[len(cards)-32:]
+			}
+			if err := writeVaultSetting(ctx, tx, openVaultsKey, cards); err != nil {
+				return err
+			}
+		}
 		if err := writeVaultSetting(ctx, tx, vaultPathKey, disk.Path); err != nil {
 			return err
 		}
@@ -192,6 +206,70 @@ func (w *Workspace) OpenVaultPath() string {
 
 func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
 	return readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
+}
+
+// ListFolderCards returns the sidebar's opened folders in the order they were
+// added. Only the active card is the open vault; the others report their
+// document count from a directory listing and stay closed.
+func (w *Workspace) ListFolderCards(ctx context.Context) ([]model.FolderCard, error) {
+	paths, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey)
+	if err != nil {
+		return nil, err
+	}
+	w.vaultMu.Lock()
+	active := w.opened
+	w.vaultMu.Unlock()
+	if active != "" && !slices.Contains(paths, active) {
+		paths = append(paths, active)
+	}
+	cards := make([]model.FolderCard, 0, len(paths))
+	for _, path := range paths {
+		card := model.FolderCard{Path: path, Name: filepath.Base(path), Active: path == active}
+		disk, err := vault.Open(path)
+		if err != nil {
+			card.Missing = true
+		} else {
+			card.Documents, err = disk.CountDocuments()
+			card.Missing = err != nil
+			_ = disk.Close()
+		}
+		cards = append(cards, card)
+	}
+	return cards, nil
+}
+
+// RemoveFolderCard takes a folder off the sidebar card list. It never touches
+// the folder's files. The active folder cannot be removed; switch first.
+func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
+	if strings.TrimSpace(path) == "" {
+		return invalid("folder path is required")
+	}
+	event := change("remove_folder_card")
+	w.vaultMu.Lock()
+	if path == w.opened {
+		w.vaultMu.Unlock()
+		return invalid("switch to another folder before removing this one")
+	}
+	err := w.store.Atomic(ctx, func(tx *store.Store) error {
+		cards, err := readVaultSetting[[]string](ctx, tx, openVaultsKey)
+		if err != nil {
+			return err
+		}
+		kept := slices.DeleteFunc(slices.Clone(cards), func(item string) bool { return item == path })
+		if len(kept) == len(cards) {
+			return nil
+		}
+		return writeVaultSetting(ctx, tx, openVaultsKey, kept)
+	})
+	if err == nil {
+		event.project(w.activeProject)
+	}
+	w.vaultMu.Unlock()
+	if err != nil {
+		return err
+	}
+	w.emit(event)
+	return nil
 }
 
 func (w *Workspace) RefreshVault(ctx context.Context) (WorkspaceChangedEvent, error) {

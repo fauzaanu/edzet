@@ -56,6 +56,13 @@ export function ImportMediaBytes(filename: string, dataBase64: string): $Cancell
     return $Call.ByID(190653856, filename, dataBase64);
 }
 
+/**
+ * ListFolderCards lists the sidebar's opened folders in order, marking the active one.
+ */
+export function ListFolderCards(): $CancellablePromise<model$0.FolderCard[] | null> {
+    return $Call.ByID(1095554805);
+}
+
 export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
     return $Call.ByID(2152540319, projectID, parentID);
 }
@@ -85,6 +92,13 @@ export function PickMedia(kind: string): $CancellablePromise<string> {
 
 export function RefreshVault(): $CancellablePromise<model$0.WorkspaceChangedEvent> {
     return $Call.ByID(1186324803);
+}
+
+/**
+ * RemoveFolderCard takes a folder off the sidebar list without touching its files.
+ */
+export function RemoveFolderCard(path: string): $CancellablePromise<void> {
+    return $Call.ByID(2332853548, path);
 }
 
 export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise<model$0.Folder[] | null> {

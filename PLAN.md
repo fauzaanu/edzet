@@ -51,7 +51,7 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
       lib/
         api/{workspace.ts,writing.ts,ai.ts,exports.ts,plugins.ts,skills.ts,errors.ts}
         stores/{workspace.svelte.ts,editor.svelte.ts,settings.svelte.ts,assistant.svelte.ts,layout.svelte.ts,contextMenu.svelte.ts}
-        components/{Masthead,DocumentTree,DockPanel,StartScreen,StarterCards,OutlinePanel,PluginsView,PluginPanel,PluginToasts,SnapshotPreview,Modal,Popover,ContextMenu,ExportToast,SidebarUsage,Status}.svelte
+        components/{Masthead,DocumentTree,FolderCardsHeading,DockPanel,StartScreen,StarterCards,OutlinePanel,PluginsView,PluginPanel,PluginToasts,SnapshotPreview,Modal,Popover,ContextMenu,ExportToast,SidebarUsage,Status}.svelte
         editor/{ThaanaEditor,SelectionAI,SlashMenu}.svelte
         modals/{Settings,Style,Templates,Setup,Conflict}.svelte
         popovers/{ExportOptions,HistoryOptions,MoreOptions}.svelte
@@ -114,11 +114,11 @@ Use an exclusive workspace owner lease. When the desktop owns the DB, `fusedocs 
 
 All tool names begin with `fusedocs_`. Both loopback HTTP and `fusedocs mcp` stdio default to Cloudflare-style **MCP Tool Search Mode**, exposing only `fusedocs_search_tools` (category directory, keyword/category/exact-name lookup returning full JSON input schemas on demand, including live dynamic plugin tools) and `fusedocs_call_tool` (permission-checked, schema-validated execution emitting the resolved inner `fusedocs_*` tool name to chat activity). External clients can opt out to the flat catalog via `?mode=full` on HTTP or `fusedocs mcp --full` on stdio.
 
-The full catalog spans **62 static tools** across 13 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `fusedocs_read_attachment` tool when chat runs carry staged attachments.
+The full catalog spans **63 static tools** across 13 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `fusedocs_read_attachment` tool when chat runs carry staged attachments.
 
 | Category | Count | Tool suffixes |
 | --- | --- | --- |
-| Workspace and projects | 4 | `get_workspace`, `list_projects`, `get_project`, `update_project` |
+| Workspace and projects | 5 | `get_workspace`, `list_projects`, `list_open_folders`, `get_project`, `update_project` |
 | Folders (1-level) | 7 | `list_folders`, `get_folder`, `create_folder`, `update_folder`, `move_folder`, `reorder_folders`, `delete_folder` |
 | Documents | 10 | `list_documents`, `get_document`, `search_documents`, `create_document`, `duplicate_document`, `import_document`, `update_document`, `move_document`, `reorder_documents`, `delete_document` |
 | Templates | 6 | `list_templates`, `get_template`, `create_template`, `update_template`, `delete_template`, `apply_template` |
@@ -142,7 +142,7 @@ The full catalog spans **62 static tools** across 13 categories (the 2 HTML Desi
 - Normalize provider streams into `ai:run` events with redacted arguments and server-observed MCP call correlation (`Running`, `Done`, `Failed`).
 - **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`; `document-designer` is hidden while the `html-design` plugin is off), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.fusedocs/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
 - **Plugins 2.0:** Plugins Studio (`PluginsView.svelte`), 5 bundled starter plugins (HTML Design starts enabled; the rest start disabled), GitHub/local/AI-built plugins, lifecycle hooks (`hooks.ts`), editor/export/masthead/panel APIs (`runtime.svelte.ts`), and bidirectional MCP tool execution (`SyncPluginTools` / `ResolvePluginToolCall`).
-- **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels, live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design view (`htmlDesign/`, shown only while the `html-design` plugin is enabled), resizable full-height right Chat sidebar with the composer pinned at its foot (overlaying the workspace in narrow windows; persisting latest 50 messages and per-harness `SessionID`/model), inline review before apply, revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, vault Media management, and Agent Skills toggle/editor UI).
+- **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels (Files shows each opened folder as a card in the order added, persisted in the `openVaults` setting; only the active card is the open vault and lists every file, with subfolder files slightly indented, while the others stay collapsed with a file count; clicking one switches the single active vault after saving edits, and removing a card never deletes files), live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design view (`htmlDesign/`, shown only while the `html-design` plugin is enabled), resizable full-height right Chat sidebar with the composer pinned at its foot (overlaying the workspace in narrow windows; persisting latest 50 messages and per-harness `SessionID`/model), inline review before apply, revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, vault Media management, and Agent Skills toggle/editor UI).
 
 ## Verification gate (strictly headless)
 

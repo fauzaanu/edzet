@@ -267,6 +267,39 @@ func (d *Disk) Scan() ([]Entry, error) {
 	return entries, nil
 }
 
+// CountDocuments counts the documents Scan would list, from directory names
+// alone, so a folder card can show its size without reading every file.
+func (d *Disk) CountDocuments() (int, error) {
+	root := d.root.FS()
+	children, err := fs.ReadDir(root, ".")
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, child := range children {
+		name := child.Name()
+		if !child.IsDir() {
+			if child.Type().IsRegular() && IsDocument(name) {
+				count++
+			}
+			continue
+		}
+		if name == ".git" || strings.HasPrefix(name, ".fusedocs-") || strings.HasPrefix(name, ".dives-") {
+			continue
+		}
+		files, err := fs.ReadDir(root, name)
+		if err != nil {
+			return 0, err
+		}
+		for _, file := range files {
+			if file.Type().IsRegular() && IsDocument(file.Name()) {
+				count++
+			}
+		}
+	}
+	return count, nil
+}
+
 func (d *Disk) scanDocument(entries []Entry, path string, entry fs.DirEntry) ([]Entry, error) {
 	if !entry.Type().IsRegular() || !IsDocument(path) {
 		return entries, nil

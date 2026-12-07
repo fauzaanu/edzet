@@ -57,11 +57,11 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, ChevronRight, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
-  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder } from '../api/workspace'
+  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks } from '../plugins/core.svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { writing } from '../api/writing'
@@ -86,7 +86,6 @@
   let renameInput = $state<HTMLInputElement>()
   const renameLabel = $derived(t('rename'))
   let destination = $state('')
-  let collapsed = $state<Record<string, boolean>>({})
   let busy = $state(false)
   let error = $state('')
   let query = $state('')
@@ -202,7 +201,6 @@
         result.item = { type, row }
         await studio.selectDocument(row.id)
       }
-      if (parent) collapsed[parent] = false
     })
     const item = result.item
     if (!item || studio.projectId !== projectId) return
@@ -260,7 +258,6 @@
           return false
         }
       } else await moveDocument(item.row)
-      if (parentId) collapsed[parentId] = false
     })
   }
 
@@ -307,10 +304,7 @@
   }
 
   async function duplicate(document: Document) {
-    await run(async () => {
-      const copy = await writing.DuplicateDocument(document.id)
-      if (copy.folderId) collapsed[copy.folderId] = false
-    })
+    await run(async () => { await writing.DuplicateDocument(document.id) })
   }
 
   function askTemplate(document: Document) {
@@ -365,11 +359,7 @@
     }
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = items.length - 1
-    else if (folder && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
-      event.preventDefault()
-      collapsed[folder] = event.key === 'ArrowLeft'
-      return
-    } else if (row && !busy && matchesShortcut(event, 'F2')) {
+    else if (row && !busy && matchesShortcut(event, 'F2')) {
       event.preventDefault()
       void beginRename(row)
       return
@@ -455,8 +445,42 @@
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       'divider',
       { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
-      { label: t('openFolder'), icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
+      { label: t('addFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
     ] satisfies MenuEntry[])
+  }
+
+  const nameOf = (card: FolderCard) => card.name || card.path
+  /** The active card counts the live tree; the others report their last directory listing. */
+  const countOf = (card: FolderCard) => card.active ? studio.documents.length : card.documents
+  const countLabel = (count: number) => count === 1 ? '1 file' : count + ' files'
+
+  function switchTo(card: FolderCard) {
+    if (card.active || studio.switching) return
+    query = ''
+    void studio.openFolder(card.path)
+  }
+
+  function cardMenu(event: MouseEvent, card: FolderCard) {
+    const only = studio.cards.length < 2
+    const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: only || studio.switching,
+      run: () => studio.removeCard(card.path) }
+    if (!card.active) {
+      openMenu(event, 'card:' + card.path, [
+        { label: t('switchFolder'), icon: FolderOpen, disabled: studio.switching || card.missing, run: () => switchTo(card) },
+        'divider',
+        removal,
+      ])
+      return
+    }
+    const ready = !!studio.project && !busy && !studio.switching
+    openMenu(event, 'card:' + card.path, [
+      { label: t('newDocument'), icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
+      { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
+      { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
+      'divider',
+      removal,
+    ])
   }
 
   const ready = $derived(!!studio.project && !busy && !studio.switching)
@@ -506,17 +530,15 @@
 {#snippet tree()}
   <ul class="ft-branch" role="presentation">
     {#each studio.folders as folder (folder.id)}
-      {@const expanded = !collapsed[folder.id]}
       <li data-import-folder={folder.id}>
         <div class="ft-row folder" class:menu-open={menuTarget === folder.id} style:--depth={0}
           oncontextmenu={event => folderMenu(event, folder)} role="presentation">
           {#if renaming?.row.id === folder.id}
             {@render inlineRename(folder.name)}
           {:else}
-            <button class="ft-item" type="button" data-folder={folder.id} aria-expanded={expanded} title={folder.name}
-              onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}
+            <button class="ft-item" type="button" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
+              onclick={event => folderMenu(event, folder)}
               ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
-              <span class="ft-twisty" class:open={expanded} aria-hidden="true"><ChevronRight size={14} strokeWidth={2} /></span>
               <bdi class="ft-label">{folder.name}</bdi>
             </button>
             <span class="ft-actions">
@@ -526,13 +548,51 @@
             </span>
           {/if}
         </div>
-        {#if expanded}
-          <ul class="ft-branch nested" role="presentation">{@render documents(folder.id, 1)}</ul>
-        {/if}
+        <ul class="ft-branch" role="presentation">{@render documents(folder.id, 1)}</ul>
       </li>
     {/each}
     {@render documents(null, 0)}
   </ul>
+{/snippet}
+
+{#snippet cards()}
+  <ul class="cards" aria-label={t('folders')}>
+    {#each studio.cards as card (card.path)}
+      {@const name = nameOf(card)}
+      {@const count = countOf(card)}
+      <li class="card" class:active={card.active} class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
+        oncontextmenu={event => {
+          if (event.target instanceof Element && event.target.closest('.ft-row')) return
+          event.stopPropagation()
+          cardMenu(event, card)
+        }}>
+        <div class="card-head">
+          {#if card.active}
+            <span class="card-title" title={card.path} aria-current="location">
+              <bdi class="card-name">{name}</bdi>
+            </span>
+          {:else}
+            <button class="ft-item card-title" type="button" title={card.path} disabled={studio.switching || card.missing}
+              aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count)) + ' · ' + t('switchFolder')}
+              onclick={() => switchTo(card)}>
+              <bdi class="card-name">{name}</bdi>
+            </button>
+          {/if}
+          <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+          <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
+        </div>
+        {#if card.active && studio.project}
+          <div class="card-body">
+            {@render tree()}
+            {#if !studio.documents.length && !studio.folders.length}<p class="ft-empty">No documents yet</p>{/if}
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+  <button class="add-folder" type="button" disabled={studio.switching} onclick={() => void studio.openFolder()}>
+    <Plus size={15} strokeWidth={1.75} aria-hidden="true" /><span>{t('addFolder')}</span>
+  </button>
 {/snippet}
 
 {#snippet result(document: Document, snippet: string | undefined)}
@@ -614,7 +674,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
     {#if studio.project}
-      {#if needle}{@render results()}{:else}{@render tree()}{/if}
+      {#if needle}{@render results()}{:else}{@render cards()}{/if}
     {/if}
     {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
@@ -675,7 +735,7 @@
     min-block-size: 0;
   }
 
-  /* One compact toolbar row (New and search); the vault switcher lives in the dock header. */
+  /* One compact toolbar row (New and search); Add folder lives in the dock header. */
   .ft-header { flex: none; padding: 2px 6px 6px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.new-trigger) {
@@ -766,26 +826,79 @@
   }
 
   .ft-branch { position: relative; list-style: none; margin: 0; padding: 0; }
-  /* Indent guides: 1px hairlines at half strength, shown while the sidebar is hovered. */
-  .ft-branch.nested::before {
-    content: '';
-    position: absolute;
-    z-index: 1;
-    inset-block: 0;
-    inset-inline-start: 20px;
-    border-inline-start: 1px solid var(--line);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 160ms var(--ease);
+
+  /*
+   * Folder cards: every opened folder is a card. Only the active card lists its
+   * files; the others stay collapsed with a file count at the side.
+   */
+  .cards { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0 6px; }
+  .card {
+    --row-hover: color-mix(in srgb, light-dark(rgb(16 24 40), rgb(255 255 255)) light-dark(4.5%, 5.5%), var(--paper));
+    --row-selected: color-mix(in srgb, var(--accent-solid) light-dark(10%, 18%), var(--paper));
+    --row-base: var(--paper);
+    border: 1px solid var(--bezel);
+    border-radius: var(--r-card);
+    background: var(--paper);
   }
-  .document-tree:hover .ft-branch.nested::before { opacity: .5; }
+  .card:not(.active) { background: transparent; --row-base: var(--chrome); }
+  .card.active { padding-block-end: 4px; box-shadow: 0 1px 0 light-dark(rgb(16 24 40 / 4%), rgb(0 0 0 / 30%)); }
+  .card.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+  .card-head { position: relative; display: flex; align-items: center; min-block-size: 32px; padding-inline-end: 4px; }
+  .card-title {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    min-block-size: 32px;
+    padding: 0 0 0 12px;
+    border: 0;
+    border-radius: var(--r-card);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 600;
+    text-align: start;
+    justify-content: flex-start;
+  }
+  button.card-title { font-weight: 500; color: var(--muted); }
+  button.card-title:hover:not(:disabled) { background: transparent; color: var(--ink); }
+  button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
+  .card:not(.active):hover { background: var(--hover); }
+  .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-count { flex: none; padding-inline: 6px 4px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .card.missing .card-name { opacity: .6; }
+  .card-actions { display: flex; }
+  @media (hover: hover) {
+    .card-actions { display: none; }
+    .card:is(:hover, .menu-open, :focus-within) .card-actions { display: flex; }
+    .card:is(:hover, .menu-open, :focus-within) .card-count { display: none; }
+  }
+  .card-body { padding-block-start: 0; }
+  .card-body .ft-row { margin-inline: 4px; }
+  .card-body .ft-empty { padding-inline: 12px; }
+  .add-folder {
+    display: flex;
+    justify-content: flex-start;
+    gap: 6px;
+    inline-size: calc(100% - 12px);
+    min-block-size: 32px;
+    margin: 6px 6px 0;
+    padding: 0 12px;
+    border: 1px dashed var(--field-line);
+    border-radius: var(--r-card);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-weight: 400;
+  }
+  .add-folder:hover:not(:disabled) { border-style: solid; background: var(--hover); color: var(--ink); }
 
   /*
    * Every row pill shares one inset (6px each side), so hover and active line up
    * exactly. Depth indents the content inside the pill, never the pill itself.
    */
   .ft-row {
-    --row-bg: var(--chrome);
+    --row-bg: var(--row-base, var(--chrome));
     position: relative;
     display: flex;
     align-items: center;
@@ -805,7 +918,7 @@
     min-block-size: var(--h-compact);
     justify-content: flex-start;
     gap: 6px;
-    padding: 0 8px 0 calc(8px + var(--depth, 0) * 20px);
+    padding: 0 8px 0 calc(8px + var(--depth, 0) * 12px);
     border: 0;
     border-radius: inherit;
     background: transparent;
@@ -817,8 +930,8 @@
   .ft-item:hover:not(:disabled) { background: transparent; }
   .ft-item:focus-visible { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ft-twisty { flex: none; display: inline-grid; place-items: center; inline-size: 14px; color: var(--quiet); transition: rotate 140ms var(--ease); }
-  .ft-twisty.open { rotate: 90deg; }
+  /* Subfolders are quiet labels; their files sit slightly indented below. */
+  .ft-row.folder .ft-item { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .current .ft-item { font-weight: 500; }
 
   /* Hover actions fade in over the label end, on the row's own tint. */
@@ -850,7 +963,7 @@
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--h-compact);
-    margin-inline-start: calc(var(--depth, 0) * 20px);
+    margin-inline-start: calc(var(--depth, 0) * 12px);
     padding: 0 8px;
     border: 1px solid var(--accent-solid);
     border-radius: var(--r-control);
@@ -858,7 +971,6 @@
     box-shadow: var(--ring);
     font-size: var(--fs-13);
   }
-  .folder .ft-rename { margin-inline-start: 20px; }
 
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
@@ -897,7 +1009,4 @@
   .ft-error { padding: 6px 14px; font-size: var(--fs-13); }
   .manage-target { font-weight: 600; }
 
-  @media (prefers-reduced-motion: reduce) {
-    .ft-twisty, .ft-branch.nested::before { transition: none; }
-  }
 </style>

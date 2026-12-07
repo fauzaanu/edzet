@@ -58,6 +58,10 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.ListProjects(ctx)
 		return paginate(items, in, err)
 	})
+	tool(cat, "workspace", "list_open_folders", "List the folders opened in the desktop sidebar, in order, with document counts. The active one is the open vault; add or switch folders from the desktop.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.FolderCard], error) {
+		items, err := w.ListFolderCards(ctx)
+		return paginate(items, in, err)
+	})
 	tool(cat, "workspace", "update_project", "Update the workspace name or default style at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Name           string  `json:"name,omitempty"`

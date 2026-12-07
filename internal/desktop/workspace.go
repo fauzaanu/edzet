@@ -102,6 +102,16 @@ func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, err
 	return s.workspace.ListRecentFolders(ctx)
 }
 
+// ListFolderCards lists the sidebar's opened folders in order, marking the active one.
+func (s *WorkspaceService) ListFolderCards(ctx context.Context) ([]model.FolderCard, error) {
+	return s.workspace.ListFolderCards(ctx)
+}
+
+// RemoveFolderCard takes a folder off the sidebar list without touching its files.
+func (s *WorkspaceService) RemoveFolderCard(ctx context.Context, path string) error {
+	return s.workspace.RemoveFolderCard(ctx, path)
+}
+
 func (s *WorkspaceService) RefreshVault(ctx context.Context) (model.WorkspaceChangedEvent, error) {
 	return s.workspace.RefreshVault(ctx)
 }

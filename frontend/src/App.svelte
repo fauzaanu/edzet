@@ -8,7 +8,7 @@
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
-  import VaultSwitcher from './lib/components/VaultSwitcher.svelte'
+  import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
   import ExportToast from './lib/components/ExportToast.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
@@ -368,7 +368,7 @@
     </div>
   </div>
 
-  {#snippet vaultHeading()}<VaultSwitcher />{/snippet}
+  {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
 
   <ContextMenu />
 
