@@ -62,6 +62,7 @@ type Runner struct {
 	attachments   map[string]AttachedFile
 	attachmentDir string
 	active        map[string]*runState
+	quotaMu       sync.Mutex
 	root          context.Context
 	stop          context.CancelFunc
 	wg            sync.WaitGroup
@@ -362,6 +363,9 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		_ = stdout.Close()
 	}
 	waitErr := cmd.Wait()
+	if stream.quota != nil {
+		r.saveClaudeQuota(stream.quota, time.Now())
+	}
 	if ctx.Err() != nil {
 		return ""
 	}

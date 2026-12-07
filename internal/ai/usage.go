@@ -2,34 +2,57 @@ package ai
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
+	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"fusedocs/internal/store"
+	"unicode/utf8"
 )
 
-type UsageWindow struct {
-	UsedPercent    *int   `json:"usedPercent,omitempty"`
-	ResetAt        string `json:"resetAt,omitempty"`
-	LocalRuns      int64  `json:"localRuns"`
-	LocalEstTokens int64  `json:"localEstTokens"`
-	Source         string `json:"source"`
+// QuotaWindow is how much of one subscription limit window a CLI reports as
+// left. It never counts Fusedocs runs: the CLIs own the quota.
+type QuotaWindow struct {
+	// Group names a set of models that share the window (Antigravity); empty otherwise.
+	Group string `json:"group,omitempty"`
+	// Period is the window length, such as "5h" or "7d".
+	Period string `json:"period"`
+	// LeftPercent is the share of the window still available, 0 to 100.
+	LeftPercent int    `json:"leftPercent"`
+	ResetAt     string `json:"resetAt,omitempty"`
+	// Paused marks a window the CLI says does not currently apply.
+	Paused bool `json:"paused,omitempty"`
 }
 
 type HarnessUsage struct {
-	Harness   string      `json:"harness"`
-	Label     string      `json:"label"`
-	Available bool        `json:"available"`
-	Plan      string      `json:"plan"`
-	FiveHour  UsageWindow `json:"fiveHour"`
-	Weekly    UsageWindow `json:"weekly"`
-	CheckedAt string      `json:"checkedAt"`
+	Harness   string        `json:"harness"`
+	Label     string        `json:"label"`
+	Available bool          `json:"available"`
+	Plan      string        `json:"plan"`
+	Quota     []QuotaWindow `json:"quota"`
+	// ObservedAt is when the CLI reported Quota. Claude Code reports it only
+	// while it runs, so this can be older than CheckedAt.
+	ObservedAt string `json:"observedAt,omitempty"`
+	// Unavailable explains why Quota is empty.
+	Unavailable string `json:"unavailable,omitempty"`
+	CheckedAt   string `json:"checkedAt"`
 }
+
+const (
+	quotaUnavailableCodex       = "Codex did not report rate limits. Sign in with a ChatGPT plan to see them."
+	quotaUnavailableClaude      = "Claude Code reports quota only during a run. It appears after your next Claude run with a Claude subscription."
+	quotaUnavailableAntigravity = "Antigravity did not report quota. Check that agy is signed in."
+	quotaUnavailableOpenRouter  = "OpenRouter bills per request and has no quota window."
+	claudeQuotaFile             = "claude-quota.json"
+)
 
 func usageHarness(id string) string {
 	if id == "antigravity" {
@@ -38,62 +61,68 @@ func usageHarness(id string) string {
 	return id
 }
 
-func (r *Runner) Usage(ctx context.Context, db *store.Store) ([]HarnessUsage, error) {
+// Usage reports quota left per CLI from each CLI's supported source: the
+// Codex app-server rateLimits API, the `agy usage --json` command, and the
+// last rate_limit_event Claude Code streamed during a Fusedocs run.
+func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 	harnesses := r.ListHarnesses()
 	usage := make([]HarnessUsage, len(harnesses))
 	var probes sync.WaitGroup
+	now := time.Now().UTC()
 	for i, harness := range harnesses {
 		entry := &usage[i]
 		*entry = HarnessUsage{Harness: usageHarness(harness.ID), Label: harness.Label, Available: harness.Available,
-			FiveHour: UsageWindow{Source: "local"}, Weekly: UsageWindow{Source: "local"}}
-		if harness.ID == openRouterID {
-			entry.Plan = "API"
-		} else if harness.Available {
-			entry.Plan = "Local CLI"
-			// Antigravity usage comes exclusively from Fusedocs' ai_usage table.
-			if harness.ID != "antigravity" {
-				probes.Go(func() {
-					r.probeUsage(ctx, harness.ID, entry)
-				})
-			}
+			Quota: []QuotaWindow{}, CheckedAt: now.Format(time.RFC3339)}
+		switch {
+		case harness.ID == openRouterID:
+			entry.Plan, entry.Unavailable = "API", quotaUnavailableOpenRouter
+			continue
+		case !harness.Available:
+			continue
 		}
+		entry.Plan = "Local CLI"
+		probes.Go(func() { r.probeUsage(ctx, harness.ID, entry, now) })
 	}
 	probes.Wait()
-
-	now := time.Now().UTC()
-	totals, err := db.AIUsage(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	byHarness := make(map[string]store.AIUsageTotals, len(totals))
-	for _, total := range totals {
-		byHarness[total.Harness] = total
-	}
 	for i := range usage {
 		entry := &usage[i]
-		total := byHarness[entry.Harness]
-		entry.FiveHour.LocalRuns, entry.FiveHour.LocalEstTokens = total.FiveHourRuns, total.FiveHourTokens
-		entry.Weekly.LocalRuns, entry.Weekly.LocalEstTokens = total.WeeklyRuns, total.WeeklyTokens
-		entry.CheckedAt = now.Format(time.RFC3339)
+		if entry.Available && len(entry.Quota) == 0 && entry.Unavailable == "" {
+			switch entry.Harness {
+			case "codex":
+				entry.Unavailable = quotaUnavailableCodex
+			case "claude":
+				entry.Unavailable = quotaUnavailableClaude
+			case "agy":
+				entry.Unavailable = quotaUnavailableAntigravity
+			}
+		}
 	}
 	return usage, nil
 }
 
-func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessUsage) {
-	var args []string
-	switch harness {
-	case "codex":
-		args = []string{"app-server"}
-	case "claude":
-		args = []string{"auth", "status"}
-	default:
-		return
-	}
+func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessUsage, now time.Time) {
 	path, err := executable(harness)
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	var args []string
+	timeout := 4 * time.Second
+	switch harness {
+	case "codex":
+		args = []string{"app-server"}
+	case "claude":
+		r.loadClaudeQuota(entry, now)
+		args = []string{"auth", "status"}
+	case "antigravity":
+		// `agy usage` is the CLI's own quota command; the ACP-only antigravity-acp binary has none.
+		if filepath.Base(path) != "agy" {
+			return
+		}
+		args, timeout = []string{"usage", "--json"}, 10*time.Second
+	default:
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	configureProcess(cmd)
@@ -118,11 +147,18 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 		_ = cmd.Wait()
 	}()
 
-	if harness == "codex" {
+	switch harness {
+	case "codex":
 		readCodexUsage(stdin, stdout, entry)
-	} else {
+	case "claude":
 		_ = stdin.Close()
 		readClaudePlan(stdout, entry)
+	case "antigravity":
+		_ = stdin.Close()
+		readAntigravityUsage(stdout, entry)
+	}
+	if len(entry.Quota) > 0 && entry.ObservedAt == "" {
+		entry.ObservedAt = now.Format(time.RFC3339)
 	}
 }
 
@@ -171,16 +207,16 @@ func readCodexUsage(input io.Writer, output io.Reader, entry *HarnessUsage) {
 }
 
 type codexQuotaWindow struct {
-	UsedPercent *int  `json:"usedPercent"`
-	Minutes     int   `json:"windowDurationMins"`
-	ResetsAt    int64 `json:"resetsAt"`
+	UsedPercent *float64 `json:"usedPercent"`
+	Minutes     int      `json:"windowDurationMins"`
+	ResetsAt    int64    `json:"resetsAt"`
 }
 
 type codexQuotaBucket struct {
-	LimitID   string           `json:"limitId"`
-	Plan      string           `json:"planType"`
-	Primary   codexQuotaWindow `json:"primary"`
-	Secondary codexQuotaWindow `json:"secondary"`
+	LimitID   string            `json:"limitId"`
+	Plan      string            `json:"planType"`
+	Primary   *codexQuotaWindow `json:"primary"`
+	Secondary *codexQuotaWindow `json:"secondary"`
 }
 
 func parseCodexLimits(data []byte, entry *HarnessUsage) {
@@ -198,24 +234,15 @@ func parseCodexLimits(data []byte, entry *HarnessUsage) {
 			return
 		}
 	}
-	for _, quota := range []codexQuotaWindow{bucket.Primary, bucket.Secondary} {
-		var window *UsageWindow
-		switch quota.Minutes {
-		case int(store.AIUsageFiveHours / time.Minute):
-			window = &entry.FiveHour
-		case int(store.AIUsageWeek / time.Minute):
-			window = &entry.Weekly
-		default:
+	var windows []QuotaWindow
+	for _, quota := range []*codexQuotaWindow{bucket.Primary, bucket.Secondary} {
+		if quota == nil || quota.UsedPercent == nil || *quota.UsedPercent < 0 || *quota.UsedPercent > 100 || quota.Minutes <= 0 {
 			continue
 		}
-		if quota.UsedPercent == nil || *quota.UsedPercent < 0 || *quota.UsedPercent > 100 {
-			continue
-		}
-		window.UsedPercent, window.Source = quota.UsedPercent, "cli"
-		if quota.ResetsAt > 0 && quota.ResetsAt <= 253402300799 {
-			window.ResetAt = time.Unix(quota.ResetsAt, 0).UTC().Format(time.RFC3339)
-		}
+		windows = append(windows, QuotaWindow{Period: periodLabel(quota.Minutes), LeftPercent: leftPercent(1 - *quota.UsedPercent/100),
+			ResetAt: unixReset(quota.ResetsAt)})
 	}
+	entry.Quota = append(entry.Quota, sortedWindows(windows)...)
 	switch strings.ToLower(bucket.Plan) {
 	case "free":
 		entry.Plan = "Free"
@@ -232,4 +259,218 @@ func parseCodexLimits(data []byte, entry *HarnessUsage) {
 	case "edu":
 		entry.Plan = "Edu"
 	}
+}
+
+// readAntigravityUsage parses `agy usage --json`, whose command.data lists
+// model groups, each with windows reporting remaining_fraction.
+func readAntigravityUsage(output io.Reader, entry *HarnessUsage) {
+	var result struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Window    string   `json:"window"`
+						Remaining *float64 `json:"remaining_fraction"`
+						ResetTime string   `json:"reset_time"`
+						Disabled  bool     `json:"disabled"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if json.NewDecoder(io.LimitReader(output, 256<<10)).Decode(&result) != nil || result.Command.Name != "usage" ||
+		(result.Status != "" && result.Status != "SUCCESS") {
+		return
+	}
+	for _, group := range result.Command.Data.Groups {
+		name := cleanLabel(group.Name)
+		var windows []QuotaWindow
+		for _, bucket := range group.Buckets {
+			period := antigravityPeriod(bucket.Window)
+			if period == "" || bucket.Remaining == nil || *bucket.Remaining < 0 || *bucket.Remaining > 1 {
+				continue
+			}
+			window := QuotaWindow{Group: name, Period: period, LeftPercent: leftPercent(*bucket.Remaining), Paused: bucket.Disabled}
+			if at, err := time.Parse(time.RFC3339, bucket.ResetTime); err == nil && !bucket.Disabled {
+				window.ResetAt = at.UTC().Format(time.RFC3339)
+			}
+			windows = append(windows, window)
+		}
+		entry.Quota = append(entry.Quota, sortedWindows(windows)...)
+	}
+}
+
+func antigravityPeriod(window string) string {
+	switch strings.ToLower(strings.TrimSpace(window)) {
+	case "5h", "five_hour", "5-hour":
+		return "5h"
+	case "weekly", "7d", "week":
+		return "7d"
+	case "daily", "1d", "day":
+		return "1d"
+	}
+	return ""
+}
+
+// claudeQuota is the last rate_limit_event Claude Code streamed in a
+// Fusedocs run. Claude Code has no command that reports quota on demand.
+type claudeQuota struct {
+	ObservedAt string        `json:"observedAt"`
+	Windows    []QuotaWindow `json:"windows"`
+}
+
+type claudeWindow struct {
+	Utilization *float64 `json:"utilization"`
+	ResetsAt    int64    `json:"resetsAt"`
+	Status      string   `json:"status"`
+}
+
+// parseClaudeRateLimit reads the stream-json rate_limit_event. Its
+// rate_limit_info names the window that applies (rateLimitType) and, when the
+// CLI includes them, per-window utilization fractions.
+func parseClaudeRateLimit(data []byte) []QuotaWindow {
+	var info struct {
+		Status    string                  `json:"status"`
+		ResetsAt  int64                   `json:"resetsAt"`
+		Type      string                  `json:"rateLimitType"`
+		Used      *float64                `json:"utilization"`
+		ByWindows map[string]claudeWindow `json:"unifiedWindows"`
+	}
+	if json.Unmarshal(data, &info) != nil {
+		return nil
+	}
+	windows := map[string]claudeWindow{}
+	for _, key := range []string{"five_hour", "seven_day"} {
+		if window, ok := info.ByWindows[key]; ok {
+			windows[key] = window
+		}
+	}
+	if _, ok := windows[info.Type]; !ok && (info.Type == "five_hour" || info.Type == "seven_day") {
+		used := info.Used
+		if used == nil && info.Status == "rejected" {
+			full := 1.0
+			used = &full
+		}
+		windows[info.Type] = claudeWindow{Utilization: used, ResetsAt: info.ResetsAt, Status: info.Status}
+	}
+	var quota []QuotaWindow
+	for _, key := range []string{"five_hour", "seven_day"} {
+		window, ok := windows[key]
+		if !ok || window.Utilization == nil || *window.Utilization < 0 {
+			continue
+		}
+		used := *window.Utilization
+		// Utilization is a 0–1 fraction; values above 1 mean the window is spent.
+		left := leftPercent(1 - min(used, 1))
+		if window.Status == "rejected" {
+			left = 0
+		}
+		quota = append(quota, QuotaWindow{Period: map[string]string{"five_hour": "5h", "seven_day": "7d"}[key], LeftPercent: left,
+			ResetAt: unixReset(window.ResetsAt)})
+	}
+	return quota
+}
+
+func (r *Runner) saveClaudeQuota(windows []QuotaWindow, observed time.Time) {
+	if len(windows) == 0 || r.dir == "" {
+		return
+	}
+	r.quotaMu.Lock()
+	defer r.quotaMu.Unlock()
+	data, err := json.Marshal(claudeQuota{ObservedAt: observed.UTC().Format(time.RFC3339), Windows: windows})
+	if err != nil {
+		return
+	}
+	file, err := os.CreateTemp(r.dir, ".claude-quota-")
+	if err != nil {
+		return
+	}
+	name := file.Name()
+	_, writeErr := file.Write(data)
+	if closeErr := file.Close(); writeErr != nil || closeErr != nil || os.Rename(name, filepath.Join(r.dir, claudeQuotaFile)) != nil {
+		_ = os.Remove(name)
+	}
+}
+
+func (r *Runner) loadClaudeQuota(entry *HarnessUsage, now time.Time) {
+	if r.dir == "" {
+		return
+	}
+	r.quotaMu.Lock()
+	data, err := os.ReadFile(filepath.Join(r.dir, claudeQuotaFile))
+	r.quotaMu.Unlock()
+	var saved claudeQuota
+	if err != nil || len(data) > 16<<10 || json.Unmarshal(data, &saved) != nil {
+		return
+	}
+	observed, err := time.Parse(time.RFC3339, saved.ObservedAt)
+	if err != nil {
+		return
+	}
+	for _, window := range saved.Windows {
+		if window.Period == "" || window.LeftPercent < 0 || window.LeftPercent > 100 {
+			continue
+		}
+		// A window that reset since the run starts over with its whole quota.
+		if at, err := time.Parse(time.RFC3339, window.ResetAt); err == nil && !at.After(now) {
+			window.LeftPercent, window.ResetAt = 100, ""
+		}
+		entry.Quota = append(entry.Quota, QuotaWindow{Period: cleanLabel(window.Period), LeftPercent: window.LeftPercent, ResetAt: window.ResetAt})
+	}
+	if len(entry.Quota) > 0 {
+		entry.ObservedAt = observed.UTC().Format(time.RFC3339)
+	}
+}
+
+func leftPercent(fraction float64) int {
+	if math.IsNaN(fraction) {
+		return 0
+	}
+	return int(math.Round(max(0, min(1, fraction)) * 100))
+}
+
+func unixReset(seconds int64) string {
+	if seconds <= 0 || seconds > 253402300799 {
+		return ""
+	}
+	return time.Unix(seconds, 0).UTC().Format(time.RFC3339)
+}
+
+func periodLabel(minutes int) string {
+	switch {
+	case minutes%1440 == 0:
+		return strconv.Itoa(minutes/1440) + "d"
+	case minutes%60 == 0:
+		return strconv.Itoa(minutes/60) + "h"
+	}
+	return strconv.Itoa(minutes) + "m"
+}
+
+// sortedWindows puts shorter windows first so 5h precedes 7d.
+func sortedWindows(windows []QuotaWindow) []QuotaWindow {
+	minutes := func(period string) int {
+		if len(period) < 2 {
+			return math.MaxInt
+		}
+		value, err := strconv.Atoi(period[:len(period)-1])
+		if err != nil {
+			return math.MaxInt
+		}
+		return value * map[byte]int{'m': 1, 'h': 60, 'd': 1440}[period[len(period)-1]]
+	}
+	slices.SortStableFunc(windows, func(a, b QuotaWindow) int { return cmp.Compare(minutes(a.Period), minutes(b.Period)) })
+	return windows
+}
+
+// cleanLabel keeps CLI-provided names short, printable and single-line.
+func cleanLabel(value string) string {
+	value = strings.Join(strings.FieldsFunc(value, func(r rune) bool { return r < ' ' || r == 0x7f }), " ")
+	value = strings.TrimSpace(value)
+	if utf8.RuneCountInString(value) > 48 {
+		value = string([]rune(value)[:48])
+	}
+	return value
 }

@@ -7,7 +7,8 @@
   import Modal from './Modal.svelte'
   import { t } from '../i18n.svelte'
   import { providers, type HarnessId } from '../ai/providers'
-  import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
+  import { ai, type HarnessUsage, type QuotaWindow } from '../api/ai'
+  import { bindingQuota, clampPercent, periodName, untilReset } from '../ai/quota'
   import { assistant } from '../stores/assistant.svelte'
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -123,10 +124,10 @@
     return () => { current = false }
   })
 
-  function usageValue(window: UsageWindow) {
-    return window.usedPercent == null
-      ? number.format(window.localRuns)
-      : percent.format(window.usedPercent / 100)
+  function usageValue(window: QuotaWindow) {
+    if (window.paused) return t('quotaPaused')
+    const reset = untilReset(window.resetAt, now)
+    return percent.format(clampPercent(window.leftPercent) / 100) + ' ' + t('quotaLeft') + (reset ? ' · ' + reset : '')
   }
 
   function usageEntry(item: typeof providers[number]) {
@@ -142,19 +143,18 @@
       if (assistant.detectionError) return { tone: 'off', summary: 'Unavailable' }
       return { tone: 'off', summary: isAPI ? 'Not configured · Add API key' : 'Not installed · Click for setup' }
     }
-    const window = usageEntry(item)?.fiveHour
-    if (!window) return { tone: 'ready', summary: 'Ready' }
-    if (window.usedPercent == null) {
-      return { tone: 'ready', summary: `${number.format(window.localRuns)} ${window.localRuns === 1 ? 'run' : 'runs'} in 5h` }
-    }
-    const used = window.usedPercent
-    return { tone: used >= 100 ? 'full' : used >= 80 ? 'busy' : 'ready', summary: `${percent.format(used / 100)} of 5h used` }
+    const entry = usageEntry(item)
+    const window = entry && bindingQuota(entry)
+    if (!entry) return { tone: 'ready', summary: 'Ready' }
+    if (!window || window.paused) return { tone: 'ready', summary: 'Ready · quota ' + t('quotaUnavailable').toLowerCase() }
+    const left = clampPercent(window.leftPercent)
+    return { tone: left <= 0 ? 'full' : left <= 20 ? 'busy' : 'ready', summary: `${percent.format(left / 100)} of ${window.period} left` }
   }
 </script>
 
-{#snippet usageStat(window: UsageWindow, label: string)}
+{#snippet usageStat(window: QuotaWindow)}
   <div>
-    <dt>{label} · {t(window.usedPercent == null ? 'localRuns' : 'cliQuota')}</dt>
+    <dt>{#if window.group}<bdi dir="auto">{window.group}</bdi> · {/if}{periodName(window.period)}</dt>
     <dd><bdi>{usageValue(window)}</bdi></dd>
   </div>
 {/snippet}
@@ -268,8 +268,9 @@
                       {#if entry.plan}
                         <div><dt>{t('plan')}</dt><dd><bdi>{entry.plan === 'Local CLI' ? t('localCLI') : entry.plan}</bdi></dd></div>
                       {/if}
-                      {@render usageStat(entry.fiveHour, t('fiveHour'))}
-                      {@render usageStat(entry.weekly, t('weekly'))}
+                      {#each entry.quota ?? [] as window ((window.group ?? '') + window.period)}{@render usageStat(window)}{:else}
+                        <div><dt>{t('quotaTitle')}</dt><dd title={entry.unavailable}>{t('quotaUnavailable')}</dd></div>
+                      {/each}
                     </dl>
                   {:else}
                     <small role="status">{usage ? 'Ready' : t('checking')}</small>

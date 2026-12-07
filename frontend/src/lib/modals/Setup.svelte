@@ -4,7 +4,8 @@
   import { onMount, tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { localProviders, providers, type HarnessId } from '../ai/providers'
-  import { ai, type HarnessUsage, type UsageWindow } from '../api/ai'
+  import { ai, type HarnessUsage } from '../api/ai'
+  import { bindingQuota, clampPercent, periodName, quotaSummary, untilReset } from '../ai/quota'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { assistant } from '../stores/assistant.svelte'
 
@@ -129,14 +130,7 @@
     return usage.find(entry => entry.harness === id || (id === 'antigravity' && entry.harness === 'agy'))
   }
 
-  function untilReset(resetAt: string | undefined) {
-    const at = resetAt ? Date.parse(resetAt) : NaN
-    if (!Number.isFinite(at)) return ''
-    const minutes = Math.max(0, Math.round((at - now) / 60_000))
-    if (minutes < 60) return minutes + 'm'
-    const hours = Math.floor(minutes / 60)
-    return hours < 24 ? hours + 'h ' + (minutes % 60) + 'm' : Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h'
-  }
+
 
   onMount(() => { void check() })
 </script>
@@ -151,21 +145,19 @@
   {/if}
 {/snippet}
 
-{#snippet meter(window: UsageWindow)}
-  {@const quota = window.usedPercent}
-  {#if quota == null}
-    <span class="meter-text" title={'Local runs in the last 5 hours: ' + window.localRuns}>
-      {window.localRuns} {window.localRuns === 1 ? 'run' : 'runs'}
-    </span>
+{#snippet meter(entry: HarnessUsage)}
+  {@const window = bindingQuota(entry)}
+  {#if !window || window.paused}
+    <span class="meter-text" title={quotaSummary(entry, now)}>{t('quotaUnavailable')}</span>
   {:else}
-    {@const used = Math.round(Math.max(0, Math.min(100, quota)))}
-    {@const reset = untilReset(window.resetAt)}
-    <span class="meter" class:warn={used >= 80} class:critical={used >= 95}
-      title={'5-hour window · ' + used + '% used' + (reset ? ' · resets in ' + reset : '')}>
-      <span class="meter-track" role="meter" aria-label="5-hour usage" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
-        <span class="meter-fill" style:inline-size={used + '%'}></span>
+    {@const left = clampPercent(window.leftPercent)}
+    {@const reset = untilReset(window.resetAt, now)}
+    <span class="meter" class:warn={left <= 20} class:critical={left <= 5}
+      title={periodName(window.period) + ' · ' + left + '% ' + t('quotaLeft') + (reset ? ' · resets in ' + reset : '')}>
+      <span class="meter-track" role="meter" aria-label={periodName(window.period) + ' ' + t('quotaTitle').toLowerCase()} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}>
+        <span class="meter-fill" style:inline-size={left + '%'}></span>
       </span>
-      <span class="meter-text">{used}%</span>
+      <span class="meter-text">{left}% {t('quotaLeft')}</span>
     </span>
   {/if}
 {/snippet}
@@ -271,7 +263,7 @@
                 <code dir="ltr">{provider.token}</code>
               </span>
               {#if installed && entry?.plan}<span class="pill">{entry.plan}</span>{/if}
-              <span class="provider-usage">{#if installed && entry}{@render meter(entry.fiveHour)}{/if}</span>
+              <span class="provider-usage">{#if installed && entry}{@render meter(entry)}{/if}</span>
             </button>
             <span class="provider-status">
               {#if assistant.harnesses && !installed}

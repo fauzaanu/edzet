@@ -39,8 +39,18 @@ export interface HarnessUsage {
     "label": string;
     "available": boolean;
     "plan": string;
-    "fiveHour": UsageWindow;
-    "weekly": UsageWindow;
+    "quota": QuotaWindow[] | null;
+
+    /**
+     * ObservedAt is when the CLI reported Quota. Claude Code reports it only
+     * while it runs, so this can be older than CheckedAt.
+     */
+    "observedAt"?: string;
+
+    /**
+     * Unavailable explains why Quota is empty.
+     */
+    "unavailable"?: string;
     "checkedAt": string;
 }
 
@@ -49,6 +59,33 @@ export interface Model {
     "label": string;
     "image"?: boolean;
     "imageOnly"?: boolean;
+}
+
+/**
+ * QuotaWindow is how much of one subscription limit window a CLI reports as
+ * left. It never counts Fusedocs runs: the CLIs own the quota.
+ */
+export interface QuotaWindow {
+    /**
+     * Group names a set of models that share the window (Antigravity); empty otherwise.
+     */
+    "group"?: string;
+
+    /**
+     * Period is the window length, such as "5h" or "7d".
+     */
+    "period": string;
+
+    /**
+     * LeftPercent is the share of the window still available, 0 to 100.
+     */
+    "leftPercent": number;
+    "resetAt"?: string;
+
+    /**
+     * Paused marks a window the CLI says does not currently apply.
+     */
+    "paused"?: boolean;
 }
 
 export interface Run {
@@ -64,12 +101,4 @@ export interface Run {
 export interface Scope {
     "projectId": string;
     "documentId": string;
-}
-
-export interface UsageWindow {
-    "usedPercent"?: number | null;
-    "resetAt"?: string;
-    "localRuns": number;
-    "localEstTokens": number;
-    "source": string;
 }

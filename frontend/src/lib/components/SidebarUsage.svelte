@@ -1,29 +1,10 @@
 <script module lang="ts">
-  import type { HarnessUsage, UsageWindow } from '../api/ai'
-
   /**
-   * `sidebar`: a compact footer, one meter line per provider; click opens the detail popover.
-   * `compact`: the same meter lines with no footer chrome, for inline summaries.
-   * `inline`: the full detail view (both windows, plans, resets, refresh) laid out in place.
+   * `sidebar`: a compact footer, one quota line per CLI; click opens the detail popover.
+   * `compact`: the same quota lines with no footer chrome, for inline summaries.
+   * `inline`: the full detail view (every window, plans, resets, refresh) laid out in place.
    */
   export type UsageMode = 'sidebar' | 'compact' | 'inline'
-  export type UsageTone = 'ok' | 'warning' | 'danger' | 'local'
-
-  /** Quota tone: amber from 80% used, red from 95% used. */
-  export function usageTone(usedPercent: number | null | undefined): UsageTone {
-    if (usedPercent == null) return 'local'
-    if (usedPercent >= 95) return 'danger'
-    if (usedPercent >= 80) return 'warning'
-    return 'ok'
-  }
-
-  /** The window closest to its limit, which is the one a writer needs to watch. */
-  export function bindingWindow(entry: HarnessUsage): { window: UsageWindow; period: '5h' | '7d' } {
-    const five = entry.fiveHour.usedPercent
-    const week = entry.weekly.usedPercent
-    if (five == null && week == null) return { window: entry.weekly, period: '7d' }
-    return (week ?? -1) > (five ?? -1) ? { window: entry.weekly, period: '7d' } : { window: entry.fiveHour, period: '5h' }
-  }
 
   export const providerNames: Record<string, string> = { codex: 'Codex', claude: 'Claude', agy: 'Antigravity', antigravity: 'Antigravity', openrouter: 'OpenRouter' }
 </script>
@@ -31,7 +12,8 @@
 <script lang="ts">
   import { RefreshCw, RotateCw } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import { ai } from '../api/ai'
+  import { ai, type HarnessUsage, type QuotaWindow } from '../api/ai'
+  import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset } from '../ai/quota'
   import { t, uiLanguage } from '../i18n.svelte'
   import type { HarnessId } from '../ai/providers'
   import Popover from './Popover.svelte'
@@ -43,8 +25,7 @@
   let loading = $state(true)
   let failed = $state(false)
   let now = $state(Date.now())
-  const refreshLabel = $derived(t('refresh') + ' · ' + t('aiUsage'))
-  const count = new Intl.NumberFormat(uiLanguage)
+  const refreshLabel = $derived(t('refresh') + ' · ' + t('quotaTitle'))
   const brands: Record<string, HarnessId> = { codex: 'codex', claude: 'claude', agy: 'antigravity', antigravity: 'antigravity', openrouter: 'openrouter' }
   const name = (entry: HarnessUsage) => providerNames[entry.harness] ?? entry.label
 
@@ -64,38 +45,26 @@
 
   onMount(() => {
     void refresh()
-    // Keeps reset countdowns current without refetching usage.
+    // Keeps reset countdowns current without asking the CLIs again.
     const timer = setInterval(() => { now = Date.now() }, 60_000)
     return () => clearInterval(timer)
   })
 
-  function untilReset(resetAt: string | undefined) {
-    const at = resetAt ? Date.parse(resetAt) : NaN
-    if (!Number.isFinite(at)) return ''
-    const minutes = Math.max(0, Math.round((at - now) / 60_000))
-    if (minutes < 60) return minutes + 'm'
-    const hours = Math.floor(minutes / 60)
-    if (hours < 24) return hours + 'h ' + (minutes % 60) + 'm'
-    return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h'
-  }
+  const left = (window: QuotaWindow) => clampPercent(window.leftPercent)
+  const leftText = (window: QuotaWindow) => window.paused ? t('quotaPaused') : left(window) + '% ' + t('quotaLeft')
 
-  const runs = (window: UsageWindow) => count.format(window.localRuns) + (window.localRuns === 1 ? ' run' : ' runs')
-  const used = (window: UsageWindow) => Math.max(0, Math.min(100, window.usedPercent ?? 0))
-  /** Local-only providers have no quota, so their bar shows recent activity instead. */
-  const fill = (window: UsageWindow) => window.usedPercent == null ? Math.min(100, window.localRuns * 4) : used(window)
-
-  function summary(entry: HarnessUsage) {
-    return [entry.fiveHour, entry.weekly].map((window, index) => (index ? '7d ' : '5h ')
-      + (window.usedPercent == null ? runs(window) : Math.round(used(window)) + '% used')).join(' · ')
+  function observed(entry: HarnessUsage) {
+    const at = entry.observedAt ? Date.parse(entry.observedAt) : NaN
+    if (entry.harness !== 'claude' || !Number.isFinite(at)) return ''
+    return t('quotaAsOfRun') + ' · ' + new Date(at).toLocaleString(uiLanguage, { dateStyle: 'medium', timeStyle: 'short' })
   }
 </script>
 
-{#snippet bar(window: UsageWindow, label: string)}
-  {@const tone = usageTone(window.usedPercent)}
+{#snippet bar(window: QuotaWindow | undefined, label: string)}
+  {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="bar" data-tone={tone} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-    aria-valuenow={Math.round(fill(window))}
-    aria-valuetext={window.usedPercent == null ? runs(window) : Math.round(used(window)) + '% used'}>
-    <span class="bar-fill" style:inline-size={fill(window) + '%'}></span>
+    aria-valuenow={window ? left(window) : 0} aria-valuetext={window ? leftText(window) : t('quotaUnavailable')}>
+    {#if window && !window.paused}<span class="bar-fill" style:inline-size={left(window) + '%'}></span>{/if}
   </span>
 {/snippet}
 
@@ -104,14 +73,18 @@
 {/snippet}
 
 {#snippet line(entry: HarnessUsage)}
-  {@const { window, period } = bindingWindow(entry)}
-  {@const tone = usageTone(window.usedPercent)}
+  {@const window = bindingQuota(entry)}
+  {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="line" data-tone={tone}>
     <span class="brand">{@render brand(entry, 13)}</span>
     <span class="line-name">{name(entry)}</span>
-    {@render bar(window, name(entry) + ' · ' + (period === '5h' ? t('fiveHour') : t('weekly')))}
-    <span class="line-value">{window.usedPercent == null ? count.format(window.localRuns) : Math.round(used(window)) + '%'}</span>
-    <span class="line-period">{window.usedPercent == null ? (window.localRuns === 1 ? 'run' : 'runs') : period}</span>
+    {@render bar(window, name(entry) + ' · ' + (window ? periodName(window.period) : t('quotaLeft')))}
+    {#if window}
+      <span class="line-value">{window.paused ? '—' : left(window) + '%'}</span>
+      <span class="line-period">{window.period}</span>
+    {:else}
+      <span class="line-value line-unavailable">{t('quotaUnavailable')}</span>
+    {/if}
   </span>
 {/snippet}
 
@@ -120,19 +93,18 @@
   {:else if !usage.length}<p class="status">{loading ? t('checking') : 'No CLI detected'}</p>{/if}
 {/snippet}
 
-{#snippet windowRow(window: UsageWindow, label: string, period: string)}
-  {@const reset = untilReset(window.resetAt)}
-  {@const tone = usageTone(window.usedPercent)}
+{#snippet windowRow(window: QuotaWindow)}
+  {@const reset = untilReset(window.resetAt, now)}
+  {@const tone = window.paused ? 'none' : quotaTone(window.leftPercent)}
+  {@const label = periodName(window.period)}
   <div class="window" data-tone={tone}
-    title={[label, t('localRuns') + ' ' + count.format(window.localRuns), t('localEstTokens') + ' ' + count.format(window.localEstTokens),
-      window.resetAt ? t('quotaReset') + ' ' + new Date(window.resetAt).toLocaleString(uiLanguage) : ''].filter(Boolean).join(' · ')}>
+    title={[label, leftText(window), window.resetAt ? t('quotaReset') + ' ' + new Date(window.resetAt).toLocaleString(uiLanguage) : ''].filter(Boolean).join(' · ')}>
     <div class="window-head">
-      <span class="window-period">{period}</span>
-      <span class="window-value">{window.usedPercent == null ? runs(window) : Math.round(used(window)) + '% used'}</span>
-      {#if reset}<span class="window-reset"><RotateCw size={11} strokeWidth={2} aria-hidden="true" />{reset}</span>{/if}
+      <span class="window-period">{label}</span>
+      <span class="window-value">{leftText(window)}</span>
+      {#if reset}<span class="window-reset" aria-label={t('quotaReset') + ' ' + reset}><RotateCw size={11} strokeWidth={2} aria-hidden="true" />{reset}</span>{/if}
     </div>
-    {@render bar(window, label)}
-    <span class="window-meta">{count.format(window.localEstTokens)} est. tokens · {runs(window)}</span>
+    {@render bar(window, (window.group ? window.group + ' · ' : '') + label)}
   </div>
 {/snippet}
 
@@ -140,7 +112,7 @@
   <div class="details">
     {#if withHeader}
       <header class="details-header">
-        <span class="details-title">{t('aiUsage')}</span>
+        <span class="details-title">{t('quotaTitle')}</span>
         <button class="ghost icon sm" type="button" aria-label={refreshLabel} title={refreshLabel}
           disabled={loading} onclick={() => void refresh()}>
           <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" class={loading ? 'spinning' : undefined} />
@@ -150,14 +122,23 @@
     <div aria-live="polite" aria-busy={loading}>{@render status()}</div>
     {#each usage as entry (entry.harness)}
       {@const plan = entry.plan.trim()}
+      {@const asOf = observed(entry)}
       <section class="provider" aria-label={name(entry)}>
         <div class="provider-head">
           <span class="brand">{@render brand(entry, 15)}</span>
           <span class="provider-name" title={entry.label}>{name(entry)}</span>
           {#if plan}<span class="pill" class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
         </div>
-        {@render windowRow(entry.fiveHour, t('fiveHour'), '5h')}
-        {@render windowRow(entry.weekly, t('weekly'), '7d')}
+        {#if entry.quota?.length}
+          {#each quotaGroups(entry) as { group, windows } (group)}
+            {#if group}<span class="group-name" dir="auto">{group}</span>{/if}
+            {#each windows as window (window.period)}{@render windowRow(window)}{/each}
+          {/each}
+          {#if asOf}<span class="window-meta">{asOf}</span>{/if}
+        {:else}
+          <p class="unavailable"><span class="window-value">{t('quotaUnavailable')}</span>
+            {#if entry.unavailable}<span class="window-meta">{entry.unavailable}</span>{/if}</p>
+        {/if}
       </section>
     {/each}
   </div>
@@ -166,14 +147,14 @@
 {#if mode === 'inline'}
   <div class="usage-inline">{@render details(true)}</div>
 {:else if mode === 'compact'}
-  <div class="usage-compact" aria-label={t('aiUsage')} role="group">
+  <div class="usage-compact" aria-label={t('quotaTitle')} role="group">
     {@render status()}
-    {#each usage as entry (entry.harness)}<span title={summary(entry)}>{@render line(entry)}</span>{/each}
+    {#each usage as entry (entry.harness)}<span title={quotaSummary(entry, now)}>{@render line(entry)}</span>{/each}
   </div>
 {:else}
-  <section class="sidebar-usage" aria-label={t('aiUsage')}>
+  <section class="sidebar-usage" aria-label={t('quotaTitle')}>
     {#if usage.length}
-      <Popover label={t('aiUsage')} title={usage.map(entry => name(entry) + ': ' + summary(entry)).join('\n')}
+      <Popover label={t('quotaTitle')} title={t('quotaTitle') + '\n' + usage.map(entry => name(entry) + ': ' + quotaSummary(entry, now)).join('\n')}
         triggerClass="ghost usage-trigger" width="18rem">
         {#snippet trigger()}
           {#each usage as entry (entry.harness)}{@render line(entry)}{/each}
@@ -225,7 +206,7 @@
 
   .line {
     display: grid;
-    grid-template-columns: 13px 72px minmax(24px, 1fr) 30px 24px;
+    grid-template-columns: 13px 72px minmax(24px, 1fr) 34px 20px;
     align-items: center;
     gap: 8px;
     min-block-size: 20px;
@@ -239,7 +220,8 @@
   .line-period { color: var(--quiet); font-size: var(--fs-11); text-align: start; }
   .line[data-tone="warning"] .line-value { color: var(--warning); }
   .line[data-tone="danger"] .line-value { color: var(--danger); }
-  .line[data-tone="local"] .line-value { color: var(--muted); }
+  .line[data-tone="none"] .line-value { color: var(--quiet); }
+  .line-unavailable { grid-column: span 2; font-size: var(--fs-11); }
 
   .brand { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
 
@@ -262,7 +244,6 @@
   }
   .bar[data-tone="warning"] .bar-fill { background: var(--warning); }
   .bar[data-tone="danger"] .bar-fill { background: var(--danger); }
-  .bar[data-tone="local"] .bar-fill { background: color-mix(in srgb, var(--quiet) 55%, transparent); }
 
   .usage-compact { display: grid; gap: 4px; font-variant-numeric: tabular-nums; }
 
@@ -280,12 +261,14 @@
   .provider-head .pill { margin-inline-start: auto; }
   .window { display: grid; gap: 5px; }
   .window-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-12); }
-  .window-period { inline-size: 18px; color: var(--quiet); font-weight: 500; }
+  .window-period { min-inline-size: 48px; color: var(--quiet); font-weight: 500; }
   .window-value { color: var(--ink); font-weight: 500; }
   .window[data-tone="warning"] .window-value { color: var(--warning); }
   .window[data-tone="danger"] .window-value { color: var(--danger); }
   .window-reset { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; color: var(--muted); }
   .window-meta { color: var(--quiet); font-size: var(--fs-11); }
+  .group-name { color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
+  .unavailable { display: grid; gap: 2px; margin: 0; font-size: var(--fs-12); }
   .status { padding: 2px 0; color: var(--quiet); font-size: var(--fs-12); }
 
   @keyframes spin { to { transform: rotate(360deg); } }

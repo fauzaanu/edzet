@@ -8,7 +8,7 @@ export type {
     Harness,
     HarnessUsage,
     Model,
+    QuotaWindow,
     Run,
-    Scope,
-    UsageWindow
+    Scope
 } from "./models.js";

@@ -55,6 +55,8 @@ type stream struct {
 	reply    string
 	thinking string
 	failed   bool
+	// quota holds the latest windows from Claude Code's rate_limit_event.
+	quota []QuotaWindow
 }
 
 func newStream(harness, token string, emit func(Event)) *stream {
@@ -69,6 +71,7 @@ func (s *stream) consume(line []byte) {
 		SessionID string          `json:"session_id"`
 		Item      streamPart      `json:"item"`
 		Event     json.RawMessage `json:"event"`
+		RateLimit json.RawMessage `json:"rate_limit_info"`
 		Result    json.RawMessage `json:"result"`
 		IsError   bool            `json:"is_error"`
 		Message   struct {
@@ -94,6 +97,10 @@ func (s *stream) consume(line []byte) {
 		}
 	case "claude":
 		switch e.Type {
+		case "rate_limit_event":
+			if windows := parseClaudeRateLimit(e.RateLimit); len(windows) > 0 {
+				s.quota = windows
+			}
 		case "stream_event":
 			var delta struct {
 				Type  string     `json:"type"`

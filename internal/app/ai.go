@@ -202,7 +202,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 }
 
 func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
-	return a.runner.Usage(ctx, a.workspace.store)
+	return a.runner.Usage(ctx)
 }
 
 func (a *AI) CancelRun(id string) error        { return a.runner.Cancel(id) }

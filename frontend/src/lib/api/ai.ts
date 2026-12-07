@@ -3,7 +3,7 @@ import * as ai from '../../../bindings/fusedocs/internal/desktop/aiservice'
 import type { Event } from '../../../bindings/fusedocs/internal/ai/models'
 
 export { ai }
-export type { Event as RunEvent, ChatAttachment, ChatMessage, Harness, HarnessUsage, Model, Scope, UsageWindow } from '../../../bindings/fusedocs/internal/ai/models'
+export type { Event as RunEvent, ChatAttachment, ChatMessage, Harness, HarnessUsage, Model, QuotaWindow, Scope } from '../../../bindings/fusedocs/internal/ai/models'
 export type { ChatRequest, InlineRequest, InlineSelection, InlineTarget } from '../../../bindings/fusedocs/internal/app/models'
 
 export function onRunEvent(listener: (event: Event) => void) {
