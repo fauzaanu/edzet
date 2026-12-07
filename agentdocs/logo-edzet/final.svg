@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Edzet</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset=".5" stop-color="#10b981"/><stop offset="1" stop-color="#059669"/></linearGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+<g fill="#ffffff"><rect x="263" y="263" width="150" height="150" rx="34"/><rect x="263" y="437" width="150" height="150" rx="34"/><rect x="263" y="611" width="150" height="150" rx="34"/><rect x="437" y="263" width="150" height="150" rx="34"/><rect x="611" y="263" width="150" height="150" rx="34"/><rect x="437" y="611" width="150" height="150" rx="34"/><rect x="611" y="611" width="150" height="150" rx="34"/></g>
+<rect x="477" y="447" width="130" height="130" rx="30" fill="#ffd166" transform="rotate(45 542 512)"/>
+</svg>
