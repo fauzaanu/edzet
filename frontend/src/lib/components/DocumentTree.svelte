@@ -460,6 +460,17 @@
     void studio.openFolder(card.path)
   }
 
+  /** Runs a create action in a card's folder, switching to that folder first (which saves unsaved edits). */
+  async function inCard(card: FolderCard, action: () => unknown) {
+    if (!card.active) {
+      if (studio.switching || card.missing) return
+      query = ''
+      await studio.openFolder(card.path)
+      if (!studio.cards.find(item => item.path === card.path)?.active) return
+    }
+    await action()
+  }
+
   function cardMenu(event: MouseEvent, card: FolderCard) {
     const only = studio.cards.length < 2
     const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: only || studio.switching,
@@ -483,7 +494,6 @@
     ])
   }
 
-  const ready = $derived(!!studio.project && !busy && !studio.switching)
 </script>
 
 {#snippet inlineRename(value: string)}
@@ -579,6 +589,24 @@
             </button>
           {/if}
           <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+          <Popover label={t('newDocument') + ' · ' + name} title={t('newDocument') + ', folder or import'} triggerClass="ghost icon card-new" width="13rem"
+            disabled={studio.switching || card.missing || busy}>
+            {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
+            {#snippet children(close)}
+              <div class="ft-menu">
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
+                  <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                </button>
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
+                  <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
+                </button>
+                <hr />
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, onimport) }}>
+                  <FileUp size={15} strokeWidth={1.75} /><span>{t('importDocument')}…</span>
+                </button>
+              </div>
+            {/snippet}
+          </Popover>
           <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
         </div>
         {#if card.active && studio.project}
@@ -590,9 +618,6 @@
       </li>
     {/each}
   </ul>
-  <button class="add-folder" type="button" disabled={studio.switching} onclick={() => void studio.openFolder()}>
-    <Plus size={15} strokeWidth={1.75} aria-hidden="true" /><span>{t('addFolder')}</span>
-  </button>
 {/snippet}
 
 {#snippet result(document: Document, snippet: string | undefined)}
@@ -636,24 +661,6 @@
 <div class="document-tree">
   <div class="ft-header">
     <div class="ft-toolbar">
-      <Popover label="New" title="New document, folder or import" triggerClass="secondary sm new-trigger" width="13rem"
-        disabled={!ready}>
-        {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" /><span>New</span>{/snippet}
-        {#snippet children(close)}
-          <div class="ft-menu">
-            <button class="ft-menu-row" type="button" onclick={() => { close(); void createInTree('document') }}>
-              <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
-            </button>
-            <button class="ft-menu-row" type="button" onclick={() => { close(); void createInTree('folder') }}>
-              <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
-            </button>
-            <hr />
-            <button class="ft-menu-row" type="button" disabled={!studio.folder} onclick={() => { close(); onimport() }}>
-              <FileUp size={15} strokeWidth={1.75} /><span>{t('importDocument')}…</span>
-            </button>
-          </div>
-        {/snippet}
-      </Popover>
       <label class="ft-search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
         <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search" aria-label="Search file names and text"
@@ -735,17 +742,11 @@
     min-block-size: 0;
   }
 
-  /* One compact toolbar row (New and search); Add folder lives in the dock header. */
+  /* One compact search row; Add folder lives in the dock header and New on each folder card. */
   .ft-header { flex: none; padding: 2px 6px 6px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
-  .ft-toolbar :global(.new-trigger) {
-    flex: none;
-    gap: 4px;
-    min-block-size: 26px;
-    padding-inline: 6px 8px;
-    color: var(--ink);
-  }
-  .ft-toolbar :global(.new-trigger[aria-expanded="true"]) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
+  .card-head :global(.card-new) { flex: none; color: var(--muted); }
+  .card-head :global(.card-new[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
   .ft-search {
     flex: 1;
     min-inline-size: 0;
@@ -788,7 +789,7 @@
   .ft-clear:hover:not(:disabled) { color: var(--ink); }
 
   /* Popovers from this header sit on the elevated surface. */
-  .ft-header :global([popover]) {
+  .ft-header :global([popover]), .card-head :global([popover]) {
     padding: 6px;
     background: var(--elevated);
     backdrop-filter: none;
@@ -876,22 +877,6 @@
   .card-body { padding-block-start: 0; }
   .card-body .ft-row { margin-inline: 4px; }
   .card-body .ft-empty { padding-inline: 12px; }
-  .add-folder {
-    display: flex;
-    justify-content: flex-start;
-    gap: 6px;
-    inline-size: calc(100% - 12px);
-    min-block-size: 32px;
-    margin: 6px 6px 0;
-    padding: 0 12px;
-    border: 1px dashed var(--field-line);
-    border-radius: var(--r-card);
-    background: transparent;
-    color: var(--muted);
-    font-size: var(--fs-13);
-    font-weight: 400;
-  }
-  .add-folder:hover:not(:disabled) { border-style: solid; background: var(--hover); color: var(--ink); }
 
   /*
    * Every row pill shares one inset (6px each side), so hover and active line up
