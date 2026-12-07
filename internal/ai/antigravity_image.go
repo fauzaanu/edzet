@@ -29,61 +29,8 @@ type acpContent struct {
 	MIMEType string `json:"mimeType"`
 }
 
-const acpImageAgent = "edzet-imagine"
-
-func prepareACPImageWorkspace(parent string) (string, error) {
-	workspace, err := os.MkdirTemp(parent, ".imagine-")
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(workspace, ".agents", "agents")
-	const definition = `---
-name: ` + acpImageAgent + `
-description: Generate a raster image for Edzet.
-tools: [generate_image]
-mainAgent: true
-subagent: false
-commandExecutionPolicy: off
----
-Call generate_image once with the user's image description. Return the generated image or its saved path.
-`
-	if err = os.MkdirAll(dir, 0700); err == nil {
-		err = os.WriteFile(filepath.Join(dir, acpImageAgent+".md"), []byte(definition), 0600)
-	}
-	if err != nil {
-		_ = os.RemoveAll(workspace)
-		return "", err
-	}
-	return workspace, nil
-}
-
-func (t acpToolCall) canGenerateImage() bool {
-	if t.ID == "" || !t.mcpKind() || t.Meta != (acpToolIdentity{}) {
-		return false
-	}
-	if t.Name == "" {
-		if !strings.EqualFold(t.Title, "generate_image") && !strings.EqualFold(t.Title, "Generate Image") {
-			return false
-		}
-	} else if t.Name != "generate_image" {
-		return false
-	}
-	// The image tool supports editing input images. This action only generates
-	// new images and never grants access to a model-selected input or output path.
-	if len(t.RawInput) == 0 {
-		return true
-	}
-	var input struct {
-		AspectRatio string
-		Prompt      string
-		ImageName   string
-		ImagePaths  []string
-	}
-	decoder := json.NewDecoder(bytes.NewReader(t.RawInput))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(&input) == nil && len(input.ImagePaths) == 0 &&
-		!strings.ContainsAny(input.ImageName, "/\\:\x00") && input.ImageName != "." && input.ImageName != ".."
-}
+// vaultImageHint tells CLIs without an image item how images reach the vault.
+const vaultImageHint = "The working directory is the open vault. Copy any image you generate into its assets/ folder and link it as assets/<name>."
 
 const acpImageTextLimit = 32 << 10
 

@@ -107,7 +107,8 @@ AI is optional, and Edzet does not ship a model of its own. It runs whichever co
 - **Coding CLIs vs OpenRouter:** Codex, Claude Code and Antigravity connect to Edzet's built-in MCP tools, so Chat can read and edit your workspace, call plugin tools and build plugins live. OpenRouter works for chat replies, inline actions and image generation without needing a CLI installed, though it does not call MCP workspace or plugin tools.
 - Choose a model per provider, or leave it on Default. The Thinking Level control appears only for models that support it.
 - The sidebar footer shows the quota left for each CLI, with its window and reset time, as the CLI itself reports it. If a CLI reports none, Edzet shows `Unavailable` with the reason.
-- During a CLI run, the AI can reach your workspace only through Edzet's own tools. Shell commands and direct file writes by the model are denied.
+- **Coding CLIs run unrestricted.** Edzet does not limit them: during a chat or inline run the model can run any command, read and write any file your account can, use the network and use your own CLI's MCP servers, plugins and skills, **without asking you first**. Text inside a document, including one you imported, can steer a model into doing so. Only use these CLIs with material you trust. Changes a model makes to files directly skip Edzet's revisions and review.
+- Runs work in the open vault folder. Images Codex generates are saved into `assets/`.
 
 ### Plugins
 

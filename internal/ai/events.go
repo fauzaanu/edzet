@@ -119,7 +119,7 @@ func (s *stream) consume(line []byte) {
 }
 
 func (s *stream) consumeClaude(kind, subtype, parent string, line []byte) {
-	// Edzet allows no subagent tools. Ignore subagent frames if any appear.
+	// Subagent frames are not part of the reply.
 	if parent != "" {
 		return
 	}
@@ -156,7 +156,8 @@ func (s *stream) consumeClaude(kind, subtype, parent string, line []byte) {
 					return
 				}
 			}
-			if hasJSONValue(e.MCPErrors) {
+			// Only Edzet's own server is Edzet's to report.
+			if hasJSONValue(e.MCPErrors) && strings.Contains(string(e.MCPErrors), "edzet") {
 				s.abort("Claude Code could not connect to Edzet's local tools")
 			}
 		case "thinking_tokens":

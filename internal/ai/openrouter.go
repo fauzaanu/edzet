@@ -588,19 +588,32 @@ func receiveOpenRouterImage(ctx context.Context, body io.Reader, req Request, ke
 }
 
 func saveGeneratedImage(ctx context.Context, req Request, encoded, ext, secret string, emit func(Event)) string {
-	caption := bounded(strings.Join(strings.Fields(TextRedactor(secret)(req.Prompt)), " "), 512)
-	slug := strings.Trim(bounded(imageSlugSeparator.ReplaceAllString(strings.ToLower(caption), "-"), 48), "-")
-	filename := "ai-" + cmp.Or(slug, "image") + "-" + uuid.NewString()[:12] + ext
 	if ctx.Err() != nil {
 		return "Image generation timed out."
 	}
-	path, err := req.SaveImage(ctx, filename, encoded)
+	_, markdown, err := storeImage(ctx, req.SaveImage, TextRedactor(secret)(req.Prompt), encoded, ext)
 	if err != nil {
 		return "Could not save the generated image to the active vault."
 	}
-	href := (&url.URL{Path: path}).EscapedPath()
-	emit(Event{Kind: "response", Text: "![" + escapeImageCaption.Replace(caption) + "](" + href + ")"})
+	emit(Event{Kind: "response", Text: markdown})
 	return ""
+}
+
+// storeImage writes a generated image to the vault and returns its asset path
+// and the Markdown that embeds it.
+func storeImage(ctx context.Context, write generatedImageWriter, description, encoded, ext string) (string, string, error) {
+	caption := bounded(strings.Join(strings.Fields(description), " "), 512)
+	slug := strings.Trim(bounded(imageSlugSeparator.ReplaceAllString(strings.ToLower(caption), "-"), 48), "-")
+	filename := "ai-" + cmp.Or(slug, "image") + "-" + uuid.NewString()[:12] + ext
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	path, err := write(ctx, filename, encoded)
+	if err != nil {
+		return "", "", err
+	}
+	href := (&url.URL{Path: path}).EscapedPath()
+	return path, "![" + escapeImageCaption.Replace(caption) + "](" + href + ")", nil
 }
 
 func openRouterImageData(dataURL string) (string, string) {

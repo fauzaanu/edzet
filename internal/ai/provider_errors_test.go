@@ -94,9 +94,6 @@ func TestClaudeAbnormalStopsAndMCPFailure(t *testing.T) {
 			t.Fatal("MCP startup failure did not stop Claude Code")
 		}
 	}
-	if !slices.Contains(must(claudeCommand(t.TempDir(), Access{URL: "http://127.0.0.1:1/mcp", Token: "t"}, "", nil)), "none") {
-		t.Fatal("Claude Code runs without --permission-prompts none")
-	}
 }
 
 func must[T any](value T, err error) T {

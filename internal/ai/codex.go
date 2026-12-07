@@ -14,16 +14,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// codexOptions isolates `codex exec`, which Edzet uses only for one-shot
-// image generation. Chat and inline runs use the app-server.
-func codexOptions() []string {
-	args := append([]string{"--no-daemon", "exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"},
-		codexIsolation()...)
-	return args
-}
-
+// codexImageCommand runs `codex exec`, which Edzet uses only for one-shot
+// image generation. Chat and inline text runs use the app-server.
 func codexImageCommand(models []string) []string {
-	args := append(codexOptions(), "--ephemeral", "--enable", "image_generation")
+	args := []string{"--no-daemon", "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+		"--ephemeral", "--enable", "image_generation"}
 	return append(append(args, models...), "--", "-")
 }
 

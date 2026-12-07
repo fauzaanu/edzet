@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -22,6 +23,10 @@ import (
 const eventLimit = 256
 const responseLimit = 2 << 20
 
+// lineLimit bounds one line of CLI output, which can carry tool output or one
+// base64 image of vault.MaxMediaBytes.
+const lineLimit = 24 << 20
+
 type Access struct{ URL, Token string }
 type Grant func(context.Context, bool, []AttachedFile, func(Event)) (Access, func())
 
@@ -35,10 +40,15 @@ type Request struct {
 	Harness, Model, SessionID, Prompt string
 	// Effort is the reasoning effort for this run, or empty for the
 	// provider's default.
-	Effort          string
-	ReadOnly        bool
-	ReviewTarget    any
-	SaveImage       generatedImageWriter
+	Effort       string
+	ReadOnly     bool
+	ReviewTarget any
+	SaveImage    generatedImageWriter
+	// ImageStore saves each image a Codex app-server turn generates.
+	ImageStore generatedImageWriter
+	// Dir is the open vault, used as the CLI's working directory. Without one
+	// the run gets a temporary directory.
+	Dir             string
 	Attachments     []ChatAttachment
 	History         []ChatMessage
 	attachmentFiles []AttachedFile
@@ -118,6 +128,7 @@ func (r *Runner) Start(req Request) (string, error) {
 	isOpenRouter := req.Harness == openRouterID
 	if (!cli && !isOpenRouter) ||
 		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity") ||
+		(req.ImageStore != nil && (req.Harness != "codex" || req.SaveImage != nil)) ||
 		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
@@ -364,14 +375,16 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		defer revoke()
 	}
 	input := attachmentPrompt(req.Prompt, req.attachmentFiles)
-	if req.Harness == "antigravity" {
-		return executeAntigravity(ctx, path, r.dir, access, req, input, emit)
-	}
-	dir, err := os.MkdirTemp(r.dir, ".ai-run-")
+	// temp holds the token-bearing configuration, never the vault.
+	temp, err := os.MkdirTemp(r.dir, ".ai-run-")
 	if err != nil {
 		return "Could not prepare AI run"
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(temp)
+	dir := cmp.Or(req.Dir, temp)
+	if req.Harness == "antigravity" {
+		return executeAntigravity(ctx, path, dir, access, req, input, emit)
+	}
 	if req.Harness == "codex" && req.SaveImage == nil {
 		return executeCodex(ctx, path, dir, access, req, input, emit)
 	}
@@ -385,12 +398,12 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	case "codex":
 		provider = "Codex"
 		args = codexImageCommand(models)
-		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Use no other tools. Reply briefly when it completes.\n\n" + req.Prompt
+		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Reply briefly when it completes.\n\n" + req.Prompt
 	case "claude":
-		args, err = claudeCommand(dir, access, req.SessionID, append(models, claudeEffort(req.Effort)...))
+		args, err = claudeCommand(temp, access, req.SessionID, append(models, claudeEffort(req.Effort)...))
 	}
 	if err != nil {
-		return "Could not prepare isolated AI configuration"
+		return "Could not prepare the AI configuration"
 	}
 	// The stream can end the process early, for example when Claude Code
 	// reports that Edzet's MCP server failed to start.
@@ -421,7 +434,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		}
 	}
 	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 16<<10), responseLimit)
+	scanner.Buffer(make([]byte, 16<<10), lineLimit)
 	for scanner.Scan() {
 		req.alive()
 		stream.consume(scanner.Bytes())

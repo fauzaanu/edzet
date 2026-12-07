@@ -14,14 +14,19 @@ import (
 	"edzet/internal/skills"
 )
 
-func TestHarnessIsolation(t *testing.T) {
+func TestHarnessFullAccess(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexServerArgs(access), " ")
 	for _, want := range []string{"app-server --listen stdio://",
 		`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`,
-		`sandbox_mode="read-only"`, `approval_policy="never"`, `web_search="disabled"`, "--disable shell_tool", "--disable hooks"} {
+		`sandbox_mode="danger-full-access"`, `approval_policy="never"`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)
+		}
+	}
+	for _, args := range [][]string{codexServerArgs(access), codexImageCommand(nil)} {
+		if joined := strings.Join(args, " "); strings.Contains(joined, "--disable") || strings.Contains(joined, "read-only") || strings.Contains(joined, "--ignore") {
+			t.Fatalf("Codex is restricted: %s", joined)
 		}
 	}
 	if strings.Contains(args, access.Token) || strings.Contains(args, "--model") {
@@ -33,9 +38,14 @@ func TestHarnessIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(claudeArgs, " ")
-	for _, want := range []string{"--strict-mcp-config", "--tools  --allowedTools mcp__edzet__*", "--restricted"} {
+	for _, want := range []string{"--mcp-config", "--dangerously-skip-permissions"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("Claude argument missing %q", want)
+		}
+	}
+	for _, restriction := range []string{"--strict-mcp-config", "--tools", "--allowedTools", "--restricted", "--setting-sources", "--disable-slash-commands"} {
+		if strings.Contains(joined, restriction) {
+			t.Errorf("Claude is restricted by %q", restriction)
 		}
 	}
 	if strings.Contains(joined, access.Token) {

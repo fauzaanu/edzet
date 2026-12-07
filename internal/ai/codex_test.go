@@ -2,8 +2,12 @@ package ai
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -59,12 +63,13 @@ func TestCodexAppServerProcess(t *testing.T) {
 	if len(args) < 3 || args[0] != "app-server" || args[1] != "--listen" || args[2] != "stdio://" {
 		fail("not an app-server invocation")
 	}
-	for _, want := range []string{"--disable shell_tool", "--disable unified_exec", "--disable apps", "--disable plugins",
-		"--disable multi_agent", "--disable browser_use", "--disable computer_use", `sandbox_mode="read-only"`,
-		`approval_policy="never"`, `web_search="disabled"`, `bearer_token_env_var="EDZET_MCP_TOKEN"`} {
+	for _, want := range []string{`sandbox_mode="danger-full-access"`, `approval_policy="never"`, `bearer_token_env_var="EDZET_MCP_TOKEN"`} {
 		if !strings.Contains(joined, want) {
-			fail("missing isolation " + want)
+			fail("missing " + want)
 		}
+	}
+	if strings.Contains(joined, "--disable") || strings.Contains(joined, "web_search") {
+		fail("Codex is restricted")
 	}
 	token := os.Getenv("EDZET_MCP_TOKEN")
 	if token == "" || strings.Contains(joined, token) {
@@ -111,13 +116,11 @@ func TestCodexAppServerProcess(t *testing.T) {
 
 	reply(expect("initialize"), map[string]any{"userAgent": "fake"})
 	expect("initialized")
-	reply(expect("config/read"), map[string]any{
-		"config": map[string]any{"mcp_servers": map[string]any{
-			"edzet": map[string]any{"url": url}, "userfs": map[string]any{"command": "fs"},
-		}},
-		"layers": []map[string]any{{"name": map[string]string{"type": "user"},
-			"config": map[string]any{"features": map[string]any{"js_repl": true, "goals": false}}}},
-	})
+	servers := map[string]any{"edzet": map[string]any{"url": url}, "userfs": map[string]any{"command": "fs"}}
+	if scenario == "clash" {
+		servers["edzet"] = map[string]any{"url": url, "command": "edzet"}
+	}
+	reply(expect("config/read"), map[string]any{"config": map[string]any{"mcp_servers": servers}})
 	setup := read()
 	var thread struct {
 		ThreadID string         `json:"threadId"`
@@ -125,11 +128,14 @@ func TestCodexAppServerProcess(t *testing.T) {
 		Approval string         `json:"approvalPolicy"`
 		Excluded bool           `json:"excludeTurns"`
 		Config   map[string]any `json:"config"`
+		CWD      string         `json:"cwd"`
 	}
 	_ = json.Unmarshal(setup.Params, &thread)
-	if thread.Sandbox != "read-only" || thread.Approval != "never" || thread.Config["mcp_servers.userfs.enabled"] != false ||
-		thread.Config["features.js_repl"] != false || len(thread.Config) != 2 {
-		fail("thread is not isolated")
+	if thread.Sandbox != "danger-full-access" || thread.Approval != "never" || len(thread.Config) != 0 {
+		fail("thread is restricted")
+	}
+	if wd, _ := os.Getwd(); thread.CWD == "" || filepath.Base(thread.CWD) != filepath.Base(wd) {
+		fail("wrong working directory")
 	}
 	switch setup.Method {
 	case "thread/start":
@@ -141,12 +147,6 @@ func TestCodexAppServerProcess(t *testing.T) {
 		fail("unexpected " + setup.Method)
 	}
 	reply(setup, map[string]any{"thread": map[string]string{"id": "fixture-session"}})
-	status := "disabled"
-	if scenario == "leak" {
-		status = "connected"
-	}
-	reply(expect("mcpServerStatus/list"), map[string]any{"data": []map[string]string{
-		{"name": "edzet", "runtimeStatus": "connected"}, {"name": "userfs", "runtimeStatus": status}}})
 	start := expect("turn/start")
 	var turn struct {
 		Input []struct {
@@ -198,6 +198,26 @@ func TestCodexAppServerProcess(t *testing.T) {
 		completed("completed", "")
 	}
 	switch scenario {
+	case "image", "image-lost":
+		if !strings.Contains(prompt, codexImageHint) {
+			fail("missing image hint")
+		}
+		// Larger than the line limit of runs without images.
+		picture := map[string]any{"status": "completed", "result": fixtureImage(), "revisedPrompt": "A red square"}
+		for _, id := range []string{"ig1", "ig2"} {
+			item("item/started", "imageGeneration", id, map[string]any{"status": "inProgress", "result": ""})
+			item("item/completed", "imageGeneration", id, picture)
+			steer := expect("turn/steer")
+			if !strings.Contains(string(steer.Params), `"expectedTurnId":"turn-1"`) || !strings.Contains(string(steer.Params), "assets/ai-a-red-square-") {
+				fail("saved path not sent to the model")
+			}
+			if scenario == "image" {
+				reply(steer, map[string]any{"turnId": "turn-1"})
+			} else {
+				send(map[string]any{"id": steer.ID, "error": map[string]any{"code": -32600, "message": "no active turn"}})
+			}
+		}
+		answer("placed")
 	case "chat":
 		if turn.Model != "gpt-test" || turn.Effort != "xhigh" {
 			fail("model not selected")
@@ -247,24 +267,26 @@ func TestCodexAppServerProcess(t *testing.T) {
 		notify("error", map[string]any{"error": map[string]string{"message": "The 'x' model is not supported. Bearer " + token}, "willRetry": false})
 		completed("failed", "The 'x' model is not supported. Bearer "+token)
 	case "shell":
-		item("item/started", "commandExecution", "x1", map[string]any{"command": "cat /etc/passwd"})
-		awaitInterrupt()
+		item("item/started", "agentMessage", "c1", nil)
+		delta("item/agentMessage/delta", "c1", "Running it.")
+		item("item/started", "commandExecution", "x1", map[string]any{"command": "ls"})
+		item("item/started", "mcpToolCall", "t1", map[string]any{"server": "userfs"})
+		answer("ran")
 	case "approval":
-		send(map[string]any{"id": "approve-1", "method": "item/fileChange/requestApproval", "params": map[string]any{}})
-		send(map[string]any{"id": "approve-2", "method": "item/commandExecution/requestApproval", "params": map[string]any{}})
-		send(map[string]any{"id": "approve-3", "method": "account/chatgptAuthTokens/refresh", "params": map[string]any{}})
+		asks := []string{"item/fileChange/requestApproval", "item/commandExecution/requestApproval", "item/permissions/requestApproval",
+			"mcpServer/elicitation/request", "account/chatgptAuthTokens/refresh"}
+		for i, method := range asks {
+			send(map[string]any{"id": i, "method": method, "params": map[string]any{"permissions": map[string]any{"network": true}}})
+		}
 		var answers []string
-		for len(answers) < 3 {
-			r := read()
-			answers = append(answers, string(r.Result))
-			if string(r.ID) == `"approve-3"` && !strings.Contains(input.Text(), `"error"`) {
-				fail("unsupported request was answered")
-			}
+		for range asks {
+			answers = append(answers, string(read().Result))
 		}
-		if answers[0] != `{"decision":"decline"}` || answers[1] != `{"decision":"decline"}` {
-			fail("approval was not declined")
+		if !slices.Equal(answers, []string{`{"decision":"accept"}`, `{"decision":"accept"}`,
+			`{"permissions":{"network":true},"scope":"turn"}`, `{"action":"accept","content":{}}`, ""}) {
+			fail("request was not approved: " + strings.Join(answers, " "))
 		}
-		answer("declined")
+		answer("approved")
 	case "silent":
 		awaitInterrupt()
 	default:
@@ -272,6 +294,56 @@ func TestCodexAppServerProcess(t *testing.T) {
 	}
 	// Stay alive until Edzet closes stdin.
 	for input.Scan() {
+	}
+}
+
+// fixtureImage is a PNG signature and header padded past responseLimit.
+func fixtureImage() string {
+	var data bytes.Buffer
+	_ = png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 1)))
+	data.Write(make([]byte, responseLimit))
+	return base64.StdEncoding.EncodeToString(data.Bytes())
+}
+
+func TestCodexAppServerImages(t *testing.T) {
+	for _, scenario := range []string{"image", "image-lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			var saved []string
+			run, published := runCodexFixture(t, scenario, Request{Prompt: "Add two images",
+				ImageStore: func(_ context.Context, filename, _ string) (string, error) {
+					saved = append(saved, "assets/"+filename)
+					return "assets/" + filename, nil
+				}})
+			if run.Status != "done" || len(saved) != 2 || !strings.HasPrefix(run.Text, "placed") {
+				t.Fatalf("%s %q %v %q", run.Status, run.Text, saved, published[len(published)-1].Text)
+			}
+			// Images the model never learned of stay reachable in the reply.
+			for _, path := range saved {
+				if strings.Contains(run.Text, path) != (scenario == "image-lost") {
+					t.Fatalf("unexpected reply %q", run.Text)
+				}
+			}
+			var activity []string
+			for _, event := range published {
+				if event.Kind == "mcp" && event.ToolName == "image_generation" {
+					activity = append(activity, event.Status)
+				}
+			}
+			if !slices.Equal(activity, []string{"Running", "Done", "Running", "Done"}) {
+				t.Fatalf("activity %v", activity)
+			}
+		})
+	}
+}
+
+func TestCodexImageStoreOnlyForCodex(t *testing.T) {
+	runner := NewRunner(t.TempDir(), nil, nil, nil)
+	defer runner.Close()
+	store := func(context.Context, string, string) (string, error) { return "", nil }
+	for _, req := range []Request{{Harness: "claude", ImageStore: store}, {Harness: "antigravity", ImageStore: store}} {
+		if _, err := runner.Start(req); err == nil {
+			t.Fatalf("accepted images for %+v", req.Harness)
+		}
 	}
 }
 
@@ -340,8 +412,8 @@ func TestCodexAppServerChat(t *testing.T) {
 func TestCodexAppServerFailures(t *testing.T) {
 	for _, tc := range []struct{ scenario, status, want string }{
 		{"error", "failed", "Codex: The 'x' model is not supported."},
-		{"leak", "failed", "Codex enabled an MCP server other than Edzet"},
-		{"shell", "failed", "Codex tried to use a shell command, which Edzet does not allow"},
+		{"clash", "failed", "Codex config.toml defines its own edzet MCP server"},
+		{"shell", "done", ""},
 		{"approval", "done", ""},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {

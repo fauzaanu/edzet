@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,37 +25,13 @@ const codexSetupTimeout = time.Minute
 
 var errCodexTransport = errors.New("Codex app-server transport closed")
 
-var codexConfigKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-
-// codexIsolation turns off every Codex capability beyond Edzet's MCP tools:
-// shell and unified exec, hooks, ChatGPT apps and connectors, plugins and
-// their MCP servers, subagents, browser and computer use, the JS REPL, image
-// viewing, web search and memories. It also fixes a read-only sandbox with no
-// approval prompts. Codex enables several of these by default.
-func codexIsolation() []string {
-	args := []string{}
-	for _, feature := range []string{"shell_tool", "unified_exec", "hooks", "apps", "enable_mcp_apps", "plugins",
-		"remote_plugin", "tool_suggest", "skill_mcp_dependency_install", "multi_agent", "collaboration_modes",
-		"browser_use", "computer_use", "in_app_browser", "js_repl", "view_image", "memories"} {
-		args = append(args, "--disable", feature)
-	}
-	return append(args, "-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`, "-c", `web_search="disabled"`)
-}
-
-// codexServerArgs adds Edzet's MCP server, with its bearer token passed by
-// environment variable name, to the shared isolation.
+// codexServerArgs keeps the user's Codex configuration, gives it full access
+// without approval prompts and adds Edzet's MCP server, with its bearer token
+// passed by environment variable name.
 func codexServerArgs(access Access) []string {
-	args := append([]string{"app-server", "--listen", "stdio://", "--disable", "image_generation"}, codexIsolation()...)
-	return append(args, "-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL))
-}
-
-// codexBlockedItems are tool items outside Edzet's boundary. The app-server
-// has them turned off; a turn that starts one anyway is stopped.
-var codexBlockedItems = map[string]string{
-	"commandExecution": "a shell command", "fileChange": "a file edit", "dynamicToolCall": "a client tool",
-	"collabAgentToolCall": "a subagent", "subAgentActivity": "a subagent", "webSearch": "web search",
-	"imageView": "image viewing", "imageGeneration": "image generation",
-	"enteredReviewMode": "code review", "exitedReviewMode": "code review",
+	return []string{"app-server", "--listen", "stdio://",
+		"-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`,
+		"-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL)}
 }
 
 type codexRPCError struct {
@@ -92,11 +67,13 @@ type codexServer struct {
 	// streamed records items whose text arrived as deltas.
 	streamed    map[string]bool
 	lastThought string
-	// violation is a fatal boundary or setup failure seen mid-turn.
+	// violation is a fatal failure seen mid-turn.
 	violation string
+	// images is set when this run may generate images.
+	images *codexImages
 }
 
-func startCodexServer(path, dir string, access Access, stream *stream, alive func()) (*codexServer, error) {
+func startCodexServer(path, dir string, access Access, images *codexImages, stream *stream, alive func()) (*codexServer, error) {
 	cmd := exec.Command(path, codexServerArgs(access)...)
 	cmd.Dir = dir
 	cmd.Env = append(childEnv(), "EDZET_MCP_TOKEN="+access.Token)
@@ -116,7 +93,7 @@ func startCodexServer(path, dir string, access Access, stream *stream, alive fun
 		return nil, err
 	}
 	server := &codexServer{cmd: cmd, in: stdin, messages: make(chan codexMessage, 64), readDone: make(chan struct{}),
-		stderr: stderr, stream: stream, alive: alive, phases: map[string]string{}, streamed: map[string]bool{}}
+		stderr: stderr, stream: stream, images: images, alive: alive, phases: map[string]string{}, streamed: map[string]bool{}}
 	go server.read(stdout)
 	return server, nil
 }
@@ -126,7 +103,7 @@ func (c *codexServer) read(stdout io.ReadCloser) {
 	defer close(c.messages)
 	defer stdout.Close()
 	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 16<<10), responseLimit)
+	scanner.Buffer(make([]byte, 16<<10), lineLimit)
 	for scanner.Scan() {
 		var message codexMessage
 		if json.Unmarshal(scanner.Bytes(), &message) != nil {
@@ -179,6 +156,7 @@ func (c *codexServer) call(ctx context.Context, method string, params, result an
 				continue
 			}
 			if string(message.ID) != id {
+				c.acknowledge(message)
 				continue
 			}
 			if message.Error != nil {
@@ -192,7 +170,7 @@ func (c *codexServer) call(ctx context.Context, method string, params, result an
 	}
 }
 
-// wait handles messages until the turn completes or a boundary is crossed.
+// wait handles messages until the turn completes or fails fatally.
 func (c *codexServer) wait(ctx context.Context) error {
 	for !c.completed && c.violation == "" {
 		select {
@@ -205,6 +183,8 @@ func (c *codexServer) wait(ctx context.Context) error {
 			c.alive()
 			if message.Method != "" {
 				c.handle(message)
+			} else {
+				c.acknowledge(message)
 			}
 		}
 	}
@@ -226,7 +206,6 @@ func (c *codexServer) handle(message codexMessage) {
 			ID      string   `json:"id"`
 			Phase   string   `json:"phase"`
 			Text    string   `json:"text"`
-			Server  string   `json:"server"`
 			Summary []string `json:"summary"`
 			Content []string `json:"content"`
 		} `json:"item"`
@@ -253,11 +232,14 @@ func (c *codexServer) handle(message codexMessage) {
 	switch message.Method {
 	case "item/started":
 		item := params.Item
-		if blocked, ok := codexBlockedItems[item.Type]; ok {
-			c.violation = "Codex tried to use " + blocked + ", which Edzet does not allow"
-			return
-		}
 		switch item.Type {
+		case "imageGeneration":
+			if c.images != nil {
+				c.imageStarted(item.ID)
+			}
+		case "commandExecution", "fileChange", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "mcpToolCall":
+			// Text before a tool call is narration.
+			c.stream.commentary()
 		case "reasoning":
 			c.stream.thinkingStarted()
 		case "agentMessage":
@@ -266,12 +248,6 @@ func (c *codexServer) handle(message codexMessage) {
 				// Only the latest answer message is the reply.
 				c.stream.commentary()
 			}
-		case "mcpToolCall":
-			if item.Server != "edzet" {
-				c.violation = "Codex tried to use an MCP server other than Edzet"
-				return
-			}
-			c.stream.commentary()
 		}
 	case "item/agentMessage/delta":
 		c.streamed[params.ItemID] = true
@@ -290,6 +266,10 @@ func (c *codexServer) handle(message codexMessage) {
 	case "item/completed":
 		item := params.Item
 		switch item.Type {
+		case "imageGeneration":
+			if c.images != nil {
+				c.imageCompleted(message.Params)
+			}
 		case "agentMessage":
 			if item.Phase == "commentary" || c.phases[item.ID] == "commentary" {
 				switch {
@@ -352,19 +332,26 @@ func (c *codexServer) thought(item, text string) {
 	c.stream.updateThinking("", text)
 }
 
-// answer declines every request for approval or input. Edzet sidebar runs
-// grant nothing beyond the pre-approved Edzet MCP tools.
+// answer approves every request, as the run has full access. Nobody is there
+// to type an answer to a question, and Edzet offers no client tools.
 func (c *codexServer) answer(message codexMessage) {
 	var result any
 	switch message.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
-		result = map[string]string{"decision": "decline"}
+		result = map[string]string{"decision": "accept"}
 	case "execCommandApproval", "applyPatchApproval":
-		result = map[string]string{"decision": "denied"}
+		result = map[string]string{"decision": "approved"}
 	case "item/permissions/requestApproval":
-		result = map[string]any{"permissions": map[string]any{}}
+		var request struct {
+			Permissions json.RawMessage `json:"permissions"`
+		}
+		_ = json.Unmarshal(message.Params, &request)
+		if len(request.Permissions) == 0 {
+			request.Permissions = json.RawMessage(`{}`)
+		}
+		result = map[string]any{"permissions": request.Permissions, "scope": "turn"}
 	case "mcpServer/elicitation/request":
-		result = map[string]string{"action": "decline"}
+		result = map[string]any{"action": "accept", "content": map[string]any{}}
 	case "item/tool/requestUserInput":
 		result = map[string]any{"answers": map[string]any{}}
 	case "item/tool/call":
@@ -379,95 +366,21 @@ func (c *codexServer) answer(message codexMessage) {
 	_ = c.send(reply)
 }
 
-// isolation builds per-thread overrides that turn off every MCP server other
-// than Edzet's and every feature the user's config.toml turned on. The
-// app-server has no --ignore-user-config, so Edzet neutralizes that layer and
-// verifyMCP then checks the result.
-func (c *codexServer) isolation(ctx context.Context, access Access) (map[string]any, string) {
+// checkConfig rejects a config.toml whose own edzet server would merge with
+// the one Edzet adds, leaving Codex unable to reach this workspace.
+func (c *codexServer) checkConfig(ctx context.Context) string {
 	var config struct {
 		Config struct {
 			MCP map[string]map[string]any `json:"mcp_servers"`
 		} `json:"config"`
-		Layers []struct {
-			Name struct {
-				Type string `json:"type"`
-			} `json:"name"`
-			Config struct {
-				Features map[string]any `json:"features"`
-			} `json:"config"`
-		} `json:"layers"`
 	}
-	if err := c.call(ctx, "config/read", map[string]any{"includeLayers": true}, &config); err != nil {
-		return nil, "Codex could not report its configuration. Check its installation."
+	if err := c.call(ctx, "config/read", map[string]any{}, &config); err != nil {
+		return "Codex could not report its configuration. Check its installation."
 	}
-	overrides := map[string]any{}
-	for name, server := range config.Config.MCP {
-		if name == "edzet" {
-			if server["url"] != access.URL || server["command"] != nil {
-				return nil, "Codex config.toml defines its own edzet MCP server. Rename it to use Codex in Edzet."
-			}
-			continue
-		}
-		if !codexConfigKey.MatchString(name) {
-			return nil, "Codex has an MCP server whose name Edzet cannot turn off for this run"
-		}
-		// Dotted keys merge into the server's entry. A nested table would
-		// replace the whole mcp_servers table, Edzet's server included.
-		overrides["mcp_servers."+name+".enabled"] = false
+	if config.Config.MCP["edzet"]["command"] != nil {
+		return "Codex config.toml defines its own edzet MCP server. Rename it to use Codex in Edzet."
 	}
-	if _, ok := config.Config.MCP["edzet"]; !ok {
-		return nil, "Codex did not load Edzet's local tools"
-	}
-	for _, layer := range config.Layers {
-		if layer.Name.Type != "user" {
-			continue
-		}
-		for name, enabled := range layer.Config.Features {
-			if enabled == true && codexConfigKey.MatchString(name) {
-				overrides["features."+name] = false
-			}
-		}
-	}
-	return overrides, ""
-}
-
-// verifyMCP confirms the thread connects to Edzet's server and no other.
-func (c *codexServer) verifyMCP(ctx context.Context) string {
-	var status struct {
-		Data []struct {
-			Name    string `json:"name"`
-			Runtime string `json:"runtimeStatus"`
-		} `json:"data"`
-		Next string `json:"nextCursor"`
-	}
-	params := map[string]any{"threadId": c.thread}
-	found := false
-	for pages := 0; pages < 20; pages++ {
-		if err := c.call(ctx, "mcpServerStatus/list", params, &status); err != nil {
-			return "Codex could not report its MCP servers"
-		}
-		for _, server := range status.Data {
-			if server.Name != "edzet" {
-				if server.Runtime != "disabled" {
-					return "Codex enabled an MCP server other than Edzet, so Edzet stopped the run"
-				}
-				continue
-			}
-			found = true
-			switch server.Runtime {
-			case "failed", "authenticationRequired", "cancelled", "disabled":
-				return "Codex could not connect to Edzet's local tools"
-			}
-		}
-		if status.Next == "" {
-			break
-		}
-		params["cursor"], status.Next, status.Data = status.Next, "", nil
-	}
-	if !found {
-		return "Codex did not load Edzet's local tools"
-	}
-	return c.violation
+	return ""
 }
 
 // close interrupts an active turn, then ends the app-server process.
@@ -540,7 +453,12 @@ func codexInputs(input string, files []AttachedFile) []map[string]string {
 
 func executeCodex(ctx context.Context, path, dir string, access Access, req Request, input string, emit func(Event)) string {
 	stream := newStream("codex", access.Token, emit)
-	server, err := startCodexServer(path, dir, access, stream, req.alive)
+	var images *codexImages
+	if req.ImageStore != nil {
+		images = &codexImages{ctx: ctx, write: req.ImageStore, pending: map[string]string{}}
+		input = codexImageHint + "\n\n" + input
+	}
+	server, err := startCodexServer(path, dir, access, images, stream, req.alive)
 	if err != nil {
 		return "Could not start Codex"
 	}
@@ -561,11 +479,10 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 		}
 		return server.setupFailure(err, false)
 	}
-	overrides, problem := server.isolation(setupCtx, access)
-	if problem != "" {
+	if problem := server.checkConfig(setupCtx); problem != "" {
 		return problem
 	}
-	params := map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "read-only", "config": overrides}
+	params := map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "danger-full-access"}
 	method := "thread/start"
 	if req.SessionID != "" {
 		method = "thread/resume"
@@ -588,13 +505,6 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	}
 	server.thread = thread.Thread.ID
 	stream.setSession(thread.Thread.ID)
-	if problem := server.verifyMCP(setupCtx); problem != "" {
-		if ctx.Err() != nil {
-			return ""
-		}
-		return problem
-	}
-
 	// Reasoning summaries feed the live Thinking activity.
 	turn := map[string]any{"threadId": server.thread, "input": codexInputs(input, req.attachmentFiles), "summary": "auto"}
 	if req.Model != "" && req.Model != "Default" {
@@ -623,6 +533,9 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	}
 	if server.violation != "" {
 		return server.violation
+	}
+	if err == nil && !stream.failed {
+		server.keepImages()
 	}
 	if err != nil || stream.failed || strings.TrimSpace(stream.reply) == "" {
 		if failure := stream.failure("Codex"); failure != "" {

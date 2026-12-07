@@ -280,11 +280,19 @@ class Assistant {
       run.thinking = event.text
       if (previous?.kind === 'thinking') previous.text = extendsThinking ? previous.text + segment : segment
       else if (segment.trim()) run.activity.push({ kind: 'thinking', text: segment.trimStart() })
-    } else if (event.kind === 'mcp' && event.callId && event.toolName?.startsWith('edzet_')
+    } else if (event.kind === 'mcp' && event.callId
+      && (event.toolName?.startsWith('edzet_') || event.toolName === 'image_generation')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
-      presence.observe(run.id, { callId: event.callId, toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
-      if (previous?.kind === 'mcp') previous.status = event.status
+      // Codex's own image tool touches no document, so nothing glows for it.
+      if (event.toolName !== 'image_generation') {
+        presence.observe(run.id, { callId: event.callId, toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
+      }
+      if (previous?.kind === 'mcp') {
+        previous.status = event.status
+        // An image reports its saved path only when it finishes.
+        if (event.arguments) previous.arguments = event.arguments
+      }
       else run.activity.push({
         kind: 'mcp', callId: event.callId, toolName: event.toolName,
         arguments: event.arguments ?? '', status: event.status,

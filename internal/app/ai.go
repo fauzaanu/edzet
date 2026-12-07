@@ -110,8 +110,36 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return a.runner.Start(ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
-		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History})
+	run := ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
+		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History}
+	a.useVault(ctx, &run)
+	return a.runner.Start(run)
+}
+
+// useVault runs the CLI in the open vault of the run's project and lets Codex
+// save generated images there. Without that vault the run has neither.
+func (a *AI) useVault(ctx context.Context, run *ai.Request) {
+	folder, err := a.workspace.GetOpenFolder(ctx)
+	if err != nil || folder.Path == "" || folder.Workspace.ID != run.Scope.ProjectID {
+		return
+	}
+	run.Dir = folder.Path
+	if run.Harness == "codex" && run.SaveImage == nil {
+		run.ImageStore = a.vaultImageWriter(folder.Path)
+	}
+}
+
+// vaultImageWriter saves generated images into the assets of the vault that was
+// open when the run started.
+func (a *AI) vaultImageWriter(path string) func(context.Context, string, string) (string, error) {
+	return func(ctx context.Context, filename, encoded string) (string, error) {
+		return a.workspace.importMedia(path, func(disk *vault.Disk) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			return disk.ImportMediaBytes(filename, encoded)
+		})
+	}
 }
 
 func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (string, error) {
@@ -180,14 +208,8 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 			return "", invalid("open the document's vault to generate an image")
 		}
 		run.Prompt = strings.TrimSpace(request.Instruction)
-		run.SaveImage = func(ctx context.Context, filename, encoded string) (string, error) {
-			return a.workspace.importMedia(folder.Path, func(disk *vault.Disk) (string, error) {
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
-				return disk.ImportMediaBytes(filename, encoded)
-			})
-		}
+		run.Dir = folder.Path
+		run.SaveImage = a.vaultImageWriter(folder.Path)
 	} else {
 		writingContext, err := a.writingContext(ctx, scope)
 		if err != nil {
@@ -199,6 +221,9 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 			source = body[:offset] + "\n[Insert here]\n" + body[offset:]
 		}
 		run.Prompt = ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source)
+	}
+	if run.SaveImage == nil {
+		a.useVault(ctx, &run)
 	}
 	return a.runner.Start(run)
 }

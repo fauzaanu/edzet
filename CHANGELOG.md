@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Codex, Claude Code and Antigravity now run unrestricted: shell commands, file writes, network and your own MCP servers, plugins and skills, without approval prompts. Antigravity uses your own CLI profile, so earlier Antigravity chats may need a new chat.
+- Codex chat can generate images, which are saved into the vault.
+
 ## 0.1.0
 
 First numbered release. Edzet is alpha: expect bugs and breaking changes, and keep backups of your writing.

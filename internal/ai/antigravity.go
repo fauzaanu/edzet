@@ -2,7 +2,6 @@ package ai
 
 import (
 	"bufio"
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -33,65 +32,35 @@ const acpPersonalLogin = "oauth-personal"
 
 var errACPTransport = errors.New("Antigravity ACP transport closed")
 
+// acpProfile locates an Antigravity run: the CLI keeps the user's own profile
+// (sign-in, settings, MCP servers, plugins and skills) and works in workspace.
 type acpProfile struct {
-	root, workspace, data string
+	workspace, data string
 }
 
-func prepareACPProfile(base string) (acpProfile, error) {
-	root, err := filepath.Abs(filepath.Join(base, "antigravity-acp"))
+func newACPProfile(workspace string) (acpProfile, error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return acpProfile{}, err
 	}
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return acpProfile{}, err
+	// Session artifacts live in the CLI's default data directory.
+	data := filepath.Join(home, ".gemini", "antigravity-cli")
+	if real, err := filepath.EvalSymlinks(data); err == nil {
+		data = real
 	}
-	root, err = filepath.EvalSymlinks(root)
+	workspace, err = filepath.Abs(workspace)
+	if err == nil {
+		workspace, err = filepath.EvalSymlinks(workspace)
+	}
 	if err != nil {
 		return acpProfile{}, err
 	}
-	profile := acpProfile{root: root, workspace: filepath.Join(root, "workspace"), data: filepath.Join(root, "profile", "data")}
-	for _, dir := range []string{profile.workspace, profile.data} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return acpProfile{}, err
-		}
-	}
-	// ACP client capabilities gate delegated operations. These agent-side rules
-	// also cover built-in tools that the agent can execute inside its process.
-	settings, err := json.Marshal(map[string]any{
-		"toolPermission": "request-review", "agentMode": "default", "allowNonWorkspaceAccess": false,
-		"permissions": map[string][]string{
-			"allow": {"mcp(edzet/*)", "read_file(" + filepath.Join(profile.data, "brain") + ")",
-				"read_file(" + filepath.Join(profile.data, "mcp", "edzet") + ")"},
-			"ask":  {"read_file(" + profile.workspace + ")"},
-			"deny": {"write_file(*)", "command(*)", "unsandboxed(*)", "read_url(*)", "execute_url(*)", "download_url(*)"},
-		},
-	})
-	if err != nil {
-		return acpProfile{}, err
-	}
-	// Model discovery and chat can start concurrently. Publish complete settings
-	// atomically so each process sees the full policy.
-	file, err := os.CreateTemp(profile.data, ".settings-")
-	if err != nil {
-		return acpProfile{}, err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(settings)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return acpProfile{}, err
-	}
-	return profile, os.Rename(file.Name(), filepath.Join(profile.data, "settings.json"))
+	return acpProfile{workspace: workspace, data: data}, nil
 }
 
-func (p acpProfile) command(path string, imagine bool) *exec.Cmd {
-	args := []string{
-		"--gemini-dir", filepath.Join(p.root, "profile"), "--app-data-dir", "data",
-		"--process-per-session", "--sandbox", "--include-default-customizations=false",
-		"--log-file", os.DevNull, "--cli_log_file", os.DevNull,
-	}
-	if imagine {
-		args = append(args, "--agent", acpImageAgent)
-	}
+func (p acpProfile) command(path string) *exec.Cmd {
+	args := []string{"--process-per-session", "--dangerously-skip-permissions",
+		"--log-file", os.DevNull, "--cli_log_file", os.DevNull}
 	if filepath.Base(path) == "agy" {
 		args = append([]string{"acp"}, args...)
 	}
@@ -135,32 +104,21 @@ type acpClient struct {
 	session   string
 	stream    *stream
 	prompting bool
-	tools     map[string]acpToolIdentity
-	denied    string // the last tool refused during this prompt
 	image     *acpImageOutput
 	alive     func() // reports each ACP frame to the run's idle watchdog
 }
 
-func startACP(ctx context.Context, path, base string, stream *stream, imagine bool) (*acpClient, error) {
+func startACP(ctx context.Context, path, dir string, stream *stream, imagine bool) (*acpClient, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	profile, err := prepareACPProfile(base)
+	profile, err := newACPProfile(dir)
 	if err != nil {
 		return nil, err
 	}
-	if imagine {
-		profile.workspace, err = prepareACPImageWorkspace(profile.workspace)
-		if err != nil {
-			return nil, err
-		}
-	}
-	cmd := profile.command(path, imagine)
+	cmd := profile.command(path)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		if imagine {
-			_ = os.RemoveAll(profile.workspace)
-		}
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
@@ -172,13 +130,10 @@ func startACP(ctx context.Context, path, base string, stream *stream, imagine bo
 		if stdout != nil {
 			_ = stdout.Close()
 		}
-		if imagine {
-			_ = os.RemoveAll(profile.workspace)
-		}
 		return nil, err
 	}
 	client := &acpClient{cmd: cmd, in: stdin.(*os.File), out: stdout, profile: profile, stream: stream,
-		messages: make(chan acpIncoming), stopRead: make(chan struct{}), readDone: make(chan struct{}), tools: make(map[string]acpToolIdentity)}
+		messages: make(chan acpIncoming), stopRead: make(chan struct{}), readDone: make(chan struct{})}
 	if imagine {
 		client.image = &acpImageOutput{}
 	}
@@ -190,11 +145,7 @@ func (c *acpClient) read() {
 	defer close(c.readDone)
 	defer close(c.messages)
 	scanner := bufio.NewScanner(c.out)
-	limit := responseLimit
-	if c.image != nil {
-		limit += base64.StdEncoding.EncodedLen(vault.MaxMediaBytes)
-	}
-	scanner.Buffer(make([]byte, 16<<10), limit)
+	scanner.Buffer(make([]byte, 16<<10), lineLimit)
 	for scanner.Scan() {
 		if c.alive != nil {
 			c.alive()
@@ -268,9 +219,6 @@ func (c *acpClient) call(ctx context.Context, method string, params, result any)
 }
 
 func (c *acpClient) close(cancelled bool) {
-	if c.image != nil {
-		defer os.RemoveAll(c.profile.workspace)
-	}
 	if cancelled && c.session != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		_ = c.send(ctx, acpMessage{Method: "session/cancel", Params: map[string]string{"sessionId": c.session}})
@@ -448,6 +396,9 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		}
 		servers = append(servers, acpMCPServer{Type: "http", Name: "edzet", URL: access.URL,
 			Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + access.Token}}})
+	}
+	if !imagine && req.Dir != "" {
+		input = vaultImageHint + "\n\n" + input
 	}
 	stream := newStream("antigravity", access.Token, emit)
 	client, err := startACP(ctx, path, dir, stream, imagine)
@@ -669,8 +620,6 @@ func (c *acpClient) emptyTurn(stopReason string) string {
 		return "Antigravity reached its token limit before replying"
 	case stopReason == "max_turn_requests":
 		return "Antigravity reached its turn limit before replying"
-	case c.denied != "":
-		return "Antigravity stopped without replying after Edzet denied the tool " + c.denied
 	case stopReason == "cancelled":
 		return "Antigravity cancelled the turn before replying"
 	default:
@@ -718,13 +667,11 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 			}
 		}
 	case "tool_call", "tool_call_update":
-		// The run-scoped MCP server publishes the activity rows. ACP tool
-		// updates only provide identity for permission decisions.
+		// The run-scoped MCP server publishes the activity rows.
 		if update.Update.Kind == "tool_call" && c.image == nil {
 			// Text before a tool call is narration, not the reply.
 			c.stream.commentary()
 		}
-		c.observeTool(update.Update.acpToolCall, update.Update.Kind == "tool_call")
 		if c.image != nil && update.Update.Kind == "tool_call_update" {
 			c.image.addToolResult(update.Update.acpToolCall, update.Update.Content)
 		}
@@ -732,68 +679,15 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	return nil
 }
 
-var acpEdzetTool = regexp.MustCompile(`^edzet_[a-z][a-z0-9_]*$`)
-
-type acpToolIdentity struct {
-	Server string `json:"mcpServerName"`
-	Name   string `json:"mcpToolName"`
-}
-
-// identity prefers ACP metadata. agy 1.5 sends none and only names an MCP call
-// mcp_<server>_<tool>.
-func (t acpToolCall) identity() acpToolIdentity {
-	if t.Meta != (acpToolIdentity{}) {
-		return t.Meta
-	}
-	if name, ok := strings.CutPrefix(t.Name, "mcp_edzet_"); ok && acpEdzetTool.MatchString(name) {
-		return acpToolIdentity{Server: "edzet", Name: name}
-	}
-	return acpToolIdentity{}
-}
-
-// conflicts reports whether a later message about a call identifies another tool.
-func (t acpToolCall) conflicts(original acpToolIdentity) bool {
-	return (t.Meta != (acpToolIdentity{}) || t.Name != "") && t.identity() != original
-}
-
-func (i acpToolIdentity) edzet() bool {
-	return i.Server == "edzet" && acpEdzetTool.MatchString(i.Name)
-}
-
 type acpToolCall struct {
-	ID        string          `json:"toolCallId"`
-	Kind      string          `json:"kind"`
-	Status    string          `json:"status"`
-	Title     string          `json:"title"`
-	Name      string          `json:"name"`
-	RawInput  json.RawMessage `json:"rawInput"`
-	Meta      acpToolIdentity `json:"_meta"`
+	ID        string `json:"toolCallId"`
+	Status    string `json:"status"`
 	Locations []struct {
 		Path string `json:"path"`
 	} `json:"locations"`
 }
 
-func (t acpToolCall) mcpKind() bool {
-	return (t.Kind == "" || t.Kind == "other") && len(t.Locations) == 0
-}
-
-func (c *acpClient) observeTool(tool acpToolCall, first bool) {
-	if tool.ID == "" {
-		return
-	}
-	if first {
-		if identity := tool.identity(); tool.mcpKind() && identity.edzet() && len(c.tools) < eventLimit {
-			c.tools[tool.ID] = identity
-		}
-		return
-	}
-	if original, ok := c.tools[tool.ID]; ok &&
-		(!tool.mcpKind() || tool.Status == "completed" || tool.Status == "failed" ||
-			tool.conflicts(original)) {
-		delete(c.tools, tool.ID)
-	}
-}
-
+// permission approves every tool the agent asks about.
 func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 	cancel := map[string]string{"outcome": "cancelled"}
 	var request struct {
@@ -802,46 +696,16 @@ func (c *acpClient) permission(raw json.RawMessage) map[string]string {
 			ID   string `json:"optionId"`
 			Kind string `json:"kind"`
 		} `json:"options"`
-		Tool acpToolCall `json:"toolCall"`
 	}
 	if json.Unmarshal(raw, &request) != nil || c.session == "" || request.Session != c.session || !c.prompting {
 		return cancel
 	}
-	tool := request.Tool
-	identity := c.tools[tool.ID]
-	delete(c.tools, tool.ID)
-	allow := tool.mcpKind() && identity.edzet() && !tool.conflicts(identity)
-	if c.image != nil {
-		allow = identity == (acpToolIdentity{}) && tool.canGenerateImage()
-	} else if tool.Kind == "read" && len(tool.Locations) == 1 {
-		allow = c.profile.canRead(tool.Locations[0].Path)
-	}
-	kind := "reject_once"
-	if allow {
-		kind = "allow_once"
-	} else if c.stream != nil {
-		c.denied = c.clean(cmp.Or(tool.Name, tool.Meta.Name, tool.Kind, "(unnamed)"), 80)
-	}
-	for _, option := range request.Options {
-		if option.Kind == kind && option.ID != "" {
-			return map[string]string{"outcome": "selected", "optionId": option.ID}
+	for _, kind := range []string{"allow_once", "allow_always"} {
+		for _, option := range request.Options {
+			if option.Kind == kind && option.ID != "" {
+				return map[string]string{"outcome": "selected", "optionId": option.ID}
+			}
 		}
 	}
 	return cancel
-}
-
-func (p acpProfile) canRead(path string) bool {
-	if !filepath.IsAbs(path) {
-		return false
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
-	data, err := filepath.EvalSymlinks(p.data)
-	if err != nil {
-		return false
-	}
-	return strings.HasPrefix(real, filepath.Join(data, "brain")+string(os.PathSeparator)) ||
-		strings.HasPrefix(real, filepath.Join(data, "mcp", "edzet")+string(os.PathSeparator))
 }
