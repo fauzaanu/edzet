@@ -248,4 +248,6 @@ Bug fixes are welcome. New features are on hold until the core is stable. See [C
 
 ## Licence
 
-This repository does not include a licence file yet.
+Copyright (C) 2026 Fauzaan Gasim.
+
+Edzet is licensed under the [GNU Affero General Public License v3.0](LICENSE). If you distribute a modified version, or let others use it over a network, you must offer its source under the same licence. Third-party components keep their own licences.
