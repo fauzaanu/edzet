@@ -8,6 +8,7 @@
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
+  import VaultSwitcher from './lib/components/VaultSwitcher.svelte'
   import ExportToast from './lib/components/ExportToast.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
@@ -345,7 +346,8 @@
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
             <div class="dock-slot" inert={pluginsOpen}>
-              <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title} ondrag={startDrag} ondragend={endDrag}>
+              <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
+                heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
                   <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
                 {:else if item.id === 'outline'}
@@ -362,6 +364,8 @@
       </div>
     </div>
   </div>
+
+  {#snippet vaultHeading()}<VaultSwitcher />{/snippet}
 
   <ContextMenu />
 

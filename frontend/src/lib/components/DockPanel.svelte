@@ -4,12 +4,14 @@
   import { t } from '../i18n.svelte'
   import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
-  let { id, side, width, label, ondrag, ondragend, children }: {
+  let { id, side, width, label, heading, ondrag, ondragend, children }: {
     id: PanelId
     side: DockSide
     width: number
     /** The title of a plugin panel. Built-in panels use their translated name. */
     label?: string
+    /** Replaces the eyebrow title with a control, such as the Files vault switcher. The aside keeps the title as its name. */
+    heading?: Snippet
     ondrag: (id: PanelId, event: DragEvent) => void
     ondragend: () => void
     children: Snippet
@@ -65,8 +67,8 @@
 </script>
 
 <aside class="dock-panel" aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}>
-  <div class="dock-header" role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
-    <span class="dock-title" dir="auto">{title}</span>
+  <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
+    {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
     <div class="dock-controls">
       <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
         bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></button>
@@ -113,6 +115,9 @@
     user-select: none;
   }
   .dock-header:active { cursor: grabbing; }
+  /* A heading control brings its own 6px inset, so its text lines up with the rows below. */
+  .dock-header.has-heading { padding-inline-start: 8px; }
+  .dock-header.has-heading :global(button) { cursor: default; }
   /* The one tracked eyebrow style the design system allows, at the top of a dock. */
   .dock-title {
     flex: 1;
@@ -125,7 +130,7 @@
     letter-spacing: .04em;
     text-transform: uppercase;
   }
-  .dock-header button {
+  .dock-controls button {
     inline-size: 24px;
     min-block-size: 24px;
     padding: 0;
@@ -133,7 +138,7 @@
     background: transparent;
     color: var(--quiet);
   }
-  .dock-header button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .dock-controls button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   .dock-controls { display: flex; gap: 1px; }
   .dock-controls button:disabled { display: none; }
   @media (hover: hover) {

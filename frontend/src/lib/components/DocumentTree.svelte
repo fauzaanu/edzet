@@ -57,8 +57,8 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    Folder as FolderIcon, FolderInput, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+  import { ArrowDown, ArrowUp, ChevronRight, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+    FolderInput, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder } from '../api/workspace'
@@ -495,8 +495,6 @@
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <span class="ft-twisty" aria-hidden="true"></span>
-          <FileText class="ft-glyph" size={14} strokeWidth={1.75} aria-hidden="true" />
           <bdi class="ft-label">{title}</bdi>
         </button>
         <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
@@ -519,7 +517,6 @@
               onclick={() => { collapsed[folder.id] = !collapsed[folder.id] }}
               ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
               <span class="ft-twisty" class:open={expanded} aria-hidden="true"><ChevronRight size={14} strokeWidth={2} /></span>
-              {#if expanded}<FolderOpen class="ft-glyph" size={15} strokeWidth={1.75} aria-hidden="true" />{:else}<FolderIcon class="ft-glyph" size={15} strokeWidth={1.75} aria-hidden="true" />{/if}
               <bdi class="ft-label">{folder.name}</bdi>
             </button>
             <span class="ft-actions">
@@ -546,7 +543,6 @@
     oncontextmenu={event => documentMenu(event, document)}>
     <button class="ft-item" type="button" data-document={document.id} title={folder ? folder + ' / ' + title : title}
       aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
-      <FileText class="ft-glyph" size={14} strokeWidth={1.75} aria-hidden="true" />
       <span class="result-text">
         <span class="result-head">
           <bdi class="ft-label">{#if snippet}{title}{:else}{@render marked(title)}{/if}</bdi>
@@ -579,36 +575,6 @@
 
 <div class="document-tree">
   <div class="ft-header">
-    <Popover label={t('workspaceFolders')} title={studio.folder?.path ?? t('openFolder')}
-      triggerClass="ghost vault-switcher" width="16rem" disabled={busy || studio.switching}>
-      {#snippet trigger()}
-        <FolderIcon class="vault-glyph" size={16} strokeWidth={1.75} aria-hidden="true" />
-        <bdi class="vault-name">{studio.folder?.name ?? t('folder')}</bdi>
-        <ChevronDown class="vault-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
-      {/snippet}
-      {#snippet children(close)}
-        <div class="ft-menu">
-          {#if studio.recentFolders.length}
-            <span class="ft-menu-label">{t('recentFolders')}</span>
-            {#each studio.recentFolders as path (path)}
-              {@const currentVault = path === studio.folder?.path}
-              <button class="ft-menu-row" type="button" title={path} aria-current={currentVault ? 'location' : undefined}
-                onclick={() => { close(); if (!currentVault) void studio.openFolder(path) }}>
-                <FolderIcon size={15} strokeWidth={1.75} /><bdi>{path.split('/').at(-1) || path}</bdi>
-              </button>
-            {/each}
-            <hr />
-          {/if}
-          <button class="ft-menu-row" type="button" onclick={() => { close(); void studio.openFolder() }}>
-            <FolderOpen size={15} strokeWidth={1.75} /><span>{t('openFolder')}</span>
-          </button>
-          <button class="ft-menu-row" type="button" disabled={studio.switching || !studio.folder}
-            onclick={() => { close(); void studio.refreshFolder() }}>
-            <RefreshCw size={15} strokeWidth={1.75} /><span>{t('refreshFolder')}</span>
-          </button>
-        </div>
-      {/snippet}
-    </Popover>
     <div class="ft-toolbar">
       <Popover label="New" title="New document, folder or import" triggerClass="secondary sm new-trigger" width="13rem"
         disabled={!ready}>
@@ -709,28 +675,14 @@
     min-block-size: 0;
   }
 
-  /* Header row 1: the vault switcher. Row 2: New and search. */
-  .ft-header { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 2px 6px 8px; }
-  .ft-header :global(.vault-switcher) {
-    inline-size: 100%;
-    min-block-size: var(--h-compact);
-    justify-content: start;
-    gap: 8px;
-    padding: 0 8px;
-    border-radius: var(--r-control);
-    color: var(--ink);
-    font-size: var(--fs-control);
-    font-weight: 600;
-  }
-  .ft-header :global(.vault-switcher[aria-expanded="true"]) { background: var(--hover); }
-  .ft-header :global(.vault-glyph), .ft-header :global(.vault-chevron) { color: var(--quiet); }
-  .ft-header :global(.vault-name) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ft-header :global(.vault-chevron) { margin-inline-start: auto; }
-  .ft-toolbar { display: flex; align-items: center; gap: 6px; }
+  /* One compact toolbar row (New and search); the vault switcher lives in the dock header. */
+  .ft-header { flex: none; padding: 2px 6px 6px; }
+  .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.new-trigger) {
     flex: none;
     gap: 4px;
-    padding-inline: 8px 10px;
+    min-block-size: 26px;
+    padding-inline: 6px 8px;
     color: var(--ink);
   }
   .ft-toolbar :global(.new-trigger[aria-expanded="true"]) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
@@ -740,7 +692,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    block-size: var(--h-compact);
+    block-size: 26px;
     padding-inline: 8px 3px;
     border: 1px solid transparent;
     border-radius: var(--r-control);
@@ -786,7 +738,6 @@
   }
   .ft-menu { display: grid; gap: 0; }
   .ft-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
-  .ft-menu-label { padding: 6px 8px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   .ft-menu-row {
     display: flex;
     justify-content: start;
@@ -803,9 +754,6 @@
   }
   .ft-menu-row :global(svg) { color: var(--muted); }
   .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
-  .ft-menu-row[aria-current] { font-weight: 500; }
-  .ft-menu-row[aria-current]::after { content: ''; margin-inline-start: auto; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--accent-solid); }
-  .ft-menu-row bdi { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* The tree keeps at least 160px; the usage footer yields first. */
   .tree-scroll {
@@ -871,7 +819,6 @@
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ft-twisty { flex: none; display: inline-grid; place-items: center; inline-size: 14px; color: var(--quiet); transition: rotate 140ms var(--ease); }
   .ft-twisty.open { rotate: 90deg; }
-  .ft-row :global(.ft-glyph) { flex: none; color: var(--quiet); }
   .current .ft-item { font-weight: 500; }
 
   /* Hover actions fade in over the label end, on the row's own tint. */
@@ -903,7 +850,7 @@
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--h-compact);
-    margin-inline-start: calc(var(--depth, 0) * 20px + 26px);
+    margin-inline-start: calc(var(--depth, 0) * 20px);
     padding: 0 8px;
     border: 1px solid var(--accent-solid);
     border-radius: var(--r-control);
@@ -911,13 +858,12 @@
     box-shadow: var(--ring);
     font-size: var(--fs-13);
   }
-  .folder .ft-rename { margin-inline-start: 26px; }
+  .folder .ft-rename { margin-inline-start: 20px; }
 
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   .result .ft-item { align-items: start; gap: 8px; padding-block: 5px; }
-  .result :global(.ft-glyph) { margin-block-start: 2px; }
   /* Result titles wrap instead of truncating, so the highlighted match stays visible. */
   .result .ft-label {
     display: -webkit-box;
