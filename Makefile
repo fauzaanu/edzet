@@ -9,7 +9,7 @@ CROSS_OUT := build/bin/cross
 export EDZET_VERSION
 
 .PHONY: bindings test frontend frontend-assets build package package-macos package-windows \
-	package-linux package-all check-cross check-linux ci hooks icons clean
+	package-linux package-all check-cross check-linux hooks icons clean
 
 # The CLI is built without cgo off macOS: with cgo on Linux it needs GTK 4 and
 # WebKitGTK 6.0 headers, and syso generation for Windows never uses them.
@@ -87,11 +87,7 @@ check-linux:
 		echo "== linux/native cgo build skipped: needs a Linux host with libgtk-3-dev and libwebkit2gtk-4.1-dev"; \
 	fi
 
-# Runs every GitHub Actions job locally against HEAD (see build/ci/local.sh).
-ci:
-	sh build/ci/local.sh HEAD
-
-# Enables the version-controlled pre-push gate for this clone.
+# Enables the version-controlled pre-push attribution check for this clone.
 hooks:
 	git config core.hooksPath .githooks
 

@@ -1,9 +1,7 @@
 #!/bin/sh
-# Runs one job of .github/workflows/build.yml. GitHub Actions and the local
-# pre-push gate (build/ci/local.sh) both call this script, so the commands
-# they run cannot drift. Runner setup (checkout, Go, Node, apt packages,
-# artifacts) stays in the workflow and in build/ci/local.sh. Windows is not
-# part of CI; its packaging targets stay in the Makefile.
+# Runs one job of .github/workflows/build.yml. Runner setup (checkout, Go,
+# Node, apt packages, artifacts) stays in the workflow. Windows is not part of
+# CI; its packaging targets stay in the Makefile.
 #
 #   frontend        npm ci, svelte-check, node tests, vite build
 #   macos           headless Go tests and the Apple Silicon app bundle

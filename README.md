@@ -188,8 +188,7 @@ Other targets:
 | `make package-linux` | `release/Edzet-linux-<arch>.tar.gz` |
 | `make package-all` | All three platforms |
 | `make check-cross` | Compiles for Windows and Linux without packaging |
-| `make hooks` | Enables the pre-push local CI gate for this clone |
-| `make ci` | Runs the GitHub Actions jobs locally against `HEAD` (needs Docker) |
+| `make hooks` | Enables the pre-push check that rejects AI credit lines |
 | `make icons` | Regenerates the icons from `build/icons/edzet.svg` |
 
 Frontend checks run from `frontend/`:

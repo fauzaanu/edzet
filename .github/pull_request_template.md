@@ -7,5 +7,5 @@ Closes #
 ## How I checked it
 
 - [ ] This is a fix or similar change, not a new feature
-- [ ] The local CI checks pass (`make ci`)
+- [ ] GitHub Actions checks pass
 - [ ] Operating system tested:

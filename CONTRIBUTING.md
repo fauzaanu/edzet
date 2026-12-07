@@ -28,7 +28,7 @@ Include your operating system and version, the steps to reproduce it, what you e
 1. Keep it to one fix, and say which issue it solves.
 2. Add a test that fails without your change, where that is practical.
 3. Follow the project rules in [AGENTS.md](AGENTS.md).
-4. Run `make hooks` once. Pushing then runs the CI jobs locally first (needs Docker). You can also run them with `make ci`.
+4. Run `make hooks` once. It adds a quick pre-push check for AI credit lines. GitHub Actions runs the CI jobs on your pull request.
 5. Do not add AI credit lines (such as `Co-Authored-By`) to commits. The hook rejects them. You are responsible for everything you submit, however you wrote it.
 
 CI covers macOS and Linux. Windows is not checked, so say if you tested there.
