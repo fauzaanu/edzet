@@ -4,7 +4,6 @@ import { providers, type HarnessId } from './providers'
 export type ThinkingLevel = 'low' | 'medium' | 'high' | 'extra' | 'max'
 /** A model's level variants, plus `default` for its bare ID without a level suffix. */
 export type VariantKey = ThinkingLevel | 'default'
-export type PickerTab = 'favorites' | HarnessId
 
 export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ['low', 'medium', 'high', 'extra', 'max']
 
@@ -306,70 +305,202 @@ export function thinkingKey(harness: HarnessId, baseId: string): string {
   return `${harness}:${baseId}`
 }
 
-function providerSearchLabel(harness: HarnessId): string {
+function providerLabel(harness: HarnessId): string {
   return providers.find(item => item.id === harness)?.label ?? harness
+}
+
+/** Words a writer may type for what a model is good at, next to its names. */
+function fitWords(entry: ModelEntry): string {
+  const fit = dhivehiFit(entry)
+  if (!fit.great) return ''
+  return 'dhivehi thaana' + (fit.rank === 'best' ? ' best' : fit.rank === 'cheapest' ? ' cheapest cheap' : '')
+}
+
+function searchTerms(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean)
 }
 
 function matchesQuery(entry: ModelEntry, terms: string[]): boolean {
   if (terms.length === 0) return true
-  const haystack = `${entry.label} ${entry.baseId} ${entry.rawModelId} ${providerSearchLabel(entry.harness)} ${entry.harness}`.toLowerCase()
+  const haystack = `${entry.label} ${entry.baseId} ${entry.rawModelId} ${providerLabel(entry.harness)} ${entry.harness} ${fitWords(entry)}`.toLowerCase()
   return terms.every(term => haystack.includes(term))
 }
 
-export interface FilterModelsOptions {
-  tab: PickerTab
-  query: string
-  favorites: ReadonlySet<string>
-  availableHarnesses: ReadonlySet<HarnessId>
+export type EntriesByHarness = Partial<Record<HarnessId, readonly ModelEntry[]>>
+
+/** What a writer wants from a model, answered before any provider or model list. */
+export type WriterPickId = 'best' | 'cheapest' | 'quota'
+
+export interface WriterPick {
+  id: WriterPickId
+  title: string
+  /** The model this pick resolves to among the ready providers. */
+  entry?: ModelEntry
+  /** Providers that would offer this pick, when no ready provider does. */
+  needs: HarnessId[]
+  /** The Thinking Level the pick sets; the best Dhivehi model runs at Low. */
+  level?: ThinkingLevel
+  /** Quota left for the pick's provider, when its CLI reports one. */
+  left?: number
 }
 
-export interface FilterModelsResult {
-  entries: ModelEntry[]
-  isCrossProviderFallback: boolean
+export interface WriterPickOptions {
+  availableHarnesses: ReadonlySet<HarnessId>
+  /** Percent of quota left per provider, only where the CLI reports it. */
+  quotaLeft?: Partial<Record<HarnessId, number>>
+  /** The saved raw model ID per provider, for picks that keep the writer's model. */
+  savedModels?: Partial<Record<HarnessId, string>>
+}
+
+export const WRITER_PICK_TITLES: Record<WriterPickId, string> = {
+  best: 'Best Dhivehi',
+  cheapest: 'Cheapest good',
+  quota: 'Most quota left',
+}
+
+/** A provider with this little quota left is passed over when another offers the same pick. */
+const NEARLY_OUT = 5
+
+const PICK_SOURCES: Record<'best' | 'cheapest', readonly HarnessId[]> = {
+  best: ['antigravity', 'openrouter'],
+  cheapest: ['claude', 'openrouter'],
 }
 
 /**
- * Filters models for the active rail tab and search query.
- * - On `favorites`: searches across all favorited models from every provider.
- * - On a provider tab: searches that provider first; if `query` has no hits there,
- *   seamlessly falls back to matching across all providers (available ones first).
+ * Resolves the writer's picks to real models. Best Dhivehi and Cheapest good
+ * follow `dhivehiFit` and take the first ready provider that still has quota.
+ * Most quota left appears once two ready providers report quota, and keeps the
+ * model the writer last used there. A pick no ready provider offers names the
+ * providers to set up; one that cannot be resolved at all is left out.
  */
-export function filterModelEntries(
-  entriesByHarness: Partial<Record<HarnessId, readonly ModelEntry[]>>,
-  options: FilterModelsOptions,
-): FilterModelsResult {
-  const terms = options.query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+export function writerPicks(entriesByHarness: EntriesByHarness, options: WriterPickOptions): WriterPick[] {
+  const quotaLeft = options.quotaLeft ?? {}
+  const ready = providers.map(item => item.id).filter(id => options.availableHarnesses.has(id))
+  const picks: WriterPick[] = []
 
-  if (options.tab === 'favorites') {
-    const allFavorites: ModelEntry[] = []
-    for (const provider of providers) {
-      const list = entriesByHarness[provider.id] ?? []
-      for (const entry of list) {
-        if (options.favorites.has(favoriteKey(entry.harness, entry.baseId)) && matchesQuery(entry, terms)) {
-          allFavorites.push(entry)
-        }
-      }
+  for (const id of ['best', 'cheapest'] as const) {
+    const candidates = ready.flatMap(harness => {
+      const entry = (entriesByHarness[harness] ?? []).find(item => dhivehiFit(item).rank === id)
+      return entry ? [entry] : []
+    })
+    const entry = candidates.find(item => (quotaLeft[item.harness] ?? 100) > NEARLY_OUT) ?? candidates[0]
+    if (entry) {
+      picks.push({
+        id, title: WRITER_PICK_TITLES[id], entry, needs: [],
+        level: id === 'best' && entry.levels.includes('low') ? 'low' : undefined,
+        left: quotaLeft[entry.harness],
+      })
+      continue
     }
-    return { entries: allFavorites, isCrossProviderFallback: false }
+    const needs = PICK_SOURCES[id].filter(harness => !options.availableHarnesses.has(harness))
+    if (needs.length) picks.push({ id, title: WRITER_PICK_TITLES[id], needs })
   }
 
-  const primary = (entriesByHarness[options.tab] ?? []).filter(entry => matchesQuery(entry, terms))
-  if (primary.length > 0 || terms.length === 0) {
-    return { entries: primary, isCrossProviderFallback: false }
+  const reported = ready.filter(harness => quotaLeft[harness] != null)
+  if (reported.length > 1) {
+    const harness = reported.reduce((most, item) => quotaLeft[item]! > quotaLeft[most]! ? item : most)
+    const entry = findEntryAndLevel(entriesByHarness[harness] ?? [], options.savedModels?.[harness] ?? '').entry
+      ?? entriesByHarness[harness]?.find(item => item.isDefault)
+    if (entry) picks.push({ id: 'quota', title: WRITER_PICK_TITLES.quota, entry, needs: [], left: quotaLeft[harness] })
+  }
+  return picks
+}
+
+export type PickerRow =
+  | { kind: 'pick'; key: string; pick: WriterPick }
+  | { kind: 'model'; key: string; entry: ModelEntry }
+  /** Opens the rest of a long provider list. */
+  | { kind: 'more'; key: string; harness: HarnessId; hidden: number }
+
+export interface PickerSection {
+  id: 'picks' | 'pinned' | HarnessId
+  rows: PickerRow[]
+}
+
+export interface PickerSectionOptions {
+  query: string
+  favorites: ReadonlySet<string>
+  availableHarnesses: ReadonlySet<HarnessId>
+  picks: readonly WriterPick[]
+  /** Providers whose whole model list is open. */
+  expanded?: ReadonlySet<HarnessId>
+  /** `harness:baseId` of the model in use, always kept in a short list. */
+  activeKey?: string
+  /** How many models a long provider list shows before "All models". */
+  shortList?: number
+}
+
+/** The models a long provider list shows first: Default, the one in use, then Dhivehi and pinned ones. */
+function shortListed(list: readonly ModelEntry[], options: PickerSectionOptions): ModelEntry[] {
+  const limit = options.shortList ?? 6
+  if (list.length <= limit + 2) return [...list]
+  const weight = (entry: ModelEntry) => {
+    const key = favoriteKey(entry.harness, entry.baseId)
+    if (entry.isDefault || key === options.activeKey) return 0
+    const fit = dhivehiFit(entry)
+    if (fit.rank) return 1
+    return fit.great || options.favorites.has(key) ? 2 : 3
+  }
+  const kept = new Set(list
+    .map((entry, index) => ({ entry, index, weight: weight(entry) }))
+    .sort((a, b) => a.weight - b.weight || a.index - b.index)
+    .slice(0, limit)
+    .map(item => item.entry))
+  return list.filter(entry => kept.has(entry))
+}
+
+/**
+ * Lays the picker out as one list: the writer's picks, pinned models, then
+ * every provider (ready ones first) with its models. A long provider list is
+ * shortened until opened, and a search runs across every provider's whole
+ * list, so every model stays reachable. A provider that is not set up keeps
+ * its section, with no rows, so it can offer setup.
+ */
+export function pickerSections(entriesByHarness: EntriesByHarness, options: PickerSectionOptions): PickerSection[] {
+  const terms = searchTerms(options.query)
+  const sections: PickerSection[] = []
+  const ordered = [
+    ...providers.filter(item => options.availableHarnesses.has(item.id)),
+    ...providers.filter(item => !options.availableHarnesses.has(item.id)),
+  ].map(item => item.id)
+  const modelRow = (section: string, entry: ModelEntry): PickerRow =>
+    ({ kind: 'model', key: `${section}|${favoriteKey(entry.harness, entry.baseId)}`, entry })
+
+  const picks = options.picks.filter(pick => {
+    if (!terms.length) return true
+    const haystack = `${pick.title} ${pick.entry ? `${pick.entry.label} ${providerLabel(pick.entry.harness)}` : ''}`.toLowerCase()
+    return terms.every(term => haystack.includes(term))
+  })
+  if (picks.length) {
+    sections.push({ id: 'picks', rows: picks.map(pick => ({ kind: 'pick', key: `picks|${pick.id}`, pick })) })
   }
 
-  const fallback: ModelEntry[] = []
-  const orderedProviders = [
-    ...providers.filter(p => options.availableHarnesses.has(p.id)),
-    ...providers.filter(p => !options.availableHarnesses.has(p.id)),
-  ]
-  for (const provider of orderedProviders) {
-    if (provider.id === options.tab) continue
-    for (const entry of entriesByHarness[provider.id] ?? []) {
-      if (matchesQuery(entry, terms)) fallback.push(entry)
+  if (!terms.length) {
+    const pinned = ordered.flatMap(harness => (entriesByHarness[harness] ?? [])
+      .filter(entry => options.favorites.has(favoriteKey(entry.harness, entry.baseId))))
+    if (pinned.length) sections.push({ id: 'pinned', rows: pinned.map(entry => modelRow('pinned', entry)) })
+  }
+
+  for (const harness of ordered) {
+    const ready = options.availableHarnesses.has(harness)
+    const list = entriesByHarness[harness] ?? []
+    if (terms.length) {
+      const matches = list.filter(entry => matchesQuery(entry, terms))
+      if (matches.length) sections.push({ id: harness, rows: matches.map(entry => modelRow(harness, entry)) })
+      continue
     }
+    if (!ready) {
+      sections.push({ id: harness, rows: [] })
+      continue
+    }
+    const shown = options.expanded?.has(harness) ? [...list] : shortListed(list, options)
+    const rows = shown.map(entry => modelRow(harness, entry))
+    if (shown.length < list.length) {
+      rows.push({ kind: 'more', key: `${harness}|more`, harness, hidden: list.length - shown.length })
+    }
+    sections.push({ id: harness, rows })
   }
-  return { entries: fallback, isCrossProviderFallback: fallback.length > 0 }
+  return sections
 }
 
 function getStorage(storage?: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> | undefined {
@@ -460,6 +591,7 @@ export function resolvePickerKeyAction(
     highlightedIndex: number
     visibleCount: number
     mac: boolean
+    /** Enter picks the highlighted row only from the search field or the list, never from another control. */
     inSearchOrList: boolean
   },
 ): PickerKeyAction | null {

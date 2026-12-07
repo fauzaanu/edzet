@@ -1,28 +1,38 @@
 <script lang="ts">
-  import { Check, ChevronDown, Languages, RefreshCw, Search, SlidersHorizontal, Star, X } from '@lucide/svelte'
+  import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import {
     dhivehiFit,
-    filterModelEntries,
+    favoriteKey,
     isMacPlatform,
+    pickerSections,
     resolvePickerKeyAction,
     shortcutLabel,
     THINKING_LABELS,
     type ModelEntry,
-    type PickerTab,
+    type PickerRow,
+    type PickerSection,
     type ThinkingLevel,
+    type WriterPick,
   } from '../ai/modelPicker'
   import { providers, type HarnessId } from '../ai/providers'
+  import { quotaSummary, quotaTone } from '../ai/quota'
   import { assistant } from '../stores/assistant.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
   let {
     disabled = false,
+    variant = 'chat',
     onsetup,
+    onpick,
   }: {
     disabled?: boolean
+    /** `slip` is the smaller trigger in the inline action slip; its sheet opens from the trigger's start edge. */
+    variant?: 'chat' | 'slip'
     onsetup: () => void
+    /** Called after the writer picks a model or a Thinking Level. */
+    onpick?: () => void
   } = $props()
 
   const uid = $props.id()
@@ -36,100 +46,104 @@
   let listContainer = $state<HTMLDivElement>()
 
   let open = $state(false)
-  let activeTab = $state<PickerTab>('antigravity')
   let query = $state('')
   let highlightedIndex = $state(0)
-  let inspectedKey = $state<string | null>(null)
+  let expanded = $state<Set<HarnessId>>(new Set())
   let refreshing = $state(false)
   /** Shortcut hints follow keyboard navigation and hide again on pointer movement. */
   let keyboardNav = $state(false)
 
-  const railLabels: Record<HarnessId, string> = {
-    antigravity: 'Agy',
-    codex: 'Codex',
-    claude: 'Claude',
-    openrouter: 'OR',
+  const levelHints: Record<ThinkingLevel, string> = {
+    low: 'Quickest. Right for everyday writing',
+    medium: 'A little slower, more careful',
+    high: 'Slower. For hard passages',
+    extra: 'Much slower. For the hardest passages',
+    max: 'Slowest and most careful',
   }
+  const pickIcons = { best: Languages, cheapest: Coins, quota: Gauge }
 
   const active = $derived(modelPicker.activeSelection())
+  const activeFit = $derived(active.entry ? dhivehiFit(active.entry) : undefined)
+  const activeQuota = $derived(active.harness ? modelPicker.quotaFor(active.harness) : undefined)
   const entriesByHarness = $derived(modelPicker.entriesByHarness())
   const availableHarnesses = $derived(
     new Set<HarnessId>(providers.filter(item => assistant.available(item.id)).map(item => item.id)),
   )
-  const filtered = $derived(
-    filterModelEntries(entriesByHarness, {
-      tab: activeTab,
-      query,
-      favorites: modelPicker.favorites,
-      availableHarnesses,
-    }),
-  )
-  const visibleEntries = $derived(filtered.entries)
-  /** Provider glyphs only help when one list mixes providers. */
-  const showRowIcons = $derived(activeTab === 'favorites' || filtered.isCrossProviderFallback)
+  const sections = $derived(pickerSections(entriesByHarness, {
+    query,
+    favorites: modelPicker.favorites,
+    availableHarnesses,
+    picks: modelPicker.picks(),
+    expanded,
+    activeKey: active.harness && active.entry ? favoriteKey(active.harness, active.entry.baseId) : undefined,
+  }))
+  const rows = $derived(sections.flatMap(section => section.rows))
+  const rowIndex = $derived(new Map(rows.map((row, index) => [row.key, index])))
 
-  const inspectedEntry = $derived.by(() => {
-    if (inspectedKey) {
-      for (const provider of providers) {
-        const match = (entriesByHarness[provider.id] ?? []).find(
-          item => `${item.harness}:${item.baseId}` === inspectedKey,
-        )
-        if (match) return match
-      }
-    }
-    return visibleEntries[highlightedIndex] ?? visibleEntries[0] ?? active.entry
+  /** Thinking Level follows the row under the keyboard, otherwise the model in use. */
+  const thinkingEntry = $derived.by(() => {
+    const row = keyboardNav ? rows[highlightedIndex] : undefined
+    const entry = (row?.kind === 'model' ? row.entry : row?.kind === 'pick' ? row.pick.entry : undefined) ?? active.entry
+    return entry && !entry.isDefault && entry.levels.length > 1 ? entry : undefined
   })
+  const thinkingLevel = $derived(thinkingEntry ? modelPicker.effectiveThinkingLevel(thinkingEntry) : 'low')
 
-  const inspectedLevel = $derived.by((): ThinkingLevel => {
-    if (!inspectedEntry) return 'low'
-    return modelPicker.effectiveThinkingLevel(inspectedEntry)
-  })
-
+  const shortcut = mac ? '⌘/' : 'Ctrl+/'
   const triggerTitle = $derived.by(() => {
-    if (!active.provider) return `AI Setup — Choose provider and model (${mac ? '⌘/' : 'Ctrl+/'})`
-    const effort = active.effortLabel ? ` (${active.effortLabel})` : ''
-    return `${active.provider.label} · ${active.modelLabel}${effort} — Switch model (${mac ? '⌘/' : 'Ctrl+/'})`
+    const keys = variant === 'chat' ? ` (${shortcut})` : ''
+    if (!active.provider) return `AI Setup: choose what writes for you${keys}`
+    const effort = active.effortLabel ? `, ${active.effortLabel} thinking` : ''
+    const fit = activeFit?.great ? ', great at Dhivehi' : ''
+    const quota = activeQuota ? `, ${activeQuota.left}% left` : ''
+    return `${active.provider.label} · ${active.modelLabel}${effort}${fit}${quota}. Change model${keys}`
   })
 
-  const activeDescendantId = $derived(
-    visibleEntries[highlightedIndex] ? `${listId}-opt-${highlightedIndex}` : undefined,
-  )
+  const activeDescendantId = $derived(rows[highlightedIndex] ? `${listId}-opt-${highlightedIndex}` : undefined)
 
-  function rowKey(entry: ModelEntry): string {
-    return `${entry.harness}:${entry.baseId}`
+  function providerLabel(id: HarnessId): string {
+    return providers.find(item => item.id === id)?.label ?? id
   }
 
-  function isActiveEntry(entry: ModelEntry): boolean {
-    if (!active.harness || entry.harness !== active.harness) return false
+  function providerState(id: HarnessId): string {
+    if (!assistant.harnesses) return 'Checking…'
+    if (assistant.available(id)) return 'Ready'
+    return id === 'openrouter' ? 'API key needed' : 'Not installed'
+  }
+
+  function isActiveEntry(entry: ModelEntry | undefined): boolean {
+    if (!entry || !active.harness || entry.harness !== active.harness) return false
     if (active.entry) return entry.baseId === active.entry.baseId
     return entry.isDefault && !active.rawModelId
   }
 
-  function syncHighlightToActive(list: readonly ModelEntry[]) {
-    const idx = list.findIndex(isActiveEntry)
-    highlightedIndex = idx >= 0 ? idx : 0
+  function rowEntry(row: PickerRow): ModelEntry | undefined {
+    return row.kind === 'model' ? row.entry : row.kind === 'pick' ? row.pick.entry : undefined
+  }
+
+  function pickNote(pick: WriterPick): string {
+    if (!pick.entry) return 'Needs ' + pick.needs.map(providerLabel).join(' or ')
+    if (pick.id === 'quota') return `${providerLabel(pick.entry.harness)} · ${pick.entry.label}`
+    return pick.entry.label + (pick.level ? ` · ${THINKING_LABELS[pick.level]}` : '')
+  }
+
+  function fitTip(entry: ModelEntry): string {
+    const fit = dhivehiFit(entry)
+    if (fit.rank === 'best') return 'Best overall for Dhivehi, at Low thinking'
+    return fit.rank === 'cheapest' ? 'Cheapest model great at Dhivehi' : fit.great ? 'Great at Dhivehi' : ''
   }
 
   export function openPicker() {
     if (disabled || open) return
-    const initialTab: PickerTab = active.harness ?? providers[0].id
-    activeTab = initialTab
     query = ''
     keyboardNav = false
-    inspectedKey = active.entry ? rowKey(active.entry) : `${initialTab}:`
+    expanded = new Set()
     open = true
     for (const provider of providers) {
-      if (assistant.available(provider.id) && !assistant.models[provider.id]) {
-        void assistant.discover(provider.id)
-      }
+      if (assistant.available(provider.id) && !assistant.models[provider.id]) void assistant.discover(provider.id)
     }
-    const list = filterModelEntries(modelPicker.entriesByHarness(), {
-      tab: initialTab,
-      query: '',
-      favorites: modelPicker.favorites,
-      availableHarnesses,
-    }).entries
-    syncHighlightToActive(list)
+    void modelPicker.loadUsage()
+    // The sheet opens on the picks; the keyboard starts from the model in use.
+    highlightedIndex = Math.max(0, rows.findIndex(row => isActiveEntry(rowEntry(row))))
   }
 
   export function closePicker(restoreFocus = true) {
@@ -144,76 +158,65 @@
     else openPicker()
   }
 
-  function selectTab(tab: PickerTab) {
-    activeTab = tab
-    highlightedIndex = 0
-    if (tab !== 'favorites' && assistant.available(tab)) {
-      void assistant.discover(tab)
-    }
-    const nextList = filterModelEntries(entriesByHarness, {
-      tab,
-      query,
-      favorites: modelPicker.favorites,
-      availableHarnesses,
-    }).entries
-    if (tab !== 'favorites') {
-      const savedId = assistant.selectedModel(tab)
-      const tabEntries = entriesByHarness[tab] ?? []
-      const match = tabEntries.find(
-        item =>
-          item.rawModelId === savedId ||
-          item.baseId === savedId ||
-          Object.values(item.variants).some(v => v?.id === savedId),
-      )
-      const target = match ?? nextList[0]
-      if (target) inspectedKey = rowKey(target)
-      const visibleIdx = target ? nextList.findIndex(item => rowKey(item) === rowKey(target)) : -1
-      highlightedIndex = visibleIdx >= 0 ? visibleIdx : 0
-    } else if (nextList[0]) {
-      inspectedKey = rowKey(nextList[0])
-    }
-    searchInput?.focus({ preventScroll: true })
+  function openSetup() {
+    closePicker(false)
+    onsetup()
   }
 
-  function selectModel(entry: ModelEntry) {
-    if (!assistant.available(entry.harness)) {
-      closePicker(false)
-      onsetup()
-      return
-    }
-    modelPicker.selectEntry(entry)
+  function selectModel(entry: ModelEntry, level?: ThinkingLevel) {
+    if (!assistant.available(entry.harness)) return openSetup()
+    modelPicker.selectEntry(entry, level)
+    onpick?.()
     closePicker()
   }
 
-  function selectThinking(level: ThinkingLevel) {
-    if (!inspectedEntry) return
-    if (!assistant.available(inspectedEntry.harness)) {
-      closePicker(false)
-      onsetup()
-      return
+  function activate(row: PickerRow | undefined) {
+    if (!row) return
+    if (row.kind === 'more') {
+      expanded = new Set([...expanded, row.harness])
+    } else if (row.kind === 'model') {
+      selectModel(row.entry)
+    } else if (row.pick.entry) {
+      selectModel(row.pick.entry, row.pick.level)
+    } else {
+      openSetup()
     }
-    modelPicker.applyThinkingLevel(inspectedEntry, level)
   }
 
-  function toggleStar(event: MouseEvent, entry: ModelEntry) {
+  function selectThinking(level: ThinkingLevel) {
+    if (!thinkingEntry) return
+    if (!assistant.available(thinkingEntry.harness)) return openSetup()
+    modelPicker.applyThinkingLevel(thinkingEntry, level)
+    onpick?.()
+  }
+
+  function togglePin(event: MouseEvent, entry: ModelEntry) {
     event.stopPropagation()
     modelPicker.toggleFavorite(entry.harness, entry.baseId)
   }
 
-  async function refreshModels() {
-    if (refreshing || activeTab === 'favorites' || !assistant.available(activeTab)) return
+  async function refresh() {
+    if (refreshing) return
     refreshing = true
     try {
-      await assistant.discover(activeTab, true)
+      await Promise.all([
+        modelPicker.loadUsage(true),
+        ...providers.filter(item => assistant.available(item.id)).map(item => assistant.discover(item.id, true)),
+      ])
     } finally {
       refreshing = false
     }
   }
 
+  function clearSearch() {
+    query = ''
+    highlightedIndex = 0
+    searchInput?.focus({ preventScroll: true })
+  }
+
   function scrollHighlightedIntoView() {
     void tick().then(() => {
-      const row = listContainer?.querySelector<HTMLElement>(`[data-index="${highlightedIndex}"]`)
-      row?.scrollIntoView({ block: 'nearest' })
+      listContainer?.querySelector<HTMLElement>(`[data-index="${highlightedIndex}"]`)?.scrollIntoView({ block: 'nearest' })
     })
   }
 
@@ -221,38 +224,31 @@
     if (!open) return
     const action = resolvePickerKeyAction(event, {
       highlightedIndex,
-      visibleCount: visibleEntries.length,
+      visibleCount: rows.length,
       mac,
       inSearchOrList: event.target === searchInput || event.target === listContainer,
     })
     if (!action) return
 
+    // The picker owns its keys while open, so the chat and the action slip never act on them too.
     event.preventDefault()
+    event.stopPropagation()
     if (action.type === 'close') {
-      event.stopPropagation()
       closePicker()
     } else if (action.type === 'selectIndex') {
-      event.stopPropagation()
-      const entry = visibleEntries[action.index]
-      if (entry) selectModel(entry)
+      activate(rows[action.index])
     } else if (action.type === 'moveHighlight') {
       keyboardNav = true
       highlightedIndex = action.nextIndex
-      const target = visibleEntries[action.nextIndex]
-      if (target) inspectedKey = rowKey(target)
       scrollHighlightedIntoView()
     } else if (action.type === 'selectHighlighted') {
-      const entry = visibleEntries[highlightedIndex]
-      if (entry) selectModel(entry)
+      activate(rows[highlightedIndex])
     }
   }
 
   $effect(() => {
-    if (visibleEntries.length === 0) {
-      highlightedIndex = 0
-    } else if (highlightedIndex >= visibleEntries.length) {
-      highlightedIndex = visibleEntries.length - 1
-    }
+    if (rows.length === 0) highlightedIndex = 0
+    else if (highlightedIndex >= rows.length) highlightedIndex = rows.length - 1
   })
 
   $effect(() => {
@@ -276,12 +272,11 @@
 
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
-      const placeAbove = above >= 220 || above >= below
-      const availHeight = Math.max(160, Math.min(360, placeAbove ? above : below))
-      panel.style.maxHeight = availHeight + 'px'
+      const placeAbove = above >= 300 || above >= below
+      panel.style.maxHeight = Math.max(180, Math.min(468, placeAbove ? above : below)) + 'px'
 
       const { width, height } = panel.getBoundingClientRect()
-      const preferredLeft = rect.right - width
+      const preferredLeft = variant === 'slip' ? rect.left : rect.right - width
       panel.style.left = Math.max(edge, Math.min(preferredLeft, right - width)) + 'px'
       const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
       panel.style.top = Math.max(edge, Math.min(top, bottom - height)) + 'px'
@@ -317,18 +312,57 @@
       document.removeEventListener('keydown', handlePopoverKeydown, true)
     }
   })
-
-  function providerTooltip(id: HarnessId, label: string): string {
-    if (!assistant.harnesses) return `${label} (Checking…)`
-    if (assistant.available(id)) return `${label} (Ready)`
-    return id === 'openrouter' ? `${label} (API key needed)` : `${label} (Not installed)`
-  }
 </script>
+
+{#snippet quotaLeft(harness: HarnessId, withPeriod: boolean)}
+  {@const quota = modelPicker.quotaFor(harness)}
+  {#if quota}
+    <span class="quota" data-tone={quotaTone(quota.left)}
+      title={`${providerLabel(harness)} quota: ${quotaSummary(quota.usage, Date.now())}`}>
+      {quota.left}% left{withPeriod ? ` · ${quota.window.period}` : ''}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet trailing(index: number, current: boolean, ready: boolean)}
+  {@const keys = shortcutLabel(index, mac)}
+  {#if !ready}
+    <span class="status-pill">Set up</span>
+  {:else if keys}
+    <kbd class="shortcut-hint">{keys}</kbd>
+  {/if}
+  <span class="check-slot">
+    {#if current}
+      <span class="active-check" aria-label="In use"><Check size={14} strokeWidth={2.4} aria-hidden="true" /></span>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet sectionHead(section: PickerSection)}
+  {#if section.id === 'picks'}
+    <span class="head-name">For your writing</span>
+  {:else if section.id === 'pinned'}
+    <span class="head-name">Pinned</span>
+  {:else}
+    {@const ready = assistant.available(section.id)}
+    <span class="head-brand" class:dim={!ready}><ProviderIcon provider={section.id} size={14} colored={ready} /></span>
+    <span class="head-name">{providerLabel(section.id)}</span>
+    {#if ready}
+      {@render quotaLeft(section.id, true)}
+    {:else}
+      <span class="head-state">{providerState(section.id)}</span>
+      {#if assistant.harnesses}
+        <button type="button" class="head-setup" aria-label={`Set up ${providerLabel(section.id)}`} onclick={openSetup}>Set up</button>
+      {/if}
+    {/if}
+  {/if}
+{/snippet}
 
 <button
   bind:this={anchor}
   type="button"
   class="picker-trigger"
+  class:slip={variant === 'slip'}
   {disabled}
   title={triggerTitle}
   aria-label={triggerTitle}
@@ -342,8 +376,14 @@
       <ProviderIcon provider={active.provider.id} size={14} />
     </span>
     <span class="trigger-model" dir="auto">{active.modelLabel}</span>
+    {#if activeFit?.great}
+      <span class="trigger-fit"><Languages size={12} strokeWidth={2} aria-hidden="true" /></span>
+    {/if}
     {#if active.effortLabel}
       <span class="trigger-effort">{active.effortLabel}</span>
+    {/if}
+    {#if activeQuota && quotaTone(activeQuota.left) !== 'ok'}
+      <span class="quota" data-tone={quotaTone(activeQuota.left)}>{activeQuota.left}% left</span>
     {/if}
   {:else}
     <span class="trigger-model">AI Setup</span>
@@ -359,260 +399,147 @@
     id={popoverId}
     popover="manual"
     role="dialog"
-    aria-label="Choose AI model"
+    aria-label="Choose what writes for you"
     tabindex="-1"
     class="model-picker-popover"
   >
-    <div class="picker-columns">
-      <!-- Column 1: Vertical Provider Rail -->
-      <div class="provider-rail" role="tablist" aria-orientation="vertical" aria-label="AI providers">
-        <button
-          type="button"
-          role="tab"
-          class="rail-item"
-          class:active={activeTab === 'favorites'}
-          aria-selected={activeTab === 'favorites'}
-          aria-label="Favorites"
-          title="Favorites"
-          onclick={() => selectTab('favorites')}
-        >
-          <span class="rail-icon"><ProviderIcon provider="favorites" size={18} active={activeTab === 'favorites'} /></span>
-          <span class="rail-label">Fav</span>
+    <div class="search-bar">
+      <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
+      <input
+        bind:this={searchInput}
+        bind:value={query}
+        type="text"
+        role="combobox"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="Dhivehi, cheapest, a model or provider…"
+        aria-label="Search models and providers"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={activeDescendantId}
+        oninput={() => { highlightedIndex = 0; keyboardNav = true }}
+      />
+      {#if query}
+        <button type="button" class="clear-search" aria-label="Clear search" title="Clear search" onclick={clearSearch}>
+          <X size={13} />
         </button>
+      {/if}
+    </div>
 
-        <div class="rail-divider" aria-hidden="true"></div>
-
-        {#each providers as item (item.id)}
-          {@const ready = assistant.available(item.id)}
-          {@const isSelectedTab = activeTab === item.id}
-          <button
-            type="button"
-            role="tab"
-            class="rail-item"
-            class:active={isSelectedTab}
-            class:unavailable={!ready}
-            aria-selected={isSelectedTab}
-            aria-label={providerTooltip(item.id, item.label)}
-            title={providerTooltip(item.id, item.label)}
-            onclick={() => selectTab(item.id)}
-          >
-            <span class="rail-icon"><ProviderIcon provider={item.id} size={20} colored={ready || isSelectedTab} /></span>
-            <span class="rail-label">{railLabels[item.id]}</span>
-          </button>
-        {/each}
-      </div>
-
-      <!-- Column 2: Searchable Model List -->
-      <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
-      <div class="model-column" onpointermove={() => { keyboardNav = false }}>
-        <div class="search-bar">
-          <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
-          <input
-            bind:this={searchInput}
-            bind:value={query}
-            type="text"
-            role="combobox"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Search models…"
-            aria-label="Search models"
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls={listId}
-            aria-activedescendant={activeDescendantId}
-            oninput={() => { highlightedIndex = 0; keyboardNav = true }}
-          />
-          {#if query}
-            <button
-              type="button"
-              class="clear-search"
-              aria-label="Clear search"
-              title="Clear search"
-              onclick={() => { query = ''; highlightedIndex = 0; searchInput?.focus({ preventScroll: true }) }}
-            >
-              <X size={13} />
-            </button>
-          {/if}
-        </div>
-
-        <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
-          aria-label="Models">
-          {#if filtered.isCrossProviderFallback}
-            <div class="list-hint">Matches across all providers</div>
-          {/if}
-
-          {#if activeTab !== 'favorites' && !assistant.available(activeTab) && !query.trim()}
-            {@const tabProvider = providers.find(item => item.id === activeTab)}
-            <div class="unavailable-card">
-              <p>
-                {activeTab === 'openrouter'
-                  ? 'Add an OpenRouter API key in AI Setup to browse and run OpenRouter models.'
-                  : `${tabProvider?.label ?? activeTab} CLI is not detected on this machine.`}
-              </p>
-              <button
-                type="button"
-                class="setup-inline"
-                onclick={() => { closePicker(false); onsetup() }}
-              >
-                Open AI Setup
-              </button>
-            </div>
-          {/if}
-
-          {#if visibleEntries.length === 0}
-            <div class="empty-state">
-              {#if activeTab === 'favorites' && !query.trim()}
-                <p>No favorite models yet.</p>
-                <span>Star any model to pin it here.</span>
-              {:else}
-                <p>No matching models found.</p>
-                {#if query.trim()}
-                  <button type="button" class="reset-search" onclick={() => { query = ''; searchInput?.focus({ preventScroll: true }) }}>
-                    Clear filter
-                  </button>
-                {/if}
-              {/if}
-            </div>
-          {:else}
-            {#each visibleEntries as entry, index (rowKey(entry))}
-              {@const isCurrent = isActiveEntry(entry)}
-              {@const isHighlighted = index === highlightedIndex}
-              {@const starred = modelPicker.isFavorite(entry.harness, entry.baseId)}
-              {@const ready = assistant.available(entry.harness)}
-              {@const shortcut = shortcutLabel(index, mac)}
-              {@const fit = dhivehiFit(entry)}
-              <div
-                class="model-row"
-                class:highlighted={isHighlighted}
-                class:current={isCurrent}
-                class:unavailable={!ready}
-                data-index={index}
-              >
-                <button
-                  type="button"
-                  id={`${listId}-opt-${index}`}
-                  role="option"
-                  class="model-select"
-                  aria-selected={isCurrent}
-                  onclick={() => selectModel(entry)}
-                >
-                  {#if showRowIcons}
-                    <span class="row-icon">
-                      <ProviderIcon provider={entry.harness} size={14} colored={ready} />
-                    </span>
+    <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
+    <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
+      tabindex="-1" aria-label="Picks and models" onpointermove={() => { keyboardNav = false }}>
+      {#each sections as section (section.id)}
+        <div class="section" role="group" aria-labelledby={`${listId}-head-${section.id}`}>
+          <div class="section-head" id={`${listId}-head-${section.id}`}>{@render sectionHead(section)}</div>
+          {#each section.rows as row (row.key)}
+            {@const index = rowIndex.get(row.key) ?? 0}
+            {@const entry = rowEntry(row)}
+            {@const current = isActiveEntry(entry)}
+            {@const ready = entry ? assistant.available(entry.harness) : false}
+            <div class="model-row" class:pick={row.kind === 'pick'} class:highlighted={index === highlightedIndex}
+              class:unavailable={row.kind !== 'more' && !ready} data-index={index}>
+              {#if row.kind === 'pick'}
+                {@const Icon = pickIcons[row.pick.id]}
+                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select"
+                  aria-selected={current} onclick={() => activate(row)}>
+                  <span class="pick-icon"><Icon size={15} strokeWidth={1.9} aria-hidden="true" /></span>
+                  <span class="pick-text">
+                    <span class="pick-title">{row.pick.title}</span>
+                    <span class="pick-note" dir="auto">{pickNote(row.pick)}</span>
+                  </span>
+                  {#if row.pick.entry}
+                    <span class="row-icon"><ProviderIcon provider={row.pick.entry.harness} size={14} /></span>
+                    {@render quotaLeft(row.pick.entry.harness, false)}
                   {/if}
-                  <span class="row-label" dir="auto">{entry.label}</span>
-                  {#if fit.great}
-                    {@const tip = fit.rank === 'best' ? 'Best overall for Dhivehi, at Low thinking' : fit.rank === 'cheapest' ? 'Cheapest model great at Dhivehi' : 'Great at Dhivehi'}
+                </button>
+                <div class="row-trailing">{@render trailing(index, current, ready)}</div>
+              {:else if row.kind === 'model'}
+                {@const pinned = modelPicker.isFavorite(row.entry.harness, row.entry.baseId)}
+                {@const tip = fitTip(row.entry)}
+                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select"
+                  aria-selected={current} onclick={() => activate(row)}>
+                  {#if section.id === 'pinned' || !ready}
+                    <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} colored={ready} /></span>
+                  {/if}
+                  <span class="row-label" dir="auto">{row.entry.label}</span>
+                  {#if tip}
+                    {@const rank = dhivehiFit(row.entry).rank}
                     <span class="dhivehi-tag" title={tip}>
                       <Languages size={12} strokeWidth={2} aria-hidden="true" />
-                      {#if fit.rank}<span aria-hidden="true">{fit.rank === 'best' ? 'Best' : 'Cheapest'}</span>{/if}
+                      {#if rank}<span aria-hidden="true">{rank === 'best' ? 'Best' : 'Cheapest'}</span>{/if}
                       <span class="sr-only">{tip}</span>
                     </span>
                   {/if}
                 </button>
-
                 <div class="row-trailing">
                   <button
                     type="button"
-                    class="star-toggle"
-                    class:starred
-                    aria-label={starred ? `Remove ${entry.label} from favorites` : `Add ${entry.label} to favorites`}
-                    aria-pressed={starred}
-                    title={starred ? 'Remove from favorites' : 'Pin to favorites'}
-                    onclick={event => toggleStar(event, entry)}
+                    class="pin-toggle"
+                    class:pinned
+                    aria-label={pinned ? `Unpin ${row.entry.label}` : `Pin ${row.entry.label}`}
+                    aria-pressed={pinned}
+                    title={pinned ? 'Unpin' : 'Pin to the top'}
+                    onclick={event => togglePin(event, row.entry)}
                   >
-                    <Star size={13} strokeWidth={1.85} fill={starred ? 'currentColor' : 'none'} aria-hidden="true" />
+                    <Pin size={13} strokeWidth={1.85} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
                   </button>
-                  {#if !ready}
-                    <span class="status-pill">Setup</span>
-                  {:else if shortcut}
-                    <kbd class="shortcut-hint">{shortcut}</kbd>
-                  {/if}
-                  <span class="check-slot">
-                    {#if isCurrent}
-                      <span class="active-check" aria-label="Selected">
-                        <Check size={14} strokeWidth={2.4} aria-hidden="true" />
-                      </span>
-                    {/if}
-                  </span>
+                  {@render trailing(index, current, ready)}
                 </div>
-              </div>
-            {/each}
+              {:else}
+                <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select more"
+                  aria-selected="false" title={`Show every ${providerLabel(row.harness)} model`} onclick={() => activate(row)}>
+                  {row.hidden} more models
+                </button>
+              {/if}
+            </div>
+          {/each}
+          {#if section.rows.length === 1 && section.id !== 'picks' && section.id !== 'pinned' && !query.trim()
+            && assistant.available(section.id) && !assistant.models[section.id]}
+            <p class="section-note">Finding models…</p>
           {/if}
         </div>
-      </div>
+      {/each}
 
-      <!-- Column 3: Thinking Level Options -->
-      <aside class="thinking-column" aria-label="Thinking Level">
-        <div class="thinking-header">
-          <span class="thinking-title">Thinking</span>
-          {#if inspectedEntry}
-            <span class="thinking-model" dir="auto" title={inspectedEntry.label}>{inspectedEntry.shortLabel}</span>
-          {/if}
+      {#if rows.length === 0 && query.trim()}
+        <div class="empty-state">
+          <p>Nothing matches “<span dir="auto">{query.trim()}</span>”.</p>
+          <button type="button" class="reset-search" onclick={clearSearch}>Clear search</button>
         </div>
-
-        <div class="thinking-list" role="radiogroup" aria-label="Thinking Level">
-          {#if inspectedEntry}
-            {#each inspectedEntry.levels.length > 1 ? inspectedEntry.levels : [] as level (level)}
-              {@const selectedLevel = inspectedLevel === level}
-              <button
-                type="button"
-                role="radio"
-                class="thinking-option"
-                class:selected={selectedLevel}
-                aria-checked={selectedLevel}
-                onclick={() => selectThinking(level)}
-              >
-                <span>{THINKING_LABELS[level]}</span>
-                {#if selectedLevel}
-                  <Check size={14} strokeWidth={2.4} class="thinking-check" aria-hidden="true" />
-                {/if}
-              </button>
-            {/each}
-            {#if inspectedEntry.isDefault}
-              <p class="thinking-note">Uses harness default</p>
-            {:else if inspectedEntry.levels.length < 2}
-              <p class="thinking-note">Not adjustable for this model</p>
-            {/if}
-          {/if}
-        </div>
-      </aside>
+      {/if}
     </div>
 
-    <!-- Compact Footer Bar -->
-    <footer class="picker-footer">
-      <div class="footer-status">
-        {#if activeTab === 'favorites'}
-          <span class="footer-label">Favorites · {modelPicker.favorites.size} pinned</span>
-        {:else}
-          {@const tabProvider = providers.find(item => item.id === activeTab)}
-          {@const ready = assistant.available(activeTab)}
-          <span class="footer-brand" class:ready><ProviderIcon provider={activeTab} size={13} colored={ready} /></span>
-          <span class="footer-label">
-            {tabProvider?.label ?? activeTab} · {ready ? 'Ready' : activeTab === 'openrouter' ? 'API key needed' : 'Not installed'}
-          </span>
-          {#if ready}
+    {#if thinkingEntry}
+      <div class="thinking-strip">
+        <span class="thinking-title" id={`${uid}-thinking`}>
+          Thinking <span class="thinking-model" dir="auto" title={thinkingEntry.label}>{thinkingEntry.shortLabel}</span>
+        </span>
+        <div class="thinking-levels" role="radiogroup" aria-labelledby={`${uid}-thinking`}>
+          {#each thinkingEntry.levels as level (level)}
             <button
               type="button"
-              class="footer-icon-btn"
-              title="Refresh models"
-              aria-label="Refresh models"
-              disabled={refreshing}
-              onclick={() => void refreshModels()}
+              role="radio"
+              class="thinking-option"
+              class:selected={thinkingLevel === level}
+              aria-checked={thinkingLevel === level}
+              title={levelHints[level]}
+              onclick={() => selectThinking(level)}
             >
-              <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
+              {THINKING_LABELS[level]}
             </button>
-          {/if}
-        {/if}
+          {/each}
+        </div>
       </div>
+    {/if}
 
-      <button
-        type="button"
-        class="footer-setup-btn"
-        title="Open AI Setup"
-        onclick={() => { closePicker(false); onsetup() }}
-      >
+    <footer class="picker-footer">
+      <button type="button" class="footer-btn" title="Check models and quota again" disabled={refreshing}
+        onclick={() => void refresh()}>
+        <RefreshCw size={13} strokeWidth={1.9} class={refreshing ? 'spinning' : undefined} aria-hidden="true" />
+        <span>Refresh</span>
+      </button>
+      <button type="button" class="footer-btn" title="Open AI Setup" onclick={openSetup}>
         <SlidersHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>AI Setup</span>
       </button>
@@ -628,7 +555,7 @@
     gap: 6px;
     min-block-size: 28px;
     block-size: 28px;
-    max-inline-size: min(19rem, 52vw);
+    max-inline-size: min(19rem, 62vw);
     padding: 0 8px 0 9px;
     border: 1px solid transparent;
     border-radius: 999px;
@@ -638,6 +565,15 @@
     font-weight: 500;
     line-height: 1.25;
   }
+  .picker-trigger.slip {
+    min-block-size: 26px;
+    block-size: 26px;
+    max-inline-size: min(16rem, 100%);
+    min-inline-size: 0;
+    border-color: var(--line);
+    background: var(--paper);
+    font-size: var(--fs-12);
+  }
   .picker-trigger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ink) 7%, var(--surface));
   }
@@ -646,18 +582,19 @@
     color: var(--ink);
   }
   .picker-trigger:disabled { color: var(--quiet); }
-  .trigger-icon, .trigger-chevron {
+  .trigger-icon, .trigger-chevron, .trigger-fit {
     display: inline-flex;
     align-items: center;
     flex: none;
   }
+  .trigger-fit { color: var(--muted); }
   .trigger-chevron {
     color: var(--quiet);
     transition: transform 160ms var(--ease);
   }
   .picker-trigger[aria-expanded="true"] .trigger-chevron { transform: rotate(180deg); color: var(--accent); }
   .trigger-model {
-    min-inline-size: 0;
+    min-inline-size: 3ch;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -673,17 +610,29 @@
     line-height: 1.35;
   }
 
-  /* Popover: opaque elevated card that clearly lifts off the dock. */
+  /* Quota left is always words: muted while fine, amber then red as it runs out. */
+  .quota {
+    flex: none;
+    color: var(--quiet);
+    font-size: var(--fs-11);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .quota[data-tone="warning"] { color: var(--warning); }
+  .quota[data-tone="danger"] { color: var(--danger); }
+
+  /* One sheet, one column: search, the list, Thinking Level, footer. */
   .model-picker-popover {
     position: fixed;
     inset: auto;
     margin: 0;
     padding: 0;
-    inline-size: min(584px, calc(100vw - 16px));
-    max-block-size: 360px;
+    inline-size: min(420px, calc(100vw - 16px));
+    max-block-size: 468px;
     min-block-size: 0;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     overflow: hidden;
     color: var(--ink);
     background: var(--elevated);
@@ -692,78 +641,6 @@
     box-shadow: var(--sheen), var(--raise-popover);
   }
 
-  .picker-columns {
-    display: grid;
-    grid-template-columns: 56px minmax(0, 1fr) 176px;
-    min-block-size: 0;
-    overflow: hidden;
-  }
-
-  /* Column 1: Provider Rail */
-  .provider-rail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 8px 0;
-    border-inline-end: 1px solid var(--line);
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
-  .rail-divider {
-    inline-size: 24px;
-    block-size: 1px;
-    margin-block: 3px;
-    background: var(--line);
-    flex: none;
-  }
-  .rail-item {
-    position: relative;
-    flex: none;
-    display: grid;
-    grid-template-rows: 20px auto;
-    justify-items: center;
-    align-content: center;
-    gap: 2px;
-    inline-size: 44px;
-    block-size: 38px;
-    min-block-size: 0;
-    padding: 0;
-    border-radius: var(--r-control);
-    background: transparent;
-    color: var(--muted);
-  }
-  .rail-icon { display: inline-grid; place-items: center; inline-size: 20px; block-size: 20px; }
-  .rail-label {
-    font-size: 10px;
-    font-weight: 500;
-    line-height: 12px;
-    letter-spacing: .01em;
-    color: var(--quiet);
-  }
-  .rail-item:hover:not(.active) { background: var(--hover); color: var(--ink); }
-  .rail-item:hover .rail-label { color: var(--muted); }
-  .rail-item.active { background: var(--selection); color: var(--accent); }
-  .rail-item.active .rail-label { color: var(--accent); font-weight: 600; }
-  .rail-item.active::before {
-    content: '';
-    position: absolute;
-    inset-inline-start: -6px;
-    inset-block: 10px;
-    inline-size: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--accent-solid);
-  }
-  .rail-item.unavailable .rail-icon { opacity: .4; }
-  .rail-item.unavailable.active .rail-icon { opacity: .7; }
-
-  /* Column 2: Search + Model List */
-  .model-column {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-inline-size: 0;
-    min-block-size: 0;
-  }
   .search-bar {
     position: relative;
     display: flex;
@@ -808,26 +685,47 @@
   .model-list {
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 4px 8px 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
+    padding: 0 8px 8px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
-  .list-hint {
-    padding: 4px 8px;
-    color: var(--quiet);
+  .section { display: flex; flex-direction: column; gap: 1px; }
+  .section + .section { margin-block-start: 6px; padding-block-start: 2px; border-block-start: 1px solid var(--line); }
+  .section-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-block-size: 28px;
+    padding: 0 6px 0 10px;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+  .head-brand { display: inline-grid; place-items: center; flex: none; }
+  .head-brand.dim { opacity: .45; }
+  .head-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-state { flex: none; color: var(--quiet); font-weight: 500; letter-spacing: 0; }
+  .head-setup {
+    flex: none;
+    min-block-size: 22px;
+    block-size: 22px;
+    padding: 0 8px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--ink);
     font-size: var(--fs-11);
     font-weight: 500;
+    letter-spacing: 0;
   }
+  .section-note { padding: 2px 10px 4px; color: var(--quiet); font-size: var(--fs-12); }
 
   .model-row {
     flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
-    block-size: 32px;
+    min-block-size: 32px;
     padding-inline-end: 6px;
     border-radius: var(--r-control);
     transition: background-color 80ms ease-out;
@@ -838,7 +736,6 @@
   .model-select {
     flex: 1;
     min-inline-size: 0;
-    block-size: 32px;
     min-block-size: 32px;
     justify-content: flex-start;
     gap: 8px;
@@ -851,10 +748,17 @@
   }
   .model-select:hover:not(:disabled) { background: transparent; }
   .model-select:focus-visible { outline-offset: -2px; }
+  .model-select.more { color: var(--muted); font-size: var(--fs-12); }
   .row-icon {
     display: inline-flex;
     align-items: center;
     flex: none;
+  }
+  .row-label {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .dhivehi-tag {
     display: inline-flex;
@@ -865,11 +769,29 @@
     font-size: var(--fs-11);
     font-weight: 500;
   }
-  .row-label {
-    min-inline-size: 0;
+
+  /* A pick says what the writer gets first, and the model it stands for second. */
+  .model-row.pick .model-select { min-block-size: 44px; gap: 10px; }
+  .pick-icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: var(--r-control);
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+  .model-row.pick.unavailable .pick-icon { background: var(--surface); color: var(--quiet); }
+  .pick-text { flex: 1; min-inline-size: 0; display: grid; gap: 1px; }
+  .pick-title { font-weight: 550; line-height: 1.25; }
+  .pick-note {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.3;
   }
 
   .row-trailing {
@@ -878,7 +800,7 @@
     gap: 4px;
     flex: none;
   }
-  .star-toggle {
+  .pin-toggle {
     inline-size: 24px;
     block-size: 24px;
     min-block-size: 24px;
@@ -889,15 +811,15 @@
     opacity: 0;
     transition: opacity 90ms ease-out, color 90ms ease-out, background-color 90ms ease-out;
   }
-  .model-row:hover .star-toggle,
-  .model-list.keyboard .model-row.highlighted .star-toggle,
-  .star-toggle:focus-visible,
-  .star-toggle.starred {
+  .model-row:hover .pin-toggle,
+  .model-list.keyboard .model-row.highlighted .pin-toggle,
+  .pin-toggle:focus-visible,
+  .pin-toggle.pinned {
     opacity: 1;
   }
-  .star-toggle:hover { background: var(--hover); color: var(--ink); }
-  .star-toggle.starred { color: var(--warning); }
-  .star-toggle[aria-pressed="true"] { background: transparent; }
+  .pin-toggle:hover { background: var(--hover); color: var(--ink); }
+  .pin-toggle.pinned { color: var(--accent); }
+  .pin-toggle[aria-pressed="true"] { background: transparent; }
 
   .shortcut-hint {
     min-inline-size: 22px;
@@ -910,7 +832,6 @@
     opacity: 0;
     transition: opacity 90ms ease-out;
   }
-  .model-row:hover .shortcut-hint,
   .model-list.keyboard .model-row.highlighted .shortcut-hint { opacity: 1; }
   .check-slot {
     display: inline-grid;
@@ -932,29 +853,9 @@
     color: var(--muted);
     font-size: var(--fs-11);
     font-weight: 500;
+    white-space: nowrap;
   }
 
-  .unavailable-card {
-    margin: 4px 0 6px;
-    padding: 10px 12px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-    display: grid;
-    gap: 8px;
-    font-size: var(--fs-12);
-    line-height: 1.45;
-    color: var(--muted);
-  }
-  .setup-inline {
-    justify-self: start;
-    min-block-size: 28px;
-    padding: 0 10px;
-    border-radius: 7px;
-    background: var(--elevated);
-    box-shadow: var(--raise-1);
-    color: var(--ink);
-    font-size: var(--fs-12);
-  }
   .empty-state {
     padding: 20px 12px;
     text-align: center;
@@ -964,7 +865,6 @@
     color: var(--muted);
     font-size: var(--fs-13);
   }
-  .empty-state span { color: var(--quiet); font-size: var(--fs-12); }
   .reset-search {
     min-block-size: 28px;
     padding: 0 10px;
@@ -972,107 +872,66 @@
     font-size: var(--fs-12);
   }
 
-  /* Column 3: Thinking Level */
-  .thinking-column {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    align-content: start;
-    min-inline-size: 0;
-    min-block-size: 0;
-    padding-block-start: 8px;
-    border-inline-start: 1px solid var(--line);
-  }
-  .thinking-header {
+  /* Thinking Level: one row of the model's own levels, wrapping when narrow. */
+  .thinking-strip {
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    block-size: 32px;
-    padding: 0 14px 0 16px;
-    line-height: 32px;
-    min-inline-size: 0;
+    gap: 4px 10px;
+    padding: 6px 8px 6px 18px;
+    border-block-start: 1px solid var(--line);
   }
   .thinking-title {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    min-inline-size: 0;
     color: var(--ink);
     font-size: var(--fs-12);
     font-weight: 600;
     white-space: nowrap;
   }
   .thinking-model {
-    min-inline-size: 0;
+    max-inline-size: 9rem;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
     color: var(--quiet);
-    font-size: var(--fs-12);
-  }
-  .thinking-list {
-    padding: 4px 8px 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    overflow-y: auto;
-  }
-  .thinking-option {
-    flex: none;
-    inline-size: 100%;
-    block-size: 32px;
-    min-block-size: 32px;
-    justify-content: space-between;
-    padding: 0 6px 0 8px;
-    border-radius: var(--r-control);
-    background: transparent;
-    color: var(--ink);
-    font-size: var(--fs-13);
     font-weight: 400;
   }
-  .thinking-option:hover { background: var(--hover); color: var(--ink); }
-  .thinking-option:focus-visible { outline-offset: -2px; }
-  .thinking-option :global(.thinking-check) { color: var(--accent); flex: none; }
-  .thinking-note {
-    padding: 6px 8px 2px;
-    color: var(--quiet);
-    font-size: var(--fs-11);
-    line-height: 1.35;
+  .thinking-levels {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-control);
+    background: var(--surface);
   }
+  .thinking-option {
+    block-size: 24px;
+    min-block-size: 24px;
+    padding: 0 9px;
+    border-radius: calc(var(--r-control) - 2px);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  .thinking-option:hover:not(.selected) { background: var(--hover); color: var(--ink); }
+  .thinking-option.selected { background: var(--elevated); box-shadow: var(--raise-1); color: var(--ink); }
+  .thinking-option:focus-visible { outline-offset: -2px; }
 
-  /* Footer */
   .picker-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     block-size: 36px;
-    padding: 0 6px 0 12px;
+    padding: 0 6px;
     border-block-start: 1px solid var(--line);
     background: var(--surface);
-    font-size: var(--fs-12);
-    color: var(--muted);
   }
-  .footer-status {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-inline-size: 0;
-  }
-  .footer-brand { display: inline-grid; place-items: center; flex: none; opacity: .5; }
-  .footer-brand.ready { opacity: 1; }
-  .footer-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .footer-icon-btn {
-    inline-size: 24px;
-    block-size: 24px;
-    min-block-size: 24px;
-    padding: 0;
-    border-radius: var(--r-chip);
-    background: transparent;
-    color: var(--quiet);
-  }
-  .footer-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-  .footer-setup-btn {
+  .footer-btn {
     min-block-size: 28px;
     block-size: 28px;
     padding: 0 10px;
@@ -1083,43 +942,18 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .footer-setup-btn:hover { background: var(--hover); color: var(--ink); }
+  .footer-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   :global(.spinning) {
     animation: model-picker-spin 0.8s linear infinite;
   }
   @keyframes model-picker-spin {
     to { transform: rotate(360deg); }
   }
+  @media (max-width: 420px) {
+    .trigger-fit, .shortcut-hint { display: none; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .trigger-chevron { transition: none; }
-  }
-
-  @media (max-width: 500px) {
-    .picker-columns {
-      grid-template-columns: 52px minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr) auto;
-    }
-    .thinking-column {
-      grid-column: 2;
-      padding-block-start: 0;
-      border-inline-start: 0;
-      border-block-start: 1px solid var(--line);
-    }
-    .thinking-header { padding: 0 10px; }
-    .thinking-list {
-      flex-direction: row;
-      flex-wrap: wrap;
-      gap: 4px;
-      padding: 4px 8px 8px;
-    }
-    .thinking-option {
-      inline-size: auto;
-      block-size: 28px;
-      min-block-size: 28px;
-      gap: 5px;
-      padding: 0 10px;
-      background: var(--surface);
-      font-size: var(--fs-12);
-    }
+    :global(.spinning) { animation: none; }
   }
 </style>

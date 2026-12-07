@@ -31,6 +31,7 @@
   import { ai, type InlineRequest } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { imageProviders, providers, type HarnessId } from '../ai/providers'
+  import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { translationLanguages, t } from '../i18n.svelte'
@@ -72,7 +73,6 @@
   let register = $state('keep')
   let job = $state.raw<Job | null>(null)
   let harnessChoice = $state<HarnessId>()
-  let modelChoice = $state<string>()
   let usedHarness = $state<HarnessId>()
   let runId = $state('')
   let starting = $state(false)
@@ -90,7 +90,6 @@
 
   const profiles = $derived(studio.styles.filter(addsInstructions))
   const harness = $derived(harnessChoice ?? assistant.defaultProvider)
-  const model = $derived(modelChoice ?? (harness ? assistant.selectedModel(harness) : ''))
   const run = $derived(assistant.runs[runId])
   const provider = $derived(providers.find(item => item.id === (usedHarness ?? harness)))
   const image = $derived(job?.action === 'imagine')
@@ -242,7 +241,7 @@
       const inserts = task.action === 'insert' || task.action === 'imagine'
       const selection = inserts ? { start: target.caret, end: target.caret, text: '' } : { ...target.scope }
       const chosenModel = forImage ? assistant.selectedImageModel(chosen)
-        : chosen === harnessChoice && modelChoice !== undefined ? modelChoice : assistant.selectedModel(chosen)
+        : assistant.selectedModel(chosen)
       request = {
         target: { documentId, version: document.version, selection },
         scope: { projectId: document.projectId, documentId },
@@ -334,7 +333,6 @@
   function swap() {
     if (!nextProvider) return
     harnessChoice = nextProvider.id
-    modelChoice = undefined
     void start()
   }
 
@@ -490,23 +488,7 @@
         </fieldset>
       {/if}
       <div class="row foot">
-        <div class="choice" role="group" aria-label={t('providerModel')}>
-          {#if harness}<ProviderIcon provider={harness} size={14} />{/if}
-          <select aria-label={t('provider')} value={harness ?? ''} disabled={!harness}
-            onchange={event => { harnessChoice = event.currentTarget.value as HarnessId; modelChoice = undefined }}>
-            {#if !harness}<option value="">{t('provider')}</option>{/if}
-            {#each providers.filter(item => assistant.available(item.id)) as item (item.id)}
-              <option value={item.id}>{item.label}</option>
-            {/each}
-          </select>
-          <select aria-label={t('model')} value={model} disabled={!harness}
-            onchange={event => { modelChoice = event.currentTarget.value }}>
-            <option value="">{t('defaultModel')}</option>
-            {#each harness ? assistant.modelChoices(harness) : [] as item (item.id)}
-              <option value={item.id}>{item.label || item.id}</option>
-            {/each}
-          </select>
-        </div>
+        <ModelPicker variant="slip" {onsetup} onpick={() => { harnessChoice = undefined }} />
         <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> run <kbd>Esc</kbd> close</span>
       </div>
     {:else if mode === 'thinking'}
@@ -626,7 +608,7 @@
   .title { display: flex; align-items: center; gap: 7px; font-weight: 600; overflow-wrap: anywhere; }
   .title.warn :global(svg) { flex: none; color: var(--danger); }
   .row button { flex: none; }
-  .row button:not(.primary, .ghost), .choice select { border-color: var(--line); background: var(--paper); }
+  .row button:not(.primary, .ghost) { border-color: var(--line); background: var(--paper); }
 
   /* One field filters the actions and takes a free instruction. */
   .ask {
@@ -715,8 +697,6 @@
   .dial input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
   .foot { justify-content: space-between; color: var(--muted); font-size: var(--fs-12); }
-  .choice { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
-  .choice select { min-inline-size: 0; max-inline-size: 11rem; min-block-size: 26px; padding-block: 2px; font-size: var(--fs-12); }
   .keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   kbd {
     padding: 2px 5px;

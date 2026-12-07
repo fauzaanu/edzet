@@ -1,6 +1,14 @@
 // Quota left per AI CLI, as each CLI reports it. Edzet never counts its
 // own runs here: the CLIs own the quota.
 import type { HarnessUsage, QuotaWindow } from '../api/ai'
+import type { HarnessId } from './providers'
+
+/** The provider a CLI's quota report belongs to (`agy` reports for Antigravity). */
+export function usageHarness(entry: Pick<HarnessUsage, 'harness'>): HarnessId | undefined {
+  if (entry.harness === 'agy' || entry.harness === 'antigravity') return 'antigravity'
+  if (entry.harness === 'codex' || entry.harness === 'claude' || entry.harness === 'openrouter') return entry.harness
+  return undefined
+}
 
 export type QuotaTone = 'ok' | 'warning' | 'danger' | 'none'
 
