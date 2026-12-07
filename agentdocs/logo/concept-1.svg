@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Fusedocs concept 1: Fuse Page</title>
+<defs><linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#262B38"/><stop offset="1" stop-color="#111318"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".4" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".08"/></linearGradient><linearGradient id="page" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFDF7"/><stop offset="1" stop-color="#F1ECDF"/></linearGradient><linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#8F99AD"/></linearGradient><linearGradient id="wire" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD36B"/><stop offset="1" stop-color="#FF8A1F"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFB02E" stop-opacity=".55"/><stop offset="1" stop-color="#FFB02E" stop-opacity="0"/></radialGradient>
+<clipPath id="clip"><path d="M352 192H612L712 292V792a40 40 0 0 1-40 40H352a40 40 0 0 1-40-40V232a40 40 0 0 1 40-40Z"/></clipPath></defs>
+<rect x="100" y="112" width="824" height="824" rx="186" fill="#000" fill-opacity=".16"/><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/><rect x="101.5" y="101.5" width="821" height="821" rx="184.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+<circle cx="512" cy="512" r="400" fill="url(#glow)" opacity=".55"/>
+<path d="M352 192H612L712 292V792a40 40 0 0 1-40 40H352a40 40 0 0 1-40-40V232a40 40 0 0 1 40-40Z" transform="translate(0 14)" fill="#000" fill-opacity=".3"/>
+<path d="M352 192H612L712 292V792a40 40 0 0 1-40 40H352a40 40 0 0 1-40-40V232a40 40 0 0 1 40-40Z" fill="url(#page)"/>
+<g clip-path="url(#clip)"><rect x="312" y="192" width="400" height="116" fill="url(#metal)"/><rect x="312" y="716" width="400" height="116" fill="url(#metal)"/>
+<rect x="312" y="300" width="400" height="8" fill="#5D667A"/><rect x="312" y="716" width="400" height="8" fill="#5D667A"/></g>
+<path d="M612 192L712 292H652a40 40 0 0 1-40-40Z" fill="#6E788C"/>
+<g fill="#2A3142" fill-opacity=".5"><rect x="368" y="386" width="100" height="28" rx="14"/><rect x="556" y="386" width="100" height="28" rx="14"/><rect x="368" y="442" width="100" height="28" rx="14"/><rect x="556" y="442" width="100" height="28" rx="14"/><rect x="368" y="554" width="100" height="28" rx="14"/><rect x="556" y="554" width="100" height="28" rx="14"/><rect x="368" y="610" width="100" height="28" rx="14"/><rect x="556" y="610" width="60" height="28" rx="14"/></g>
+<circle cx="512" cy="512" r="120" fill="url(#glow)"/>
+<rect x="498" y="308" width="28" height="408" fill="url(#wire)"/>
+<circle cx="512" cy="512" r="46" fill="url(#wire)"/><circle cx="512" cy="512" r="18" fill="#FFF6DC"/>
+</svg>
