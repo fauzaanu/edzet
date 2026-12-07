@@ -5,15 +5,20 @@
 <h1 align="center">Edzet</h1>
 
 <p align="center">
-  A local desktop writing studio for Dhivehi (Thaana) and English.<br>
+  A local desktop writing studio with first-class Dhivehi (Thaana) support.<br>
   Your documents are Markdown files in a folder you choose. AI is optional and runs through the CLIs you already use.
 </p>
+
+> [!WARNING]
+> **Edzet is alpha software.** It is experimental and not yet stable: expect bugs, and features and behaviour may change without notice. Keep backups of anything important.
 
 ![A Dhivehi and English document open in Edzet, with the Files sidebar on the left](docs/screenshots/editor.png)
 
 ## What it is
 
-Edzet is a desktop app for writing in two scripts at once. Thaana runs right to left, English runs left to right, and a paragraph that mixes them flows the way you expect. Everything you write is saved as a plain Markdown file with a small YAML header, in a folder on your own disk.
+Edzet began as a Dhivehi writing tool. The aim now is to let you write in any language, while Dhivehi keeps first-class support. Support for other languages is still a goal in progress.
+
+Thaana runs right to left, English runs left to right, and a paragraph that mixes them flows the way you expect. Everything you write is saved as a plain Markdown file with a small YAML header, in a folder on your own disk.
 
 Writing, organising, media, plugins and export all work offline. If you have Codex, Claude Code or Antigravity installed and signed in, Edzet can use them to draft, polish, translate and reorganise your work, and it shows you exactly where the AI is reading and writing.
 

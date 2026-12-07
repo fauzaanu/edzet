@@ -2,7 +2,7 @@
 
 **Product name (hard rule):** the name is "Edzet" (domain edzet.com), in UI copy, docs, code identifiers, prompts, tests, packaging and file names. Lowercase identifiers such as `edzet_*` stay lowercase. Earlier names survive only in the compatibility fallbacks for existing user data (`internal/legacy`, `frontend/src/lib/legacy.ts` and their tests).
 
-Edzet is a local desktop writing studio built for Dhivehi/Thaana and English Markdown writing. Use Wails v3, Go, SQLite with WAL, Svelte 5 and Vite. Keep the workspace usable offline for writing, organization, media, plugins and export. AI runs through locally installed CLI harnesses using existing user logins (and optional OpenRouter API key). Follow [PLAN.md](PLAN.md) for package boundaries, schema, interfaces, MCP parity and verification.
+Edzet is a local desktop Markdown writing studio, currently alpha. It began as a Dhivehi writing tool and aims to support writing in any language, with first-class Dhivehi/Thaana support. Use Wails v3, Go, SQLite with WAL, Svelte 5 and Vite. Keep the workspace usable offline for writing, organization, media, plugins and export. AI runs through locally installed CLI harnesses using existing user logins (and optional OpenRouter API key). Follow [PLAN.md](PLAN.md) for package boundaries, schema, interfaces, MCP parity and verification.
 
 ## Writing and organization
 
