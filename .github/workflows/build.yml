@@ -4,7 +4,27 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    # Only files that can change a build or test result start a run. Tag
+    # pushes ignore this filter, so releases always build.
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "frontend/**"
+      - "build/**"
+      - "go.mod"
+      - "go.sum"
+      - "Makefile"
+      - ".github/workflows/build.yml"
   pull_request:
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "frontend/**"
+      - "build/**"
+      - "go.mod"
+      - "go.sum"
+      - "Makefile"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
