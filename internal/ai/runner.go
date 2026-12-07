@@ -3,7 +3,7 @@ package ai
 import (
 	"bufio"
 	"context"
-	"io"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
@@ -39,11 +39,20 @@ type Request struct {
 	Attachments                       []ChatAttachment
 	History                           []ChatMessage
 	attachmentFiles                   []AttachedFile
+	// touch reports provider activity to the run's idle watchdog.
+	touch func()
+}
+
+func (r Request) alive() {
+	if r.touch != nil {
+		r.touch()
+	}
 }
 
 type runState struct {
 	Run
 	cancel   context.CancelFunc
+	idle     *idleWatchdog
 	sequence int
 	target   any
 	done     chan struct{}
@@ -150,21 +159,29 @@ func (r *Runner) Start(req Request) (string, error) {
 			return "", &model.Error{Code: model.ErrUnavailable, Message: "Could not record AI usage"}
 		}
 	}
-	ctx, cancel := context.WithCancel(r.root)
-	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, target: req.ReviewTarget, done: make(chan struct{})}
+	ctx, cancelCause := context.WithCancelCause(r.root)
+	cancel := func() { cancelCause(errRunCancelled) }
+	idle := newIdleWatchdog(idleTimeout, func() { cancelCause(errRunIdle) })
+	req.touch = idle.touch
+	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, idle: idle, target: req.ReviewTarget, done: make(chan struct{})}
 	r.runs[id] = state
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
 		defer cancel()
+		defer idle.stop()
 		var failure string
 		if isOpenRouter {
 			failure = r.openRouter.execute(ctx, req, key, func(event Event) { r.emit(id, event) })
 		} else {
 			failure = r.execute(ctx, path, id, req)
 		}
+		idle.stop()
 		terminal := Event{Kind: "status", Status: "done"}
-		if ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), errRunIdle) {
+			// A stalled provider is a failure, not a user cancellation.
+			terminal.Status, terminal.Text = "failed", idleFailure()
+		} else if ctx.Err() != nil {
 			terminal.Status = "cancelled"
 		} else if failure != "" {
 			terminal.Status, terminal.Text = "failed", failure
@@ -247,15 +264,41 @@ func (r *Runner) emit(id string, event Event) {
 		event.Truncated = true
 		event.Text = bounded(event.Text, 16<<10)
 	}
-	if len(state.Events) == eventLimit {
-		copy(state.Events, state.Events[1:])
-		state.Events = state.Events[:eventLimit-1]
-	}
-	state.Events = append(state.Events, event)
+	state.Events = retainEvent(state.Events, event)
 	r.mu.Unlock()
+	state.idle.touch()
 	if r.publish != nil {
 		r.publish(event)
 	}
+}
+
+// retainEvent appends a run event to the bounded snapshot. Response and
+// thinking events carry the full text so far, so the latest one of a streak
+// replaces the one before it. Status, session and MCP activity events are
+// kept ahead of superseded text when the snapshot is full.
+func retainEvent(events []Event, event Event) []Event {
+	streamed := event.Kind == "response" || event.Kind == "thinking"
+	if n := len(events); streamed && n > 0 && events[n-1].Kind == event.Kind {
+		events[n-1] = event
+		return events
+	}
+	if len(events) == eventLimit {
+		drop := 0
+		latest := map[string]int{}
+		for i, existing := range events {
+			if existing.Kind == "response" || existing.Kind == "thinking" {
+				latest[existing.Kind] = i
+			}
+		}
+		for i, existing := range events {
+			if (existing.Kind == "response" || existing.Kind == "thinking") && latest[existing.Kind] != i {
+				drop = i
+				break
+			}
+		}
+		events = append(events[:drop], events[drop+1:]...)
+	}
+	return append(events, event)
 }
 
 // A pending turn waits for the prior use of the same provider session.
@@ -288,8 +331,18 @@ func (r *Runner) reserve(ctx context.Context, id string, req Request) error {
 
 func (r *Runner) execute(ctx context.Context, path, id string, req Request) string {
 	emit := func(e Event) { r.emit(id, e) }
-	if err := r.reserve(ctx, id, req); err != nil {
-		return "AI session belongs to a different writing scope"
+	r.mu.Lock()
+	idle := r.runs[id].idle
+	r.mu.Unlock()
+	idle.pause()
+	err := r.reserve(ctx, id, req)
+	idle.resume()
+	if err != nil {
+		var scopeErr *model.Error
+		if errors.As(err, &scopeErr) {
+			return scopeErr.Message
+		}
+		return ""
 	}
 	var access Access
 	if req.SaveImage == nil {
@@ -306,42 +359,46 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		return "Could not prepare AI run"
 	}
 	defer os.RemoveAll(dir)
+	if req.Harness == "codex" && req.SaveImage == nil {
+		return executeCodex(ctx, path, dir, access, req, input, emit)
+	}
 	var models []string
 	if req.Model != "" && req.Model != "Default" {
 		models = []string{"--model", req.Model}
 	}
 	var args []string
+	provider := "Claude Code"
 	switch req.Harness {
 	case "codex":
-		if req.SaveImage != nil {
-			args = codexImageCommand(models)
-			input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Use no other tools. Reply briefly when it completes.\n\n" + req.Prompt
-		} else {
-			args = codexCommand(access, req.SessionID, models, req.attachmentFiles...)
-		}
+		provider = "Codex"
+		args = codexImageCommand(models)
+		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Use no other tools. Reply briefly when it completes.\n\n" + req.Prompt
 	case "claude":
 		args, err = claudeCommand(dir, access, req.SessionID, models)
 	}
 	if err != nil {
 		return "Could not prepare isolated AI configuration"
 	}
-	cmd := exec.CommandContext(ctx, path, args...)
+	// The stream can end the process early, for example when Claude Code
+	// reports that Edzet's MCP server failed to start.
+	procCtx, stopProcess := context.WithCancel(ctx)
+	defer stopProcess()
+	cmd := exec.CommandContext(procCtx, path, args...)
 	configureProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = childEnv()
-	if access.Token != "" && req.Harness == "codex" {
-		cmd.Env = append(cmd.Env, "EDZET_MCP_TOKEN="+access.Token)
-	}
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Stderr = io.Discard
+	stderr := &tailBuffer{limit: 4 << 10}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return "Could not start AI CLI"
 	}
-	stopReading := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	stopReading := context.AfterFunc(procCtx, func() { _ = stdout.Close() })
 	defer stopReading()
 	emit(Event{Kind: "status", Status: "running"})
 	stream := newStream(req.Harness, access.Token, emit)
+	stream.stop = stopProcess
 	var generated codexImageOutput
 	if req.SaveImage != nil {
 		stream.emit = func(event Event) {
@@ -353,12 +410,13 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 16<<10), responseLimit)
 	for scanner.Scan() {
+		req.alive()
 		stream.consume(scanner.Bytes())
 		if req.SaveImage != nil {
 			generated.consume(scanner.Bytes())
 		}
 	}
-	if scanner.Err() != nil && ctx.Err() == nil {
+	if scanner.Err() != nil && procCtx.Err() == nil {
 		_ = cmd.Cancel()
 		_ = stdout.Close()
 	}
@@ -369,23 +427,44 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if ctx.Err() != nil {
 		return ""
 	}
-	if waitErr != nil || scanner.Err() != nil || stream.failed {
-		return "AI CLI returned no usable response. Check its installation and sign-in."
+	if waitErr != nil || scanner.Err() != nil || stream.failed ||
+		(req.SaveImage == nil && strings.TrimSpace(stream.reply) == "") {
+		// Prefer the provider's own error, refusal or truncation notice.
+		if failure := stream.failure(provider); failure != "" {
+			return failure
+		}
+		return cliFailure(provider, stderr, stream.redact)
 	}
 	if req.SaveImage != nil {
 		return generated.save(ctx, req, emit)
-	}
-	if strings.TrimSpace(stream.reply) == "" {
-		return "AI CLI returned no usable response. Check its installation and sign-in."
 	}
 	stream.flush()
 	return ""
 }
 
+// cliFailure explains a CLI that exited without a usable reply, adding the
+// last line it wrote to stderr when there is one.
+func cliFailure(provider string, stderr *tailBuffer, redact func(string) string) string {
+	failure := provider + " returned no usable response. Check its installation and sign-in."
+	if line := bounded(strings.Join(strings.Fields(redact(stderr.lastLine())), " "), providerErrorLimit); line != "" {
+		failure += " It reported: " + line
+	}
+	return failure
+}
+
+// configureProcess ends a cancelled CLI gracefully: SIGTERM lets Claude Code
+// and Codex stop the turn and save the session, and the process group is
+// force-killed only if it is still running two seconds later.
 func configureProcess(cmd *exec.Cmd) {
 	setProcessGroup(cmd)
-	cmd.Cancel = func() error { return signalProcessGroup(cmd.Process.Pid, true) }
+	cmd.Cancel = func() error { return stopProcessGroup(cmd.Process.Pid) }
 	cmd.WaitDelay = 2 * time.Second
+}
+
+func stopProcessGroup(pid int) error {
+	err := signalProcessGroup(pid, false)
+	time.AfterFunc(2*time.Second, func() { _ = signalProcessGroup(pid, true) })
+	return err
 }
 
 func childEnv() []string {

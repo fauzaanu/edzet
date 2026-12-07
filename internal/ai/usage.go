@@ -243,22 +243,20 @@ func parseCodexLimits(data []byte, entry *HarnessUsage) {
 			ResetAt: unixReset(quota.ResetsAt)})
 	}
 	entry.Quota = append(entry.Quota, sortedWindows(windows)...)
-	switch strings.ToLower(bucket.Plan) {
-	case "free":
-		entry.Plan = "Free"
-	case "go":
-		entry.Plan = "Go"
-	case "plus":
-		entry.Plan = "Plus"
-	case "pro":
-		entry.Plan = "Pro"
-	case "team", "business":
-		entry.Plan = "Business"
-	case "enterprise":
-		entry.Plan = "Enterprise"
-	case "edu":
-		entry.Plan = "Edu"
+	if plan, ok := codexPlans[strings.ToLower(bucket.Plan)]; ok {
+		entry.Plan = plan
 	}
+}
+
+// codexPlans labels the PlanType values in the Codex 0.172 app-server schema.
+// Unknown values show no plan.
+var codexPlans = map[string]string{
+	"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "prolite": "Pro Lite", "promax": "Pro Max",
+	"team": "Business", "business": "Business", "self_serve_business_prolite": "Business",
+	"self_serve_business_usage_based": "Business",
+	"enterprise":                      "Enterprise", "ent26": "Enterprise", "enterprise_cbp_automation": "Enterprise",
+	"enterprise_cbp_usage_based": "Enterprise",
+	"edu":                        "Edu", "edu_plus": "Edu Plus", "edu_pro": "Edu Pro", "sci": "Science", "sci_plus": "Science Plus",
 }
 
 // readAntigravityUsage parses `agy usage --json`, whose command.data lists

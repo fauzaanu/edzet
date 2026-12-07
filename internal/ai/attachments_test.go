@@ -100,8 +100,8 @@ func TestOpenRouterAttachmentParts(t *testing.T) {
 		strings.Contains(parts[3].Text, doc.Path) {
 		t.Fatalf("unexpected multimodal payload: %+v", content)
 	}
-	args := strings.Join(codexCommand(Access{}, "", nil, files...), " ")
-	if !strings.Contains(args, "--image "+image.Path) || strings.Contains(args, doc.Path) {
-		t.Fatal("Codex image args did not match the selected images")
+	inputs := codexInputs("Read the files", files)
+	if len(inputs) != 2 || inputs[1]["type"] != "localImage" || inputs[1]["path"] != image.Path {
+		t.Fatalf("Codex image inputs did not match the selected images: %v", inputs)
 	}
 }

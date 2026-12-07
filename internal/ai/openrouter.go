@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -117,13 +118,16 @@ func (p *openRouter) writeKey(key string) error {
 	return os.Rename(file.Name(), p.keyPath)
 }
 
+// openRouterFallback lists models from OpenRouter's live catalog, shown when
+// the catalog cannot be fetched.
 var openRouterFallback = []Model{
 	{Label: "Default"},
 	{ID: openRouterModel, Label: "OpenRouter Auto"},
-	{ID: "google/gemini-2.5-flash", Label: "Gemini 2.5 Flash"},
+	{ID: "google/gemini-3.8-flash", Label: "Gemini 3.8 Flash"},
+	{ID: "anthropic/claude-sonnet-5.5", Label: "Claude Sonnet 5.5"},
 	{ID: openRouterImageModel, Label: "Gemini 2.5 Flash Image", Image: true},
 	{ID: "google/gemini-3.1-flash-image", Label: "Gemini 3.1 Flash Image", Image: true},
-	{ID: "openai/gpt-5-image-mini", Label: "GPT-5 Image Mini", Image: true},
+	{ID: "openai/gpt-5-image", Label: "GPT-5 Image", Image: true},
 }
 
 func (p *openRouter) listModels(ctx context.Context) []Model {
@@ -158,52 +162,69 @@ func (p *openRouter) do(req *http.Request) (*http.Response, error) {
 	return p.client.Do(req)
 }
 
-func (p *openRouter) fetchModels(ctx context.Context) []Model {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	// The public catalog needs no Authorization header.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/models", nil)
+type openRouterCatalog struct {
+	Data []struct {
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		Architecture struct {
+			Output []string `json:"output_modalities"`
+		} `json:"architecture"`
+	} `json:"data"`
+}
+
+func (p *openRouter) fetchCatalog(ctx context.Context, path string) (openRouterCatalog, bool) {
+	var catalog openRouterCatalog
+	// The public catalogs need no Authorization header.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+path, nil)
 	if err != nil {
-		return nil
+		return catalog, false
 	}
 	resp, err := p.do(req)
 	if err != nil {
-		return nil
+		return catalog, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		return catalog, false
+	}
+	return catalog, json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog) == nil
+}
+
+func (p *openRouter) fetchModels(ctx context.Context) []Model {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	catalog, ok := p.fetchCatalog(ctx, "/models")
+	if !ok {
 		return nil
 	}
-	var catalog struct {
-		Data []struct {
-			ID           string `json:"id"`
-			Name         string `json:"name"`
-			Architecture struct {
-				Output []string `json:"output_modalities"`
-			} `json:"architecture"`
-		} `json:"data"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog) != nil {
-		return nil
-	}
+	// Models served only by the Images API are missing from /models and
+	// must be called through POST /images.
+	images, _ := p.fetchCatalog(ctx, "/images/models")
 	key := p.key()
 	redact := TextRedactor(key)
 	models := []Model{{Label: "Default"}}
 	seen := make(map[string]bool)
-	for _, item := range catalog.Data {
-		if !safeModel.MatchString(item.ID) || seen[item.ID] || redact(item.ID) != item.ID {
-			continue
+	add := func(id, name string, output []string, imagesAPI bool) {
+		if !safeModel.MatchString(id) || seen[id] || redact(id) != id {
+			return
 		}
-		output := item.Architecture.Output
 		image := slices.Contains(output, "image")
 		if !image && len(output) != 0 && !slices.Contains(output, "text") {
-			continue
+			return
 		}
-		seen[item.ID] = true
+		seen[id] = true
 		models = append(models, Model{
-			ID: item.ID, Label: bounded(cmp.Or(redact(item.Name), item.ID), 100), Image: image,
-			ImageOnly: image && !slices.Contains(output, "text"),
+			ID: id, Label: bounded(cmp.Or(redact(name), id), 100), Image: image,
+			ImageOnly: image && !slices.Contains(output, "text"), imagesAPI: imagesAPI,
 		})
+	}
+	for _, item := range catalog.Data {
+		add(item.ID, item.Name, item.Architecture.Output, false)
+	}
+	for _, item := range images.Data {
+		if slices.Contains(item.Architecture.Output, "image") {
+			add(item.ID, item.Name, item.Architecture.Output, true)
+		}
 	}
 	return models
 }
@@ -261,14 +282,22 @@ func openRouterContent(ctx context.Context, req Request) (any, error) {
 
 type openRouterCompletion struct {
 	Choices []struct {
-		FinishReason string `json:"finish_reason"`
+		FinishReason string          `json:"finish_reason"`
+		Error        json.RawMessage `json:"error"`
 		Delta        struct {
 			Reasoning        string `json:"reasoning"`
 			ReasoningContent string `json:"reasoning_content"`
-			Content          string `json:"content"`
+			ReasoningDetails []struct {
+				Type    string `json:"type"`
+				Text    string `json:"text"`
+				Summary string `json:"summary"`
+			} `json:"reasoning_details"`
+			Content string `json:"content"`
+			Refusal string `json:"refusal"`
 		} `json:"delta"`
 		Message struct {
-			Images []struct {
+			Refusal string `json:"refusal"`
+			Images  []struct {
 				ImageURL struct {
 					URL string `json:"url"`
 				} `json:"image_url"`
@@ -278,9 +307,45 @@ type openRouterCompletion struct {
 	Error json.RawMessage `json:"error"`
 }
 
+// openRouterError explains an OpenRouter error object in its own bounded,
+// redacted words.
+func openRouterError(prefix string, raw json.RawMessage, key string) string {
+	message := bounded(strings.Join(strings.Fields(TextRedactor(key)(jsonText(raw))), " "), providerErrorLimit)
+	if message == "" {
+		return prefix
+	}
+	return strings.TrimSuffix(prefix, ".") + ": " + message
+}
+
+// openRouterStatus maps a failed HTTP response to a clear failure, with the
+// error message from its body. 401 is a bad key; 403 is a moderation,
+// guardrail or permission block.
+func openRouterStatus(resp *http.Response, key string) string {
+	var body struct {
+		Error json.RawMessage `json:"error"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
+	failure := "OpenRouter could not complete the request. Check the selected model and try again."
+	switch resp.StatusCode {
+	case http.StatusUnauthorized:
+		failure = "OpenRouter rejected the API key. Check it in AI Setup."
+	case http.StatusPaymentRequired:
+		failure = "OpenRouter credits are required for this request."
+	case http.StatusForbidden:
+		failure = "OpenRouter blocked this request."
+	case http.StatusRequestTimeout:
+		failure = "OpenRouter timed out."
+	case http.StatusTooManyRequests:
+		failure = "OpenRouter rate limit reached."
+	case http.StatusBadGateway, http.StatusServiceUnavailable:
+		failure = "The selected OpenRouter model is unavailable right now."
+	}
+	return openRouterError(failure, body.Error, key)
+}
+
+// execute has no overall deadline. The run's idle watchdog stops a request
+// that goes quiet, and OpenRouter's keep-alive comments reset it.
 func (p *openRouter) execute(ctx context.Context, req Request, key string, emit func(Event)) string {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
 	emit(Event{Kind: "status", Status: "running"})
 	content, err := openRouterContent(ctx, req)
 	if err != nil {
@@ -302,14 +367,19 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 	}
 	if req.SaveImage != nil {
 		payload.Modalities = []string{"image", "text"}
-		p.mu.Lock()
-		for _, item := range p.models {
-			if item.ID == req.Model && item.ImageOnly {
-				payload.Modalities = []string{"image"}
-				break
+		// Load the catalog if no model list was requested yet.
+		for _, item := range p.listModels(ctx) {
+			if item.ID != req.Model {
+				continue
 			}
+			if item.imagesAPI {
+				return p.generateImage(ctx, req, key, emit)
+			}
+			if item.ImageOnly {
+				payload.Modalities = []string{"image"}
+			}
+			break
 		}
-		p.mu.Unlock()
 	} else {
 		payload.Modalities = []string{"text"}
 	}
@@ -328,29 +398,27 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 		return "Could not connect to OpenRouter"
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return "OpenRouter denied the request. Check the API key in AI Setup."
-	case http.StatusPaymentRequired:
-		return "OpenRouter credits are required for this request."
-	case http.StatusTooManyRequests:
-		return "OpenRouter rate limit reached."
-	default:
-		return "OpenRouter could not complete the request. Check the selected model and try again."
+	if resp.StatusCode != http.StatusOK {
+		return openRouterStatus(resp, key)
 	}
 	if req.SaveImage != nil {
 		return receiveOpenRouterImage(ctx, resp.Body, req, key, emit)
 	}
-	return streamOpenRouter(resp.Body, key, emit)
+	return streamOpenRouter(resp.Body, key, emit, req.alive)
 }
 
-func streamOpenRouter(body io.Reader, key string, emit func(Event)) string {
+func streamOpenRouter(body io.Reader, key string, emit func(Event), alive func()) string {
 	stream := newStream(openRouterID, key, emit)
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 16<<10), responseLimit)
 	finished := false
+	stop := ""
+	var refusal strings.Builder
 	for scanner.Scan() {
+		if alive != nil {
+			// Includes the ": OPENROUTER PROCESSING" keep-alive comments.
+			alive()
+		}
 		data, ok := strings.CutPrefix(scanner.Text(), "data:")
 		if !ok {
 			continue
@@ -361,23 +429,117 @@ func streamOpenRouter(body io.Reader, key string, emit func(Event)) string {
 			break
 		}
 		var chunk openRouterCompletion
-		if json.Unmarshal([]byte(data), &chunk) != nil || hasOpenRouterError(chunk.Error) {
-			return "OpenRouter returned an invalid or failed stream."
+		if json.Unmarshal([]byte(data), &chunk) != nil {
+			return "OpenRouter returned an invalid stream."
+		}
+		if hasOpenRouterError(chunk.Error) {
+			return openRouterError("OpenRouter stopped with an error.", chunk.Error, key)
 		}
 		for _, choice := range chunk.Choices {
-			if choice.FinishReason == "error" {
-				return "OpenRouter returned a failed stream."
+			if hasOpenRouterError(choice.Error) || choice.FinishReason == "error" {
+				return openRouterError("OpenRouter stopped with an error.", choice.Error, key)
 			}
-			stream.updateThinking("", cmp.Or(choice.Delta.Reasoning, choice.Delta.ReasoningContent))
+			reasoning := cmp.Or(choice.Delta.Reasoning, choice.Delta.ReasoningContent)
+			if reasoning == "" {
+				for _, detail := range choice.Delta.ReasoningDetails {
+					switch detail.Type {
+					case "reasoning.text":
+						reasoning += detail.Text
+					case "reasoning.summary":
+						reasoning += detail.Summary
+					}
+				}
+			}
+			stream.updateThinking("", reasoning)
 			stream.updateReply("", choice.Delta.Content)
-			finished = finished || choice.FinishReason != ""
+			refusal.WriteString(cmp.Or(choice.Delta.Refusal, choice.Message.Refusal))
+			if choice.FinishReason != "" {
+				finished, stop = true, choice.FinishReason
+			}
 		}
+	}
+	if refusal.Len() > 0 && strings.TrimSpace(stream.reply) == "" {
+		return openRouterError("The model declined this request.", json.RawMessage(strconv.Quote(refusal.String())), key)
+	}
+	switch stop {
+	case "content_filter":
+		return "OpenRouter's provider stopped the reply with its content filter."
+	case "length":
+		return "The model reached its output limit, so the reply is incomplete."
 	}
 	if scanner.Err() != nil || !finished || strings.TrimSpace(stream.reply) == "" {
 		return "OpenRouter returned no complete text response."
 	}
 	stream.flush()
 	return ""
+}
+
+// generateImage calls the Images API, which models served only there require.
+func (p *openRouter) generateImage(ctx context.Context, req Request, key string, emit func(Event)) string {
+	type reference struct {
+		Type     string             `json:"type"`
+		ImageURL openRouterImageURL `json:"image_url"`
+	}
+	payload := struct {
+		Model      string      `json:"model"`
+		Prompt     string      `json:"prompt"`
+		N          int         `json:"n"`
+		Format     string      `json:"response_format"`
+		References []reference `json:"input_references,omitempty"`
+	}{Model: req.Model, Prompt: req.Prompt, N: 1, Format: "b64_json"}
+	total := 0
+	for _, file := range req.attachmentFiles {
+		if file.Kind != "image" {
+			continue
+		}
+		data, mime, err := file.Image()
+		if err != nil {
+			return "Could not read the attached image " + file.Name
+		}
+		if total += len(data); total > vault.MaxMediaBytes {
+			return "OpenRouter image attachments exceed 16 MiB"
+		}
+		payload.References = append(payload.References, reference{Type: "image_url",
+			ImageURL: openRouterImageURL{URL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)}})
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "Could not prepare the OpenRouter request"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/images", bytes.NewReader(body))
+	if err != nil {
+		return "Could not prepare the OpenRouter request"
+	}
+	request.Header.Set("Authorization", "Bearer "+key)
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := p.do(request)
+	if err != nil {
+		return "Could not connect to OpenRouter"
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return openRouterStatus(resp, key)
+	}
+	var result struct {
+		Data []struct {
+			B64JSON   string `json:"b64_json"`
+			MediaType string `json:"media_type"`
+		} `json:"data"`
+		Error json.RawMessage `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 24<<20)).Decode(&result) != nil {
+		return "OpenRouter did not return a usable image response."
+	}
+	if hasOpenRouterError(result.Error) {
+		return openRouterError("OpenRouter could not generate the image.", result.Error, key)
+	}
+	for _, image := range result.Data {
+		encoded, ext := openRouterImageData("data:" + image.MediaType + ";base64," + image.B64JSON)
+		if ext != "" {
+			return saveGeneratedImage(ctx, req, encoded, ext, key, emit)
+		}
+	}
+	return "OpenRouter returned no supported image within 16 MiB."
 }
 
 func hasOpenRouterError(raw json.RawMessage) bool { return len(raw) != 0 && string(raw) != "null" }
@@ -388,10 +550,16 @@ var escapeImageCaption = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]
 func receiveOpenRouterImage(ctx context.Context, body io.Reader, req Request, key string, emit func(Event)) string {
 	const limit = 24 << 20
 	var completion openRouterCompletion
-	if json.NewDecoder(io.LimitReader(body, limit)).Decode(&completion) != nil || hasOpenRouterError(completion.Error) {
+	if json.NewDecoder(io.LimitReader(body, limit)).Decode(&completion) != nil {
 		return "OpenRouter did not return a usable image response."
 	}
+	if hasOpenRouterError(completion.Error) {
+		return openRouterError("OpenRouter could not generate the image.", completion.Error, key)
+	}
 	for _, choice := range completion.Choices {
+		if hasOpenRouterError(choice.Error) {
+			return openRouterError("OpenRouter could not generate the image.", choice.Error, key)
+		}
 		for _, image := range choice.Message.Images {
 			encoded, ext := openRouterImageData(image.ImageURL.URL)
 			if ext == "" {

@@ -16,9 +16,10 @@ import (
 
 func TestHarnessIsolation(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
-	args := strings.Join(codexCommand(access, "test-session", nil), " ")
-	for _, want := range []string{`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`,
-		`sandbox_mode="read-only"`, "--disable shell_tool", "--ignore-user-config", "exec resume", "test-session -- -"} {
+	args := strings.Join(codexServerArgs(access), " ")
+	for _, want := range []string{"app-server --listen stdio://",
+		`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`,
+		`sandbox_mode="read-only"`, `approval_policy="never"`, `web_search="disabled"`, "--disable shell_tool", "--disable hooks"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)
 		}
@@ -94,19 +95,7 @@ func TestPromptContextAndNestedRedaction(t *testing.T) {
 }
 
 func TestRunnerSerializesAndCancelsProviderSession(t *testing.T) {
-	binaries := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
-prompt=$(cat)
-printf '%s\n' '{"type":"thread.started","thread_id":"shared-session"}'
-if [ "$prompt" = hold ]; then
- sleep 60
-else
- printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"second response"}}'
-fi
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binaries+":/usr/bin:/bin")
+	t.Setenv("PATH", fakeCodexDir(t, "hold")+":/usr/bin:/bin")
 	events := make(chan Event, 16)
 	granted := make(chan bool, 2)
 	runner := NewRunner(t.TempDir(), func(context.Context, bool, []AttachedFile, func(Event)) (Access, func()) {
@@ -134,7 +123,7 @@ fi
 	}
 	waitEvent(first, "session", "")
 	<-granted
-	second, err := runner.Start(Request{Harness: "codex", SessionID: "shared-session", Prompt: "second"})
+	second, err := runner.Start(Request{Harness: "codex", SessionID: "fixture-session", Prompt: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +137,13 @@ fi
 	}
 	waitEvent(first, "status", "cancelled")
 	waitEvent(second, "status", "done")
+	cancelled, err := runner.Get(first)
+	if err != nil || cancelled.Text != "" {
+		// Pre-tool narration must never become a reviewable reply.
+		t.Fatalf("cancelled run kept narration as its reply: %q", cancelled.Text)
+	}
 	state, err := runner.Get(second)
-	if err != nil || state.Text != "second response" || state.SessionID != "shared-session" {
+	if err != nil || state.Text != "second response" || state.SessionID != "fixture-session" {
 		t.Fatalf("failed to reconcile second run: %v", err)
 	}
 }

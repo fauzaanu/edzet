@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,28 +92,40 @@ func TestOpenRouterCatalog(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		requests.Add(1)
-		if req.Method != http.MethodGet || req.URL.Path != "/models" || req.Header.Get("Authorization") != "" {
+		if req.Method != http.MethodGet || req.Header.Get("Authorization") != "" {
 			t.Error("unexpected catalog request")
 		}
-		fmt.Fprint(w, `{"data":[
+		switch req.URL.Path {
+		case "/models":
+			fmt.Fprint(w, `{"data":[
 			{"id":"test/text","name":"Test Text","architecture":{"output_modalities":["text"]}},
 			{"id":"test/picture","name":"Test Picture","architecture":{"output_modalities":["image","text"]}},
 			{"id":"test/text","name":"Duplicate"},
 			{"id":"test/audio","architecture":{"output_modalities":["audio"]}},
 			{"id":"bad name","name":"Invalid"}
 		]}`)
+		case "/images/models":
+			// The Images API catalog repeats chat models and adds image-only ones.
+			fmt.Fprint(w, `{"data":[
+			{"id":"test/picture","name":"Images copy","architecture":{"output_modalities":["image"]}},
+			{"id":"test/flux","name":"Test Flux","architecture":{"output_modalities":["image"]}}
+		]}`)
+		default:
+			t.Error("unexpected catalog path")
+		}
 	}))
 	defer server.Close()
 	provider := newOpenRouter(t.TempDir())
 	provider.baseURL = server.URL
-	want := []Model{{Label: "Default"}, {ID: "test/text", Label: "Test Text"}, {ID: "test/picture", Label: "Test Picture", Image: true}}
+	want := []Model{{Label: "Default"}, {ID: "test/text", Label: "Test Text"}, {ID: "test/picture", Label: "Test Picture", Image: true},
+		{ID: "test/flux", Label: "Test Flux", Image: true, ImageOnly: true, imagesAPI: true}}
 	models := provider.listModels(t.Context())
 	if !slices.Equal(models, want) {
 		t.Fatalf("catalog = %+v", models)
 	}
 	models[0].Label = "changed"
 	server.Close()
-	if cached := provider.listModels(t.Context()); !slices.Equal(cached, want) || requests.Load() != 1 {
+	if cached := provider.listModels(t.Context()); !slices.Equal(cached, want) || requests.Load() != 2 {
 		t.Fatalf("cached catalog = %+v, request count = %d", cached, requests.Load())
 	}
 	offline := newOpenRouter(t.TempDir())
@@ -163,7 +177,12 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 	}))
 	defer server.Close()
 
+	var publishedMu sync.Mutex
+	var published []Event
 	runner := NewRunner(dir, nil, func(event Event) {
+		publishedMu.Lock()
+		published = append(published, event)
+		publishedMu.Unlock()
 		if event.Kind == "response" && event.Text == "ދިވެހި " {
 			select {
 			case firstResponse <- struct{}{}:
@@ -185,7 +204,9 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 		t.Fatalf("unexpected OpenRouter result: status %s", run.Status)
 	}
 	var thinking, responses []string
-	for _, event := range run.Events {
+	publishedMu.Lock()
+	defer publishedMu.Unlock()
+	for _, event := range published {
 		if strings.Contains(event.Text, openRouterTestKey) || strings.Contains(event.Text, "sk-or-v1-") {
 			t.Fatal("credential leaked into a streamed event")
 		}
@@ -199,6 +220,14 @@ func TestOpenRouterTextAndUsage(t *testing.T) {
 	if !slices.Equal(thinking, []string{"Plan ", "Plan the reply"}) ||
 		len(responses) < 2 || responses[0] != "ދިވެހި " || responses[len(responses)-1] != run.Text {
 		t.Fatal("missing reasoning or response updates")
+	}
+	// The snapshot keeps only the latest text of each streak.
+	var kinds []string
+	for _, event := range run.Events {
+		kinds = append(kinds, event.Kind)
+	}
+	if !slices.Equal(kinds, []string{"status", "thinking", "response", "status"}) {
+		t.Fatalf("snapshot events = %v", kinds)
 	}
 	usage, err := db.AIUsage(t.Context(), time.Now().Add(time.Second))
 	if err != nil || len(usage) != 1 || usage[0].Harness != openRouterID || usage[0].WeeklyRuns != 1 {
@@ -280,6 +309,28 @@ func TestOpenRouterImagine(t *testing.T) {
 	}
 	encoded := base64.StdEncoding.EncodeToString(pngBytes.Bytes())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.Method + " " + req.URL.Path {
+		case "GET /models":
+			fmt.Fprint(w, `{"data":[{"id":"google/gemini-2.5-flash-image","architecture":{"output_modalities":["image","text"]}}]}`)
+			return
+		case "GET /images/models":
+			fmt.Fprint(w, `{"data":[{"id":"test/flux","name":"Flux","architecture":{"output_modalities":["image"]}}]}`)
+			return
+		case "POST /images":
+			var images struct {
+				Model, Prompt, Format string
+				N                     int
+			}
+			var raw map[string]any
+			data, _ := io.ReadAll(req.Body)
+			if json.Unmarshal(data, &raw) != nil || raw["response_format"] != "b64_json" || json.Unmarshal(data, &images) != nil ||
+				images.Model != "test/flux" || images.Prompt != "A [blue] lagoon" || images.N != 1 ||
+				req.Header.Get("Authorization") != "Bearer "+openRouterTestKey {
+				t.Error("unexpected Images API request")
+			}
+			fmt.Fprintf(w, `{"data":[{"b64_json":%q,"media_type":"image/png"}]}`, encoded)
+			return
+		}
 		var body struct {
 			Model      string
 			Stream     bool
@@ -327,6 +378,17 @@ func TestOpenRouterImagine(t *testing.T) {
 	result, err := png.Decode(file)
 	if err != nil || result.Bounds() != image.Rect(0, 0, 2, 1) || media.Kind != "image" {
 		t.Fatal("vault asset did not decode to the generated PNG")
+	}
+	// An image-only model from /images/models goes through POST /images.
+	id, err = runner.Start(Request{Harness: openRouterID, Model: "test/flux", Prompt: "A [blue] lagoon",
+		SaveImage: func(_ context.Context, filename, encoded string) (string, error) {
+			return disk.ImportMediaBytes(filename, encoded)
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := finishedOpenRouterRun(t, runner, id); run.Status != "done" || !strings.HasPrefix(run.Text, "![A \\[blue\\] lagoon](assets/") {
+		t.Fatalf("Images API result: %s %q", run.Status, run.Text)
 	}
 	for _, invalid := range []string{
 		"https://example.invalid/image.png",

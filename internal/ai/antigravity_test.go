@@ -45,6 +45,7 @@ func TestAntigravityACP(t *testing.T) {
 	for _, tc := range []struct{ scenario, name, session, model string }{
 		{"new", "agy", "", fakeACPModel},
 		{"resume", "agy", "existing-session", "Default"},
+		{"resume-native", "agy", "existing-session", "Default"},
 		{"native-login", "agy", "", "Default"},
 		{"config-option", "antigravity-acp", "", fakeACPModel},
 	} {
@@ -174,15 +175,20 @@ func TestAntigravityPermissionByName(t *testing.T) {
 
 func TestAntigravityFailureMessages(t *testing.T) {
 	for scenario, want := range map[string]string{
-		"fail-rpc":        "Antigravity reported error -32603: model unavailable for Bearer [redacted] token=[redacted]",
-		"fail-disconnect": "Antigravity disconnected before finishing its reply",
-		"fail-denied":     "Antigravity stopped without replying after Edzet denied the tool mcp_other_edzet_x",
-		"fail-refusal":    "Antigravity refused this request",
-		"fail-tokens":     "Antigravity reached its token limit before replying",
-		"fail-turns":      "Antigravity reached its turn limit before replying",
-		"fail-cancelled":  "Antigravity cancelled the turn before replying",
-		"fail-empty":      "Antigravity finished with an empty reply",
-		"fail-name-only":  "",
+		"fail-rpc":             "Antigravity reported error -32603: model unavailable for Bearer [redacted] token=[redacted]",
+		"fail-disconnect":      "Antigravity disconnected before finishing its reply",
+		"fail-denied":          "Antigravity stopped without replying after Edzet denied the tool mcp_other_edzet_x",
+		"fail-refusal":         "Antigravity refused this request",
+		"fail-tokens":          "Antigravity reached its token limit before replying",
+		"fail-turns":           "Antigravity reached its turn limit before replying",
+		"fail-cancelled":       "Antigravity cancelled the turn before replying",
+		"fail-empty":           "Antigravity finished with an empty reply",
+		"fail-partial-tokens":  "Antigravity reached its token limit, so the reply is incomplete",
+		"fail-partial-refusal": "Antigravity refused this request",
+		"fail-quota": "Antigravity: ⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription " +
+			"to increase your limits. Resets in 74h57m51s.",
+		"bad-model":      "Antigravity could not select this model: Unknown model ID: nonexistent-model Bearer [redacted]",
+		"fail-name-only": "",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			path := fakeACPBinary(t, "agy", scenario)
@@ -192,7 +198,11 @@ func TestAntigravityFailureMessages(t *testing.T) {
 				return Access{"http://127.0.0.1:1/mcp", fakeACPToken}, func() {}
 			}, func(event Event) { events = append(events, event) }, nil)
 			defer runner.Close()
-			id, err := runner.Start(Request{Harness: "antigravity", Prompt: "Write in Thaana.", ReadOnly: true})
+			request := Request{Harness: "antigravity", Prompt: "Write in Thaana.", ReadOnly: true}
+			if scenario == "bad-model" {
+				request.Model = fakeACPModel
+			}
+			id, err := runner.Start(request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -451,15 +461,23 @@ func TestACPAgentProcess(t *testing.T) {
 		Caps    json.RawMessage `json:"clientCapabilities"`
 	}
 	require(json.Unmarshal(init.Params, &initParams) == nil && initParams.Version == 1 && string(initParams.Caps) == "{}", "ACP initialization enabled extra capabilities")
+	capabilities := map[string]any{"loadSession": true, "mcpCapabilities": map[string]any{"http": true}}
+	if scenario == "resume-native" {
+		capabilities["sessionCapabilities"] = map[string]any{"resume": map[string]any{}, "load": map[string]any{}}
+	}
 	reply(init, map[string]any{
 		"protocolVersion":   1,
-		"agentCapabilities": map[string]any{"loadSession": true, "mcpCapabilities": map[string]any{"http": true}},
+		"agentCapabilities": capabilities,
 		"authMethods":       []map[string]string{{"id": "gemini-api-key"}, {"id": "oauth-personal"}},
 	})
 
 	method, sid := "session/new", "new-session"
-	if scenario == "resume" {
+	switch scenario {
+	case "resume":
 		method, sid = "session/load", "existing-session"
+	case "resume-native":
+		// session/resume reopens the session without replaying history.
+		method, sid = "session/resume", "existing-session"
 	}
 	setup := read(method)
 	if scenario == "native-login" || scenario == "discover-signed-out" {
@@ -479,7 +497,8 @@ func TestACPAgentProcess(t *testing.T) {
 		Servers []acpMCPServer `json:"mcpServers"`
 	}
 	require(json.Unmarshal(setup.Params, &request) == nil && request.CWD == work, "setup requires isolated cwd")
-	require((scenario == "resume" && request.Session == sid) || (scenario != "resume" && request.Session == ""), "setup selected wrong session")
+	resuming := scenario == "resume" || scenario == "resume-native"
+	require((resuming && request.Session == sid) || (!resuming && request.Session == ""), "setup selected wrong session")
 	config := []map[string]any{{"id": "model", "category": "model", "type": "select",
 		"options": []map[string]string{{"value": fakeACPModel, "name": "Hydrogen"}, {"value": "other-model", "name": "Other"}}}}
 	if scenario == "discover" {
@@ -516,6 +535,10 @@ func TestACPAgentProcess(t *testing.T) {
 		model := read("session/set_model")
 		require(string(model.Params) == `{"modelId":"`+fakeACPModel+`","sessionId":"new-session"}`, "wrong selected model")
 		reply(model, struct{}{})
+	case "bad-model":
+		model := read("session/set_model")
+		send(acpMessage{ID: model.ID, Error: &acpRPCError{Code: -32602, Message: "Unknown model ID: nonexistent-model\nBearer " + fakeACPToken}})
+		return
 	case "config-option":
 		model := read("session/set_config_option")
 		require(string(model.Params) == `{"configId":"model","sessionId":"new-session","value":"`+fakeACPModel+`"}`, "wrong model config option")
@@ -625,7 +648,14 @@ func TestACPAgentProcess(t *testing.T) {
 			reply(prompt, map[string]string{"stopReason": "end_turn"})
 		default:
 			reasons := map[string]string{"fail-refusal": "refusal", "fail-tokens": "max_tokens",
-				"fail-turns": "max_turn_requests", "fail-cancelled": "cancelled", "fail-empty": "end_turn"}
+				"fail-turns": "max_turn_requests", "fail-cancelled": "cancelled", "fail-empty": "end_turn",
+				"fail-partial-tokens": "max_tokens", "fail-partial-refusal": "refusal", "fail-quota": "end_turn"}
+			switch scenario {
+			case "fail-partial-tokens", "fail-partial-refusal":
+				update(sid, "agent_message_chunk", "Partial ދިވެހި")
+			case "fail-quota":
+				update(sid, "agent_message_chunk", "\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 74h57m51s.\n")
+			}
 			reply(prompt, map[string]string{"stopReason": reasons[scenario]})
 		}
 		return
@@ -654,6 +684,8 @@ func TestACPAgentProcess(t *testing.T) {
 	denied := read("")
 	require(denied.Error != nil && denied.Error.Code == -32601, "arbitrary ACP filesystem callback was accepted")
 
+	// Narration before a tool call must not become part of the reply.
+	update(sid, "agent_message_chunk", "Let me check the document. ")
 	update(sid, "tool_call", "call_mcp_tool")
 	mcpReq, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
 	require(err == nil, "invalid MCP URI")
@@ -666,5 +698,5 @@ func TestACPAgentProcess(t *testing.T) {
 	_, _ = io.WriteString(os.Stderr, "Bearer "+fakeACPToken+"\n")
 	update(sid, "agent_message_chunk", "ދިވެހި "+fakeACPToken[:32])
 	update(sid, "agent_message_chunk", fakeACPToken[32:])
-	reply(prompt, map[string]string{"stopReason": "end_turn"})
+	reply(prompt, map[string]any{"stopReason": "end_turn", "usage": map[string]int{"totalTokens": 12}})
 }

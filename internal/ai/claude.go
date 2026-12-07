@@ -25,7 +25,7 @@ func claudeCommand(dir string, access Access, session string, models []string) (
 	}
 	args := []string{"--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
 		"--mcp-config", path, "--strict-mcp-config", "--tools", "", "--allowedTools", "mcp__edzet__*",
-		"--permission-mode", "dontAsk", "--setting-sources", "", "--restricted", "--disable-slash-commands"}
+		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--restricted", "--disable-slash-commands"}
 	args = append(args, models...)
 	if session != "" {
 		args = append(args, "--resume", session)

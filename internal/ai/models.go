@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -24,9 +25,14 @@ type Model struct {
 	Label     string `json:"label"`
 	Image     bool   `json:"image,omitempty"`
 	ImageOnly bool   `json:"imageOnly,omitempty"`
+	// imagesAPI marks an OpenRouter model served only by POST /images.
+	imagesAPI bool
 }
 
 var executables = map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy"}
+
+// acpEffort matches the effort suffix of an agy model ID.
+var acpEffort = regexp.MustCompile(`^(minimal|low|medium|high|xhigh|max)$`)
 var safeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}(\[1m\])?$`)
 
 func executable(id string) (string, error) {
@@ -102,7 +108,9 @@ func listModels(ctx context.Context, id, dir string) []Model {
 			}
 		}
 	case "claude":
-		result = append(result, Model{ID: "sonnet", Label: "Sonnet"}, Model{ID: "opus", Label: "Opus"}, Model{ID: "haiku", Label: "Haiku"})
+		// Claude Code 2.1 aliases for the latest model of each family.
+		result = append(result, Model{ID: "fable", Label: "Fable"}, Model{ID: "opus", Label: "Opus"},
+			Model{ID: "sonnet", Label: "Sonnet"}, Model{ID: "haiku", Label: "Haiku"})
 	case "antigravity":
 		result = append(result, antigravityModels(ctx, path, dir)...)
 	}
@@ -134,24 +142,46 @@ func antigravityModels(ctx context.Context, path, dir string) []Model {
 	if _, err := client.initialize(ctx); err != nil {
 		return nil
 	}
-	session, err := client.setup(ctx, "", []acpMCPServer{})
+	session, err := client.setup(ctx, "", []acpMCPServer{}, false)
 	if err != nil {
 		return nil
 	}
+	return acpModels(session)
+}
+
+// acpModels lists agy's models. availableModels carries one ID per model and
+// effort level, such as gemini-4-neon-high, while the model config option
+// lists base IDs that equal one of those at the default effort. A base ID is
+// listed only when no effort variant of it is.
+func acpModels(session acpSession) []Model {
 	var models []Model
+	seen := map[string]bool{}
 	add := func(id, name string) {
-		if safeModel.MatchString(id) {
+		if safeModel.MatchString(id) && !seen[id] {
+			seen[id] = true
 			models = append(models, Model{ID: id, Label: bounded(name, 100)})
 		}
+	}
+	variant := func(base string) bool {
+		for _, model := range session.Models.Available {
+			if rest, ok := strings.CutPrefix(model.ID, base+"-"); ok && acpEffort.MatchString(rest) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, option := range session.Options {
 		if option.Category != "model" || option.Type != "select" {
 			continue
 		}
 		for _, value := range option.Values {
-			add(value.Value, value.Name)
+			if !variant(value.Value) {
+				add(value.Value, value.Name)
+			}
 			for _, nested := range value.Options {
-				add(nested.Value, nested.Name)
+				if !variant(nested.Value) {
+					add(nested.Value, nested.Name)
+				}
 			}
 		}
 	}

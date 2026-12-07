@@ -137,6 +137,7 @@ type acpClient struct {
 	tools     map[string]acpToolIdentity
 	denied    string // the last tool refused during this prompt
 	image     *acpImageOutput
+	alive     func() // reports each ACP frame to the run's idle watchdog
 }
 
 func startACP(ctx context.Context, path, base string, stream *stream, imagine bool) (*acpClient, error) {
@@ -194,6 +195,9 @@ func (c *acpClient) read() {
 	}
 	scanner.Buffer(make([]byte, 16<<10), limit)
 	for scanner.Scan() {
+		if c.alive != nil {
+			c.alive()
+		}
 		var message acpIncoming
 		if json.Unmarshal(scanner.Bytes(), &message) != nil || message.Version != "2.0" {
 			// ACP stdout is reserved for JSON-RPC. Drop the line without logging it.
@@ -319,10 +323,24 @@ type acpInitialization struct {
 	} `json:"authMethods"`
 	Capabilities struct {
 		LoadSession bool `json:"loadSession"`
-		MCP         struct {
+		Prompt      struct {
+			Image bool `json:"image"`
+		} `json:"promptCapabilities"`
+		Sessions struct {
+			// resume is an empty object when supported.
+			Resume json.RawMessage `json:"resume"`
+		} `json:"sessionCapabilities"`
+		MCP struct {
 			HTTP bool `json:"http"`
 		} `json:"mcpCapabilities"`
 	} `json:"agentCapabilities"`
+}
+
+// resumes reports ACP session/resume support, which reopens a session
+// without replaying its history the way session/load does.
+func (i acpInitialization) resumes() bool {
+	value := strings.TrimSpace(string(i.Capabilities.Sessions.Resume))
+	return value != "" && value != "null" && value != "false"
 }
 
 func (c *acpClient) initialize(ctx context.Context) (acpInitialization, error) {
@@ -372,11 +390,14 @@ type acpSession struct {
 	} `json:"configOptions"`
 }
 
-func (c *acpClient) setup(ctx context.Context, resume string, servers []acpMCPServer) (acpSession, error) {
+func (c *acpClient) setup(ctx context.Context, resume string, servers []acpMCPServer, native bool) (acpSession, error) {
 	method := "session/new"
 	params := map[string]any{"cwd": c.profile.workspace, "mcpServers": servers}
 	if resume != "" {
 		method = "session/load"
+		if native {
+			method = "session/resume"
+		}
 		params["sessionId"] = resume
 	}
 	var session acpSession
@@ -412,6 +433,7 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	if err != nil {
 		return "Could not start Antigravity ACP"
 	}
+	client.alive = req.alive
 	defer func() { client.close(ctx.Err() != nil) }()
 	emit(Event{Kind: "status", Status: "running"})
 	initCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
@@ -420,13 +442,13 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	if err != nil || (!imagine && !init.Capabilities.MCP.HTTP) {
 		return "Antigravity ACP could not initialize with HTTP MCP support. Check its installation."
 	}
-	if req.SessionID != "" && !init.Capabilities.LoadSession {
+	if req.SessionID != "" && !init.Capabilities.LoadSession && !init.resumes() {
 		return "This Antigravity installation cannot resume ACP sessions"
 	}
 	setup := func() (acpSession, error) {
 		setupCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
 		defer cancel()
-		return client.setup(setupCtx, req.SessionID, servers)
+		return client.setup(setupCtx, req.SessionID, servers, init.resumes())
 	}
 	session, err := setup()
 	var rpcErr *acpRPCError
@@ -446,36 +468,32 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		session, err = setup()
 	}
 	if err != nil {
+		failure := "Could not create an Antigravity ACP session. Check its installation and sign-in."
 		if req.SessionID != "" {
-			return "Could not load the Antigravity session. Start a new chat to continue."
+			failure = "Could not load the Antigravity session. Start a new chat to continue."
 		}
-		return "Could not create an Antigravity ACP session. Check its installation and sign-in."
+		return client.withReason(failure, err)
 	}
 	stream.setSession(session.ID)
 	if req.Model != "" && req.Model != "Default" {
 		modelCtx, cancel := context.WithTimeout(ctx, acpSetupTimeout)
-		method := "session/set_model"
-		params := map[string]string{"sessionId": session.ID, "modelId": req.Model}
-		for _, option := range session.Options {
-			if option.Category == "model" && option.Type == "select" {
-				method = "session/set_config_option"
-				params = map[string]string{"sessionId": session.ID, "configId": option.ID, "value": req.Model}
-				break
-			}
-		}
+		method, params := session.modelSelection(req.Model)
 		err := client.call(modelCtx, method, params, nil)
 		cancel()
 		if err != nil {
-			return "Antigravity could not select this model"
+			return client.withReason("Antigravity could not select this model", err)
 		}
+	}
+	prompt, err := acpPrompt(input, req.attachmentFiles, init.Capabilities.Prompt.Image && !imagine)
+	if err != nil {
+		return err.Error()
 	}
 	client.prompting = true
 	var turn struct {
-		StopReason string `json:"stopReason"`
+		StopReason string          `json:"stopReason"`
+		Usage      json.RawMessage `json:"usage"`
 	}
-	err = client.call(ctx, "session/prompt", map[string]any{
-		"sessionId": session.ID, "prompt": []map[string]string{{"type": "text", "text": input}},
-	}, &turn)
+	err = client.call(ctx, "session/prompt", map[string]any{"sessionId": session.ID, "prompt": prompt}, &turn)
 	if err != nil {
 		return client.promptFailure(err)
 	}
@@ -485,7 +503,88 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	if strings.TrimSpace(stream.reply) == "" {
 		return client.emptyTurn(turn.StopReason)
 	}
+	if failure := client.stoppedEarly(turn.StopReason); failure != "" {
+		return failure
+	}
+	if !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(stream.reply) {
+		// agy reports an exhausted model quota as reply text in a turn that
+		// used no tokens. It must never reach the chat or the document.
+		return "Antigravity: " + client.clean(stream.reply, 300)
+	}
 	stream.flush()
+	return ""
+}
+
+// acpQuotaNotice matches agy's in-band notice, such as "⚠ Third-party quota
+// reached. Please switch to Gemini models ... Resets in 74h57m51s."
+var acpQuotaNotice = regexp.MustCompile(`(?is)^\s*⚠.*\bquota\b.*\b(reached|exceeded|exhausted)\b`)
+
+// modelSelection picks session/set_model for an ACP model ID, which may carry
+// an effort level such as gemini-4-neon-high, and the model config option
+// for anything else.
+func (s acpSession) modelSelection(model string) (string, map[string]string) {
+	for _, available := range s.Models.Available {
+		if available.ID == model {
+			return "session/set_model", map[string]string{"sessionId": s.ID, "modelId": model}
+		}
+	}
+	for _, option := range s.Options {
+		if option.Category == "model" && option.Type == "select" {
+			return "session/set_config_option", map[string]string{"sessionId": s.ID, "configId": option.ID, "value": model}
+		}
+	}
+	return "session/set_model", map[string]string{"sessionId": s.ID, "modelId": model}
+}
+
+// acpPrompt sends attached images as native ACP image blocks when the agent
+// accepts them. Documents stay behind edzet_read_attachment.
+func acpPrompt(input string, files []AttachedFile, images bool) ([]map[string]string, error) {
+	prompt := []map[string]string{{"type": "text", "text": input}}
+	if !images {
+		return prompt, nil
+	}
+	total := 0
+	for _, file := range files {
+		if file.Kind != "image" {
+			continue
+		}
+		data, mime, err := file.Image()
+		if err != nil {
+			return nil, errors.New("Could not read the attached image " + file.Name)
+		}
+		total += len(data)
+		if total > vault.MaxMediaBytes {
+			return nil, errors.New("Attached images exceed 16 MiB")
+		}
+		prompt = append(prompt, map[string]string{"type": "image", "mimeType": mime, "data": base64.StdEncoding.EncodeToString(data)})
+	}
+	return prompt, nil
+}
+
+// withReason appends the agent's bounded, redacted error message.
+func (c *acpClient) withReason(failure string, err error) string {
+	var rpcErr *acpRPCError
+	if errors.As(err, &rpcErr) {
+		if message := c.clean(rpcErr.Message, 300); message != "" {
+			return strings.TrimSuffix(failure, ".") + ": " + message
+		}
+	}
+	return failure
+}
+
+// stoppedEarly explains a turn that streamed text but did not end normally.
+// Its text is partial or refused and must not be offered as the reply.
+func (c *acpClient) stoppedEarly(stopReason string) string {
+	switch stopReason {
+	case "refusal":
+		return "Antigravity refused this request"
+	case "max_tokens":
+		return "Antigravity reached its token limit, so the reply is incomplete"
+	case "max_turn_requests":
+		return "Antigravity reached its turn limit, so the reply is incomplete"
+	case "cancelled":
+		return "Antigravity cancelled the turn before finishing its reply"
+	}
 	return ""
 }
 
@@ -572,6 +671,10 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 	case "tool_call", "tool_call_update":
 		// The run-scoped MCP server publishes the activity rows. ACP tool
 		// updates only provide identity for permission decisions.
+		if update.Update.Kind == "tool_call" && c.image == nil {
+			// Text before a tool call is narration, not the reply.
+			c.stream.commentary()
+		}
 		c.observeTool(update.Update.acpToolCall, update.Update.Kind == "tool_call")
 		if c.image != nil && update.Update.Kind == "tool_call_update" {
 			c.image.addToolResult(update.Update.acpToolCall, update.Update.Content)

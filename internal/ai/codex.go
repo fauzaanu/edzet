@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,33 +14,16 @@ import (
 	"github.com/google/uuid"
 )
 
-func codexOptions(session string) []string {
-	args := []string{"--no-daemon", "--ask-for-approval", "never", "exec"}
-	if session != "" {
-		args = append(args, "resume")
-	}
-	return append(args, "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-		"--disable", "shell_tool", "--disable", "hooks", "--disable", "enable_mcp_apps",
-		"--disable", "view_image", "-c", `sandbox_mode="read-only"`, "-c", `web_search="disabled"`)
-}
-
-func codexCommand(access Access, session string, models []string, files ...AttachedFile) []string {
-	args := append(codexOptions(session), "--disable", "image_generation",
-		"-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL))
-	for _, file := range files {
-		if file.Kind == "image" {
-			args = append(args, "--image", file.Path)
-		}
-	}
-	args = append(args, models...)
-	if session != "" {
-		args = append(args, session)
-	}
-	return append(args, "--", "-")
+// codexOptions isolates `codex exec`, which Edzet uses only for one-shot
+// image generation. Chat and inline runs use the app-server.
+func codexOptions() []string {
+	args := append([]string{"--no-daemon", "exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"},
+		codexIsolation()...)
+	return args
 }
 
 func codexImageCommand(models []string) []string {
-	args := append(codexOptions(""), "--ephemeral", "--enable", "image_generation")
+	args := append(codexOptions(), "--ephemeral", "--enable", "image_generation")
 	return append(append(args, models...), "--", "-")
 }
 

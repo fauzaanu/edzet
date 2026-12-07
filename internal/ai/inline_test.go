@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,26 +40,7 @@ func TestInlineReviewAppliesSavedUTF16TargetWithSnapshot(t *testing.T) {
 
 func testInlineReview(t *testing.T, action, language, instruction, selected, expected string, end int) {
 	t.Helper()
-	binaries := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
-prompt=$(cat)
-case "$prompt" in
-  *"Writing action: insert"*)
-    case "$prompt" in
-      *"Write a line"*"🙂"*"[Insert here]"*"ދިވެހި text"*) ;;
-      *) exit 1 ;;
-    esac ;;
-  *"Translate the selected source text"*)
-    case "$prompt" in
-      *'target language "Português do Brasil"'*"ދިވެހި")
-        case "$prompt" in *"🙂"*|*"ދިވެހި text"*) exit 1 ;; esac ;;
-      *) exit 1 ;;
-    esac ;;
-esac
-printf '%s\n' '{"type":"thread.started","thread_id":"fixture-session"}' '{"type":"item.completed","item":{"type":"agent_message","text":"suggested edit"}}'
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
+	binaries := ai.FakeCodexDir(t, "inline")
 	t.Setenv("PATH", binaries+":/usr/bin:/bin")
 	dir := t.TempDir()
 	ctx := t.Context()
@@ -260,17 +240,7 @@ func TestLiveHarnessMCP(t *testing.T) {
 }
 
 func TestInlineHTMLDesignAppliesOnlyReviewedCSS(t *testing.T) {
-	binaries := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binaries, "codex"), []byte(`#!/bin/sh
-prompt=$(cat)
-case "$prompt" in
-  *"Return only self-contained CSS"*"@page"*"teal ministry letterhead") ;;
-  *) exit 1 ;;
-esac
-printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"main { color: teal; }"}}'
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
+	binaries := ai.FakeCodexDir(t, "design")
 	t.Setenv("PATH", binaries+":/usr/bin:/bin")
 	ctx, dir := t.Context(), t.TempDir()
 	db, err := store.Open(ctx, dir)
