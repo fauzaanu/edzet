@@ -6,7 +6,7 @@
 
 <p align="center">
   A local desktop writing studio with first-class Dhivehi (Thaana) support.<br>
-  Your documents are Markdown files in a folder you choose. AI is optional and runs through the CLIs you already use.
+  Your documents are Markdown files in a folder you choose. AI is optional — use the CLIs you already have or an OpenRouter API key — and you can tailor Edzet to your workflow with plugins built right inside the app.
 </p>
 
 > [!WARNING]
@@ -20,7 +20,9 @@ Edzet began as a Dhivehi writing tool. The aim now is to let you write in any la
 
 Thaana runs right to left, English runs left to right, and a paragraph that mixes them flows the way you expect. Everything you write is saved as a plain Markdown file with a small YAML header, in a folder on your own disk.
 
-Writing, organising, media, plugins and export all work offline. If you have Codex, Claude Code or Antigravity installed and signed in, Edzet can use them to draft, polish, translate and reorganise your work, and it shows you exactly where the AI is reading and writing.
+You never have to turn on AI — writing, organising, media, plugins and export all work offline. When you do want a hand, Edzet works with the coding CLIs you already use (Codex, Claude Code or Antigravity) using your existing sign-in, or you can add an OpenRouter API key for chat, inline edits and image generation. With a coding CLI, the AI can also work directly on your workspace through built-in tools, showing you right on the page where it is reading and writing.
+
+When you want Edzet to fit a specific workflow, plugins can extend the studio with custom commands, panels, buttons, themes, export formats, hooks and extra tools for Chat. You do not even have to leave the app to make one: open **Plugins**, press **Build with AI**, and describe what you need — your coding CLI writes, installs and loads the plugin live.
 
 Edzet is built with Go, [Wails v3](https://v3.wails.io/), SQLite and Svelte 5.
 
@@ -46,7 +48,7 @@ In Chat, every tool call the AI makes is listed by name with its status. The par
 
 ### Extend it with plugins
 
-Five starter plugins ship inside the app. You can also install one from GitHub, link a local folder, or ask Chat to build one.
+Five starter plugins ship inside the app. You can also install one from GitHub, link a local folder, or press **Build with AI** to have your coding CLI write and load a custom plugin for you.
 
 ![The Plugins view listing the five built-in starter plugins](docs/screenshots/plugins.png)
 
@@ -93,32 +95,37 @@ When the AI answers, the changes appear in the page as a diff. Keep or revert ea
 
 ### AI providers and quota
 
-Edzet does not ship a model. It starts the CLI you have installed and uses the sign-in that CLI already has.
+AI is optional, and Edzet does not ship a model of its own. It runs whichever coding CLI you already have installed using your existing sign-in, or connects to OpenRouter with your own API key.
 
 | Provider | How Edzet runs it |
 | --- | --- |
 | Codex | `codex app-server` |
 | Claude Code | `claude` |
 | Antigravity | `agy acp` (the standard Agent Client Protocol) |
-| OpenRouter | Optional, with your own API key |
+| OpenRouter | Direct API with your own key in AI Setup |
 
+- **Coding CLIs vs OpenRouter:** Codex, Claude Code and Antigravity connect to Edzet's built-in MCP tools, so Chat can read and edit your workspace, call plugin tools and build plugins live. OpenRouter works for chat replies, inline actions and image generation without needing a CLI installed, though it does not call MCP workspace or plugin tools.
 - Choose a model per provider, or leave it on Default. The Thinking Level control appears only for models that support it.
 - The sidebar footer shows the quota left for each CLI, with its window and reset time, as the CLI itself reports it. If a CLI reports none, Edzet shows `Unavailable` with the reason.
-- During a run the AI can reach your workspace only through Edzet's own tools. Shell commands and direct file writes by the model are denied.
+- During a CLI run, the AI can reach your workspace only through Edzet's own tools. Shell commands and direct file writes by the model are denied.
 
 ### Plugins
 
-A plugin is a folder with a manifest and a JavaScript module. Plugins can add slash commands, masthead buttons, dock panels, export formats, CSS and tools that Chat can call.
+Plugins let you adapt Edzet to the way you write and organise work. Each plugin is a small folder with a manifest and a plain JavaScript module (no build step), and can add slash commands, masthead buttons, dockable panels, selection actions, export formats, custom CSS, lifecycle and Markdown/AI hooks, and new tools that Chat can call.
+
+- **Build plugins inside Edzet:** Open **Plugins** and press **Build with AI** — or just describe what you want in Chat — using Codex, Claude Code or Antigravity. With the bundled `plugin-builder` skill and Edzet's MCP tools, Chat writes the plugin, installs it and loads it live, so you can iterate on a workflow tool without leaving the app. (OpenRouter does not call MCP tools, so live plugin building needs one of the coding CLIs.)
+- **Expose new tools to Chat:** Any enabled plugin can register tools via `api.ai.registerTool`. They appear under **Plugin Tools** and become callable by Chat (and external MCP clients while the desktop app is open).
+- **Install or develop locally:** Install a plugin from GitHub or link a local folder with **Add Local Folder…** and reload it in place.
 
 | Built-in plugin | Adds |
 | --- | --- |
 | HTML Design (on by default) | An HTML view with a CSS editor, Design with AI and designed PDF export |
-| Reading Time & Stats | A Stats panel and the `/stats` command |
+| Reading Time & Stats | A Stats panel, `/stats` and `/reading-time`, and the `reading_stats` AI tool |
 | Callouts & Admonitions | Styled `[!NOTE]`, `[!TIP]` and `[!WARNING]` cards |
-| Table of Contents | The `/toc` command |
+| Table of Contents | The `/toc` command and the `generate_toc` AI tool |
 | Editorial Theme | A serif reading style for the canvas and exports |
 
-Plugins run inside the app with access to your documents, so enable only the ones you trust. See [docs/PLUGINS.md](docs/PLUGINS.md) for the full guide.
+Plugins run inside the app with access to your documents, so enable only the ones you trust, including ones Chat wrote. See [docs/PLUGINS.md](docs/PLUGINS.md) for the full guide.
 
 ### Agent Skills
 
@@ -151,11 +158,13 @@ To build Edzet you need:
 
 The `Makefile` also has Windows and Linux packaging targets. macOS is the platform the project is packaged and checked on day to day. GitHub Actions builds and tests macOS and Linux; Windows is not checked in CI.
 
-AI is optional. To use it, install and sign in to at least one of:
+AI is optional. To use it, either install and sign in to at least one coding CLI (needed for workspace tools, plugin tools and building plugins in-app):
 
 - [Codex CLI](https://developers.openai.com/codex/cli)
 - [Claude Code](https://code.claude.com/docs/en/setup)
 - [Antigravity CLI](https://antigravity.google/docs/cli-getting-started)
+
+Or add an [OpenRouter](https://openrouter.ai/) API key in AI Setup for chat, inline actions and image generation.
 
 Installing plugins from GitHub needs `git`.
 
