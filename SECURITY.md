@@ -4,7 +4,7 @@
 
 Please do not open a public issue for a security problem.
 
-Report it privately through the repository's **Security** tab, with **Report a vulnerability**. Include the affected version or commit, your operating system, the steps to reproduce it and what an attacker could gain. Remove API keys, tokens and private writing first.
+Email **edzet@fauzaanu.com**. Include the affected version or commit, your operating system, the steps to reproduce it and what an attacker could gain. Remove API keys, tokens and private writing first.
 
 Edzet is maintained by one person, so replies are best effort. Please allow time for a fix before sharing details publicly.
 
