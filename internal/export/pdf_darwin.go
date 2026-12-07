@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -84,33 +85,50 @@ func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	return data, nil
 }
 
-// PrintHTML shows the native print panel for a prepared, escaped document.
+// PrintHTML shows the native print sheet for a prepared, escaped document
+// and waits until the user prints or cancels. It never blocks the main
+// thread: WebKit loads and the sheet runs on the app's own run loop.
 func PrintHTML(markup []byte) (bool, error) {
-	err := nativeRender(markup, "")
+	if len(markup) > maxPDFMarkup {
+		return false, &model.Error{Code: model.ErrValidation, Message: "document too large to print"}
+	}
+	if !printing.TryLock() {
+		return false, &model.Error{Code: model.ErrBusy, Message: "another print operation is active"}
+	}
+	defer printing.Unlock()
+	html := C.CString(string(markup))
+	defer C.free(unsafe.Pointer(html))
+	err := statusError(int(C.edzetPrintDocument(html)))
 	if errors.Is(err, errCancelled) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
+var printing sync.Mutex
+
 var errCancelled = errors.New("print cancelled")
 
+// nativeRender writes a PDF. It runs only in the PDF helper process.
 func nativeRender(markup []byte, destination string) error {
 	html := C.CString(string(markup))
 	defer C.free(unsafe.Pointer(html))
-	var path *C.char
-	if destination != "" {
-		path = C.CString(destination)
-		defer C.free(unsafe.Pointer(path))
-	}
-	switch status := C.edzetRenderDocument(html, path); status {
-	case 0:
+	path := C.CString(destination)
+	defer C.free(unsafe.Pointer(path))
+	return statusError(int(C.edzetRenderPDF(html, path)))
+}
+
+func statusError(status int) error {
+	switch status {
+	case C.EdzetPrintOK:
 		return nil
-	case 1:
+	case C.EdzetPrintCancelled:
 		return errCancelled
-	case 2:
+	case C.EdzetPrintBusy:
 		return &model.Error{Code: model.ErrBusy, Message: "another print operation is active"}
+	case C.EdzetPrintNoWindow:
+		return &model.Error{Code: model.ErrUnavailable, Message: "Bring the Edzet window to the front and close any open sheet, then print again"}
 	default:
-		return &model.Error{Code: model.ErrUnavailable, Message: fmt.Sprintf("WebKit print operation failed (%d)", status)}
+		return &model.Error{Code: model.ErrUnavailable, Message: fmt.Sprintf("WebKit could not print the document (%d)", status)}
 	}
 }

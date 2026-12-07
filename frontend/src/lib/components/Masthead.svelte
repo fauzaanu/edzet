@@ -152,7 +152,17 @@
       exporting = false
     }
   }
+
+  /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
+  function printShortcut(event: KeyboardEvent) {
+    if (event.key.toLowerCase() !== 'p' || !(event.metaKey || event.ctrlKey) || event.shiftKey ||
+        event.altKey || event.isComposing) return
+    event.preventDefault()
+    if (!event.repeat && active) void runExport(() => {})
+  }
 </script>
+
+<svelte:window onkeydown={printShortcut} />
 
 <header class="masthead">
   <div class="masthead-lead">
