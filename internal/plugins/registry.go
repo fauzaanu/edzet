@@ -25,9 +25,22 @@ const (
 
 type SourceKind string
 
+// HTMLDesign is the built-in plugin that owns the HTML Design feature: the
+// HTML preview and CSS editor, Design with AI, designed PDF exports, the saved
+// design in HTML exports, its MCP tools and its Agent Skill. Disabling it
+// hides all of that and keeps the saved designs.
+const HTMLDesign = "html-design"
+
+// HTMLDesignSkill is the bundled Agent Skill that belongs to HTML Design.
+const HTMLDesignSkill = "document-designer"
+
+// enabledByDefault lists the built-in plugins that start enabled, both in a
+// new registry and in an existing one that has not seen them yet.
+var enabledByDefault = map[string]bool{HTMLDesign: true}
+
 const (
-	// SourceBundled plugins ship inside the FuseDocs binary, start disabled
-	// and cannot be removed.
+	// SourceBundled plugins ship inside the FuseDocs binary and cannot be
+	// removed. They start disabled unless enabledByDefault lists them.
 	SourceBundled SourceKind = "bundled"
 	// SourceCustom plugins were written inside FuseDocs, usually by AI chat,
 	// and live in the managed plugins folder.
@@ -126,7 +139,8 @@ func (m *Manager) timestamp() string { return m.now().UTC().Format(timestampForm
 func (k SourceKind) managed() bool { return k == SourceGitHub || k == SourceCustom }
 
 // load reads the registry once. A missing file is an empty registry. Bundled
-// plugins the registry does not know yet are added disabled.
+// plugins the registry does not know yet are added, enabled only when they
+// are listed in enabledByDefault.
 func (m *Manager) load() error {
 	if m.loaded {
 		return nil
@@ -154,7 +168,8 @@ func (m *Manager) load() error {
 		// A plugin the user installed under the same id keeps its place.
 		if m.find(id) < 0 {
 			now := m.timestamp()
-			m.records = append(m.records, record{Plugin: Plugin{ID: id, Source: SourceBundled, InstalledAt: now, UpdatedAt: now, Revision: 1}})
+			m.records = append(m.records, record{Plugin: Plugin{ID: id, Source: SourceBundled, Enabled: enabledByDefault[id],
+				InstalledAt: now, UpdatedAt: now, Revision: 1}})
 		}
 	}
 	m.loaded = true
@@ -535,3 +550,17 @@ func (m *Manager) enabled(id string) (Plugin, bool) {
 	}
 	return m.records[index].Plugin, true
 }
+
+// IsEnabled reports whether a registered plugin is turned on. A nil Manager
+// stands for the defaults, so callers without a registry keep the built-in
+// features that start enabled.
+func (m *Manager) IsEnabled(id string) bool {
+	if m == nil {
+		return enabledByDefault[id]
+	}
+	_, ok := m.enabled(id)
+	return ok
+}
+
+// HTMLDesignEnabled reports whether the HTML Design plugin is on.
+func (m *Manager) HTMLDesignEnabled() bool { return m.IsEnabled(HTMLDesign) }

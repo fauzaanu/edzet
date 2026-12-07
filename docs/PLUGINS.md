@@ -16,13 +16,14 @@ Press **Plugins** in the masthead. The Plugins view covers the canvas, and **Bac
 
 ## Built-in starter plugins
 
-FuseDocs ships four plugins inside the app. They start disabled. Enable one from **Built-in Starters**, and disable it again at any time. They cannot be removed or edited, but `fusedocs_read_plugin_file` can read them as working examples.
+FuseDocs ships five plugins inside the app. HTML Design starts enabled and the others start disabled. Enable or disable one from **Built-in Starters** at any time. They cannot be removed or edited, but `fusedocs_read_plugin_file` can read them as working examples.
 
 | Plugin | ID | Adds |
 | --- | --- | --- |
 | Reading Time & Stats | `reading-stats` | A Stats panel with live counts and reading time, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
 | Callouts & Admonitions | `callouts` | Styled cards for blockquotes that start with `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` or `[!CAUTION]`, plus `/callout`, `/tip` and `/warning`. |
 | Table of Contents | `toc-generator` | `/toc` and the `generate_toc` AI tool, which lists or inserts a contents section built from the headings. |
+| HTML Design | `html-design` | The HTML view with its CSS editor and Design with AI, designed PDF exports, the saved design in HTML exports, the `fusedocs_get_document_design` and `fusedocs_update_document_design` MCP tools and the `document-designer` skill. Disabling it hides all of these and keeps every saved design. |
 | Editorial Theme | `editorial-theme` | A serif reading style for the canvas and a matching stylesheet for the HTML view and HTML and designed PDF exports. |
 
 A plugin you installed under one of these IDs keeps its place, and the built-in one is not added.
@@ -134,7 +135,7 @@ A `document` argument is `{ id, projectId, folderId, kind, title, body, version,
 | `document:beforeSave` | `{ title, body }` | `document` | Return `{ title, body }` to change what is saved. Keep the change idempotent: the editor shows the saved text, and a changed body ends the block being edited. |
 | `markdown:beforeRender` | Markdown string | `{ direction, document }` | **Sync.** The canvas renders one block at a time, so the value is one block there and a whole message in chat. `document` is true on the canvas. |
 | `markdown:afterRender` | HTML string | `{ direction, document, source }` | **Sync.** Return the HTML to show. |
-| `html:css` | CSS string | `{ documentId, purpose, format }` | The publication CSS for the HTML view (`purpose: 'preview'`) and for HTML and designed PDF exports (`purpose: 'export'`). The result goes through the same CSS sanitizer as a saved design and is not saved to the document. |
+| `html:css` | CSS string | `{ documentId, purpose, format }` | The publication CSS for the HTML view (`purpose: 'preview'`) and for HTML and designed PDF exports (`purpose: 'export'`). The input is the saved design while HTML Design is enabled and an empty string while it is off. The result goes through the same CSS sanitizer as a saved design and is not saved to the document. |
 | `ai:prompt` | Prompt string | `{ kind, action, harness, model, documentId }` | `kind` is `chat` or `inline`. Return the prompt to send. |
 | `ai:response` | Generated text | `{ action, harness, model, documentId, instruction }` | Runs on finished inline AI output before the review, so the user confirms what your filter returned. |
 

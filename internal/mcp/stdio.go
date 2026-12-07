@@ -57,7 +57,12 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 		<-done
 	}()
 	skillsManager := skills.NewManager(dir, workspace.OpenVaultPath, nil)
-	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), plugins.NewManager(dir, nil), skillsManager, mode), transport)
+	pluginManager := plugins.NewManager(dir, nil)
+	workspace.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
+	skillsManager.SetHidden(func(name string) bool {
+		return name == plugins.HTMLDesignSkill && !pluginManager.HTMLDesignEnabled()
+	})
+	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), pluginManager, skillsManager, mode), transport)
 }
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {

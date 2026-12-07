@@ -56,8 +56,8 @@ export enum SourceKind {
     $zero = "",
 
     /**
-     * SourceBundled plugins ship inside the FuseDocs binary, start disabled
-     * and cannot be removed.
+     * SourceBundled plugins ship inside the FuseDocs binary and cannot be
+     * removed. They start disabled unless enabledByDefault lists them.
      */
     SourceBundled = "bundled",
 

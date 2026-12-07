@@ -180,6 +180,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_templates get_template create_template update_template delete_template apply_template
  list_styles get_style create_style update_style delete_style
  list_revisions get_revision create_snapshot restore_revision export_document
+ get_document_design update_document_design
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool
@@ -515,12 +516,13 @@ func TestPluginTools(t *testing.T) {
 	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
 	var listed page[plugins.Plugin]
-	// A new registry holds only the built-in starter plugins, all disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 4 {
+	// A new registry holds only the built-in starter plugins, all disabled
+	// except HTML Design, which starts enabled.
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 5 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
-		if item.Source != plugins.SourceBundled || item.Enabled {
+		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.HTMLDesign) {
 			t.Fatalf("built-in plugin: %+v", item)
 		}
 	}
@@ -535,8 +537,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 5 ||
-		listed.Items[4].ID != "word-count" || listed.Items[4].Source != plugins.SourceLocal || !listed.Items[4].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 6 ||
+		listed.Items[5].ID != "word-count" || listed.Items[5].Source != plugins.SourceLocal || !listed.Items[5].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

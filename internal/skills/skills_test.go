@@ -207,3 +207,33 @@ func TestVaultSkillsPrecedenceAndConfinement(t *testing.T) {
 		}
 	}
 }
+
+func TestHiddenBundledSkillLeavesEverySurface(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(dir, nil, nil)
+	off := true
+	m.SetHidden(func(name string) bool { return off && name == "document-designer" })
+	list, err := m.EnabledSkills()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range list {
+		if item.Name == "document-designer" {
+			t.Fatal("hidden skill listed")
+		}
+	}
+	if _, err := m.Get("document-designer"); err == nil {
+		t.Fatal("hidden skill readable")
+	}
+	if _, err := m.Toggle("document-designer", false); err == nil {
+		t.Fatal("hidden skill toggled")
+	}
+	// Showing it again restores it with its enabled state.
+	off = false
+	if detail, err := m.Get("document-designer"); err != nil || !detail.Skill.Enabled {
+		t.Fatalf("restored skill: %+v, %v", detail, err)
+	}
+	if list, _ := m.EnabledSkills(); len(list) != 5 {
+		t.Fatalf("restored list: %+v", list)
+	}
+}

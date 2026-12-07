@@ -38,6 +38,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},
 	{Name: "exports", Description: "Markdown, HTML, DOCX, and PDF export"},
+	{Name: "design", Description: "HTML Design publication CSS (HTML Design plugin)"},
 	{Name: "settings", Description: "non-secret workspace settings"},
 	{Name: "batch", Description: "atomic multi-command transactions"},
 	{Name: "plugins", Description: "Plugins 2.0 and live plugin tools"},
@@ -55,6 +56,9 @@ type toolEntry struct {
 	resolvedInput *jsonschema.Resolved
 	addToServer   func(*sdk.Server)
 	invoke        func(context.Context, *sdk.CallToolRequest, json.RawMessage) (*sdk.CallToolResult, error)
+	// plugin names the plugin that owns the tool. The tool exists only while
+	// that plugin is enabled.
+	plugin string
 }
 
 type toolCatalog struct {
@@ -72,6 +76,26 @@ func newToolCatalog(readOnly bool, p *plugins.Manager) *toolCatalog {
 		byName:     map[string]*toolEntry{},
 		writeNames: map[string]bool{},
 	}
+}
+
+// gate hands the named tools to a plugin. Names the catalog left out, such as
+// write tools in read-only mode, are skipped.
+func (cat *toolCatalog) gate(pluginID string, names ...string) {
+	for _, name := range names {
+		if entry := cat.byName[name]; entry != nil {
+			entry.plugin = pluginID
+		}
+	}
+}
+
+// available reports whether a tool's plugin, if any, is enabled.
+func (cat *toolCatalog) available(entry *toolEntry) bool {
+	return entry.plugin == "" || cat.plugins.IsEnabled(entry.plugin)
+}
+
+func unavailableTool(name string) *sdk.CallToolResult {
+	return toolErrorResult(domainError(&model.Error{Code: model.ErrNotFound,
+		Message: "tool " + name + " is unavailable because the plugin that provides it is turned off"}).Error())
 }
 
 func buildCatalog(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool) *toolCatalog {
@@ -99,8 +123,12 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "fusedocs", Title: "FuseDocs", Version: "1.0.0"}, nil)
 	if mode == ModeFull {
+		// A full catalog lists what is enabled now. A tool whose plugin is
+		// turned off later still refuses to run.
 		for _, entry := range cat.entries {
-			entry.addToServer(server)
+			if cat.available(entry) {
+				entry.addToServer(server)
+			}
 		}
 		return server
 	}
@@ -161,7 +189,8 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	if err := json.Unmarshal(schemaBytes, &schemaMap); err != nil {
 		panic("fusedocs mcp decode schema for " + fullName + ": " + err.Error())
 	}
-	entry := &toolEntry{
+	var entry *toolEntry
+	entry = &toolEntry{
 		name:          fullName,
 		category:      category,
 		description:   description,
@@ -175,6 +204,10 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 				Description: description,
 				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: isRead},
 			}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+				if !cat.available(entry) {
+					var zero Out
+					return unavailableTool(fullName), zero, nil
+				}
 				res, out, err := fn(ctx, req, in)
 				if err != nil {
 					return nil, out, domainError(err)
@@ -183,6 +216,9 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 			})
 		},
 		invoke: func(ctx context.Context, outer *sdk.CallToolRequest, rawArgs json.RawMessage) (*sdk.CallToolResult, error) {
+			if !cat.available(entry) {
+				return unavailableTool(fullName), nil
+			}
 			if len(rawArgs) == 0 || string(rawArgs) == "null" {
 				rawArgs = json.RawMessage(`{}`)
 			}

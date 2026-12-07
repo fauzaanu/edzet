@@ -510,7 +510,7 @@ test('a plugin created over MCP loads live and announces itself', async () => {
 
 test('the built-in starter plugins work against the real plugin API', async () => {
   const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
-  const ids = ['callouts', 'editorial-theme', 'reading-stats', 'toc-generator']
+  const ids = ['callouts', 'editorial-theme', 'html-design', 'reading-stats', 'toc-generator']
   backend.registry = ids.map(id => {
     const declared = JSON.parse(readFileSync(new URL(id + '/fusedocs-plugin.json', bundled), 'utf8'))
     assert.equal(declared.id, id)
@@ -613,4 +613,55 @@ test('the built-in starter plugins work against the real plugin API', async () =
   assert.deepEqual(plugins.aiTools, [])
   assert.deepEqual(head.children, [])
   for (const id of ids) assert.equal(hooks.countForPlugin(id), 0)
+})
+
+test('HTML Design shows only while its built-in plugin is enabled and keeps the saved design', async () => {
+  const { htmlDesign, designEnabledIn, exportCSS, designPDFFormat } = await server.ssrLoadModule('/src/lib/htmlDesign/feature.svelte.ts')
+  const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
+  const register = (id, enabled) => {
+    const declared = JSON.parse(readFileSync(new URL(id + '/fusedocs-plugin.json', bundled), 'utf8'))
+    sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
+    for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
+    return manifest(id, { name: declared.name, styles: declared.styles ?? [], source: 'bundled', path: '', enabled })
+  }
+  assert.equal(designEnabledIn([]), false)
+  assert.equal(designEnabledIn([{ id: 'html-design', enabled: true, error: 'broken manifest' }]), false)
+  assert.equal(designPDFFormat.id, 'html_pdf')
+  const document = { id: 'doc-design', htmlCss: 'main { color: teal; }' }
+
+  // Enabled: the saved design is the base, and plugins extend it.
+  backend.registry = [register('html-design', true), register('editorial-theme', true)]
+  await changed()
+  await flush()
+  assert.deepEqual(plugins.status['html-design'], { state: 'active', error: '' })
+  assert.equal(htmlDesign.enabled, true)
+  const designed = await exportCSS('html', document)
+  assert.match(designed, /Editorial Theme/)
+  assert.ok(designed.endsWith('main { color: teal; }'))
+  assert.equal(await exportCSS('markdown', document), null)
+
+  // Disabled: no HTML Design, and exports never fall back to the saved design.
+  backend.registry = [register('html-design', false), register('editorial-theme', true)]
+  await changed()
+  await flush()
+  assert.equal(htmlDesign.enabled, false)
+  assert.equal(plugins.status['html-design'], undefined)
+  const plain = await exportCSS('html', document)
+  assert.match(plain, /Editorial Theme/)
+  assert.doesNotMatch(plain, /teal/)
+  backend.registry = [register('html-design', false)]
+  await changed()
+  assert.equal(await exportCSS('html', document), null)
+
+  // Enabled again: the untouched saved design is back.
+  backend.registry = [register('html-design', true)]
+  await changed()
+  await flush()
+  assert.equal(htmlDesign.enabled, true)
+  assert.equal(document.htmlCss, 'main { color: teal; }')
+
+  backend.registry = []
+  await changed()
+  await flush()
+  assert.equal(htmlDesign.enabled, false)
 })

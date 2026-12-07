@@ -3,20 +3,21 @@
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
+  import { designPDFFormat, htmlDesign } from '../htmlDesign/feature.svelte'
 
   let { onexport, onpluginexport }: {
     onexport: (format?: ExportFormat) => void
     onpluginexport: (format: ExportFormatEntry) => void
   } = $props()
-  const formats = [
+  const plain = [
     { id: ExportFormat.ExportMarkdown, badge: 'markdown', name: 'markdownExport', extension: 'MD', icon: FileText },
     { id: ExportFormat.ExportDOCX, badge: 'word', name: 'wordExport', extension: 'DOCX', icon: FileType },
     { id: ExportFormat.ExportHTML, badge: 'html', name: 'htmlExport', extension: 'HTML', icon: FileCode },
-    { id: ExportFormat.ExportHTMLPDF, badge: 'design', name: 'designPDFExport', extension: 'PDF', icon: FileCode,
-      detail: 'Designed with HTML theme' },
-    { id: ExportFormat.ExportPDF, badge: 'pdf', name: 'markdownPDFExport', extension: 'PDF', icon: FileText,
-      detail: 'Plain Markdown layout' },
   ] as const
+  const markdownPDF = { id: ExportFormat.ExportPDF, badge: 'pdf', name: 'markdownPDFExport', extension: 'PDF', icon: FileText,
+    detail: 'Plain Markdown layout' } as const
+  // The designed PDF belongs to the HTML Design plugin.
+  const formats = $derived(htmlDesign.enabled ? [...plain, designPDFFormat, markdownPDF] : [...plain, markdownPDF])
   const printKey = /mac|iphone|ipad/i.test(globalThis.navigator?.platform ?? '') ? '⌘P' : 'Ctrl+P'
 
   /** `PDF (HTML Design)` reads as `PDF` once the second line explains the variant. */

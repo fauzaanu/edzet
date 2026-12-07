@@ -14,7 +14,7 @@ Follow these FuseDocs vault invariants when organizing files, folders, media, te
 ## Discovery & Safe Mutations
 - Use `fusedocs_list_projects` to find the active workspace ID and `fusedocs_list_folders` / `fusedocs_list_documents` to inspect structure.
 - Use `fusedocs_search_documents` for full-text title and body search (with optional `folderId` filter).
-- Use `fusedocs_duplicate_document` to clone a note with its body, style, publication CSS, and preserved frontmatter metadata.
+- Use `fusedocs_duplicate_document` to clone a note with its body, style, and preserved frontmatter metadata.
 - Pass exact optimistic `version` numbers on updates, moves, and deletes.
 - For multi-step reorganizations (creating folders, moving/reordering documents, creating templates or styles), prefer `fusedocs_batch` so all database and `.fuse` file changes commit atomically or roll back together.
 

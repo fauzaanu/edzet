@@ -130,14 +130,13 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Kind      model.DocumentKind      `json:"kind"`
 		Title     string                  `json:"title,omitempty"`
 		Body      string                  `json:"body,omitempty"`
-		HTMLCSS   *string                 `json:"htmlCss,omitempty"`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		StyleID   *string                 `json:"styleId,omitempty"`
 		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, HTMLCSS: in.HTMLCSS, Direction: in.Direction, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, StyleID: in.StyleID, Position: in.Position})
 	})
-	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style, publication CSS and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
+	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
 	})
 	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to a FuseDocs note in the open vault. Pass standard base64 for .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -157,7 +156,6 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Kind      model.DocumentKind      `json:"kind,omitempty"`
 		Title     string                  `json:"title,omitempty"`
 		Body      string                  `json:"body,omitempty"`
-		HTMLCSS   *string                 `json:"htmlCss,omitempty" jsonschema:"Publication CSS. Use an empty string to clear."`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		FolderID  *string                 `json:"folderId,omitempty"`
 		StyleID   *string                 `json:"styleId,omitempty"`
@@ -175,6 +173,8 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "documents", "delete_document", "Delete a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (app.WorkspaceChangedEvent, error) {
 		return w.DeleteDocument(ctx, in.ID, in.Version)
 	})
+
+	registerDesignTools(cat, w)
 
 	// templates
 	tool(cat, "templates", "get_template", "Get a template by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Template, error) {
@@ -306,6 +306,15 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "batch", "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template, create_style, update_style, delete_style and update_settings.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		Commands []model.Command `json:"commands"`
 	}) (app.WorkspaceChangedEvent, error) {
+		// Publication CSS is part of HTML Design. While that plugin is off a
+		// batch cannot change it, and the saved design is kept.
+		if !w.HTMLDesignEnabled() {
+			for _, command := range in.Commands {
+				if command.Document != nil {
+					command.Document.HTMLCSS = nil
+				}
+			}
+		}
 		return w.Batch(ctx, in.Commands)
 	})
 
@@ -473,4 +482,41 @@ func patch[T, Out any](ctx context.Context, req *sdk.CallToolRequest, target mod
 		return zero, err
 	}
 	return update(ctx, current, target.Version)
+}
+
+// documentDesign is a document's HTML Design: its saved publication CSS.
+type documentDesign struct {
+	DocumentID string `json:"documentId"`
+	Version    int    `json:"version"`
+	CSS        string `json:"css"`
+}
+
+func designOf(d model.Document) documentDesign {
+	design := documentDesign{DocumentID: d.ID, Version: d.Version}
+	if d.HTMLCSS != nil {
+		design.CSS = *d.HTMLCSS
+	}
+	return design
+}
+
+// registerDesignTools adds the tools of the HTML Design plugin. They are
+// discoverable and callable only while that plugin is enabled.
+func registerDesignTools(cat *toolCatalog, w *app.Workspace) {
+	tool(cat, "design", "get_document_design", "Get a document's HTML Design: the publication CSS used by the HTML preview, HTML exports and designed PDF exports (export_document format html_pdf). An empty css means no saved design.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (documentDesign, error) {
+		d, err := w.GetDocument(ctx, in.ID)
+		return designOf(d), err
+	})
+	tool(cat, "design", "update_document_design", "Save a document's publication CSS at the expected version. The CSS must be self-contained: no HTML, imports, CSS escapes or resource URLs, under 64 KiB. Use an empty css to clear the design.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		model.VersionedID
+		CSS string `json:"css" jsonschema:"Publication CSS. Use an empty string to clear."`
+	}) (documentDesign, error) {
+		d, err := w.GetDocument(ctx, in.ID)
+		if err != nil {
+			return documentDesign{}, err
+		}
+		d.HTMLCSS = &in.CSS
+		d, err = w.UpdateDocument(ctx, d, in.Version)
+		return designOf(d), err
+	})
+	cat.gate(plugins.HTMLDesign, "fusedocs_get_document_design", "fusedocs_update_document_design")
 }

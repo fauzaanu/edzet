@@ -41,8 +41,9 @@ func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequ
 }
 
 // ExportStyledWithDialog exports like ExportWithDialog. A non-nil overrideCSS
-// replaces the saved publication design for this export only, which is how
-// desktop plugins extend the design. The CSS passes the same sanitizer.
+// replaces the publication CSS for this export only, which is how desktop
+// plugins extend it through the html:css filter. The CSS passes the same
+// sanitizer. While HTML Design is off the saved design is never the base.
 func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
 	if request.Destination == "" {
 		return s.export(ctx, request, choose, overrideCSS)
@@ -111,6 +112,12 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	if destination != "" && (!safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), format.Extension)) {
 		return model.ExportResult{}, invalid("destination must be a relative export filename with extension %s", format.Extension)
 	}
+	// A designed PDF is part of HTML Design.
+	if request.Format == model.ExportHTMLPDF {
+		if err := s.workspace.RequireHTMLDesign(); err != nil {
+			return model.ExportResult{}, err
+		}
+	}
 	document, err := s.savedExport(ctx, request.DocumentID)
 	if err != nil {
 		return model.ExportResult{}, err
@@ -118,9 +125,7 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	if document.Media != nil {
 		defer document.Media.Close()
 	}
-	if overrideCSS != nil {
-		document.HTMLCSS = overrideCSS
-	}
+	s.applyDesign(&document, overrideCSS)
 	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}
 	selected := destination == "" && choose != nil
 	if selected {
@@ -166,8 +171,12 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	return result, nil
 }
 
-// PreviewHTML uses the publication renderer. A nil override uses the saved design.
+// PreviewHTML renders the HTML Design preview. A nil override uses the saved
+// design. It belongs to HTML Design and fails while the plugin is off.
 func (s *Exports) PreviewHTML(ctx context.Context, id string, overrideCSS *string) (string, error) {
+	if err := s.workspace.RequireHTMLDesign(); err != nil {
+		return "", err
+	}
 	document, err := s.savedExport(ctx, id)
 	if err != nil {
 		return "", err
@@ -175,9 +184,7 @@ func (s *Exports) PreviewHTML(ctx context.Context, id string, overrideCSS *strin
 	if document.Media != nil {
 		defer document.Media.Close()
 	}
-	if overrideCSS != nil {
-		document.HTMLCSS = overrideCSS
-	}
+	s.applyDesign(&document, overrideCSS)
 	markup, err := export.HTML(document)
 	return string(markup), err
 }

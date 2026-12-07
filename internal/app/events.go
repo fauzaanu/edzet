@@ -37,6 +37,8 @@ type Workspace struct {
 	activeProject  string
 	pendingFolders map[string]bool
 	files          *fileChanges
+	// htmlDesign reports whether the HTML Design plugin is on. See design.go.
+	htmlDesign func() bool
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {

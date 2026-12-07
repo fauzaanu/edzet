@@ -288,6 +288,8 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"m
 	if err != nil {
 		t.Fatal(err)
 	}
+	designOn := true
+	w.SetHTMLDesign(func() bool { return designOn })
 	events := make(chan ai.Event, 16)
 	runner := ai.NewRunner(dir, func(_ context.Context, readOnly bool, _ []ai.AttachedFile, _ func(ai.Event)) (ai.Access, func()) {
 		if !readOnly {
@@ -330,6 +332,16 @@ printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"m
 	if err != nil || current.HTMLCSS != nil || current.Body != d.Body || current.Version != d.Version {
 		t.Fatalf("generation modified the document: %+v, %v", current, err)
 	}
+	// With the HTML Design plugin off, the action neither starts nor applies.
+	designOn = false
+	if _, err := service.StartInlineAction(ctx, app.InlineRequest{Harness: "codex", Action: "design_html", Instruction: "teal",
+		Target: app.InlineTarget{DocumentID: d.ID, Version: d.Version}}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("design started while HTML Design is off: %v", err)
+	}
+	if _, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: id, Text: run.Text}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("design applied while HTML Design is off: %v", err)
+	}
+	designOn = true
 	if _, err := service.ApplyInlineAction(ctx, app.ApplyInlineRequest{RunID: id, Text: "</style>"}); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("unsafe design accepted: %v", err)
 	}

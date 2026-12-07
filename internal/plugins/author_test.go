@@ -15,7 +15,45 @@ import (
 	"fusedocs/internal/model"
 )
 
-var starterPlugins = []string{"callouts", "editorial-theme", "reading-stats", "toc-generator"}
+var starterPlugins = []string{"callouts", "editorial-theme", "html-design", "reading-stats", "toc-generator"}
+
+func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(*Manager)(nil).HTMLDesignEnabled() {
+		t.Fatal("a missing registry must keep HTML Design on")
+	}
+	// A new data directory starts with HTML Design on.
+	manager := NewManager(dir, nil)
+	if plugin, err := manager.Get(HTMLDesign); err != nil || !plugin.Enabled || plugin.Source != SourceBundled || plugin.Name != "HTML Design" {
+		t.Fatalf("new registry: %+v, %v", plugin, err)
+	}
+	if !manager.HTMLDesignEnabled() {
+		t.Fatal("HTMLDesignEnabled on a new registry")
+	}
+	// An existing registry written before the plugin existed gains it enabled.
+	existing, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(filepath.Join(existing, registryName), []byte(`{"version":1,"plugins":[{"plugin":{"id":"reading-stats","source":"bundled","enabled":true,"revision":2}}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := NewManager(existing, nil)
+	if !upgraded.HTMLDesignEnabled() || !upgraded.IsEnabled("reading-stats") || upgraded.IsEnabled("callouts") {
+		t.Fatal("existing registry did not gain HTML Design enabled")
+	}
+	// Turning it off persists, and turning it on again restores it.
+	if _, err := upgraded.SetEnabled(HTMLDesign, false); err != nil || upgraded.HTMLDesignEnabled() {
+		t.Fatalf("disable: %v", err)
+	}
+	if NewManager(existing, nil).HTMLDesignEnabled() {
+		t.Fatal("disabled HTML Design came back on after a restart")
+	}
+	if _, err := upgraded.SetEnabled(HTMLDesign, true); err != nil || !NewManager(existing, nil).HTMLDesignEnabled() {
+		t.Fatalf("enable: %v", err)
+	}
+	wantCode(t, upgraded.Remove(HTMLDesign), model.ErrValidation)
+}
 
 func TestBundledPluginsStartDisabledAndCannotBeChanged(t *testing.T) {
 	if got := builtins().list(); !reflect.DeepEqual(got, starterPlugins) {
@@ -32,7 +70,7 @@ func TestBundledPluginsStartDisabledAndCannotBeChanged(t *testing.T) {
 		t.Fatalf("listed: %+v, %v", listed, err)
 	}
 	for i, plugin := range listed {
-		if plugin.ID != starterPlugins[i] || plugin.Source != SourceBundled || plugin.Enabled || plugin.Path != "" ||
+		if plugin.ID != starterPlugins[i] || plugin.Source != SourceBundled || plugin.Enabled != (plugin.ID == HTMLDesign) || plugin.Path != "" ||
 			plugin.Error != "" || plugin.Name == "" || plugin.Version == "" {
 			t.Errorf("built-in plugin %d: %+v", i, plugin)
 		}

@@ -116,6 +116,9 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	switch request.Action {
 	case "draft", "rewrite", "polish", "grammar", "continue":
 	case "design_html":
+		if err := a.workspace.RequireHTMLDesign(); err != nil {
+			return "", err
+		}
 		request.Instruction = strings.TrimSpace(request.Instruction)
 		if request.Instruction == "" || len(request.Instruction) > 16<<10 || !utf8.ValidString(request.Instruction) {
 			return "", invalid("enter a design prompt up to 16 KiB")
@@ -224,6 +227,9 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 	}
 	design := reviewed.action == "design_html"
 	if design {
+		if err := a.workspace.RequireHTMLDesign(); err != nil {
+			return model.Document{}, err
+		}
 		css, err := export.SanitizeCSS(request.Text)
 		if err != nil {
 			return model.Document{}, err

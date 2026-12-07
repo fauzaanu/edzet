@@ -44,10 +44,15 @@ type Loopback struct {
 	plugins   *plugins.Manager
 	skills    *skills.Manager
 	root      modeHandlers
-	server    *http.Server
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	runs      map[string]capability
+	// rootCatalog serves the owner token. rootDesign is the HTML Design state
+	// the root servers were built with; they are rebuilt when it flips so a
+	// full catalog never lists a turned-off plugin's tools.
+	rootCatalog *toolCatalog
+	rootDesign  bool
+	server      *http.Server
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	runs        map[string]capability
 }
 
 func httpHandler(server *sdk.Server) http.Handler {
@@ -76,15 +81,17 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 	ctx, cancel := context.WithCancel(context.Background())
 	rootCatalog := buildCatalog(w, exports, manager, skillsManager, nil, false)
 	l := &Loopback{
-		URL:       "http://" + listener.Addr().String() + "/mcp",
-		Token:     ai.NewToken(),
-		workspace: w,
-		exports:   exports,
-		plugins:   manager,
-		skills:    skillsManager,
-		root:      newModeHandlers(rootCatalog, nil),
-		cancel:    cancel,
-		runs:      make(map[string]capability),
+		URL:         "http://" + listener.Addr().String() + "/mcp",
+		Token:       ai.NewToken(),
+		workspace:   w,
+		exports:     exports,
+		plugins:     manager,
+		skills:      skillsManager,
+		root:        newModeHandlers(rootCatalog, nil),
+		rootCatalog: rootCatalog,
+		rootDesign:  manager.HTMLDesignEnabled(),
+		cancel:      cancel,
+		runs:        make(map[string]capability),
 	}
 	l.server = &http.Server{Handler: l, BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
@@ -141,7 +148,7 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	handlers := l.root
+	handlers := l.rootHandlers()
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
 	if subtle.ConstantTimeCompare([]byte(token), []byte(l.Token)) != 1 {
@@ -165,6 +172,18 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Authorization")
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
 	handlers.forMode(mode).ServeHTTP(w, r)
+}
+
+// rootHandlers returns the owner's servers, rebuilt if HTML Design was toggled.
+func (l *Loopback) rootHandlers() modeHandlers {
+	design := l.plugins.HTMLDesignEnabled()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if design != l.rootDesign {
+		l.root = newModeHandlers(l.rootCatalog, nil)
+		l.rootDesign = design
+	}
+	return l.root
 }
 
 func validToken(token string) bool {

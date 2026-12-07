@@ -15,7 +15,8 @@
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import StartScreen from './lib/components/StartScreen.svelte'
   import Status from './lib/components/Status.svelte'
-  import HTMLDesign from './lib/components/HTMLDesign.svelte'
+  import HTMLDesign from './lib/htmlDesign/HTMLDesign.svelte'
+  import { htmlDesign } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginsView from './lib/components/PluginsView.svelte'
@@ -125,7 +126,13 @@
     workspaceSurface.querySelector<HTMLElement>('.document-tree .vault-switcher')?.focus()
   }
 
+  // Turning the HTML Design plugin off closes its view.
+  $effect(() => {
+    if (!htmlDesign.enabled) htmlView = false
+  })
+
   async function toggleHTML() {
+    if (!htmlView && !htmlDesign.enabled) return
     if (!htmlView) {
       savePosition()
       htmlView = true
@@ -320,7 +327,9 @@
                             oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                         </fieldset>
                       </article>
-                      <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
+                      {#if htmlDesign.enabled}
+                        <HTMLDesign documentId={document.id} visible={htmlView} onsetup={openSetup} />
+                      {/if}
                     {/key}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}

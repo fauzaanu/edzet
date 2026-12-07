@@ -114,7 +114,21 @@ type Manager struct {
 	stateLoaded bool
 	disabled    map[string]bool
 	bundled     *bundledSet
+	// hidden leaves out bundled skills that belong to a turned-off feature,
+	// such as document-designer while the HTML Design plugin is off.
+	hidden func(name string) bool
 }
+
+// SetHidden leaves out the bundled skills for which hidden returns true. A
+// hidden skill disappears from listings, prompts and reads, and keeps its
+// enabled state for when it shows again. User and vault skills are never hidden.
+func (m *Manager) SetHidden(hidden func(name string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hidden = hidden
+}
+
+func (m *Manager) hiddenLocked(name string) bool { return m.hidden != nil && m.hidden(name) }
 
 // NewManager creates a skills manager rooted at dataDir. vaultRoot may return
 // the currently open vault path (or empty string if none is open).
@@ -528,6 +542,9 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 	// 1. Bundled defaults (lowest precedence, enabled by default unless disabled).
 	if m.bundled != nil {
 		for _, name := range m.bundled.names {
+			if m.hiddenLocked(name) {
+				continue
+			}
 			b := m.bundled.byName[name]
 			byName[name] = resolvedEntry{
 				skill: Skill{
@@ -591,7 +608,7 @@ func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
 	if entry, found := loadDiskSkill(userDir, name, SourceUser, true, !m.disabled[name]); found {
 		return entry, true
 	}
-	if m.bundled != nil {
+	if m.bundled != nil && !m.hiddenLocked(name) {
 		if b, ok := m.bundled.byName[name]; ok {
 			return resolvedEntry{
 				skill: Skill{

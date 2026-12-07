@@ -113,6 +113,11 @@ func runDesktop() error {
 			desktopApp.Event.Emit(skills.Changed, event)
 		}
 	})
+	// HTML Design and its skill exist only while the html-design plugin is on.
+	domain.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
+	skillsManager.SetHidden(func(name string) bool {
+		return name == plugins.HTMLDesignSkill && !pluginManager.HTMLDesignEnabled()
+	})
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)
 	if err != nil {
 		_ = workspace.Close()

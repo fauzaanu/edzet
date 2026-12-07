@@ -9,7 +9,8 @@
   import { exportDocument, exportStyled, printDocument } from '../api/exports'
   import { ExportFormat, type Revision } from '../api/workspace'
   import { writing } from '../api/writing'
-  import { filterPublicationCSS, hooks } from '../plugins/core.svelte'
+  import { hooks } from '../plugins/core.svelte'
+  import { exportCSS, htmlDesign } from '../htmlDesign/feature.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
@@ -139,10 +140,7 @@
         const file = await plugins.runExportFormat(custom)
         if (file) exported(id, custom.key, file)
       } else if (format) {
-        // Only the designed formats use publication CSS, which plugins may extend.
-        const css = format === ExportFormat.ExportHTML || format === ExportFormat.ExportHTMLPDF
-          ? await filterPublicationCSS(editor.draft?.document.htmlCss ?? '', { documentId: id, purpose: 'export', format })
-          : null
+        const css = editor.draft ? await exportCSS(format, editor.draft.document) : null
         const result = css === null ? await exportDocument(id, format) : await exportStyled(id, format, css)
         if (!result.cancelled && result.path) exported(id, format, { path: result.path, filename: result.filename })
       } else if (await printDocument(id)) {
@@ -187,7 +185,7 @@
   </nav>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
-      {#if active}
+      {#if active && htmlDesign.enabled}
         <button class="ghost labelled" type="button" aria-pressed={htmlView}
           title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
           <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>

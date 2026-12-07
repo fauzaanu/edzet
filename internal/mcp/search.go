@@ -113,6 +113,9 @@ func (cat *toolCatalog) allDiscoverable() []discoveredTool {
 	dyn := cat.dynamicPluginEntries()
 	out := make([]discoveredTool, 0, len(cat.entries)+len(dyn))
 	for _, e := range cat.entries {
+		if !cat.available(e) {
+			continue
+		}
 		out = append(out, discoveredTool{
 			Name:        e.name,
 			Category:    e.category,
@@ -128,7 +131,9 @@ func (cat *toolCatalog) allDiscoverable() []discoveredTool {
 func (cat *toolCatalog) searchDescription() string {
 	counts := map[string]int{}
 	for _, e := range cat.entries {
-		counts[e.category]++
+		if cat.available(e) {
+			counts[e.category]++
+		}
 	}
 	var parts []string
 	for _, info := range categoryOrder {
