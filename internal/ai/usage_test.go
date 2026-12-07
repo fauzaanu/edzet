@@ -132,7 +132,14 @@ func fakeQuotaCLIs(t *testing.T) (log string) {
 	log = filepath.Join(dir, "calls.log")
 	scripts := map[string]string{
 		"codex": `case "$1" in
-app-server) printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"windowDurationMins":300,"usedPercent":25}}}}' ;;
+# Answer each request only after reading it, as the app-server does. Exiting
+# early would break the pipe while Edzet is still writing.
+app-server)
+	read -r _ # initialize
+	printf '%s\n' '{"id":1,"result":{}}'
+	read -r _ # initialized
+	read -r _ # account/rateLimits/read
+	printf '%s\n' '{"id":2,"result":{"rateLimits":{"planType":"plus","primary":{"windowDurationMins":300,"usedPercent":25}}}}' ;;
 esac`,
 		"claude": `printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'`,
 		"agy":    `printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'`,
