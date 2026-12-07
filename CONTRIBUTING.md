@@ -1,0 +1,34 @@
+# Contributing to Edzet
+
+Thanks for wanting to help. Edzet is alpha software, and the priority right now is making the core product stable.
+
+## What we accept
+
+Pull requests are welcome for:
+
+- Bug fixes, including crashes, data loss and security problems
+- Performance and reliability improvements that do not change behaviour
+- Fixes to Dhivehi/Thaana typing, direction, fonts and wording, and to mixed-script text
+- Tests and documentation
+- Build and packaging fixes
+
+**We are not accepting new features until the core is stable.** A pull request that adds one will be closed, however good it is. You can still:
+
+- Open an issue to describe the idea, so it is on record for later
+- Build it as a plugin, which needs no change to Edzet (see [docs/PLUGINS.md](docs/PLUGINS.md))
+
+If you are not sure whether something is a fix or a feature, open an issue and ask first.
+
+## Reporting a bug
+
+Include your operating system and version, the steps to reproduce it, what you expected and what happened. For AI problems, name the provider and model. Remove API keys, tokens and private writing from anything you paste.
+
+## Sending a pull request
+
+1. Keep it to one fix, and say which issue it solves.
+2. Add a test that fails without your change, where that is practical.
+3. Follow the project rules in [AGENTS.md](AGENTS.md).
+4. Run `make hooks` once. Pushing then runs the CI jobs locally first (needs Docker). You can also run them with `make ci`.
+5. Do not add AI credit lines (such as `Co-Authored-By`) to commits. The hook rejects them. You are responsible for everything you submit, however you wrote it.
+
+CI covers macOS and Linux. Windows is not checked, so say if you tested there.

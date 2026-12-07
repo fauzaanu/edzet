@@ -232,6 +232,10 @@ docs/               Plugin guide and screenshots
 
 [PLAN.md](PLAN.md) describes the architecture in detail, and [AGENTS.md](AGENTS.md) holds the project rules.
 
+## Contributing
+
+Bug fixes are welcome. New features are on hold until the core is stable. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 This repository does not include a licence file yet.
