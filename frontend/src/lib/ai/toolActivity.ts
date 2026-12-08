@@ -1,8 +1,11 @@
 /**
  * Describes a provider's own tool call (web search, URL fetch, command, file
  * read or edit, subagent, other MCP servers) for the chat activity row.
- * Edzet's own MCP calls keep their exact `edzet_*` names and never come here.
+ * Edzet's own MCP calls keep their exact `edzet_*` names and are never described.
+ * Also folds a burst of calls into one collapsed row.
  */
+
+import type { Activity } from '../stores/assistant.svelte'
 
 export type ToolIcon = 'web' | 'fetch' | 'search' | 'command' | 'read' | 'edit' | 'agent' | 'plan' | 'mcp' | 'image' | 'tool'
 
@@ -95,5 +98,69 @@ export function describeTool(toolName: string, args = ''): ToolDescription {
 export function settleTools(activity: { kind: string; status?: string }[], completed: boolean) {
   for (const item of activity) {
     if (item.kind === 'tool' && item.status === 'Running') item.status = completed ? 'Done' : 'Failed'
+  }
+}
+
+export type CallActivity = Extract<Activity, { kind: 'mcp' | 'tool' }>
+export type ThinkingActivity = Extract<Activity, { kind: 'thinking' }>
+
+/** One rendered row of a run's activity. `index` is the item's place in the original list. */
+export type ActivityEntry =
+  | { kind: 'thinking'; key: string; index: number; item: ThinkingActivity }
+  | { kind: 'call'; key: string; index: number; item: CallActivity }
+  | { kind: 'group'; key: string; calls: CallActivity[] }
+
+/**
+ * Folds consecutive tool calls into groups; thinking splits a burst. Keys come
+ * from where a row starts, so a live group keeps its key as calls are appended.
+ */
+export function groupActivity(items: readonly Activity[]): ActivityEntry[] {
+  const entries: ActivityEntry[] = []
+  let burst: CallActivity[] = []
+  let start = 0
+  const flush = () => {
+    if (burst.length === 1) entries.push({ kind: 'call', key: `call-${start}-${burst[0].callId}`, index: start, item: burst[0] })
+    else if (burst.length) entries.push({ kind: 'group', key: `group-${start}-${burst[0].callId}`, calls: burst })
+    burst = []
+  }
+  items.forEach((item, index) => {
+    if (item.kind === 'thinking') {
+      flush()
+      entries.push({ kind: 'thinking', key: `thinking-${index}`, index, item })
+      return
+    }
+    if (!burst.length) start = index
+    burst.push(item)
+  })
+  flush()
+  return entries
+}
+
+export interface ToolGroupSummary {
+  count: number
+  /** Short English label, at most three words. */
+  label: string
+  status: CallActivity['status']
+  failedCount: number
+  runningCount: number
+  /** The running call's name, else the distinct names in the group. */
+  detail: string
+}
+
+function callName(call: CallActivity): string {
+  return call.kind === 'tool' ? describeTool(call.toolName, call.arguments).label : call.toolName
+}
+
+export function summarizeToolGroup(calls: readonly CallActivity[]): ToolGroupSummary {
+  const running = calls.filter(call => call.status === 'Running')
+  const failedCount = calls.filter(call => call.status === 'Failed').length
+  const active = running.at(-1)
+  return {
+    count: calls.length,
+    label: `${calls.length} tool calls`,
+    status: active ? 'Running' : failedCount ? 'Failed' : 'Done',
+    failedCount,
+    runningCount: running.length,
+    detail: active ? callName(active) : [...new Set(calls.map(callName))].join(', '),
   }
 }

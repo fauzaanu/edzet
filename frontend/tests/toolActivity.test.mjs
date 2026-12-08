@@ -34,7 +34,7 @@ const stubWailsPlugin = {
   },
 }
 
-let server, describeTool, assistant, presence, render, RunActivity
+let server, describeTool, groupActivity, summarizeToolGroup, assistant, presence, render, RunActivity
 before(async () => {
   server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-tool-activity', import.meta.url)),
@@ -44,7 +44,7 @@ before(async () => {
     plugins: [stubWailsPlugin, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
-  describeTool = (await server.ssrLoadModule('/src/lib/ai/toolActivity.ts')).describeTool
+  ;({ describeTool, groupActivity, summarizeToolGroup } = await server.ssrLoadModule('/src/lib/ai/toolActivity.ts'))
   assistant = (await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')).assistant
   presence = (await server.ssrLoadModule('/src/lib/stores/presence.svelte.ts')).presence
   render = (await server.ssrLoadModule('svelte/server')).render
@@ -152,7 +152,8 @@ test('activity rows render labels in English chrome and user text with dir="auto
     { kind: 'tool', callId: 't3', toolName: 'mcp__github__search', arguments: '', status: 'Running' },
     { kind: 'mcp', callId: 'm1', toolName: 'edzet_get_document', arguments: args({ id: 'd' }), status: 'Done' },
   ]
-  const { body } = render(RunActivity, { props: { items, live: false } })
+  // One call per burst, so every row renders on its own.
+  const body = items.map(item => render(RunActivity, { props: { items: [item], live: false } }).body).join('')
   assert.match(body, />Web search</)
   assert.match(body, /<span class="detail[^"]*" dir="auto">ދިވެހި ބަސް<\/span>/)
   assert.match(body, />Command</)
@@ -161,4 +162,55 @@ test('activity rows render labels in English chrome and user text with dir="auto
   assert.match(body, />Failed</)
   assert.match(body, />Running</)
   assert.doesNotMatch(body, /abc/, 'secret arguments are never rendered')
+})
+
+const call = (callId, toolName = 'edzet_get_document', status = 'Done', kind = 'mcp') =>
+  ({ kind, callId, toolName, arguments: '', status })
+const thought = text => ({ kind: 'thinking', text })
+
+test('consecutive calls group into one row while thinking keeps its original index', () => {
+  assert.deepEqual(groupActivity([]), [])
+  const [single] = groupActivity([call('a')])
+  assert.deepEqual([single.kind, single.index, single.item.callId], ['call', 0, 'a'])
+
+  const items = [thought('one'), call('a'), call('b', 'WebSearch', 'Done', 'tool'), call('c'), thought('two'),
+    call('d'), thought('three'), call('e', 'Bash', 'Done', 'tool'), call('f')]
+  const entries = groupActivity(items)
+  assert.deepEqual(entries.map(entry => [entry.kind, entry.kind === 'group' ? entry.calls.map(c => c.callId).join('') : entry.index]),
+    [['thinking', 0], ['group', 'abc'], ['thinking', 4], ['call', 5], ['thinking', 6], ['group', 'ef']])
+  for (const entry of entries) if (entry.kind !== 'group') assert.equal(entry.item, items[entry.index])
+  assert.equal(new Set(entries.map(entry => entry.key)).size, entries.length)
+
+  // A live group keeps its key as calls are appended, so it stays expanded.
+  const before = groupActivity([thought('x'), call('a'), call('b')])[1]
+  const later = groupActivity([thought('x'), call('a'), call('b'), call('c')])[1]
+  assert.equal(later.key, before.key)
+  assert.equal(later.calls.length, 3)
+})
+
+test('a group summary reports count, status, failures and what it is doing', () => {
+  const done = summarizeToolGroup([call('a'), call('b', 'edzet_update_document'), call('c')])
+  assert.deepEqual(done, { count: 3, label: '3 tool calls', status: 'Done', failedCount: 0, runningCount: 0,
+    detail: 'edzet_get_document, edzet_update_document' })
+
+  const running = summarizeToolGroup([call('a', 'edzet_get_document', 'Failed'), call('b', 'WebSearch', 'Running', 'tool'), call('c')])
+  assert.deepEqual([running.status, running.runningCount, running.failedCount, running.detail], ['Running', 1, 1, 'Web search'])
+
+  const partial = summarizeToolGroup([call('a'), call('b', 'Bash', 'Failed', 'tool')])
+  assert.deepEqual([partial.status, partial.failedCount, partial.detail], ['Failed', 1, 'edzet_get_document, Command'])
+  const all = summarizeToolGroup([call('a', 'x', 'Failed'), call('b', 'x', 'Failed')])
+  assert.deepEqual([all.status, all.failedCount, all.count], ['Failed', 2, 2])
+})
+
+test('a burst renders as one collapsed, accessible row', () => {
+  const draw = items => render(RunActivity, { props: { items, live: false } }).body
+  const body = draw([call('a'), call('b', 'edzet_update_document'), call('c', 'WebSearch', 'Failed', 'tool')])
+  assert.equal(body.match(/<button/g).length, 1)
+  assert.match(body, /aria-expanded="false"/)
+  assert.match(body, /title="Show 3 tool calls"/)
+  const controls = /aria-controls="([^"]+)"/.exec(body)[1]
+  assert.ok(body.includes(`id="${controls}"`), 'the controlled list exists')
+  assert.match(body, />3 tool calls</)
+  assert.match(body, /1 failed/)
+  assert.doesNotMatch(body, /<code/, 'individual calls stay hidden until expanded')
 })
