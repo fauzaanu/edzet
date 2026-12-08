@@ -61,6 +61,7 @@
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
+  import { workspaceMode } from '../stores/mode.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks } from '../plugins/core.svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
@@ -153,6 +154,7 @@
     action = next
   }
 
+  const newLabel = $derived(workspaceMode.current === 'presentations' ? 'New presentation' : t('newDocument'))
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -195,9 +197,11 @@
         result.item = { type, row }
       } else {
         const siblings = studio.documents.filter(item => item.folderId === parent)
-        const row = await writing.CreateDocument({ ...record(), projectId, folderId: parent,
-          title: uniqueName(t('untitled'), siblings.map(item => item.title)), position: atEnd(siblings),
-          body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
+        // In Presentations mode, new files are decks.
+        const row = workspaceMode.current === 'presentations' ? await (await import('../api/presentationCreate')).createPresentation(projectId, parent, siblings)
+          : await writing.CreateDocument({ ...record(), projectId, folderId: parent,
+            title: uniqueName(t('untitled'), siblings.map(item => item.title)), position: atEnd(siblings),
+            body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
         result.item = { type, row }
         await studio.selectDocument(row.id)
       }
@@ -428,7 +432,7 @@
   function folderMenu(event: MouseEvent, folder: Folder) {
     const item: Target = { type: 'folder', row: folder }
     openMenu(event, folder.id, [
-      { label: t('newDocument'), icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
+      { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       'divider',
@@ -440,7 +444,7 @@
     if (event.target instanceof Element && event.target.closest('.ft-row')) return
     const ready = !!studio.project && !busy && !studio.switching
     contextMenu.open(event, [
-      { label: t('newDocument'), icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       'divider',
@@ -485,7 +489,7 @@
     }
     const ready = !!studio.project && !busy && !studio.switching
     openMenu(event, 'card:' + card.path, [
-      { label: t('newDocument'), icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
@@ -589,7 +593,7 @@
             </button>
           {/if}
           <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
-          <Popover label={t('newDocument') + ' · ' + name} title={t('newDocument') + ', folder or import'} triggerClass="ghost icon card-new" width="13rem"
+          <Popover label={newLabel + ' · ' + name} title={newLabel + ', folder or import'} triggerClass="ghost icon card-new" width="13rem"
             disabled={studio.switching || card.missing || busy}>
             {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
             {#snippet children(close)}

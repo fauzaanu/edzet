@@ -153,6 +153,11 @@ func runDesktop() error {
 		_ = lease.Close()
 	})
 	defer closeWorkspace()
+	saveExport := func(filename string, format export.FormatInfo) (string, error) {
+		return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
+			CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
+	}
+	exportService := desktop.NewExportService(exports, saveExport)
 	options := application.Options{
 		Name:        "Edzet",
 		Description: "Dhivehi Writing Studio",
@@ -181,10 +186,8 @@ func runDesktop() error {
 					AttachToWindow(window).PromptForSingleSelection()
 			})),
 			application.NewService(desktop.NewSkillsService(skillsManager)),
-			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {
-				return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
-					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
-			})),
+			application.NewService(exportService),
+			application.NewService(desktop.NewPresentationService(exports, saveExport, exportService)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),

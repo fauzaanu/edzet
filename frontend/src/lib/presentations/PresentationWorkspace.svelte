@@ -1,0 +1,1017 @@
+<script lang="ts">
+  import {
+    ChartColumn, Copy, Eye, EyeOff, FileDown, Image as ImageIcon, LayoutTemplate, ListOrdered, List, Minus, MonitorPlay,
+    Palette, Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
+    Trash, Type, Undo2, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
+  } from '@lucide/svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
+  import type { Document } from '../api/workspace'
+  import { errorMessage } from '../api/errors'
+  import { exportPPTX, importMediaFile, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
+  import Modal from '../components/Modal.svelte'
+  import Popover from '../components/Popover.svelte'
+  import InlineSlip, { type SlipReview, type SlipTarget } from '../editor/InlineSlip.svelte'
+  import { isActionsShortcut } from '../editor/inlineActions'
+  import { encodeMediaPath, mediaKind, type MediaKind } from '../media'
+  import { contextMenu } from '../stores/contextMenu.svelte'
+  import { editor as documentEditor } from '../stores/editor.svelte'
+  import {
+    LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, setSize, slideTitle, toggleList,
+    type Chart, type SlideElement, type Style, type Theme, type Transition,
+  } from './deck'
+  import { DeckEditor, type DeckView } from './editor.svelte'
+  import { editorCommand } from './keys'
+  import { formatDuration } from './presenter'
+  import PresentMode, { type ShowView } from './PresentMode.svelte'
+  import SlideCanvas from './SlideCanvas.svelte'
+  import SlideView from './SlideView.svelte'
+  import type { PrintMode } from './render'
+
+  let { document: doc, disabled = false, onsetup, onexported }: {
+    document: Document
+    disabled?: boolean
+    onsetup: () => void
+    onexported: (file: { path: string; filename: string }) => void
+  } = $props()
+
+  const deckEditor = new DeckEditor(body => documentEditor.editDocument({ body }))
+  // Load the stored deck, and reload it when the body changes from outside (AI, MCP, restore).
+  $effect(() => {
+    const id = doc.id, body = doc.body
+    untrack(() => deckEditor.load(id, body))
+  })
+  const deck = $derived(deckEditor.deck)
+  const locked = $derived(disabled || documentEditor.inlinePaused)
+  const size = $derived(dimensions(deck.settings.size))
+
+  let stageWidth = $state(0)
+  let stageHeight = $state(0)
+  const canvasWidth = $derived(Math.max(240, Math.min(stageWidth - 32, (stageHeight - 24) * size[0] / size[1], 1400)))
+  let canvas = $state<ReturnType<typeof SlideCanvas>>()
+  let textField: HTMLTextAreaElement | null = null
+  let notice = $state('')
+  let noticeFailed = $state(false)
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined
+  onDestroy(() => clearTimeout(noticeTimer))
+
+  function report(message: string, failed = false) {
+    clearTimeout(noticeTimer)
+    notice = message
+    noticeFailed = failed
+    if (message) noticeTimer = setTimeout(() => { notice = '' }, failed ? 9000 : 4000)
+  }
+
+  // ---------- slide commands ----------
+
+  const views: { id: DeckView; label: string; title: string }[] = [
+    { id: 'edit', label: 'Slides', title: 'Edit slides' },
+    { id: 'sorter', label: 'Sorter', title: 'Slide sorter: reorder with drag and drop' },
+    { id: 'source', label: 'Source', title: 'Markdown source of the deck' },
+  ]
+
+  function run(command: ReturnType<typeof editorCommand>) {
+    switch (command) {
+      case 'new-slide': deckEditor.addSlide(deckEditor.slide?.layout === 'title' ? 'title-content' : deckEditor.slide?.layout ?? 'title-content'); break
+      case 'duplicate-slide': deckEditor.duplicate(); break
+      case 'delete-slide': deleteSlide(); break
+      case 'previous-slide': deckEditor.go(deckEditor.current - 1); break
+      case 'next-slide': deckEditor.go(deckEditor.current + 1); break
+      case 'first-slide': deckEditor.go(0); break
+      case 'last-slide': deckEditor.go(deck.slides.length - 1); break
+      case 'undo': deckEditor.undo(); break
+      case 'redo': deckEditor.redo(); break
+      case 'present': present('show', 0); break
+      case 'present-current': present('show', deckEditor.current); break
+    }
+  }
+
+  function deleteSlide(index = deckEditor.current) {
+    if (deck.slides.length <= 1) {
+      report('A deck keeps at least one slide.', true)
+      return
+    }
+    deckEditor.remove(index)
+  }
+
+  const typingTarget = (target: EventTarget | null) =>
+    target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]')
+
+  function keydown(event: KeyboardEvent) {
+    if (show || locked) return
+    const typing = typingTarget(event.target)
+    if (isActionsShortcut(event) && !slip) {
+      event.preventDefault()
+      openSlip()
+      return
+    }
+    const el = deckEditor.element
+    if (!typing && el && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const nudge = event.shiftKey ? 10 : 1
+      const moves: Record<string, [number, number]> = { ArrowLeft: [-nudge, 0], ArrowRight: [nudge, 0], ArrowUp: [0, -nudge], ArrowDown: [0, nudge] }
+      if (moves[event.key]) {
+        event.preventDefault()
+        const current = canvasElement()
+        if (current) deckEditor.updateElement(el.id, { x: current.x + moves[event.key][0], y: current.y + moves[event.key][1], w: current.w, h: current.h }, 'nudge')
+        return
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        deckEditor.removeElement(el.id)
+        return
+      }
+      if (event.key === 'Escape') {
+        deckEditor.selected = null
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        void canvas?.edit(el.id)
+        return
+      }
+    }
+    if (deckEditor.view === 'source' && !(event.metaKey || event.ctrlKey)) return
+    const command = editorCommand(event, typing)
+    // Inside a text field, undo and redo belong to the field.
+    if (!command || (typing && (command === 'undo' || command === 'redo'))) return
+    event.preventDefault()
+    run(command)
+  }
+
+  /** The selected element as drawn, with inherited geometry resolved. */
+  function canvasElement() {
+    const slide = deckEditor.slide
+    if (!slide || deckEditor.master) return deckEditor.element as (SlideElement & { x: number; y: number; w: number; h: number }) | undefined
+    return deckEditor.resolve(slide).find(el => el.id === deckEditor.selected && !el.master)
+  }
+
+  // ---------- inserting elements ----------
+
+  function place(w: number, h: number) {
+    const [width, height] = size
+    return { x: Math.round((width - w) / 2), y: Math.round((height - h) / 2), w, h }
+  }
+
+  function insert(element: Partial<SlideElement> & { type: string }, w = 480, h = 160) {
+    if (locked || !deckEditor.slide && !deckEditor.master) return
+    deckEditor.addElement({ id: newId(), ...place(w, h), ...element })
+  }
+
+  const insertText = () => { insert({ type: 'text', text: 'Text', style: { fontSize: 28 } }); void tick().then(() => { if (deckEditor.selected) void canvas?.edit(deckEditor.selected) }) }
+  const insertShape = (shape: string) => insert({ type: 'shape', shape, text: '', style: { fill: deck.settings.theme.accent } }, 300, 180)
+  const insertLine = () => insert({ type: 'line', style: { stroke: deck.settings.theme.text, strokeWidth: 3 } }, 480, 0)
+  let tableRows = $state(3)
+  let tableColumns = $state(3)
+  function insertTable() {
+    const rows = Math.max(1, Math.min(30, tableRows)), columns = Math.max(1, Math.min(12, tableColumns))
+    const table = Array.from({ length: rows }, (_, r) => Array.from({ length: columns }, (_, c) => r === 0 ? `Heading ${c + 1}` : ''))
+    insert({ type: 'table', table, style: { fontSize: 20 } }, Math.min(size[0] - 80, columns * 200), Math.min(size[1] - 80, rows * 56))
+  }
+  const insertChart = () => {
+    insert({ type: 'chart', chart: { type: 'bar', title: '', labels: ['Q1', 'Q2', 'Q3', 'Q4'], series: [{ name: 'Series 1', values: [4, 6, 3, 7] }] } }, 640, 400)
+    void tick().then(openChartEditor)
+  }
+
+  async function insertMediaPath(src: string, kind: MediaKind, at?: { x: number; y: number }) {
+    const [w, h] = kind === 'audio' ? [420, 70] : kind === 'video' ? [640, 360] : [480, 320]
+    const box = at ? { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h } : place(w, h)
+    deckEditor.addElement({ id: newId(), type: kind, src, ...box })
+  }
+
+  let mediaItems = $state<{ path: string; name: string }[]>([])
+  let mediaLoading = $state(false)
+  async function loadMedia(kind: MediaKind) {
+    mediaLoading = true
+    try {
+      mediaItems = (await listMedia(kind)).map(item => ({ path: item.path, name: item.name }))
+    } catch (cause) {
+      report(errorMessage(cause), true)
+    } finally {
+      mediaLoading = false
+    }
+  }
+
+  async function pickAndInsert(kind: MediaKind, close: () => void) {
+    close()
+    try {
+      const src = await pickMedia(kind)
+      if (src) await insertMediaPath(src, kind)
+    } catch (cause) {
+      report(errorMessage(cause), true)
+    }
+  }
+
+  async function importFiles(files: File[], at?: { x: number; y: number }) {
+    for (const file of files) {
+      const kind = mediaKind(file.name) ?? (file.type.startsWith('image/') ? 'image' : undefined)
+      if (!kind) continue
+      try {
+        const named = file.name ? file : new File([file], 'pasted.' + (file.type.split('/')[1] || 'png'), { type: file.type })
+        await insertMediaPath(await importMediaFile(named), kind, at)
+      } catch (cause) {
+        report(errorMessage(cause), true)
+      }
+    }
+  }
+
+  function dropOnCanvas(event: DragEvent) {
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    if (!files.length || locked) return
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = (event.currentTarget as HTMLElement).querySelector('.canvas-frame')?.getBoundingClientRect()
+    const scale = canvasWidth / size[0]
+    const at = rect ? { x: (event.clientX - rect.left) / scale, y: (event.clientY - rect.top) / scale } : undefined
+    void importFiles(files, at)
+  }
+
+  function paste(event: ClipboardEvent) {
+    if (locked || typingTarget(event.target)) return
+    const files = Array.from(event.clipboardData?.files ?? [])
+    if (!files.length) return
+    event.preventDefault()
+    void importFiles(files)
+  }
+
+  // ---------- formatting ----------
+
+  const selected = $derived(deckEditor.element)
+  const shown = $derived(canvasElement())
+  const style = $derived<Style>(shown?.style ?? {})
+
+  function setStyle(patch: Partial<Style>, key = '') {
+    const el = deckEditor.element
+    if (!el) return
+    deckEditor.updateElement(el.id, { style: { ...(el.style ?? {}), ...patch } }, key)
+  }
+
+  /** Applies a line edit to the selection while typing, or to the whole box. */
+  function editLines(map: (line: string) => string) {
+    const el = deckEditor.element
+    if (!el) return
+    const text = el.type === 'table' ? '' : el.text ?? ''
+    const field = textField
+    const start = field ? field.selectionStart : 0
+    const end = field ? field.selectionEnd : text.length
+    const result = mapLines(text, start, end, map)
+    deckEditor.updateElement(el.id, { text: result.text })
+    if (field) void tick().then(() => { field.focus(); field.setSelectionRange(result.start, result.end) })
+  }
+
+  /** Bold or italic: wraps the typed selection, or sets the whole box. */
+  function emphasis(kind: 'bold' | 'italic') {
+    const el = deckEditor.element
+    const field = textField
+    if (el && field && field.selectionStart !== field.selectionEnd) {
+      const marker = kind === 'bold' ? '**' : '*'
+      const text = el.text ?? ''
+      const [start, end] = [field.selectionStart, field.selectionEnd]
+      const next = text.slice(0, start) + marker + text.slice(start, end) + marker + text.slice(end)
+      deckEditor.updateElement(el.id, { text: next })
+      void tick().then(() => { field.focus(); field.setSelectionRange(start + marker.length, end + marker.length) })
+      return
+    }
+    setStyle({ [kind]: !style[kind] })
+  }
+
+  function tableEdit(change: 'add-row' | 'remove-row' | 'add-column' | 'remove-column') {
+    const el = deckEditor.element
+    if (!el?.table) return
+    const table = el.table.map(row => [...row])
+    const columns = Math.max(1, ...table.map(row => row.length))
+    if (change === 'add-row') table.push(Array(columns).fill(''))
+    if (change === 'remove-row' && table.length > 1) table.pop()
+    if (change === 'add-column') table.forEach(row => { while (row.length < columns) row.push(''); row.push('') })
+    if (change === 'remove-column' && columns > 1) table.forEach(row => { row.length = Math.min(row.length, columns - 1) })
+    deckEditor.updateElement(el.id, { table })
+  }
+
+  // ---------- chart data ----------
+
+  let chartDraft = $state<Chart | null>(null)
+  let chartElement = ''
+  function openChartEditor() {
+    const el = deckEditor.element
+    if (el?.type !== 'chart') return
+    chartElement = el.id
+    chartDraft = JSON.parse(JSON.stringify(el.chart ?? { type: 'bar', labels: [], series: [] }))
+  }
+  function saveChart() {
+    if (!chartDraft) return
+    const chart: Chart = {
+      ...chartDraft,
+      labels: chartDraft.labels.map(label => label.trim()),
+      series: chartDraft.series.map(s => ({ name: s.name, values: chartDraft!.labels.map((_, i) => Number(s.values[i]) || 0) })),
+    }
+    deckEditor.updateElement(chartElement, { chart })
+    chartDraft = null
+  }
+
+  // ---------- theme, masters and transitions ----------
+
+  let themeDraft = $state<{ theme: Theme; size: string; transition: Transition } | null>(null)
+  function openTheme() {
+    themeDraft = JSON.parse(JSON.stringify({ theme: deck.settings.theme, size: deck.settings.size, transition: deck.settings.transition }))
+  }
+  function saveTheme() {
+    const draft = themeDraft
+    if (!draft) return
+    deckEditor.commit(d => {
+      d.settings.theme = { ...draft.theme, headingFont: draft.theme.headingFont?.trim() || undefined, bodyFont: draft.theme.bodyFont?.trim() || undefined }
+      d.settings.transition = draft.transition
+      setSize(d, draft.size)
+    })
+    themeDraft = null
+  }
+
+  const themePresets: Theme[] = [
+    { name: 'Edzet', background: '#ffffff', text: '#1f2328', accent: '#0f766e', accent2: '#b45309' },
+    { name: 'Lagoon', background: '#f0fdfa', text: '#134e4a', accent: '#0d9488', accent2: '#0369a1' },
+    { name: 'Night', background: '#111827', text: '#f9fafb', accent: '#38bdf8', accent2: '#f59e0b' },
+    { name: 'Coral', background: '#fff7ed', text: '#431407', accent: '#ea580c', accent2: '#be123c' },
+  ]
+
+  function slideTransition(patch: Partial<Transition> | null) {
+    const index = deckEditor.current
+    deckEditor.commit(d => {
+      const slide = d.slides[index]
+      if (!slide) return
+      if (patch === null) delete slide.transition
+      else slide.transition = { ...(slide.transition ?? { type: d.settings.transition.type, advance: d.settings.transition.advance }), ...patch }
+    })
+  }
+
+  function setLayout(layout: string) {
+    const index = deckEditor.current
+    deckEditor.commit(d => {
+      const slide = d.slides[index]
+      const master = d.settings.masters[layout]
+      if (!slide || !master) return
+      slide.layout = layout
+      for (const el of master.elements) {
+        if (el.placeholder && !slide.elements.some(item => item.placeholder === el.placeholder)) {
+          slide.elements.push({ id: el.placeholder, type: 'text', placeholder: el.placeholder })
+        }
+      }
+    })
+  }
+
+  const masterUsers = $derived(deckEditor.master ? deck.slides.filter(slide => slide.layout === deckEditor.master).length : 0)
+
+  // ---------- presenting ----------
+
+  let show = $state<{ view: ShowView; start: number } | null>(null)
+  function present(view: ShowView, start: number) {
+    if (!deck.slides.length) return
+    void documentEditor.flush()
+    deckEditor.selected = null
+    show = { view, start }
+  }
+  function endShow(index: number, rehearsed?: number) {
+    show = null
+    deckEditor.go(index)
+    if (rehearsed !== undefined) report(`Rehearsal time ${formatDuration(rehearsed)}.`)
+  }
+
+  // ---------- export and print ----------
+
+  let printMode = $state<PrintMode>('slides')
+  let perPage = $state(3)
+  let noteLines = $state(true)
+  let slideNumbers = $state(true)
+  let thumbnails = $state(true)
+  let exporting = $state(false)
+
+  async function exportDeck(kind: 'pptx' | 'pdf' | 'print', close: () => void) {
+    if (exporting) return
+    close()
+    exporting = true
+    try {
+      if (!await documentEditor.flush()) {
+        report(documentEditor.error || 'Resolve the save problem before exporting.', true)
+        return
+      }
+      if (kind === 'pptx') {
+        const result = await exportPPTX(doc.id)
+        if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
+        return
+      }
+      const markup = await printLayout(deck, doc.title || 'Presentation', { mode: printMode, perPage, noteLines, slideNumbers, thumbnails })
+      if (kind === 'print') {
+        if (await printSlides(markup)) report('Sent to the printer.')
+      } else {
+        const result = await saveSlidesPDF(doc.title || 'Presentation', markup)
+        if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
+      }
+    } catch (cause) {
+      report(errorMessage(cause), true)
+    } finally {
+      exporting = false
+    }
+  }
+
+  // ---------- sorter and filmstrip ----------
+
+  let dragFrom = $state<number | null>(null)
+  let dropAt = $state<number | null>(null)
+  function slideDragStart(event: DragEvent, index: number) {
+    if (locked || !event.dataTransfer) return
+    event.dataTransfer.setData('application/x-edzet-slide', String(index))
+    event.dataTransfer.effectAllowed = 'move'
+    dragFrom = index
+  }
+  function slideDragOver(event: DragEvent, index: number) {
+    if (dragFrom === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    dropAt = index
+  }
+  function slideDrop(event: DragEvent, index: number) {
+    if (dragFrom === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    deckEditor.move(dragFrom, index)
+    dragFrom = dropAt = null
+  }
+
+  function slideMenu(event: MouseEvent, index: number) {
+    deckEditor.go(index)
+    contextMenu.open(event, [
+      { label: 'New slide', icon: Plus, shortcut: '⌘M', disabled: locked, run: () => deckEditor.addSlide() },
+      { label: 'Duplicate', icon: Copy, shortcut: '⌘D', disabled: locked, run: () => deckEditor.duplicate(index) },
+      { label: deck.slides[index]?.hidden ? 'Show in slide show' : 'Hide in slide show', icon: deck.slides[index]?.hidden ? Eye : EyeOff,
+        disabled: locked, run: () => { deckEditor.commit(d => { const s = d.slides[index]; if (s) s.hidden = !s.hidden || undefined }) } },
+      { label: 'Present from here', icon: Play, run: () => present('show', index) },
+      'divider',
+      { label: 'Delete', icon: Trash, danger: true, disabled: locked || deck.slides.length <= 1, run: () => deleteSlide(index) },
+    ])
+  }
+
+  let filmstrip = $state<HTMLOListElement>()
+  $effect(() => {
+    const index = deckEditor.current
+    void tick().then(() => filmstrip?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' }))
+  })
+
+  // ---------- source view ----------
+
+  let sourceDraft = $state('')
+  let sourceError = $state('')
+  $effect(() => {
+    if (deckEditor.view === 'source') {
+      const body = doc.body
+      untrack(() => { sourceDraft = body; sourceError = '' })
+    }
+  })
+  function applySource() {
+    try {
+      const parsed = parse(sourceDraft)
+      deckEditor.commit(d => { d.settings = parsed.settings; d.slides = parsed.slides })
+      sourceError = ''
+      report('Source applied.')
+    } catch (cause) {
+      sourceError = errorMessage(cause)
+    }
+  }
+
+  // ---------- inline AI on slide text ----------
+
+  let slip = $state.raw<SlipTarget | null>(null)
+  let slipReview = $state<SlipReview | null>(null)
+  let slipBusy = $state(false)
+  let slipElement = ''
+
+  async function openSlip(initial?: string) {
+    const el = deckEditor.element
+    const slide = deckEditor.slide
+    if (!el || !slide || deckEditor.master || el.type !== 'text' && el.type !== 'shape') {
+      report('Select a text box to use AI on its text.', true)
+      return
+    }
+    if (!await documentEditor.flush()) return
+    const body = documentEditor.draft?.document.body ?? ''
+    const range = elementRange(body, slide.id, el.id, deck)
+    if (!range) {
+      report('This text cannot be edited by AI in place. Simplify its lines starting with --- or <!-- first.', true)
+      return
+    }
+    const field = textField
+    const caret = range.end
+    let scope = { start: range.start, end: range.end, text: range.text }
+    let kind: SlipTarget['kind'] = range.text.trim() ? 'paragraph' : 'line'
+    if (field && field.selectionStart !== field.selectionEnd) {
+      kind = 'selection'
+      scope = { start: range.start + field.selectionStart, end: range.start + field.selectionEnd, text: range.text.slice(field.selectionStart, field.selectionEnd) }
+    }
+    slipElement = el.id
+    slip = { source: body, kind, scope, caret: kind === 'line' ? range.start : caret, inBlock: false, initial }
+  }
+
+  function closeSlip() {
+    slip = null
+    slipReview = null
+    if (slipElement) deckEditor.selected = slipElement
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_static_element_interactions (Keyboard shortcuts supplement the toolbar buttons.) -->
+<div class="deck-workspace" onkeydown={keydown} onpaste={paste}>
+  <div class="deck-toolbar" role="toolbar" aria-label="Presentation tools">
+    <div class="group">
+      <Popover label="New slide" title="New slide from a layout (⌘M)" triggerClass="ghost labelled" disabled={locked} width="14rem">
+        {#snippet trigger()}<Plus size={15} /><span class="label">New slide</span>{/snippet}
+        {#snippet children(close)}
+          <div class="menu" role="menu">
+            {#each deck.settings ? Object.keys(deck.settings.masters) : [] as layout (layout)}
+              <button type="button" role="menuitem" class="ghost" onclick={() => { close(); deckEditor.addSlide(layout) }}>
+                <LayoutTemplate size={14} />{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
+              </button>
+            {/each}
+          </div>
+        {/snippet}
+      </Popover>
+      <button type="button" class="ghost icon" title="Duplicate slide (⌘D)" aria-label="Duplicate slide" disabled={locked} onclick={() => deckEditor.duplicate()}><Copy size={15} /></button>
+      <button type="button" class="ghost icon" title="Delete slide" aria-label="Delete slide" disabled={locked || deck.slides.length <= 1} onclick={() => deleteSlide()}><Trash size={15} /></button>
+      <span class="divider" aria-hidden="true"></span>
+      <button type="button" class="ghost icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} /></button>
+      <button type="button" class="ghost icon" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={locked || !deckEditor.canRedo} onclick={() => deckEditor.redo()}><Redo2 size={15} /></button>
+    </div>
+    {#if deckEditor.view === 'edit'}
+      <div class="group" aria-label="Insert">
+        <button type="button" class="ghost icon" title="Text box" aria-label="Insert text box" disabled={locked} onclick={insertText}><Type size={15} /></button>
+        <Popover label="Insert image" title="Image from vault assets" triggerClass="ghost icon" disabled={locked} width="17rem">
+          {#snippet trigger()}<ImageIcon size={15} />{/snippet}
+          {#snippet children(close)}{@render mediaMenu('image', close)}{/snippet}
+        </Popover>
+        <Popover label="Insert shape" title="Shape" triggerClass="ghost icon" disabled={locked} width="12rem">
+          {#snippet trigger()}<Shapes size={15} />{/snippet}
+          {#snippet children(close)}
+            <div class="menu" role="menu">
+              <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('rect') }}>Rectangle</button>
+              <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('roundRect') }}>Rounded rectangle</button>
+              <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('ellipse') }}>Ellipse</button>
+              <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertLine() }}>Line</button>
+            </div>
+          {/snippet}
+        </Popover>
+        <Popover label="Insert table" title="Table" triggerClass="ghost icon" disabled={locked} width="13rem">
+          {#snippet trigger()}<Table size={15} />{/snippet}
+          {#snippet children(close)}
+            <form class="table-form" onsubmit={event => { event.preventDefault(); close(); insertTable() }}>
+              <label>Rows <input type="number" min="1" max="30" bind:value={tableRows} /></label>
+              <label>Columns <input type="number" min="1" max="12" bind:value={tableColumns} /></label>
+              <button type="submit" class="primary">Insert</button>
+            </form>
+          {/snippet}
+        </Popover>
+        <button type="button" class="ghost icon" title="Chart" aria-label="Insert chart" disabled={locked} onclick={insertChart}><ChartColumn size={15} /></button>
+        <Popover label="Insert audio or video" title="Audio or video" triggerClass="ghost icon" disabled={locked} width="17rem">
+          {#snippet trigger()}<Video size={15} />{/snippet}
+          {#snippet children(close)}
+            <div class="menu">
+              <p class="menu-heading">Video</p>
+              {@render mediaMenu('video', close)}
+              <p class="menu-heading">Audio</p>
+              {@render mediaMenu('audio', close)}
+            </div>
+          {/snippet}
+        </Popover>
+      </div>
+    {/if}
+    <div class="group">
+      <button type="button" class="ghost labelled" title="Theme colours, fonts, slide size and default transition" disabled={locked} onclick={openTheme}>
+        <Palette size={15} /><span class="label">Theme</span>
+      </button>
+      <Popover label="Masters" title="Edit a layout master: changes apply to every slide using it" triggerClass={deckEditor.master ? 'secondary labelled' : 'ghost labelled'} disabled={locked} width="15rem">
+        {#snippet trigger()}<Layers size={15} /><span class="label">Masters</span>{/snippet}
+        {#snippet children(close)}
+          <div class="menu" role="menu">
+            {#each Object.keys(deck.settings.masters) as layout (layout)}
+              <button type="button" role="menuitemradio" class="ghost" aria-checked={deckEditor.master === layout}
+                onclick={() => { close(); deckEditor.view = 'edit'; deckEditor.master = layout; deckEditor.selected = null }}>
+                {deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
+              </button>
+            {/each}
+          </div>
+        {/snippet}
+      </Popover>
+      {#if deckEditor.slide && !deckEditor.master}
+        {@const own = deckEditor.slide.transition}
+        <Popover label="Transition" title="Transition and advance timing for this slide" triggerClass="ghost icon" disabled={locked} width="16rem">
+          {#snippet trigger()}<Timer size={15} />{/snippet}
+          {#snippet children()}
+            <div class="form">
+              <label>Layout
+                <select value={deckEditor.slide?.layout} onchange={event => setLayout(event.currentTarget.value)}>
+                  {#each Object.keys(deck.settings.masters) as layout (layout)}<option value={layout}>{deck.settings.masters[layout].name || layout}</option>{/each}
+                </select>
+              </label>
+              <label>Transition
+                <select value={own ? own.type : 'deck'} onchange={event => event.currentTarget.value === 'deck' ? slideTransition(null) : slideTransition({ type: event.currentTarget.value })}>
+                  <option value="deck">Deck default ({deck.settings.transition.type})</option>
+                  <option value="none">None</option><option value="fade">Fade</option><option value="slide">Slide</option>
+                </select>
+              </label>
+              <label>Advance
+                <select value={(own ?? deck.settings.transition).advance ?? 'click'} onchange={event => slideTransition({ advance: event.currentTarget.value })}>
+                  <option value="click">On click</option><option value="delay">After delay</option><option value="media">After media finishes</option>
+                </select>
+              </label>
+              {#if (own ?? deck.settings.transition).advance === 'delay'}
+                <label>Delay seconds
+                  <input type="number" min="1" max="600" value={(own ?? deck.settings.transition).delaySeconds ?? 5}
+                    onchange={event => slideTransition({ delaySeconds: Math.max(1, Number(event.currentTarget.value) || 5) })} />
+                </label>
+              {/if}
+            </div>
+          {/snippet}
+        </Popover>
+      {/if}
+    </div>
+    <div class="spacer"></div>
+    <div class="segmented" role="radiogroup" aria-label="Deck view">
+      {#each views as item (item.id)}
+        <button type="button" class="ghost" role="radio" aria-checked={deckEditor.view === item.id} title={item.title}
+          onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
+      {/each}
+    </div>
+    <div class="group">
+      <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
+        {#snippet trigger()}<Play size={14} /><span class="label">Present</span>{/snippet}
+        {#snippet children(close)}
+          <div class="menu" role="menu">
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', 0) }}><Presentation size={14} />From start</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', deckEditor.current) }}><Play size={14} />From this slide</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('presenter', deckEditor.current) }}><MonitorPlay size={14} />Presenter view</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('rehearse', 0) }}><Timer size={14} />Rehearse</button>
+          </div>
+        {/snippet}
+      </Popover>
+      <Popover label="Export" title="PowerPoint, PDF and print" triggerClass="secondary labelled" disabled={exporting} width="18rem">
+        {#snippet trigger()}<FileDown size={15} /><span class="label">Export</span>{/snippet}
+        {#snippet children(close)}
+          <div class="form">
+            <button type="button" class="ghost wide" onclick={() => void exportDeck('pptx', close)}><FileDown size={14} />PowerPoint (.pptx)</button>
+            <hr />
+            <label>Print layout
+              <select bind:value={printMode}>
+                <option value="slides">Slides</option><option value="handouts">Handouts</option><option value="notes">Notes pages</option>
+              </select>
+            </label>
+            {#if printMode === 'handouts'}
+              <label>Slides per page
+                <select bind:value={perPage}>{#each [1, 2, 3, 4, 6] as n (n)}<option value={n}>{n}</option>{/each}</select>
+              </label>
+              <label class="check"><input type="checkbox" bind:checked={noteLines} />Lines for notes</label>
+              <label class="check"><input type="checkbox" bind:checked={thumbnails} />Slide thumbnails</label>
+            {/if}
+            <label class="check"><input type="checkbox" bind:checked={slideNumbers} />Slide numbers</label>
+            <div class="row">
+              <button type="button" class="secondary" onclick={() => void exportDeck('pdf', close)}><FileDown size={14} />Save PDF</button>
+              <button type="button" class="secondary" onclick={() => void exportDeck('print', close)}><Printer size={14} />Print</button>
+            </div>
+          </div>
+        {/snippet}
+      </Popover>
+    </div>
+  </div>
+
+  {#if deckEditor.master}
+    <div class="master-banner" role="status">
+      <Layers size={14} />
+      <span>Editing master <strong>{deck.settings.masters[deckEditor.master]?.name || deckEditor.master}</strong>. Changes apply to {masterUsers} {masterUsers === 1 ? 'slide' : 'slides'}.</span>
+      <label class="inline">Background
+        <input type="color" value={deck.settings.masters[deckEditor.master]?.background || deck.settings.theme.background}
+          onchange={event => { const name = deckEditor.master!; const value = event.currentTarget.value; deckEditor.commit(d => { d.settings.masters[name].background = value }) }} />
+      </label>
+      <button type="button" class="ghost sm" onclick={() => { deckEditor.master = null; deckEditor.selected = null }}><X size={13} />Done</button>
+    </div>
+  {/if}
+
+  {#if deckEditor.view === 'edit' && selected && !locked}
+    {@render formatBar()}
+  {/if}
+
+  {#if notice || deckEditor.error}
+    <p class="deck-notice" class:error={noticeFailed || !!deckEditor.error} role={noticeFailed || deckEditor.error ? 'alert' : 'status'} dir="auto">{deckEditor.error || notice}</p>
+  {/if}
+
+  <div class="deck-body">
+    {#if deckEditor.view === 'edit'}
+      <aside class="filmstrip-pane" aria-label="Slides">
+        <ol class="filmstrip" bind:this={filmstrip} role="listbox" aria-label="Slides" tabindex="0"
+          aria-activedescendant={deck.slides[deckEditor.current] ? `slide-${deck.slides[deckEditor.current].id}` : undefined}>
+          {#each deck.slides as slide, index (slide.id)}
+            <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
+              class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+              draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+              ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+              onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
+              <span class="number">{index + 1}</span>
+              <SlideView {deck} {slide} width={148} label={slideTitle(slide) || `Slide ${index + 1}`} />
+            </li>
+          {/each}
+        </ol>
+      </aside>
+      <section class="stage-column">
+        <div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} role="presentation"
+          ondragover={event => { if (event.dataTransfer?.types.includes('Files') && !locked) { event.preventDefault(); event.stopPropagation() } }}
+          ondrop={dropOnCanvas}>
+          {#if deckEditor.slide || deckEditor.master}
+            <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked}
+              ontextarea={field => { textField = field }} />
+          {/if}
+        </div>
+        {#if slip && documentEditor.draft}
+          <div class="slip-host">
+            <InlineSlip documentId={doc.id} target={slip} body={documentEditor.draft.document.body} blocks={[]}
+              bind:review={slipReview} bind:busy={slipBusy} {onsetup}
+              onclose={() => closeSlip()} onblock={() => undefined} onreopen={instruction => { closeSlip(); void openSlip(instruction) }} />
+          </div>
+        {:else if deckEditor.slide && !deckEditor.master}
+          <label class="notes">
+            <span class="notes-label">Speaker notes <span class="private">Only you see these</span></span>
+            <textarea dir="auto" rows="4" placeholder="Notes for this slide" disabled={locked} value={deckEditor.slide.notes}
+              oninput={event => deckEditor.setNotes(event.currentTarget.value)}></textarea>
+          </label>
+        {/if}
+      </section>
+    {:else if deckEditor.view === 'sorter'}
+      <ol class="sorter" role="listbox" aria-label="Slide sorter">
+        {#each deck.slides as slide, index (slide.id)}
+          <li role="option" aria-selected={index === deckEditor.current} class:hidden-slide={slide.hidden}
+            class:drop-target={dropAt === index && dragFrom !== index}
+            draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+            ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+            onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') { deckEditor.go(index); deckEditor.view = 'edit' } }} ondblclick={() => { deckEditor.go(index); deckEditor.view = 'edit' }}
+            oncontextmenu={event => slideMenu(event, index)}>
+            <SlideView {deck} {slide} width={232} label={slideTitle(slide) || `Slide ${index + 1}`} />
+            <span class="caption"><span class="number">{index + 1}</span><bdi dir="auto">{slideTitle(slide)}</bdi>{#if slide.hidden}<EyeOff size={12} aria-label="Hidden" />{/if}</span>
+          </li>
+        {/each}
+      </ol>
+    {:else}
+      <section class="source">
+        <p class="source-help">Portable Markdown: the deck line holds theme, size and masters (stored as <code>deck</code> frontmatter in the file), <code>---</code> separates slides, and <code>&lt;!-- notes --&gt;</code> holds speaker notes.</p>
+        <textarea class="source-text" dir="ltr" spellcheck="false" bind:value={sourceDraft} disabled={locked} aria-label="Deck source"></textarea>
+        {#if sourceError}<p class="error" role="alert">{sourceError}</p>{/if}
+        <div class="row">
+          <button type="button" class="primary" disabled={locked || sourceDraft === doc.body} onclick={applySource}>Apply</button>
+          <button type="button" class="ghost" disabled={sourceDraft === doc.body} onclick={() => { sourceDraft = doc.body; sourceError = '' }}>Revert</button>
+        </div>
+      </section>
+    {/if}
+  </div>
+</div>
+
+{#snippet mediaMenu(kind: MediaKind, close: () => void)}
+  <div class="media-menu">
+    <button type="button" class="ghost wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} />Import {kind}</button>
+    <button type="button" class="ghost wide" onclick={() => void loadMedia(kind)}>Vault {kind === 'audio' ? 'audio' : kind + 's'}</button>
+    {#if mediaLoading}<p class="muted" role="status">Loading</p>{/if}
+    {#each mediaItems.filter(item => mediaKind(item.name) === kind) as item (item.path)}
+      <button type="button" class="ghost wide asset" title={item.path}
+        onclick={() => { close(); void insertMediaPath(encodeMediaPath(item.path), kind) }}><bdi dir="auto">{item.name}</bdi></button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet formatBar()}
+  {@const el = selected!}
+  <div class="format-bar" role="toolbar" aria-label="Format">
+    {#if el.type === 'text' || el.type === 'shape' || el.type === 'table'}
+      <input class="font" list="deck-fonts" placeholder="Font" title="Font family (empty uses the theme)" value={el.style?.fontFamily ?? ''}
+        onchange={event => setStyle({ fontFamily: event.currentTarget.value.trim() || undefined })} />
+      <datalist id="deck-fonts">
+        <option value="MV Faseyha"></option><option value="Faruma"></option><option value="Noto Sans Thaana"></option>
+        <option value="Georgia"></option><option value="Helvetica"></option><option value="system-ui"></option>
+      </datalist>
+      <input class="size" type="number" min="8" max="200" title="Font size" aria-label="Font size" value={style.fontSize ?? 24}
+        onchange={event => setStyle({ fontSize: Math.max(8, Math.min(200, Number(event.currentTarget.value) || 24)) })} />
+      <button type="button" class="ghost icon glyph" aria-pressed={!!style.bold} title="Bold (or wrap the selected text)" aria-label="Bold" onclick={() => emphasis('bold')}><strong>B</strong></button>
+      <button type="button" class="ghost icon glyph" aria-pressed={!!style.italic} title="Italic (or wrap the selected text)" aria-label="Italic" onclick={() => emphasis('italic')}><em>I</em></button>
+      <button type="button" class="ghost icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} /></button>
+      <button type="button" class="ghost icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} /></button>
+      <button type="button" class="ghost icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} /></button>
+      {#if el.type !== 'table'}
+        <button type="button" class="ghost icon" title="Bulleted list" aria-label="Bulleted list" onclick={() => editLines(line => toggleList(line, 'bullet'))}><List size={15} /></button>
+        <button type="button" class="ghost icon" title="Numbered list" aria-label="Numbered list" onclick={() => editLines(line => toggleList(line, 'number'))}><ListOrdered size={15} /></button>
+        <button type="button" class="ghost icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} /></button>
+        <button type="button" class="ghost icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} /></button>
+      {/if}
+      <label class="swatch" title="Text colour"><span class="sr-only">Text colour</span>
+        <input type="color" value={style.color || deck.settings.theme.text} onchange={event => setStyle({ color: event.currentTarget.value })} /></label>
+    {/if}
+    {#if el.type === 'shape' || el.type === 'text' || el.type === 'line' || el.type === 'table'}
+      {#if el.type !== 'line' && el.type !== 'table'}
+        <label class="swatch" title="Fill"><span class="sr-only">Fill</span>
+          <input type="color" value={style.fill || (el.type === 'shape' ? deck.settings.theme.accent : '#ffffff')} onchange={event => setStyle({ fill: event.currentTarget.value })} /></label>
+      {/if}
+      <label class="swatch" title={el.type === 'line' ? 'Line colour' : 'Outline'}><span class="sr-only">Outline</span>
+        <input type="color" value={style.stroke || deck.settings.theme.text} onchange={event => setStyle({ stroke: event.currentTarget.value, strokeWidth: style.strokeWidth || 2 })} /></label>
+      {#if el.type !== 'table'}
+        <input class="size" type="number" min="0" max="40" title="Outline width" aria-label="Outline width" value={style.strokeWidth ?? 0}
+          onchange={event => setStyle({ strokeWidth: Math.max(0, Math.min(40, Number(event.currentTarget.value) || 0)) })} />
+      {/if}
+    {/if}
+    {#if el.type === 'shape'}
+      <select value={el.shape ?? 'rect'} aria-label="Shape" onchange={event => deckEditor.updateElement(el.id, { shape: event.currentTarget.value })}>
+        <option value="rect">Rectangle</option><option value="roundRect">Rounded</option><option value="ellipse">Ellipse</option>
+      </select>
+    {/if}
+    {#if el.type === 'table'}
+      <button type="button" class="ghost sm" onclick={() => tableEdit('add-row')}>+ Row</button>
+      <button type="button" class="ghost sm" onclick={() => tableEdit('remove-row')}>− Row</button>
+      <button type="button" class="ghost sm" onclick={() => tableEdit('add-column')}>+ Column</button>
+      <button type="button" class="ghost sm" onclick={() => tableEdit('remove-column')}>− Column</button>
+      <button type="button" class="ghost sm" onclick={() => void canvas?.edit(el.id)}>Edit cells</button>
+    {/if}
+    {#if el.type === 'chart'}
+      <button type="button" class="ghost sm" onclick={openChartEditor}><ChartColumn size={14} />Edit data</button>
+    {/if}
+    {#if el.type === 'image' || el.type === 'audio' || el.type === 'video'}
+      <input class="alt" placeholder="Description" dir="auto" title="Alternative text" value={el.alt ?? ''}
+        onchange={event => deckEditor.updateElement(el.id, { alt: event.currentTarget.value.trim() || undefined })} />
+    {/if}
+    <span class="spacer"></span>
+    {#if (el.type === 'text' || el.type === 'shape') && !deckEditor.master}
+      <button type="button" class="ghost labelled" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={14} /><span class="label">AI</span></button>
+    {/if}
+    <button type="button" class="ghost icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} /></button>
+    <button type="button" class="ghost icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} /></button>
+    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Minus size={15} /></button>
+  </div>
+{/snippet}
+
+{#if themeDraft}
+  <Modal title="Theme" onclose={() => { themeDraft = null }} footer={themeFooter}>
+    <div class="theme-form">
+      <div class="presets" role="group" aria-label="Theme presets">
+        {#each themePresets as preset (preset.name)}
+          <button type="button" class="preset" title={preset.name} onclick={() => { if (themeDraft) themeDraft.theme = { ...themeDraft.theme, ...preset } }}
+            style:background={preset.background} style:color={preset.text}>
+            <span style:background={preset.accent}></span>{preset.name}
+          </button>
+        {/each}
+      </div>
+      <div class="grid">
+        <label>Background <input type="color" bind:value={themeDraft.theme.background} /></label>
+        <label>Text <input type="color" bind:value={themeDraft.theme.text} /></label>
+        <label>Accent <input type="color" bind:value={themeDraft.theme.accent} /></label>
+        <label>Second accent <input type="color" value={themeDraft.theme.accent2 || '#b45309'} oninput={event => { if (themeDraft) themeDraft.theme.accent2 = event.currentTarget.value }} /></label>
+        <label>Heading font <input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.headingFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.headingFont = event.currentTarget.value }} /></label>
+        <label>Body font <input list="deck-fonts-theme" placeholder="Edzet typography" value={themeDraft.theme.bodyFont ?? ''} oninput={event => { if (themeDraft) themeDraft.theme.bodyFont = event.currentTarget.value }} /></label>
+        <datalist id="deck-fonts-theme"><option value="MV Faseyha"></option><option value="Faruma"></option><option value="Noto Sans Thaana"></option><option value="Georgia"></option><option value="Helvetica"></option></datalist>
+        <label>Slide size
+          <select bind:value={themeDraft.size}><option value="16:9">Widescreen 16:9</option><option value="4:3">Standard 4:3</option></select>
+        </label>
+        <label>Transition
+          <select bind:value={themeDraft.transition.type}><option value="none">None</option><option value="fade">Fade</option><option value="slide">Slide</option></select>
+        </label>
+        <label>Advance
+          <select bind:value={themeDraft.transition.advance}><option value="click">On click</option><option value="delay">After delay</option><option value="media">After media finishes</option></select>
+        </label>
+        {#if themeDraft.transition.advance === 'delay'}
+          <label>Delay seconds <input type="number" min="1" max="600" value={themeDraft.transition.delaySeconds ?? 5}
+            oninput={event => { if (themeDraft) themeDraft.transition.delaySeconds = Math.max(1, Number(event.currentTarget.value) || 5) }} /></label>
+        {/if}
+      </div>
+      <p class="muted">Empty fonts use your Edzet writing and system fonts. Theme changes apply to every slide.</p>
+    </div>
+  </Modal>
+{/if}
+
+{#snippet themeFooter()}
+  <button type="button" onclick={() => { themeDraft = null }}>Cancel</button>
+  <button type="button" class="primary" onclick={saveTheme}>Apply</button>
+{/snippet}
+
+{#if chartDraft}
+  <Modal title="Chart data" onclose={() => { chartDraft = null }} footer={chartFooter}>
+    <div class="chart-form">
+      <div class="row">
+        <label>Type
+          <select bind:value={chartDraft.type}><option value="bar">Bar</option><option value="line">Line</option><option value="pie">Pie</option></select>
+        </label>
+        <label class="grow">Title <input dir="auto" bind:value={chartDraft.title} /></label>
+      </div>
+      <div class="data-grid" style:grid-template-columns={`8rem repeat(${chartDraft.series.length}, minmax(5rem, 1fr)) auto`}>
+        <span></span>
+        {#each chartDraft.series as series, s (s)}
+          <input dir="auto" aria-label={`Series ${s + 1} name`} bind:value={series.name} />
+        {/each}
+        <button type="button" class="ghost sm" onclick={() => chartDraft?.series.push({ name: `Series ${chartDraft.series.length + 1}`, values: chartDraft.labels.map(() => 0) })}>+ Series</button>
+        {#each chartDraft.labels as _, i (i)}
+          <input dir="auto" aria-label={`Label ${i + 1}`} bind:value={chartDraft.labels[i]} />
+          {#each chartDraft.series as series, s (s)}
+            <input type="number" step="any" aria-label={`${series.name} ${chartDraft.labels[i]}`} bind:value={series.values[i]} />
+          {/each}
+          <button type="button" class="ghost sm" aria-label={`Remove row ${i + 1}`} onclick={() => { chartDraft?.labels.splice(i, 1); chartDraft?.series.forEach(series => series.values.splice(i, 1)) }}>Remove</button>
+        {/each}
+      </div>
+      <div class="row">
+        <button type="button" class="ghost sm" onclick={() => { chartDraft?.labels.push(`Item ${chartDraft.labels.length + 1}`); chartDraft?.series.forEach(series => series.values.push(0)) }}>+ Row</button>
+        {#if chartDraft.series.length > 1}
+          <button type="button" class="ghost sm" onclick={() => chartDraft?.series.pop()}>− Series</button>
+        {/if}
+      </div>
+    </div>
+  </Modal>
+{/if}
+
+{#snippet chartFooter()}
+  <button type="button" onclick={() => { chartDraft = null }}>Cancel</button>
+  <button type="button" class="primary" onclick={saveChart}>Apply</button>
+{/snippet}
+
+{#if show}
+  <PresentMode {deck} documentId={doc.id} source={deckEditor.source} start={show.start} view={show.view} onexit={endShow} />
+{/if}
+
+<style>
+  .deck-workspace { flex: 1; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
+  .deck-toolbar, .format-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 6px 12px;
+    border-block-end: 1px solid var(--line);
+    background: var(--chrome);
+  }
+  .format-bar { gap: 4px; padding-block: 4px; background: var(--paper); }
+  .group { display: inline-flex; align-items: center; gap: 2px; }
+  .divider { inline-size: 1px; block-size: 18px; margin-inline: 4px; background: var(--line); }
+  .spacer { flex: 1; }
+  .deck-toolbar :global(.labelled), .format-bar .labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px; }
+  .glyph { font-family: Georgia, serif; font-size: 15px; }
+  .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
+  .segmented button { min-block-size: 26px; padding-inline: 10px; border-radius: 6px; font-size: var(--fs-13); color: var(--muted); }
+  .segmented button[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .menu, .media-menu, .form { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
+  .menu button, .wide { display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
+  .menu-heading { margin: 6px 8px 2px; color: var(--muted); font-size: var(--fs-12); }
+  .asset { font-size: var(--fs-13); }
+  .form { gap: 8px; padding: 8px; }
+  .form label, .table-form label, .grid label, .chart-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-13); color: var(--muted); }
+  .form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+  .form hr { inline-size: 100%; border: 0; border-block-start: 1px solid var(--line); margin: 2px 0; }
+  .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+  .row button { display: inline-flex; align-items: center; gap: 6px; }
+  .table-form { display: grid; gap: 8px; padding: 10px; }
+  .master-banner {
+    display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+    background: var(--accent-tint); color: var(--accent); font-size: var(--fs-13);
+  }
+  .master-banner span { flex: 1; }
+  .master-banner .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+  .master-banner button { display: inline-flex; align-items: center; gap: 4px; }
+  .deck-notice { margin: 0; padding: 6px 14px; font-size: var(--fs-13); background: var(--paper); border-block-end: 1px solid var(--line); }
+  .deck-notice.error { color: var(--danger); }
+  .format-bar input.font { inline-size: 9.5rem; }
+  .format-bar input.size { inline-size: 4.2rem; }
+  .format-bar input.alt { inline-size: 14rem; }
+  .format-bar select { inline-size: auto; }
+  .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-control); block-size: var(--h-control); border-radius: var(--r-control); }
+  .swatch input { inline-size: 22px; block-size: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .danger { color: var(--danger); }
+  .deck-body { flex: 1; min-block-size: 0; display: flex; }
+  .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); }
+  .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; }
+  .filmstrip li, .sorter li { position: relative; display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
+  .filmstrip li :global(.slide-view), .sorter li :global(.slide-view) { border-radius: 3px; box-shadow: 0 0 0 1px var(--bezel); }
+  .filmstrip li[aria-selected='true'] :global(.slide-view), .sorter li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent); }
+  .filmstrip:focus-visible li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent), var(--ring); }
+  .number { inline-size: 1.4rem; flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
+  .hidden-slide :global(.slide-view) { opacity: .45; }
+  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -6px; block-size: 2px; background: var(--accent); }
+  .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+  .stage { flex: 1; min-block-size: 220px; display: grid; place-items: center; overflow: hidden; padding: 12px 16px; }
+  .notes { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); }
+  .notes-label { font-size: var(--fs-12); color: var(--muted); font-weight: 600; }
+  .private { font-weight: 400; color: var(--quiet); margin-inline-start: 6px; }
+  .notes textarea { resize: vertical; min-block-size: 4.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.5; }
+  .slip-host { padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); max-block-size: 50%; overflow: auto; }
+  .sorter { flex: 1; list-style: none; margin: 0; padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; align-content: start; overflow: auto; }
+  .sorter li { flex-direction: column; }
+  .caption { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); color: var(--muted); max-inline-size: 232px; overflow: hidden; }
+  .caption bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; min-block-size: 0; }
+  .source-help { margin: 0; color: var(--muted); font-size: var(--fs-13); }
+  .source-text { flex: 1; min-block-size: 0; resize: none; font-family: var(--mono-font); font-size: 12.5px; line-height: 1.5; white-space: pre; }
+  .theme-form { display: flex; flex-direction: column; gap: 14px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; }
+  .preset { display: inline-flex; align-items: center; gap: 8px; padding-inline: 12px; border: 1px solid var(--bezel); }
+  .preset span { inline-size: 12px; block-size: 12px; border-radius: 3px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid input[type='color'] { inline-size: 100%; block-size: var(--h-control); padding: 2px; }
+  .chart-form { display: flex; flex-direction: column; gap: 12px; }
+  .chart-form .grow { flex: 1; }
+  .data-grid { display: grid; gap: 4px; align-items: center; overflow-x: auto; }
+  .muted { color: var(--muted); font-size: var(--fs-13); }
+  .error { color: var(--danger); }
+  @media (max-width: 760px) {
+    .filmstrip-pane { inline-size: 120px; }
+    .deck-toolbar .label { display: none; }
+  }
+</style>

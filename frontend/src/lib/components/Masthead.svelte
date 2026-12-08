@@ -13,6 +13,8 @@
   import { exportCSS, htmlDesign } from '../htmlDesign/feature.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
+  import ModeSwitch from './ModeSwitch.svelte'
+  import type { WorkspaceMode } from '../stores/mode.svelte'
   import Popover from './Popover.svelte'
   import SnapshotPreview from './SnapshotPreview.svelte'
   import ExportOptions from '../popovers/ExportOptions.svelte'
@@ -20,12 +22,15 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, onreview, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, onreview, active: documentOpen, deck = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
     onreview: () => void
     active: boolean
+    /** A presentation is open: it brings its own export and present tools. */
+    deck?: boolean
+    onmode: (mode: WorkspaceMode) => void
     pluginsOpen: boolean
     ontoggleplugins: () => void
     chatOpen: boolean
@@ -158,7 +163,7 @@
     if (event.key.toLowerCase() !== 'p' || !(event.metaKey || event.ctrlKey) || event.shiftKey ||
         event.altKey || event.isComposing) return
     event.preventDefault()
-    if (!event.repeat && active) void runExport(() => {})
+    if (!event.repeat && active && !deck) void runExport(() => {})
   }
 </script>
 
@@ -173,6 +178,7 @@
       aria-pressed={layout.visible('files')} onclick={() => layout.toggle('files')}>
       <PanelLeft size={16} strokeWidth={1.75} />
     </button>
+    <ModeSwitch onchange={onmode} />
   </div>
   <nav class="breadcrumb" aria-label="Location">
     <button class="ghost crumb" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
@@ -195,7 +201,7 @@
   </nav>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
-      {#if active && htmlDesign.enabled}
+      {#if active && !deck && htmlDesign.enabled}
         <button class="ghost labelled" type="button" aria-pressed={htmlView}
           title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
           <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
@@ -217,7 +223,7 @@
       </button>
     </div>
     <!-- Document tools appear only while a document is open. -->
-    {#if active}
+    {#if active && !deck}
       <Popover label={t('export')} title={t('exportFormats')} triggerClass="secondary labelled export-trigger" disabled={studio.switching} width="16rem">
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
         {#snippet children(close)}

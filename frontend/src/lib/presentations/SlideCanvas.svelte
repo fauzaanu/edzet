@@ -1,0 +1,238 @@
+<script lang="ts">
+  import { tick } from 'svelte'
+  import { dimensions, resolved, type Deck, type Slide } from './deck'
+  import type { DeckEditor } from './editor.svelte'
+  import { ensureSlideCSS, renderSlide } from './render'
+
+  let { editor, width, disabled = false, ontextarea }: {
+    editor: DeckEditor
+    width: number
+    disabled?: boolean
+    /** Reports the text field of the element being typed in, for the format bar. */
+    ontextarea?: (field: HTMLTextAreaElement | null) => void
+  } = $props()
+
+  ensureSlideCSS()
+  type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+  const handles: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
+
+  let editing = $state<string | null>(null)
+  let field = $state<HTMLTextAreaElement>()
+  let stage = $state<HTMLDivElement>()
+
+  // While a master is edited, its own elements are drawn on an empty slide of that layout.
+  const view = $derived.by((): { deck: Deck; slide: Slide } | null => {
+    const deck = editor.deck
+    if (editor.master) {
+      const master = deck.settings.masters[editor.master]
+      if (!master) return null
+      return {
+        deck: { ...deck, settings: { ...deck.settings, masters: { ...deck.settings.masters, [editor.master]: { ...master, elements: [] } } } },
+        slide: { id: 'master', layout: editor.master, notes: '', elements: master.elements.map(el => ({ ...el,
+          text: el.text || (el.placeholder ? placeholderLabel(el.placeholder) : el.text) })) },
+      }
+    }
+    const slide = editor.slide
+    return slide ? { deck, slide } : null
+  })
+  const size = $derived(dimensions(editor.deck.settings.size))
+  const scale = $derived(Math.max(0.05, width / size[0]))
+  // Resolved against the view's deck, so master editing sees the master's own geometry.
+  const elements = $derived(view ? resolved(view.deck, view.slide) : [])
+  const markup = $derived(view ? renderSlide(view.deck, view.slide, { media: 'live', ids: true }) : '')
+  const selected = $derived(elements.find(el => el.id === editor.selected && !el.master))
+  const editingElement = $derived(elements.find(el => el.id === editing))
+
+  function placeholderLabel(name: string) {
+    return { title: 'Title', subtitle: 'Subtitle', body: '- Body text', left: '- Left column', right: '- Right column' }[name] ?? name
+  }
+
+  $effect(() => {
+    // Leaving the slide or the element ends typing.
+    if (editing && !elements.some(el => el.id === editing)) stopEditing()
+  })
+
+  $effect(() => { ontextarea?.(editing ? field ?? null : null) })
+
+  function stopEditing() {
+    editing = null
+  }
+
+  export async function edit(id: string) {
+    const el = elements.find(item => item.id === id)
+    if (!el || disabled || !['text', 'shape', 'table'].includes(el.type)) return
+    editor.selected = id
+    editing = id
+    await tick()
+    if (el.type !== 'table') {
+      field?.focus()
+      field?.setSelectionRange(field.value.length, field.value.length)
+    } else stage?.querySelector<HTMLInputElement>('.cell-grid input')?.focus()
+  }
+
+  type Drag = { id: string; handle: Handle | 'move'; startX: number; startY: number; box: { x: number; y: number; w: number; h: number }; moved: boolean }
+  let drag: Drag | null = null
+
+  function pointerDown(event: PointerEvent) {
+    if (disabled || event.button !== 0) return
+    const target = event.target as HTMLElement
+    if (target.closest('textarea, input, button, audio, video, .cell-grid')) return
+    const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle as Handle | undefined
+    const hit = target.closest<HTMLElement>('[data-element]')
+    const id = handle ? editor.selected : hit && !hit.dataset.master ? hit.dataset.element ?? null : null
+    if (!id) {
+      editor.selected = null
+      stopEditing()
+      return
+    }
+    if (editing && editing !== id) stopEditing()
+    editor.selected = id
+    const el = elements.find(item => item.id === id)
+    if (!el || editing === id) return
+    drag = { id, handle: handle ?? 'move', startX: event.clientX, startY: event.clientY, box: { x: el.x, y: el.y, w: el.w, h: el.h }, moved: false }
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    stage?.focus({ preventScroll: true })
+    event.preventDefault()
+  }
+
+  function pointerMove(event: PointerEvent) {
+    if (!drag) return
+    const dx = (event.clientX - drag.startX) / scale
+    const dy = (event.clientY - drag.startY) / scale
+    if (!drag.moved && Math.hypot(dx, dy) < 2 / scale) return
+    drag.moved = true
+    let { x, y, w, h } = drag.box
+    const min = 12
+    if (drag.handle === 'move') {
+      x = Math.round(Math.max(-w + min, Math.min(size[0] - min, x + dx)))
+      y = Math.round(Math.max(-h + min, Math.min(size[1] - min, y + dy)))
+    } else {
+      if (drag.handle.includes('e')) w = Math.max(min, w + dx)
+      if (drag.handle.includes('s')) h = Math.max(min, h + dy)
+      if (drag.handle.includes('w')) { const nw = Math.max(min, w - dx); x += w - nw; w = nw }
+      if (drag.handle.includes('n')) { const nh = Math.max(min, h - dy); y += h - nh; h = nh }
+      ;[x, y, w, h] = [x, y, w, h].map(Math.round)
+    }
+    editor.updateElement(drag.id, { x, y, w, h }, 'geometry')
+  }
+
+  function pointerUp() { drag = null }
+
+  function doubleClick(event: MouseEvent) {
+    const hit = (event.target as HTMLElement).closest<HTMLElement>('[data-element]')
+    if (hit && !hit.dataset.master && hit.dataset.element) void edit(hit.dataset.element)
+  }
+
+  function cellInput(row: number, column: number, value: string) {
+    const el = editingElement
+    if (!el?.table) return
+    const table = el.table.map(cells => [...cells])
+    while (table[row].length <= column) table[row].push('')
+    table[row][column] = value
+    editor.updateElement(el.id, { table }, `cell-${row}-${column}`)
+  }
+
+  function editKeys(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      stopEditing()
+      stage?.focus({ preventScroll: true })
+    }
+  }
+
+  const px = (value: number) => value * scale + 'px'
+</script>
+
+<!-- The canvas: the rendered slide with a selection layer drawn over it. -->
+<div class="canvas-frame" style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>
+  <div class="stage" bind:this={stage} tabindex="-1" role="application" aria-label="Slide canvas" aria-roledescription="slide editor"
+    onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
+    <div class="slide-scale" style:transform={`scale(${scale})`}>{@html markup}</div>
+    {#each elements.filter(el => !el.master) as el (el.id)}
+      <div class="outline" class:selected={el.id === editor.selected} aria-hidden="true"
+        style:left={px(el.x)} style:top={px(el.y)} style:width={px(el.w)} style:height={px(el.h)}></div>
+    {/each}
+    {#if selected && editing !== selected.id && !disabled}
+      {#each handles as handle (handle)}
+        <span class="handle {handle}" data-handle={handle} aria-hidden="true"
+          style:left={px(selected.x + (handle.includes('w') ? 0 : handle.includes('e') ? selected.w : selected.w / 2))}
+          style:top={px(selected.y + (handle.includes('n') ? 0 : handle.includes('s') ? selected.h : selected.h / 2))}></span>
+      {/each}
+    {/if}
+    {#if editingElement && editingElement.type !== 'table'}
+      {@const style = editingElement.style ?? {}}
+      <textarea bind:this={field} class="text-edit" dir="auto" spellcheck="true" aria-label="Slide text"
+        style:left={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
+        style:font-size={(style.fontSize ?? 24) * scale + 'px'} style:font-weight={style.bold ? '700' : '400'}
+        style:font-style={style.italic ? 'italic' : 'normal'}
+        style:text-align={style.align === 'center' ? 'center' : style.align === 'end' ? 'end' : 'start'}
+        value={editingElement.text ?? ''} oninput={event => editor.updateElement(editingElement.id, { text: event.currentTarget.value }, 'text')}
+        onkeydown={editKeys} onblur={event => { if (!(event.relatedTarget as HTMLElement | null)?.closest('.format-bar')) stopEditing() }}></textarea>
+    {:else if editingElement?.table}
+      {@const rows = editingElement.table}
+      {@const columns = Math.max(1, ...rows.map(row => row.length))}
+      <div class="cell-grid" role="grid" aria-label="Table cells" onkeydown={editKeys} tabindex="-1"
+        style:left={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
+        style:grid-template-columns={`repeat(${columns}, minmax(0, 1fr))`}>
+        {#each rows as row, r (r)}
+          {#each Array.from({ length: columns }) as _, c (c)}
+            <input dir="auto" aria-label={`Row ${r + 1}, column ${c + 1}`} value={row[c] ?? ''} class:head={r === 0}
+              oninput={event => cellInput(r, c, event.currentTarget.value)} />
+          {/each}
+        {/each}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .canvas-frame { position: relative; flex: none; box-shadow: var(--paper-shadow); border-radius: 2px; }
+  .stage { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; direction: ltr; }
+  .slide-scale { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  .outline { position: absolute; pointer-events: none; outline: 1px dashed transparent; }
+  .stage:hover .outline { outline-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .outline.selected, .stage:hover .outline.selected { outline: 1.5px solid var(--accent); }
+  .handle {
+    position: absolute;
+    z-index: 2;
+    inline-size: 10px;
+    block-size: 10px;
+    margin: -5px 0 0 -5px;
+    border: 1.5px solid var(--accent);
+    border-radius: 2px;
+    background: var(--paper);
+  }
+  .handle.n, .handle.s { cursor: ns-resize; }
+  .handle.e, .handle.w { cursor: ew-resize; }
+  .handle.ne, .handle.sw { cursor: nesw-resize; }
+  .handle.nw, .handle.se { cursor: nwse-resize; }
+  .text-edit {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    margin: 0;
+    padding: .2em .35em;
+    border: 0;
+    border-radius: 0;
+    outline: 1.5px solid var(--accent);
+    background: color-mix(in srgb, var(--paper) 94%, transparent);
+    color: var(--ink);
+    font-family: var(--writing-font);
+    line-height: 1.25;
+    resize: none;
+    box-shadow: none;
+  }
+  .cell-grid {
+    position: absolute;
+    z-index: 3;
+    display: grid;
+    gap: 2px;
+    padding: 2px;
+    outline: 1.5px solid var(--accent);
+    background: var(--paper);
+    overflow: auto;
+  }
+  .cell-grid input { min-block-size: 0; block-size: 100%; padding: 2px 6px; font-family: var(--writing-font); }
+  .cell-grid input.head { font-weight: 700; }
+</style>

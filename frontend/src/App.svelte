@@ -32,6 +32,7 @@
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
+  import { kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let htmlView = $state(false)
@@ -88,6 +89,28 @@
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
+  const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
+  const deckStart = lazy(() => import('./lib/presentations/PresentationStart.svelte'))
+  $effect(() => {
+    if (workspaceMode.current === 'presentations') void deckStart.load().catch(loadFailed)
+  })
+  // A presentation opens in the slide workspace; the mode follows the open document.
+  const isDeck = $derived(editor.draft?.document.kind === 'presentation')
+  $effect(() => {
+    if (isDeck) void deckView.load().catch(loadFailed)
+  })
+  $effect(() => {
+    const kind = editor.draft?.document.kind
+    if (kind) untrack(() => { if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind)) })
+  })
+
+  /** Switching mode closes a document of another mode, saving it first. */
+  function changeMode(mode: WorkspaceMode) {
+    if (mode === workspaceMode.current) return
+    workspaceMode.set(mode)
+    pluginsOpen = false
+    if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(null)
+  }
   const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
   const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
   $effect(() => {
@@ -318,7 +341,7 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={goHome}
+    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} deck={isDeck} onmode={changeMode} onhome={goHome}
     onreview={() => { panel = 'conflict' }}
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
@@ -348,7 +371,7 @@
           {#if item.id === 'canvas'}
             <div class="canvas-column">
               <div class="canvas-stage" inert={pluginsOpen}>
-                <main class="writing-pane" bind:this={writingSurface} dir="ltr">
+                <main class="writing-pane" class:deck-pane={isDeck} bind:this={writingSurface} dir="ltr">
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -361,7 +384,15 @@
                       <button class="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</button>
                     </div>
                   {/if}
-                  {#if editor.draft}
+                  {#if editor.draft && isDeck}
+                    {@const document = editor.draft.document}
+                    {#key document.id}
+                      {#if deckView.component}
+                        <deckView.component {document} disabled={editor.locked || studio.switching || aiLocked}
+                          onsetup={openSetup} onexported={(file: { path: string; filename: string }) => { exported = file }} />
+                      {/if}
+                    {/key}
+                  {:else if editor.draft}
                     {@const document = editor.draft.document}
                     {#key document.id}
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
@@ -387,6 +418,8 @@
                         <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
                       {/if}
                     {/key}
+                  {:else if workspaceMode.current === 'presentations'}
+                    {#if deckStart.component}<deckStart.component />{/if}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
                       onimport={() => void importDocuments()} ontemplates={() => { panel = 'templates' }} />
@@ -454,6 +487,7 @@
   .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
+  .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
 
   /* AI presence on the page. A run holding the document shows a calm emerald
      halo; a whole-document read or write (when no paragraph can be named)
