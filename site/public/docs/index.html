@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Edzet Docs</title>
-  <meta name="description" content="Quick guide to getting started with Edzet: writing in Dhivehi and English, style registers, AI setup, plugins, and files.">
+  <meta name="description" content="Get started with Edzet: connect your AI CLI, use plugins and skills, export, and files.">
   <link rel="icon" type="image/png" href="/img/edzet-icon.png">
   <link rel="apple-touch-icon" href="/img/edzet-icon.png">
   <link rel="stylesheet" href="/style.css">
@@ -33,14 +33,14 @@
     <div class="docs-head">
       <p class="kicker">Guide</p>
       <h1>Edzet Docs</h1>
-      <p class="lead">Everything you need to start writing in Edzet 0.1.1. For full technical reference, see the <a href="https://github.com/fauzaanu/edzet#readme">README on GitHub</a>.</p>
+      <p class="lead">Edzet is a free, AI-first document studio for Dhivehi that runs on the AI CLIs you already have. This guide covers 0.1.1. For full technical reference, see the <a href="https://github.com/fauzaanu/edzet#readme">README on GitHub</a>.</p>
     </div>
 
     <nav class="toc" aria-label="On this page">
       <a href="#start">Getting started</a>
-      <a href="#writing">Writing &amp; export</a>
-      <a href="#ai">AI setup</a>
-      <a href="#plugins">Plugins &amp; skills</a>
+      <a href="#ai">Connect your AI CLI</a>
+      <a href="#plugins">Plugins &amp; Skills</a>
+      <a href="#export">Export</a>
       <a href="#files">Files &amp; MCP</a>
     </nav>
 
@@ -53,16 +53,8 @@
       <li>Open <strong>Settings</strong> to pick your installed system fonts for Dhivehi, English, and the interface, plus font size and line height. Edzet bundles no fonts.</li>
       </ol>
 
-      <h2 id="writing">Writing, registers &amp; export</h2>
-      <ul>
-      <li><strong>Natural direction:</strong> Paragraphs and titles automatically follow their script—Thaana runs right to left and English left to right. You can also set Auto, RTL, or LTR per document from the status bar.</li>
-      <li><strong>Style registers:</strong> Create and reuse style profiles for <strong>highest</strong> (<span lang="dv" dir="auto">އެންމެ މާތް</span>), <strong>formal</strong> (<span lang="dv" dir="auto">މާތް</span>), <strong>ordinary</strong> (<span lang="dv" dir="auto">އާދައިގެ</span>), and <strong>literary</strong> registers. Set a default for the workspace or override it per document.</li>
-      <li><strong>Templates &amp; history:</strong> Save any document as a reusable template, search across titles and body text, and preview or restore snapshots when you need an earlier version.</li>
-      <li><strong>Import &amp; export:</strong> Import PDF, DOC, DOCX, RTF, ODT, HTML, Markdown, and plain text. Export to PDF, DOCX, HTML, or Markdown, or print directly. Edzet also includes presentations and spreadsheets.</li>
-      </ul>
-
-      <h2 id="ai">AI setup</h2>
-      <p>Writing, organization, templates, media, plugins, and export all work offline. When you want AI help, Edzet connects to a coding CLI you are already signed in to, or an OpenRouter API key. Edzet does not ship its own model.</p>
+      <h2 id="ai">Connect your AI CLI</h2>
+      <p>Edzet runs a coding CLI you are already signed in to, in the background, so AI uses your existing subscription. No Edzet subscription, no extra bill. OpenRouter is optional.</p>
       <ul>
       <li><strong>Codex</strong> via <code>codex app-server</code> (supports workspace tools and image generation)</li>
       <li><strong>Claude Code</strong> via <code>claude</code> (supports workspace tools)</li>
@@ -75,6 +67,14 @@
       <h2 id="plugins">Plugins, HTML Design &amp; Agent Skills</h2>
       <p>Open <strong>Plugins Studio</strong> to toggle bundled plugins, install a plugin from GitHub, link a local folder, or press <strong>Build with AI</strong>. The bundled <strong>HTML Design</strong> plugin adds publication CSS, an HTML preview, and designed PDF export.</p>
       <p><strong>Agent Skills</strong> are <code>SKILL.md</code> guides that teach AI how to handle specific tasks. Bundled skills ship as plugins, and you can add your own in the app data <code>skills/</code> folder or inside a vault under <code>.edzet/skills/</code>. Use the Skills Manager in Chat to choose which enabled skills stay loaded for each conversation.</p>
+
+      <h2 id="export">Export &amp; writing tools</h2>
+      <ul>
+      <li><strong>Export:</strong> PDF, DOCX, HTML or Markdown, or print. Import PDF, DOC, DOCX, RTF, ODT, HTML, Markdown and plain text.</li>
+      <li><strong>Registers:</strong> style profiles for <strong>highest</strong> (<span lang="dv" dir="auto">އެންމެ މާތް</span>), <strong>formal</strong> (<span lang="dv" dir="auto">މާތް</span>), <strong>ordinary</strong> (<span lang="dv" dir="auto">އާދައިގެ</span>) and <strong>literary</strong>, applied to AI runs.</li>
+      <li><strong>Templates &amp; history:</strong> reusable templates, full-text search, snapshots you can restore.</li>
+      <li><strong>Also:</strong> presentations and spreadsheets.</li>
+      </ul>
 
       <h2 id="files">Files &amp; MCP</h2>
       <p>Every document is saved as a portable <code>.edzet</code> file—plain Markdown with YAML frontmatter—inside the folder you chose. Images and other media live in the vault's <code>assets/</code> folder, and unknown frontmatter keys are preserved.</p>
