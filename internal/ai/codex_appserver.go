@@ -16,10 +16,10 @@ import (
 	"edzet/internal/version"
 )
 
-// Every Codex run (chat, inline text and image) uses `codex app-server`, the
-// interface Codex documents for product integrations. It streams reply and
-// reasoning deltas, labels pre-tool narration as commentary, reports generated
-// images as items and interrupts a turn cleanly.
+// Codex chat and inline runs use `codex app-server`, the interface Codex
+// documents for product integrations. Unlike `codex exec --json`, it streams
+// reply and reasoning deltas, labels pre-tool narration as commentary and
+// interrupts a turn cleanly.
 
 const codexSetupTimeout = time.Minute
 
@@ -27,15 +27,11 @@ var errCodexTransport = errors.New("Codex app-server transport closed")
 
 // codexServerArgs keeps the user's Codex configuration, gives it full access
 // without approval prompts and adds Edzet's MCP server, with its bearer token
-// passed by environment variable name. A run without a grant, such as the
-// inline Image action, gets no Edzet server.
+// passed by environment variable name.
 func codexServerArgs(access Access) []string {
-	args := []string{"app-server", "--listen", "stdio://",
-		"-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`}
-	if access.URL == "" {
-		return args
-	}
-	return append(args, "-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL))
+	return []string{"app-server", "--listen", "stdio://",
+		"-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`,
+		"-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL)}
 }
 
 type codexRPCError struct {
@@ -78,16 +74,9 @@ type codexServer struct {
 }
 
 func startCodexServer(path, dir string, access Access, images *codexImages, stream *stream, alive func()) (*codexServer, error) {
-	args := codexServerArgs(access)
-	if images != nil && images.only {
-		args = append(args, "--enable", codexImageTool)
-	}
-	cmd := exec.Command(path, args...)
+	cmd := exec.Command(path, codexServerArgs(access)...)
 	cmd.Dir = dir
-	cmd.Env = childEnv()
-	if access.Token != "" {
-		cmd.Env = append(cmd.Env, "EDZET_MCP_TOKEN="+access.Token)
-	}
+	cmd.Env = append(childEnv(), "EDZET_MCP_TOKEN="+access.Token)
 	setProcessGroup(cmd)
 	stderr := &tailBuffer{limit: 4 << 10}
 	cmd.Stderr = stderr
@@ -304,8 +293,7 @@ func (c *codexServer) handle(message codexMessage) {
 			}
 		}
 	case "mcpServer/startupStatus/updated":
-		// An image-only run adds no server, so any edzet one is the user's.
-		if params.Name == "edzet" && params.Status == "failed" && !c.imageOnly() {
+		if params.Name == "edzet" && params.Status == "failed" {
 			c.violation = "Codex could not connect to Edzet's local tools"
 		}
 	case "error":
@@ -466,18 +454,7 @@ func codexInputs(input string, files []AttachedFile) []map[string]string {
 func executeCodex(ctx context.Context, path, dir string, access Access, req Request, input string, emit func(Event)) string {
 	stream := newStream("codex", access.Token, emit)
 	var images *codexImages
-	switch {
-	case req.SaveImage != nil:
-		// The inline Image action: the saved image is the whole reply, so the
-		// model's own text and session stay out of the run.
-		images = &codexImages{ctx: ctx, write: req.SaveImage, only: true, prompt: req.Prompt, emit: emit}
-		input = codexImagePrompt + "\n\n" + input
-		stream.emit = func(event Event) {
-			if event.Kind == "thinking" || event.Kind == "mcp" {
-				emit(event)
-			}
-		}
-	case req.ImageStore != nil:
+	if req.ImageStore != nil {
 		images = &codexImages{ctx: ctx, write: req.ImageStore, pending: map[string]string{}}
 		input = codexImageHint + "\n\n" + input
 	}
@@ -502,17 +479,12 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 		}
 		return server.setupFailure(err, false)
 	}
-	if !server.imageOnly() {
-		if problem := server.checkConfig(setupCtx); problem != "" {
-			return problem
-		}
+	if problem := server.checkConfig(setupCtx); problem != "" {
+		return problem
 	}
 	params := map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "danger-full-access"}
 	method := "thread/start"
-	if server.imageOnly() {
-		params["ephemeral"] = true
-	}
-	if req.SessionID != "" && !server.imageOnly() {
+	if req.SessionID != "" {
 		method = "thread/resume"
 		params["threadId"] = req.SessionID
 		params["excludeTurns"] = true
@@ -558,9 +530,6 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	err = server.wait(ctx)
 	if ctx.Err() != nil {
 		return ""
-	}
-	if server.imageOnly() {
-		return server.imageResult()
 	}
 	if server.violation != "" {
 		return server.violation

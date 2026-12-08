@@ -25,13 +25,10 @@ func TestHarnessFullAccess(t *testing.T) {
 			t.Errorf("Codex argument missing %q", want)
 		}
 	}
-	for _, args := range [][]string{codexServerArgs(access), codexServerArgs(Access{})} {
+	for _, args := range [][]string{codexServerArgs(access), codexImageCommand(nil)} {
 		if joined := strings.Join(args, " "); strings.Contains(joined, "--disable") || strings.Contains(joined, "read-only") || strings.Contains(joined, "--ignore") {
 			t.Fatalf("Codex is restricted: %s", joined)
 		}
-	}
-	if strings.Contains(strings.Join(codexServerArgs(Access{}), " "), "mcp_servers") {
-		t.Fatal("added an MCP server without a grant")
 	}
 	if strings.Contains(args, access.Token) || strings.Contains(args, "--model") {
 		t.Fatal("Codex args exposed token or overrode Default")

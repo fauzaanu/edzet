@@ -2,14 +2,63 @@ package ai
 
 import (
 	"context"
+	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"edzet/internal/vault"
 )
+
+func TestCodexImageOutput(t *testing.T) {
+	home := t.TempDir()
+	const thread = "01a21e23-a301-7a73-92e2-4e4ce6769d72"
+	dir := filepath.Join(home, ".codex", "generated_images", thread)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "exec-9378771e-06c9-4b9f-acf4-bd29abab9274.png")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var output codexImageOutput
+	output.consume([]byte(`{"type":"thread.started","thread_id":"../../unattached"}`))
+	output.consume([]byte(`{"type":"turn.completed"}`))
+	if output.png(home) != "" {
+		t.Fatal("accepted a non-UUID thread path")
+	}
+	output = codexImageOutput{}
+	output.consume([]byte(`{"type":"thread.started","thread_id":"` + thread + `"}`))
+	output.consume([]byte(`{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Generated one image."}}`))
+	if output.png(home) != "" {
+		t.Fatal("accepted an unfinished turn")
+	}
+	output.consume([]byte(`{"type":"turn.completed","usage":{"input_tokens":123,"cached_input_tokens":0,"output_tokens":15}}`))
+	if output.png(home) == "" {
+		t.Fatal("did not find the PNG produced for the reported thread")
+	}
+	other := filepath.Join(t.TempDir(), "other.png")
+	if err := os.Rename(path, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if output.png(home) != "" {
+		t.Fatal("read a symlink outside the generated-image directory")
+	}
+}
 
 func TestLiveCodexImagine(t *testing.T) {
 	if os.Getenv("EDZET_TEST_LIVE_CODEX_IMAGE") != "1" {

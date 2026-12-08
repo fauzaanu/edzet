@@ -40,9 +40,10 @@ type Run struct {
 }
 
 type streamPart struct {
-	Type     string `json:"type"`
-	Text     string `json:"text"`
-	Thinking string `json:"thinking"`
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Thinking  string `json:"thinking"`
+	TextDelta string `json:"text_delta"`
 }
 
 // providerErrorLimit bounds provider error text shown in a failed run.
@@ -82,16 +83,37 @@ func (s *stream) consume(line []byte) {
 	var e struct {
 		Type      string          `json:"type"`
 		Subtype   string          `json:"subtype"`
+		ThreadID  string          `json:"thread_id"`
 		SessionID string          `json:"session_id"`
 		Parent    string          `json:"parent_tool_use_id"`
+		Item      streamPart      `json:"item"`
 		Error     json.RawMessage `json:"error"`
 		Message   json.RawMessage `json:"message"`
 	}
 	if json.Unmarshal(line, &e) != nil {
 		return
 	}
-	s.setSession(e.SessionID)
-	if s.harness == "claude" {
+	s.setSession(cmp.Or(e.ThreadID, e.SessionID))
+	switch s.harness {
+	case "codex":
+		// codex exec JSONL. Edzet uses it only for image generation.
+		switch e.Type {
+		case "error":
+			// A retried stream error is not fatal by itself. Keep its text in
+			// case the turn then fails.
+			s.problem = cmp.Or(jsonText(e.Message), s.problem)
+		case "turn.failed":
+			s.failed = true
+			s.problem = cmp.Or(jsonText(e.Error), s.problem)
+		case "item.started", "item.updated", "item.completed":
+			switch e.Item.Type {
+			case "reasoning":
+				s.updateThinking(e.Item.Text, e.Item.TextDelta)
+			case "agent_message", "message":
+				s.updateReply(e.Item.Text, e.Item.TextDelta)
+			}
+		}
+	case "claude":
 		s.consumeClaude(e.Type, e.Subtype, e.Parent, line)
 	}
 }
