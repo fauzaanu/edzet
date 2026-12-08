@@ -302,6 +302,8 @@ export enum SettingKey {
     $zero = "",
 
     SettingFontFamily = "fontFamily",
+    SettingDhivehiFontFamily = "dhivehiFontFamily",
+    SettingEnglishFontFamily = "englishFontFamily",
     SettingUIFontFamily = "uiFontFamily",
     SettingCustomFonts = "customFonts",
     SettingFontSize = "fontSize",
@@ -350,6 +352,12 @@ export interface StyleProfile {
     "name": string;
     "register": Register;
     "instructions": string;
+}
+
+export interface SystemFont {
+    "family": string;
+    "thaana": boolean;
+    "latin": boolean;
 }
 
 export interface Template {

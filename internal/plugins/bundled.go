@@ -105,7 +105,14 @@ func (s *bundledSet) files(id string) []PluginFile {
 		return result
 	}
 	_ = fs.WalkDir(s.roots[id], ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil {
+			return nil
+		}
+		// Skills are listed by the skills catalog, not as plugin source.
+		if entry.IsDir() {
+			if name == skillsDirectory {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {

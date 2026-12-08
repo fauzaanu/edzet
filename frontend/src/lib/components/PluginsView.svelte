@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    FolderPlus, Gauge, Icon, ListTree, MessageSquareQuote, Palette, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
+    BookOpen, Blocks, FolderKanban, FolderPlus, Gauge, Languages, PenLine, Icon, ListTree, MessageSquareQuote, Palette, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick } from 'svelte'
@@ -69,7 +69,8 @@
     ['path', { d: 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4' }],
     ['path', { d: 'M9 18c-4.51 2-5-2-7-2' }],
   ]
-  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree, 'html-design': Palette } as const
+  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree, 'html-design': Palette,
+    'dhivehi-thaana': Languages, 'plugin-builder': Blocks, 'workspace-organizer': FolderKanban, 'writing-assistant': PenLine } as const
   const glyphOf = (plugin: PluginInfo) =>
     glyphs[plugin.id as keyof typeof glyphs] ?? (plugin.source === SourceKind.SourceCustom ? Sparkles : Puzzle)
 
@@ -409,6 +410,12 @@
                     <span class="source" title={from}>
                       {#if plugin.author}<bdi>{plugin.author}</bdi><span class="sep" aria-hidden="true">·</span>{/if}{t(sourceLabels[plugin.source])}
                     </span>
+                    {#if plugin.skills?.length}
+                      <span class="skills-note" title={'Skills: ' + plugin.skills.join(', ')}>
+                        <BookOpen size={12} strokeWidth={2} aria-hidden="true" />
+                        {plugin.skills.length === 1 ? 'Skill: ' + plugin.skills[0] : plugin.skills.length + ' skills'}
+                      </span>
+                    {/if}
                     {#if adds.length}
                       <span class="chips" aria-label={t('pluginCapabilities')}>
                         {#each adds as item (item.label)}<span class="pill chip" title={item.title}>{item.label}</span>{/each}
@@ -671,6 +678,7 @@
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
+  .skills-note { display: inline-flex; align-items: center; gap: 4px; color: var(--quiet); font-size: var(--fs-11); }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 3px; min-inline-size: 0; }
   .source { display: inline-flex; align-items: center; gap: 6px; color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
   .sep { color: var(--field-line); }

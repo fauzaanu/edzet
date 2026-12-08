@@ -2,22 +2,21 @@
   import { tick, type Snippet } from 'svelte'
   import {
     ChevronLeft, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
-    Sparkles, Sun, Trash2, Type, Upload,
+    Sparkles, Sun, Trash2,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
   import { workspace, type MediaItem } from '../api/workspace'
   import { useModal } from '../components/Modal.svelte'
-  import { fonts, importedFonts, uiFonts, validFontName } from '../editor/fonts.svelte'
+  import FontPicker from '../components/FontPicker.svelte'
   import { encodeMediaPath } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { t, type Message } from '../i18n.svelte'
+  import { t } from '../i18n.svelte'
 
   const sections = [
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'editor', label: 'Editor', icon: PenLine },
-    { id: 'fonts', label: 'Fonts', icon: Type },
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'skills', label: 'Skills', icon: Sparkles },
   ] as const
@@ -69,17 +68,8 @@
     }
   }
 
-  let adding = $state(false)
-  let importing = $state(false)
-  let customName = $state('')
-  let fontError = $state<Message>()
-  let nameInput = $state<HTMLInputElement>()
-  let picker = $state<HTMLInputElement>()
-  const busy = $derived(settings.saving || importing)
-  const added = $derived([...new Set([...settings.appearance.customFonts, ...importedFonts.names])])
-  const editorChoices = $derived([...new Set([...fonts, ...added, settings.appearance.fontFamily])])
-  const uiChoices = $derived([...new Set([...uiFonts, ...added, settings.uiFont])])
-  const label = (font: string) => font === 'system-ui' ? t('system') : font
+  const busy = $derived(settings.saving)
+  void settings.loadSystemFonts(false)
 
   let mediaItems = $state<MediaItem[]>([])
   let mediaLoading = $state(false)
@@ -123,6 +113,7 @@
   function skillSourceLabel(source: SkillSource) {
     if (source === SkillSource.SourceUser) return 'User'
     if (source === SkillSource.SourceVault) return 'Vault'
+    if (source === SkillSource.SourcePlugin) return 'Plugin'
     return 'Built-in'
   }
 
@@ -333,50 +324,6 @@
     return count + ' ' + word + (count === 1 ? '' : 's')
   }
 
-  async function showAdd() {
-    adding = true
-    await tick()
-    nameInput?.focus()
-  }
-
-  async function addName(event: SubmitEvent) {
-    event.preventDefault()
-    if (busy) return
-    const name = customName.trim()
-    if (!validFontName(name)) {
-      fontError = 'invalidFontName'
-      return
-    }
-    const existing = editorChoices.find(font => font.toLowerCase() === name.toLowerCase())
-    const customFonts = settings.preferences.customFonts
-    if (!existing && customFonts.length >= 100) {
-      fontError = 'tooManyFonts'
-      return
-    }
-    fontError = undefined
-    if (await settings.save(existing ? { fontFamily: existing } : { fontFamily: name, customFonts: [...customFonts, name] })) {
-      customName = ''
-      adding = false
-    }
-  }
-
-  async function importFile() {
-    if (!picker) return
-    const file = picker.files?.[0]
-    picker.value = ''
-    if (!file || importing) return
-    importing = true
-    fontError = undefined
-    try {
-      const fontFamily = await importedFonts.add(file, editorChoices)
-      await settings.save({ fontFamily })
-    } catch {
-      fontError = 'fontImportError'
-    } finally {
-      importing = false
-    }
-  }
-
   function nudge(key: Metric, min: number, max: number, amount: number) {
     if (busy) return
     const value = Math.round((settings.appearance[key] + amount) * 100) / 100
@@ -452,35 +399,37 @@
               {/each}
             </div>
           </div>
-          <label class="setting-row">
-            <span class="setting-label">Interface font</span>
-            <select value={settings.uiFont} aria-disabled={busy}
-              onchange={event => {
-                const select = event.currentTarget
-                if (busy) select.value = settings.uiFont
-                else void settings.setUIFont(select.value)
-              }}>
-              {#each uiChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
-            </select>
-          </label>
+          <div class="setting-row">
+            <span class="setting-label">{t('interfaceFont')}</span>
+            <FontPicker label={t('interfaceFont')} value={settings.uiFont === 'system-ui' ? '' : settings.uiFont}
+              fonts={settings.systemFonts} filter="all" automaticLabel={t('system')} loading={settings.fontsLoading}
+              disabled={busy} onchange={font => void settings.setUIFont(font || 'system-ui')} />
+          </div>
         </div>
       </section>
     {:else if section === 'editor'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
-        {@render paneHead('Editor')}
-        <p class="helper">Typeface and rhythm for the writing canvas.</p>
+        {#snippet fontActions()}
+          <button type="button" class="ghost icon" title={t('refreshFonts')} aria-label={t('refreshFonts')}
+            aria-disabled={settings.fontsLoading} onclick={() => void settings.loadSystemFonts(true)}>
+            <RefreshCw size={13} strokeWidth={1.75} /></button>
+        {/snippet}
+        {@render paneHead('Editor', fontActions)}
+        <p class="helper">Installed system fonts for the writing canvas. English text uses the English font; Thaana uses the Dhivehi font.</p>
+        {#if settings.fontsError}<p class="error" role="alert">{settings.fontsError}</p>{/if}
         <div class="rows">
-          <label class="setting-row">
-            <span class="setting-label">Editor font</span>
-            <select value={settings.appearance.fontFamily} aria-disabled={busy}
-              onchange={event => {
-                const select = event.currentTarget
-                if (busy) select.value = settings.appearance.fontFamily
-                else void settings.save({ fontFamily: select.value })
-              }}>
-              {#each editorChoices as font (font)}<option value={font}>{label(font)}</option>{/each}
-            </select>
-          </label>
+          <div class="setting-row">
+            <span class="setting-label">{t('dhivehiFont')}</span>
+            <FontPicker label={t('dhivehiFont')} value={settings.appearance.dhivehiFontFamily}
+              fonts={settings.systemFonts} filter="thaana" automaticLabel={t('automatic')} loading={settings.fontsLoading}
+              disabled={busy} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">{t('englishFont')}</span>
+            <FontPicker label={t('englishFont')} value={settings.appearance.englishFontFamily}
+              fonts={settings.systemFonts} filter="latin" automaticLabel={t('automatic')} loading={settings.fontsLoading}
+              disabled={busy} onchange={font => void settings.save({ englishFontFamily: font })} />
+          </div>
           {#each metrics as { key, min, max, step } (key)}
             {@render stepperRow(key, min, max, step)}
           {/each}
@@ -489,35 +438,6 @@
         <p class="type-sample" dir="auto" aria-label="Font preview">
           The quick brown fox · ދިވެހި ބަސް ލިޔުމަށް
         </p>
-      </section>
-    {:else if section === 'fonts'}
-      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
-        {#snippet fontActions()}
-          <button type="button" class="sm" aria-expanded={adding} onclick={() => {
-            if (adding) adding = false
-            else void showAdd()
-          }}><Plus size={14} strokeWidth={1.75} />{t('addFont')}</button>
-          <input type="file" hidden accept=".ttf,.otf,.woff2,.woff" bind:this={picker} onchange={() => void importFile()} />
-          <button type="button" class="sm" aria-disabled={busy}
-            onclick={() => { if (!busy) picker?.click() }}><Upload size={14} strokeWidth={1.75} />{t('importFont')}</button>
-        {/snippet}
-        {@render paneHead('Fonts', fontActions)}
-        <p class="helper">Add an installed font by name, or import a TTF, OTF or WOFF2 file.</p>
-        {#if adding}
-          <form class="add-font" onsubmit={addName}>
-            <input bind:this={nameInput} dir="auto" aria-label={t('installedFont')} placeholder={t('installedFont')} bind:value={customName} required />
-            <button type="submit" class="primary" disabled={!customName.trim() || busy}>{t('add')}</button>
-          </form>
-        {/if}
-        <h4 class="group-title">Added fonts</h4>
-        {#if added.length}
-          <ul class="font-list">
-            {#each added as font (font)}<li style:font-family={'"' + font + '"'}>{font}</li>{/each}
-          </ul>
-        {:else}
-          <p class="empty">No custom fonts yet.</p>
-        {/if}
-        {#if fontError}<p class="error" role="alert">{t(fontError)}</p>{/if}
       </section>
     {:else if section === 'media'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
@@ -630,6 +550,7 @@
                     <span class="skill-title">
                       <span class="skill-name" dir="ltr">{skill.name}</span>
                       <span class={['pill', skillSourceTone(skill.source)]}>{skillSourceLabel(skill.source)}</span>
+                      {#if skill.owner}<span class="skill-owner" dir="auto">from {skill.owner}</span>{/if}
                     </span>
                     <span class="skill-desc" dir="auto">{skill.description}</span>
                   </button>
@@ -675,6 +596,7 @@
               <div class="detail-title">
                 <code class="detail-name" dir="ltr">{activeSkill.skill.name}/{activeSkill.skill.filename || 'SKILL.md'}</code>
                 <span class={['pill', skillSourceTone(activeInfo.source)]}>{skillSourceLabel(activeInfo.source)}</span>
+                {#if activeInfo.owner}<span class="skill-owner" dir="auto">from {activeInfo.owner}</span>{/if}
               </div>
               <button type="button" class="switch" role="switch" aria-checked={activeInfo.enabled} disabled={skillsBusy}
                 title={activeInfo.enabled ? 'Disable skill' : 'Enable skill'}
@@ -807,7 +729,7 @@
     font-weight: 400;
   }
   .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
-  .setting-row > select, .setting-row > .segmented, .setting-row > .stepper { justify-self: stretch; }
+  .setting-row > .segmented, .setting-row > .stepper { justify-self: stretch; }
   .setting-label { color: var(--ink); font-size: var(--fs-control); font-weight: 400; }
   .segmented {
     display: grid;
@@ -849,10 +771,7 @@
     overflow-wrap: anywhere;
   }
 
-  .add-font { display: flex; align-items: center; gap: 6px; margin-block-end: 4px; }
-  .add-font input { flex: 1; }
-  .font-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .font-list li { padding: 4px 10px; border-radius: var(--r-chip); background: var(--surface); font-size: var(--fs-13); }
+  .skill-owner { color: var(--muted); font-size: var(--fs-11); }
 
   .summary {
     display: flex;

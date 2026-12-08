@@ -50,7 +50,7 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 		}
 		id, name, _ := strings.Cut(rest, "/")
 		mime, typed := assetTypes[strings.ToLower(path.Ext(name))]
-		if !ValidID(id) || !typed || !validAssetPath(name) {
+		if !ValidID(id) || !typed || !validAssetPath(name) || skillAsset(name) {
 			http.NotFound(w, r)
 			return
 		}

@@ -32,12 +32,12 @@ type SourceKind string
 // hides all of that and keeps the saved designs.
 const HTMLDesign = "html-design"
 
-// HTMLDesignSkill is the bundled Agent Skill that belongs to HTML Design.
-const HTMLDesignSkill = "document-designer"
-
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
-var enabledByDefault = map[string]bool{HTMLDesign: true}
+var enabledByDefault = map[string]bool{
+	HTMLDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
+	"workspace-organizer": true, "writing-assistant": true,
+}
 
 const (
 	// SourceBundled plugins ship inside the Edzet binary and cannot be
@@ -77,6 +77,8 @@ type Plugin struct {
 	// Revision increases on every update or reload and busts the webview's
 	// module cache.
 	Revision int `json:"revision"`
+	// Skills names the Agent Skills the plugin ships. It is not persisted.
+	Skills []string `json:"skills,omitempty"`
 	// Error reports a manifest that can no longer be loaded. It is not persisted.
 	Error string `json:"error"`
 }
@@ -168,7 +170,7 @@ func (m *Manager) load() error {
 		if !ValidID(item.Plugin.ID) || m.find(item.Plugin.ID) >= 0 || !m.validRecord(item.Plugin) {
 			continue
 		}
-		item.Plugin.Error = ""
+		item.Plugin.Error, item.Plugin.Skills = "", nil
 		m.records = append(m.records, item)
 	}
 	for _, id := range m.bundled.list() {
@@ -201,7 +203,7 @@ func (m *Manager) save() error {
 	}
 	file := registryFile{Version: 1, Plugins: make([]record, len(m.records))}
 	for i, item := range m.records {
-		item.Plugin.Error = ""
+		item.Plugin.Error, item.Plugin.Skills = "", nil
 		file.Plugins[i] = item
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
@@ -369,6 +371,7 @@ func (m *Manager) view(plugin Plugin) Plugin {
 		plugin.Error = "the plugin folder now declares a different id: " + manifest.ID
 	default:
 		plugin.apply(manifest)
+		plugin.Skills = m.shippedSkills(plugin)
 	}
 	if plugin.Styles == nil {
 		plugin.Styles = []string{}
@@ -454,6 +457,7 @@ func (m *Manager) AddLocal(folder string) (Plugin, error) {
 		return Plugin{}, err
 	}
 	m.notify("add", plugin.ID)
+	plugin.Skills = m.shippedSkills(plugin)
 	return plugin, nil
 }
 
@@ -551,6 +555,7 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 		return Plugin{}, err
 	}
 	m.notify("update", id)
+	plugin.Skills = m.shippedSkills(plugin)
 	return plugin, nil
 }
 

@@ -102,6 +102,8 @@ func runDesktop() error {
 	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(plugins.Changed, event)
+			// Plugins ship skills, so any registry change can change the catalog.
+			desktopApp.Event.Emit(skills.Changed, skills.ChangedEvent{Operation: "plugins"})
 		}
 	})
 	// A plugin tool called over MCP runs in the webview, where plugins live.
@@ -115,11 +117,11 @@ func runDesktop() error {
 			desktopApp.Event.Emit(skills.Changed, event)
 		}
 	})
-	// HTML Design and its skill exist only while the html-design plugin is on.
+	// HTML Design exists only while its plugin is on, and a plugin's skills only
+	// while that plugin is on.
 	domain.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
-	skillsManager.SetHidden(func(name string) bool {
-		return name == plugins.HTMLDesignSkill && !pluginManager.HTMLDesignEnabled()
-	})
+	skillsManager.SetOwnerEnabled(pluginManager.IsEnabled)
+	skillsManager.SetPluginSkills(pluginManager.PluginSkills)
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)
 	if err != nil {
 		_ = workspace.Close()

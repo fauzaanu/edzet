@@ -15,7 +15,7 @@ import (
 	"edzet/internal/model"
 )
 
-var starterPlugins = []string{"callouts", "editorial-theme", "html-design", "reading-stats", "toc-generator"}
+var starterPlugins = []string{"callouts", "dhivehi-thaana", "editorial-theme", "html-design", "plugin-builder", "reading-stats", "toc-generator", "workspace-organizer", "writing-assistant"}
 
 func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -70,7 +70,7 @@ func TestBundledPluginsStartDisabledAndCannotBeChanged(t *testing.T) {
 		t.Fatalf("listed: %+v, %v", listed, err)
 	}
 	for i, plugin := range listed {
-		if plugin.ID != starterPlugins[i] || plugin.Source != SourceBundled || plugin.Enabled != (plugin.ID == HTMLDesign) || plugin.Path != "" ||
+		if plugin.ID != starterPlugins[i] || plugin.Source != SourceBundled || plugin.Enabled != enabledByDefault[plugin.ID] || plugin.Path != "" ||
 			plugin.Error != "" || plugin.Name == "" || plugin.Version == "" {
 			t.Errorf("built-in plugin %d: %+v", i, plugin)
 		}

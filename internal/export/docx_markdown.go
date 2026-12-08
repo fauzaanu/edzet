@@ -14,6 +14,7 @@ import (
 type wordMarkdown struct {
 	vaultMedia bool
 	docRTL     bool
+	typography Typography
 	out        *bytes.Buffer
 	source     []byte
 	lists      []wordList
@@ -41,11 +42,15 @@ type wordRunStyle struct {
 	bold, italic       bool
 	strike, code, link bool
 	highlight          bool
+	typography         Typography
 }
 
 func (w *wordMarkdown) write(body string) {
 	w.source = []byte(body)
-	w.blocks(parseMarkdown(w.source), wordBlockStyle{docRTL: w.docRTL})
+	w.blocks(parseMarkdown(w.source), wordBlockStyle{
+		wordRunStyle: wordRunStyle{typography: w.typography},
+		docRTL:       w.docRTL,
+	})
 }
 
 func (w *wordMarkdown) blocks(parent ast.Node, style wordBlockStyle) {

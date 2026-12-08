@@ -5,7 +5,6 @@
   import ProviderIcon from './lib/components/ProviderIcon.svelte'
   import type { HarnessId } from './lib/ai/providers'
   import { presence } from './lib/stores/presence.svelte'
-  import { importedFonts } from './lib/editor/fonts.svelte'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
@@ -139,7 +138,6 @@
       }
     } catch { /* New reading positions will replace invalid storage. */ }
     window.addEventListener('pagehide', savePosition)
-    void importedFonts.load().catch(() => undefined)
     void exportPlatform().then(value => { platform = value }).catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()

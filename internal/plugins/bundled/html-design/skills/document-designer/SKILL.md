@@ -9,7 +9,7 @@ Use these rules when authoring or refining publication CSS (`htmlCss` on a docum
 
 ## Safety & Self-Containment
 - Return self-contained CSS only (no HTML tags, no `<script>`, no `@import`, no external `url(...)` assets, no CSS escape sequences).
-- Use local font stacks (`MV Faseyha`, `Faruma`, `Noto Sans Thaana`, system sans/serif/monospace), CSS colors, borders, gradients, spacing, and typography.
+- Use the writing font (`var(--writing-font)`, the user's chosen system Dhivehi and English fonts) or system sans/serif/monospace stacks, CSS colors, borders, gradients, spacing, and typography.
 
 ## Edzet Export DOM Structure
 Target the semantic HTML emitted by Edzet exports:

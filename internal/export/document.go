@@ -8,13 +8,37 @@ import (
 	"edzet/internal/vault"
 )
 
-const (
-	fontStack = "'MV Faseyha', Faruma, 'Noto Sans Thaana', system-ui, sans-serif"
-)
+// Typography holds optional writing font overrides; empty strings use automatic defaults.
+type Typography struct {
+	Dhivehi string
+	English string
+}
+
+// Stack returns the CSS font-family stack for the writing font.
+func (t Typography) Stack() string {
+	var parts []string
+	if name := strings.TrimSpace(t.English); name != "" {
+		parts = append(parts, quoteCSSFont(name))
+	}
+	parts = append(parts, "system-ui", "-apple-system", `"Segoe UI"`)
+	if name := strings.TrimSpace(t.Dhivehi); name != "" {
+		parts = append(parts, quoteCSSFont(name))
+	} else {
+		parts = append(parts, `"MV Faseyha"`, `"Faruma"`, `"Noto Sans Thaana"`)
+	}
+	parts = append(parts, "sans-serif")
+	return strings.Join(parts, ", ")
+}
+
+func quoteCSSFont(name string) string {
+	cleaned := strings.NewReplacer(`"`, "", `;`, "", `{`, "", `}`, "", `<`, "", `>`, "", `'`, "", `\`, "").Replace(name)
+	return `"` + strings.TrimSpace(cleaned) + `"`
+}
 
 type Document struct {
 	Media         *vault.Disk
 	HTMLCSS       *string
+	Typography    Typography
 	Title         string
 	Language      string
 	Direction     string

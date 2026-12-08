@@ -212,7 +212,7 @@ func TestHiddenBundledSkillLeavesEverySurface(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(dir, nil, nil)
 	off := true
-	m.SetHidden(func(name string) bool { return off && name == "document-designer" })
+	m.SetOwnerEnabled(func(owner string) bool { return !off || owner != "html-design" })
 	list, err := m.EnabledSkills()
 	if err != nil {
 		t.Fatal(err)

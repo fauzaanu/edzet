@@ -13,8 +13,9 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 <style>
+  :root { --writing-font: {{.WritingFont}}; }
   @page { size: A4; }
-  body { font-family: ` + fontStack + `; font-size: 12pt; line-height: 1.8; margin: 0 auto; max-width: 44rem; }
+  body { font-family: var(--writing-font); font-size: 12pt; line-height: 1.8; margin: 0 auto; max-width: 44rem; }
   main { padding-inline: 1rem; overflow-wrap: anywhere; }
   h1, h2 { line-height: 1.4; break-after: avoid; }
   h1 { font-size: 1.65em; }
@@ -73,9 +74,15 @@ func HTML(d Document) ([]byte, error) {
 	}
 	data := struct {
 		Document
-		Blocks    []htmlBlock
-		CustomCSS template.CSS
-	}{Document: d, Blocks: make([]htmlBlock, 0, len(d.Blocks)), CustomCSS: template.CSS(css)}
+		Blocks      []htmlBlock
+		CustomCSS   template.CSS
+		WritingFont template.CSS
+	}{
+		Document:    d,
+		Blocks:      make([]htmlBlock, 0, len(d.Blocks)),
+		CustomCSS:   template.CSS(css),
+		WritingFont: template.CSS(d.Typography.Stack()),
+	}
 	for _, block := range d.Blocks {
 		entry := htmlBlock{Block: block}
 		if block.Heading == 0 && !block.Closing {

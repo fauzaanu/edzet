@@ -10,6 +10,20 @@ export interface SkillsChange {
   name?: string
 }
 
+const sourceLabels: Record<string, string> = {
+  [SkillSource.SourceBundled]: 'Bundled',
+  [SkillSource.SourcePlugin]: 'Plugin',
+  [SkillSource.SourceUser]: 'User',
+  [SkillSource.SourceVault]: 'Vault',
+}
+
+/** A short text label for where a skill comes from, such as `Plugin · html-design`. */
+export function skillSourceLabel(skill: Pick<Skill, 'source' | 'owner'>): string {
+  const label = sourceLabels[skill.source] ?? 'Skill'
+  const owned = skill.source === SkillSource.SourceBundled || skill.source === SkillSource.SourcePlugin
+  return owned && skill.owner ? `Plugin · ${skill.owner}` : label
+}
+
 export function onSkillsChanged(listener: (change: SkillsChange) => void) {
   return Events.On('skills:changed', event => listener((event?.data ?? {}) as SkillsChange))
 }

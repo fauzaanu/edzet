@@ -24,7 +24,7 @@ func TestWritingFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, term := range []string{`lang="dv" dir="rtl"`, `dir="auto"`, `class="official"`, "MV Faseyha", "&lt;script&gt;", "ޝުކުރިއްޔާ", "English"} {
+	for _, term := range []string{`lang="dv" dir="rtl"`, `dir="auto"`, `class="official"`, "--writing-font:", "var(--writing-font)", "MV Faseyha", "&lt;script&gt;", "ޝުކުރިއްޔާ", "English"} {
 		if !bytes.Contains(html, []byte(term)) {
 			t.Errorf("HTML missing %q", term)
 		}
@@ -343,4 +343,51 @@ func TestExplicitDocumentDirectionExports(t *testing.T) {
 	requireMarkup(t, numberingXML, []string{`w:lvlJc w:val="left"`, `w:left="720"`}, []string{`w:lvlJc w:val="right"`})
 	documentXML := readWordPart(t, archive, "word/document.xml")
 	requireMarkup(t, documentXML, []string{`<w:jc w:val="left"/>`}, []string{`<w:bidiVisual/>`})
+}
+
+func TestTypographyExports(t *testing.T) {
+	// Automatic defaults.
+	auto := Typography{}
+	wantAuto := `system-ui, -apple-system, "Segoe UI", "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif`
+	if got := auto.Stack(); got != wantAuto {
+		t.Fatalf("auto.Stack() = %q, want %q", got, wantAuto)
+	}
+
+	// Custom Dhivehi & English fonts (including XML special char "&").
+	d := FromSnapshot(model.DocumentSnapshot{
+		Kind:  model.DocumentNote,
+		Title: "Typography Test",
+		Body:  "ދިވެހި English `code`",
+	})
+	d.Typography = Typography{
+		Dhivehi: "A_Waheed",
+		English: "Inter & Serif",
+	}
+	wantCustom := `"Inter & Serif", system-ui, -apple-system, "Segoe UI", "A_Waheed", sans-serif`
+	if got := d.Typography.Stack(); got != wantCustom {
+		t.Fatalf("custom.Stack() = %q, want %q", got, wantCustom)
+	}
+
+	html, err := Render(t.Context(), d, model.ExportHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, string(html), []string{
+		`--writing-font: "Inter & Serif", system-ui, -apple-system, "Segoe UI", "A_Waheed", sans-serif;`,
+		`font-family: var(--writing-font);`,
+	}, []string{"Edzet MV Faseyha"})
+
+	docx, err := Render(t.Context(), d, model.ExportDOCX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(docx), int64(len(docx)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	documentXML := readWordPart(t, archive, "word/document.xml")
+	requireMarkup(t, documentXML, []string{
+		`w:ascii="Inter &amp; Serif" w:hAnsi="Inter &amp; Serif" w:cs="A_Waheed"`,
+		`w:ascii="Menlo" w:hAnsi="Menlo" w:cs="MV Faseyha"`,
+	}, nil)
 }

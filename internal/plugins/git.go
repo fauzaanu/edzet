@@ -99,6 +99,7 @@ func (m *Manager) InstallFromGitHub(ctx context.Context, repo, ref string) (Plug
 		return Plugin{}, err
 	}
 	m.notify("install", plugin.ID)
+	plugin.Skills = m.shippedSkills(plugin)
 	return plugin, nil
 }
 

@@ -16,6 +16,11 @@ export interface Skill {
     "allowedTools"?: string[] | null;
     "hasReferences": boolean;
     "filename"?: string;
+
+    /**
+     * Owner is the plugin that ships a bundled or plugin skill.
+     */
+    "owner"?: string;
 }
 
 /**
@@ -48,4 +53,9 @@ export enum Source {
     SourceBundled = "bundled",
     SourceUser = "user",
     SourceVault = "vault",
+
+    /**
+     * SourcePlugin skills ship inside an installed (not bundled) plugin.
+     */
+    SourcePlugin = "plugin",
 };

@@ -254,6 +254,14 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 	}
 	_, err = s.UpdateSetting(ctx, model.SettingFontSize, json.RawMessage(`24`), 0)
 	wantError(t, model.ErrConflict, err)
+	if _, err := s.UpdateSetting(ctx, model.SettingDhivehiFontFamily, json.RawMessage(`"A_Waheed"`), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateSetting(ctx, model.SettingEnglishFontFamily, json.RawMessage(`""`), 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.UpdateSetting(ctx, model.SettingDhivehiFontFamily, json.RawMessage(`"Bad;Font"`), 1)
+	wantError(t, model.ErrValidation, err)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -272,6 +280,20 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 	setting, err := reopened.GetSetting(ctx, model.SettingFontSize)
 	if err != nil || setting.Version != 1 || string(setting.Value) != "22" {
 		t.Fatalf("reopened setting = %+v, err = %v", setting, err)
+	}
+	listed, err := reopened.ListSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listedByKey := make(map[model.SettingKey]model.Setting, len(listed))
+	for _, item := range listed {
+		listedByKey[item.Key] = item
+	}
+	if dv := listedByKey[model.SettingDhivehiFontFamily]; string(dv.Value) != `"A_Waheed"` || dv.Version != 1 {
+		t.Fatalf("dhivehiFontFamily = %+v", dv)
+	}
+	if en := listedByKey[model.SettingEnglishFontFamily]; string(en.Value) != `""` || en.Version != 1 {
+		t.Fatalf("englishFontFamily = %+v", en)
 	}
 }
 

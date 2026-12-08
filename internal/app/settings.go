@@ -9,9 +9,9 @@ import (
 )
 
 var settingDefaults = []model.Setting{
-	{Key: model.SettingCustomFonts, Value: json.RawMessage(`[]`)},
 	{Key: model.SettingDefaultHarness, Value: json.RawMessage(`"codex"`)},
-	{Key: model.SettingFontFamily, Value: json.RawMessage(`"MV Faseyha"`)},
+	{Key: model.SettingDhivehiFontFamily, Value: json.RawMessage(`""`)},
+	{Key: model.SettingEnglishFontFamily, Value: json.RawMessage(`""`)},
 	{Key: model.SettingFontSize, Value: json.RawMessage(`20`)},
 	{Key: model.SettingLineHeight, Value: json.RawMessage(`1.85`)},
 	{Key: model.SettingPhoneticTyping, Value: json.RawMessage(`false`)},

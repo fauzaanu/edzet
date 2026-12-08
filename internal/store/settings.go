@@ -21,9 +21,28 @@ func scanSetting(row scanner) (model.Setting, error) {
 	return setting, classify(err)
 }
 
+var settingKeys = []model.SettingKey{
+	model.SettingFontFamily,
+	model.SettingDhivehiFontFamily,
+	model.SettingEnglishFontFamily,
+	model.SettingUIFontFamily,
+	model.SettingCustomFonts,
+	model.SettingFontSize,
+	model.SettingLineHeight,
+	model.SettingPhoneticTyping,
+	model.SettingTheme,
+	model.SettingDefaultHarness,
+}
+
 func (s *Store) ListSettings(ctx context.Context) ([]model.Setting, error) {
-	return list(ctx, s.reader(), scanSetting, `SELECT key, value_json, version, updated_at FROM settings
-  WHERE key IN ('fontFamily','uiFontFamily','customFonts','fontSize','lineHeight','phoneticTyping','theme','defaultHarness') ORDER BY key`)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(settingKeys)), ",")
+	args := make([]any, len(settingKeys))
+	for i, key := range settingKeys {
+		args[i] = string(key)
+	}
+	return list(ctx, s.reader(), scanSetting,
+		`SELECT key, value_json, version, updated_at FROM settings WHERE key IN (`+placeholders+`) ORDER BY key`,
+		args...)
 }
 
 func (s *Store) GetSetting(ctx context.Context, key model.SettingKey) (model.Setting, error) {
@@ -85,6 +104,10 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 			return nil
 		}
 
+	case model.SettingDhivehiFontFamily, model.SettingEnglishFontFamily:
+		if name, ok := value.(string); ok && (name == "" || validFontName(name)) {
+			return nil
+		}
 	case model.SettingFontFamily, model.SettingUIFontFamily:
 		if name, ok := value.(string); ok && validFontName(name) {
 			return nil
