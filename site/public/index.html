@@ -3,13 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <title>Edzet — AI-first document studio for Dhivehi</title>
   <meta name="description" content="Edzet is a free, AI-first document studio for Dhivehi (Thaana). It runs the Codex, Claude Code or Antigravity CLI you already pay for, so great Dhivehi AI costs nothing extra.">
   <link rel="icon" type="image/png" href="/img/edzet-icon.png">
   <link rel="apple-touch-icon" href="/img/edzet-icon.png">
   <link rel="stylesheet" href="/style.css">
-  <script src="/theme.js"></script>
 </head>
 <body>
   <div class="fog" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -23,9 +22,6 @@
         <a class="opt" href="/#features">Features</a>
         <a href="/docs/">Docs</a>
         <a class="opt" href="https://github.com/fauzaanu/edzet">GitHub</a>
-        <button class="theme" type="button" data-theme-toggle hidden aria-label="Switch theme" title="Switch between light and dark">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>
-        </button>
         <a class="nav-cta" href="/#download">Download</a>
       </nav>
     </div>
@@ -158,18 +154,41 @@
             </div>
           </div>
           <div>
-            <ul class="platforms">
-              <li><strong>macOS</strong> (Apple Silicon)</li>
-              <li><strong>Windows</strong> (x64, arm64)</li>
-              <li><strong>Linux</strong> (x64, arm64)</li>
-              <li>Verified with <code>SHA256SUMS.txt</code></li>
+            <ul class="dl-grid">
+              <li class="dl-card" data-os="macos">
+                <span class="dl-os"><strong>macOS</strong> <span>Apple Silicon</span></span>
+                <a class="btn primary dl-main" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">.dmg</a>
+                <a class="dl-alt" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.zip" title="Download Edzet-macos-arm64.zip">.zip</a>
+              </li>
+              <li class="dl-card" data-os="windows">
+                <span class="dl-os"><strong>Windows</strong> <span>x64</span></span>
+                <a class="btn primary dl-main" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-windows-amd64-setup.exe" title="Download Edzet-windows-amd64-setup.exe">Installer .exe</a>
+                <a class="dl-alt" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-windows-amd64.zip" title="Download Edzet-windows-amd64.zip">.zip</a>
+              </li>
+              <li class="dl-card" data-os="windows">
+                <span class="dl-os"><strong>Windows</strong> <span>ARM64</span></span>
+                <a class="btn primary dl-main" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-windows-arm64-setup.exe" title="Download Edzet-windows-arm64-setup.exe">Installer .exe</a>
+                <a class="dl-alt" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-windows-arm64.zip" title="Download Edzet-windows-arm64.zip">.zip</a>
+              </li>
+              <li class="dl-card" data-os="linux">
+                <span class="dl-os"><strong>Linux</strong> <span>x64</span></span>
+                <a class="btn primary dl-main" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-linux-amd64.deb" title="Download Edzet-linux-amd64.deb">.deb</a>
+                <a class="dl-alt" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-linux-amd64.tar.gz" title="Download Edzet-linux-amd64.tar.gz">.tar.gz</a>
+              </li>
+              <li class="dl-card" data-os="linux">
+                <span class="dl-os"><strong>Linux</strong> <span>ARM64</span></span>
+                <a class="btn primary dl-main" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-linux-arm64.deb" title="Download Edzet-linux-arm64.deb">.deb</a>
+                <a class="dl-alt" href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-linux-arm64.tar.gz" title="Download Edzet-linux-arm64.tar.gz">.tar.gz</a>
+              </li>
             </ul>
+            <p class="dl-sums">Verify with <a href="https://github.com/fauzaanu/edzet/releases/latest/download/SHA256SUMS.txt"><code>SHA256SUMS.txt</code></a></p>
             <p class="warn"><strong>Alpha software:</strong> Edzet is in active alpha. Expect bugs and changes between releases, and keep backups of important writing.</p>
           </div>
         </div>
       </div>
     </section>
   </main>
+  <script>(function(){var u=navigator.userAgent,o=/Mac/.test(u)&&!/iPhone|iPad/.test(u)?"macos":/Win/.test(u)?"windows":/Linux/.test(u)&&!/Android/.test(u)?"linux":"";if(o)document.querySelectorAll('.dl-card[data-os="'+o+'"]').forEach(function(e){e.classList.add("is-you")})})();</script>
 
   <footer>
     <div class="wrap">
