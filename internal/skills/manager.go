@@ -14,6 +14,7 @@ import (
 
 	"edzet/internal/legacy"
 	"edzet/internal/model"
+	"edzet/internal/plugins"
 )
 
 const (
@@ -35,6 +36,8 @@ const (
 	SourceBundled Source = "bundled"
 	SourceUser    Source = "user"
 	SourceVault   Source = "vault"
+	// SourcePlugin skills ship inside an installed (not bundled) plugin.
+	SourcePlugin Source = "plugin"
 )
 
 // Skill is the Level-1 progressive disclosure metadata for a skill.
@@ -50,6 +53,8 @@ type Skill struct {
 	AllowedTools  []string          `json:"allowedTools,omitempty"`
 	HasReferences bool              `json:"hasReferences"`
 	Filename      string            `json:"filename,omitempty"`
+	// Owner is the plugin that ships a bundled or plugin skill.
+	Owner string `json:"owner,omitempty"`
 }
 
 // SkillFile describes a companion file under references/ or assets/.
@@ -110,7 +115,7 @@ type resolvedEntry struct {
 }
 
 // Manager discovers, toggles, reads, and manages Agent Skills across bundled,
-// user (<dataDir>/skills/), and vault (<vaultRoot>/.edzet/skills/) sources.
+// plugin, user (<dataDir>/skills/), and vault (<vaultRoot>/.edzet/skills/) sources.
 type Manager struct {
 	dataDir   string
 	vaultRoot func() string
@@ -120,9 +125,10 @@ type Manager struct {
 	stateLoaded bool
 	disabled    map[string]bool
 	bundled     *bundledSet
-	// hidden leaves out bundled skills that belong to a turned-off feature,
-	// such as document-designer while the HTML Design plugin is off.
-	hidden func(name string) bool
+	// ownerEnabled hides the skills of turned-off plugins.
+	ownerEnabled func(owner string) bool
+	// pluginSkills lists the skill folders of installed plugins.
+	pluginSkills func() []plugins.PluginSkill
 	// scan is the last scan of the user and vault skill folders, reused by
 	// List and EnabledSkills so a prompt build does not walk the disk.
 	scan *diskScan
@@ -198,17 +204,77 @@ func (m *Manager) diskEntriesLocked() []resolvedEntry {
 	return scan.entries
 }
 
-// SetHidden leaves out the bundled skills for which hidden returns true. A
-// hidden skill disappears from listings, prompts and reads, and keeps its
-// enabled state for when it shows again. User and vault skills are never hidden.
-func (m *Manager) SetHidden(hidden func(name string) bool) {
+// SetOwnerEnabled hides the plugin skills whose owner is turned off. A hidden
+// skill disappears from listings, prompts and reads, and keeps its enabled
+// state for when it shows again. User and vault skills are never hidden.
+func (m *Manager) SetOwnerEnabled(enabled func(owner string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.hidden = hidden
-	m.invalidateLocked()
+	m.ownerEnabled = enabled
 }
 
-func (m *Manager) hiddenLocked(name string) bool { return m.hidden != nil && m.hidden(name) }
+// SetPluginSkills supplies the skills shipped by installed plugins. It is read
+// on every lookup, so installing or removing a plugin shows at once.
+func (m *Manager) SetPluginSkills(list func() []plugins.PluginSkill) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pluginSkills = list
+}
+
+func (m *Manager) hiddenLocked(owner string) bool {
+	return owner != "" && m.ownerEnabled != nil && !m.ownerEnabled(owner)
+}
+
+// bundledEntryLocked returns a bundled skill whose plugin is on.
+func (m *Manager) bundledEntryLocked(name string) (resolvedEntry, bool) {
+	if m.bundled == nil {
+		return resolvedEntry{}, false
+	}
+	b, ok := m.bundled.byName[name]
+	if !ok || m.hiddenLocked(b.owner) {
+		return resolvedEntry{}, false
+	}
+	return resolvedEntry{
+		skill: Skill{
+			Name:          b.parsed.Name,
+			Description:   b.parsed.Description,
+			Source:        SourceBundled,
+			Enabled:       !m.disabled[name],
+			License:       b.parsed.License,
+			Compatibility: b.parsed.Compatibility,
+			Metadata:      b.parsed.Metadata,
+			AllowedTools:  b.parsed.AllowedTools,
+			HasReferences: len(b.files) > 0,
+			Filename:      b.filename,
+			Owner:         b.owner,
+		},
+		parsed: b.parsed,
+		files:  b.files,
+	}, true
+}
+
+// pluginEntriesLocked loads installed plugin skills. When two plugins ship the
+// same name, the first one wins. An empty name loads every skill.
+func (m *Manager) pluginEntriesLocked(name string) []resolvedEntry {
+	if m.pluginSkills == nil {
+		return nil
+	}
+	var result []resolvedEntry
+	seen := map[string]bool{}
+	for _, source := range m.pluginSkills() {
+		if (name != "" && source.Name != name) || seen[source.Name] || m.hiddenLocked(source.Plugin) {
+			continue
+		}
+		entry, ok := loadDiskSkill(source.Dir, source.Name, SourcePlugin, false, !m.disabled[source.Name])
+		if !ok {
+			continue
+		}
+		entry.skill.Owner = source.Plugin
+		seen[source.Name] = true
+		result = append(result, entry)
+	}
+	return result
+}
 
 // NewManager creates a skills manager rooted at dataDir. vaultRoot may return
 // the currently open vault path (or empty string if none is open).
@@ -224,7 +290,7 @@ func NewManager(dataDir string, vaultRoot func() string, onChange func(ChangedEv
 
 func modelErrNotFound() model.ErrorCode { return model.ErrNotFound }
 
-// List returns all effective skills (vault overrides user overrides bundled),
+// List returns all effective skills (vault overrides user overrides plugins),
 // sorted by name.
 func (m *Manager) List() ([]Skill, error) {
 	m.mu.Lock()
@@ -519,7 +585,9 @@ func (m *Manager) Delete(name string) error {
 		return failure(model.ErrUnavailable, "could not delete skill directory")
 	}
 	// If no bundled/vault fallback remains, clean up any saved disabled flag.
-	if _, stillExists := m.resolveOneLocked(name); !stillExists {
+	// A bundled skill hidden by its turned-off plugin keeps the flag too.
+	_, isBundled := m.bundled.byName[name]
+	if _, stillExists := m.resolveOneLocked(name); !stillExists && !isBundled {
 		delete(m.disabled, name)
 		_ = m.saveStateLocked()
 	}
@@ -620,33 +688,19 @@ func (m *Manager) saveStateLocked() error {
 	return nil
 }
 
-// resolveAllLocked collects skills with precedence: vault > user > bundled.
+// resolveAllLocked collects skills with precedence:
+// vault > user > bundled > installed plugin.
 func (m *Manager) resolveAllLocked() []resolvedEntry {
 	byName := map[string]resolvedEntry{}
 
-	// 1. Bundled defaults (lowest precedence, enabled by default unless disabled).
+	// 1. Plugin skills (lowest precedence, enabled unless disabled).
+	for _, entry := range m.pluginEntriesLocked("") {
+		byName[entry.skill.Name] = entry
+	}
 	if m.bundled != nil {
 		for _, name := range m.bundled.names {
-			if m.hiddenLocked(name) {
-				continue
-			}
-			b := m.bundled.byName[name]
-			byName[name] = resolvedEntry{
-				skill: Skill{
-					Name:          b.parsed.Name,
-					Description:   b.parsed.Description,
-					Source:        SourceBundled,
-					Enabled:       !m.disabled[name],
-					Editable:      false,
-					License:       b.parsed.License,
-					Compatibility: b.parsed.Compatibility,
-					Metadata:      b.parsed.Metadata,
-					AllowedTools:  b.parsed.AllowedTools,
-					HasReferences: len(b.files) > 0,
-					Filename:      b.filename,
-				},
-				parsed: b.parsed,
-				files:  b.files,
+			if entry, ok := m.bundledEntryLocked(name); ok {
+				byName[name] = entry
 			}
 		}
 	}
@@ -670,7 +724,7 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 }
 
 func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
-	// Check highest precedence first: vault -> user -> bundled.
+	// Check highest precedence first: vault -> user -> bundled -> plugin.
 	for _, vaultSkillsDir := range m.vaultSkillsDirs() {
 		if entry, found := loadDiskSkill(vaultSkillsDir, name, SourceVault, false, !m.disabled[name]); found {
 			return entry, true
@@ -680,26 +734,11 @@ func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
 	if entry, found := loadDiskSkill(userDir, name, SourceUser, true, !m.disabled[name]); found {
 		return entry, true
 	}
-	if m.bundled != nil && !m.hiddenLocked(name) {
-		if b, ok := m.bundled.byName[name]; ok {
-			return resolvedEntry{
-				skill: Skill{
-					Name:          b.parsed.Name,
-					Description:   b.parsed.Description,
-					Source:        SourceBundled,
-					Enabled:       !m.disabled[name],
-					Editable:      false,
-					License:       b.parsed.License,
-					Compatibility: b.parsed.Compatibility,
-					Metadata:      b.parsed.Metadata,
-					AllowedTools:  b.parsed.AllowedTools,
-					HasReferences: len(b.files) > 0,
-					Filename:      b.filename,
-				},
-				parsed: b.parsed,
-				files:  b.files,
-			}, true
-		}
+	if entry, found := m.bundledEntryLocked(name); found {
+		return entry, true
+	}
+	if entries := m.pluginEntriesLocked(name); len(entries) > 0 {
+		return entries[0], true
 	}
 	return resolvedEntry{}, false
 }

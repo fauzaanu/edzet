@@ -19,14 +19,14 @@ func DOCX(d Document) ([]byte, error) {
 	docRTL := d.Direction == "rtl"
 	var document bytes.Buffer
 	fmt.Fprintf(&document, `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="%s" xmlns:r="%s"><w:body>`, wordNS, relationshipNS)
-	markdown := wordMarkdown{out: &document, vaultMedia: d.Media != nil, docRTL: docRTL}
-	wordParagraph(&document, d.Title, 1, docRTL)
+	markdown := wordMarkdown{out: &document, vaultMedia: d.Media != nil, docRTL: docRTL, typography: d.Typography}
+	wordParagraph(&document, d.Title, 1, docRTL, d.Typography)
 	for _, field := range d.Metadata {
-		wordParagraph(&document, field.Label+"\n"+field.Text, 0, docRTL)
+		wordParagraph(&document, field.Label+"\n"+field.Text, 0, docRTL, d.Typography)
 	}
 	for _, block := range d.Blocks {
 		if block.Heading > 0 || block.Closing {
-			wordParagraph(&document, block.Text, block.Heading, docRTL)
+			wordParagraph(&document, block.Text, block.Heading, docRTL, d.Typography)
 		} else {
 			markdown.write(block.Text)
 		}
@@ -70,11 +70,11 @@ func DOCX(d Document) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func wordParagraph(out *bytes.Buffer, text string, heading int, docRTL bool) {
+func wordParagraph(out *bytes.Buffer, text string, heading int, docRTL bool, typography Typography) {
 	if text == "" {
 		return
 	}
-	style := wordRunStyle{heading: heading}
+	style := wordRunStyle{heading: heading, typography: typography}
 	startWordParagraph(out, wordBlockStyle{wordRunStyle: style, docRTL: docRTL})
 	writeWordLines(out, text, style, docRTL)
 	out.WriteString(`</w:p>`)
@@ -164,11 +164,26 @@ func writeWordRuns(out *bytes.Buffer, line string, style wordRunStyle, defaultRT
 
 func wordRun(out *bytes.Buffer, text string, style wordRunStyle, rtl bool) {
 	out.WriteString(`<w:r><w:rPr>`)
-	font := "MV Faseyha"
 	if style.code {
-		font = "Menlo"
+		out.WriteString(`<w:rFonts w:ascii="Menlo" w:hAnsi="Menlo" w:cs="MV Faseyha"/>`)
+	} else {
+		dhivehi := strings.TrimSpace(style.typography.Dhivehi)
+		if dhivehi == "" {
+			dhivehi = "MV Faseyha"
+		}
+		english := strings.TrimSpace(style.typography.English)
+		out.WriteString(`<w:rFonts`)
+		if english != "" {
+			out.WriteString(` w:ascii="`)
+			_ = xml.EscapeText(out, []byte(english))
+			out.WriteString(`" w:hAnsi="`)
+			_ = xml.EscapeText(out, []byte(english))
+			out.WriteByte('"')
+		}
+		out.WriteString(` w:cs="`)
+		_ = xml.EscapeText(out, []byte(dhivehi))
+		out.WriteString(`"/>`)
 	}
-	fmt.Fprintf(out, `<w:rFonts w:ascii="%s" w:hAnsi="%s" w:cs="MV Faseyha"/>`, font, font)
 	if style.heading > 0 || style.bold {
 		out.WriteString(`<w:b/><w:bCs/>`)
 	}

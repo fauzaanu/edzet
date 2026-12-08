@@ -1,11 +1,11 @@
 import { errorMessage } from '../api/errors'
-import { SettingKey, workspace, type Setting } from '../api/workspace'
-import { fonts, fontStack, uiFontStack, validFontName } from '../editor/fonts.svelte'
+import { SettingKey, workspace, type Setting, type SystemFont } from '../api/workspace'
+import { uiFontStack, validFontName, writingFontStack } from '../editor/fonts.svelte'
 
 const defaults = {
-  [SettingKey.SettingFontFamily]: fonts[0],
+  [SettingKey.SettingDhivehiFontFamily]: '',
+  [SettingKey.SettingEnglishFontFamily]: '',
   [SettingKey.SettingUIFontFamily]: 'system-ui',
-  [SettingKey.SettingCustomFonts]: [] as string[],
   [SettingKey.SettingFontSize]: 20,
   [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingTheme]: 'light',
@@ -42,11 +42,31 @@ class Settings {
   })
   private pending = $state<Partial<Preferences>>({})
   appearance = $derived({ ...this.preferences, ...this.pending })
-  fontStack = $derived(fontStack(this.appearance.fontFamily))
+  /** The writing canvas stack (`--writing-font`). */
+  fontStack = $derived(writingFontStack(this.appearance.englishFontFamily, this.appearance.dhivehiFontFamily))
   uiFont = $derived(validFontName(this.appearance.uiFontFamily) ? this.appearance.uiFontFamily : this.cachedUIFont)
   uiFontStack = $derived(uiFontStack(this.uiFont))
   error = $state('')
   saving = $state(false)
+  systemFonts = $state<SystemFont[]>([])
+  fontsLoading = $state(false)
+  fontsError = $state('')
+  private fontsLoaded = false
+
+  /** Lists installed system fonts once; `refresh` rescans the font folders. */
+  async loadSystemFonts(refresh = false) {
+    if (this.fontsLoading || (this.fontsLoaded && !refresh)) return
+    this.fontsLoading = true
+    this.fontsError = ''
+    try {
+      this.systemFonts = await workspace.ListSystemFonts(refresh) ?? []
+      this.fontsLoaded = true
+    } catch (cause) {
+      this.fontsError = errorMessage(cause)
+    } finally {
+      this.fontsLoading = false
+    }
+  }
 
   setUIFont(font: string) {
     if (!validFontName(font)) return Promise.resolve(false)

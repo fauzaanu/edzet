@@ -138,12 +138,12 @@ func TestDiskScanIsCachedAndInvalidated(t *testing.T) {
 		t.Fatalf("reload did not rescan: %+v", item)
 	}
 
-	// SetHidden and a vault switch take effect at once.
-	m.SetHidden(func(name string) bool { return name == "document-designer" })
+	// SetOwnerEnabled and a vault switch take effect at once.
+	m.SetOwnerEnabled(func(owner string) bool { return owner != "html-design" })
 	if _, ok := skillNamed(t, m, "document-designer"); ok {
 		t.Fatal("hidden bundled skill still listed")
 	}
-	m.SetHidden(nil)
+	m.SetOwnerEnabled(nil)
 	if _, ok := skillNamed(t, m, "document-designer"); !ok {
 		t.Fatal("shown bundled skill missing")
 	}

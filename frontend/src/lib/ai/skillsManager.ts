@@ -1,0 +1,54 @@
+// Pure helpers for the per-chat skills selection. A selection of `null` loads
+// every available skill, `[]` loads none and a list loads only those names.
+
+export type SkillSelection = string[] | null
+
+export interface NamedSkill {
+  name: string
+}
+
+function names(available: readonly NamedSkill[]) {
+  return available.map(skill => skill.name)
+}
+
+/** Every available skill: the default selection. */
+export function allSkills(): SkillSelection {
+  return null
+}
+
+/** No skills for this chat. */
+export function noSkills(): SkillSelection {
+  return []
+}
+
+/** Names of the available skills loaded by a selection, in available order. */
+export function loadedSkills(available: readonly NamedSkill[], selection: SkillSelection | undefined): string[] {
+  const all = names(available)
+  if (selection == null) return all
+  const chosen = new Set(selection)
+  return all.filter(name => chosen.has(name))
+}
+
+/** Drops names that are no longer available, keeping `null` and `[]` as they are. */
+export function pruneSelection(selection: SkillSelection | undefined, available: readonly NamedSkill[]): SkillSelection {
+  if (selection == null) return null
+  const known = new Set(names(available))
+  return selection.filter(name => known.has(name))
+}
+
+/** Toggles one skill. Loading every available skill again returns `null`. */
+export function toggleSkill(selection: SkillSelection | undefined, name: string, available: readonly NamedSkill[]): SkillSelection {
+  const all = names(available)
+  if (!all.includes(name)) return selection ?? null
+  const loaded = new Set(loadedSkills(available, selection))
+  if (loaded.has(name)) loaded.delete(name)
+  else loaded.add(name)
+  const next = all.filter(skill => loaded.has(skill))
+  return next.length === all.length ? null : next
+}
+
+/** The `ChatRequest.skillNames` value for a selection. */
+export function skillsRequestField(selection: SkillSelection | undefined, available: readonly NamedSkill[]): string[] | null {
+  if (selection == null) return null
+  return loadedSkills(available, selection)
+}

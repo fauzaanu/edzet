@@ -5,11 +5,13 @@ import "encoding/json"
 type SettingKey string
 
 const (
-	SettingFontFamily   SettingKey = "fontFamily"
-	SettingUIFontFamily SettingKey = "uiFontFamily"
-	SettingCustomFonts  SettingKey = "customFonts"
-	SettingFontSize     SettingKey = "fontSize"
-	SettingLineHeight   SettingKey = "lineHeight"
+	SettingFontFamily        SettingKey = "fontFamily"
+	SettingDhivehiFontFamily SettingKey = "dhivehiFontFamily"
+	SettingEnglishFontFamily SettingKey = "englishFontFamily"
+	SettingUIFontFamily      SettingKey = "uiFontFamily"
+	SettingCustomFonts       SettingKey = "customFonts"
+	SettingFontSize          SettingKey = "fontSize"
+	SettingLineHeight        SettingKey = "lineHeight"
 	// SettingPhoneticTyping is still read from older workspaces.
 	SettingPhoneticTyping SettingKey = "phoneticTyping"
 	SettingTheme          SettingKey = "theme"

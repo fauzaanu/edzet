@@ -27,7 +27,7 @@ func TestHTMLDesignToolsFollowPlugin(t *testing.T) {
 	pm := plugins.NewManager(dir, nil)
 	sm := skills.NewManager(dir, w.OpenVaultPath, nil)
 	w.SetHTMLDesign(pm.HTMLDesignEnabled)
-	sm.SetHidden(func(name string) bool { return name == plugins.HTMLDesignSkill && !pm.HTMLDesignEnabled() })
+	sm.SetOwnerEnabled(pm.IsEnabled)
 	loop, err := StartLoopback(w, exports, pm, sm)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestHTMLDesignToolsFollowPlugin(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, item := range listed.Items {
-			if item.Name == plugins.HTMLDesignSkill {
+			if item.Name == "document-designer" {
 				return true
 			}
 		}

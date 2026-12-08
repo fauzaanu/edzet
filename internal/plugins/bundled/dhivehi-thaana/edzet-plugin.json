@@ -1,0 +1,8 @@
+{
+  "id": "dhivehi-thaana",
+  "name": "Dhivehi Thaana",
+  "version": "1.0.0",
+  "description": "Dhivehi and Thaana writing craft, formal/ordinary/literary registers, authentic Thaana punctuation, and mixed-script RTL hygiene.",
+  "author": "Edzet",
+  "entry": "index.js"
+}

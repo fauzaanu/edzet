@@ -24,6 +24,13 @@ export interface ChatRequest {
     "message": string;
     "attachments": ai$0.ChatAttachment[] | null;
     "history": ai$0.ChatMessage[] | null;
+
+    /**
+     * SkillNames lists the skills loaded for this turn. Nil means every
+     * available skill and an empty list means none. Unknown or unavailable
+     * names are ignored.
+     */
+    "skillNames"?: string[] | null;
 }
 
 export interface InlineRequest {

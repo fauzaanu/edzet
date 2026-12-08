@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,6 +23,10 @@ type ChatRequest struct {
 	Message     string              `json:"message"`
 	Attachments []ai.ChatAttachment `json:"attachments"`
 	History     []ai.ChatMessage    `json:"history"`
+	// SkillNames lists the skills loaded for this turn. Nil means every
+	// available skill and an empty list means none. Unknown or unavailable
+	// names are ignored.
+	SkillNames *[]string `json:"skillNames,omitempty"`
 }
 
 type InlineTarget struct {
@@ -106,7 +111,7 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
 		return "", invalid("enter a chat message up to 1 MiB")
 	}
-	context, err := a.writingContext(ctx, request.Scope)
+	context, err := a.writingContext(ctx, request.Scope, request.SkillNames)
 	if err != nil {
 		return "", err
 	}
@@ -197,7 +202,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, ReadOnly: true,
 		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
 	if request.Action == "design_html" {
-		writingContext, err := a.writingContext(ctx, scope)
+		writingContext, err := a.writingContext(ctx, scope, nil)
 		if err != nil {
 			return "", err
 		}
@@ -211,7 +216,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		run.Dir = folder.Path
 		run.SaveImage = a.vaultImageWriter(folder.Path)
 	} else {
-		writingContext, err := a.writingContext(ctx, scope)
+		writingContext, err := a.writingContext(ctx, scope, nil)
 		if err != nil {
 			return "", err
 		}
@@ -301,7 +306,7 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 	return result, err
 }
 
-func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingContext, error) {
+func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]string) (ai.WritingContext, error) {
 	var c ai.WritingContext
 	var styleID *string
 	if scope.DocumentID != "" {
@@ -332,6 +337,11 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope) (ai.WritingCont
 	}
 	if a.skills != nil {
 		c.Skills = a.skills()
+		if skillNames != nil {
+			c.Skills = slices.DeleteFunc(slices.Clone(c.Skills), func(skill ai.SkillSummary) bool {
+				return !slices.Contains(*skillNames, skill.Name)
+			})
+		}
 	}
 	return c, nil
 }

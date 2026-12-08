@@ -308,21 +308,30 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 		t.Fatal(size)
 	}
 	_, err = w.UpdateSettings(ctx, []model.SettingUpdate{
-		{Key: model.SettingFontFamily, Value: json.RawMessage(`"A_Waheed"`)},
-		{Key: model.SettingCustomFonts, Value: json.RawMessage(`["A_Waheed","Georgia"]`)},
+		{Key: model.SettingDhivehiFontFamily, Value: json.RawMessage(`"A_Waheed"`)},
+		{Key: model.SettingEnglishFontFamily, Value: json.RawMessage(`"Georgia"`)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = w.UpdateSettings(ctx, []model.SettingUpdate{
-		{Key: model.SettingFontFamily, Value: json.RawMessage(`"Georgia; color: red"`), Version: 1},
+		{Key: model.SettingDhivehiFontFamily, Value: json.RawMessage(`"Georgia; color: red"`), Version: 1},
 	})
 	checkError(t, err, model.ErrValidation)
-	if font := readSetting(model.SettingFontFamily); string(font.Value) != `"A_Waheed"` || font.Version != 1 {
+	if font := readSetting(model.SettingDhivehiFontFamily); string(font.Value) != `"A_Waheed"` || font.Version != 1 {
 		t.Fatal(font)
 	}
-	if fonts := readSetting(model.SettingCustomFonts); string(fonts.Value) != `["A_Waheed","Georgia"]` || fonts.Version != 1 {
-		t.Fatal(fonts)
+	if font := readSetting(model.SettingEnglishFontFamily); string(font.Value) != `"Georgia"` || font.Version != 1 {
+		t.Fatal(font)
+	}
+	_, err = w.UpdateSettings(ctx, []model.SettingUpdate{
+		{Key: model.SettingEnglishFontFamily, Value: json.RawMessage(`""`), Version: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if font := readSetting(model.SettingEnglishFontFamily); string(font.Value) != `""` || font.Version != 2 {
+		t.Fatal(font)
 	}
 
 	before := len(*events)
@@ -404,7 +413,7 @@ func TestLegacyCustomDocumentsAndPlainAIContext(t *testing.T) {
 	// Older databases may hold custom types; documents that use them stay editable.
 	item := must[model.ContentType](t)(w.store.ContentTypes().Create(ctx, model.ContentType{ProjectID: &project.ID, Name: "Report", Description: "Legacy"}))
 	document := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID, StyleID: &style.ID}))
-	context := must[ai.WritingContext](t)((&AI{workspace: w}).writingContext(ctx, ai.Scope{ProjectID: project.ID, DocumentID: document.ID}))
+	context := must[ai.WritingContext](t)((&AI{workspace: w}).writingContext(ctx, ai.Scope{ProjectID: project.ID, DocumentID: document.ID}, nil))
 	if context.Style == nil || context.Style.ID != style.ID {
 		t.Fatalf("style missing from writing context: %+v", context)
 	}

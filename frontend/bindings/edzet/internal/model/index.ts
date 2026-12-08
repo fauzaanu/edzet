@@ -36,6 +36,7 @@ export type {
     SnapshotRequest,
     StoryOutline,
     StyleProfile,
+    SystemFont,
     Template,
     TemplateApplication,
     VersionedID,

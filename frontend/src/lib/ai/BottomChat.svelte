@@ -6,6 +6,9 @@
   import { frameTask, streamText } from './frames'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
+  import SkillsManager from '../components/SkillsManager.svelte'
+  import { skillsRequestField, type SkillSelection } from './skillsManager'
+  import { skillsManager } from '../stores/skillsManager.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant, type Activity } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -32,6 +35,8 @@
     sessions: Partial<Record<HarnessId, string>>
     text: string
     files: ChatAttachment[]
+    /** Skills loaded for this scope: missing or null means all available, [] means none. */
+    skills?: SkillSelection
     pending?: boolean
     staging?: boolean
     runId?: string
@@ -209,6 +214,7 @@
         const session = saved?.sessions?.[id]
         if (typeof session === 'string') empty.sessions[id] = session
       }
+      if (Array.isArray(saved?.skills)) empty.skills = saved.skills.filter((name): name is string => typeof name === 'string')
     } catch { /* Start a new conversation if storage is unavailable. */ }
     return empty
   }
@@ -217,8 +223,15 @@
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         messages: thread.messages, sessions: thread.sessions, antigravityProtocol: 'acp',
+        ...(Array.isArray(thread.skills) ? { skills: thread.skills } : {}),
       }))
     } catch { /* Keep the conversation in memory. */ }
+  }
+
+  function setSkills(next: SkillSelection) {
+    if (!conversation) return
+    conversation.skills = next
+    save(key, conversation)
   }
 
   function newChat() {
@@ -360,7 +373,8 @@
       const id = await assistant.startChat({
         scope: target, harness, model: assistant.selectedModel(harness),
         effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)), sessionId: thread.sessions[harness] ?? '',
-        message: text, attachments: files, history: harness === 'openrouter' ? history(thread.messages) : [],
+        message: text, attachments: files,
+        skillNames: skillsManager.loaded ? skillsRequestField(thread.skills, skillsManager.available) : (thread.skills ?? null), history: harness === 'openrouter' ? history(thread.messages) : [],
       })
       thread.harness = harness
       thread.model = modelName(harness)
@@ -526,6 +540,8 @@
         </button>
         <div class="send-actions">
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
+          <SkillsManager selection={conversation.skills} disabled={conversation.pending || !!conversation.runId}
+            onchange={next => setSkills(next)} />
           {#if run && !run.settled}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
               onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>

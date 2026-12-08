@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -214,6 +215,10 @@ func (s *Exports) savedExport(ctx context.Context, id string) (export.Document, 
 		return export.Document{}, err
 	}
 	document := export.FromSnapshot(snapshot)
+	document.Typography = export.Typography{
+		Dhivehi: readFontSetting(ctx, w, model.SettingDhivehiFontFamily),
+		English: readFontSetting(ctx, w, model.SettingEnglishFontFamily),
+	}
 	if w.opened != "" {
 		item, err := w.store.GetDocument(ctx, id)
 		if err != nil {
@@ -226,6 +231,18 @@ func (s *Exports) savedExport(ctx context.Context, id string) (export.Document, 
 		}
 	}
 	return document, nil
+}
+
+func readFontSetting(ctx context.Context, w *Workspace, key model.SettingKey) string {
+	setting, err := w.store.GetSetting(ctx, key)
+	if err != nil {
+		return ""
+	}
+	var name string
+	if err := json.Unmarshal(setting.Value, &name); err != nil {
+		return ""
+	}
+	return name
 }
 
 func suggestedName(title string) string {

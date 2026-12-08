@@ -517,13 +517,13 @@ func TestPluginTools(t *testing.T) {
 	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
 	var listed page[plugins.Plugin]
-	// A new registry holds only the built-in starter plugins, all disabled
-	// except HTML Design, which starts enabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 5 {
+	// A new registry holds only the built-in plugins: HTML Design and the skill
+	// plugins start enabled, the other starters disabled.
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 9 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
-		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.HTMLDesign) {
+		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.HTMLDesign || plugins.SkillOwner(item.ID) == item.ID) {
 			t.Fatalf("built-in plugin: %+v", item)
 		}
 	}
@@ -538,8 +538,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 6 ||
-		listed.Items[5].ID != "word-count" || listed.Items[5].Source != plugins.SourceLocal || !listed.Items[5].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 10 ||
+		listed.Items[9].ID != "word-count" || listed.Items[9].Source != plugins.SourceLocal || !listed.Items[9].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

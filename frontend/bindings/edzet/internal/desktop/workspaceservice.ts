@@ -78,6 +78,10 @@ export function ListRecentFolders(): $CancellablePromise<string[] | null> {
     return $Call.ByID(1640783982);
 }
 
+export function ListSystemFonts(refresh: boolean): $CancellablePromise<model$0.SystemFont[] | null> {
+    return $Call.ByID(1488123251, refresh);
+}
+
 export function MoveFolder(move: model$0.FolderMove): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(3351782055, move);
 }

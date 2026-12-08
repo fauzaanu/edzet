@@ -44,6 +44,11 @@ export interface Plugin {
     "revision": number;
 
     /**
+     * Skills names the Agent Skills the plugin ships. It is not persisted.
+     */
+    "skills"?: string[] | null;
+
+    /**
      * Error reports a manifest that can no longer be loaded. It is not persisted.
      */
     "error": string;

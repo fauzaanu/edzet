@@ -3,7 +3,7 @@
 // matching stylesheet under the document's own design, so a saved design
 // still wins wherever the two disagree.
 
-const SERIF = '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "MV Faseyha", Faruma, "Noto Sans Thaana", serif'
+const SERIF = '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, var(--writing-font, sans-serif), serif'
 
 export const PUBLICATION_CSS = `
 /* Editorial Theme */

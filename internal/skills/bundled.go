@@ -1,21 +1,20 @@
 package skills
 
 import (
-	"embed"
 	"io"
 	"io/fs"
 	"slices"
 	"sync"
-)
 
-//go:embed bundled
-var bundledFiles embed.FS
+	"edzet/internal/plugins"
+)
 
 type bundledSkill struct {
 	parsed   parsedSkill
 	filename string
 	files    []SkillFile
 	root     fs.FS
+	owner    string
 }
 
 type bundledSet struct {
@@ -23,30 +22,17 @@ type bundledSet struct {
 	byName map[string]bundledSkill
 }
 
-var builtins = sync.OnceValue(func() *bundledSet {
-	root, err := fs.Sub(bundledFiles, "bundled")
-	if err != nil {
-		return &bundledSet{byName: map[string]bundledSkill{}}
-	}
-	return loadBundledSet(root)
-})
+// builtins holds the skills that ship inside the bundled plugins.
+var builtins = sync.OnceValue(func() *bundledSet { return loadBundledSet(plugins.BundledSkills()) })
 
-func loadBundledSet(root fs.FS) *bundledSet {
+func loadBundledSet(sources []plugins.BundledSkill) *bundledSet {
 	set := &bundledSet{byName: map[string]bundledSkill{}}
-	entries, err := fs.ReadDir(root, ".")
-	if err != nil {
-		return set
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.IsDir() || !ValidName(name) {
+	for _, source := range sources {
+		name := source.Name
+		if _, seen := set.byName[name]; seen || !ValidName(name) {
 			continue
 		}
-		dirFS, err := fs.Sub(root, name)
-		if err != nil {
-			continue
-		}
-		docName, raw, err := readBundledSkillDoc(dirFS)
+		docName, raw, err := readBundledSkillDoc(source.Root)
 		if err != nil {
 			continue
 		}
@@ -54,12 +40,12 @@ func loadBundledSet(root fs.FS) *bundledSet {
 		if err != nil || parsed.Name != name {
 			continue
 		}
-		files := listBundledCompanionFiles(dirFS)
 		set.byName[name] = bundledSkill{
 			parsed:   parsed,
 			filename: docName,
-			files:    files,
-			root:     dirFS,
+			files:    listBundledCompanionFiles(source.Root),
+			root:     source.Root,
+			owner:    source.Plugin,
 		}
 		set.names = append(set.names, name)
 	}

@@ -160,6 +160,10 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, updates []model.S
 	return s.workspace.UpdateSettings(ctx, updates)
 }
 
+func (s *WorkspaceService) ListSystemFonts(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
+	return s.workspace.ListSystemFonts(ctx, refresh)
+}
+
 func (s *WorkspaceService) Batch(ctx context.Context, commands []model.Command) (model.WorkspaceChangedEvent, error) {
 	return s.workspace.Batch(ctx, commands)
 }

@@ -96,7 +96,7 @@ Use optimistic versions on editable rows. Publish one `workspace:changed` event 
 
 ## Desktop bindings and exports
 
-Register the following 8 Wails services in `internal/desktop` using `application.NewService` (91 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
+Register the following 8 Wails services in `internal/desktop` using `application.NewService` (92 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
 
 | Service | Binding methods |
 | --- | --- |
