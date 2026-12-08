@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleAlert, ChartColumn, Check, LoaderCircle, X } from '@lucide/svelte'
+  import { ChartColumn, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import Modal from '../components/Modal.svelte'
   import { errorCode, errorMessage } from '../api/errors'
@@ -7,7 +7,7 @@
   import { editor } from '../stores/editor.svelte'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { sheetIndex } from '../ai/itemFocus'
-  import AIWorkBanner from '../ai/AIWorkBanner.svelte'
+  import { sheetStatus } from '../stores/sheetStatus.svelte'
   import { exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
@@ -314,7 +314,11 @@
     ctl.change(wb => { const s = sheetsOf(wb)[sheet]; s.print = { ...s.print, fitWidth: fit } })
   }
 
-  const saveLabel = $derived(conflict ? 'Changed elsewhere' : saveError ? 'Not saved' : saving ? 'Saving' : dirty ? 'Unsaved' : 'Saved')
+  // The file name and save state show in the top bar, as for documents and presentations.
+  $effect(() => {
+    sheetStatus.report(documentId, { dirty, saving, error: saveError, conflict }, () => void save())
+  })
+  onDestroy(() => sheetStatus.clear(documentId))
   const dialogTitles = {
     shortcuts: 'Keyboard shortcuts', validation: 'Data validation', conditional: 'Conditional formatting',
     chart: 'Insert chart', summary: 'Summary by group',
@@ -327,17 +331,11 @@
 </script>
 
 <section class="spreadsheet" aria-label={'Spreadsheet ' + title} lang="en" dir="ltr">
-  <div class="title-row">
-    <h1 dir="auto">{title || 'Untitled spreadsheet'}</h1>
-    {#if saveError || conflict}
-      <button type="button" class="save-failed ghost" title={conflict ? 'This spreadsheet changed elsewhere while you edited it' : saveError}
-        onclick={() => conflict ? undefined : void save()}><CircleAlert size={13} strokeWidth={2} />{saveLabel}</button>
-    {:else}
-      <span class="save-status" role="status">{#if saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}{saveLabel}</span>
-    {/if}
-    {#if aiRuns.length}<AIWorkBanner {documentId} noun="spreadsheet" />{/if}
-    {#if notice}<span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" title="Dismiss" onclick={() => { notice = '' }}><X size={12} strokeWidth={1.75} /></button></span>{/if}
-  </div>
+  {#if notice}
+    <div class="notice-row">
+      <span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" title="Dismiss" onclick={() => { notice = '' }}><X size={12} strokeWidth={1.75} /></button></span>
+    </div>
+  {/if}
 
   {#if conflict}
     <div class="conflict" role="alert">
@@ -441,10 +439,7 @@
 
 <style>
   .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; min-inline-size: 0; container-type: inline-size; container-name: sheet; background: var(--frame); }
-  .title-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-block-size: 32px; }
-  h1 { margin: 0; font-size: var(--fs-15); font-weight: 600; font-family: var(--writing-font, var(--ui-font)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .save-status { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
-  .save-failed { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); font-size: var(--fs-12); min-block-size: 22px; padding-inline: 6px; }
+  .notice-row { display: flex; align-items: center; padding: 4px 12px; }
   .notice { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 2px 4px 2px 10px; border-radius: var(--r-control); background: var(--warning-tint); font-size: var(--fs-12); }
   .notice button { min-block-size: 20px; inline-size: 20px; }
   .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--r-card); background: var(--warning-tint); font-size: var(--fs-13); }
@@ -512,7 +507,7 @@
 
   @media print {
     :global(.masthead), :global(.dock-slot), :global(.chat-sidebar), :global(.status) { display: none !important; }
-    .title-row, .formula-row, .status-row, .conflict, .charts { display: none; }
+    .notice-row, .formula-row, .status-row, .conflict, .charts { display: none; }
     .spreadsheet { block-size: auto; background: none; }
     .body { display: none; }
     .print-sheet { display: table; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }

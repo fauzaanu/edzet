@@ -14,9 +14,9 @@ Follow these Edzet vault invariants when organizing files, folders, media, templ
 ## Discovery & Safe Mutations
 - Use `edzet_list_projects` to find the active workspace ID and `edzet_list_folders` / `edzet_list_documents` to inspect structure.
 - Use `edzet_search_documents` for full-text title and body search (with optional `folderId` filter).
-- Use `edzet_duplicate_document` to clone a note with its body, style, and preserved frontmatter metadata.
+- Use `edzet_duplicate_document` to clone a note with its body and preserved frontmatter metadata.
 - Pass exact optimistic `version` numbers on updates, moves, and deletes.
-- For multi-step reorganizations (creating folders, moving/reordering documents, creating templates or styles), prefer `edzet_batch` so all database and document file changes commit atomically or roll back together.
+- For multi-step reorganizations (creating folders, moving/reordering documents, creating templates), prefer `edzet_batch` so all database and document file changes commit atomically or roll back together.
 
 ## Templates, Media & Revisions
 - Templates (`templates` category): create reusable templates or instantiate documents with `edzet_apply_template`.

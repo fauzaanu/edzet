@@ -18,7 +18,7 @@ updated: 2026-11-27T18:40:00Z
 - [ ] Review the draft
 ```
 
-A file without a title uses its filename stem. The UUID lets Edzet recognize a document when it moves. `style_id` optionally links to a style profile in the local SQLite sidecar. Edzet also uses `kind`, `custom_type_id`, and `edzet_details` for writing types, letter fields, outlines, and chapters. Other YAML keys survive edits in Edzet.
+A file without a title uses its filename stem. The UUID lets Edzet recognize a document when it moves. `style_id` is a retired legacy key: Edzet leaves it as found and never writes a new one. Edzet also uses `kind`, `custom_type_id`, and `edzet_details` for writing types, letter fields, outlines, and chapters. Other YAML keys survive edits in Edzet.
 
 Edzet also reads `.fuse` documents (`fuse`, `fuse_details`) and `.dives` documents (`dives`, `dives_details`). Saving one keeps its extension and keys; duplicates and imports are new `.edzet` files.
 

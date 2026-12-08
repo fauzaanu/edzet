@@ -5,17 +5,17 @@ import { normalizeDocumentDirection } from '../editor/direction'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 
 const modelDirection = (value: string | undefined) => normalizeDocumentDirection(value) as DocumentDirection
-const documentFields = ({ title, body, styleId, direction }: Document) => ({
-  title, body, styleId, direction: modelDirection(direction),
+const documentFields = ({ title, body, direction }: Document) => ({
+  title, body, direction: modelDirection(direction),
 })
 
 /**
  * Whether two documents differ in a field the editor saves. It compares the
- * four fields directly and stops at the first difference, so a keystroke in a
+ * three fields directly and stops at the first difference, so a keystroke in a
  * long document allocates nothing.
  */
 export function documentChanged(a: Document, b: Document): boolean {
-  return a.title !== b.title || a.body !== b.body || a.styleId !== b.styleId
+  return a.title !== b.title || a.body !== b.body
     || modelDirection(a.direction) !== modelDirection(b.direction)
 }
 
@@ -66,7 +66,7 @@ class Editor {
     clearTimeout(timer)
   }
 
-  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'styleId' | 'direction'>>) {
+  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction'>>) {
     if (!this.draft || this.locked) return
     Object.assign(this.draft.document, patch)
     this.schedule()
@@ -136,7 +136,6 @@ class Editor {
       this.draft.document = { ...base.document,
         title: live.title === sent.title ? base.document.title : live.title,
         body: live.body === sent.body ? base.document.body : live.body,
-        styleId: live.styleId === sent.styleId ? base.document.styleId : live.styleId,
         direction: live.direction === sent.direction ? base.document.direction : live.direction,
       }
     }
@@ -175,6 +174,12 @@ class Editor {
       if (base !== this.saved || this.pending) continue
       const remote = projectId && saved?.document.projectId !== projectId ? null : saved
       if (remote && remote.document.version <= base.document.version) return
+      // During an inline run, a newer version with the same saved text (the run's own
+      // snapshot, or an event the app caused itself) is adopted as the base, not a conflict.
+      if (remote && this.inlinePaused && !this.conflict && !documentChanged(remote.document, base.document)) {
+        this.accept(remote, base)
+        return
+      }
       if (this.dirty || this.conflict || this.inlinePaused) this.conflict = true
       else this.load(remote)
       return
@@ -207,7 +212,6 @@ class Editor {
     this.editDocument({
       ...(current.title !== previous.title && { title: current.title }),
       ...(current.body !== previous.body && { body: current.body }),
-      ...(current.styleId !== previous.styleId && { styleId: current.styleId }),
       ...(current.direction !== previous.direction && { direction: current.direction }),
     })
   }

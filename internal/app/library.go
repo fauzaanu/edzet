@@ -9,28 +9,17 @@ import (
 	"edzet/internal/store"
 )
 
-// SetPluginPacks registers providers of read-only templates and style profiles
-// bundled by enabled plugins.
-func (w *Workspace) SetPluginPacks(templatesFn func() []model.Template, stylesFn func() []model.StyleProfile) {
+// SetPluginPacks registers the provider of read-only templates bundled by
+// enabled plugins.
+func (w *Workspace) SetPluginPacks(templatesFn func() []model.Template) {
 	w.vaultMu.Lock()
 	w.pluginTemplates = templatesFn
-	w.pluginStyles = stylesFn
 	w.vaultMu.Unlock()
 }
 
 func (w *Workspace) readPluginTemplates() []model.Template {
 	w.vaultMu.Lock()
 	fn := w.pluginTemplates
-	w.vaultMu.Unlock()
-	if fn == nil {
-		return nil
-	}
-	return fn()
-}
-
-func (w *Workspace) readPluginStyles() []model.StyleProfile {
-	w.vaultMu.Lock()
-	fn := w.pluginStyles
 	w.vaultMu.Unlock()
 	if fn == nil {
 		return nil
@@ -119,94 +108,6 @@ func (w *Workspace) DeleteTemplate(ctx context.Context, id string, version int) 
 	return err
 }
 
-func (w *Workspace) ListStyles(ctx context.Context, projectID *string) ([]model.StyleProfile, error) {
-	list, err := w.store.Styles().List(ctx, projectID)
-	if err != nil {
-		return nil, err
-	}
-	extra := w.readPluginStyles()
-	if len(extra) == 0 {
-		return list, nil
-	}
-	return append(list, extra...), nil
-}
-
-func (w *Workspace) GetStyle(ctx context.Context, id string) (model.StyleProfile, error) {
-	if strings.HasPrefix(id, "plugin:") {
-		for _, item := range w.readPluginStyles() {
-			if item.ID == id {
-				return item, nil
-			}
-		}
-		return model.StyleProfile{}, &model.Error{Code: model.ErrNotFound, Message: "plugin style not found"}
-	}
-	return w.store.Styles().Get(ctx, id)
-}
-
-func (w *Workspace) CreateStyle(ctx context.Context, item model.StyleProfile) (model.StyleProfile, error) {
-	var result model.StyleProfile
-	err := w.mutate(ctx, "create_style", func(tx *store.Store, event *changeSet) error {
-		var err error
-
-		result, err = tx.Styles().Create(ctx, item)
-		if err != nil {
-			return err
-		}
-		event.scope(result.ProjectID)
-		event.entity(result.ID, result.Version)
-		return nil
-	})
-	return result, err
-}
-
-func (w *Workspace) UpdateStyle(ctx context.Context, item model.StyleProfile, version int) (model.StyleProfile, error) {
-	if strings.HasPrefix(item.ID, "plugin:") {
-		return model.StyleProfile{}, invalid("plugin-bundled styles are read-only")
-	}
-	var result model.StyleProfile
-	err := w.mutate(ctx, "update_style", func(tx *store.Store, event *changeSet) error {
-		var err error
-
-		result, err = tx.Styles().Update(ctx, item, version)
-		if err != nil {
-			return err
-		}
-		event.scope(result.ProjectID)
-		event.entity(result.ID, result.Version)
-		return nil
-	})
-	return result, err
-}
-
-func (w *Workspace) DeleteStyle(ctx context.Context, id string, version int) error {
-	if strings.HasPrefix(id, "plugin:") {
-		return invalid("plugin-bundled styles are read-only")
-	}
-	err := w.mutate(ctx, "delete_style", func(tx *store.Store, event *changeSet) error {
-		var err error
-		current, err := tx.Styles().Get(ctx, id)
-		if err != nil {
-			return err
-		}
-
-		projects, documents, err := tx.DeleteStyle(ctx, id, version)
-		if err != nil {
-			return err
-		}
-		event.scope(current.ProjectID)
-		event.entity(current.ID, current.Version+1)
-		for _, project := range projects {
-			event.project(project.ID)
-			event.entity(project.ID, project.Version)
-		}
-		for _, document := range documents {
-			event.document(document)
-		}
-		return nil
-	})
-	return err
-}
-
 func (w *Workspace) ApplyTemplate(ctx context.Context, request model.TemplateApplication) (model.Document, error) {
 	if strings.HasPrefix(request.TemplateID, "plugin:") {
 		tmpl, err := w.GetTemplate(ctx, request.TemplateID)
@@ -237,7 +138,6 @@ func (w *Workspace) ApplyTemplate(ctx context.Context, request model.TemplateApp
 			Title:     title,
 			Kind:      model.NormalizeDocumentKind(string(kind)),
 			Body:      snap.Body,
-			StyleID:   snap.StyleID,
 			HTMLCSS:   snap.HTMLCSS,
 			Direction: snap.Direction,
 			Position:  request.Position,

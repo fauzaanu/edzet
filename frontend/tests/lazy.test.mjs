@@ -60,15 +60,16 @@ test('warming loads later and can be cancelled', async () => {
 
 test('the shell imports no dialog or full view statically', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-  const lazyViews = ['modals/Settings', 'modals/Style', 'modals/Templates', 'modals/Setup', 'modals/Conflict', 'components/PluginsView', 'htmlDesign/HTMLDesign']
+  const lazyViews = ['modals/Settings', 'modals/Templates', 'modals/Setup', 'modals/Conflict', 'components/PluginsView', 'htmlDesign/HTMLDesign']
   const app = read('../src/App.svelte')
   for (const view of lazyViews) {
     assert.ok(!new RegExp(`^\\s*import [^(\\n]*${view}\\.svelte'`, 'm').test(app), view + ' is not a static import')
     assert.ok(app.includes(`import('./lib/${view}.svelte')`), view + ' loads on demand')
   }
   assert.match(app, /import Modal from '\.\/lib\/components\/Modal\.svelte'/, 'the dialog frame stays in the shell')
-  const start = read('../src/lib/components/StartScreen.svelte')
-  assert.ok(!/^\s*import Templates from/m.test(start))
+  // The Home pages are gone: the shell opens a mode's item or its blank canvas, which loads no dialog.
+  assert.doesNotMatch(app, /StartScreen|PresentationStart|SpreadsheetHome|modals\/Style/)
+  assert.ok(!/^\s*import Templates from/m.test(read('../src/lib/components/EmptyCanvas.svelte')))
   // No eagerly loaded module pulls a lazy view back into the first chunk.
   for (const path of ['../src/lib/components/Masthead.svelte', '../src/lib/components/Status.svelte', '../src/lib/ai/BottomChat.svelte', '../src/lib/editor/ThaanaEditor.svelte']) {
     for (const view of lazyViews) assert.ok(!read(path).includes(view + '.svelte'), path + ' imports ' + view)

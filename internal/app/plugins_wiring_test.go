@@ -120,24 +120,14 @@ func TestPluginTemplateAndStylePacks(t *testing.T) {
 		Title: "Default Deck",
 		Body:  "# Opening Slide",
 	})
-	w.SetPluginPacks(
-		func() []model.Template {
-			return []model.Template{{
-				Record:  model.Record{ID: "plugin:decks:starter"},
-				Name:    "Starter Deck",
-				Kind:    "deck",
-				Content: snapBytes,
-			}}
-		},
-		func() []model.StyleProfile {
-			return []model.StyleProfile{{
-				Record:       model.Record{ID: "plugin:decks:crisp"},
-				Name:         "Crisp Presenter",
-				Register:     model.RegisterFormal,
-				Instructions: "Keep bullet points short.",
-			}}
-		},
-	)
+	w.SetPluginPacks(func() []model.Template {
+		return []model.Template{{
+			Record:  model.Record{ID: "plugin:decks:starter"},
+			Name:    "Starter Deck",
+			Kind:    "deck",
+			Content: snapBytes,
+		}}
+	})
 
 	templates, err := w.ListTemplates(ctx, nil)
 	if err != nil || len(templates) == 0 {
@@ -162,20 +152,6 @@ func TestPluginTemplateAndStylePacks(t *testing.T) {
 	}
 	if applied.Kind != "deck" || applied.Body != "# Opening Slide" {
 		t.Fatalf("ApplyTemplate result = %+v", applied)
-	}
-
-	styles, err := w.ListStyles(ctx, nil)
-	if err != nil || len(styles) == 0 {
-		t.Fatalf("ListStyles = %+v, %v", styles, err)
-	}
-	if _, err := w.GetStyle(ctx, "plugin:decks:crisp"); err != nil {
-		t.Fatalf("GetStyle plugin: %v", err)
-	}
-	if _, err := w.UpdateStyle(ctx, model.StyleProfile{Record: model.Record{ID: "plugin:decks:crisp"}}, 1); err == nil {
-		t.Fatal("expected error updating read-only plugin style")
-	}
-	if err := w.DeleteStyle(ctx, "plugin:decks:crisp", 1); err == nil {
-		t.Fatal("expected error deleting read-only plugin style")
 	}
 }
 

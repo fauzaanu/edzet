@@ -1,17 +1,14 @@
 ---
 name: dhivehi-thaana
-description: Dhivehi and Thaana writing craft, formal/ordinary/literary registers, authentic Thaana punctuation, and mixed-script RTL hygiene.
+description: Dhivehi and Thaana writing craft with authentic Thaana punctuation, fili accuracy, and mixed-script RTL hygiene.
 ---
 
 # Dhivehi & Thaana Craft
 
 Apply these conventions when drafting, editing, or reviewing Dhivehi (Thaana) text:
 
-## Registers (ދަރަޖަތައް)
-- **Highest (`އެންމެ މާތް`)**: Use elevated honorific vocabulary and royal/reverent verb forms reserved for highest respect.
-- **Formal (`މާތް`)**: Use polite, dignified official phrasing suitable for announcements, formal correspondence, academic prose, and journalism (e.g., `ވިދާޅުވިއެވެ`, `ކުރެއްވިއެވެ`, `ދަންނަވަމެވެ`).
-- **Ordinary (`އާދައިގެ`)**: Use clear, natural everyday Dhivehi suitable for general notes, guides, and informal writing.
-- **Literary (`އަދަބީ`)**: Use expressive imagery, measured rhythm, and rich classical or contemporary literary Dhivehi phrasing.
+## Registers
+Register choice and its pronoun, verb and honorific forms live in the `writing-styles` skill. Load it when the register matters.
 
 ## Script & Punctuation Hygiene
 - Use proper Thaana/Arabic punctuation in Dhivehi sentences: comma `،` (U+060C), semicolon `؛` (U+061B), question mark `؟` (U+061F), and period `.`. Avoid mixing Latin `,` or `?` inside pure Thaana prose.

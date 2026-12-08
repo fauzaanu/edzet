@@ -66,7 +66,6 @@ type Command struct {
 	Restore       *RestoreRequest      `json:"restore,omitempty"`
 	Template      *Template            `json:"template,omitempty"`
 	ApplyTemplate *TemplateApplication `json:"applyTemplate,omitempty"`
-	Style         *StyleProfile        `json:"style,omitempty"`
 	Settings      []SettingUpdate      `json:"settings,omitempty"`
 }
 

@@ -58,7 +58,7 @@ Declare only what the plugin uses. Unknown permission strings are rejected. A ca
 | --- | --- |
 | `editor:read` | `editor.getActiveDocument`, `getContent`, `getSelection(s)`, `getBlocks`, `getActiveBlock`, `getStats`, `document.getMeta`/`getAllMeta` |
 | `editor:write` | `editor.setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollToOffset`, `scrollToHeading`, `setDecorations`, `registerInputRule`, `document.setMeta`/`deleteMeta` |
-| `workspace:read` | `workspace.listDocuments`, `getDocument`, `listFolders`, `searchDocuments`, `listRevisions`, `listStyles`, `listTemplates`, `listDocumentKinds` |
+| `workspace:read` | `workspace.listDocuments`, `getDocument`, `listFolders`, `searchDocuments`, `listRevisions`, `listTemplates`, `listDocumentKinds` |
 | `workspace:write` | `workspace.createDocument`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `createFolder`, `renameFolder`, `createRevision`, `applyTemplate`, `registerDocumentKind` |
 | `media:read` | `workspace.listMedia`, `mediaUrl` |
 | `media:write` | `workspace.importMedia`, `deleteMedia` |
@@ -100,7 +100,7 @@ Sandboxed plugins (`isolation: "sandbox"`) must be a single file; their API call
 - `api.io`: `registerImporter({id, label, extensions: ['.ext'], import({name, data, text}) -> {title, body, kind, meta}})`; `registerPublisher({id, label, icon, publish(doc, {signal, progress(message, fraction)}) -> {url?, message?}})`.
 - `api.storage` (one JSON object per plugin): `get()`, `set(obj)`, `patch(obj)`, `delete(key)`, `reset()`; each takes `{scope: 'global' | 'vault'}`.
 - `api.settings` (typed by `settingsSchema`, defaults filled): `get(key)` (async), `getAll()`, `set(key, value, {scope})`, `onChange(values => …)`.
-- `api.workspace`: `listDocuments`, `getDocument`, `createDocument({title, body, folderId, kind})`, `updateDocument(id, {title, body})`, `deleteDocument`, `duplicateDocument`, `moveDocument(id, folderId)`, `listFolders`, `createFolder(name)`, `renameFolder`, `searchDocuments(query, {folderId, limit})`, `listRevisions`, `createRevision(id, label)`, `listMedia`, `importMedia(filename, Uint8Array | ArrayBuffer | Blob)`, `mediaUrl(path)`, `deleteMedia(path, {force})`, `listStyles`, `listTemplates`, `applyTemplate(id, {folderId, title})`, `listDocumentKinds`, `registerDocumentKind(spec)`.
+- `api.workspace`: `listDocuments`, `getDocument`, `createDocument({title, body, folderId, kind})`, `updateDocument(id, {title, body})`, `deleteDocument`, `duplicateDocument`, `moveDocument(id, folderId)`, `listFolders`, `createFolder(name)`, `renameFolder`, `searchDocuments(query, {folderId, limit})`, `listRevisions`, `createRevision(id, label)`, `listMedia`, `importMedia(filename, Uint8Array | ArrayBuffer | Blob)`, `mediaUrl(path)`, `deleteMedia(path, {force})`, `listTemplates`, `applyTemplate(id, {folderId, title})`, `listDocumentKinds`, `registerDocumentKind(spec)`.
 - `api.hooks`: `addAction(name, fn, priority?)`, `addFilter(name, fn, priority?)`, `doAction`, `applyFilters`, `applyFiltersSync`.
 
 ## Hooks (28)

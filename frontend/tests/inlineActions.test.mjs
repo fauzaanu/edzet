@@ -88,7 +88,7 @@ test('HTML Design is offered only while its plugin is on', () => {
 
 test('HTML Design reaches the slip as its plugin inline action, not a built-in option', () => {
   const design = { key: 'html-design:inline:design', pluginId: 'html-design', id: 'design', label: 'Design',
-    hint: 'Open HTML Design', icon: 'Palette', scope: 'both', supportsRegister: false, run: () => null }
+    hint: 'Open HTML Design', icon: 'Palette', scope: 'both', run: () => null }
   const found = options({ pluginActions: [design] }).filter(option => option.label === 'Design')
   assert.deepEqual(found.map(option => [option.id, option.kind]), [['html-design:inline:design', 'plugin']])
   const line = options({ kind: 'line', text: '', query: 'des', pluginActions: [design] })
@@ -98,15 +98,14 @@ test('HTML Design reaches the slip as its plugin inline action, not a built-in o
 
 test('each action maps to an existing read-only inline action', () => {
   assert.deepEqual(verbRequest('polish', 'paragraph', ''), { action: 'polish', instruction: '' })
-  assert.deepEqual(verbRequest('grammar', 'selection', '', 'Use a formal tone.'), { action: 'grammar', instruction: 'Use a formal tone.' })
-  assert.deepEqual(verbRequest('ask', 'selection', ' shorter ', 'Use a formal tone.'),
-    { action: 'rewrite', instruction: 'shorter\nUse a formal tone.' })
-  assert.equal(verbRequest('translate', 'paragraph', '', 'Use a formal tone.').action, 'translate')
+  assert.deepEqual(verbRequest('grammar', 'selection', ''), { action: 'grammar', instruction: '' })
+  assert.deepEqual(verbRequest('ask', 'selection', ' shorter '), { action: 'rewrite', instruction: 'shorter' })
+  assert.equal(verbRequest('translate', 'paragraph', '').action, 'translate')
   assert.equal(verbRequest('continue', 'paragraph', '').action, 'continue')
   assert.equal(verbRequest('continue', 'line', '').action, 'insert')
   assert.equal(verbRequest('draft', 'line', 'a note').action, 'insert')
   assert.equal(verbRequest('insert', 'paragraph', 'a note').action, 'insert')
-  assert.deepEqual(verbRequest('image', 'line', ' a reef ', 'ignored'), { action: 'imagine', instruction: 'a reef' })
+  assert.deepEqual(verbRequest('image', 'line', ' a reef '), { action: 'imagine', instruction: 'a reef' })
 })
 
 test('scopes are trimmed, labelled and found in their Markdown source', () => {
@@ -118,8 +117,8 @@ test('scopes are trimmed, labelled and found in their Markdown source', () => {
   assert.deepEqual(locateSelection('A **bold** move', 'move'), { start: 11, end: 15 })
   assert.equal(locateSelection('again and again', 'again'), null, 'an ambiguous selection falls back to the paragraph')
   assert.equal(locateSelection('A **bold** move', 'bold move'), null)
-  assert.equal(jobLabel('Ask', ' shorter ', 'Formal'), 'Ask · “shorter” · Formal')
-  assert.equal(jobLabel('Polish', '', ''), 'Polish')
+  assert.equal(jobLabel('Ask', ' shorter '), 'Ask · “shorter”')
+  assert.equal(jobLabel('Polish', ''), 'Polish')
 })
 
 test('the diff groups edits into changes that are kept or reverted one by one', () => {
@@ -172,9 +171,7 @@ test('no focus box is drawn around text in any state', () => {
   assert.match(slip, /\.proposed textarea:is\(:focus, :focus-visible, :hover\) \{ outline: none; border: 0; box-shadow: none; \}/)
   assert.doesNotMatch(slip, /<section class="inline-slip"[^>]*tabindex/)
   assert.doesNotMatch(slip, /contenteditable/)
-  assert.match(slip, /\.dial \{[^}]*border: 0;/, 'the register fieldset has no default frame')
-  // Real controls keep a deliberate keyboard ring.
-  assert.match(slip, /\.dial input:focus-visible \+ span \{ outline: 2px solid var\(--focus-ring\)/)
+  // The field's container carries the keyboard ring.
   assert.match(slip, /\.ask:focus-within \{ box-shadow: var\(--slip-ring\); \}/)
 })
 
@@ -197,7 +194,7 @@ test('labels stay within three words', () => {
   const slip = read('../src/lib/editor/InlineSlip.svelte')
   const labels = [...Object.values(verbLabels), 'Again: Polish', 'To English', 'Try Claude Code', 'Try Antigravity']
   for (const match of slip.matchAll(/>([A-Za-z][A-Za-z ]*)<\/button>/g)) labels.push(match[1])
-  assert.ok(labels.includes('Ask again') && labels.includes('Edit request') && labels.includes('Done'))
+  assert.ok(labels.includes('Ask again') && labels.includes('Edit request'))
   for (const label of labels) assert.ok(shortLabel(label), label + ' is longer than three words')
 })
 
@@ -368,4 +365,31 @@ test('pure insertions, pure deletions and full rewrites in long text', () => {
   assert.equal(mostlyRewritten(framed), true)
   // A short full rewrite goes through the table as before.
   assert.deepEqual(diffWords('The ferry leaves.', 'ފެރީ ފުރަނީ.'), diffWholeText('The ferry leaves.', 'ފެރީ ފުރަނީ.'))
+})
+
+test('the slip is one compact bar per state and closes itself', () => {
+  const slip = read('../src/lib/editor/InlineSlip.svelte')
+  const store = read('../src/lib/stores/editor.svelte.ts')
+  const editor = read('../src/lib/editor/ThaanaEditor.svelte')
+  // Ask: scope chip, field, model trigger and one close in a single row, with no register dial or key-hint footer.
+  assert.match(slip, /<div class="ask">\s*<span class="chip scope">[^]*?<input bind:value=\{query\}[^]*?<ModelPicker variant="slip"[^]*?\{@render close\('Close'\)\}\s*<\/div>/)
+  assert.doesNotMatch(slip, /class="dial"|registers|Register<|class="keys"|<kbd|class="row head"|class="row foot"/)
+  // Thinking: a thin progress line over one strip with the provider, a live status, a call count and Stop.
+  assert.match(slip, /<div class="bar" aria-hidden="true"><\/div>\s*<div class="row strip">[^]*?<ProviderIcon[^]*?class="status" role="log"[^]*?calls\.length[^]*?\{t\('stop'\)\}/)
+  assert.doesNotMatch(slip, /class="log"|class="calls"/)
+  // Review and preview share one bar: a kept chip, Apply, Retry, the adjust field and a single close.
+  assert.match(slip, /\{@render bar\(kept \+ '\/' \+ review\.kept\.length \+ ' kept'\)\}/)
+  assert.match(slip, /\{@render bar\(previewNote\)\}/)
+  assert.equal(slip.match(/\{#snippet bar\(/g).length, 1)
+  assert.doesNotMatch(slip, /Click a change in the text|Nothing was changed|t\('discard'\)|>Done</)
+  // An accepted apply closes at once, for AI results and for a plugin's own.
+  assert.match(slip, /if \(!applied\) return fail\('Not applied'[^]*?onclose\(true, true\)/)
+  assert.match(slip, /async function applyLocal[^]*?if \(!disposed\) onclose\(true, true\)/)
+  assert.match(slip, /if \(!text\.trim\(\)\) return onclose\(false, true\)/)
+  // "No changes suggested" clears itself instead of stranding a bar.
+  assert.match(slip, /if \(mode !== 'none'\) return\s*const timer = setTimeout\(\(\) => \{ if \(!disposed\) onclose\(false, true\) \}, 1800\)/)
+  // A same-text version bump during a run is adopted, so the apply is not blocked by a false conflict.
+  assert.match(store, /if \(remote && this\.inlinePaused && !this\.conflict && !documentChanged\(remote\.document, base\.document\)\) \{\s*this\.accept\(remote, base\)\s*return/)
+  // Closing clears the slip state first and resumes autosave.
+  assert.match(editor, /async function closeSlip[^]*?dropSlip\(\)[^]*?documentEditor\.resumeAfterInline\(\)[^]*?if \(!refocus \|\| slip\) return/)
 })

@@ -213,9 +213,9 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
-	styles, err := s.Styles().List(ctx, nil)
-	if err != nil || len(styles) != 4 {
-		t.Fatalf("styles = %+v, err = %v", styles, err)
+	var styles int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM style_profiles").Scan(&styles); err != nil || styles != 4 {
+		t.Fatalf("legacy styles = %d, err = %v", styles, err)
 	}
 	templates, err := s.Templates().List(ctx, nil)
 	if err != nil || len(templates) != 6 {
@@ -233,9 +233,8 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 			t.Fatalf("starter %s has no Markdown body: %q, %v", template.Name, snapshot.Body, err)
 		}
 	}
-	style := styles[0]
-	style.Instructions = "Custom style"
-	if _, err := s.Styles().Update(ctx, style, 1); err != nil {
+	styleID := seedID("style", string(model.RegisterHighest))
+	if _, err := s.db.ExecContext(ctx, "UPDATE style_profiles SET instructions = 'Custom style' WHERE id = ?", styleID); err != nil {
 		t.Fatal(err)
 	}
 	template := templates[0]
@@ -270,9 +269,9 @@ func TestSeedsAndSettingsSurviveReopen(t *testing.T) {
 	}
 
 	reopened := openTestStore(t, dir)
-	style, err = reopened.Styles().Get(ctx, style.ID)
-	if err != nil || style.Version != 2 || style.Instructions != "Custom style" {
-		t.Fatalf("reopened style = %+v, err = %v", style, err)
+	var instructions string
+	if err := reopened.db.QueryRowContext(ctx, "SELECT instructions FROM style_profiles WHERE id = ?", styleID).Scan(&instructions); err != nil || instructions != "Custom style" {
+		t.Fatalf("reopened style = %q, err = %v", instructions, err)
 	}
 	template, err = reopened.Templates().Get(ctx, template.ID)
 	if err != nil || template.Version != 2 || template.Name != "Custom template" {
@@ -353,19 +352,6 @@ func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
 	ctx := t.Context()
-	styles, err := s.Styles().List(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, style := range styles {
-		names[style.Name] = true
-	}
-	for _, name := range []string{"Formal", "Professional", "Casual", "Editorial"} {
-		if !names[name] {
-			t.Fatalf("missing style %q in %+v", name, styles)
-		}
-	}
 	legacyLetter := `{"kind":"letter","body":"","sections":[],"letter":{"variant":"official"}}`
 	edited := seedID("template", "note")
 	if _, err := s.db.ExecContext(ctx, `
@@ -384,9 +370,9 @@ func TestEnglishSeedsReplaceUneditedLegacyStarters(t *testing.T) {
 	}
 	_ = s.Close()
 	reopened := openTestStore(t, dir)
-	style, err := reopened.Styles().Get(ctx, seedID("style", string(model.RegisterHighest)))
-	if err != nil || style.Name != "Formal" {
-		t.Fatalf("style = %+v, err = %v", style, err)
+	var style string
+	if err := reopened.db.QueryRowContext(ctx, "SELECT name FROM style_profiles WHERE id = ?", seedID("style", string(model.RegisterHighest))).Scan(&style); err != nil || style != "Formal" {
+		t.Fatalf("style = %q, err = %v", style, err)
 	}
 	letter, err := reopened.Templates().Get(ctx, seedID("template", "official-letter"))
 	if err != nil || letter.Name != "Letter" || letter.Kind != model.DocumentNote || validateTemplate(letter) != nil {
@@ -491,5 +477,51 @@ func TestOpenStoreWithSpecialDirectoryNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRetiredStyleAssignmentsStayInert(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	ctx := t.Context()
+	project, err := s.CreateProject(ctx, model.Project{Name: "Legacy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := s.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentNote, Title: "Old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	styleID := seedID("style", string(model.RegisterFormal))
+	// A style deleted by an older build still satisfies the foreign key.
+	if _, err := s.db.ExecContext(ctx, `UPDATE style_profiles SET deleted_at = updated_at WHERE id = ?1`, styleID); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"UPDATE documents SET style_id = ?", "UPDATE projects SET default_style_id = ?"} {
+		if _, err := s.db.ExecContext(ctx, query, styleID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.Close()
+	s = openTestStore(t, dir)
+	revision, err := s.CreateSnapshot(ctx, document.ID, document.Version, "Legacy", model.RevisionUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document.Body, document.StyleID = "Edited", nil
+	document, err = s.UpdateDocument(ctx, document, document.Version)
+	if err != nil || document.StyleID == nil || *document.StyleID != styleID {
+		t.Fatalf("update = %+v, %v", document, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE revisions SET snapshot_json = json_set(snapshot_json, '$.styleId', 'unknown-style') WHERE id = ?`, revision.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RestoreRevision(ctx, model.RestoreRequest{VersionedID: model.VersionedID{ID: document.ID, Version: document.Version}, RevisionID: revision.ID}); err != nil {
+		t.Fatal(err)
+	}
+	project.Name = "Renamed"
+	project, err = s.UpdateProject(ctx, project, project.Version)
+	if err != nil || project.DefaultStyleID == nil || *project.DefaultStyleID != styleID {
+		t.Fatalf("project = %+v, %v", project, err)
 	}
 }

@@ -1,6 +1,6 @@
 ---
 name: writing-assistant
-description: Draft, rewrite, polish, proofread, and structure documents while honoring the active style profile, register, and voice.
+description: Draft, rewrite, polish, proofread, and structure documents while keeping the requested register and the author's voice.
 ---
 
 # Writing Assistant
@@ -10,7 +10,7 @@ Follow these guidelines when helping the user write, edit, or refine Edzet docum
 ## Language and Voice
 - Reply in the language of the latest user message unless the user explicitly asks for another language.
 - Preserve the document's existing language (Dhivehi Thaana or English) and formatting structure unless asked to change or translate it.
-- Always honor the active style profile's register and custom writing instructions when drafting or editing.
+- Use the register or tone the user asks for; otherwise keep the one the document already uses. For choosing or switching a register, load the `writing-styles` skill when it is available.
 
 ## Drafting and Editing
 - Keep headings, lists, blockquotes, tables, and inline Markdown clean and valid.

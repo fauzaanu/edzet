@@ -19,7 +19,7 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDefaults := []string{"dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer", "writing-assistant"}
+	wantDefaults := []string{"dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 	if len(list) != len(wantDefaults) {
 		t.Fatalf("got %d bundled skills, want %d: %+v", len(list), len(wantDefaults), list)
 	}
@@ -33,9 +33,9 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 	}
 
 	// Level 2 read works for bundled skills.
-	detail, err := m.Get("dhivehi-thaana")
+	detail, err := m.Get("writing-styles")
 	if err != nil || !strings.Contains(detail.Body, "އެންމެ މާތް") {
-		t.Fatalf("Get(dhivehi-thaana) = %+v, %v", detail, err)
+		t.Fatalf("Get(writing-styles) = %+v, %v", detail, err)
 	}
 
 	// Toggle off persists across reload and new Manager instances.
@@ -44,7 +44,7 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 		t.Fatalf("Toggle off: %+v, %v", toggled, err)
 	}
 	enabled, err := m.EnabledSkills()
-	if err != nil || len(enabled) != 4 {
+	if err != nil || len(enabled) != 5 {
 		t.Fatalf("EnabledSkills = %+v, %v", enabled, err)
 	}
 	for _, s := range enabled {
@@ -55,7 +55,7 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 
 	m2 := NewManager(dir, nil, nil)
 	enabled2, err := m2.EnabledSkills()
-	if err != nil || len(enabled2) != 4 {
+	if err != nil || len(enabled2) != 5 {
 		t.Fatalf("persisted EnabledSkills = %+v, %v", enabled2, err)
 	}
 
@@ -233,7 +233,7 @@ func TestHiddenBundledSkillLeavesEverySurface(t *testing.T) {
 	if detail, err := m.Get("document-designer"); err != nil || !detail.Skill.Enabled {
 		t.Fatalf("restored skill: %+v, %v", detail, err)
 	}
-	if list, _ := m.EnabledSkills(); len(list) != 5 {
+	if list, _ := m.EnabledSkills(); len(list) != 6 {
 		t.Fatalf("restored list: %+v", list)
 	}
 }

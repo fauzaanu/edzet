@@ -15,7 +15,7 @@ const grants: Record<string, string[]> = {
     'editor.openDocument', 'editor.scrollToOffset', 'editor.scrollToHeading', 'editor.setDecorations',
     'editor.clearDecorations', 'editor.registerInputRule', 'document.setMeta', 'document.deleteMeta'],
   'workspace:read': ['workspace.listDocuments', 'workspace.getDocument', 'workspace.listFolders', 'workspace.searchDocuments',
-    'workspace.listRevisions', 'workspace.listStyles', 'workspace.listTemplates', 'workspace.listDocumentKinds'],
+    'workspace.listRevisions', 'workspace.listTemplates', 'workspace.listDocumentKinds'],
   'workspace:write': ['workspace.createDocument', 'workspace.updateDocument', 'workspace.deleteDocument',
     'workspace.duplicateDocument', 'workspace.moveDocument', 'workspace.createFolder', 'workspace.renameFolder',
     'workspace.createRevision', 'workspace.applyTemplate', 'workspace.registerDocumentKind'],

@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"edzet/internal/model"
 )
 
 type stubHarness struct {
@@ -100,11 +98,6 @@ func TestHarnessRegistryAndRunnerDispatch(t *testing.T) {
 
 func TestInlinePromptWithOptions(t *testing.T) {
 	ctx := WritingContext{
-		Style: &model.StyleProfile{
-			Name:         "Official",
-			Register:     model.RegisterFormal,
-			Instructions: "Keep sentences crisp.",
-		},
 		Skills: []SkillSummary{{Name: "dhivehi-thaana", Description: "Thaana orthography"}},
 	}
 
@@ -116,7 +109,6 @@ func TestInlinePromptWithOptions(t *testing.T) {
 	for _, want := range []string{
 		"You are the Edzet writing assistant.",
 		"Focus on executive clarity.",
-		"Active style: Official (މާތް) — Keep sentences crisp.",
 		"- dhivehi-thaana: Thaana orthography",
 		"Summarize the following text into concise bullet points.",
 		"Instructions: 3 bullets",

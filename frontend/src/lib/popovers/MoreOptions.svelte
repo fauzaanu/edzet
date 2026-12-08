@@ -1,17 +1,16 @@
 <script lang="ts">
-  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, PanelRight, Settings, SlidersHorizontal, Terminal } from '@lucide/svelte'
+  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, PanelRight, Settings, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { layout } from '../stores/layout.svelte'
 
-  export type ToolPanel = 'settings' | 'style' | 'templates' | 'setup'
+  export type ToolPanel = 'settings' | 'templates' | 'setup'
   let { onselect, onclose, outline = false }: {
     onselect: (panel: ToolPanel) => void; onclose?: () => void; outline?: boolean
   } = $props()
   const tools = [
     { id: 'settings', label: 'settings', icon: Settings },
-    { id: 'style', label: 'stylesAndRegisters', icon: SlidersHorizontal },
     { id: 'templates', label: 'templates', icon: LayoutGrid },
     { id: 'setup', label: 'aiSetup', icon: Terminal },
   ] as const

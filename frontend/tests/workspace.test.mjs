@@ -97,7 +97,7 @@ const ids = {}
 for (const [file, names] of Object.entries({
   workspaceservice: ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisions'],
-  libraryservice: ['ListTemplates', 'ListStyles'],
+  libraryservice: ['ListTemplates'],
 })) {
   const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
   for (const name of names) {
@@ -117,7 +117,6 @@ const reply = {
   GetDocument: id => structuredClone(backend.documents.find(item => item.id === id)),
   ListRevisions: () => [],
   ListTemplates: () => [],
-  ListStyles: () => [],
 }
 // A held call answers only once released, so a test can overlap refreshes.
 const held = new Map()
@@ -195,7 +194,7 @@ test('switching documents reloads nothing but the document itself', async () => 
   await studio.selectDocument('b1')
   await settle()
   assert.deepEqual(backend.calls, ['GetDocument', 'GetDocument'])
-  for (const never of ['ListTemplates', 'ListStyles', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments']) {
+  for (const never of ['ListTemplates', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments']) {
     assert.equal(count(never), 0, never)
   }
   await studio.selectDocument('a1')
@@ -237,7 +236,7 @@ test('a change to the open document still reconciles it, and flags a conflict ov
 test('library and media changes leave the tree and the shell alone', async () => {
   emit({ operation: 'update_style', entityIds: ['s1'] })
   await settle()
-  assert.deepEqual([...backend.calls].sort(), ['ListStyles', 'ListTemplates'])
+  assert.deepEqual([...backend.calls].sort(), ['ListTemplates'])
   backend.calls.length = 0
   emit({ operation: 'import_media' })
   await settle()
@@ -249,7 +248,7 @@ test('a structural change reloads everything once', async () => {
   emit({ operation: 'create_document', documentIds: ['b2'], entityIds: ['b2'], versions: { b2: 1 } })
   emit({ operation: 'update_document', documentIds: ['b2'], entityIds: ['b2'], versions: { b2: 2 } })
   await settle()
-  for (const once of ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments', 'ListTemplates', 'ListStyles']) {
+  for (const once of ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'ListProjectDocuments', 'ListTemplates']) {
     assert.equal(count(once), 1, once)
   }
   assert.deepEqual(studio.documents.map(item => item.id).sort(), ['a1', 'a2', 'b1', 'b2', 'c1', 'r1'])
@@ -267,7 +266,7 @@ test('a mutation followed by its own refresh does not reload twice', async () =>
   emit({ operation: 'create_folder', entityIds: ['D'] })
   await studio.refresh()
   await settle()
-  for (const once of ['GetOpenFolder', 'ListFolders', 'ListProjectDocuments', 'ListTemplates', 'ListStyles']) {
+  for (const once of ['GetOpenFolder', 'ListFolders', 'ListProjectDocuments', 'ListTemplates']) {
     assert.equal(count(once), 1, once)
   }
   // An event that arrives after the refresh started may announce something newer.

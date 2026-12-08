@@ -63,10 +63,9 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.ListFolderCards(ctx)
 		return paginate(items, in, err)
 	})
-	tool(cat, "workspace", "update_project", "Update the workspace name or default style at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(cat, "workspace", "update_project", "Update the workspace name at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
-		Name           string  `json:"name,omitempty"`
-		DefaultStyleID *string `json:"defaultStyleId,omitempty"`
+		Name string `json:"name,omitempty"`
 	}) (model.Project, error) {
 		return patch(ctx, req, in.VersionedID, w.GetProject, w.UpdateProject)
 	})
@@ -144,12 +143,11 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Title     string                  `json:"title,omitempty"`
 		Body      string                  `json:"body,omitempty"`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
-		StyleID   *string                 `json:"styleId,omitempty"`
 		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, StyleID: in.StyleID, Position: in.Position})
+		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position})
 	})
-	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body, style and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
+	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
 	})
 	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to an Edzet note in the open vault. Pass standard base64 for .edzet, .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -171,7 +169,6 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Body      string                  `json:"body,omitempty"`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		FolderID  *string                 `json:"folderId,omitempty"`
-		StyleID   *string                 `json:"styleId,omitempty"`
 		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
 		return patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
@@ -241,37 +238,6 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return w.ApplyTemplate(ctx, in)
 	})
 
-	// styles
-	tool(cat, "styles", "get_style", "Get a style by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.StyleProfile, error) {
-		return w.GetStyle(ctx, in.ID)
-	})
-	tool(cat, "styles", "list_styles", "List styles with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		pagination
-		ProjectID *string `json:"projectId,omitempty"`
-	}) (page[model.StyleProfile], error) {
-		items, err := w.ListStyles(ctx, in.ProjectID)
-		return paginate(items, in.pagination, err)
-	})
-	tool(cat, "styles", "create_style", "Create a style.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID    *string        `json:"projectId,omitempty"`
-		Name         string         `json:"name"`
-		Register     model.Register `json:"register"`
-		Instructions string         `json:"instructions,omitempty"`
-	}) (model.StyleProfile, error) {
-		return w.CreateStyle(ctx, model.StyleProfile{ProjectID: in.ProjectID, Name: in.Name, Register: in.Register, Instructions: in.Instructions})
-	})
-	tool(cat, "styles", "update_style", "Update supplied style fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
-		model.VersionedID
-		Name         string         `json:"name,omitempty"`
-		Register     model.Register `json:"register,omitempty"`
-		Instructions string         `json:"instructions,omitempty"`
-	}) (model.StyleProfile, error) {
-		return patch(ctx, req, in.VersionedID, w.GetStyle, w.UpdateStyle)
-	})
-	tool(cat, "styles", "delete_style", "Delete a style at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (operationResult, error) {
-		return operationResult{OK: true}, w.DeleteStyle(ctx, in.ID, in.Version)
-	})
-
 	// revisions
 	tool(cat, "revisions", "get_revision", "Get a revision by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Revision, error) {
 		return w.GetRevision(ctx, in.ID)
@@ -334,7 +300,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// batch
-	tool(cat, "batch", "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template, create_style, update_style, delete_style and update_settings.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "batch", "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template and update_settings.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		Commands []model.Command `json:"commands"`
 	}) (app.WorkspaceChangedEvent, error) {
 		// Publication CSS is part of HTML Design. While that plugin is off a

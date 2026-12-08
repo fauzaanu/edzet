@@ -172,7 +172,7 @@
     {/if}
     {#if editingElement && editingElement.type !== 'table'}
       {@const style = editingElement.style ?? {}}
-      <textarea bind:this={field} class="text-edit" dir="auto" spellcheck="true" aria-label="Slide text"
+      <textarea bind:this={field} class="text-edit" class:heading={editingElement.placeholder === 'title'} dir="auto" spellcheck="true" aria-label="Slide text"
         style:left={px(editingElement.x)} style:top={px(editingElement.y)} style:width={px(editingElement.w)} style:height={px(editingElement.h)}
         style:font-size={(style.fontSize ?? 24) * scale + 'px'} style:font-weight={style.bold ? '700' : '400'}
         style:font-style={style.italic ? 'italic' : 'normal'}
@@ -229,10 +229,15 @@
     background: color-mix(in srgb, var(--paper) 94%, transparent);
     color: var(--ink);
     font-family: var(--writing-font);
-    line-height: 1.25;
+    /* The same leading and tracking as the rendered slide (render.ts), so text does not jump on edit. */
+    line-height: 1.48;
+    letter-spacing: -0.005em;
     resize: none;
     box-shadow: none;
   }
+  .text-edit.heading { line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
+  .text-edit:dir(rtl) { line-height: 1.65; letter-spacing: 0; }
+  .text-edit.heading:dir(rtl) { line-height: 1.5; letter-spacing: 0; }
   .cell-grid {
     position: absolute;
     z-index: 3;

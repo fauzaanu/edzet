@@ -61,7 +61,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 		t.Fatalf("search mode footprint (%d bytes) did not dramatically shrink full catalog (%d bytes)", searchBytes, fullBytes)
 	}
 	// Verify search tool description lists available categories and omits attachments when none exist.
-	for _, catName := range []string{"workspace", "folders", "documents", "templates", "styles", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {
+	for _, catName := range []string{"workspace", "folders", "documents", "templates", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {
 		if !strings.Contains(searchCat[searchToolName], catName) {
 			t.Errorf("edzet_search_tools description missing category %q", catName)
 		}
@@ -87,7 +87,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{}`), &dirRes); err != nil {
 		t.Fatal(err)
 	}
-	if dirRes.Mode != "directory" || len(dirRes.Categories) != 16 || dirRes.TotalTools != len(fullCat) {
+	if dirRes.Mode != "directory" || len(dirRes.Categories) != 15 || dirRes.TotalTools != len(fullCat) {
 		t.Fatalf("directory result = %+v (full=%d)", dirRes, len(fullCat))
 	}
 
@@ -153,19 +153,6 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	// Recursive meta-tool invocation is rejected.
 	if bad := call(t, searchSession, "call_tool", `{"name":"edzet_call_tool","arguments":{"name":"edzet_get_workspace"}}`); !bad.IsError {
 		t.Fatal("call_tool permitted recursive dispatch")
-	}
-	// Patch with explicit null works identically to direct mode.
-	var style model.StyleProfile
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_create_style","arguments":{"name":"Formal","register":"formal"}}`), &style); err != nil {
-		t.Fatal(err)
-	}
-	var withStyle model.Project
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(project.Version)+`,"defaultStyleId":"`+style.ID+`"}}`), &withStyle); err != nil || withStyle.DefaultStyleID == nil {
-		t.Fatalf("set defaultStyleId = %+v, %v", withStyle, err)
-	}
-	var cleared model.Project
-	if err := json.Unmarshal(successful(t, searchSession, "call_tool", `{"name":"edzet_update_project","arguments":{"id":"`+project.ID+`","version":`+jsonInt(withStyle.Version)+`,"defaultStyleId":null}}`), &cleared); err != nil || cleared.DefaultStyleID != nil {
-		t.Fatalf("clear defaultStyleId = %+v, %v", cleared, err)
 	}
 }
 
@@ -324,7 +311,7 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 
 	// 4. Skills MCP tools via Search Mode (list, create, read, read_skill_file, update, toggle, delete).
 	var listedSkills page[skills.Skill]
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 5 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 6 {
 		t.Fatalf("list_skills = %+v, %v", listedSkills, err)
 	}
 	var createdSkill skills.SkillDetail

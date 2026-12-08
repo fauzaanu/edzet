@@ -45,12 +45,13 @@ before(async () => {
 after(async () => { await server?.close() })
 
 test('the dirty check matches the JSON comparison it replaced', () => {
-  // The comparison the editor used before: four fields through JSON.stringify.
-  const fields = ({ title, body, styleId, direction: value }) => ({ title, body, styleId, direction: direction.normalizeDocumentDirection(value) })
+  // The comparison the editor used before: its saved fields through JSON.stringify.
+  const fields = ({ title, body, direction: value }) => ({ title, body, direction: direction.normalizeDocumentDirection(value) })
   const before = (a, b) => JSON.stringify(fields(a)) !== JSON.stringify(fields(b))
   const base = { id: 'd', version: 3, title: 'Title', body: 'Body ދިވެހި', styleId: 's1', direction: 'auto', updatedAt: 'x', position: 1 }
   const variants = [
     {}, { title: 'Title ' }, { title: '' }, { body: 'Body ދިވެހި.' }, { body: '' }, { body: 'body ދިވެހި' },
+    // The retired style field is inert: it never makes a document dirty.
     { styleId: 's2' }, { styleId: null }, { styleId: undefined }, { styleId: '' },
     { direction: 'rtl' }, { direction: 'ltr' }, { direction: undefined }, { direction: '' }, { direction: 'AUTO' }, { direction: 'sideways' },
     // Fields the editor does not save never make a document dirty.

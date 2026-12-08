@@ -1,6 +1,6 @@
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
-import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
+import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
@@ -19,7 +19,6 @@ class Workspace {
   folders = $state<Folder[]>([])
   documents = $state<Document[]>([])
   templates = $state<Template[]>([])
-  styles = $state<StyleProfile[]>([])
   project = $derived(this.folder?.workspace)
   projectId = $derived(this.project?.id ?? null)
   document = $derived(editor.draft?.document)
@@ -101,12 +100,11 @@ class Workspace {
         [folder, recent, cards] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders(), workspace.ListFolderCards()])
       }
       const projectId = folder.workspace.id
-      const [tree, templates, styles] = await Promise.all([
+      const [tree, templates] = await Promise.all([
         scope.tree === 'full' ? listTree(projectId)
           : scope.tree === 'documents' ? this.changedLists(projectId, documentIds)
           : null,
         scope.library ? library.ListTemplates(projectId) : null,
-        scope.library ? library.ListStyles(projectId) : null,
       ])
       if (request !== this.refreshId) return false
       this.inFlight = null
@@ -123,10 +121,7 @@ class Workspace {
         this.documents = tree.documents
         this.announce(previous, tree.documents)
       }
-      if (scope.library) {
-        this.templates = templates ?? []
-        this.styles = styles ?? []
-      }
+      if (scope.library) this.templates = templates ?? []
       const active = this.document
       if (!tree || !active || active.projectId !== projectId) return true
       const visible = this.documents.find(item => item.id === active.id)

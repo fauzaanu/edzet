@@ -24,7 +24,6 @@ export interface Command {
     "restore"?: RestoreRequest | null;
     "template"?: Template | null;
     "applyTemplate"?: TemplateApplication | null;
-    "style"?: StyleProfile | null;
     "settings"?: SettingUpdate[] | null;
 }
 
@@ -117,7 +116,7 @@ export interface DocumentSnapshot {
     "body": string;
     "htmlCss"?: string | null;
     "direction"?: DocumentDirection;
-    "styleId": string | null;
+    "styleId"?: string | null;
     "letter"?: LetterMetadata | null;
     "outline"?: StoryOutline | null;
     "sections": Section[] | null;
@@ -243,18 +242,6 @@ export interface Project {
     "defaultStyleId": string | null;
 }
 
-export enum Register {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    RegisterHighest = "highest",
-    RegisterFormal = "formal",
-    RegisterOrdinary = "ordinary",
-    RegisterLiterary = "literary",
-};
-
 export interface RestoreRequest {
     "id": string;
     "version": number;
@@ -362,18 +349,6 @@ export interface StoryOutline {
     "documentId": string;
     "plot": string;
     "outline": string;
-}
-
-export interface StyleProfile {
-    "id": string;
-    "version": number;
-    "createdAt": string;
-    "updatedAt": string;
-    "deletedAt": string | null;
-    "projectId": string | null;
-    "name": string;
-    "register": Register;
-    "instructions": string;
 }
 
 export interface SystemFont {

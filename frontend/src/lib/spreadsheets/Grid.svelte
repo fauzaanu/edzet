@@ -518,7 +518,9 @@
     overflow: hidden;
     white-space: pre;
     text-overflow: ellipsis;
-    line-height: 1.3;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
     user-select: none;
   }
   .cell > span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: inherit; }
@@ -569,7 +571,9 @@
     background: var(--paper);
     color: var(--ink);
     font: inherit;
-    line-height: 1.3;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
     white-space: pre-wrap;
     field-sizing: content;
     outline: none;

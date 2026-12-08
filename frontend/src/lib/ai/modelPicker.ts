@@ -417,8 +417,20 @@ export interface PickerSection {
   rows: PickerRow[]
 }
 
+/** The filter chips under the search: a concept, or one provider. */
+export type PickerFilter = 'all' | 'picks' | 'dhivehi' | 'pinned' | HarnessId
+
+export const PICKER_CONCEPT_FILTERS: readonly { id: Exclude<PickerFilter, HarnessId>; label: string; title: string }[] = [
+  { id: 'all', label: 'All', title: 'Picks, pinned models and every provider' },
+  { id: 'picks', label: 'Picks', title: 'Best Dhivehi, Cheapest good and Most quota left' },
+  { id: 'dhivehi', label: 'Dhivehi', title: 'Every model that is great at Dhivehi' },
+  { id: 'pinned', label: 'Pinned', title: 'The models you pinned' },
+]
+
 export interface PickerSectionOptions {
   query: string
+  /** Narrows the list to a concept or one provider. A search still applies inside it. */
+  filter?: PickerFilter
   favorites: ReadonlySet<string>
   availableHarnesses: ReadonlySet<HarnessId>
   picks: readonly WriterPick[]
@@ -466,7 +478,8 @@ export function pickerSections(entriesByHarness: EntriesByHarness, options: Pick
   const modelRow = (section: string, entry: ModelEntry): PickerRow =>
     ({ kind: 'model', key: `${section}|${favoriteKey(entry.harness, entry.baseId)}`, entry })
 
-  const picks = options.picks.filter(pick => {
+  const filter = options.filter ?? 'all'
+  const picks = filter !== 'all' && filter !== 'picks' ? [] : options.picks.filter(pick => {
     if (!terms.length) return true
     const haystack = `${pick.title} ${pick.entry ? `${pick.entry.label} ${providerLabel(pick.entry.harness)}` : ''}`.toLowerCase()
     return terms.every(term => haystack.includes(term))
@@ -474,16 +487,36 @@ export function pickerSections(entriesByHarness: EntriesByHarness, options: Pick
   if (picks.length) {
     sections.push({ id: 'picks', rows: picks.map(pick => ({ kind: 'pick', key: `picks|${pick.id}`, pick })) })
   }
+  if (filter === 'picks') return sections
 
-  if (!terms.length) {
+  // The Pinned chip keeps its list through a search; the full list drops it while searching.
+  if (filter === 'pinned' || (filter === 'all' && !terms.length)) {
     const pinned = ordered.flatMap(harness => (entriesByHarness[harness] ?? [])
-      .filter(entry => options.favorites.has(favoriteKey(entry.harness, entry.baseId))))
+      .filter(entry => options.favorites.has(favoriteKey(entry.harness, entry.baseId)))
+      .filter(entry => !terms.length || matchesQuery(entry, terms)))
     if (pinned.length) sections.push({ id: 'pinned', rows: pinned.map(entry => modelRow('pinned', entry)) })
+  }
+  if (filter === 'pinned') return sections
+
+  if (filter === 'dhivehi') {
+    // Every model great at Dhivehi, from every provider, with nothing held back.
+    for (const harness of ordered) {
+      const matches = (entriesByHarness[harness] ?? []).filter(entry => !entry.isDefault && dhivehiFit(entry).great)
+        .filter(entry => !terms.length || matchesQuery(entry, terms))
+      if (matches.length) sections.push({ id: harness, rows: matches.map(entry => modelRow(harness, entry)) })
+    }
+    return sections
   }
 
   for (const harness of ordered) {
+    if (filter !== 'all' && filter !== harness) continue
     const ready = options.availableHarnesses.has(harness)
     const list = entriesByHarness[harness] ?? []
+    // One provider's chip opens its whole list.
+    if (filter === harness && ready && !terms.length) {
+      sections.push({ id: harness, rows: list.map(entry => modelRow(harness, entry)) })
+      continue
+    }
     if (terms.length) {
       const matches = list.filter(entry => matchesQuery(entry, terms))
       if (matches.length) sections.push({ id: harness, rows: matches.map(entry => modelRow(harness, entry)) })

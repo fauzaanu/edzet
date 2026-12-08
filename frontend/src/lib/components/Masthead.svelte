@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, History, House, LoaderCircle, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, History, LoaderCircle, MessageSquare, PanelLeftOpen, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
+  import { sheetStatus } from '../stores/sheetStatus.svelte'
+  import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument, exportRendered, exportStyled, printDocument } from '../api/exports'
   import { renderMarkdown } from '../markdown'
@@ -27,15 +29,15 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, onreview, active: textOpen, deck = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
+  let { onopen, onreview, active: textOpen, deck = false, sheet = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
     onopen: (panel: Panel) => void
-    onworkspace: () => void
-    onhome: () => void
     onreview: () => void
     /** A text document is open: export, print and HTML design apply to it. */
     active: boolean
     /** A presentation is open: it brings its own export and present tools. */
     deck?: boolean
+    /** A spreadsheet is open: the grid saves itself and reports its state here. */
+    sheet?: boolean
     onmode: (mode: WorkspaceMode) => void
     pluginsOpen: boolean
     ontoggleplugins: () => void
@@ -45,16 +47,34 @@
   } = $props()
   // Document tools step aside while the Plugins view covers the canvas.
   const active = $derived(textOpen && !pluginsOpen)
-  // A deck shows its title, save state, history and outline too.
+  // A deck has history and an outline too; a spreadsheet keeps its own tools.
   const documentShown = $derived((textOpen || deck) && !pluginsOpen)
-  const saveFailed = $derived(!!editor.conflict || !!editor.error)
+  // Every open item, in every mode, names itself in the middle of the bar.
+  const titleShown = $derived((textOpen || deck || sheet) && !pluginsOpen && !!studio.document)
+  const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
+  // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
+  const save = $derived(sheet
+    ? { conflict: sheetStatus.conflict, error: sheetStatus.error, saving: sheetStatus.saving, dirty: sheetStatus.dirty }
+    : { conflict: editor.conflict, error: editor.error, saving: editor.saving, dirty: editor.dirty })
+  const saveFailed = $derived(save.conflict || !!save.error)
   const saveLabel = $derived(saveFailed ? t('notSaved')
-    : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
+    : save.saving ? t('saving') : save.dirty ? t('unsaved') : t('saved'))
+  const saveProblem = $derived(save.conflict ? (sheet ? 'This spreadsheet changed elsewhere. Choose a version below.' : t('resolveConflict'))
+    : save.error || t('saveError'))
 
   /** A failed save opens the conflict review, or retries when nothing conflicts. */
   function resolveSave() {
-    if (editor.conflict) onreview()
+    if (sheet) {
+      if (!sheetStatus.conflict) sheetStatus.retry?.()
+    } else if (editor.conflict) onreview()
     else void editor.flush()
+  }
+
+  /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
+  async function showFiles() {
+    layout.show('files', true)
+    await tick()
+    document.getElementById('files-collapse')?.focus({ preventScroll: true })
   }
 
   let exporting = false
@@ -234,35 +254,32 @@
 <svelte:window onkeydown={printShortcut} />
 
 <header class="masthead">
+  <!-- Three columns: the mode switch at the left edge, the file name centred, tools at the right. -->
   <div class="masthead-lead">
-    <button class="icon ghost" type="button" onclick={onhome} aria-label={t('startScreen')} title={t('startScreen')}>
-      <House size={16} strokeWidth={1.75} />
-    </button>
-    <button id="files-toggle" class="icon ghost" type="button" aria-label={t('files')} title={t('files')}
-      aria-pressed={layout.visible('files')} onclick={() => layout.toggle('files')}>
-      <PanelLeft size={16} strokeWidth={1.75} />
-    </button>
     <ModeSwitch onchange={onmode} />
-  </div>
-  <nav class="breadcrumb" aria-label="Location">
-    <button class="ghost crumb" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>
-      <bdi>{studio.folder?.name ?? t('brand')}</bdi>
-    </button>
-    {#if pluginsOpen}
-      <span class="crumb-divider" aria-hidden="true">/</span>
-      <bdi class="document-crumb">{t('plugins')}</bdi>
-    {:else if documentShown}
-      <span class="crumb-divider" aria-hidden="true">/</span>
-      <bdi class="document-crumb" title={studio.document?.title || t('untitled')}>{studio.document?.title || t('untitled')}</bdi>
-      {#if saveFailed}
-        <button type="button" class="save-failed" title={editor.conflict ? t('resolveConflict') : editor.error || t('saveError')}
-          onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} />{saveLabel}</button>
-      {:else}
-        <span class="save-status" class:pending={editor.saving || editor.dirty} class:saving={editor.saving}
-          role="status">{#if editor.saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !editor.dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}{saveLabel}</span>
-      {/if}
+    {#if !layout.visible('files')}
+      <!-- The one reopen control; while the sidebar is open its own header holds the collapse button. -->
+      <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
+        aria-expanded="false" onclick={() => void showFiles()}>
+        <PanelLeftOpen size={16} strokeWidth={1.75} />
+      </button>
     {/if}
-  </nav>
+  </div>
+  <div class="masthead-title" role="group" aria-label="Open file">
+    {#if pluginsOpen}
+      <bdi class="file-title">{t('plugins')}</bdi>
+    {:else if titleShown}
+      <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
+      {#if saveFailed}
+        <button type="button" class="save-failed" title={saveProblem} aria-label={saveLabel + ' · ' + saveProblem}
+          onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{saveLabel}</span></button>
+      {:else}
+        <span class="save-status" class:pending={save.saving || save.dirty} class:saving={save.saving} title={saveLabel}
+          role="status">{#if save.saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !save.dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}<span class="save-text">{saveLabel}</span></span>
+      {/if}
+      <AIIndicator documentId={studio.document?.id} noun={sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
+    {/if}
+  </div>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       <UpdateButton {updates} />

@@ -282,7 +282,8 @@
   h3 { margin: 0 0 6px; color: #a6abb3; font-size: var(--fs-12); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .next-title { margin: 6px 0 0; color: #a6abb3; font-size: var(--fs-13); }
   .notes { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
-  .notes-text { flex: 1; overflow: auto; white-space: pre-wrap; font-family: var(--writing-font); font-size: 18px; line-height: 1.5; }
+  .notes-text { flex: 1; overflow: auto; white-space: pre-wrap; font-family: var(--writing-font); font-size: 18px; line-height: 1.6; }
+  .notes-text:dir(rtl) { line-height: 1.8; letter-spacing: 0; }
   .nav { display: flex; gap: 8px; }
   .nav button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
   .muted { color: #7d828c; }

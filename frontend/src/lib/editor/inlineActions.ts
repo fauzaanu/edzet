@@ -206,10 +206,10 @@ export function actionOptions(input: {
 }
 
 /** The backend action and instruction a verb runs with. */
-export function verbRequest(verb: Verb, kind: ScopeKind, instruction: string, tone = ''): {
+export function verbRequest(verb: Verb, kind: ScopeKind, instruction: string): {
   action: InlineActionName; instruction: string
 } {
-  const styled = (text: string) => [text.trim(), tone].filter(Boolean).join('\n')
+  const styled = (text: string) => text.trim()
   switch (verb) {
     case 'polish': return { action: 'polish', instruction: styled('') }
     case 'grammar': return { action: 'grammar', instruction: styled('') }
@@ -223,12 +223,8 @@ export function verbRequest(verb: Verb, kind: ScopeKind, instruction: string, to
   }
 }
 
-export function toneInstruction(tone: string) {
-  return 'Use ' + tone + ' in place of the document’s default style.'
-}
-
-export function jobLabel(label: string, instruction: string, register: string) {
-  return [label, instruction.trim() && '“' + instruction.trim() + '”', register].filter(Boolean).join(' · ')
+export function jobLabel(label: string, instruction: string) {
+  return [label, instruction.trim() && '“' + instruction.trim() + '”'].filter(Boolean).join(' · ')
 }
 
 /** Blank lines that keep inserted text a block of its own. */

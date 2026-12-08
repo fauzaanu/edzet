@@ -5,11 +5,13 @@
     dhivehiFit,
     favoriteKey,
     isMacPlatform,
+    PICKER_CONCEPT_FILTERS,
     pickerSections,
     resolvePickerKeyAction,
     shortcutLabel,
     THINKING_LABELS,
     type ModelEntry,
+    type PickerFilter,
     type PickerRow,
     type PickerSection,
     type ThinkingLevel,
@@ -28,7 +30,7 @@
     onpick,
   }: {
     disabled?: boolean
-    /** `slip` is the smaller trigger in the inline action slip; its sheet opens from the trigger's start edge. */
+    /** `chat` sizes its sheet to the chat sidebar; `slip` is the compact trigger in the action slip with a ~310px panel. */
     variant?: 'chat' | 'slip'
     onsetup: () => void
     /** Called after the writer picks a model or a Thinking Level. */
@@ -47,6 +49,7 @@
 
   let open = $state(false)
   let query = $state('')
+  let filter = $state<PickerFilter>('all')
   let highlightedIndex = $state(0)
   let expanded = $state<Set<HarnessId>>(new Set())
   let refreshing = $state(false)
@@ -71,6 +74,7 @@
   )
   const sections = $derived(pickerSections(entriesByHarness, {
     query,
+    filter,
     favorites: modelPicker.favorites,
     availableHarnesses,
     picks: modelPicker.picks(),
@@ -87,6 +91,17 @@
     return entry && !entry.isDefault && entry.levels.length > 1 ? entry : undefined
   })
   const thinkingLevel = $derived(thinkingEntry ? modelPicker.effectiveThinkingLevel(thinkingEntry) : 'low')
+
+  /** Short chip names; the tooltip and accessible name carry the provider's full label. */
+  const providerChips: Record<HarnessId, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', openrouter: 'OpenRouter' }
+  const chipOrder: readonly HarnessId[] = ['claude', 'codex', 'antigravity', 'openrouter']
+
+  function setFilter(next: PickerFilter) {
+    filter = filter === next && next !== 'all' ? 'all' : next
+    highlightedIndex = 0
+    keyboardNav = false
+    searchInput?.focus({ preventScroll: true })
+  }
 
   const shortcut = mac ? '⌘/' : 'Ctrl+/'
   const triggerTitle = $derived.by(() => {
@@ -135,6 +150,7 @@
   export function openPicker() {
     if (disabled || open) return
     query = ''
+    filter = 'all'
     keyboardNav = false
     expanded = new Set()
     open = true
@@ -210,6 +226,7 @@
 
   function clearSearch() {
     query = ''
+    filter = 'all'
     highlightedIndex = 0
     searchInput?.focus({ preventScroll: true })
   }
@@ -275,9 +292,13 @@
       const placeAbove = above >= 300 || above >= below
       panel.style.maxHeight = Math.max(180, Math.min(468, placeAbove ? above : below)) + 'px'
 
+      // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
+      const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
+      if (host && host.width > 0) panel.style.width = Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) + 'px'
       const { width, height } = panel.getBoundingClientRect()
-      const preferredLeft = variant === 'slip' ? rect.left : rect.right - width
-      panel.style.left = Math.max(edge, Math.min(preferredLeft, right - width)) + 'px'
+      const minLeft = host ? Math.max(edge, host.left + 8) : edge
+      const maxLeft = Math.max(minLeft, (host ? Math.min(right, host.right - 8) : right) - width)
+      panel.style.left = Math.max(minLeft, Math.min(rect.right - width, maxLeft)) + 'px'
       const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
       panel.style.top = Math.max(edge, Math.min(top, bottom - height)) + 'px'
     }
@@ -402,6 +423,7 @@
     aria-label="Choose what writes for you"
     tabindex="-1"
     class="model-picker-popover"
+    class:slip={variant === 'slip'}
   >
     <div class="search-bar">
       <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
@@ -425,6 +447,23 @@
           <X size={13} />
         </button>
       {/if}
+    </div>
+
+    <!-- Filter chips: a concept first, then one provider at a time. -->
+    <div class="filters" role="toolbar" aria-label="Filter models">
+      {#each PICKER_CONCEPT_FILTERS as item (item.id)}
+        <button type="button" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
+          onclick={() => setFilter(item.id)}>{item.label}</button>
+      {/each}
+      <span class="filter-gap" aria-hidden="true"></span>
+      {#each chipOrder as harness (harness)}
+        {@const ready = assistant.available(harness)}
+        <button type="button" class="filter-chip provider" class:dim={!ready} aria-pressed={filter === harness}
+          aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
+          onclick={() => setFilter(harness)}>
+          <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{providerChips[harness]}</span>
+        </button>
+      {/each}
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
@@ -502,10 +541,14 @@
         </div>
       {/each}
 
-      {#if rows.length === 0 && query.trim()}
+      {#if rows.length === 0 && (query.trim() || filter === 'pinned' || filter === 'picks' || filter === 'dhivehi')}
         <div class="empty-state">
-          <p>Nothing matches “<span dir="auto">{query.trim()}</span>”.</p>
-          <button type="button" class="reset-search" onclick={clearSearch}>Clear search</button>
+          {#if query.trim()}
+            <p>Nothing matches “<span dir="auto">{query.trim()}</span>”.</p>
+          {:else}
+            <p>{filter === 'pinned' ? 'No pinned models yet. Pin one from its row.' : 'Nothing here yet. Set up an AI to see models.'}</p>
+          {/if}
+          <button type="button" class="reset-search" onclick={clearSearch}>Show all</button>
         </div>
       {/if}
     </div>
@@ -567,14 +610,18 @@
     line-height: 1.25;
   }
   .picker-trigger.slip {
-    min-block-size: 26px;
-    block-size: 26px;
-    max-inline-size: min(16rem, 100%);
+    flex: 0 1 auto;
+    min-block-size: 24px;
+    block-size: 24px;
+    max-inline-size: min(11rem, 42%);
     min-inline-size: 0;
+    padding-inline: 7px 5px;
     border-color: var(--line);
+    border-radius: 6px;
     background: var(--paper);
     font-size: var(--fs-12);
   }
+  .picker-trigger.slip :is(.trigger-effort, .trigger-fit) { display: none; }
   .picker-trigger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--ink) 7%, var(--surface));
   }
@@ -623,24 +670,58 @@
   .quota[data-tone="warning"] { color: var(--warning); }
   .quota[data-tone="danger"] { color: var(--danger); }
 
-  /* One sheet, one column: search, the list, Thinking Level, footer. */
+  /* One sheet, one column: search, filter chips, the list, Thinking Level, footer.
+     In chat it takes the chat sidebar's width (set when positioned); in the slip
+     it is a compact anchored panel. */
   .model-picker-popover {
     position: fixed;
     inset: auto;
     margin: 0;
     padding: 0;
-    inline-size: min(420px, calc(100vw - 16px));
+    inline-size: min(360px, calc(100vw - 16px));
     max-block-size: min(468px, calc(100vh - 32px));
     min-block-size: 0;
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: var(--r-card);
+    border-radius: var(--r-control);
     box-shadow: var(--sheen), var(--raise-popover);
   }
+  .model-picker-popover.slip { inline-size: min(310px, calc(100vw - 16px)); }
+  .model-picker-popover > :not(.model-list) { flex: none; }
+
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 6px;
+  }
+  .filter-gap { flex: 1 1 4px; }
+  .filter-chip {
+    gap: 5px;
+    min-block-size: 22px;
+    block-size: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--field-line);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
+    line-height: 1;
+  }
+  .filter-chip:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .filter-chip[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-tint); color: var(--accent); }
+  .filter-chip.provider { padding-inline: 6px 8px; }
+  .filter-chip.dim:not([aria-pressed="true"]) { color: var(--quiet); }
+  .filter-chip:focus-visible { outline-offset: -1px; }
+  /* The compact panel keeps provider chips to their logo; the name stays in the tooltip and label. */
+  .slip .chip-name { display: none; }
+  .slip .filter-chip.provider { padding-inline: 6px; }
 
   .search-bar {
     position: relative;
@@ -684,6 +765,8 @@
   .clear-search:hover { background: var(--hover); color: var(--ink); }
 
   .model-list {
+    flex: 1 1 auto;
+    min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0 8px 8px;
@@ -951,7 +1034,8 @@
     to { transform: rotate(360deg); }
   }
   @media (max-width: 420px) {
-    .trigger-fit, .shortcut-hint { display: none; }
+    .trigger-fit, .shortcut-hint, .chip-name { display: none; }
+    .filter-chip.provider { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .trigger-chevron { transition: none; }

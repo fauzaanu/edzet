@@ -23,7 +23,7 @@
 
 <script lang="ts">
   import {
-    ArrowLeftRight, ArrowRight, Check, CornerDownLeft, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
+    ArrowLeftRight, ArrowRight, Check, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
     Repeat, RotateCcw, Sparkles, SpellCheck, Square, TextCursorInput, TriangleAlert, X,
   } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
@@ -41,12 +41,10 @@
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
-  import { studio } from '../stores/workspace.svelte'
   import {
     actionOptions, changeCount, diffWords, insertPadding, jobLabel, mostlyRewritten, resultText, scopeLabel,
-    toneInstruction, verbLabels, verbRequest, type ActionOption, type InlineActionName, type Verb,
+    verbLabels, verbRequest, type ActionOption, type InlineActionName, type Verb,
   } from './inlineActions'
-  import { addsInstructions, registers, tone } from './registers'
 
   let { documentId, target, body, blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
     documentId: string
@@ -65,7 +63,7 @@
 
   type Mode = 'ask' | 'thinking' | 'review' | 'preview' | 'none' | 'error'
   type Job = {
-    verb: Verb; label: string; instruction: string; language: string; register: string; action: InlineActionName; prompt: string
+    verb: Verb; label: string; instruction: string; language: string; action: InlineActionName; prompt: string
     /** The plugin action this job runs, if any. */
     plugin?: InlineActionEntry
     /** The plugin produces the result itself, without an AI run. */
@@ -78,7 +76,6 @@
   let query = $state(untrack(() => target.initial ?? ''))
   let prompting = $state<'draft' | 'image' | null>(null)
   let active = $state(0)
-  let register = $state('keep')
   let job = $state.raw<Job | null>(null)
   let harnessChoice = $state<HarnessId>()
   let usedHarness = $state<HarnessId>()
@@ -98,7 +95,6 @@
   let disposed = false
   let paused = false
 
-  const profiles = $derived(studio.styles.filter(addsInstructions))
   const harness = $derived(harnessChoice ?? assistant.defaultProvider)
   const run = $derived(assistant.runs[runId])
   const provider = $derived(providers.find(item => item.id === (usedHarness ?? harness)))
@@ -116,23 +112,15 @@
     pluginActions: plugins.inlineActions.filter(entry => plugins.isVisible(entry)),
   }))
   const current = $derived(Math.min(active, options.length - 1))
-  const registerChoice = $derived.by(() => {
-    if (register.startsWith('profile:')) {
-      const profile = profiles.find(item => item.id === register.slice(8))
-      if (!profile) return null
-      const style = tone(profile.register)
-      return { label: profile.name, instruction: 'Use the style profile ' + profile.name +
-        ' in place of the document’s default style.' + (style ? ' Use ' + style.tone + '.' : '') +
-        (profile.instructions.trim() ? '\n' + profile.instructions : '') }
-    }
-    const item = registers.find(entry => entry.id === register)
-    return item ? { label: item.label, instruction: toneInstruction(item.tone) } : null
-  })
-  const title = $derived(job ? jobLabel(job.label, job.instruction, job.register) : '')
+  const title = $derived(job ? jobLabel(job.label, job.instruction) : '')
   const kept = $derived(review ? review.kept.filter(Boolean).length : 0)
-  const thoughts = $derived(run?.activity.filter(item => item.kind === 'thinking').slice(-4) ?? [])
+  // One live line: the newest thought, else what the run is doing.
+  const thought = $derived(run?.activity.filter(item => item.kind === 'thinking').at(-1)?.text.trim().split('\n').at(-1) ?? '')
   const calls = $derived(run?.activity.filter(item => item.kind === 'mcp') ?? [])
-  const status = $derived(job?.local ? 'Running ' + job.label : thoughts.length ? '' : run?.text ? t('writing') : t('waitingProvider'))
+  const status = $derived(job?.local ? 'Running ' + job.label : thought || (run?.text ? t('writing') : t('waitingProvider')))
+  const callsTitle = $derived(calls.map(call => call.toolName + ' · ' + call.status).join('\n'))
+  const previewNote = $derived(previewKind === 'replace' ? target.kind === 'selection' ? 'Replaces selection' : 'Replaces paragraph'
+    : previewKind === 'image' ? 'Adds image' : 'Adds text')
 
   $effect(() => { busy = mode !== 'ask' })
 
@@ -156,6 +144,13 @@
     if (mode !== 'thinking' || !live?.settled || settledRun === runId) return
     settledRun = runId
     untrack(() => void settle(runId, live.status, live.text, live.error || live.connectionError))
+  })
+
+  // "No changes suggested" has nothing to act on, so it clears itself.
+  $effect(() => {
+    if (mode !== 'none') return
+    const timer = setTimeout(() => { if (!disposed) onclose(false, true) }, 1800)
+    return () => clearTimeout(timer)
   })
 
   onMount(() => () => {
@@ -199,9 +194,8 @@
   }
 
   function launch(verb: Verb, label: string, instruction: string, language: string) {
-    const style = verb === 'image' || target.kind === 'line' ? null : registerChoice
-    const built = verbRequest(verb, target.kind, instruction, style?.instruction ?? '')
-    job = { verb, label, instruction, language, register: style?.label ?? '', action: built.action, prompt: built.instruction }
+    const built = verbRequest(verb, target.kind, instruction)
+    job = { verb, label, instruction, language, action: built.action, prompt: built.instruction }
     last = { verb, label, instruction, language }
     request = undefined
     void start()
@@ -209,10 +203,9 @@
 
   /** Runs a plugin inline action: its own `run`, or an AI run with the plugin's prompt. */
   function runPlugin(entry: InlineActionEntry, instruction: string) {
-    const style = entry.supportsRegister === false || target.kind === 'line' ? null : registerChoice
     const line = target.kind === 'line'
-    const built = verbRequest(line ? 'draft' : 'ask', target.kind, instruction, style?.instruction ?? '')
-    job = { verb: line ? 'draft' : 'ask', label: entry.label, instruction, language: '', register: style?.label ?? '',
+    const built = verbRequest(line ? 'draft' : 'ask', target.kind, instruction)
+    job = { verb: line ? 'draft' : 'ask', label: entry.label, instruction, language: '',
       action: line ? 'insert' : 'rewrite', prompt: built.instruction, plugin: entry, local: !!entry.run }
     request = undefined
     if (entry.run) void startLocal()
@@ -227,7 +220,6 @@
       selection: inserts ? { start: target.caret, end: target.caret, text: '' } : { ...target.scope },
       document: document ? pluginDocument(document) : null,
       instruction: task.instruction,
-      register: task.register,
     }
   }
 
@@ -448,22 +440,29 @@
       const padding = insertPadding(target.source, target.caret)
       text = padding.before + proposed.trim() + padding.after
     }
-    if (!text.trim()) return
+    // Nothing left to apply: close instead of leaving the bar behind.
+    if (!text.trim()) return onclose(false, true)
     const task = job
     if (local && task) return applyLocal(task, text)
     const { version } = request!.target
     applying = true
     try {
       const applied = await editor.applyInline(document => {
-        if (document.id !== documentId || document.version !== version) throw new Error(t('inlinePreviewChanged'))
+        // A newer version with the reviewed text unchanged (the run's own snapshot) still applies; the backend has the last word.
+        if (document.id !== documentId || (document.version !== version && document.body.replace(/\r\n?/g, '\n') !== target.source)) {
+          throw new Error(t('inlinePreviewChanged'))
+        }
         return ai.ApplyInlineAction({ runId, text, replaceBody: false })
       })
       if (disposed) return
-      if (applied && task?.plugin) {
-        plugins.applyInlineAction(task.plugin, text, localContext ?? pluginContext(task))
+      if (!applied) return fail('Not applied', editor.error || t('inlinePreviewChanged'), true)
+      // An accepted apply always closes at once, whatever a plugin's own follow-up does.
+      try {
+        if (task?.plugin) plugins.applyInlineAction(task.plugin, text, localContext ?? pluginContext(task))
+      } catch (cause) {
+        console.error(cause)
       }
-      if (applied) onclose(true, true)
-      else fail('Not applied', editor.error || t('inlinePreviewChanged'), true)
+      onclose(true, true)
     } catch (cause) {
       if (!disposed) fail('Not applied', errorMessage(cause))
     } finally {
@@ -483,7 +482,11 @@
     applying = true
     try {
       editor.editDocument({ body: target.source.slice(0, from) + text + target.source.slice(to) })
-      plugins.applyInlineAction(task.plugin!, text, localContext ?? pluginContext(task))
+      try {
+        plugins.applyInlineAction(task.plugin!, text, localContext ?? pluginContext(task))
+      } catch (cause) {
+        console.error(cause)
+      }
       if (!disposed) onclose(true, true)
     } finally {
       applying = false
@@ -522,42 +525,38 @@
     }
   }
 
-  function formatArguments(value: string) {
-    try { return JSON.stringify(JSON.parse(value), null, 2) }
-    catch { return value }
-  }
 </script>
 
 <svelte:window onkeydown={shortcuts} />
 
-{#snippet actions()}
-  <button type="button" class="primary sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
-    title="Apply (⌘Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</button>
-  <button type="button" class="sm" disabled={applying} onclick={retry}><RotateCcw size={14} strokeWidth={1.9} />{t('retry')}</button>
-  <button type="button" class="ghost sm" disabled={applying} title="Discard (Esc)" aria-keyshortcuts="Escape"
-    onclick={() => onclose(false, true)}>{t('discard')}</button>
+{#snippet close(label: string)}
+  <button type="button" class="ghost sm icon close" disabled={applying} aria-label={label} title={label + ' (Esc)'}
+    aria-keyshortcuts="Escape" onclick={() => onclose(false, true)}><X size={14} strokeWidth={1.75} /></button>
 {/snippet}
 
-{#snippet adjust()}
-  <form class="ask adjust" onsubmit={rerun}>
-    <PenLine size={15} strokeWidth={1.75} />
-    <input bind:value={refine} type="text" dir="auto" autocomplete="off" spellcheck="false" disabled={applying}
-      aria-label="Adjust and rerun" placeholder="Adjust, for example shorter" />
-  </form>
+<!-- One action bar for a finished result: what it is, Apply, Retry, an adjust field and one close. -->
+{#snippet bar(note: string)}
+  <div class="row bar-row">
+    <span class="chip" aria-live="polite">{note}</span>
+    <form class="ask adjust" onsubmit={rerun}>
+      <PenLine size={14} strokeWidth={1.75} />
+      <input bind:value={refine} type="text" dir="auto" autocomplete="off" spellcheck="false" disabled={applying}
+        aria-label="Adjust and rerun" title={title} placeholder="Adjust, for example shorter" />
+    </form>
+    <button type="button" class="primary sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
+      title="Apply (⌘Enter / Ctrl+Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</button>
+    <button type="button" class="sm icon" disabled={applying} aria-label={t('retry')} title={t('retry')} onclick={retry}>
+      <RotateCcw size={14} strokeWidth={1.9} />
+    </button>
+    {@render close('Discard')}
+  </div>
 {/snippet}
 
-<section class="inline-slip" class:bad={mode === 'error'} bind:this={root} aria-label="Inline action">
+<section class="inline-slip" class:bad={mode === 'error'} data-mode={mode} bind:this={root} aria-label="Inline action">
   <div class="slip-body" lang="en" dir="ltr">
     {#if mode === 'ask'}
-      <div class="row head">
-        <span class="chip">{scopeLabel(target.kind, target.scope.text)}</span>
-        <span class="grow"></span>
-        <button type="button" class="ghost sm icon" aria-label="Close" title="Close (Esc)" onclick={() => onclose(false, true)}>
-          <X size={15} strokeWidth={1.75} />
-        </button>
-      </div>
       <div class="ask">
-        <PenLine size={15} strokeWidth={1.75} />
+        <span class="chip scope">{scopeLabel(target.kind, target.scope.text)}</span>
         {#if prompting}<span class="chip verb">{verbLabels[prompting]}</span>{/if}
         <input bind:value={query} data-focus type="text" dir="auto" autocomplete="off" spellcheck="false" role="combobox"
           aria-expanded={!!options.length} aria-controls={id + '-options'} aria-autocomplete="list"
@@ -565,6 +564,8 @@
           aria-label={prompting ? 'Prompt' : 'Ask, or pick an action'}
           placeholder={prompting === 'image' ? 'Describe an image' : prompting ? 'Describe what to write' : 'Ask, or pick an action'}
           oninput={() => { active = 0 }} onkeydown={askKey} />
+        <ModelPicker variant="slip" {onsetup} onpick={() => { harnessChoice = undefined }} />
+        {@render close('Close')}
       </div>
       <div class="options" id={id + '-options'} role="listbox" aria-label="Actions">
         {#each options as option, index (option.id)}
@@ -572,71 +573,28 @@
           <button type="button" class="option" role="option" id={id + '-option-' + index} tabindex="-1"
             aria-selected={index === current} onpointermove={() => { active = index }}
             onmousedown={event => event.preventDefault()} onclick={() => choose(index)}>
-            <span class="glyph" aria-hidden="true">{#if Glyph}<Glyph size={15} strokeWidth={1.75} />{/if}</span>
+            <span class="glyph" aria-hidden="true">{#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}</span>
             <span class="name" dir="auto">{option.label}</span>
             <span class="hint" dir="auto">{option.hint}</span>
-            <span class="enter" aria-hidden="true"><CornerDownLeft size={13} strokeWidth={1.75} /></span>
           </button>
         {/each}
       </div>
-      {#if target.kind !== 'line'}
-        <fieldset class="dial">
-          <legend>Register</legend>
-          <label title="Keep the document’s style">
-            <input type="radio" name={id + '-register'} value="keep" bind:group={register} /><span>Keep</span>
-          </label>
-          {#each registers as item (item.id)}
-            <label title={item.tone}>
-              <input type="radio" name={id + '-register'} value={item.id} bind:group={register} /><span>{item.label}</span>
-            </label>
-          {/each}
-          {#each profiles as profile (profile.id)}
-            <label title={profile.name}>
-              <input type="radio" name={id + '-register'} value={'profile:' + profile.id} bind:group={register} />
-              <span dir="auto">{profile.name}</span>
-            </label>
-          {/each}
-        </fieldset>
-      {/if}
-      <div class="row foot">
-        <ModelPicker variant="slip" {onsetup} onpick={() => { harnessChoice = undefined }} />
-        <span class="keys"><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>Enter</kbd> run <kbd>Esc</kbd> close</span>
-      </div>
     {:else if mode === 'thinking'}
       <div class="bar" aria-hidden="true"></div>
-      <div class="row">
-        <span class="title grow" dir="auto">{title}</span>
-        <span class="meta provider">{#if usedHarness}<ProviderIcon provider={usedHarness} size={14} />{/if}{provider?.label ?? ''}</span>
+      <div class="row strip">
+        {#if usedHarness}<span class="provider" title={provider?.label}><ProviderIcon provider={usedHarness} size={14} /></span>{/if}
+        <span class="title" dir="auto" title={title}>{job?.label ?? ''}</span>
+        <span class="status" role="log" aria-live="polite" aria-label={t('thinking')} dir="auto">{status}</span>
+        {#if calls.length}
+          <span class="chip" title={callsTitle} aria-label={t('mcpActivity') + ': ' + calls.length}>{calls.length} {calls.length === 1 ? 'call' : 'calls'}</span>
+        {/if}
         <button type="button" class="sm" data-focus disabled={run?.stopRequested} onclick={stop}>
-          <Square size={12} strokeWidth={2} />{t('stop')}
+          <Square size={11} strokeWidth={2} />{t('stop')}
         </button>
       </div>
-      <div class="log" role="log" aria-live="polite" aria-label={t('thinking')}>
-        {#each thoughts as thought}<p dir="auto">{thought.text}</p>{/each}
-        {#if status}<p>{status}</p>{/if}
-      </div>
-      {#if calls.length}
-        <ul class="calls" aria-label={t('mcpActivity')}>
-          {#each calls as call (call.callId)}
-            <li title={formatArguments(call.arguments)}><code>{call.toolName}</code> <span>{call.status}</span></li>
-          {/each}
-        </ul>
-      {/if}
     {:else if mode === 'review' && review}
-      <div class="row">
-        <span class="grow">
-          <span class="title" dir="auto">{title}</span>
-          <span class="meta block" aria-live="polite">{kept} of {review.kept.length} {review.kept.length === 1 ? 'change' : 'changes'} kept. Click a change in the text to keep or revert it.</span>
-        </span>
-        {@render actions()}
-      </div>
-      {@render adjust()}
+      {@render bar(kept + '/' + review.kept.length + ' kept')}
     {:else if mode === 'preview'}
-      <div class="row">
-        <span class="title grow" dir="auto">{title}</span>
-        <span class="chip">{previewKind === 'replace' ? target.kind === 'selection' ? 'Replaces the selection' : 'Replaces the paragraph'
-          : previewKind === 'image' ? 'Adds an image' : 'Adds text here'}</span>
-      </div>
       {#if previewKind === 'image'}
         <div class="proposed image"><MarkdownContent text={proposed} vaultMedia /></div>
       {:else}
@@ -645,24 +603,18 @@
           <textarea bind:value={proposed} dir="auto" spellcheck="false" aria-label="Proposed text" disabled={applying}></textarea>
         </div>
       {/if}
-      <div class="row"><span class="grow"></span>{@render actions()}</div>
-      {@render adjust()}
+      {@render bar(previewNote)}
     {:else if mode === 'none'}
-      <div class="row">
-        <span class="grow">
-          <span class="title"><Check size={15} strokeWidth={1.9} />No changes suggested</span>
-          <span class="meta block">Nothing was changed.</span>
-        </span>
-        <button type="button" class="sm" onclick={backToAsk}>Ask again</button>
-        <button type="button" class="primary sm" data-focus onclick={() => onclose(false, true)}>Done</button>
+      <div class="row strip" role="status">
+        <span class="title"><Check size={14} strokeWidth={1.9} />No changes suggested</span>
+        <span class="grow"></span>
+        <button type="button" class="sm" data-focus onclick={backToAsk}>Ask again</button>
+        {@render close('Close')}
       </div>
     {:else if failure}
-      <div class="row top" role="alert">
-        <span class="grow">
-          <span class="title warn"><TriangleAlert size={15} strokeWidth={1.9} />{failure.title}</span>
-          <span class="meta block" dir="auto">{failure.message}</span>
-          {#if title}<span class="chip kept" dir="auto" title="Your request is kept">{title}</span>{/if}
-        </span>
+      <div class="row strip" role="alert">
+        <span class="title warn"><TriangleAlert size={14} strokeWidth={1.9} />{failure.title}</span>
+        <span class="status" dir="auto" title={failure.message + (title ? '\n' + title : '')}>{failure.message}</span>
         <button type="button" class="primary sm" data-focus onclick={retry}>
           <RotateCcw size={14} strokeWidth={1.9} />{failure.stale ? 'Rerun' : t('retry')}
         </button>
@@ -671,8 +623,8 @@
             <ArrowLeftRight size={14} strokeWidth={1.9} />Try {nextProvider.label}
           </button>
         {/if}
-        {#if !failure.stale}<button type="button" class="ghost sm" onclick={backToAsk}>Edit request</button>{/if}
-        <button type="button" class="ghost sm" onclick={() => onclose(false, true)}>{t('discard')}</button>
+        {#if !failure.stale}<button type="button" class="ghost sm" title="Your request is kept" onclick={backToAsk}>Edit request</button>{/if}
+        {@render close('Discard')}
       </div>
     {/if}
   </div>
@@ -680,56 +632,62 @@
 
 <style>
   /* The slip sits in the page flow under the text it works on, joined to it by
-     the rule in the margin. It never covers the text. */
+     the rule in the margin. It never covers the text, and every state is one
+     compact bar (plus the action list while asking, or the proposed text). */
   .inline-slip {
     --slip-ring: 0 0 0 2px var(--focus-ring);
     position: relative;
     flex: none;
     border-inline-start: 2px solid var(--accent-solid);
-    border-radius: 0 10px 10px 0;
+    border-radius: 0 8px 8px 0;
     background: color-mix(in srgb, var(--surface) 55%, var(--paper));
     box-shadow: 0 0 0 1px var(--line);
     color: var(--ink);
     font-family: var(--ui-font);
-    font-size: var(--fs-control);
-    line-height: 1.45;
+    font-size: var(--fs-13);
+    line-height: 1.4;
     overflow: hidden;
   }
   /* Outranks the block rhythm of the page, so the slip stays close to its text. */
   section.inline-slip { margin-block-start: 6px; }
-  .inline-slip:dir(rtl) { border-radius: 10px 0 0 10px; }
+  .inline-slip:dir(rtl) { border-radius: 8px 0 0 8px; }
   .inline-slip.bad { border-inline-start-color: var(--danger); background: color-mix(in srgb, var(--danger-tint) 55%, var(--surface)); }
-  .slip-body { display: grid; gap: 8px; padding: 10px 12px; text-align: start; }
-  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; }
-  .row > :global(*) { min-inline-size: 0; max-inline-size: 100%; }
-  .row.top { align-items: flex-start; }
-  .grow { flex: 1 1 140px; min-inline-size: 0; }
-  .meta { color: var(--muted); font-size: var(--fs-12); }
-  .meta.block { display: block; margin-block-start: 2px; }
-  .provider { display: inline-flex; align-items: center; gap: 6px; }
+  .slip-body { display: grid; gap: 4px; padding: 5px 6px; text-align: start; }
+  .row { display: flex; align-items: center; gap: 6px; min-inline-size: 0; min-block-size: 30px; }
+  .row > :global(*) { min-inline-size: 0; }
+  .row.strip { padding-inline-start: 6px; }
+  .grow { flex: 1 1 0; min-inline-size: 0; }
+  .provider { display: inline-flex; align-items: center; flex: none; }
   .chip {
-    padding: 2px 8px;
+    flex: none;
+    padding: 2px 7px;
     border-radius: var(--r-chip);
     background: var(--hover);
     color: var(--muted);
     font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .chip.verb { flex: none; background: var(--accent-tint); color: var(--accent); }
-  .chip.kept { display: inline-block; max-inline-size: 100%; margin-block-start: 8px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
-  .title { display: flex; align-items: center; gap: 7px; font-weight: 600; overflow-wrap: anywhere; }
-  .title.warn :global(svg) { flex: none; color: var(--danger); }
+  .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; }
+  .chip.verb { background: var(--accent-tint); color: var(--accent); }
+  .title { display: inline-flex; align-items: center; flex: 0 1 auto; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title :global(svg) { flex: none; }
+  .title.warn { flex: none; }
+  .title.warn :global(svg) { color: var(--danger); }
+  .status { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-12); }
   .row button { flex: none; }
   .row button:not(.primary, .ghost) { border-color: var(--line); background: var(--paper); }
+  .close { color: var(--muted); }
 
   /* One field filters the actions and takes a free instruction. */
   .ask {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-block-size: 34px;
-    padding-inline: 10px;
-    border-radius: 8px;
+    gap: 6px;
+    min-inline-size: 0;
+    min-block-size: 32px;
+    padding-inline: 5px 2px;
+    border-radius: 7px;
     background: var(--paper);
     box-shadow: 0 0 0 1px var(--line);
     color: var(--muted);
@@ -737,34 +695,37 @@
   .ask:focus-within { box-shadow: var(--slip-ring); }
   .ask > :global(svg) { flex: none; }
   .ask input {
-    flex: 1;
+    flex: 1 1 6rem;
     min-inline-size: 0;
-    min-block-size: 30px;
-    padding: 0;
+    min-block-size: 28px;
+    padding: 0 2px;
     border: 0;
     border-radius: 0;
     background: transparent;
     color: var(--ink);
     font-family: var(--ui-font);
-    font-size: 14px;
+    font-size: var(--fs-13);
   }
   /* The field's container shows focus, so the input itself draws nothing. */
   .ask input:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
+  .ask.adjust { flex: 1 1 8rem; min-block-size: 28px; padding-inline: 8px; }
+  .ask.adjust input { min-block-size: 26px; }
 
-  .options { display: grid; gap: 1px; max-block-size: 264px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .options { display: grid; gap: 0; max-block-size: 184px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .options:empty { display: none; }
   .option {
     display: flex;
     justify-content: start;
-    gap: 9px;
+    gap: 8px;
     inline-size: 100%;
-    min-block-size: 32px;
-    padding: 4px 8px;
+    min-block-size: 26px;
+    padding: 2px 8px;
     border: 0;
-    border-radius: 8px;
+    border-radius: 6px;
     background: transparent;
     box-shadow: none;
     color: var(--ink);
+    font-size: var(--fs-13);
     font-weight: 450;
     text-align: start;
   }
@@ -773,54 +734,9 @@
   .glyph { display: grid; place-items: center; flex: none; inline-size: 16px; color: var(--muted); }
   .option[aria-selected='true'] .glyph { color: var(--accent); }
   .name { flex: none; max-inline-size: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hint { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; font-weight: 400; }
-  .enter { display: none; margin-inline-start: auto; color: var(--muted); }
-  .option[aria-selected='true'] .enter { display: grid; }
+  .hint { min-inline-size: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: var(--fs-12); font-weight: 400; }
 
-  /* Register dial. */
-  .dial {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-inline-size: 0;
-    margin: 0;
-    padding: 8px 0 0;
-    border: 0;
-    border-block-start: 1px solid var(--line);
-  }
-  .dial legend { float: inline-start; margin-inline-end: 4px; padding: 0; color: var(--muted); font-size: var(--fs-12); line-height: 26px; }
-  .dial label { position: relative; display: block; min-inline-size: 0; max-inline-size: 100%; font-weight: 400; }
-  .dial input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
-  .dial span {
-    display: block;
-    block-size: 26px;
-    padding-inline: 9px;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    color: var(--muted);
-    font-size: 12.5px;
-    line-height: 24px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .dial input:checked + span { border-color: transparent; background: var(--accent-tint); color: var(--accent); font-weight: 550; }
-  .dial input:focus-visible + span { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-
-  .foot { justify-content: space-between; color: var(--muted); font-size: var(--fs-12); }
-  .keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-  kbd {
-    padding: 2px 5px;
-    border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
-    border-radius: 5px;
-    font: 11px/1 var(--ui-font);
-    white-space: nowrap;
-  }
-  .keys kbd:not(:first-child) { margin-inline-start: 6px; }
-  .keys kbd + kbd { margin-inline-start: 0; }
-
-  /* Running. */
+  /* Running: a thin progress line over one status row. */
   .bar { position: absolute; inset: 0 0 auto; block-size: 2px; overflow: hidden; }
   .bar::before {
     content: '';
@@ -831,17 +747,10 @@
     animation: slide 1.3s ease-in-out infinite;
   }
   @keyframes slide { from { translate: -100%; } to { translate: 300%; } }
-  .log { display: grid; gap: 2px; max-block-size: 6lh; overflow: auto; scrollbar-width: thin; color: var(--muted); font-size: var(--fs-13); }
-  .log p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .log p:last-child { color: var(--ink); }
-  .calls { display: flex; flex-wrap: wrap; gap: 4px; max-block-size: 4lh; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--fs-12); }
-  .calls li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 2px 7px; border-radius: var(--r-chip); background: var(--hover); }
-  .calls code { overflow-wrap: anywhere; font-size: var(--fs-11); }
-  .calls span { color: var(--muted); }
 
   /* Proposed text that replaces or joins the page. It stays editable. */
   .proposed {
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--success-tint);
     font-family: var(--writing-font);
     font-size: var(--writing-size);
@@ -851,17 +760,20 @@
   .proposed:focus-within { box-shadow: var(--slip-ring); }
   .proposed.image { padding: 6px 10px; }
   .proposed textarea, .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
-  .proposed textarea { overflow: hidden; border-radius: 8px; background: transparent; color: var(--ink); }
+  .proposed textarea { overflow: hidden; border-radius: 7px; background: transparent; color: var(--ink); }
   .proposed textarea:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
 
   @media (prefers-reduced-motion: reduce) {
     .bar::before { animation: none; inline-size: 100%; opacity: .5; }
   }
+  /* A narrow page drops the hints and lets a result bar wrap under its field. */
   @container desk (max-width: 540px) {
-    .hint, .keys { display: none; }
+    .hint, .chip.scope { display: none; }
+    .bar-row { flex-wrap: wrap; }
   }
   @media (max-width: 520px) {
-    .hint, .keys { display: none; }
+    .hint, .chip.scope { display: none; }
+    .bar-row { flex-wrap: wrap; }
   }
   @media print {
     .inline-slip { display: none; }

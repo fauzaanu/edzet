@@ -9,6 +9,7 @@
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
+  import { editor as documentEditor } from '../stores/editor.svelte'
   import { readSelection, type TextSelection } from './selection'
   import { detectBlockDirection, normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
@@ -890,10 +891,13 @@
   async function closeSlip(applied: boolean, refocus: boolean) {
     const closed = slip
     if (!closed) return
+    // Clearing the slip unmounts it at once; an accepted apply never leaves a bar behind.
     dropSlip()
     if (applied) documentText = value
-    if (!refocus) return
     await tick()
+    // The slip resumes autosave as it unmounts; this covers a close it did not see.
+    if (documentEditor.inlinePaused && !slip) documentEditor.resumeAfterInline()
+    if (!refocus || slip) return
     if (applied || !closed.fromCanvas) {
       const block = markdownBlocks(body, references).find(item => item.end >= closed.scope.start)
       if (block) await focusBlock(block.start)

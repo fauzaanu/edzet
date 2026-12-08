@@ -2,6 +2,7 @@
 // search, provider switching, pinned models persistence, thinking/effort levels, keyboard
 // shortcuts, and SSR trigger rendering. Run with: npm test
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
@@ -237,6 +238,62 @@ test('lays the picker out as picks, pinned and every provider, with every model 
     ['claude', ['haiku']],
     ['openrouter', ['anthropic/claude-haiku-5-5']],
   ])
+})
+
+test('filter chips narrow the list to a concept or one provider, and search still applies', () => {
+  const byHarness = writerFixture()
+  const available = new Set(['antigravity', 'claude', 'openrouter'])
+  const picks = picker.writerPicks(byHarness, { availableHarnesses: available })
+  const favorites = new Set([picker.favoriteKey('claude', 'opus'), picker.favoriteKey('openrouter', 'vendor/model-19')])
+  const options = { query: '', favorites, availableHarnesses: available, picks, activeKey: 'openrouter:vendor/model-12' }
+  const ids = section => section.rows.map(row => row.kind === 'model' ? row.entry.baseId : row.kind === 'pick' ? row.pick.id : `+${row.hidden}`)
+  const lay = extra => picker.pickerSections(byHarness, { ...options, ...extra }).map(section => [section.id, ids(section)])
+
+  assert.deepEqual(picker.PICKER_CONCEPT_FILTERS.map(item => item.label), ['All', 'Picks', 'Dhivehi', 'Pinned'])
+  // All is the unfiltered sheet.
+  assert.deepEqual(lay({ filter: 'all' }), lay({}))
+  assert.deepEqual(lay({ filter: 'picks' }), [['picks', ['best', 'cheapest']]])
+  assert.deepEqual(lay({ filter: 'pinned' }), [['pinned', ['opus', 'vendor/model-19']]])
+  // Dhivehi lists every Gemini and Claude model from every provider, with nothing held back.
+  assert.deepEqual(lay({ filter: 'dhivehi' }), [
+    ['antigravity', ['gemini-4-neon', 'gemini-4-hydrogen']],
+    ['claude', ['opus', 'sonnet', 'haiku']],
+    ['openrouter', ['google/gemini-4-hydrogen', 'anthropic/claude-haiku-5-5']],
+  ])
+  // A provider chip shows that provider alone, with its whole list open and Default still first.
+  assert.deepEqual(lay({ filter: 'claude' }), [['claude', ['', 'opus', 'sonnet', 'haiku']]])
+  const router = picker.pickerSections(byHarness, { ...options, filter: 'openrouter' })
+  assert.deepEqual(router.map(section => section.id), ['openrouter'])
+  assert.equal(router[0].rows.length, 23)
+  assert.equal(router[0].rows.every(row => row.kind === 'model'), true)
+  // A provider that is not set up keeps its empty section, which offers setup.
+  assert.deepEqual(lay({ filter: 'codex' }), [['codex', []]])
+  // Search runs inside the filter.
+  assert.deepEqual(lay({ filter: 'openrouter', query: 'model-7' }), [['openrouter', ['vendor/model-7']]])
+  assert.deepEqual(lay({ filter: 'claude', query: 'model-7' }), [])
+  assert.deepEqual(lay({ filter: 'pinned', query: 'opus' }), [['pinned', ['opus']]])
+  assert.deepEqual(lay({ filter: 'dhivehi', query: 'haiku' }), [['claude', ['haiku']], ['openrouter', ['anthropic/claude-haiku-5-5']]])
+  assert.deepEqual(lay({ filter: 'picks', query: 'cheap' }), [['picks', ['cheapest']]])
+  const keys = picker.pickerSections(byHarness, { ...options, filter: 'dhivehi' }).flatMap(section => section.rows.map(row => row.key))
+  assert.equal(new Set(keys).size, keys.length)
+})
+
+test('the picker sheet matches the chat sidebar and stays compact in the slip', () => {
+  const source = readFileSync(new URL('../src/lib/components/ModelPicker.svelte', import.meta.url), 'utf8')
+  // Chips: the four concepts, then the four providers under their logos.
+  assert.match(source, /<div class="filters" role="toolbar" aria-label="Filter models">\s*\{#each PICKER_CONCEPT_FILTERS as item/)
+  assert.match(source, /const chipOrder: readonly HarnessId\[\] = \['claude', 'codex', 'antigravity', 'openrouter'\]/)
+  assert.match(source, /class="filter-chip provider"[^>]*aria-pressed=\{filter === harness\}\s*aria-label=[^]*?onclick=\{\(\) => setFilter\(harness\)\}>\s*<ProviderIcon provider=\{harness\}/)
+  assert.match(source, /pickerSections\(entriesByHarness, \{\s*query,\s*filter,/)
+  // In chat the sheet takes the sidebar's width and stays inside it; the slip panel is about 310px.
+  assert.match(source, /variant === 'chat' \? trigger\.closest<HTMLElement>\('\.chat-sidebar, \.bottom-chat'\)\?\.getBoundingClientRect\(\)/)
+  assert.match(source, /panel\.style\.width = Math\.max\(240, Math\.min\(host\.width - 16, vw - 2 \* edge\)\) \+ 'px'/)
+  assert.match(source, /\.model-picker-popover\.slip \{ inline-size: min\(310px, calc\(100vw - 16px\)\); \}/)
+  assert.doesNotMatch(source, /inline-size: min\(420px/)
+  // Thinking Level stays one row and the writer's keys stay with the picker.
+  assert.match(source, /<div class="thinking-levels" role="radiogroup"/)
+  assert.match(source, /document\.addEventListener\('keydown', handlePopoverKeydown, true\)/)
+  assert.doesNotMatch(source, /border-radius: 50%/, 'no dots')
 })
 
 test('persists favorites and thinking levels in localStorage across reloads', () => {

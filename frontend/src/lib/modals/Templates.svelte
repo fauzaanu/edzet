@@ -36,7 +36,7 @@
     queueMicrotask(() => nameInput?.select())
   }
 
-  /** Saves the open document's text, style, direction and HTML design as a template. */
+  /** Saves the open document's text, direction and HTML design as a template. */
   async function save(event: SubmitEvent) {
     event.preventDefault()
     const document = source
@@ -48,7 +48,7 @@
       const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(document.kind) ? document.kind : DocumentKind.DocumentNote
       await library.CreateTemplate({ ...record(), projectId: document.projectId, name: label, kind,
         content: { kind, title: document.title, body: document.body, htmlCss: document.htmlCss ?? null,
-          direction: document.direction, styleId: document.styleId, sections: [] } })
+          direction: document.direction, sections: [] } })
       await studio.refresh()
       saving = false
       saved = label

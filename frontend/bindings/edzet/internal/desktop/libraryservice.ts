@@ -13,40 +13,20 @@ export function ApplyTemplate(request: model$0.TemplateApplication): $Cancellabl
     return $Call.ByID(1214779598, request);
 }
 
-export function CreateStyle(item: model$0.StyleProfile): $CancellablePromise<model$0.StyleProfile> {
-    return $Call.ByID(3883743545, item);
-}
-
 export function CreateTemplate(item: model$0.Template): $CancellablePromise<model$0.Template> {
     return $Call.ByID(4146261342, item);
-}
-
-export function DeleteStyle(id: string, version: number): $CancellablePromise<void> {
-    return $Call.ByID(4035408396, id, version);
 }
 
 export function DeleteTemplate(id: string, version: number): $CancellablePromise<void> {
     return $Call.ByID(2953414553, id, version);
 }
 
-export function GetStyle(id: string): $CancellablePromise<model$0.StyleProfile> {
-    return $Call.ByID(2180245121, id);
-}
-
 export function GetTemplate(id: string): $CancellablePromise<model$0.Template> {
     return $Call.ByID(2901552694, id);
 }
 
-export function ListStyles(projectID: string | null): $CancellablePromise<model$0.StyleProfile[] | null> {
-    return $Call.ByID(3282941882, projectID);
-}
-
 export function ListTemplates(projectID: string | null): $CancellablePromise<model$0.Template[] | null> {
     return $Call.ByID(2053281155, projectID);
-}
-
-export function UpdateStyle(item: model$0.StyleProfile, version: number): $CancellablePromise<model$0.StyleProfile> {
-    return $Call.ByID(2422370802, item, version);
 }
 
 export function UpdateTemplate(item: model$0.Template, version: number): $CancellablePromise<model$0.Template> {

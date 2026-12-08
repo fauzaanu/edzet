@@ -63,7 +63,7 @@ export interface BlockRendererEntry extends Owned { language: string; render: Bl
 export interface InputRuleEntry extends Owned { match: RegExp; replace: InputRule['replace'] }
 export interface DecorationEntry extends Owned { group: string; documentId: string; decorations: Decoration[] }
 export interface InlineActionEntry extends Owned {
-  id: string; label: string; hint: string; icon: string; scope: 'selection' | 'line' | 'both'; supportsRegister: boolean
+  id: string; label: string; hint: string; icon: string; scope: 'selection' | 'line' | 'both'
   prompt: string; systemHint: string; run?: InlineActionDefinition['run']; onApply?: InlineActionDefinition['onApply']; when?: When
 }
 export interface ChatCommandEntry extends Owned { token: string; name: string; description: string; run: ChatCommandDefinition['run'] }
@@ -1505,7 +1505,7 @@ class PluginRuntime {
             key: key('inline', actionId), pluginId: id, id: actionId, label: requireLabel(action.label, 'An inline action label'),
             hint: optionalText(action.hint, 120), icon: optionalText(action.icon, 40),
             scope: action.scope === 'line' || action.scope === 'both' ? action.scope : 'selection',
-            supportsRegister: !!action.supportsRegister, prompt, systemHint: optionalText(action.systemHint, 2000),
+            prompt, systemHint: optionalText(action.systemHint, 2000),
             run: optional(action.run, 'run'), onApply: optional(action.onApply, 'onApply'), when: optional(action.when, 'when') })
         },
         registerChatCommand: (command: ChatCommandDefinition) => {
@@ -1661,7 +1661,6 @@ class PluginRuntime {
         },
         mediaUrl: (path: string) => mediaURL(String(path)),
         deleteMedia: async (path: string, options?: { force?: boolean }) => workspace.DeleteMedia(path, options?.force === true),
-        listStyles: async () => (await library.ListStyles(studio.projectId)) ?? [],
         listTemplates: async () => (await library.ListTemplates(studio.projectId)) ?? [],
         applyTemplate: async (templateId: string, options?: { folderId?: string | null; title?: string }) => {
           const folderId = options?.folderId || null

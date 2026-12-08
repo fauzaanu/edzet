@@ -1,9 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack } from 'svelte'
-  import { Square, X } from '@lucide/svelte'
-  import ProviderIcon from './lib/components/ProviderIcon.svelte'
-  import type { HarnessId } from './lib/ai/providers'
+  import { X } from '@lucide/svelte'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
@@ -17,7 +15,7 @@
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
-  import StartScreen from './lib/components/StartScreen.svelte'
+  import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
   import { htmlDesign } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
@@ -37,6 +35,7 @@
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
+  import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let chatOpen = $state(false)
@@ -81,8 +80,6 @@
   // instead of the writing canvas.
   const isPresentation = $derived(editor.draft?.document.kind === 'presentation')
   const isSpreadsheet = $derived(editor.draft?.document.kind === 'spreadsheet')
-  const aiActivity = $derived(aiGlow.page === 'write' || [...aiGlow.blocks.values()].includes('write') ? 'write'
-    : aiGlow.page || aiGlow.blocks.size ? 'read' : null)
 
   // A plugin document view shows in place of the editor or beside it.
   const activePluginView = $derived(plugins.documentViews.find(view => view.key === plugins.activeDocumentViewId))
@@ -148,10 +145,6 @@
     if (aiLocked) untrack(() => void editor.flush())
   })
 
-  function stopAI() {
-    for (const run of aiLocks) void assistant.stop(run.id)
-  }
-
   // Follow a live chat run to an item it created or changed elsewhere: open it
   // when nothing would be lost, otherwise offer it. The run keeps going.
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; scope?: PresenceRun['scope'] } | null>(null)
@@ -200,7 +193,6 @@
   // Dialogs and full views load on first use, so the writing shell starts without them.
   const dialogs = {
     settings: lazy(() => import('./lib/modals/Settings.svelte')),
-    style: lazy(() => import('./lib/modals/Style.svelte')),
     templates: lazy(() => import('./lib/modals/Templates.svelte')),
     setup: lazy(() => import('./lib/modals/Setup.svelte')),
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
@@ -216,15 +208,9 @@
     if (followOffer) void followToast.load().catch(loadFailed)
   })
   const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
-  const deckStart = lazy(() => import('./lib/presentations/PresentationStart.svelte'))
-  $effect(() => {
-    if (workspaceMode.current === 'presentations') void deckStart.load().catch(loadFailed)
-  })
   const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
-  const spreadsheetHome = lazy(() => import('./lib/spreadsheets/SpreadsheetHome.svelte'))
   $effect(() => {
     if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
-    else if (!editor.draft && workspaceMode.current === 'spreadsheets') void spreadsheetHome.load().catch(loadFailed)
   })
   $effect(() => {
     if (isPresentation) void deckView.load().catch(loadFailed)
@@ -237,12 +223,46 @@
     if (kind) untrack(() => { if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind)) })
   })
 
-  /** Switching mode closes a document of another mode, saving it first. */
+  // Every mode opens straight onto its canvas: the item last opened in it for
+  // this folder, otherwise its most recently updated one. Nothing is created.
+  const vaultPath = $derived(studio.folder?.path ?? '')
+  const modeDocuments = $derived(studio.projectId ? studio.documents.filter(item => item.projectId === studio.projectId) : [])
+  const modeTarget = (mode: WorkspaceMode) => pickForMode(modeDocuments, mode, vaultPath ? lastOpened(vaultPath, mode) : null)
+  /** The last pick that was tried, so one that cannot open is not tried in a loop. */
+  let triedOpen = $state('')
+  /** The item about to open in an empty workspace, which holds back the blank canvas. */
+  const pendingOpen = $derived.by(() => {
+    if (editor.draft || studio.loading || !studio.projectId) return null
+    const id = modeTarget(workspaceMode.current)
+    return id && vaultPath + '|' + workspaceMode.current + '|' + id !== triedOpen ? id : null
+  })
+  // Launch, a folder switch and a closed or deleted item all land here.
+  $effect(() => {
+    const id = pendingOpen
+    if (!id || studio.switching) return
+    untrack(() => {
+      const attempt = vaultPath + '|' + workspaceMode.current + '|' + id
+      void studio.selectDocument(id).then(() => { if (editor.draft?.document.id !== id) triedOpen = attempt })
+    })
+  })
+  // Remember what is open per folder and mode, for the next launch or switch.
+  $effect(() => {
+    const open = editor.draft?.document
+    if (!open || !vaultPath || open.projectId !== studio.projectId) return
+    const id = open.id, kind = open.kind
+    untrack(() => {
+      triedOpen = ''
+      rememberOpened(vaultPath, modeForKind(kind), id)
+    })
+  })
+
+  /** Switching mode opens that mode's item in place of the open one, saving it first. */
   function changeMode(mode: WorkspaceMode) {
     if (mode === workspaceMode.current) return
     workspaceMode.set(mode)
     pluginsOpen = false
-    if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(null)
+    triedOpen = ''
+    if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(modeTarget(mode))
   }
   const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
   const updateModal = lazy(() => import('./lib/updater/UpdateModal.svelte'))
@@ -265,7 +285,7 @@
   })
 
   const titles = $derived({
-    settings: t('settings'), style: t('stylesAndRegisters'),
+    settings: t('settings'),
     templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
   })
 
@@ -326,12 +346,6 @@
     panel = 'setup'
   }
   const updateOutline = (value: OutlineHeading[]) => { headings = value }
-
-  async function openWorkspace() {
-    layout.show('files', true)
-    await tick()
-    workspaceSurface.querySelector<HTMLElement>('.document-tree .vault-switcher')?.focus()
-  }
 
   // Opening the HTML view (its masthead button or Design in the slip) saves
   // the reading position and pending edits; closing it restores the position.
@@ -454,10 +468,23 @@
     await chat?.prime(t('pluginBuildPrompt'))
   }
 
-  function goHome() {
-    pluginsOpen = false
-    void studio.selectDocument(null)
+  /** Collapses or reopens the Files sidebar and keeps keyboard focus on its toggle. */
+  async function toggleFiles() {
+    const closing = layout.visible('files')
+    const inside = closing && !!document.activeElement?.closest('[data-dock="files"]')
+    layout.toggle('files')
+    if (!inside) return
+    await tick()
+    document.getElementById('files-toggle')?.focus({ preventScroll: true })
   }
+
+  // A finished publish clears itself; a failed one stays until dismissed.
+  $effect(() => {
+    const job = plugins.activePublish
+    if (job?.status !== 'done') return
+    const timer = setTimeout(() => { if (plugins.activePublish === job) plugins.dismissPublish() }, 4000)
+    return () => clearTimeout(timer)
+  })
 
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
@@ -471,6 +498,11 @@
         !event.altKey && !event.isComposing && !panel) {
       event.preventDefault()
       if (!event.repeat) toggleChat()
+      return
+    }
+    if ((event.key === '\\' || event.code === 'Backslash') && mod && !event.shiftKey && !event.altKey && !panel) {
+      event.preventDefault()
+      if (!event.repeat) void toggleFiles()
       return
     }
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
@@ -499,9 +531,9 @@
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
     ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet}
-    deck={isPresentation} onmode={changeMode} onhome={goHome}
+    deck={isPresentation} sheet={isSpreadsheet} onmode={changeMode}
     onreview={() => { panel = 'conflict' }}
-    onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
+    onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
   <div class="workspace-region">
     {#if exported && exportToast.component}
@@ -588,15 +620,6 @@
                       <div class="doc-stage" class:split={activePluginView?.mode === 'split'}>
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={htmlView || replacing} aria-busy={aiLocked}>
-                        {#if aiLocked}
-                          <div class="ai-lock" role="status" title="The AI is working on this document. Editing returns when it finishes or you stop it.">
-                            <ProviderIcon provider={aiLocks[0].harness as HarnessId} size={14} />
-                            <span>{aiActivity === 'write' ? 'AI writing' : aiActivity === 'read' ? 'AI reading' : 'AI working'}</span>
-                            <button type="button" class="ghost sm" onclick={stopAI} aria-label="Stop the AI and edit again">
-                              <Square size={11} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />{t('stop')}
-                            </button>
-                          </div>
-                        {/if}
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
@@ -631,18 +654,12 @@
                         <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
                       {/if}
                     {/key}
-                  {:else if workspaceMode.current === 'presentations'}
-                    {#if deckStart.component}<deckStart.component onopenSetup={openSetup} />{/if}
-                  {:else if workspaceMode.current === 'spreadsheets'}
-                    {#if spreadsheetHome.component}
-                      <spreadsheetHome.component onopen={id => void studio.selectDocument(id)} onopenSetup={openSetup} />
-                    {/if}
-                  {:else}
-                    <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
-                      onimport={() => void importDocuments()} ontemplates={() => { panel = 'templates' }} />
+                  {:else if !studio.loading && !studio.switching && !pendingOpen}
+                    <!-- A mode with nothing in it yet: the same shell, one action. -->
+                    <EmptyCanvas mode={workspaceMode.current} oncreated={() => void created()} />
                   {/if}
                 </main>
-                {#if editor.draft && !isPresentation && !isSpreadsheet}<Status onreview={() => { panel = 'conflict' }} />{/if}
+                {#if editor.draft && !isPresentation && !isSpreadsheet}<Status />{/if}
               </div>
             </div>
           {:else}
@@ -686,7 +703,6 @@
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
       {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component />{/if}
-      {:else if panel === 'style'}{#if dialogs.style.component}<dialogs.style.component />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness} />{/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
@@ -746,30 +762,11 @@
   @keyframes page-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 55%), 0 0 56px 12px rgb(16 185 129 / 32%); } }
   @keyframes page-rim { to { background-position: 300% 50%; } }
 
-  .ai-lock {
-    position: sticky;
-    z-index: 2;
-    top: 10px;
-    align-self: center;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    block-size: 30px;
-    margin-block: -46px 16px;
-    padding-inline: 10px 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--paper) 88%, #10b981);
-    box-shadow: 0 0 0 1px rgb(16 185 129 / 45%), 0 0 18px rgb(16 185 129 / 28%);
-    color: light-dark(#047857, #6ee7b7);
-    font-size: var(--fs-13);
-    font-weight: 600;
-  }
-  .ai-lock button { display: inline-flex; align-items: center; gap: 5px; min-block-size: 24px; padding-inline: 8px; border-radius: 999px; color: inherit; }
   @media (prefers-reduced-motion: reduce) {
     .sheet.ai-page::after { animation: none; transition: none; }
   }
   @media print {
-    .sheet.ai-page::after, .ai-lock { display: none; }
+    .sheet.ai-page::after { display: none; }
   }
 
   /* Plugin document views, in place of the editor or beside it. */

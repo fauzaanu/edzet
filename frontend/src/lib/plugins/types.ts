@@ -264,7 +264,6 @@ export interface InlineActionContext {
   selection: EditorSelection | null
   document: PluginDocument | null
   instruction: string
-  register: string
   signal?: AbortSignal
 }
 
@@ -274,7 +273,6 @@ export interface InlineActionDefinition {
   hint?: string
   icon?: string
   scope?: 'selection' | 'line' | 'both'
-  supportsRegister?: boolean
   /** Sent to the chosen AI with the text. Give this or `run`. */
   prompt?: string
   systemHint?: string
@@ -420,7 +418,6 @@ export interface EdzetPluginAPI {
     importMedia(filename: string, data: Uint8Array | ArrayBuffer | Blob): Promise<string>
     mediaUrl(path: string): string
     deleteMedia(path: string, options?: { force?: boolean }): Promise<void>
-    listStyles(): Promise<unknown[]>
     listTemplates(): Promise<unknown[]>
     applyTemplate(templateId: string, options?: { folderId?: string | null; title?: string }): Promise<PluginDocument>
     listDocumentKinds(): Promise<DocumentKindDefinition[]>

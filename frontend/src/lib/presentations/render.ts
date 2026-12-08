@@ -226,7 +226,7 @@ const defaultWritingFont = "'MV Faseyha', Faruma, 'Noto Sans Thaana', system-ui,
 
 /** Styles for rendered slides, injected once into the page and into print documents. */
 export const slideCSS = `
-.ez-slide { position: relative; overflow: hidden; box-sizing: border-box; line-height: 1.25; --ez-font: var(--writing-font, ${defaultWritingFont}); font-family: var(--ez-font); }
+.ez-slide { position: relative; overflow: hidden; box-sizing: border-box; line-height: 1.48; letter-spacing: -0.005em; --ez-font: var(--writing-font, ${defaultWritingFont}); font-family: var(--ez-font); }
 .ez-slide *, .ez-slide *::before, .ez-slide *::after { box-sizing: border-box; }
 .ez-el { position: absolute; overflow: hidden; }
 .ez-text { inline-size: 100%; }
@@ -234,12 +234,19 @@ export const slideCSS = `
 .ez-shape { display: flex; align-items: center; justify-content: center; text-align: center; }
 .ez-round { border-radius: 18px; }
 .ez-ellipse { border-radius: 50%; }
-.ez-p { margin: 0 0 .3em; padding-inline-start: calc(var(--ez-level) * 1.4em); overflow-wrap: anywhere; }
-.ez-li { position: relative; padding-inline-start: calc(var(--ez-level) * 1.4em + 1.25em); }
+.ez-p { margin: 0 0 .45em; padding-inline-start: calc(var(--ez-level) * 1.4em); overflow-wrap: anywhere; }
+.ez-p:last-child { margin-block-end: 0; }
+.ez-li { position: relative; margin-block-end: .3em; padding-inline-start: calc(var(--ez-level) * 1.4em + 1.25em); }
 .ez-marker { position: absolute; inset-inline-start: calc(var(--ez-level) * 1.4em); color: var(--ez-accent); }
-.ez-h1 { font-size: 1.6em; font-weight: 700; } .ez-h2 { font-size: 1.4em; font-weight: 700; } .ez-h3 { font-size: 1.25em; font-weight: 700; }
-.ez-h4, .ez-h5, .ez-h6 { font-weight: 700; }
-.ez-title .ez-p { margin: 0; }
+/* Body text in Thaana: more leading and no tracking, so fili never collide. */
+.ez-p:dir(rtl), [dir="rtl"] .ez-p { line-height: 1.65; letter-spacing: 0; }
+/* Display headings: tight leading, slight negative tracking, balanced lines. */
+.ez-h1, .ez-h2, .ez-h3, .ez-title .ez-p { margin-block-end: .32em; letter-spacing: -0.02em; text-wrap: balance; }
+.ez-h1 { font-size: 1.6em; font-weight: 700; line-height: 1.18; } .ez-h2 { font-size: 1.4em; font-weight: 700; line-height: 1.2; } .ez-h3 { font-size: 1.25em; font-weight: 700; line-height: 1.24; }
+.ez-h4, .ez-h5, .ez-h6 { font-weight: 700; line-height: 1.3; }
+.ez-title .ez-p { margin: 0; line-height: 1.18; }
+:is(.ez-h1, .ez-h2, .ez-h3, .ez-h4, .ez-h5, .ez-h6, .ez-title .ez-p):dir(rtl),
+[dir="rtl"] :is(.ez-h1, .ez-h2, .ez-h3, .ez-h4, .ez-h5, .ez-h6, .ez-title .ez-p) { line-height: 1.5; letter-spacing: 0; }
 .ez-image img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain; }
 .ez-media { display: flex; align-items: center; justify-content: center; }
 .ez-media video { inline-size: 100%; block-size: 100%; background: #000; }
@@ -248,7 +255,9 @@ export const slideCSS = `
 .ez-table table { inline-size: 100%; block-size: 100%; border-collapse: collapse; table-layout: fixed; }
 .ez-table th, .ez-table td { padding: .25em .4em; border: 1px solid var(--ez-table-line, color-mix(in srgb, currentColor 35%, transparent)); vertical-align: top; text-align: start; }
 .ez-table th { background: var(--ez-accent); color: #fff; font-weight: 700; }
+.ez-table { line-height: 1.38; }
 .ez-table .ez-p { margin: 0; }
+.ez-table .ez-p:dir(rtl) { line-height: 1.55; }
 .ez-chart svg, .ez-line svg { display: block; overflow: visible; }
 `
 
@@ -328,7 +337,7 @@ html, body { margin: 0; background: #fff; color: #1f2328; font-family: system-ui
 .page:last-child { break-after: auto; }
 .frame { overflow: hidden; border: 1px solid #d0d4da; flex: none; }
 footer { font-size: 11px; color: #6b7280; align-self: flex-end; }
-.notes .speaker { align-self: stretch; font-family: var(--writing-font); font-size: 14px; line-height: 1.5; }
+.notes .speaker { align-self: stretch; font-family: var(--writing-font); font-size: 14px; line-height: 1.6; }
 .speaker .ez-p { margin: 0 0 .5em; }
 .muted { color: #6b7280; }
 .handouts { display: grid; gap: 14px; align-items: start; justify-items: stretch; }

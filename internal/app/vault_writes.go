@@ -289,12 +289,6 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		{"id", document.ID}, {"title", document.Title},
 		{"created", document.CreatedAt}, {"updated", document.UpdatedAt},
 	}
-	if document.StyleID != nil || file.String("style_id") != "" {
-		fields = append(fields, struct {
-			key   string
-			value any
-		}{"style_id", document.StyleID})
-	}
 	for _, field := range fields {
 		if err := file.Set(field.key, field.value); err != nil {
 			return err
@@ -360,7 +354,7 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 	switch event.Operation {
 	case "create_folder", "update_folder", "move_folder", "delete_folder",
 		"create_document", "update_document", "move_document", "delete_document", "duplicate_document",
-		"apply_template", "restore_revision", "apply_inline_action", "delete_style":
+		"apply_template", "restore_revision", "apply_inline_action":
 	default:
 		return nil
 	}

@@ -217,10 +217,9 @@ func TestSearchAndDuplicateDocuments(t *testing.T) {
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Search")
 	folder := must[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: project.ID, Name: "Drafts"}))
-	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "Literary", Register: model.RegisterLiterary}))
 	css := "main { color: teal; }"
 	source := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, FolderID: &folder.ID, Kind: model.DocumentEssay,
-		Title: "Monsoon", Body: "Rain over the lagoon.", StyleID: &style.ID, HTMLCSS: &css}))
+		Title: "Monsoon", Body: "Rain over the lagoon.", HTMLCSS: &css}))
 	must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentNote, Title: "Lagoon map", Body: "Islands"}))
 
 	hits := must[[]model.DocumentMatch](t)(w.SearchDocuments(ctx, "LAGOON", nil, 0))
@@ -242,7 +241,7 @@ func TestSearchAndDuplicateDocuments(t *testing.T) {
 
 	copied := must[model.Document](t)(w.DuplicateDocument(ctx, source.ID))
 	if copied.ID == source.ID || copied.Title != "Monsoon (Copy)" || copied.Body != source.Body || copied.Kind != source.Kind ||
-		copied.FolderID == nil || *copied.FolderID != folder.ID || copied.StyleID == nil || *copied.StyleID != style.ID ||
+		copied.FolderID == nil || *copied.FolderID != folder.ID || copied.StyleID != nil ||
 		copied.HTMLCSS == nil || *copied.HTMLCSS != css || copied.Position <= source.Position {
 		t.Fatalf("duplicate = %+v", copied)
 	}
@@ -267,12 +266,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	ctx := t.Context()
 	w, events, _ := workspaceFixture(t)
 	project := createProject(t, w, "Library")
-	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "މާތް", Register: model.RegisterFormal}))
-	style.Instructions = "Formal style"
-	style = must[model.StyleProfile](t)(w.UpdateStyle(ctx, style, style.Version))
-	project.DefaultStyleID = &style.ID
-	project = must[model.Project](t)(w.UpdateProject(ctx, project, project.Version))
-	raw := must[[]byte](t)(json.Marshal(model.DocumentSnapshot{Kind: model.DocumentStory, Title: "ވާހަކަ", StyleID: &style.ID,
+	raw := must[[]byte](t)(json.Marshal(model.DocumentSnapshot{Kind: model.DocumentStory, Title: "ވާހަކަ", StyleID: new("retired-style"),
 		Outline: &model.StoryOutline{Plot: "Opening"}, Sections: []model.Section{{Kind: model.SectionChapter, Title: "Chapter", Body: "ދިވެހި"}},
 	}))
 	template := must[model.Template](t)(w.CreateTemplate(ctx, model.Template{ProjectID: &project.ID, Kind: model.DocumentStory, Name: "Story", Content: raw}))
@@ -283,9 +277,6 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 		t.Fatal(doc)
 	}
 	if err := w.DeleteTemplate(ctx, template.ID, template.Version); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.DeleteStyle(ctx, style.ID, style.Version); err != nil {
 		t.Fatal(err)
 	}
 
@@ -409,13 +400,12 @@ func TestLegacyCustomDocumentsAndPlainAIContext(t *testing.T) {
 	w, _, _ := workspaceFixture(t)
 	ctx := t.Context()
 	project := createProject(t, w, "Research")
-	style := must[model.StyleProfile](t)(w.CreateStyle(ctx, model.StyleProfile{ProjectID: &project.ID, Name: "Plain", Register: model.RegisterOrdinary, Instructions: "Short sentences"}))
 	// Older databases may hold custom types; documents that use them stay editable.
 	item := must[model.ContentType](t)(w.store.ContentTypes().Create(ctx, model.ContentType{ProjectID: &project.ID, Name: "Report", Description: "Legacy"}))
-	document := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID, StyleID: &style.ID}))
+	document := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project.ID, Kind: model.DocumentKindCustom, CustomTypeID: &item.ID}))
 	context := must[ai.WritingContext](t)((&AI{workspace: w}).writingContext(ctx, ai.Scope{ProjectID: project.ID, DocumentID: document.ID}, nil))
-	if context.Style == nil || context.Style.ID != style.ID {
-		t.Fatalf("style missing from writing context: %+v", context)
+	if context.Kind != model.DocumentKindCustom {
+		t.Fatalf("writing context lost the document kind: %+v", context)
 	}
 	document.Body = "Edited"
 	document = must[model.Document](t)(w.UpdateDocument(ctx, document, document.Version))

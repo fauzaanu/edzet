@@ -6,7 +6,6 @@ export {
     DocumentKind,
     ExportFormat,
     LetterVariant,
-    Register,
     RevisionSource,
     SectionKind,
     SettingKey
@@ -35,7 +34,6 @@ export type {
     SiblingOrder,
     SnapshotRequest,
     StoryOutline,
-    StyleProfile,
     SystemFont,
     Template,
     TemplateApplication,

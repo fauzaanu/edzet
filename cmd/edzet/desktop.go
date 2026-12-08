@@ -130,7 +130,7 @@ func runDesktop() error {
 	// while that plugin is on.
 	domain.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
 	domain.SetOnVaultChange(pluginManager.SetActiveVault)
-	domain.SetPluginPacks(pluginManager.PluginTemplates, pluginManager.PluginStyles)
+	domain.SetPluginPacks(pluginManager.PluginTemplates)
 	domain.SetPluginDocumentKinds(pluginManager.ListDocumentKinds)
 	if openVault := domain.OpenVaultPath(); openVault != "" {
 		pluginManager.SetActiveVault(openVault)

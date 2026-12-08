@@ -58,10 +58,12 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
   import { workspaceMode } from '../stores/mode.svelte'
+  import { kindBadge, kindName, newItemLabels } from '../modeOpen'
+  import { createItem, type ItemType } from '../api/createItem'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type ImporterEntry } from '../plugins/runtime.svelte'
@@ -156,8 +158,10 @@
     action = next
   }
 
-  const newLabel = $derived(workspaceMode.current === 'presentations' ? 'New presentation'
-    : workspaceMode.current === 'spreadsheets' ? 'New spreadsheet' : t('newDocument'))
+  // Context menus and the per-folder plus offer the current mode's item; the card plus names every kind.
+  const newLabel = $derived(newItemLabels[workspaceMode.current])
+  const modeItem = $derived<ItemType>(workspaceMode.current === 'presentations' ? 'presentation'
+    : workspaceMode.current === 'spreadsheets' ? 'spreadsheet' : 'document')
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -186,7 +190,8 @@
     return candidate
   }
 
-  async function createInTree(type: 'folder' | 'document' | 'spreadsheet', parent: string | null = null) {
+  /** Creates exactly the item named, whatever the current mode is. */
+  async function createInTree(type: 'folder' | ItemType, parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
     query = ''
@@ -198,22 +203,12 @@
         const row = await workspace.CreateFolder({ ...record(), projectId, parentId: parent,
           name: uniqueName(t('untitledFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
         result.item = { type, row }
-      } else if (type === 'spreadsheet') {
-        // The grid takes focus when it loads, so a new spreadsheet skips the inline rename.
-        const titles = studio.documents.filter(item => item.folderId === parent).map(item => item.title)
-        const { createSpreadsheet } = await import('../spreadsheets/api')
-        const created = await createSpreadsheet({ title: uniqueName('Untitled spreadsheet', titles), folderId: parent ?? undefined })
-        await studio.refresh()
-        await studio.selectDocument(created.id)
       } else {
-        const siblings = studio.documents.filter(item => item.folderId === parent)
-        // In Presentations mode, new files are decks.
-        const row = workspaceMode.current === 'presentations' ? await (await import('../api/presentationCreate')).createPresentation(projectId, parent, siblings)
-          : await writing.CreateDocument({ ...record(), projectId, folderId: parent,
-            title: uniqueName(t('untitled'), siblings.map(item => item.title)), position: atEnd(siblings),
-            body: '', kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
-        result.item = { type, row }
-        await studio.selectDocument(row.id)
+        const created = await createItem(type, projectId, parent, studio.documents.filter(item => item.folderId === parent), t('untitled'))
+        // The grid takes focus when it loads, so a new spreadsheet skips the inline rename.
+        if (created.row) result.item = { type: 'document', row: created.row }
+        else await studio.refresh()
+        await studio.selectDocument(created.id)
       }
     })
     const item = result.item
@@ -326,7 +321,7 @@
     open('template', { type: 'document', row: document })
   }
 
-  /** Saves the document's current text, style and design as a reusable template. */
+  /** Saves the document's current text and design as a reusable template. */
   async function saveTemplate(event: SubmitEvent) {
     event.preventDefault()
     if (!target || target.type !== 'document') return
@@ -337,7 +332,7 @@
       const source = editor.draft?.document.id === id ? editor.draft.document : await writing.GetDocument(id)
       const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(source.kind) ? source.kind : DocumentKind.DocumentNote
       await library.CreateTemplate({ ...record(), projectId: source.projectId, name, kind,
-        content: { kind, title: source.title, body: source.body, htmlCss: source.htmlCss ?? null, direction: source.direction, styleId: source.styleId, sections: [] } })
+        content: { kind, title: source.title, body: source.body, htmlCss: source.htmlCss ?? null, direction: source.direction, sections: [] } })
     })
   }
 
@@ -496,7 +491,7 @@
   function folderMenu(event: MouseEvent, folder: Folder) {
     const item: Target = { type: 'folder', row: folder }
     openMenu(event, folder.id, [
-      { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
+      { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree(modeItem, folder.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       ...importerRows(folder.id),
@@ -510,7 +505,7 @@
     if (event.target instanceof Element && event.target.closest('.ft-row')) return
     const ready = !!studio.project && !busy && !studio.switching
     contextMenu.open(event, [
-      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       ...importerRows(),
@@ -556,7 +551,7 @@
     }
     const ready = !!studio.project && !busy && !studio.switching
     openMenu(event, 'card:' + card.path, [
-      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
+      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
@@ -596,6 +591,11 @@
   {/each}
 {/snippet}
 
+<!-- The kind of a file, as a text micro-badge in a fixed trailing column. The row's title already names it. -->
+{#snippet kind(document: Document)}
+  <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindName(document.kind)} aria-hidden="true">{kindBadge(document.kind)}</span>
+{/snippet}
+
 {#snippet documents(parent: string | null, depth: number)}
   {#each childDocuments(parent) as document (document.id)}
     {@const title = titleOf(document)}
@@ -605,12 +605,13 @@
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-        <button class="ft-item" type="button" data-document={document.id} title={title}
+        <button class="ft-item" type="button" data-document={document.id} title={title + ' · ' + kindName(document.kind)}
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <bdi class="ft-label">{title}</bdi>
+          <bdi class="ft-label" dir="auto">{title}</bdi>
           {@render badges(documentBadges(document))}
+          {@render kind(document)}
         </button>
         <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
       {/if}
@@ -635,7 +636,7 @@
             </button>
             <span class="ft-actions">
               <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                onclick={() => void createInTree(workspaceMode.current === 'spreadsheets' ? 'spreadsheet' : 'document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+                onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
               {@render moreButton(folder.name, event => folderMenu(event, folder))}
             </span>
           {/if}
@@ -648,7 +649,7 @@
 {/snippet}
 
 {#snippet cards()}
-  <ul class="cards" aria-label={t('folders')}>
+  <ul class="cards" aria-label={t('files')}>
     {#each studio.cards as card (card.path)}
       {@const name = nameOf(card)}
       {@const count = countOf(card)}
@@ -671,13 +672,16 @@
             </button>
           {/if}
           <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
-          <Popover label={newLabel + ' · ' + name} title={newLabel + ', folder or import'} triggerClass="ghost icon card-new" width="13rem"
+          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width="13rem"
             disabled={studio.switching || card.missing || busy}>
             {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
             {#snippet children(close)}
               <div class="ft-menu">
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                   <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                </button>
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
+                  <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
                 </button>
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
                   <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
@@ -686,8 +690,8 @@
                   <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
                 </button>
                 <hr />
-                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, onimport) }}>
-                  <FileUp size={15} strokeWidth={1.75} /><span>{t('importDocument')}…</span>
+                <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
+                  <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
                 </button>
                 {#each plugins.importers as importer (importer.key)}
                   <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
@@ -717,7 +721,7 @@
   {@const active = editor.draft?.document.id === document.id}
   <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
-    <button class="ft-item" type="button" data-document={document.id} title={folder ? folder + ' / ' + title : title}
+    <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindName(document.kind)}
       aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
       <span class="result-text">
         <span class="result-head">
@@ -726,6 +730,7 @@
         </span>
         {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
       </span>
+      {@render kind(document)}
     </button>
   </li>
 {/snippet}
@@ -807,7 +812,7 @@
     {:else if action === 'template' && target}
       <form class="form" onsubmit={event => void saveTemplate(event)}>
         <label>{t('name')} <input dir="auto" required bind:value={templateName} /></label>
-        <p class="setting-hint">Templates appear on the Start screen and in Templates.</p>
+        <p class="setting-hint">Saved templates appear in Templates.</p>
         <div class="toolbar">
           <button type="button" disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
           <button class="primary" disabled={busy || !templateName.trim()}><LayoutTemplate size={15} strokeWidth={1.75} /> {t('save')}</button>
@@ -1008,6 +1013,28 @@
   .ft-item:hover:not(:disabled) { background: transparent; }
   .ft-item:focus-visible { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The file's kind: a bordered text micro-badge in a fixed trailing column, so it
+     lines up down the edge whichever way a Dhivehi or English title runs. */
+  .kind-badge {
+    flex: none;
+    margin-inline-start: auto;
+    direction: ltr;
+    unicode-bidi: isolate;
+    min-inline-size: 30px;
+    padding: 0 4px;
+    border: 1px solid var(--field-line);
+    border-radius: 3px;
+    color: var(--quiet);
+    font: 600 9.5px/14px var(--ui-font);
+    letter-spacing: .04em;
+    text-align: center;
+    text-transform: uppercase;
+  }
+  .current .kind-badge { border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); }
+  /* The hover actions take the same edge, so the badge steps aside for them. */
+  .ft-row:is(:hover, .menu-open, :focus-within) .kind-badge { visibility: hidden; }
+  .result .kind-badge { align-self: start; margin-block-start: 3px; }
+  @media print { .kind-badge { display: none; } }
   /* Subfolders are quiet labels; their files sit slightly indented below. */
   .ft-row.folder .ft-item { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .current .ft-item { font-weight: 500; }

@@ -65,20 +65,18 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 	}
 	d.Direction = direction
 	d.Record = newRecord()
+	d.StyleID = nil // legacy column; only vault imports mirror it
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := validateFolder(ctx, tx, d.ProjectID, d.FolderID); err != nil {
-			return err
-		}
-		if err := validateStyle(ctx, tx, d.ProjectID, d.StyleID); err != nil {
 			return err
 		}
 		if err := validateContentType(ctx, tx, d.ProjectID, d.Kind, d.CustomTypeID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO documents
-			(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css, direction)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)`,
-			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction); err != nil {
+			(id, project_id, folder_id, kind, title, body, position, version, created_at, updated_at, custom_type_id, html_css, direction)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)`,
+			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction); err != nil {
 			return err
 		}
 		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
@@ -107,9 +105,6 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		if err := validateFolder(ctx, tx, current.ProjectID, d.FolderID); err != nil {
 			return err
 		}
-		if err := validateStyle(ctx, tx, current.ProjectID, d.StyleID); err != nil {
-			return err
-		}
 		if d.Kind == "" {
 			d.Kind = current.Kind
 		} else if !model.IsValidDocumentKind(string(d.Kind)) {
@@ -127,9 +122,9 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?, style_id = ?,
+		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
 			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ? WHERE id = ?`,
-			d.FolderID, d.Title, d.Body, d.StyleID, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, d.ID)
+			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, d.ID)
 		if err != nil || current.Kind == d.Kind {
 			return err
 		}

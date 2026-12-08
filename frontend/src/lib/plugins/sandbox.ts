@@ -41,7 +41,7 @@ export const SANDBOX_METHODS: readonly string[] = [
   'workspace.deleteDocument', 'workspace.duplicateDocument', 'workspace.moveDocument', 'workspace.listFolders',
   'workspace.createFolder', 'workspace.renameFolder', 'workspace.searchDocuments', 'workspace.listRevisions',
   'workspace.createRevision', 'workspace.listMedia', 'workspace.importMedia', 'workspace.mediaUrl', 'workspace.deleteMedia',
-  'workspace.listStyles', 'workspace.listTemplates', 'workspace.applyTemplate', 'workspace.listDocumentKinds',
+  'workspace.listTemplates', 'workspace.applyTemplate', 'workspace.listDocumentKinds',
   'workspace.registerDocumentKind',
 ]
 const allowedMethods = new Set(SANDBOX_METHODS)

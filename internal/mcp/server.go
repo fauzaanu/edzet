@@ -38,7 +38,6 @@ var categoryOrder = []categoryInfo{
 	{Name: "documents", Description: "notes, search, duplicate, import, and editing"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
 	{Name: "templates", Description: "reusable document templates"},
-	{Name: "styles", Description: "style profiles and Dhivehi registers"},
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},
 	{Name: "exports", Description: "Markdown, HTML, DOCX, and PDF export"},

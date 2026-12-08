@@ -88,18 +88,10 @@ func TestPromptContextAndNestedRedaction(t *testing.T) {
 	if !json.Valid([]byte(args)) || !strings.Contains(args, "ދިވެހި") {
 		t.Fatal("safe argument content removed")
 	}
-	for register, label := range registers {
-		context := WritingContext{Style: &model.StyleProfile{Register: register, Instructions: "Use concise sentences"}}
-		for _, prompt := range []string{ChatPrompt(context, Scope{}, "chat"), InlinePrompt(context, "rewrite", "Dhivehi", "", "draft")} {
-			for _, want := range []string{label, "Use concise sentences"} {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("prompt missing %q", want)
-				}
-			}
-			for _, legacy := range []string{"Glossary", "References", "ContentType", "glossary", "custom content type"} {
-				if strings.Contains(prompt, legacy) {
-					t.Errorf("prompt still injects legacy context %q", legacy)
-				}
+	for _, prompt := range []string{ChatPrompt(WritingContext{}, Scope{}, "chat"), InlinePrompt(WritingContext{}, "rewrite", "Dhivehi", "", "draft")} {
+		for _, legacy := range []string{"Active style", "Glossary", "References", "ContentType", "glossary", "custom content type"} {
+			if strings.Contains(prompt, legacy) {
+				t.Errorf("prompt mentions retired %q", legacy)
 			}
 		}
 	}

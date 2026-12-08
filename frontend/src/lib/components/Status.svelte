@@ -8,7 +8,6 @@
   import { plugins, type StatusItemEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
 
-  let { onreview }: { onreview: () => void } = $props()
   const number = new Intl.NumberFormat('en')
   let text = $derived(editor.draft?.document.body ?? '')
   let title = $derived(editor.draft?.document.title ?? '')
@@ -73,13 +72,6 @@
   {/if}
   {#if leftItems.length}
     <span class="status-slot left">{#each leftItems as item (item.key)}{@render statusItem(item)}{/each}</span>
-  {/if}
-  {#if editor.conflict || editor.error}
-    <span class="status-alert">
-      <span role="status" title={editor.conflict ? t('conflictNotice') : editor.error}>{editor.conflict ? t('conflictNotice') : editor.error}</span>
-      {#if editor.conflict}<button class="danger" onclick={onreview} title={t('resolveConflict')}>{t('review')}</button>
-      {:else if editor.error && editor.dirty}<button class="danger" onclick={() => void editor.flush()}>{t('retry')}</button>{/if}
-    </span>
   {/if}
   <div class="status-meta">
     {#if rightItems.length}

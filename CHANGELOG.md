@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.7
+
+- Removed the Home page and button. The workspace opens directly into Docs, Slides or Sheets, with the mode tabs at the left edge and the sidebar toggle inside the Files header (`Cmd/Ctrl+\`).
+- Simplified the top bar: no folder name, the active file name centred across Docs, Slides and Sheets, and a square AI working indicator.
+- Added `doc` / `ppt` / `sheet` badges to the Files sidebar and fixed creating each type from the `+` menu.
+- Writing Styles is now the bundled `writing-styles` Agent Skill; the Styles dialog, service and MCP tools are gone. There is no schema change, and saved style profiles and `style_id` frontmatter stay intact. Custom instructions from older profiles are no longer added to AI prompts; recreate them as Agent Skills.
+- Made the inline action slip compact, and it now closes after you accept a draft or when there are no changes.
+- The model picker matches the chat sidebar and adds provider, Picks, Dhivehi and Pinned filter chips.
+- Better default line height, letter spacing and Thaana/RTL-safe spacing in presentations, documents and spreadsheets.
+
 ## 0.1.6
 
 **Upgrading:** this build upgrades the workspace database to schema 11. Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.

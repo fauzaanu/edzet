@@ -27,28 +27,13 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 	return list(ctx, s.reader(), scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
 }
 
-func validateStyle(ctx context.Context, db reader, projectID string, styleID *string) error {
-	if styleID == nil {
-		return nil
-	}
-	var exists int
-	err := db.QueryRowContext(ctx, `SELECT 1 FROM style_profiles
-		WHERE id = ? AND deleted_at IS NULL AND (project_id IS NULL OR project_id = ?)`, *styleID, projectID).Scan(&exists)
-	if err == sql.ErrNoRows {
-		return failure(model.ErrValidation, "style must be shared or belong to the project")
-	}
-	return err
-}
-
 func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Project, error) {
 	p.Record = newRecord()
+	p.DefaultStyleID = nil
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		if err := validateStyle(ctx, tx, p.ID, p.DefaultStyleID); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects
-			(id, name, default_style_id, version, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)`,
-			p.ID, p.Name, p.DefaultStyleID, p.CreatedAt, p.UpdatedAt)
+			(id, name, version, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`,
+			p.ID, p.Name, p.CreatedAt, p.UpdatedAt)
 		return err
 	})
 	return p, err
@@ -64,11 +49,8 @@ func (s *Store) UpdateProject(ctx context.Context, p model.Project, expected int
 		if err := checkVersion(current.Version, expected); err != nil {
 			return err
 		}
-		if err := validateStyle(ctx, tx, p.ID, p.DefaultStyleID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, default_style_id = ?,
-			version = version + 1, updated_at = ? WHERE id = ?`, p.Name, p.DefaultStyleID, timestamp(), p.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?,
+			version = version + 1, updated_at = ? WHERE id = ?`, p.Name, timestamp(), p.ID); err != nil {
 			return err
 		}
 		updated, err = getProject(ctx, tx, p.ID)

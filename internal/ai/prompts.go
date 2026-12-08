@@ -14,9 +14,8 @@ type SkillSummary struct {
 	Description string
 }
 
-// WritingContext carries the active style profile and enabled Level-1 skills into AI prompts.
+// WritingContext carries the scoped document and enabled Level-1 skills into AI prompts.
 type WritingContext struct {
-	Style  *model.StyleProfile
 	Skills []SkillSummary
 	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
 	Kind model.DocumentKind
@@ -35,22 +34,11 @@ type OpenItem struct {
 	Sheets []string
 }
 
-var registers = map[model.Register]string{
-	model.RegisterHighest:  "އެންމެ މާތް",
-	model.RegisterFormal:   "މާތް",
-	model.RegisterOrdinary: "އާދައިގެ",
-	model.RegisterLiterary: "އަދަބީ",
-}
-
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
 	b.WriteString(openLine(c))
-	if style := styleLine(c.Style); style != "" {
-		b.WriteString(style)
-		b.WriteByte('\n')
-	}
 	b.WriteString("Tools: use edzet_search_tools to inspect categories/schemas and edzet_call_tool to run tools.\n")
 	if block := skillsBlock(c.Skills); block != "" {
 		b.WriteString(block)
@@ -95,7 +83,7 @@ func quotedList(items []string) string {
 }
 
 // InlinePromptOptions carries optional plugin-supplied prompt directives for
-// custom inline actions while keeping style/register and skill injection intact.
+// custom inline actions while keeping skill injection intact.
 type InlinePromptOptions struct {
 	CustomPrompt     string
 	CustomSystemHint string
@@ -110,10 +98,6 @@ func InlinePromptWithOptions(c WritingContext, action, language, instruction, so
 	b.WriteString("You are the Edzet writing assistant.\n")
 	if hint := strings.TrimSpace(opts.CustomSystemHint); hint != "" {
 		b.WriteString(hint)
-		b.WriteByte('\n')
-	}
-	if style := styleLine(c.Style); style != "" {
-		b.WriteString(style)
 		b.WriteByte('\n')
 	}
 	if block := skillsBlock(c.Skills); block != "" {
@@ -177,28 +161,6 @@ func HTMLDesignPrompt(c WritingContext, kind model.DocumentKind, title, instruct
 	}
 	fmt.Fprintf(&b, "\nDesign request:\n%s", instruction)
 	return b.String()
-}
-
-func styleLine(style *model.StyleProfile) string {
-	if style == nil {
-		return ""
-	}
-	label := registers[style.Register]
-	if label == "" {
-		label = registers[model.RegisterOrdinary]
-	}
-	name := strings.TrimSpace(style.Name)
-	instructions := strings.TrimSpace(style.Instructions)
-	switch {
-	case name != "" && instructions != "":
-		return fmt.Sprintf("Active style: %s (%s) — %s", name, label, instructions)
-	case instructions != "":
-		return fmt.Sprintf("Active style: %s — %s", label, instructions)
-	case name != "":
-		return fmt.Sprintf("Active style: %s (%s)", name, label)
-	default:
-		return fmt.Sprintf("Active style: %s", label)
-	}
 }
 
 func skillsBlock(list []SkillSummary) string {

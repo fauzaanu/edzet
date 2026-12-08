@@ -122,9 +122,8 @@ func TestHeadlessToolsAndPacksAndDocumentKinds(t *testing.T) {
 			}
 		]
 	}`, map[string]string{
-		"index.js":           "export function activate() {}\n",
-		"templates/deck.md":  "---\nname: Pitch Deck\nkind: slides\ntitle: Untitled Deck\n---\n# Slide 1\n",
-		"styles/formal.json": `{"name":"Formal Pack","register":"formal","instructions":"Use formal tone."}`,
+		"index.js":          "export function activate() {}\n",
+		"templates/deck.md": "---\nname: Pitch Deck\nkind: slides\ntitle: Untitled Deck\n---\n# Slide 1\n",
 	})
 
 	if _, err := manager.AddLocal(dir); err != nil {
@@ -142,11 +141,6 @@ func TestHeadlessToolsAndPacksAndDocumentKinds(t *testing.T) {
 	if len(templates) != 1 || templates[0].ID != "plugin:pack-demo:deck" || templates[0].Kind != "slides" {
 		t.Fatalf("unexpected plugin templates: %+v", templates)
 	}
-	styles := manager.PluginStyles()
-	if len(styles) != 1 || styles[0].ID != "plugin:pack-demo:formal" || styles[0].Register != model.RegisterFormal {
-		t.Fatalf("unexpected plugin styles: %+v", styles)
-	}
-
 	// AllTools + headless CallTool without webview dispatcher
 	all := manager.AllTools()
 	if len(all) != 2 {
@@ -168,7 +162,7 @@ func TestHeadlessToolsAndPacksAndDocumentKinds(t *testing.T) {
 	if _, err := manager.SetEnabled("pack-demo", false); err != nil {
 		t.Fatal(err)
 	}
-	if len(manager.PluginTemplates()) != 0 || len(manager.PluginStyles()) != 0 || len(manager.ListDocumentKinds()) != 0 || len(manager.AllTools()) != 0 {
+	if len(manager.PluginTemplates()) != 0 || len(manager.ListDocumentKinds()) != 0 || len(manager.AllTools()) != 0 {
 		t.Fatalf("disabled plugin should not expose packs, kinds, or tools")
 	}
 }
@@ -277,7 +271,7 @@ func TestAllBundledManifestsHaveIconsAndCanonicalPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 9 {
+	if len(list) != 10 {
 		t.Fatalf("expected 9 bundled plugins, got %d", len(list))
 	}
 	for _, p := range list {

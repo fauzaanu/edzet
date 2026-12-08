@@ -21,13 +21,6 @@ type Library[T any] struct {
 	check  func(T) error
 }
 
-func (s *Store) Styles() Library[model.StyleProfile] {
-	return Library[model.StyleProfile]{s, "style_profiles", []string{"name", "register", "instructions"},
-		func(p *model.StyleProfile) (*model.Record, **string, []any) {
-			return &p.Record, &p.ProjectID, []any{&p.Name, &p.Register, &p.Instructions}
-		}, nil}
-}
-
 func (s *Store) Templates() Library[model.Template] {
 	return Library[model.Template]{s, "templates", []string{"name", "kind", "content_json"},
 		func(p *model.Template) (*model.Record, **string, []any) {
@@ -167,29 +160,4 @@ func (l Library[T]) Delete(ctx context.Context, id string, expected int) error {
 		record, _, _ := l.values(&item)
 		return markDeleted(ctx, tx, l.table, id, record.Version, expected)
 	})
-}
-
-// DeleteStyle clears active assignments so documents and project defaults remain
-// editable. Snapshots retain their historical style ID.
-func (s *Store) DeleteStyle(ctx context.Context, id string, version int) ([]model.Project, []model.Document, error) {
-	var projects []model.Project
-	var documents []model.Document
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		scoped := &Store{tx: tx}
-		if err := scoped.Styles().Delete(ctx, id, version); err != nil {
-			return err
-		}
-		var err error
-		projects, err = list(ctx, tx, scanProject, `UPDATE projects SET default_style_id = NULL,
-   version = version + 1, updated_at = ? WHERE default_style_id = ? AND deleted_at IS NULL
-   RETURNING `+projectColumns, timestamp(), id)
-		if err != nil {
-			return err
-		}
-		documents, err = list(ctx, tx, scanDocument, visibleDocuments+`UPDATE documents SET style_id = NULL,
-   version = version + 1, updated_at = ? WHERE style_id = ? AND id IN (SELECT id FROM visible_documents)
-   RETURNING `+documentColumns, timestamp(), id)
-		return err
-	})
-	return projects, documents, err
 }

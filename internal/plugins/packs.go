@@ -14,7 +14,6 @@ import (
 
 const (
 	templatesDirectory = "templates"
-	stylesDirectory    = "styles"
 	maxPackFileBytes   = 256 << 10
 )
 
@@ -24,12 +23,6 @@ type packTemplateJSON struct {
 	Title   string          `json:"title,omitempty"`
 	Body    string          `json:"body,omitempty"`
 	Content json.RawMessage `json:"content,omitempty"`
-}
-
-type packStyleJSON struct {
-	Name         string `json:"name"`
-	Register     string `json:"register"`
-	Instructions string `json:"instructions"`
 }
 
 // PluginTemplates loads declarative templates/*.json and templates/*.md from
@@ -51,31 +44,6 @@ func (m *Manager) PluginTemplates() []model.Template {
 		for _, f := range files {
 			if tpl, ok := parsePackTemplate(p.ID, f.name, f.data); ok {
 				out = append(out, tpl)
-			}
-		}
-	}
-	return out
-}
-
-// PluginStyles loads declarative styles/*.json from all currently enabled
-// plugins. IDs are stable and prefixed "plugin:<pluginId>:<name>".
-func (m *Manager) PluginStyles() []model.StyleProfile {
-	if m == nil {
-		return nil
-	}
-	list, err := m.List()
-	if err != nil {
-		return nil
-	}
-	var out []model.StyleProfile
-	for _, p := range list {
-		if !p.Enabled || p.Error != "" {
-			continue
-		}
-		files := m.readPackDir(p, stylesDirectory, ".json")
-		for _, f := range files {
-			if st, ok := parsePackStyle(p.ID, f.name, f.data); ok {
-				out = append(out, st)
 			}
 		}
 	}
@@ -212,29 +180,5 @@ func parsePackTemplate(pluginID, filename string, data []byte) (model.Template, 
 		Name:    name,
 		Kind:    kind,
 		Content: content,
-	}, true
-}
-
-func parsePackStyle(pluginID, filename string, data []byte) (model.StyleProfile, bool) {
-	stem := strings.TrimSuffix(filename, path.Ext(filename))
-	var raw packStyleJSON
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return model.StyleProfile{}, false
-	}
-	name := strings.TrimSpace(raw.Name)
-	if name == "" {
-		return model.StyleProfile{}, false
-	}
-	reg := model.Register(strings.TrimSpace(raw.Register))
-	switch reg {
-	case model.RegisterHighest, model.RegisterFormal, model.RegisterOrdinary, model.RegisterLiterary:
-	default:
-		reg = model.RegisterOrdinary
-	}
-	return model.StyleProfile{
-		Record:       model.Record{ID: "plugin:" + pluginID + ":" + stem, Version: 1},
-		Name:         name,
-		Register:     reg,
-		Instructions: strings.TrimSpace(raw.Instructions),
 	}, true
 }

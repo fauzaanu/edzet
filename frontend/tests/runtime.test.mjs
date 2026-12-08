@@ -597,9 +597,8 @@ test('the built-in starter plugins work against the real plugin API', async () =
   assert.deepEqual({ label: htmlView.label, icon: htmlView.icon, mode: htmlView.mode }, { label: 'HTML', icon: 'Palette', mode: 'replace' })
   assert.equal(plugins.isVisible(htmlView), true)
   const designAction = plugins.inlineActions.find(entry => entry.key === 'html-design:inline:design')
-  assert.deepEqual({ label: designAction.label, scope: designAction.scope, supportsRegister: designAction.supportsRegister },
-    { label: 'Design', scope: 'both', supportsRegister: false })
-  assert.equal(await plugins.runInlineAction(designAction, { text: '', selection: null, document: null, instruction: '', register: '' }), null)
+  assert.deepEqual({ label: designAction.label, scope: designAction.scope }, { label: 'Design', scope: 'both' })
+  assert.equal(await plugins.runInlineAction(designAction, { text: '', selection: null, document: null, instruction: '' }), null)
   assert.equal(plugins.activeDocumentViewId, 'html-design:view:html')
   plugins.openDocumentView(null)
 

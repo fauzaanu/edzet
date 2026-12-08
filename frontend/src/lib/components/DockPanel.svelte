@@ -51,9 +51,10 @@
   async function closePanel() {
     layout.show(id, false)
     await tick()
-    // Plugin panels have no masthead toggle. They reopen from the More menu.
-    const toggle = document.getElementById(`${id}-toggle`) ?? document.querySelector<HTMLElement>('.masthead-actions > button:last-of-type')
-    toggle?.focus()
+    // Files reopens from its button in the top bar; the outline and plugin panels from the More menu.
+    const toggle = document.getElementById(`${id}-toggle`)
+      ?? document.querySelector<HTMLElement>('.masthead-actions > .masthead-group:last-of-type > button:last-of-type')
+    toggle?.focus({ preventScroll: true })
   }
 
   function resizeKey(event: KeyboardEvent) {
@@ -74,8 +75,11 @@
         bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></button>
       <button class="ghost icon" type="button" disabled={side === 'right'} aria-label={t('dockRight')} title={t('dockRight')}
         bind:this={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" aria-label={t('closePanel')} title={t('closePanel')}
-        onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></button>
+      <!-- Files collapses from the always-visible button in its own heading. -->
+      {#if id !== 'files'}
+        <button class="ghost icon" type="button" aria-label={t('closePanel')} title={t('closePanel')}
+          onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></button>
+      {/if}
     </div>
   </div>
   <div class="dock-content" id={contentId}>

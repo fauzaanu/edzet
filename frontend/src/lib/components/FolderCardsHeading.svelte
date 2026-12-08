@@ -1,17 +1,26 @@
 <script lang="ts">
-  import { Folder as FolderIcon, FolderOpen, FolderPlus } from '@lucide/svelte'
+  import { Folder as FolderIcon, FolderOpen, FolderPlus, PanelLeftClose } from '@lucide/svelte'
+  import { tick } from 'svelte'
   import { t } from '../i18n.svelte'
+  import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Popover from './Popover.svelte'
 
   /** Recent folders that are not already cards, offered in the Add folder flow. */
   const recent = $derived(studio.recentFolders.filter(path => !studio.cards.some(card => card.path === path)))
   const nameOf = (path: string) => path.split('/').at(-1) || path
+
+  /** Collapses the sidebar and hands focus to the reopen button in the top bar. */
+  async function collapse() {
+    layout.show('files', false)
+    await tick()
+    document.getElementById('files-toggle')?.focus({ preventScroll: true })
+  }
 </script>
 
-<!-- The Files dock header: a title and the Add folder action for the folder cards below. -->
+<!-- The Files dock header: the title, Add folder for the cards below, and the sidebar's own collapse button. -->
 <div class="cards-heading">
-  <span class="cards-title">{t('folders')}</span>
+  <span class="cards-title">{t('files')}</span>
   <Popover label={t('addFolder')} title={t('addFolder')} triggerClass="ghost icon add-folder-trigger" width="16rem" disabled={studio.switching}>
     {#snippet trigger()}<FolderPlus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
     {#snippet children(close)}
@@ -31,12 +40,18 @@
       </div>
     {/snippet}
   </Popover>
+  <button id="files-collapse" class="ghost icon collapse-files" type="button" aria-label="Hide files" title="Hide files (⌘\ / Ctrl+\)"
+    aria-expanded="true" onclick={() => void collapse()}>
+    <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
+  </button>
 </div>
 
 <style>
   .cards-heading { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 2px; }
   .cards-title { flex: 1; min-inline-size: 0; padding-inline: 6px; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
-  .cards-heading :global(.add-folder-trigger) { color: var(--muted); }
+  .cards-heading :global(.add-folder-trigger), .collapse-files { color: var(--muted); }
+  .collapse-files { inline-size: var(--h-compact); min-block-size: var(--h-compact); padding: 0; border-radius: 7px; }
+  .collapse-files:hover:not(:disabled) { color: var(--ink); }
   .cards-heading :global(.add-folder-trigger[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
   .cards-heading :global([popover]) {
     padding: 6px;

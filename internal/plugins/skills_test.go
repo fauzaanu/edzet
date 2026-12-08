@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-var skillPluginIDs = []string{HTMLDesign, "dhivehi-thaana", "plugin-builder", "workspace-organizer", "writing-assistant"}
+var skillPluginIDs = []string{HTMLDesign, "dhivehi-thaana", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestBundledSkillsBelongToPlugins(t *testing.T) {
 	var names []string
 	for _, item := range BundledSkills() {
 		names = append(names, item.Name)
 	}
-	want := []string{"dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer", "writing-assistant"}
+	want := []string{"dhivehi-thaana", "document-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("BundledSkills = %v", names)
 	}
@@ -31,6 +31,12 @@ func TestBundledSkillsBelongToPlugins(t *testing.T) {
 		if skillAsset(file.Path) {
 			t.Fatalf("skill file listed as plugin source: %s", file.Path)
 		}
+	}
+}
+
+func TestWritingStylesStartsEnabledInANewRegistry(t *testing.T) {
+	if !NewManager(t.TempDir(), nil).IsEnabled("writing-styles") || SkillOwner("writing-styles") != "writing-styles" {
+		t.Fatal("writing-styles must start enabled and own its skill")
 	}
 }
 

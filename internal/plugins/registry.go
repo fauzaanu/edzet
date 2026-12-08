@@ -37,7 +37,7 @@ const HTMLDesign = "html-design"
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
 	HTMLDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
-	"workspace-organizer": true, "writing-assistant": true,
+	"workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
 }
 
 const (
@@ -83,15 +83,15 @@ type Plugin struct {
 	// Path is the plugin root: an Edzet-managed directory for GitHub and
 	// custom plugins, the user's own linked folder for local ones, and empty
 	// for bundled plugins, which are served from the binary.
-	Path        string `json:"path"`
-	Enabled     bool   `json:"enabled"`
+	Path    string `json:"path"`
+	Enabled bool   `json:"enabled"`
 	// PendingReview is true for newly installed GitHub, AI-authored, or vault
 	// plugins until the user explicitly enables them.
 	PendingReview bool `json:"pendingReview,omitempty"`
 	// VaultScope is "" for global plugins or "vault" for plugins discovered in <vaultRoot>/.edzet/plugins/.
 	VaultScope string `json:"vaultScope,omitempty"`
 	// VaultOverride is the per-vault enabled override when set.
-	VaultOverride *bool `json:"vaultOverride,omitempty"`
+	VaultOverride *bool  `json:"vaultOverride,omitempty"`
 	InstalledAt   string `json:"installedAt"`
 	UpdatedAt     string `json:"updatedAt"`
 	// Revision increases on every update or reload and busts the webview's

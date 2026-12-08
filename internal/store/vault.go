@@ -119,11 +119,16 @@ func (s *Store) ImportVaultDocument(ctx context.Context, d model.Document, prefe
 	if d.ID == "" {
 		d.ID = uuid.NewString()
 	}
-	if err := validateStyle(ctx, s.tx, d.ProjectID, d.StyleID); err != nil {
-		if !errors.Is(err, model.ErrValidation) {
+	// Writing styles are retired. Mirror a legacy style_id only while its row
+	// exists, as the foreign key requires; the file keeps its value either way.
+	if d.StyleID != nil {
+		var found bool
+		if err := s.tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM style_profiles WHERE id = ?)", *d.StyleID).Scan(&found); err != nil {
 			return model.Document{}, err
 		}
-		d.StyleID = nil
+		if !found {
+			d.StyleID = nil
+		}
 	}
 	d.Kind = model.NormalizeDocumentKind(string(d.Kind))
 	if err := validateContentType(ctx, s.tx, d.ProjectID, d.Kind, d.CustomTypeID); err != nil {

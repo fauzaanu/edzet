@@ -19,7 +19,7 @@
   {#each workspaceModes as mode (mode.id)}
     {@const selected = workspaceMode.current === mode.id}
     <button type="button" class="ghost" role="radio" aria-checked={selected} data-mode={mode.id}
-      tabindex={selected ? 0 : -1} title={mode.label} onclick={() => onchange(mode.id)}>
+      tabindex={selected ? 0 : -1} title={mode.name} aria-label={mode.name} onclick={() => onchange(mode.id)}>
       <mode.icon size={14} strokeWidth={1.9} /><span class="mode-label">{mode.label}</span>
     </button>
   {/each}
@@ -49,10 +49,13 @@
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  @container masthead (max-width: 1140px) {
+  /* Compact widths keep the icons; each tab still carries its name as aria-label and title. */
+  @container masthead (max-width: 860px) {
     .mode-label { display: none; }
+    .mode-switch button { padding-inline: 7px; }
   }
-  @media (max-width: 1140px) {
+  @media (max-width: 860px) {
     .mode-label { display: none; }
+    .mode-switch button { padding-inline: 7px; }
   }
 </style>

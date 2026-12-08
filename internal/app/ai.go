@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -323,7 +322,6 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 
 func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]string) (ai.WritingContext, error) {
 	var c ai.WritingContext
-	var styleID *string
 	if scope.DocumentID != "" {
 		doc, err := a.workspace.GetDocument(ctx, scope.DocumentID)
 		if err != nil {
@@ -332,29 +330,12 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 		if doc.ProjectID != scope.ProjectID {
 			return c, invalid("document belongs to a different project")
 		}
-		styleID = doc.StyleID
 		c.Kind = doc.Kind
 		c.Open = openItem(doc)
 	}
 	if scope.ProjectID != "" {
-		project, err := a.workspace.GetProject(ctx, scope.ProjectID)
-		if err != nil {
+		if _, err := a.workspace.GetProject(ctx, scope.ProjectID); err != nil {
 			return c, err
-		}
-		if styleID == nil {
-			styleID = project.DefaultStyleID
-		}
-	}
-	if styleID != nil {
-		style, err := a.workspace.GetStyle(ctx, *styleID)
-		if err != nil {
-			if strings.HasPrefix(*styleID, "plugin:") && errors.Is(err, model.ErrNotFound) {
-				styleID = nil
-			} else {
-				return c, err
-			}
-		} else {
-			c.Style = &style
 		}
 	}
 	if a.skills != nil {

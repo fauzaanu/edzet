@@ -17,7 +17,6 @@
   import { editor as documentEditor } from '../stores/editor.svelte'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { slideIndex } from '../ai/itemFocus'
-  import AIWorkBanner from '../ai/AIWorkBanner.svelte'
   import { settings } from '../stores/settings.svelte'
   import {
     LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, setSize, slideTitle, toggleList,
@@ -674,7 +673,6 @@
           onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
       {/each}
     </div>
-    {#if aiRuns.length}<AIWorkBanner documentId={doc.id} noun="presentation" />{/if}
     <div class="group">
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
         {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="label">Present</span>{/snippet}
@@ -1100,7 +1098,8 @@
   .notes { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); }
   .notes-label { font-size: var(--fs-12); color: var(--muted); font-weight: 600; }
   .private { font-weight: 400; color: var(--quiet); margin-inline-start: 6px; }
-  .notes textarea { resize: vertical; min-block-size: 3.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.5; }
+  .notes textarea { resize: vertical; min-block-size: 3.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.6; }
+  .notes textarea:dir(rtl) { line-height: 1.8; letter-spacing: 0; }
   .slip-host { padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); max-block-size: 50%; overflow: auto; }
   .sorter { flex: 1; list-style: none; margin: 0; padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 18px; align-content: start; overflow: auto; }
   .sorter li { flex-direction: column; }

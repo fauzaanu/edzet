@@ -42,7 +42,7 @@ func invalid(format string, args ...any) error {
 
 func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	count := 0
-	for _, provided := range []bool{command.ApplyTemplate != nil, command.Document != nil, command.DocumentMove != nil, command.Folder != nil, command.FolderMove != nil, command.Order != nil, command.Project != nil, command.Restore != nil, command.Settings != nil, command.Snapshot != nil, command.Style != nil, command.Target != nil, command.Template != nil} {
+	for _, provided := range []bool{command.ApplyTemplate != nil, command.Document != nil, command.DocumentMove != nil, command.Folder != nil, command.FolderMove != nil, command.Order != nil, command.Project != nil, command.Restore != nil, command.Settings != nil, command.Snapshot != nil, command.Target != nil, command.Template != nil} {
 		if provided {
 			count++
 		}
@@ -134,20 +134,6 @@ func (w *Workspace) execute(ctx context.Context, command model.Command) error {
 	case "delete_template":
 		if command.Target != nil && command.Version == 0 {
 			return w.DeleteTemplate(ctx, command.Target.ID, command.Target.Version)
-		}
-	case "create_style":
-		if command.Style != nil && command.Version == 0 {
-			_, err := w.CreateStyle(ctx, *command.Style)
-			return err
-		}
-	case "update_style":
-		if command.Style != nil {
-			_, err := w.UpdateStyle(ctx, *command.Style, command.Version)
-			return err
-		}
-	case "delete_style":
-		if command.Target != nil && command.Version == 0 {
-			return w.DeleteStyle(ctx, command.Target.ID, command.Target.Version)
 		}
 	case "apply_template":
 		if command.ApplyTemplate != nil && command.Version == 0 {

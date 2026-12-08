@@ -90,6 +90,8 @@ const (
 	SectionPlain   SectionKind = "section"
 )
 
+// Register survives only for the seeded rows of the inert legacy
+// style_profiles table. Writing styles are now the writing-styles skill.
 type Register string
 
 const (
@@ -170,7 +172,7 @@ type DocumentSnapshot struct {
 	Body           string            `json:"body"`
 	HTMLCSS        *string           `json:"htmlCss,omitempty"`
 	Direction      DocumentDirection `json:"direction,omitempty"`
-	StyleID        *string           `json:"styleId"`
+	StyleID        *string           `json:"styleId,omitempty"`
 	Letter         *LetterMetadata   `json:"letter,omitempty"`
 	Outline        *StoryOutline     `json:"outline,omitempty"`
 	Sections       []Section         `json:"sections"`
@@ -184,14 +186,6 @@ type Revision struct {
 	Source     RevisionSource   `json:"source"`
 	Snapshot   DocumentSnapshot `json:"snapshot"`
 	CreatedAt  string           `json:"createdAt"`
-}
-
-type StyleProfile struct {
-	Record
-	ProjectID    *string  `json:"projectId"`
-	Name         string   `json:"name"`
-	Register     Register `json:"register"`
-	Instructions string   `json:"instructions"`
 }
 
 type Template struct {

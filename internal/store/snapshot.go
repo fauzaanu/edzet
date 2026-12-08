@@ -42,7 +42,7 @@ func (s *Store) ApplyTemplate(ctx context.Context, request model.TemplateApplica
 		}
 		result, err = scoped.CreateDocument(ctx, model.Document{
 			ProjectID: request.ProjectID, FolderID: request.FolderID, Position: request.Position,
-			Kind: snapshot.Kind, Title: snapshot.Title, Body: snapshot.Body, HTMLCSS: snapshot.HTMLCSS, Direction: snapshot.Direction, StyleID: snapshot.StyleID,
+			Kind: snapshot.Kind, Title: snapshot.Title, Body: snapshot.Body, HTMLCSS: snapshot.HTMLCSS, Direction: snapshot.Direction,
 		})
 		if err != nil {
 			return err
@@ -71,9 +71,6 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 		revisionIDs[0] = before.ID
 		err = scoped.editDocument(ctx, request.ID, request.Version, func(tx *sql.Tx, current model.Document) error {
 			snapshot := revision.Snapshot
-			if err := validateStyle(ctx, tx, current.ProjectID, snapshot.StyleID); err != nil {
-				return err
-			}
 			if err := validateContentType(ctx, tx, current.ProjectID, snapshot.Kind, snapshot.CustomTypeID); err != nil {
 				return err
 			}
@@ -81,8 +78,8 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			if !ok {
 				direction = model.DirectionAuto
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, style_id = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ? WHERE id = ?",
-				snapshot.Title, snapshot.Body, snapshot.StyleID, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, current.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ? WHERE id = ?",
+				snapshot.Title, snapshot.Body, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, current.ID); err != nil {
 				return err
 			}
 			if err := initializeDocumentKind(ctx, tx, current.ID, snapshot.Kind); err != nil {

@@ -179,7 +179,6 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
  list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document get_document_meta set_document_meta list_document_kinds
  list_templates get_template create_template update_template delete_template apply_template
- list_styles get_style create_style update_style delete_style
  list_revisions get_revision create_snapshot restore_revision export_document
  get_document_design update_document_design
  list_presentations create_presentation get_presentation get_slide set_slide add_slide delete_slide reorder_slides set_slide_notes update_presentation_theme export_presentation
@@ -190,7 +189,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill
  get_update_status check_updates`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
-		"create_glossary_entry", "list_references", "create_content_type", "reorder_sections"} {
+		"create_glossary_entry", "list_styles", "get_style", "create_style", "update_style", "delete_style", "list_references", "create_content_type", "reorder_sections"} {
 		if _, ok := actual["edzet_"+removed]; ok {
 			t.Errorf("obsolete tool %s is still advertised", removed)
 		}
@@ -252,18 +251,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatal("MCP accepted a nested folder")
 	}
 	successful(t, httpSession, "get_project", `{"id":"`+project.ID+`"}`)
-	var style model.StyleProfile
-	if err := json.Unmarshal(successful(t, proxySession, "create_style", `{"name":"Shared style","register":"formal"}`), &style); err != nil {
-		t.Fatal(err)
-	}
-	successful(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"defaultStyleId":"`+style.ID+`"}`)
-	var cleared model.Project
-	if err := json.Unmarshal(successful(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":2,"defaultStyleId":null}`), &cleared); err != nil {
-		t.Fatal(err)
-	}
-	if cleared.DefaultStyleID != nil || cleared.Name != project.Name {
-		t.Fatal("nullable patch failed to clear only the supplied field")
-	}
+	successful(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"name":"`+project.Name+`"}`)
 	successful(t, httpSession, "list_folders", `{"projectId":"`+project.ID+`","limit":1}`)
 	if got := call(t, proxySession, "update_project", `{"id":"`+project.ID+`","version":1,"name":"Stale"}`); !got.IsError {
 		t.Fatal("stale update succeeded")
@@ -522,7 +510,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: HTML Design and the skill
 	// plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 9 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 10 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -541,8 +529,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 10 ||
-		listed.Items[9].ID != "word-count" || listed.Items[9].Source != plugins.SourceLocal || !listed.Items[9].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 11 ||
+		listed.Items[10].ID != "word-count" || listed.Items[10].Source != plugins.SourceLocal || !listed.Items[10].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin
