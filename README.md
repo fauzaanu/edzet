@@ -4,10 +4,7 @@
 
 <h1 align="center">Edzet</h1>
 
-<p align="center">
-  An AI-first document studio for Dhivehi (Thaana) and English.<br>
-  Your work stays in plain Markdown files in folders you choose.
-</p>
+Edzet is an AI-first document studio for creating documents, presentations and spreadsheets in Dhivehi and other languages. It is made to use the usage you already have on coding CLIs by calling them headlessly. You can also add an OpenRouter API key and use any model on OpenRouter. Edzet is free and open source under the [GNU AGPL-3.0](https://github.com/fauzaanu/edzet/blob/main/LICENSE), so you are free to modify it. It also has a plugin system for building plugins for your own use cases, and you can generate those plugins from inside Edzet itself.
 
 <p align="center">
 
