@@ -69,6 +69,12 @@ export enum DocumentKind {
     DocumentArticle = "article",
     DocumentNote = "note",
     DocumentKindCustom = "custom",
+
+    /**
+     * DocumentPresentation is a slide deck stored as Marp-style Markdown
+     * (see internal/presentations).
+     */
+    DocumentPresentation = "presentation",
 };
 
 /**
@@ -122,6 +128,11 @@ export enum ExportFormat {
     ExportDOCX = "docx",
     ExportPDF = "pdf",
     ExportHTMLPDF = "html_pdf",
+
+    /**
+     * ExportPPTX is native PowerPoint, available for presentations only.
+     */
+    ExportPPTX = "pptx",
 };
 
 export interface ExportRequest {

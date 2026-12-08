@@ -8,6 +8,8 @@ const (
 	ExportDOCX     ExportFormat = "docx"
 	ExportPDF      ExportFormat = "pdf"
 	ExportHTMLPDF  ExportFormat = "html_pdf"
+	// ExportPPTX is native PowerPoint, available for presentations only.
+	ExportPPTX ExportFormat = "pptx"
 )
 
 type ExportRequest struct {

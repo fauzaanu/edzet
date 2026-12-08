@@ -23,6 +23,8 @@ type Document struct {
 	Variant       model.LetterVariant
 	Metadata      []Field
 	Blocks        []Block
+	// Source is the stored Markdown body, which presentation exports read.
+	Source string
 }
 
 type Field struct {
@@ -38,7 +40,7 @@ type Block struct {
 
 // FromSnapshot preserves the order of sections captured by the workspace.
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
-	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind}
+	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind, Source: snapshot.Body}
 	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
 		d.Metadata = append(d.Metadata, Field{"Type", snapshot.CustomTypeName})
 	}

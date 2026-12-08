@@ -464,6 +464,12 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 				CustomTypeID: optionalString(item.File.String("custom_type_id")), HTMLCSS: css, Direction: direction}
 			switch row.Kind {
 			case model.DocumentLetter, model.DocumentStory, model.DocumentArticle, model.DocumentEssay, model.DocumentKindCustom:
+			case model.DocumentPresentation:
+				body, err := presentationBody(item.File)
+				if err != nil {
+					return fmt.Errorf("%s: %w", item.Path, err)
+				}
+				row.Body = body
 			default:
 				row.Kind = model.DocumentNote
 			}
