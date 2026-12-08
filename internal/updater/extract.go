@@ -131,6 +131,7 @@ func extract(ctx context.Context, archive, name, dir string, bounds limits) erro
 		if err != nil {
 			return errors.New("release archive is not a readable tar.gz")
 		}
+		defer zipped.Close()
 		reader := tar.NewReader(zipped)
 		for {
 			header, err := reader.Next()

@@ -43,8 +43,11 @@ release)
     fi
     # The in-app updater downloads these names and checks these sums.
     (cd release && sha256sum Edzet-macos-arm64.zip Edzet-linux-amd64.tar.gz Edzet-linux-arm64.tar.gz >SHA256SUMS.txt)
+    # A hyphenated tag is a prerelease, which stable builds must not be offered.
+    prerelease=
+    case "$tag" in *-*) prerelease=--prerelease ;; esac
     # Drafted first, so the release is only public once every file is on it.
-    gh release create "$tag" --verify-tag --draft --title "Edzet ${tag#v}" --generate-notes \
+    gh release create "$tag" --verify-tag --draft ${prerelease:+"$prerelease"} --title "Edzet ${tag#v}" --generate-notes \
         release/Edzet-macos-arm64.zip release/Edzet-linux-amd64.tar.gz release/Edzet-linux-arm64.tar.gz release/SHA256SUMS.txt
     gh release edit "$tag" --draft=false
     ;;

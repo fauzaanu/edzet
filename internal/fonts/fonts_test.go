@@ -179,7 +179,7 @@ func buildMinimalTTC(fonts [][]byte) []byte {
 
 func buildHead() []byte {
 	b := make([]byte, 54)
-	binary.BigEndian.PutUint32(b[0:4], 0x00010000)  // version 1.0
+	binary.BigEndian.PutUint32(b[0:4], 0x00010000)   // version 1.0
 	binary.BigEndian.PutUint32(b[12:16], 0x5F0F3CF5) // magicNumber
 	binary.BigEndian.PutUint16(b[18:20], 1000)       // unitsPerEm
 	return b
@@ -226,8 +226,8 @@ func buildNameTable(family, typographic string) []byte {
 
 	for i, r := range recs {
 		off := 6 + i*12
-		binary.BigEndian.PutUint16(out[off:off+2], 3)      // platformID: Windows
-		binary.BigEndian.PutUint16(out[off+2:off+4], 1)    // encodingID: Unicode BMP
+		binary.BigEndian.PutUint16(out[off:off+2], 3)        // platformID: Windows
+		binary.BigEndian.PutUint16(out[off+2:off+4], 1)      // encodingID: Unicode BMP
 		binary.BigEndian.PutUint16(out[off+4:off+6], 0x0409) // languageID: en-US
 		binary.BigEndian.PutUint16(out[off+6:off+8], r.id)
 		binary.BigEndian.PutUint16(out[off+8:off+10], uint16(len(r.raw)))
