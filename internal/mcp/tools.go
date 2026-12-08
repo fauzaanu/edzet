@@ -400,7 +400,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "plugins", "list_plugin_tools", "List the tools that enabled plugins expose, with their input schemas. Run one with edzet_call_plugin_tool.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.Tool], error) {
 		return page[plugins.Tool]{Items: p.AllTools()}, nil
 	})
-	tool(cat, "plugins", "call_plugin_tool", "Run a tool of an enabled plugin (headless or in the open desktop app) and return its JSON result.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "call_plugin_tool", "Run a tool of an enabled plugin (headless or in the open desktop app) and return its JSON result.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		PluginID  string         `json:"pluginId"`
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments,omitempty" jsonschema:"Arguments that match the tool's input schema"`
@@ -417,7 +417,8 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 				break
 			}
 		}
-		if rawJSON, handled, err := p.ExecuteHeadlessTool(ctx, in.PluginID, in.Name, args, w); handled {
+		ctx = forwardToolProgress(ctx, req)
+		if rawJSON, handled, err := p.ExecuteHeadlessTool(ctx, in.PluginID, in.Name, args, headlessEnv(p, w)); handled {
 			if err != nil {
 				return pluginToolResult{}, err
 			}

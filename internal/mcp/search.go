@@ -378,6 +378,9 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		if cat.hidden(name) {
 			return hiddenTool(name), nil
 		}
+		// A dispatched tool gets a new request without the caller's
+		// progressToken, so the progress of a plugin tool is tied to this one.
+		ctx = forwardToolProgress(ctx, req)
 		if entry, ok := cat.byName[name]; ok {
 			return entry.invoke(ctx, req, in.Arguments)
 		}
@@ -385,7 +388,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		if !cat.readOnly && cat.plugins != nil && strings.HasPrefix(name, "edzet_plugin_") {
 			for _, pt := range cat.plugins.AllTools() {
 				if dynamicPluginToolName(pt.PluginID, pt.Name) == name {
-					return invokeDynamicPluginTool(ctx, cat.plugins, cat.workspace, pt, in.Arguments), nil
+					return invokeDynamicPluginToolFor(ctx, req, cat.plugins, cat.workspace, pt, in.Arguments), nil
 				}
 			}
 		}
@@ -396,7 +399,48 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 	})
 }
 
+// headlessEnv is what a headless plugin tool may reach over MCP: the open
+// vault's read-only index and the plugin's own confined data.
+func headlessEnv(manager *plugins.Manager, workspace *app.Workspace) plugins.HeadlessEnv {
+	env := plugins.HeadlessEnv{Data: manager.Data()}
+	if workspace != nil {
+		env.Index = workspace
+	}
+	return env
+}
+
+// forwardToolProgress sends the heartbeats of a long plugin tool call to the
+// MCP client as notifications/progress, when the client asked with a
+// progressToken. Without one the heartbeats only keep the call alive.
+func forwardToolProgress(ctx context.Context, req *sdk.CallToolRequest) context.Context {
+	if req == nil || req.Session == nil || req.Params == nil {
+		return ctx
+	}
+	token := req.Params.GetProgressToken()
+	if token == nil {
+		return ctx
+	}
+	var done, total float64
+	return plugins.WithToolProgress(ctx, func(beat plugins.ToolProgress) {
+		// MCP progress never goes back, and its total is unknown until the
+		// tool names a fraction.
+		if beat.Fraction >= 0 {
+			done, total = max(done, beat.Fraction), 1
+		}
+		_ = req.Session.NotifyProgress(ctx, &sdk.ProgressNotificationParams{
+			ProgressToken: token, Message: beat.Message, Progress: done, Total: total})
+	})
+}
+
+// invokeDynamicPluginTool runs a plugin tool without progress notifications.
+// The full catalog in server.go calls it; heartbeats still keep its calls alive.
 func invokeDynamicPluginTool(ctx context.Context, manager *plugins.Manager, workspace *app.Workspace, pt plugins.Tool, rawArgs json.RawMessage) *sdk.CallToolResult {
+	return invokeDynamicPluginToolFor(ctx, nil, manager, workspace, pt, rawArgs)
+}
+
+// invokeDynamicPluginToolFor also forwards the tool's progress to req's client.
+func invokeDynamicPluginToolFor(ctx context.Context, req *sdk.CallToolRequest, manager *plugins.Manager, workspace *app.Workspace, pt plugins.Tool, rawArgs json.RawMessage) *sdk.CallToolResult {
+	ctx = forwardToolProgress(ctx, req)
 	argMap := map[string]any{}
 	if len(rawArgs) > 0 && string(rawArgs) != "null" {
 		if err := json.Unmarshal(rawArgs, &argMap); err != nil {
@@ -407,7 +451,7 @@ func invokeDynamicPluginTool(ctx context.Context, manager *plugins.Manager, work
 		return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: err.Error()}).Error())
 	}
 	var res any
-	if rawJSON, handled, err := manager.ExecuteHeadlessTool(ctx, pt.PluginID, pt.Name, argMap, workspace); handled {
+	if rawJSON, handled, err := manager.ExecuteHeadlessTool(ctx, pt.PluginID, pt.Name, argMap, headlessEnv(manager, workspace)); handled {
 		if err != nil {
 			return toolErrorResult(domainError(err).Error())
 		}

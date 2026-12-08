@@ -43,6 +43,13 @@ const grants: Record<string, string[]> = {
   network: ['net.request', 'net.stream', 'net.connectWebSocket', 'net.downloadToData', 'oauth.authorize'],
 }
 
+/**
+ * Methods that need no permission although they run in the background:
+ * api.jobs only schedules the plugin's own functions, under the caps in
+ * jobs.ts, and whatever those functions call is checked like any other call.
+ */
+export const UNGATED_JOB_METHODS = Object.freeze(['jobs.every', 'jobs.once', 'jobs.run'] as const)
+
 /** `namespace.method` to the permission it needs. Methods not listed need none. */
 export const METHOD_PERMISSIONS: Readonly<Record<string, PluginPermission>> = Object.freeze(Object.fromEntries(
   Object.entries(grants).flatMap(([permission, methods]) => methods.map(method => [method, permission as PluginPermission])),

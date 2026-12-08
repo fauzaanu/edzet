@@ -302,3 +302,13 @@ func (s *PluginService) ResolvePluginToolCall(ctx context.Context, callID, resul
 	}
 	return s.plugins.ResolveToolCall(callID, resultJSON, failure)
 }
+
+// ReportPluginToolProgress is the heartbeat of a running plugins:tool_call. It
+// keeps a long call alive past the inactivity timeout and reaches the MCP
+// client as progress. fraction is 0 to 1, or -1 when the tool did not say.
+func (s *PluginService) ReportPluginToolProgress(ctx context.Context, callID, message string, fraction float64) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.plugins.ReportToolProgress(callID, message, fraction)
+}

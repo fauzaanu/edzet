@@ -98,6 +98,15 @@ export function RemovePlugin(id: string): $CancellablePromise<void> {
     return $Call.ByID(929411363, id);
 }
 
+/**
+ * ReportPluginToolProgress is the heartbeat of a running plugins:tool_call. It
+ * keeps a long call alive past the inactivity timeout and reaches the MCP
+ * client as progress. fraction is 0 to 1, or -1 when the tool did not say.
+ */
+export function ReportPluginToolProgress(callID: string, message: string, fraction: number): $CancellablePromise<void> {
+    return $Call.ByID(1158538560, callID, message, fraction);
+}
+
 export function ResetPluginSettings(id: string, scope: string): $CancellablePromise<void> {
     return $Call.ByID(3007824721, id, scope);
 }

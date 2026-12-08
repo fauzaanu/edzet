@@ -51,6 +51,11 @@ export interface HeadlessToolSpec {
     "inputSchema"?: { [_ in string]?: any } | null;
     "handler": string;
     "template"?: string;
+
+    /**
+     * WasmModule is the .wasm file of a "wasm" handler, inside the plugin folder.
+     */
+    "wasmModule"?: string;
 }
 
 /**

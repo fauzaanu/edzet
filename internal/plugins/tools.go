@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"edzet/internal/model"
@@ -20,12 +22,46 @@ import (
 
 const (
 	// ToolCall is the desktop event that asks the webview to run a plugin tool.
-	ToolCall        = "plugins:tool_call"
-	toolCallTimeout = 15 * time.Second
-	maxTools        = 128
-	maxSchemaBytes  = 16 << 10
-	maxResultBytes  = 512 << 10
+	ToolCall = "plugins:tool_call"
+	// toolCallTimeout is how long a call may stay silent. Each progress
+	// heartbeat of the tool starts the wait again.
+	toolCallTimeout    = 15 * time.Second
+	maxTools           = 128
+	maxSchemaBytes     = 16 << 10
+	maxResultBytes     = 512 << 10
+	maxProgressMessage = 500
+	// A caller that reads heartbeats slower than the tool sends them loses
+	// the extra ones; the call still counts as alive.
+	progressBacklog = 16
 )
+
+// toolCallMaxDuration ends a call that keeps sending heartbeats forever.
+var toolCallMaxDuration = 5 * time.Minute
+
+// ToolProgress is one heartbeat of a running plugin tool. Fraction is 0 to 1,
+// or -1 when the tool did not say how far it is.
+type ToolProgress struct {
+	PluginID string  `json:"pluginId"`
+	Name     string  `json:"name"`
+	Message  string  `json:"message"`
+	Fraction float64 `json:"fraction"`
+}
+
+type toolProgressKey struct{}
+
+// WithToolProgress makes CallTool hand every heartbeat of the call to sink,
+// for example to forward it as an MCP progress notification. sink runs on the
+// calling goroutine of CallTool.
+func WithToolProgress(ctx context.Context, sink func(ToolProgress)) context.Context {
+	if sink == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolProgressKey{}, sink)
+}
+
+// heartbeats holds the progress channel of each webview call in flight, by its
+// random call id.
+var heartbeats sync.Map
 
 var toolNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 
@@ -145,7 +181,7 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	tool, ok := m.findTool(pluginID, name)
 	if !ok {
 		// Fall back to headless tools declared in an enabled plugin's manifest.
-		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, nil); handled {
+		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, HeadlessEnv{}); handled {
 			if err != nil {
 				return nil, err
 			}
@@ -175,7 +211,7 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	m.toolMu.Unlock()
 	if dispatch == nil {
 		// If the desktop app is not open, check if a headless handler exists for this tool.
-		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, nil); handled {
+		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, HeadlessEnv{}); handled {
 			if err != nil {
 				return nil, err
 			}
@@ -192,23 +228,64 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 		delete(m.pendingCalls, call.CallID)
 		m.toolMu.Unlock()
 	}()
+	beats := make(chan ToolProgress, progressBacklog)
+	heartbeats.Store(call.CallID, beats)
+	defer heartbeats.Delete(call.CallID)
 	dispatch(call)
 
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case outcome := <-answer:
-		// A tool must not leak the plugin's stored secrets to an AI or an MCP client.
-		redactor := m.Secrets().Redactor(pluginID)
-		if outcome.err != "" {
-			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" failed: "+redactor.Redact(outcome.err))
+	sink, _ := ctx.Value(toolProgressKey{}).(func(ToolProgress))
+	// A tool must not leak the plugin's stored secrets to an AI or an MCP client.
+	redactor := m.Secrets().Redactor(pluginID)
+	idle := time.NewTimer(timeout)
+	defer idle.Stop()
+	deadline := time.NewTimer(toolCallMaxDuration)
+	defer deadline.Stop()
+	for {
+		select {
+		case outcome := <-answer:
+			if outcome.err != "" {
+				return nil, failure(model.ErrUnavailable, "plugin tool "+name+" failed: "+redactor.Redact(outcome.err))
+			}
+			return redactor.RedactValue(outcome.result), nil
+		case beat := <-beats:
+			idle.Reset(timeout)
+			if sink != nil {
+				beat.PluginID, beat.Name, beat.Message = pluginID, name, redactor.Redact(beat.Message)
+				sink(beat)
+			}
+		case <-idle.C:
+			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" did not answer in time")
+		case <-deadline.C:
+			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" ran longer than "+toolCallMaxDuration.String())
+		case <-ctx.Done():
+			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" was cancelled")
 		}
-		return redactor.RedactValue(outcome.result), nil
-	case <-timer.C:
-		return nil, failure(model.ErrUnavailable, "plugin tool "+name+" did not answer in time")
-	case <-ctx.Done():
-		return nil, failure(model.ErrUnavailable, "plugin tool "+name+" was cancelled")
 	}
+}
+
+// ReportToolProgress is the heartbeat of a running webview tool call: it
+// starts the call's inactivity wait again and reaches the caller's progress
+// sink. fraction is 0 to 1; anything else means the tool did not say.
+func (m *Manager) ReportToolProgress(callID, message string, fraction float64) error {
+	m.toolMu.Lock()
+	_, waiting := m.pendingCalls[callID]
+	m.toolMu.Unlock()
+	beats, found := heartbeats.Load(callID)
+	if !waiting || !found {
+		return failure(model.ErrNotFound, "plugin tool call is no longer waiting for an answer")
+	}
+	message = strings.ToValidUTF8(strings.TrimSpace(message), "")
+	if runes := []rune(message); len(runes) > maxProgressMessage {
+		message = string(runes[:maxProgressMessage])
+	}
+	if math.IsNaN(fraction) || fraction < 0 || fraction > 1 {
+		fraction = -1
+	}
+	select {
+	case beats.(chan ToolProgress) <- ToolProgress{Message: message, Fraction: fraction}:
+	default:
+	}
+	return nil
 }
 
 // ResolveToolCall delivers the webview's answer to a waiting CallTool.

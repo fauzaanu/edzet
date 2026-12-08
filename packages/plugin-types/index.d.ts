@@ -297,8 +297,20 @@ export interface AIToolDefinition {
   description: string
   /** The JSON Schema of the arguments object. Defaults to an object with no properties. */
   inputSchema?: Record<string, unknown>
-  /** Runs the tool. Return a JSON value, or throw to report a failure to the AI. */
-  execute(args: Record<string, unknown>): unknown
+  /**
+   * Runs the tool. Return a JSON value, or throw to report a failure to the AI.
+   * A call that stays silent for about 15 seconds is given up on; call
+   * ctx.progress while working to run longer, up to 5 minutes.
+   */
+  execute(args: Record<string, unknown>, ctx: AIToolContext): unknown
+}
+
+/** What a running AI tool receives beside its arguments. */
+export interface AIToolContext {
+  /** Keeps a long call alive and tells the AI client how far it is. fraction is 0 to 1. */
+  progress(message: string, fraction?: number): void
+  /** Aborts when the call is given up on or the plugin stops. */
+  signal: AbortSignal
 }
 
 export interface InlineActionContext {
@@ -734,6 +746,38 @@ export interface PluginSearchAPI {
   registerProvider(provider: SearchProvider): Dispose
 }
 
+/** What a scheduled function receives. signal aborts when the schedule or the plugin stops. */
+export interface JobContext { signal: AbortSignal }
+
+/** What a jobs.run task receives. */
+export interface JobRunContext {
+  /** Aborts when the plugin stops, the caller's signal aborts or the job runs out of time. */
+  signal: AbortSignal
+  /** Reports how far the job is. fraction is 0 to 1; leave it out when unknown. */
+  progress(message: string, fraction?: number): void
+}
+
+/**
+ * Background work that Edzet tracks and stops for the plugin. Disabling,
+ * reloading or uninstalling the plugin clears every schedule and aborts every
+ * signal at once. Use it in place of setInterval and setTimeout.
+ */
+export interface PluginJobsAPI {
+  /**
+   * Calls fn every intervalMs. Intervals under 5000 ms are raised to 5000 ms.
+   * A plugin holds at most 8 schedules, and a run that is still going makes
+   * the next one skip.
+   */
+  every(intervalMs: number, fn: (ctx: JobContext) => void | Promise<void>, opts?: { id?: string; immediate?: boolean }): Dispose
+  /** Calls fn once, after a delay in milliseconds or at a Date, up to about 24 days ahead. */
+  once(at: number | Date, fn: (ctx: JobContext) => void | Promise<void>, opts?: { id?: string }): Dispose
+  /**
+   * Runs one long task, such as a transcription or a sync, and resolves with
+   * its result. At most 3 run at a time, each for up to 30 minutes.
+   */
+  run<T>(task: (ctx: JobRunContext) => T | Promise<T>, opts?: { label?: string; signal?: AbortSignal; maxDurationMs?: number }): Promise<T>
+}
+
 export interface SearchDocumentsOptions {
   folderId?: string | null
   kind?: string | string[]
@@ -841,6 +885,7 @@ export interface EdzetPluginAPI {
   tags: PluginTagsAPI
   tasks: PluginTasksAPI
   search: PluginSearchAPI
+  jobs: PluginJobsAPI
 }
 
 /** Every permission a plugin may declare. */

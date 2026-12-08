@@ -19,6 +19,7 @@ import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from '
 import { editorBridge, type EditorBlock, type EditorSelection } from './editorBridge'
 import { setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
+import { JobScheduler, type RunningJob } from './jobs'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
 import { cleanStylesheet, sanitizePluginHTML } from './sanitize'
 import type {
@@ -29,7 +30,7 @@ import type {
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
   QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
-  IndexedDocument, IndexFilter, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
+  IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
 } from './types'
 
 export type PluginState = 'loading' | 'active' | 'failed'
@@ -116,6 +117,8 @@ interface Instance {
   settingsListeners: Set<(values: Record<string, unknown>) => void>
   module: PluginModule | null
   disposers: Set<() => void>
+  /** The plugin's schedules and long jobs. Cleanup disposes it, which stops them all. */
+  jobs: JobScheduler | null
   /**
    * The instance's session token. Go reads the plugin's identity from it on
    * every call the plugin's API makes. It never reaches the plugin, a log or
@@ -133,7 +136,14 @@ const toolPattern = /^[a-z][a-z0-9_]{0,47}$/
 const maxSchemaLength = 16 * 1024
 const maxToolResultLength = 512 * 1024
 // Shorter than the backend's 15 second wait, so the AI gets this clearer error.
+// A tool call may stay silent this long. It is a little under Go's 15 s
+// inactivity timeout, so the plugin's own error reaches the caller first.
 const toolTimeout = 14_000
+// Heartbeats extend a call up to this, a little under Go's 5 minutes.
+const toolMaxDuration = 295_000
+// Go hears at most one heartbeat per this many milliseconds.
+const toolProgressGap = 250
+const maxProgressMessage = 500
 const maxExportBytes = 16 * 1024 * 1024
 const activateTimeout = 10_000
 const deactivateTimeout = 3_000
@@ -656,6 +666,59 @@ class PluginRuntime {
     })
   }
 
+  /**
+   * Runs a tool with an inactivity timeout: a silent call ends after
+   * toolTimeout, and every ctx.progress starts that wait again, up to
+   * toolMaxDuration. ctx.signal aborts when the call is given up on or the
+   * plugin stops. report receives the heartbeats, rate limited.
+   */
+  private runTool(entry: AIToolEntry, args: Record<string, unknown>, report?: (text: string, fraction: number) => void) {
+    const instance = this.instances.get(entry.pluginId)
+    const controller = new AbortController()
+    const untrack = instance
+      ? this.track(instance, () => controller.abort(new Error('The plugin was unloaded while ' + entry.name + ' was running.')))
+      : null
+    return new Promise<unknown>((resolve, reject) => {
+      let done = false
+      let idle: ReturnType<typeof setTimeout> | undefined
+      let reported = 0
+      const giveUp = (text: string) => controller.abort(new Error(text))
+      const limit = setTimeout(() => giveUp(entry.name + ' ran longer than ' + Math.round(toolMaxDuration / 60_000) + ' minutes.'), toolMaxDuration)
+      const arm = () => {
+        clearTimeout(idle)
+        idle = setTimeout(() => giveUp(entry.name + ' did not finish in time.'), toolTimeout)
+      }
+      const settle = (finish: () => void) => {
+        if (done) return
+        done = true
+        clearTimeout(idle)
+        clearTimeout(limit)
+        if (untrack) instance?.disposers.delete(untrack)
+        finish()
+        // Ends whatever the tool left listening on its signal.
+        if (!controller.signal.aborted) controller.abort(new Error(entry.name + ' has ended.'))
+      }
+      controller.signal.addEventListener('abort', () => settle(() => reject(controller.signal.reason)), { once: true })
+      const progress = (text: string, fraction?: number) => {
+        if (done) return
+        arm()
+        const now = Date.now()
+        if (!report || now - reported < toolProgressGap) return
+        reported = now
+        report(typeof text === 'string' ? text.slice(0, maxProgressMessage) : '',
+          typeof fraction === 'number' && Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : -1)
+      }
+      arm()
+      Promise.resolve().then(() => entry.execute({ ...args }, { progress, signal: controller.signal }))
+        .then(value => settle(() => resolve(value)), cause => settle(() => reject(cause)))
+    })
+  }
+
+  /** The long jobs a plugin has in flight, for the Plugins dialog. */
+  runningJobs(pluginId: string): RunningJob[] {
+    return this.instances.get(pluginId)?.jobs?.list() ?? []
+  }
+
   /** Runs a plugin tool for an MCP client and reports its JSON result or its error. */
   private async runToolCall(call: PluginToolCall) {
     if (typeof call?.callId !== 'string' || !call.callId) return
@@ -665,7 +728,10 @@ class PluginRuntime {
     try {
       if (!entry) throw new Error('This tool is not registered. Its plugin may be disabled or reloading.')
       const args = call.arguments !== null && typeof call.arguments === 'object' && !Array.isArray(call.arguments) ? call.arguments : {}
-      const value: unknown = await withTimeout(entry.execute({ ...args }), toolTimeout, entry.name)
+      const value: unknown = await this.runTool(entry, args, (text, fraction) => {
+        // A heartbeat for a call that Go gave up on is refused; the tool's own timeout follows.
+        void Promise.resolve().then(() => pluginService.ReportPluginToolProgress(call.callId, text, fraction)).catch(() => undefined)
+      })
       result = JSON.stringify(value === undefined ? null : value) ?? 'null'
       if (result.length > maxToolResultLength) throw new Error('The result exceeds 512 KiB.')
     } catch (cause) {
@@ -710,7 +776,7 @@ class PluginRuntime {
   private async load(plugin: PluginInfo) {
     const token = plugin.revision + '-' + (++this.nonce).toString(36)
     const instance: Instance = { id: plugin.id, revision: plugin.revision, active: true, deactivating: false,
-      settingsListeners: new Set(), module: null, disposers: new Set(), session: '' }
+      settingsListeners: new Set(), module: null, disposers: new Set(), jobs: null, session: '' }
     this.instances.set(plugin.id, instance)
     this.failed.delete(plugin.id)
     this.status[plugin.id] = { state: 'loading', error: '' }
@@ -796,6 +862,10 @@ class PluginRuntime {
       try { dispose() } catch (cause) { console.error('[plugin ' + id + '] cleanup failed', cause) }
     }
     instance.disposers.clear()
+    // Every interval and timer is cleared and every job signal aborted, even
+    // if a disposer above threw.
+    instance.jobs?.dispose()
+    instance.jobs = null
     hooks.removeAllForPlugin(id)
     for (const node of document.querySelectorAll('[data-plugin-id]')) {
       if (node.getAttribute('data-plugin-id') === id) node.remove()
@@ -1200,7 +1270,7 @@ class PluginRuntime {
     const entry = this.aiTools.find(tool => tool.pluginId === pluginId && tool.name === toolName)
     if (!entry) return done(false, '', 'This tool is not registered.')
     try {
-      const value: unknown = await withTimeout(entry.execute({ ...args }), toolTimeout, entry.name)
+      const value: unknown = await this.runTool(entry, args)
       const output = JSON.stringify(value === undefined ? null : value, null, 2) ?? 'null'
       if (output.length > maxToolResultLength) throw new Error('The result exceeds 512 KiB.')
       return done(true, output, '')
@@ -1487,6 +1557,17 @@ class PluginRuntime {
     const key = (kind: string, name: string) => id + ':' + kind + ':' + name
     const add = <T extends Owned>(read: () => T[], write: (next: T[]) => void, entry: T) => this.register(instance, read, write, entry)
     const optional = <T>(value: T | undefined, what: string) => value === undefined ? undefined : requireFunction(value, what)
+    instance.jobs?.dispose()
+    const scheduler = instance.jobs = new JobScheduler({
+      warn: text => {
+        console.warn('[plugin ' + id + '] ' + text)
+        this.log(id, 'warn', 'jobs', text)
+      },
+      onError: (cause, what) => {
+        console.error('[plugin ' + id + '] job ' + what + ' failed', cause)
+        this.note(id, what + ': ' + message(cause))
+      },
+    })
 
     const metaTarget = (options?: { documentId?: string }) => {
       const documentId = options?.documentId || editor.draft?.document.id
@@ -2440,6 +2521,16 @@ class PluginRuntime {
             folderId: filter?.folderId || null, root: filter?.folderId === null,
             completed: typeof filter?.completed === 'boolean' ? filter.completed : null,
           })) ?? []).map(task => ({ ...task, folderId: task.folderId || null })) as VaultTask[],
+      },
+      // Tracked background work. Cleanup disposes the scheduler, so no timer
+      // or job outlives the plugin.
+      jobs: {
+        every: (intervalMs: number, fn: (ctx: JobContext) => void | Promise<void>, options?: { id?: string; immediate?: boolean }) =>
+          scheduler.every(intervalMs, fn, options),
+        once: (at: number | Date, fn: (ctx: JobContext) => void | Promise<void>, options?: { id?: string }) =>
+          scheduler.once(at, fn, options),
+        run: async <T>(task: (ctx: JobRunContext) => T | Promise<T>, options?: { label?: string; signal?: AbortSignal; maxDurationMs?: number }) =>
+          scheduler.run(task, options),
       },
       search: {
         registerProvider: (provider: SearchProvider) => {

@@ -222,6 +222,7 @@ export async function startHarness(name) {
     'pluginservice.ListPlugins': () => structuredClone(backend.registry),
     'pluginservice.SyncPluginTools': () => undefined,
     'pluginservice.ResolvePluginToolCall': () => undefined,
+    'pluginservice.ReportPluginToolProgress': () => undefined,
     'pluginservice.GetPluginSettings': id => ({ ...store(id, 'global') }),
     'pluginservice.SetPluginSettings': (id, data) => (backend.global[id] = { ...data }),
     'pluginservice.GetScopedPluginSettings': (id, scope) => ({ ...store(id, scope) }),

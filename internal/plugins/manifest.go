@@ -103,6 +103,13 @@ var validHeadlessHandlers = map[string]bool{
 	"word_count":       true,
 	"json_transform":   true,
 	"frontmatter_read": true,
+	// These read the open vault's index or the plugin's own data folder.
+	"index_query": true,
+	"link_graph":  true,
+	"task_list":   true,
+	"data_read":   true,
+	// A sandboxed WebAssembly module of the plugin. See wasm_runner.go.
+	"wasm": true,
 }
 
 // CanonicalPermissions returns a copy of the 12 canonical plugin permissions.
@@ -160,6 +167,8 @@ type HeadlessToolSpec struct {
 	InputSchema map[string]any `json:"inputSchema,omitempty"`
 	Handler     string         `json:"handler"`
 	Template    string         `json:"template,omitempty"`
+	// WasmModule is the .wasm file of a "wasm" handler, inside the plugin folder.
+	WasmModule string `json:"wasmModule,omitempty"`
 }
 
 // Manifest is the validated content of edzet-plugin.json.
@@ -554,6 +563,13 @@ func (m *Manifest) validateHeadlessTools() error {
 		}
 		if !validHeadlessHandlers[t.Handler] {
 			return invalid("headlessTools %q has unsupported handler %q", t.Name, t.Handler)
+		}
+		t.WasmModule = strings.TrimSpace(t.WasmModule)
+		switch {
+		case t.Handler != "wasm" && t.WasmModule != "":
+			return invalid("headlessTools %q sets wasmModule without the wasm handler", t.Name)
+		case t.Handler == "wasm" && (!validAssetPath(t.WasmModule) || !hasExtension(t.WasmModule, ".wasm")):
+			return invalid("headlessTools %q needs wasmModule, a .wasm file inside the plugin", t.Name)
 		}
 		if t.InputSchema != nil {
 			if raw, err := json.Marshal(t.InputSchema); err != nil || len(raw) > maxSchemaBytes {

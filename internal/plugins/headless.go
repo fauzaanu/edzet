@@ -3,12 +3,282 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"edzet/internal/model"
 )
+
+const (
+	workspaceReadPermission = "workspace:read"
+	// maxHeadlessFileBytes caps a file data_read returns, so its JSON result
+	// stays under maxResultBytes.
+	maxHeadlessFileBytes = 256 << 10
+	defaultIndexLimit    = 50
+	maxIndexLimit        = 200
+	defaultTaskLimit     = 200
+	maxTaskLimit         = 1000
+)
+
+// VaultIndex is the read-only index of the open vault that headless tools may
+// query. *app.Workspace implements it from memory; no plugin reaches SQLite
+// or a vault file through it.
+type VaultIndex interface {
+	QueryIndex(query model.IndexQuery) ([]model.IndexedDocument, error)
+	OutgoingLinks(id string) ([]model.WikiLink, error)
+	Backlinks(id string) ([]model.Backlink, error)
+	UnresolvedLinks() []model.UnresolvedLink
+	LinkGraph() model.LinkGraph
+	Tasks(query model.TaskQuery) []model.VaultTask
+}
+
+// HeadlessEnv is what a headless tool may reach besides its arguments. Index
+// is nil where no vault index exists; Data defaults to the manager's store.
+type HeadlessEnv struct {
+	Index VaultIndex
+	Data  *DataStore
+}
+
+// headlessRun is one headless call of one plugin.
+type headlessRun struct {
+	plugin Plugin
+	env    HeadlessEnv
+	// session is never registered: it only names the plugin and its declared
+	// permissions for the data store, which confines by plugin id.
+	session *PluginSession
+}
+
+func (m *Manager) newHeadlessRun(ctx context.Context, plugin Plugin, env HeadlessEnv) *headlessRun {
+	if env.Data == nil {
+		env.Data = m.data
+	}
+	permissions := make(map[string]bool, len(plugin.Permissions))
+	for _, permission := range plugin.Permissions {
+		permissions[permission] = true
+	}
+	return &headlessRun{plugin: plugin, env: env, session: &PluginSession{PluginID: plugin.ID, Revision: plugin.Revision,
+		Permissions: permissions, VaultPath: m.activeVault(), Ctx: ctx, Cancel: func() {}}}
+}
+
+func (r *headlessRun) index() (VaultIndex, error) {
+	if !r.session.HasPermission(workspaceReadPermission) {
+		return nil, sessionRefused("plugin " + r.plugin.ID + ` needs the "workspace:read" permission`)
+	}
+	if r.env.Index == nil {
+		return nil, failure(model.ErrUnavailable, "the vault index is not available here")
+	}
+	return r.env.Index, nil
+}
+
+// decodeArgs reads tool arguments into a typed value.
+func decodeArgs(args map[string]any, into any) error {
+	raw, err := json.Marshal(args)
+	if err == nil {
+		err = json.Unmarshal(raw, into)
+	}
+	if err != nil {
+		return invalid("the tool arguments have the wrong shape: %v", err)
+	}
+	return nil
+}
+
+func boundedLimit(limit, fallback, most int) (int, error) {
+	if limit < 0 || limit > most {
+		return 0, invalid("limit must be 1 to %d", most)
+	}
+	if limit == 0 {
+		return fallback, nil
+	}
+	return limit, nil
+}
+
+// indexQuery answers the index_query handler: the indexed documents of the
+// open vault by kind, folder, tag, metadata and tasks.
+func (r *headlessRun) indexQuery(args map[string]any) (any, error) {
+	index, err := r.index()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		model.IndexQuery
+		Kind any `json:"kind"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return nil, err
+	}
+	query := in.IndexQuery
+	query.Kinds = append(query.Kinds, toStringSlice(in.Kind)...)
+	if kind, ok := in.Kind.(string); ok && kind != "" {
+		query.Kinds = append(query.Kinds, kind)
+	}
+	if query.Limit, err = boundedLimit(query.Limit, defaultIndexLimit, maxIndexLimit); err != nil {
+		return nil, err
+	}
+	documents, err := index.QueryIndex(query)
+	if err != nil {
+		return nil, err
+	}
+	if documents == nil {
+		documents = []model.IndexedDocument{}
+	}
+	return map[string]any{"documents": documents}, nil
+}
+
+// linkGraph answers the link_graph handler: the links of one document, or the
+// unresolved links or the whole graph of the vault.
+func (r *headlessRun) linkGraph(args map[string]any) (any, error) {
+	index, err := r.index()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		DocumentID string `json:"documentId"`
+		What       string `json:"what"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return nil, err
+	}
+	if in.What == "" {
+		in.What = "graph"
+		if in.DocumentID != "" {
+			in.What = "document"
+		}
+	}
+	needsDocument := in.What == "document" || in.What == "outgoing" || in.What == "backlinks"
+	if needsDocument && in.DocumentID == "" {
+		return nil, invalid("documentId is required for %s links", in.What)
+	}
+	result := map[string]any{}
+	if in.What == "document" || in.What == "outgoing" {
+		links, err := index.OutgoingLinks(in.DocumentID)
+		if err != nil {
+			return nil, err
+		}
+		result["outgoing"] = append([]model.WikiLink{}, links...)
+	}
+	if in.What == "document" || in.What == "backlinks" {
+		links, err := index.Backlinks(in.DocumentID)
+		if err != nil {
+			return nil, err
+		}
+		result["backlinks"] = append([]model.Backlink{}, links...)
+	}
+	switch in.What {
+	case "document", "outgoing", "backlinks":
+	case "unresolved":
+		result["unresolved"] = append([]model.UnresolvedLink{}, index.UnresolvedLinks()...)
+	case "graph":
+		graph := index.LinkGraph()
+		result["nodes"] = append([]model.GraphNode{}, graph.Nodes...)
+		result["edges"] = append([]model.GraphEdge{}, graph.Edges...)
+	default:
+		return nil, invalid("what must be outgoing, backlinks, unresolved or graph")
+	}
+	return result, nil
+}
+
+// taskList answers the task_list handler: the Markdown tasks of the vault.
+func (r *headlessRun) taskList(args map[string]any) (any, error) {
+	index, err := r.index()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		model.TaskQuery
+		Limit int `json:"limit"`
+	}
+	if err := decodeArgs(args, &in); err != nil {
+		return nil, err
+	}
+	limit, err := boundedLimit(in.Limit, defaultTaskLimit, maxTaskLimit)
+	if err != nil {
+		return nil, err
+	}
+	tasks := index.Tasks(in.TaskQuery)
+	total := len(tasks)
+	tasks = append([]model.VaultTask{}, tasks[:min(limit, total)]...)
+	return map[string]any{"tasks": tasks, "total": total}, nil
+}
+
+func dataScope(value any) (string, error) {
+	switch scope, _ := value.(string); {
+	case value == nil, scope == ScopeVault:
+		return ScopeVault, nil
+	case scope == ScopeGlobal:
+		return ScopeGlobal, nil
+	}
+	return "", invalid(`scope must be "vault" or "global"`)
+}
+
+// readData returns one file of the plugin's own data folder, up to limit
+// bytes. The data store confines the path with os.Root, by plugin id.
+func (r *headlessRun) readData(scope, path string, limit int64) ([]byte, error) {
+	file, info, err := r.env.Data.OpenFile(r.session, scope, path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info.Size() > limit {
+		return nil, invalid("the file is larger than %d KiB", limit>>10)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(content)) > limit {
+		return nil, failure(model.ErrUnavailable, "the file could not be read")
+	}
+	return content, nil
+}
+
+// dataRead answers the data_read handler: one text or JSON file of the
+// plugin's own data.
+func (r *headlessRun) dataRead(args map[string]any) (any, error) {
+	scope, err := dataScope(args["scope"])
+	if err != nil {
+		return nil, err
+	}
+	path, _ := args["path"].(string)
+	if path == "" {
+		return nil, invalid("path is required")
+	}
+	content, err := r.readData(scope, path, maxHeadlessFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(content) {
+		return nil, invalid("the file is not UTF-8 text")
+	}
+	result := map[string]any{"path": path, "scope": scope, "size": len(content), "text": string(content)}
+	if hasExtension(path, ".json") {
+		var parsed any
+		if json.Unmarshal(content, &parsed) == nil {
+			delete(result, "text")
+			result["json"] = parsed
+		}
+	}
+	return result, nil
+}
+
+// encodeHeadless turns a handler's answer into the bounded JSON of a tool result.
+func encodeHeadless(value any, err error) (string, bool, error) {
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			err = failure(model.ErrUnavailable, "the headless tool was cancelled")
+		}
+		return "", true, err
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return "", true, failure(model.ErrUnavailable, "the headless tool result could not be encoded")
+	}
+	if len(raw) > maxResultBytes {
+		return "", true, invalid("the result exceeds 512 KiB; ask for less, for example with a lower limit")
+	}
+	return string(raw), true, nil
+}
 
 // AllTools returns the combined catalog of webview-synced tools and headless
 // tools declared by currently enabled plugins.
@@ -55,7 +325,9 @@ func (m *Manager) AllTools() []Tool {
 
 // ExecuteHeadlessTool executes a manifest-declared headless tool on an enabled
 // plugin without requiring a desktop webview. It returns (resultJSON, handled, err).
-func (m *Manager) ExecuteHeadlessTool(ctx context.Context, pluginID, toolName string, args map[string]any, reader any) (string, bool, error) {
+// env carries the open vault's read-only index; the plugin's data and its
+// WebAssembly module are confined to the plugin's own folders.
+func (m *Manager) ExecuteHeadlessTool(ctx context.Context, pluginID, toolName string, args map[string]any, env HeadlessEnv) (string, bool, error) {
 	if m == nil {
 		return "", false, nil
 	}
@@ -158,6 +430,21 @@ func (m *Manager) ExecuteHeadlessTool(ctx context.Context, pluginID, toolName st
 		meta := parseSimpleFrontmatter(text)
 		raw, _ := json.Marshal(meta)
 		return string(raw), true, nil
+
+	case "index_query":
+		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).indexQuery(args))
+
+	case "link_graph":
+		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).linkGraph(args))
+
+	case "task_list":
+		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).taskList(args))
+
+	case "data_read":
+		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).dataRead(args))
+
+	case "wasm":
+		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).runWasm(ctx, spec.WasmModule, args))
 
 	default:
 		return "", true, invalid("unsupported headless tool handler %q", spec.Handler)
