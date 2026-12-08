@@ -962,16 +962,6 @@ footer a:hover {
   font-size: 0.9rem;
 }
 
-.dl-label {
-  margin-bottom: 14px;
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  text-align: center;
-}
-
 .dl-grid {
   list-style: none;
   margin: 0;
