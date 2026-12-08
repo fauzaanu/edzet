@@ -431,7 +431,7 @@ nav .nav-cta:hover {
 .hero-intro {
   display: grid;
   gap: 0.9em;
-  font-size: clamp(1.06rem, 1.6vw, 1.22rem);
+  font-size: clamp(1rem, 1.3vw, 1.1rem);
 }
 
 .hero-intro .lead {
@@ -472,7 +472,7 @@ nav .nav-cta:hover {
   }
 
   .hero-intro {
-    max-width: 44em;
+    max-width: 60ch;
   }
 
   .hero-intro .lead {
