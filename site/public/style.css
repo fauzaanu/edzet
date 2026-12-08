@@ -1056,12 +1056,6 @@ footer a:hover {
   content: " \2197";
 }
 
-.plans-fine {
-  margin-top: 14px;
-  color: var(--muted);
-  font-size: 0.88rem;
-}
-
 .plans-payg {
   margin-top: 22px;
   font-size: 1.02rem;
