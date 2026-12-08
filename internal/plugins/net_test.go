@@ -3,14 +3,19 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -599,5 +604,275 @@ func TestNetProxyWebSocketRelay(t *testing.T) {
 	}
 	if limiter := f.proxy.limiter("online"); limiter.sockets != 0 {
 		t.Fatalf("closed sockets still counted: %d", limiter.sockets)
+	}
+}
+
+// syncSession adds a plugin that may both use the network and store data.
+func syncSession(t *testing.T, f netFixture) *PluginSession {
+	t.Helper()
+	if _, err := f.manager.AddLocal(writePlugin(t, `{"id":"sync","name":"Sync","permissions":["network","storage"]}`, nil)); err != nil {
+		t.Fatal(err)
+	}
+	session, err := f.manager.IssueSession("sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// downloadEvents decodes the JSON lines of a download and returns the last.
+func downloadEvents(t *testing.T, recorder *httptest.ResponseRecorder) (events []DownloadEvent, last DownloadEvent) {
+	t.Helper()
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("download answered %d %s", recorder.Code, recorder.Body.String())
+	}
+	decoder := json.NewDecoder(recorder.Body)
+	for decoder.More() {
+		var event DownloadEvent
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+	}
+	if len(events) == 0 {
+		t.Fatal("download sent no events")
+	}
+	return events, events[len(events)-1]
+}
+
+func TestNetDownloadsStraightIntoPluginData(t *testing.T) {
+	f := newNetFixture(t)
+	session := syncSession(t, f)
+	content := pattern(20<<20 + 777)
+	var hits atomic.Int32
+	stalled := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/model.bin":
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+			_, _ = w.Write(content)
+		case "/chunked.bin":
+			// No Content-Length: the size is unknown until the end.
+			for offset := 0; offset < len(content); offset += 1 << 20 {
+				_, _ = w.Write(content[offset:min(offset+1<<20, len(content))])
+				w.(http.Flusher).Flush()
+			}
+		case "/stall.bin":
+			_, _ = w.Write(content[:2<<20])
+			w.(http.Flusher).Flush()
+			stalled <- struct{}{}
+			<-r.Context().Done()
+		default:
+			http.Error(w, "<html>not here</html>", http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	// The buffered and streamed caps do not apply: the file goes to disk.
+	f.proxy.limits.MaxInMemoryBody, f.proxy.limits.MaxStreamBytes = 1<<20, 1<<20
+	globalDir := filepath.Join(f.manager.dir, globalDataDirectory)
+	download := func(path, target, checksum string) DownloadRequest {
+		return DownloadRequest{NetRequest: NetRequest{URL: upstream.URL + path, Headers: map[string]string{"Authorization": "Bearer hf"}},
+			Path: target, ExpectedSHA256: checksum}
+	}
+
+	// A matching checksum: the file lands whole, in the plugin's own folder.
+	events, done := downloadEvents(t, f.post(t, "download", session.Token, download("/model.bin", "models/ggml-base.bin", sha(content))))
+	if done.Type != "done" || done.SHA256 != sha(content) || done.Size != int64(len(content)) || done.Path != "models/ggml-base.bin" ||
+		done.Status != http.StatusOK || events[0].Type != "progress" || events[0].Total != int64(len(content)) {
+		t.Fatalf("download: first %+v, last %+v", events[0], done)
+	}
+	saved, err := os.ReadFile(filepath.Join(globalDir, "sync", "models", "ggml-base.bin"))
+	if err != nil || !bytes.Equal(saved, content) {
+		t.Fatalf("the downloaded file differs: %d bytes, %v", len(saved), err)
+	}
+	// Without a checksum, and without a Content-Length, into the vault scope.
+	vault, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.manager.SetActiveVault(vault)
+	request := download("/chunked.bin", "cache/chunked.bin", "")
+	request.Scope = ScopeVault
+	if _, done = downloadEvents(t, f.post(t, "download", session.Token, request)); done.Type != "done" || done.SHA256 != sha(content) {
+		t.Fatalf("chunked download: %+v", done)
+	}
+	if got := tree(t, filepath.Join(vault, vaultConfigDir, vaultPluginsDir)); !slices.Equal(got, []string{"sync/cache/chunked.bin"}) {
+		t.Fatalf("vault data after the download: %v", got)
+	}
+
+	// A wrong checksum fails and leaves nothing, not even over an existing file.
+	_, failed := downloadEvents(t, f.post(t, "download", session.Token, download("/model.bin", "models/tampered.bin", sha([]byte("other")))))
+	if failed.Type != "error" || failed.Code != string(ErrDataChecksum) {
+		t.Fatalf("a mismatched download ended with %+v", failed)
+	}
+	_, failed = downloadEvents(t, f.post(t, "download", session.Token, download("/chunked.bin", "models/ggml-base.bin", sha([]byte("other")))))
+	if failed.Type != "error" || failed.Code != string(ErrDataChecksum) {
+		t.Fatalf("a mismatched overwrite ended with %+v", failed)
+	}
+	if kept, _ := os.ReadFile(filepath.Join(globalDir, "sync", "models", "ggml-base.bin")); !bytes.Equal(kept, content) {
+		t.Fatal("a failed download replaced the existing file")
+	}
+	// An error page is never saved as the file.
+	if got := f.post(t, "download", session.Token, download("/missing", "models/missing.bin", "")); got.Code != http.StatusBadGateway || netCode(t, got) != "http_status" {
+		t.Fatalf("a 404 download answered %d %s", got.Code, got.Body.String())
+	}
+
+	// Refused before anything is requested: paths outside the folder, a bad
+	// checksum, and plugins missing either permission.
+	before := hits.Load()
+	for _, bad := range []string{"../escape.bin", "/tmp/escape.bin", `..\escape.bin`, "a\x00b", "", ManifestName} {
+		if got := f.post(t, "download", session.Token, download("/model.bin", bad, "")); got.Code != http.StatusBadRequest || netCode(t, got) != "invalid_path" {
+			t.Fatalf("download to %q answered %d %s", bad, got.Code, got.Body.String())
+		}
+	}
+	if got := f.post(t, "download", session.Token, download("/model.bin", "a.bin", "abc")); got.Code != http.StatusBadRequest {
+		t.Fatalf("a malformed checksum answered %d", got.Code)
+	}
+	for name, token := range map[string]string{"network only": f.online.Token, "storage only": f.offline.Token} {
+		if got := f.post(t, "download", token, download("/model.bin", "a.bin", "")); got.Code != http.StatusForbidden {
+			t.Fatalf("%s: download answered %d", name, got.Code)
+		}
+	}
+	if got := f.post(t, "download", "", download("/model.bin", "a.bin", "")); got.Code != http.StatusUnauthorized {
+		t.Fatalf("download without a session answered %d", got.Code)
+	}
+	if hits.Load() != before {
+		t.Fatal("a refused download still reached the server")
+	}
+
+	// The quota holds: by the announced size up front, and byte by byte without one.
+	f.manager.Data().SetQuota(DataQuota{MaxVaultBytes: 1 << 20, MaxGlobalBytes: 22 << 20, MaxFileCount: 100, MaxPathDepth: 16})
+	if got := f.post(t, "download", session.Token, download("/model.bin", "models/second.bin", "")); got.Code != http.StatusOK {
+		t.Fatalf("download: %d", got.Code)
+	} else if _, failed = downloadEvents(t, got); failed.Type != "error" || failed.Code != string(ErrDataQuota) {
+		t.Fatalf("a download past the quota ended with %+v", failed)
+	}
+	request = download("/model.bin", "big.bin", "")
+	request.Scope = ScopeVault
+	if got := f.post(t, "download", session.Token, request); got.Code != http.StatusRequestEntityTooLarge || netCode(t, got) != string(ErrDataQuota) {
+		t.Fatalf("an announced oversize answered %d %s", got.Code, got.Body.String())
+	}
+
+	// Unloading the plugin, and an abort, end a download in flight and clean up.
+	for _, end := range []string{"abort", "revoke"} {
+		answer := make(chan *httptest.ResponseRecorder, 1)
+		request = download("/stall.bin", "models/partial.bin", "")
+		request.RequestID = "d-" + end
+		go func() { answer <- f.post(t, "download", session.Token, request) }()
+		select {
+		case <-stalled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the download never started")
+		}
+		if end == "abort" {
+			f.proxy.Cancel(session, request.RequestID)
+		} else {
+			f.manager.Sessions().RevokePlugin("sync")
+		}
+		var got *httptest.ResponseRecorder
+		select {
+		case got = <-answer:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the download did not end")
+		}
+		want := map[string]string{"abort": "aborted", "revoke": "revoked"}[end]
+		if _, failed = downloadEvents(t, got); failed.Type != "error" || failed.Code != want {
+			t.Fatalf("%s: the download ended with %+v", end, failed)
+		}
+	}
+	if got := tree(t, globalDir); !slices.Equal(got, []string{"sync/models/ggml-base.bin"}) {
+		t.Fatalf("global data after failed downloads: %v", got)
+	}
+	noTempFiles(t, globalDir, vault)
+	if limiter := f.proxy.limiter("sync"); limiter.running != 0 {
+		t.Fatalf("finished downloads still hold %d slots", limiter.running)
+	}
+}
+
+func TestNetMultipartStreamsFromPluginData(t *testing.T) {
+	f := newNetFixture(t)
+	session := syncSession(t, f)
+	content := pattern(20<<20 + 99)
+	if _, err := f.manager.Data().Write(t.Context(), session, ScopeGlobal, "backups/vault.zip", bytes.NewReader(content), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.Data().Write(t.Context(), f.offline, ScopeGlobal, "private.bin", strings.NewReader("offline only"), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		reader, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		parts := []string{fmt.Sprintf("length=%d", r.ContentLength)}
+		for {
+			part, err := reader.NextPart()
+			if err != nil {
+				break
+			}
+			hash := sha256.New()
+			size, _ := io.Copy(hash, part)
+			parts = append(parts, fmt.Sprintf("%s|%s|%s|%d|%x", part.FormName(), part.FileName(), part.Header.Get("Content-Type"), size, hash.Sum(nil)))
+		}
+		_, _ = io.WriteString(w, strings.Join(parts, "\n"))
+	}))
+	defer upstream.Close()
+	// The file is far larger than what a request may hold in memory.
+	f.proxy.limits.MaxUploadBytes = 1 << 20
+	response, err := f.proxy.Request(t.Context(), session, NetRequest{URL: upstream.URL, Method: "POST", Multipart: []MultipartPart{
+		{FieldName: "metadata", ContentType: "application/json", TextValue: `{"name":"vault.zip"}`},
+		{FieldName: "file", DataPath: "backups/vault.zip", ContentType: "application/zip"},
+		{FieldName: "note", TextValue: "ތާނަ"},
+		{FieldName: "again", DataPath: "backups/vault.zip", Filename: "copy.zip"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(response.BodyText, "\n")
+	want := []string{
+		fmt.Sprintf("metadata||application/json|20|%x", sha256.Sum256([]byte(`{"name":"vault.zip"}`))),
+		fmt.Sprintf("file|vault.zip|application/zip|%d|%s", len(content), sha(content)),
+		fmt.Sprintf("note|||8|%x", sha256.Sum256([]byte("ތާނަ"))),
+		fmt.Sprintf("again|copy.zip|application/octet-stream|%d|%s", len(content), sha(content)),
+	}
+	if len(lines) != 5 || !slices.Equal(lines[1:], want) {
+		t.Fatalf("multipart from data:\n%s", response.BodyText)
+	}
+	// The size was known up front, so the server got a Content-Length.
+	if length, _ := strconv.ParseInt(strings.TrimPrefix(lines[0], "length="), 10, 64); length < int64(2*len(content)) {
+		t.Fatalf("the upload had no Content-Length: %s", lines[0])
+	}
+
+	// Another plugin's file, a path outside the folder and a missing permission are refused before sending.
+	before := hits.Load()
+	for name, part := range map[string]MultipartPart{
+		"another plugin's file": {FieldName: "file", DataPath: "private.bin"},
+		"a relative escape":     {FieldName: "file", DataPath: "../offline/private.bin"},
+		"an absolute path":      {FieldName: "file", DataPath: "/etc/hosts"},
+		"a Windows path":        {FieldName: "file", DataPath: `..\offline\private.bin`},
+		"an unknown scope":      {FieldName: "file", DataPath: "backups/vault.zip", DataScope: "host"},
+		"two sources":           {FieldName: "file", DataPath: "backups/vault.zip", TextValue: "x"},
+		"a folder":              {FieldName: "file", DataPath: "backups"},
+	} {
+		_, err := f.proxy.Request(t.Context(), session, NetRequest{URL: upstream.URL, Method: "POST", Multipart: []MultipartPart{part}})
+		var refused *netError
+		if !errors.As(err, &refused) || refused.status != http.StatusBadRequest && refused.status != http.StatusNotFound {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	got := f.post(t, "request", f.online.Token, NetRequest{URL: upstream.URL, Method: "POST",
+		Multipart: []MultipartPart{{FieldName: "file", DataPath: "backups/vault.zip"}}})
+	if got.Code != http.StatusForbidden {
+		t.Fatalf("a plugin without the storage permission uploaded data: %d", got.Code)
+	}
+	if hits.Load() != before {
+		t.Fatal("a refused upload still reached the server")
+	}
+	if limiter := f.proxy.limiter("sync"); limiter.running != 0 {
+		t.Fatalf("refused uploads still hold %d slots", limiter.running)
 	}
 }

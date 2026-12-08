@@ -12,6 +12,25 @@ export interface CommitSummary {
 }
 
 /**
+ * DataEntry is one file or folder of a plugin's data.
+ */
+export interface DataEntry {
+    "path": string;
+    "isDir": boolean;
+    "size": number;
+    "modifiedAt": string;
+}
+
+/**
+ * DataUsage is what a plugin uses of one scope.
+ */
+export interface DataUsage {
+    "usedBytes": number;
+    "quotaBytes": number;
+    "fileCount": number;
+}
+
+/**
  * DocumentKindSpec declares a custom document kind contributed by a plugin.
  */
 export interface DocumentKindSpec {

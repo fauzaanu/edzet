@@ -388,8 +388,100 @@ export interface NetMultipartPart {
   name: string
   value?: string
   data?: Uint8Array | ArrayBuffer | Blob
+  /**
+   * A file of the plugin's own data (api.data), sent straight from disk, so a
+   * large backup never passes through memory. Also needs the "storage" permission.
+   */
+  dataPath?: string
+  /** "global" by default. */
+  dataScope?: DataScope
   filename?: string
   contentType?: string
+}
+
+/**
+ * Where a plugin's own files live. "global" is this computer
+ * (<app data>/plugins-data/<plugin id>/), for models, caches and indexes.
+ * "vault" travels with the open vault (<vault>/.edzet/plugins/<plugin id>/).
+ */
+export type DataScope = 'vault' | 'global'
+
+export interface DataEntry {
+  /** Relative to the plugin's folder, with forward slashes. */
+  path: string
+  isDir: boolean
+  size: number
+  modifiedAt: string
+}
+
+export interface DataUsage {
+  usedBytes: number
+  quotaBytes: number
+  /** Files and folders. */
+  fileCount: number
+}
+
+/**
+ * The plugin's own files, in a folder no other plugin can reach. Paths are
+ * relative, such as "models/base.bin": no "..", no absolute paths, no
+ * backslashes. Writes are atomic and count against the plugin's disk quota
+ * (4 GiB global, 512 MiB per vault). Without a scope, "global" is used.
+ * Files that are not images, video or audio belong here, never in the
+ * vault's assets folder.
+ */
+export interface PluginDataAPI {
+  readText(path: string, options?: { scope?: DataScope }): Promise<string>
+  /** The whole file, or `length` bytes from `offset`. Use readStream for large files. */
+  readBytes(path: string, options?: { scope?: DataScope; offset?: number; length?: number }): Promise<Uint8Array>
+  writeText(path: string, content: string, options?: { scope?: DataScope }): Promise<DataEntry>
+  writeBytes(path: string, data: Uint8Array | ArrayBuffer | Blob, options?: { scope?: DataScope }): Promise<DataEntry>
+  /** Reads a file of any size in pieces (4 MiB by default), without holding it in memory. */
+  readStream(path: string, options?: { scope?: DataScope; offset?: number; length?: number; chunkSize?: number }):
+    Promise<ReadableStream<Uint8Array>>
+  /**
+   * Writes a file of any size in pieces. The file appears when the stream is
+   * closed, and nothing is left if it is aborted or the plugin is unloaded.
+   */
+  writeStream(path: string, options?: { scope?: DataScope; expectedSha256?: string }): Promise<WritableStream<Uint8Array | ArrayBuffer>>
+  /** Null when there is nothing at the path. */
+  stat(path: string, options?: { scope?: DataScope }): Promise<DataEntry | null>
+  /** The entries of a folder, or of the plugin's whole folder without `dir`. */
+  list(dir?: string, options?: { scope?: DataScope; recursive?: boolean }): Promise<DataEntry[]>
+  mkdir(dir: string, options?: { scope?: DataScope }): Promise<void>
+  /** Deletes a file or an empty folder, or with `recursive` a folder and everything in it. */
+  delete(path: string, options?: { scope?: DataScope; recursive?: boolean }): Promise<void>
+  /** Moves a file or folder. It never replaces what is already there. */
+  rename(from: string, to: string, options?: { scope?: DataScope }): Promise<void>
+  usage(options?: { scope?: DataScope }): Promise<DataUsage>
+}
+
+export interface DownloadToDataOptions {
+  url: string
+  /** Where the file goes in the plugin's data, such as "models/base.bin". */
+  path: string
+  /** "global" by default. */
+  scope?: DataScope
+  /** The download fails, and leaves nothing, unless the file has this SHA-256 checksum (hex). */
+  expectedSha256?: string
+  /** GET by default. */
+  method?: string
+  headers?: Record<string, string>
+  /** The whole download must finish within this many milliseconds. Without it, only a stalled download ends. */
+  timeoutMs?: number
+  followRedirects?: boolean
+  /** `total` is 0 when the server did not announce a size. */
+  onProgress?(progress: { received: number; total: number }): void
+  signal?: AbortSignal
+}
+
+export interface DownloadToDataResult {
+  path: string
+  scope: DataScope
+  size: number
+  sha256: string
+  status: number
+  /** The final URL, after redirects. */
+  url: string
 }
 
 export interface NetRequestOptions {
@@ -460,6 +552,11 @@ export interface PluginNetAPI {
   stream(options: NetStreamOptions): Promise<NetStreamHandle>
   /** An outbound WebSocket that, unlike the browser's, can send request headers. */
   connectWebSocket(options: { url: string; protocols?: string[]; headers?: Record<string, string>; signal?: AbortSignal }): Promise<PluginWebSocket>
+  /**
+   * Downloads a file straight to the plugin's data on disk, of any size the
+   * quota allows, without passing through memory. Also needs the "storage" permission.
+   */
+  downloadToData(options: DownloadToDataOptions): Promise<DownloadToDataResult>
 }
 
 /**
@@ -567,6 +664,8 @@ export interface EdzetPluginAPI {
   }
   /** Outbound web requests. Needs the "network" permission. */
   net: PluginNetAPI
+  /** The plugin's own files. Needs the "storage" permission. */
+  data: PluginDataAPI
   /** Needs the "storage" permission. */
   secrets: PluginSecretsAPI
   /** Needs the "network" permission. */

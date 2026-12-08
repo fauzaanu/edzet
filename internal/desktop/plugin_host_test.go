@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -315,5 +316,123 @@ func TestHostOpenExternalAndOAuthNeedTheirGrants(t *testing.T) {
 	unauthorized(t, "sign-in without the network permission", err)
 	if len(opened) != 1 {
 		t.Fatalf("a refused sign-in opened the browser: %v", opened)
+	}
+}
+
+func TestHostDataIsConfinedToTheCallingPlugin(t *testing.T) {
+	fixture := newHost(t)
+	host, ctx := fixture.host, t.Context()
+	vaultPath := fixture.workspace.OpenVaultPath()
+	fixture.manager.SetActiveVault(vaultPath)
+	sessions := map[string]*plugins.PluginSession{}
+	for _, id := range []string{"alpha", "beta"} {
+		session, err := fixture.manager.IssueSession(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions[id] = session
+	}
+	alpha, beta := sessions["alpha"].Token, sessions["beta"].Token
+	store := fixture.manager.Data()
+	for _, scope := range []string{plugins.ScopeGlobal, plugins.ScopeVault} {
+		for path, content := range map[string]string{"models/base.bin": "model", "state.json": "{}"} {
+			if _, err := store.Write(ctx, sessions["alpha"], scope, path, strings.NewReader(content), "", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The owner sees its files.
+		entry, err := host.DataStat(ctx, alpha, scope, "models/base.bin")
+		if err != nil || entry == nil || entry.Size != 5 || entry.IsDir {
+			t.Fatalf("%s stat: %+v, %v", scope, entry, err)
+		}
+		entries, err := host.DataList(ctx, alpha, scope, "", true)
+		if err != nil || len(entries) != 3 {
+			t.Fatalf("%s list: %+v, %v", scope, entries, err)
+		}
+		if usage, err := host.DataUsage(ctx, alpha, scope); err != nil || usage.UsedBytes != 7 || usage.FileCount != 3 || usage.QuotaBytes <= 0 {
+			t.Fatalf("%s usage: %+v, %v", scope, usage, err)
+		}
+		// Another plugin's token reaches only its own, empty folder.
+		if entry, err := host.DataStat(ctx, beta, scope, "models/base.bin"); err != nil || entry != nil {
+			t.Fatalf("beta saw alpha's %s file: %+v, %v", scope, entry, err)
+		}
+		if entries, err := host.DataList(ctx, beta, scope, "", true); err != nil || len(entries) != 0 {
+			t.Fatalf("beta listed alpha's %s data: %+v, %v", scope, entries, err)
+		}
+		if usage, err := host.DataUsage(ctx, beta, scope); err != nil || usage.UsedBytes != 0 {
+			t.Fatalf("beta's %s usage: %+v, %v", scope, usage, err)
+		}
+		if err := host.DataRemove(ctx, beta, scope, "models", true); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.DataRename(ctx, beta, scope, "state.json", "stolen.json"); err == nil {
+			t.Fatalf("beta renamed alpha's %s file", scope)
+		}
+		// No path leads out of the folder.
+		for _, bad := range []string{"../alpha/state.json", "/etc/hosts", `..\alpha`, "a\x00b", "models/../../alpha"} {
+			if _, err := host.DataStat(ctx, beta, scope, bad); !errors.Is(err, model.ErrValidation) {
+				t.Fatalf("%s stat %q: %v", scope, bad, err)
+			}
+			if _, err := host.DataList(ctx, beta, scope, bad, true); !errors.Is(err, model.ErrValidation) {
+				t.Fatalf("%s list %q: %v", scope, bad, err)
+			}
+			if err := host.DataRemove(ctx, beta, scope, bad, true); !errors.Is(err, model.ErrValidation) {
+				t.Fatalf("%s remove %q: %v", scope, bad, err)
+			}
+			if err := host.DataMkdir(ctx, beta, scope, bad); !errors.Is(err, model.ErrValidation) {
+				t.Fatalf("%s mkdir %q: %v", scope, bad, err)
+			}
+			if err := host.DataRename(ctx, beta, scope, bad, "x"); !errors.Is(err, model.ErrValidation) {
+				t.Fatalf("%s rename %q: %v", scope, bad, err)
+			}
+		}
+		// The owner's own changes work.
+		if err := host.DataMkdir(ctx, alpha, scope, "cache/tiles"); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.DataRename(ctx, alpha, scope, "state.json", "cache/state.json"); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.DataRemove(ctx, alpha, scope, "models", true); err != nil {
+			t.Fatal(err)
+		}
+		entries, err = host.DataList(ctx, alpha, scope, "", true)
+		if err != nil || len(entries) != 3 || entries[1].Path != "cache/state.json" {
+			t.Fatalf("%s list after changes: %+v, %v", scope, entries, err)
+		}
+	}
+	// The vault scope lives in the open vault, under the plugin's own id.
+	if _, err := os.Stat(filepath.Join(vaultPath, ".edzet", "plugins", "alpha", "cache", "state.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Forged tokens, ungated calls and revoked sessions are refused.
+	for _, forged := range []string{"", "alpha", strings.Repeat("a", 64)} {
+		_, err := host.DataList(ctx, forged, plugins.ScopeGlobal, "", true)
+		unauthorized(t, "forged token on data", err)
+		unauthorized(t, "forged token on data remove", host.DataRemove(ctx, forged, plugins.ScopeGlobal, "cache", true))
+	}
+	fixture.manager.Sessions().RevokePlugin("alpha")
+	_, err := host.DataStat(ctx, alpha, plugins.ScopeGlobal, "cache/state.json")
+	unauthorized(t, "revoked session on data", err)
+	unauthorized(t, "revoked session on data usage", func() error { _, err := host.DataUsage(ctx, alpha, plugins.ScopeGlobal); return err }())
+}
+
+// Plugin files that are not media belong in plugin data. The vault's assets
+// folder keeps refusing them.
+func TestVaultAssetsStillRefuseNonMedia(t *testing.T) {
+	fixture := newHost(t)
+	payload := base64.StdEncoding.EncodeToString([]byte("not media"))
+	for _, name := range []string{"model.bin", "runtime.wasm", "paper.pdf", "backup.zip", "MODEL.BIN", "tool.exe"} {
+		if path, err := fixture.workspace.ImportMediaBytes(name, payload); err == nil {
+			t.Fatalf("assets accepted %s as %s", name, path)
+		}
+	}
+	media, err := fixture.workspace.ListMedia(t.Context())
+	if err != nil || len(media) != 0 {
+		t.Fatalf("assets after refused imports: %+v, %v", media, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(fixture.workspace.OpenVaultPath(), "assets")); len(entries) != 0 {
+		t.Fatalf("files reached assets: %v", entries)
 	}
 }

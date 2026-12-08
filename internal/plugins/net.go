@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"edzet/internal/model"
 )
 
 // Plugins make outbound web requests through Go, so they are free of the
@@ -85,14 +88,47 @@ type NetRequest struct {
 	ResponseType string `json:"responseType,omitempty"`
 }
 
-// MultipartPart is one field of a multipart/form-data body: text, or a file
-// given as base64.
+// MultipartPart is one field of a multipart/form-data body: text, a file
+// given as base64, or a file of the plugin's own data that Go streams from
+// disk without loading it into memory.
 type MultipartPart struct {
 	FieldName   string `json:"fieldName"`
 	Filename    string `json:"filename,omitempty"`
 	ContentType string `json:"contentType,omitempty"`
 	TextValue   string `json:"textValue,omitempty"`
 	DataBase64  string `json:"dataBase64,omitempty"`
+	// DataPath names a file in the calling plugin's data; DataScope is
+	// "global" (the default) or "vault". It needs the "storage" permission.
+	DataPath  string `json:"dataPath,omitempty"`
+	DataScope string `json:"dataScope,omitempty"`
+}
+
+// DownloadRequest saves the response of one request straight into the
+// calling plugin's data.
+type DownloadRequest struct {
+	NetRequest
+	// Scope is "global" (the default) or "vault".
+	Scope string `json:"scope,omitempty"`
+	Path  string `json:"path"`
+	// ExpectedSHA256 makes the download fail, and leave nothing, unless the
+	// file has this checksum.
+	ExpectedSHA256 string `json:"expectedSha256,omitempty"`
+}
+
+// DownloadEvent is one line of the answer to a DownloadRequest: "progress"
+// lines, then one "done" or "error" line.
+type DownloadEvent struct {
+	Type     string `json:"type"`
+	Received int64  `json:"received,omitempty"`
+	// Total is the announced size, or 0 when the server gave none.
+	Total   int64  `json:"total,omitempty"`
+	Status  int    `json:"status,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // NetResponse is the buffered answer to a NetRequest.
@@ -202,7 +238,12 @@ type NetProxy struct {
 	sockets      map[string]*relaySocket
 
 	transport *http.Transport
+	// data is where downloads land and streamed uploads come from.
+	data *DataStore
 }
+
+// SetDataStore connects the proxy to plugin data. Call it before first use.
+func (p *NetProxy) SetDataStore(data *DataStore) { p.data = data }
 
 // NewNetProxy builds a proxy that resolves callers through sessions.
 func NewNetProxy(sessions *SessionManager, limits NetLimits) *NetProxy {
@@ -373,7 +414,17 @@ func (p *NetProxy) HTTPClient() *http.Client { return p.client(true) }
 var allowedMethods = map[string]bool{http.MethodGet: true, http.MethodPost: true, http.MethodPut: true,
 	http.MethodPatch: true, http.MethodDelete: true, http.MethodHead: true, http.MethodOptions: true}
 
-func (p *NetProxy) build(ctx context.Context, request NetRequest) (*http.Request, bool, error) {
+// multiCloser closes the data files a streamed body reads from.
+type multiCloser []io.Closer
+
+func (m multiCloser) Close() error {
+	for _, closer := range m {
+		_ = closer.Close()
+	}
+	return nil
+}
+
+func (p *NetProxy) build(ctx context.Context, session *PluginSession, request NetRequest) (*http.Request, bool, error) {
 	parsed, err := p.checkURL(request.URL, false)
 	if err != nil {
 		return nil, false, err
@@ -387,30 +438,67 @@ func (p *NetProxy) build(ctx context.Context, request NetRequest) (*http.Request
 	}
 	var body []byte
 	contentType := ""
+	// A multipart body with data files is a chain of readers: the buffered
+	// boundaries and small parts, and the files, streamed from disk.
+	var chain []io.Reader
+	var files multiCloser
+	var fileBytes int64
+	refuse := func(status int, message string) (*http.Request, bool, error) {
+		_ = files.Close()
+		return nil, false, netRefused(status, "invalid_request", message)
+	}
 	switch {
 	case len(request.Multipart) > 0:
 		var buffer bytes.Buffer
+		var buffered int64
 		writer := multipart.NewWriter(&buffer)
 		for _, part := range request.Multipart {
 			if strings.TrimSpace(part.FieldName) == "" {
-				return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "a multipart part needs a field name")
+				return refuse(http.StatusBadRequest, "a multipart part needs a field name")
 			}
-			if part.Filename == "" && part.DataBase64 == "" && part.ContentType == "" {
+			if part.Filename == "" && part.DataBase64 == "" && part.ContentType == "" && part.DataPath == "" {
 				if err := writer.WriteField(part.FieldName, part.TextValue); err != nil {
-					return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "the multipart body could not be built")
+					return refuse(http.StatusBadRequest, "the multipart body could not be built")
 				}
 				continue
 			}
+			var file io.ReadCloser
+			var fileSize int64
+			filename := part.Filename
 			data := []byte(part.TextValue)
-			if part.DataBase64 != "" {
+			switch {
+			case part.DataPath != "":
+				if part.DataBase64 != "" || part.TextValue != "" {
+					return refuse(http.StatusBadRequest, "a multipart part has one source: text, data or a data path")
+				}
+				if p.data == nil || !session.HasPermission(StoragePermission) {
+					_ = files.Close()
+					return nil, false, netRefused(http.StatusForbidden, "forbidden",
+						"plugin "+session.PluginID+` needs the "storage" permission to upload its data`)
+				}
+				scope := part.DataScope
+				if scope == "" {
+					scope = ScopeGlobal
+				}
+				opened, info, err := p.data.OpenFile(session, scope, part.DataPath)
+				if err != nil {
+					status, _ := dataStatus(err)
+					return refuse(status, "multipart data path: "+err.Error())
+				}
+				file, fileSize, data = opened, info.Size(), nil
+				files = append(files, opened)
+				if filename == "" {
+					filename = path.Base(part.DataPath)
+				}
+			case part.DataBase64 != "":
 				if data, err = base64.StdEncoding.DecodeString(part.DataBase64); err != nil {
-					return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "a multipart part is not valid base64")
+					return refuse(http.StatusBadRequest, "a multipart part is not valid base64")
 				}
 			}
 			header := textproto.MIMEHeader{}
 			disposition := `form-data; name="` + escapeQuotes(part.FieldName) + `"`
-			if part.Filename != "" {
-				disposition += `; filename="` + escapeQuotes(part.Filename) + `"`
+			if filename != "" {
+				disposition += `; filename="` + escapeQuotes(filename) + `"`
 			}
 			header.Set("Content-Disposition", disposition)
 			partType := part.ContentType
@@ -423,13 +511,30 @@ func (p *NetProxy) build(ctx context.Context, request NetRequest) (*http.Request
 				_, err = target.Write(data)
 			}
 			if err != nil {
-				return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "the multipart body could not be built")
+				return refuse(http.StatusBadRequest, "the multipart body could not be built")
+			}
+			if file != nil {
+				// What is buffered so far goes out before the file does.
+				buffered += int64(buffer.Len())
+				chain = append(chain, bytes.NewReader(bytes.Clone(buffer.Bytes())), io.LimitReader(file, fileSize))
+				fileBytes += fileSize
+				buffer.Reset()
 			}
 		}
 		if err := writer.Close(); err != nil {
-			return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "the multipart body could not be built")
+			return refuse(http.StatusBadRequest, "the multipart body could not be built")
 		}
 		body, contentType = buffer.Bytes(), writer.FormDataContentType()
+		if len(chain) > 0 {
+			buffered += int64(len(body))
+			chain = append(chain, bytes.NewReader(body))
+			if buffered > p.limits.MaxUploadBytes {
+				_ = files.Close()
+				return nil, false, netRefused(http.StatusRequestEntityTooLarge, "too_large", "the request body is too large")
+			}
+			fileBytes += buffered
+			body = nil
+		}
 	case request.BodyBase64 != "":
 		if body, err = base64.StdEncoding.DecodeString(request.BodyBase64); err != nil {
 			return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "the request body is not valid base64")
@@ -441,12 +546,23 @@ func (p *NetProxy) build(ctx context.Context, request NetRequest) (*http.Request
 		return nil, false, netRefused(http.StatusRequestEntityTooLarge, "too_large", "the request body is too large")
 	}
 	var reader io.Reader
-	if body != nil {
+	if len(chain) > 0 {
+		reader = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(chain...), files}
+	} else if body != nil {
 		reader = bytes.NewReader(body)
 	}
 	outbound, err := http.NewRequestWithContext(ctx, method, parsed.String(), reader)
 	if err != nil {
+		_ = files.Close()
 		return nil, false, netRefused(http.StatusBadRequest, "invalid_request", "the request could not be built")
+	}
+	if len(chain) > 0 {
+		// The size is known, so the server gets a Content-Length, which
+		// upload APIs such as Google Drive and S3 expect.
+		outbound.ContentLength = fileBytes
 	}
 	for name, value := range request.Headers {
 		if forbiddenHeader(name) || strings.ContainsAny(name+value, "\r\n") {
@@ -531,10 +647,17 @@ func (p *NetProxy) start(parent context.Context, session *PluginSession, request
 		}
 		limiter.Release()
 	})
-	outbound, follow, err := p.build(ctx, request)
+	outbound, follow, err := p.build(ctx, session, request)
 	if err != nil {
 		finish()
 		return nil, nil, nil, err
+	}
+	if outbound.Body != nil && outbound.Body != http.NoBody {
+		// A long upload is not idle while its body is still going out.
+		outbound.Body = struct {
+			io.Reader
+			io.Closer
+		}{&idleReader{reader: outbound.Body, timer: timer, idle: idle}, outbound.Body}
 	}
 	response, err := p.client(follow).Do(outbound)
 	if err != nil {
@@ -677,6 +800,84 @@ func (p *NetProxy) stream(w http.ResponseWriter, r *http.Request, session *Plugi
 	}
 }
 
+// download saves one response into the calling plugin's data. The answer is
+// a stream of JSON lines, so the plugin can show progress.
+func (p *NetProxy) download(w http.ResponseWriter, r *http.Request, session *PluginSession, request DownloadRequest) {
+	if p.data == nil || !session.HasPermission(StoragePermission) {
+		writeNetError(w, netRefused(http.StatusForbidden, "forbidden",
+			"plugin "+session.PluginID+` needs the "storage" permission to download into its data`))
+		return
+	}
+	scope := request.Scope
+	if scope == "" {
+		scope = ScopeGlobal
+	}
+	// The path and checksum are checked before anything is requested.
+	if _, err := cleanDataPath(request.Path, p.data.limits(), false); err != nil {
+		writeNetError(w, netRefused(http.StatusBadRequest, "invalid_path", err.Error()))
+		return
+	}
+	if !validSHA256(request.ExpectedSHA256) {
+		writeNetError(w, netRefused(http.StatusBadRequest, "invalid_request", "the SHA-256 checksum is 64 hexadecimal characters"))
+		return
+	}
+	usage, err := p.data.Usage(session, scope)
+	if err != nil {
+		status, code := dataStatus(err)
+		writeNetError(w, netRefused(status, code, err.Error()))
+		return
+	}
+	response, body, done, err := p.start(r.Context(), session, request.NetRequest)
+	if err != nil {
+		writeNetError(w, err)
+		return
+	}
+	defer done()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		writeNetError(w, netRefused(http.StatusBadGateway, "http_status",
+			"the download answered HTTP "+strconv.Itoa(response.StatusCode)))
+		return
+	}
+	total := max(response.ContentLength, 0)
+	if total > usage.QuotaBytes {
+		writeNetError(w, netRefused(http.StatusRequestEntityTooLarge, string(ErrDataQuota), "the download is larger than this plugin's storage"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	encoder := json.NewEncoder(w)
+	send := func(event DownloadEvent) {
+		_ = encoder.Encode(event)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	send(DownloadEvent{Type: "progress", Total: total})
+	last := time.Now()
+	result, err := p.data.Write(response.Request.Context(), session, scope, request.Path, body, request.ExpectedSHA256,
+		func(received int64) {
+			if now := time.Now(); now.Sub(last) >= dataProgressInterval {
+				last = now
+				send(DownloadEvent{Type: "progress", Received: received, Total: total})
+			}
+		})
+	if err != nil {
+		var typed *model.Error
+		if errors.As(err, &typed) && session.Ctx.Err() == nil {
+			_, code := dataStatus(err)
+			send(DownloadEvent{Type: "error", Code: code, Message: typed.Message})
+			return
+		}
+		refused := p.transportError(response.Request.Context(), session, err)
+		send(DownloadEvent{Type: "error", Code: refused.code, Message: refused.message})
+		return
+	}
+	send(DownloadEvent{Type: "done", Received: result.Entry.Size, Total: total, Status: response.StatusCode,
+		URL: response.Request.URL.String(), Path: result.Entry.Path, Size: result.Entry.Size, SHA256: result.SHA256})
+}
+
 func writeNetError(w http.ResponseWriter, err error) {
 	var refused *netError
 	if !errors.As(err, &refused) {
@@ -764,6 +965,12 @@ func (p *NetProxy) Middleware(next http.Handler) http.Handler {
 				return
 			}
 			p.stream(w, r, session, request)
+		case "download":
+			var request DownloadRequest
+			if !p.decode(w, r, &request) {
+				return
+			}
+			p.download(w, r, session, request)
 		case "cancel":
 			var body struct {
 				RequestID string `json:"requestId"`

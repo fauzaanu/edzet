@@ -250,8 +250,9 @@ func runDesktop() error {
 			Handler: application.BundledAssetFileServer(frontend.Assets),
 			Middleware: func(next http.Handler) http.Handler {
 				// The gate comes first, ahead of the Wails runtime transport. Plugin
-				// network I/O is served under /edzet-plugin-io/, by session token.
-				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Net().Middleware(pluginManager.Middleware(next))))
+				// data and network I/O are served under /edzet-plugin-io/, by session token.
+				pluginIO := pluginManager.Data().Middleware(pluginManager.Net().Middleware(pluginManager.Middleware(next)))
+				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginIO))
 			},
 		},
 	}

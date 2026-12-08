@@ -62,6 +62,9 @@ export function hostBridge(handlers) {
     HasSecret: (id, key) => ['pluginhostservice.HasSecret', id, key],
     ListSecretKeys: id => ['pluginhostservice.ListSecretKeys', id],
     OpenExternal: (id, url) => ['pluginhostservice.OpenExternal', id, url],
+    // Plugin data keeps the plugin id too: it picks the folder.
+    ...Object.fromEntries(['DataStat', 'DataList', 'DataMkdir', 'DataRemove', 'DataRename', 'DataUsage'].map(name =>
+      [name, (id, ...rest) => ['pluginhostservice.' + name, id, ...rest]])),
     OAuthAuthorize: (id, request) => ['pluginhostservice.OAuthAuthorize', id, request],
     ApplyTemplate: (_id, ...rest) => ['libraryservice.ApplyTemplate', ...rest],
   }
@@ -113,8 +116,10 @@ export async function startHarness(name) {
   // Plugin network I/O goes through fetch to /edzet-plugin-io/. The runtime
   // takes fetch when it loads, so the stand-in is in place before that.
   const realFetch = globalThis.fetch
-  globalThis.fetch = (url, init) => String(url).includes('/edzet-plugin-io/')
-    ? Promise.resolve().then(() => backend.netFetch(String(url), init)) : realFetch(url, init)
+  globalThis.fetch = (url, init) => String(url).includes('/edzet-plugin-io/data/')
+    ? Promise.resolve().then(() => backend.dataFetch(String(url), init))
+    : String(url).includes('/edzet-plugin-io/')
+      ? Promise.resolve().then(() => backend.netFetch(String(url), init)) : realFetch(url, init)
 
   const methodNames = new Map()
   const bindings = root + 'bindings/edzet/internal/desktop/'
@@ -126,7 +131,82 @@ export async function startHarness(name) {
   // calls records what reached the backend, with a plugin's host calls shown as the core call they stand for.
   // hostCalls records those host calls as sent: the method and the session token, never a plugin id.
   const backend = { registry: [], global: {}, vault: {}, files: {}, calls: [], hostCalls: [], handlers: {}, listeners: new Map(),
-    documents: new Map(), secrets: {}, netFetch: () => { throw new Error('unstubbed plugin network call') } }
+    documents: new Map(), secrets: {}, netFetch: () => { throw new Error('unstubbed plugin network call') },
+    // Plugin data stands in for Go's DataStore: one Map of path to bytes per scope and plugin.
+    data: { global: {}, vault: {} }, dataRequests: [], uploads: new Map(), dataQuota: 64 * 1024 * 1024 }
+  const files = (scope, id) => {
+    if (scope !== 'global' && scope !== 'vault') throw Object.assign(new Error('the data scope must be "vault" or "global"'), { status: 400, code: 'invalid_path' })
+    return (backend.data[scope][id] ??= new Map())
+  }
+  const checkPath = path => {
+    if (!path || path.startsWith('/') || /[\\\0]/.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw Object.assign(new Error('the data path is not allowed'), { status: 400, code: 'invalid_path' })
+    }
+    return path
+  }
+  const entry = (path, bytes) => ({ path, isDir: false, size: bytes.length, modifiedAt: '2026-01-01T00:00:00Z' })
+  const used = store => [...store.values()].reduce((sum, bytes) => sum + bytes.length, 0)
+  const saveData = (scope, id, path, bytes) => {
+    const target = files(scope, id)
+    if (used(target) - (target.get(path)?.length ?? 0) + bytes.length > backend.dataQuota) {
+      throw Object.assign(new Error("this plugin's storage is full"), { status: 413, code: 'quota_exceeded' })
+    }
+    target.set(path, bytes)
+    return entry(path, bytes)
+  }
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  backend.dataFetch = async (url, init = {}) => {
+    const parsed = new URL(url, 'http://edzet.test')
+    const token = init.headers?.['X-Edzet-Plugin-Session']
+    const id = backend.sessions.get(token)
+    const request = { method: init.method ?? 'GET', url, token, id, range: init.headers?.Range }
+    backend.dataRequests.push(request)
+    try {
+      if (!id) throw Object.assign(new Error('plugin session is not valid'), { status: 401, code: 'unauthorized' })
+      if (!backend.registry.find(plugin => plugin.id === id)?.permissions.includes('storage')) {
+        throw Object.assign(new Error('plugin ' + id + ' needs the "storage" permission'), { status: 403, code: 'forbidden' })
+      }
+      const [scope, ...rest] = decodeURIComponent(parsed.pathname.split('/edzet-plugin-io/data/')[1]).split('/')
+      const path = checkPath(rest.join('/'))
+      const target = files(scope, id)
+      const upload = parsed.searchParams.get('upload')
+      const body = init.body === undefined ? new Uint8Array(0)
+        : new Uint8Array(await new Response(init.body).arrayBuffer())
+      request.bytes = body.length
+      if (upload && upload !== 'start') {
+        const pending = backend.uploads.get(upload)
+        if (!pending || pending.id !== id) throw Object.assign(new Error('the upload does not exist or has ended'), { status: 404, code: 'not_found' })
+        if (request.method === 'PUT') {
+          if (Number(parsed.searchParams.get('offset')) !== pending.bytes.length) {
+            throw Object.assign(new Error('the upload chunk is out of order'), { status: 409, code: 'conflict' })
+          }
+          pending.bytes = Buffer.concat([pending.bytes, body])
+          return reply({ received: pending.bytes.length })
+        }
+        backend.uploads.delete(upload)
+        if (request.method === 'DELETE') return reply({ ok: true })
+        return reply({ entry: saveData(pending.scope, id, pending.path, new Uint8Array(pending.bytes)), sha256: '' })
+      }
+      if (request.method === 'POST') {
+        const uploadId = 'upload-' + (backend.uploads.size + 1) + '-' + id
+        backend.uploads.set(uploadId, { id, scope, path, bytes: Buffer.alloc(0) })
+        return reply({ uploadId })
+      }
+      if (request.method === 'PUT') return reply({ entry: saveData(scope, id, path, body), sha256: '' })
+      if (request.method === 'DELETE') { target.delete(path); return reply({ ok: true }) }
+      const bytes = target.get(path)
+      if (!bytes) throw Object.assign(new Error('the file does not exist'), { status: 404, code: 'not_found' })
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.range ?? '')
+      if (!range) return new Response(bytes, { status: 200 })
+      const start = Number(range[1])
+      if (start >= bytes.length) throw Object.assign(new Error('range not satisfiable'), { status: 416, code: 'unavailable' })
+      const end = range[2] === '' ? bytes.length : Math.min(bytes.length, Number(range[2]) + 1)
+      return new Response(bytes.slice(start, end), { status: 206 })
+    } catch (cause) {
+      if (!cause.status) throw cause
+      return reply({ error: cause.message, code: cause.code }, cause.status)
+    }
+  }
   const patch = (target, values) => {
     for (const [key, value] of Object.entries(values)) {
       if (value === null) delete target[key]
@@ -159,6 +239,30 @@ export async function startHarness(name) {
     'pluginhostservice.DeleteSecret': (id, key) => void delete backend.secrets[id]?.[key],
     'pluginhostservice.HasSecret': (id, key) => key in (backend.secrets[id] ?? {}),
     'pluginhostservice.ListSecretKeys': id => Object.keys(backend.secrets[id] ?? {}).sort(),
+    'pluginhostservice.DataStat': (id, scope, path) => {
+      const bytes = files(scope, id).get(checkPath(path))
+      return bytes ? entry(path, bytes) : null
+    },
+    'pluginhostservice.DataList': (id, scope, dir, recursive) => [...files(scope, id)]
+      .filter(([path]) => !dir || path.startsWith(checkPath(dir) + '/'))
+      .filter(([path]) => recursive || !path.slice(dir ? dir.length + 1 : 0).includes('/'))
+      .map(([path, bytes]) => entry(path, bytes)).sort((a, b) => a.path < b.path ? -1 : 1),
+    'pluginhostservice.DataMkdir': (id, scope, dir) => void (files(scope, id), checkPath(dir)),
+    'pluginhostservice.DataRemove': (id, scope, path, recursive) => {
+      const target = files(scope, id)
+      checkPath(path)
+      for (const name of [...target.keys()]) if (name === path || recursive && name.startsWith(path + '/')) target.delete(name)
+    },
+    'pluginhostservice.DataRename': (id, scope, from, to) => {
+      const target = files(scope, id)
+      if (target.has(checkPath(to))) throw new Error('something already exists at the new path')
+      const bytes = target.get(checkPath(from))
+      if (!bytes) throw new Error('the file does not exist')
+      target.delete(from)
+      target.set(to, bytes)
+    },
+    'pluginhostservice.DataUsage': (id, scope) => ({ usedBytes: used(files(scope, id)), quotaBytes: backend.dataQuota,
+      fileCount: files(scope, id).size }),
   })
   const host = hostBridge(backend.handlers)
   backend.sessions = host.sessions

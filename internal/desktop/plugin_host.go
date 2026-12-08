@@ -341,6 +341,67 @@ func (s *PluginHostService) ListSecretKeys(ctx context.Context, token string) ([
 	return s.plugins.Secrets().Keys(session.PluginID), nil
 }
 
+// ---- The plugin's own files, confined to its data folders ----
+//
+// File contents travel over /edzet-plugin-io/data/, which streams. These
+// calls cover the rest. The plugin id comes from the session, so a plugin
+// can never name another plugin's folder.
+
+func (s *PluginHostService) dataSession(ctx context.Context, token string) (*plugins.PluginSession, error) {
+	return s.session(ctx, token, storagePermission)
+}
+
+// DataStat describes one file or folder, or returns nil when there is none.
+func (s *PluginHostService) DataStat(ctx context.Context, token, scope, path string) (*plugins.DataEntry, error) {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return s.plugins.Data().Stat(session, scope, path)
+}
+
+func (s *PluginHostService) DataList(ctx context.Context, token, scope, dir string, recursive bool) ([]plugins.DataEntry, error) {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return s.plugins.Data().List(session, scope, dir, recursive)
+}
+
+func (s *PluginHostService) DataMkdir(ctx context.Context, token, scope, dir string) error {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.plugins.Data().Mkdir(session, scope, dir)
+}
+
+// DataRemove deletes a file or an empty folder, or with recursive a whole folder.
+func (s *PluginHostService) DataRemove(ctx context.Context, token, scope, path string, recursive bool) error {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.plugins.Data().Remove(session, scope, path, recursive)
+}
+
+func (s *PluginHostService) DataRename(ctx context.Context, token, scope, from, to string) error {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.plugins.Data().Rename(session, scope, from, to)
+}
+
+// DataUsage reports the disk the calling plugin uses in one scope, and its quota.
+func (s *PluginHostService) DataUsage(ctx context.Context, token, scope string) (plugins.DataUsage, error) {
+	session, err := s.dataSession(ctx, token)
+	if err != nil {
+		return plugins.DataUsage{}, err
+	}
+	return s.plugins.Data().Usage(session, scope)
+}
+
 // ---- The system browser ----
 
 // OpenExternal shows an http or https link in the system browser. No other

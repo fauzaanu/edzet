@@ -7,6 +7,8 @@ export {
 
 export type {
     CommitSummary,
+    DataEntry,
+    DataUsage,
     DocumentKindSpec,
     HeadlessToolSpec,
     OAuthRequest,

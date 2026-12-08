@@ -30,9 +30,13 @@ const grants: Record<string, string[]> = {
     'commands.registerCommand', 'editor.registerBlockRenderer', 'io.registerImporter', 'io.registerPublisher'],
   storage: ['storage.get', 'storage.set', 'storage.patch', 'storage.delete', 'storage.reset',
     'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange',
-    'secrets.get', 'secrets.set', 'secrets.delete', 'secrets.has', 'secrets.keys'],
+    'secrets.get', 'secrets.set', 'secrets.delete', 'secrets.has', 'secrets.keys',
+    // Go checks "storage" again on every file call, by the plugin's session.
+    'data.readText', 'data.readBytes', 'data.writeText', 'data.writeBytes', 'data.readStream', 'data.writeStream',
+    'data.stat', 'data.list', 'data.mkdir', 'data.delete', 'data.rename', 'data.usage'],
   // Go checks "network" again on every request, by the plugin's session.
-  network: ['net.request', 'net.stream', 'net.connectWebSocket', 'oauth.authorize'],
+  // net.downloadToData needs "storage" as well.
+  network: ['net.request', 'net.stream', 'net.connectWebSocket', 'net.downloadToData', 'oauth.authorize'],
 }
 
 /** `namespace.method` to the permission it needs. Methods not listed need none. */

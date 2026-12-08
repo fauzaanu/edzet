@@ -40,6 +40,39 @@ export function CreateSnapshot(token: string, request: model$0.SnapshotRequest):
     return $Call.ByID(1410567518, token, request);
 }
 
+export function DataList(token: string, scope: string, dir: string, recursive: boolean): $CancellablePromise<plugins$0.DataEntry[] | null> {
+    return $Call.ByID(1868195842, token, scope, dir, recursive);
+}
+
+export function DataMkdir(token: string, scope: string, dir: string): $CancellablePromise<void> {
+    return $Call.ByID(3412230709, token, scope, dir);
+}
+
+/**
+ * DataRemove deletes a file or an empty folder, or with recursive a whole folder.
+ */
+export function DataRemove(token: string, scope: string, path: string, recursive: boolean): $CancellablePromise<void> {
+    return $Call.ByID(720305074, token, scope, path, recursive);
+}
+
+export function DataRename(token: string, scope: string, $from: string, to: string): $CancellablePromise<void> {
+    return $Call.ByID(3312019888, token, scope, $from, to);
+}
+
+/**
+ * DataStat describes one file or folder, or returns nil when there is none.
+ */
+export function DataStat(token: string, scope: string, path: string): $CancellablePromise<plugins$0.DataEntry | null> {
+    return $Call.ByID(3605210828, token, scope, path);
+}
+
+/**
+ * DataUsage reports the disk the calling plugin uses in one scope, and its quota.
+ */
+export function DataUsage(token: string, scope: string): $CancellablePromise<plugins$0.DataUsage> {
+    return $Call.ByID(1616756385, token, scope);
+}
+
 export function DeleteDocument(token: string, id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
     return $Call.ByID(3195283464, token, id, version);
 }

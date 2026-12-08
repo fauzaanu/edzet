@@ -169,6 +169,8 @@ type Manager struct {
 	sessions *SessionManager
 	// net relays the outbound web requests of plugins. See net.go.
 	net *NetProxy
+	// data is the confined file storage of plugins. See data.go.
+	data *DataStore
 	// oauth runs sign-ins and opens external links. See oauth.go.
 	oauth *OAuthManager
 	// secrets is the per-plugin secure storage, opened on first use.
@@ -191,7 +193,19 @@ func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	m.sessions = NewSessionManager(m.enabled)
 	m.net = NewNetProxy(m.sessions, DefaultNetLimits())
 	m.oauth = NewOAuthManager(m.net.HTTPClient)
+	m.data = NewDataStore(m.sessions, dir, m.activeVault, DefaultDataQuota())
+	m.net.SetDataStore(m.data)
 	return m
+}
+
+// Data returns the confined file storage of plugins.
+func (m *Manager) Data() *DataStore { return m.data }
+
+// activeVault returns the open vault folder, or "".
+func (m *Manager) activeVault() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.vaultRoot
 }
 
 // Net returns the outbound network proxy of plugins.
@@ -977,6 +991,8 @@ func (m *Manager) Remove(id string) error {
 	}
 	// The plugin is gone from the registry, so its secrets go too.
 	secretsErr := m.Secrets().DeleteAll(id)
+	// Its global data goes as well, so a later plugin with this id starts empty.
+	dataErr := m.data.RemovePlugin(id)
 	if plugin.Source.managed() {
 		if err := m.removeManaged(plugin); err != nil {
 			m.notify("remove", id)
@@ -986,6 +1002,9 @@ func (m *Manager) Remove(id string) error {
 	m.notify("remove", id)
 	if secretsErr != nil {
 		return failure(model.ErrUnavailable, "the plugin was removed, but its saved secrets could not be deleted from secure storage")
+	}
+	if dataErr != nil {
+		return failure(model.ErrUnavailable, "the plugin was removed, but its stored data could not be deleted")
 	}
 	return nil
 }

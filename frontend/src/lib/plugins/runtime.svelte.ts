@@ -4,7 +4,7 @@ import { exportCustom, saveCustomExportBytes } from '../api/exports'
 import { errorMessage } from '../api/errors'
 import {
   base64ToBytes, bytesToBase64, getSafeMode, markBootHealthy, netCancel, netRequest, netSocketClose, netSocketOpen, netSocketSend,
-  netStream, onPluginsChanged, onPluginToolCall, pluginHost, pluginService, setSafeMode,
+  netStream, onPluginsChanged, onPluginToolCall, pluginHost, PluginNetError, pluginService, setSafeMode,
   type NetWireRequest, type PluginInfo, type PluginToolCall, type SafeModeStatus,
 } from '../api/plugins'
 import { DocumentKind, record, RevisionSource, workspace } from '../api/workspace'
@@ -22,7 +22,7 @@ import { keybindings } from './keybindings'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
 import { cleanStylesheet, sanitizePluginHTML } from './sanitize'
 import type {
-  AIToolDefinition, BlockRenderer, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
+  AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
   ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
@@ -132,6 +132,110 @@ const deactivateTimeout = 3_000
 const maxLogEntries = 100
 const maxMediaBytes = 16 * 1024 * 1024
 const themeStorageKey = 'edzet:active-theme'
+
+// ---- Plugin data, served by Go under /edzet-plugin-io/ ----
+//
+// File contents stream over HTTP, so a large model never has to fit in one
+// message. Go names the plugin by the session token alone. The token rides in
+// a header of a fetch taken before any plugin loads.
+const nativeFetch = globalThis.fetch.bind(globalThis)
+const ioOrigin = (globalThis.location?.origin ?? '') + '/edzet-plugin-io/'
+const dataChunkBytes = 4 * 1024 * 1024
+const minDataChunkBytes = 64 * 1024
+const maxDataChunkBytes = 16 * 1024 * 1024
+
+function dataScope(scope: unknown): DataScope {
+  if (scope === undefined || scope === null) return 'global'
+  if (scope !== 'global' && scope !== 'vault') throw new TypeError('A data scope is "global" or "vault".')
+  return scope
+}
+
+/**
+ * The same rules Go enforces, checked first because a webview would
+ * otherwise resolve ".." inside the request URL before Go sees it.
+ */
+function dataPath(path: unknown, allowTop = false) {
+  if (allowTop && (path === undefined || path === null || path === '')) return ''
+  if (typeof path !== 'string' || !path || path.length > 1024 || path.startsWith('/') || /[\\:*?"<>|\u0000-\u001f\u007f]/.test(path) ||
+    path.split('/').some(part => part === '' || part === '.' || part === '..')) {
+    throw new TypeError('A data path is relative, such as "models/base.bin": no "..", no absolute paths and no backslashes.')
+  }
+  return path
+}
+
+function dataUrl(scope: DataScope, path: string, query = '') {
+  return ioOrigin + 'data/' + scope + '/' + path.split('/').map(encodeURIComponent).join('/') + query
+}
+
+function wholeNumber(value: unknown, what: string) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new TypeError(what + ' is a whole number, 0 or more.')
+  return value
+}
+
+function dataBytes(data: unknown): Uint8Array {
+  if (data instanceof Uint8Array) return data
+  if (data instanceof ArrayBuffer) return new Uint8Array(data)
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  throw new TypeError('File data is a Uint8Array, ArrayBuffer or Blob.')
+}
+
+/** One call to /edzet-plugin-io/. Throws Go's own reason when it refuses. */
+async function ioFetch(session: string, method: string, url: string,
+  options: { body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal } = {}) {
+  // Objects without a prototype: a getter on Object.prototype must not see the token.
+  const headers = Object.assign(Object.create(null), options.headers, { 'X-Edzet-Plugin-Session': session })
+  const init = Object.assign(Object.create(null), { method, headers, cache: 'no-store', signal: options.signal },
+    options.body !== undefined && { body: options.body })
+  const aborted = () => new DOMException('The request was aborted.', 'AbortError')
+  if (options.signal?.aborted) throw aborted()
+  let response: Response
+  try {
+    response = await nativeFetch(url, init as RequestInit)
+  } catch {
+    if (options.signal?.aborted) throw aborted()
+    throw new PluginNetError('Edzet could not reach the plugin data.', 'unavailable', 0)
+  }
+  if (response.ok) return response
+  let text = 'The request failed.'
+  let code = 'unavailable'
+  try {
+    const failure = await response.json() as { error?: unknown; code?: unknown }
+    if (typeof failure?.error === 'string') text = failure.error
+    if (typeof failure?.code === 'string') code = failure.code
+  } catch { /* Not a JSON error. */ }
+  if (code === 'aborted') throw aborted()
+  throw new PluginNetError(text, code, response.status)
+}
+
+/** The JSON lines of a streamed answer, one at a time. */
+async function* jsonLines(response: Response): AsyncGenerator<Record<string, unknown>, void, void> {
+  const decoder = new TextDecoder()
+  let pending = ''
+  const take = function* (final: boolean) {
+    const lines = pending.split('\n')
+    pending = final ? '' : lines.pop() ?? ''
+    for (const line of lines) if (line.trim()) yield JSON.parse(line) as Record<string, unknown>
+  }
+  if (!response.body) {
+    pending = await response.text()
+    yield* take(true)
+    return
+  }
+  const reader = response.body.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      pending += decoder.decode(value, { stream: true })
+      yield* take(false)
+    }
+    pending += decoder.decode()
+    yield* take(true)
+  } finally {
+    reader.releaseLock()
+  }
+}
 const noTheme = 'none'
 
 const message = (cause: unknown) => errorMessage(cause) || 'Unknown error'
@@ -1412,7 +1516,8 @@ class PluginRuntime {
           fieldName: requireText(part?.name, 'A multipart field name', 200),
           ...(part.filename !== undefined && { filename: String(part.filename) }),
           ...(part.contentType !== undefined && { contentType: String(part.contentType) }),
-          ...(part.data !== undefined ? { dataBase64: await blobBase64(exportBlob(part.data)) } : { textValue: String(part.value ?? '') }),
+          ...(part.dataPath !== undefined ? { dataPath: dataPath(part.dataPath), dataScope: dataScope(part.dataScope) }
+            : part.data !== undefined ? { dataBase64: await blobBase64(exportBlob(part.data)) } : { textValue: String(part.value ?? '') }),
         })))
       } else if (options.json !== undefined) {
         wire.bodyText = JSON.stringify(options.json)
@@ -1425,6 +1530,34 @@ class PluginRuntime {
       if (Object.keys(headers).length) wire.headers = headers
       return wire
     }
+    /** One data call, ended when the plugin is unloaded. `read` runs while the call can still be ended. */
+    const dataCall = async <T>(method: string, url: string, options: { body?: BodyInit; headers?: Record<string, string> },
+      read: (response: Response) => T | Promise<T>): Promise<T> => {
+      const controller = new AbortController()
+      const untrack = this.track(instance, () => controller.abort())
+      try {
+        return await read(await ioFetch(token, method, url, { ...options, signal: controller.signal }))
+      } finally {
+        instance.disposers.delete(untrack)
+      }
+    }
+    const readRange = async (scope: DataScope, path: string, offset?: number, length?: number) => {
+      if (length === 0) return new Uint8Array(0)
+      const ranged = offset !== undefined || length !== undefined
+      const start = offset ?? 0
+      const headers = ranged ? { Range: 'bytes=' + start + '-' + (length === undefined ? '' : start + length - 1) } : undefined
+      try {
+        return await dataCall('GET', dataUrl(scope, path), { headers }, async response => new Uint8Array(await response.arrayBuffer()))
+      } catch (cause) {
+        // Reading past the end of a file gives no bytes, as with any file.
+        if (cause instanceof PluginNetError && cause.status === 416) return new Uint8Array(0)
+        throw cause
+      }
+    }
+    const writeWhole = (scope: DataScope, path: string, body: Uint8Array | Blob) =>
+      dataCall('PUT', dataUrl(scope, path), { body: body as BodyInit, headers: { 'Content-Type': 'application/octet-stream' } },
+        async response => ({ ...((await response.json()) as { entry: DataEntry }).entry }))
+    const entryOf = (entry: DataEntry): DataEntry => ({ path: entry.path, isDir: entry.isDir, size: entry.size, modifiedAt: entry.modifiedAt })
 
     const api = {
       hooks: {
@@ -1785,7 +1918,146 @@ class PluginRuntime {
           return this.track(instance, () => { instance.settingsListeners.delete(listener) })
         },
       },
+      data: {
+        readText: async (path: string, options?: { scope?: DataScope }) =>
+          new TextDecoder().decode(await readRange(dataScope(options?.scope), dataPath(path))),
+        readBytes: async (path: string, options?: { scope?: DataScope; offset?: number; length?: number }) =>
+          readRange(dataScope(options?.scope), dataPath(path), wholeNumber(options?.offset, 'offset'), wholeNumber(options?.length, 'length')),
+        writeText: async (path: string, content: string, options?: { scope?: DataScope }) => {
+          if (typeof content !== 'string') throw new TypeError('writeText takes a string.')
+          return writeWhole(dataScope(options?.scope), dataPath(path), new TextEncoder().encode(content))
+        },
+        writeBytes: async (path: string, data: Uint8Array | ArrayBuffer | Blob, options?: { scope?: DataScope }) =>
+          writeWhole(dataScope(options?.scope), dataPath(path), data instanceof Blob ? data : dataBytes(data)),
+        readStream: async (path: string, options?: { scope?: DataScope; offset?: number; length?: number; chunkSize?: number }) => {
+          const scope = dataScope(options?.scope)
+          const name = dataPath(path)
+          const entry = await pluginHost.DataStat(token, scope, name)
+          if (!entry || entry.isDir) throw new PluginNetError('the file does not exist', 'not_found', 404)
+          let position = Math.min(wholeNumber(options?.offset, 'offset') ?? 0, entry.size)
+          const length = wholeNumber(options?.length, 'length')
+          const end = length === undefined ? entry.size : Math.min(entry.size, position + length)
+          const step = Math.min(maxDataChunkBytes, Math.max(minDataChunkBytes, wholeNumber(options?.chunkSize, 'chunkSize') ?? dataChunkBytes))
+          return new ReadableStream<Uint8Array>({
+            // One piece per pull, so a slow reader holds one piece in memory.
+            pull: async controller => {
+              if (position >= end) return controller.close()
+              const chunk = await readRange(scope, name, position, Math.min(step, end - position))
+              if (!chunk.length) return controller.close()
+              position += chunk.length
+              controller.enqueue(chunk)
+            },
+          }, { highWaterMark: 0 })
+        },
+        writeStream: async (path: string, options?: { scope?: DataScope; expectedSha256?: string }) => {
+          const scope = dataScope(options?.scope)
+          const target = dataUrl(scope, dataPath(path))
+          const checksum = options?.expectedSha256 === undefined ? '' : requireText(options.expectedSha256, 'expectedSha256', 64)
+          const uploadId = await dataCall('POST', target + '?upload=start', {},
+            async response => String(((await response.json()) as { uploadId: string }).uploadId))
+          const upload = '?upload=' + encodeURIComponent(uploadId)
+          let sent = 0
+          let waiting: Uint8Array[] = []
+          let waitingBytes = 0
+          let ended = false
+          // A webview cannot stream one request body, so the pieces go out as they fill.
+          const flush = async () => {
+            if (!waitingBytes) return
+            const body = new Uint8Array(waitingBytes)
+            let at = 0
+            for (const part of waiting) { body.set(part, at); at += part.length }
+            waiting = []
+            waitingBytes = 0
+            await dataCall('PUT', target + upload + '&offset=' + sent, { body: body as BodyInit,
+              headers: { 'Content-Type': 'application/octet-stream' } }, () => undefined)
+            sent += body.length
+          }
+          const drop = () => {
+            if (ended) return
+            ended = true
+            waiting = []
+            void ioFetch(token, 'DELETE', target + upload).catch(() => undefined)
+          }
+          const untrack = this.track(instance, drop)
+          const finish = () => { ended = true; instance.disposers.delete(untrack) }
+          return new WritableStream<Uint8Array | ArrayBuffer>({
+            write: async chunk => {
+              // A copy, since the writer may reuse its buffer.
+              const bytes = dataBytes(chunk).slice()
+              waiting.push(bytes)
+              waitingBytes += bytes.length
+              try {
+                if (waitingBytes >= dataChunkBytes) await flush()
+              } catch (cause) {
+                finish()
+                throw cause
+              }
+            },
+            close: async () => {
+              try {
+                await flush()
+                await dataCall('POST', target + upload + (checksum && '&sha256=' + encodeURIComponent(checksum)), {}, () => undefined)
+              } catch (cause) {
+                drop()
+                throw cause
+              } finally {
+                finish()
+              }
+            },
+            abort: () => { drop(); finish() },
+          })
+        },
+        stat: async (path: string, options?: { scope?: DataScope }) => {
+          const entry = await pluginHost.DataStat(token, dataScope(options?.scope), dataPath(path))
+          return entry ? entryOf(entry) : null
+        },
+        list: async (dir?: string, options?: { scope?: DataScope; recursive?: boolean }) =>
+          ((await pluginHost.DataList(token, dataScope(options?.scope), dataPath(dir, true), options?.recursive === true)) ?? []).map(entryOf),
+        mkdir: async (dir: string, options?: { scope?: DataScope }) =>
+          pluginHost.DataMkdir(token, dataScope(options?.scope), dataPath(dir)),
+        delete: async (path: string, options?: { scope?: DataScope; recursive?: boolean }) =>
+          pluginHost.DataRemove(token, dataScope(options?.scope), dataPath(path), options?.recursive === true),
+        rename: async (from: string, to: string, options?: { scope?: DataScope }) =>
+          pluginHost.DataRename(token, dataScope(options?.scope), dataPath(from), dataPath(to)),
+        usage: async (options?: { scope?: DataScope }) => {
+          const usage = await pluginHost.DataUsage(token, dataScope(options?.scope))
+          return { usedBytes: usage.usedBytes, quotaBytes: usage.quotaBytes, fileCount: usage.fileCount }
+        },
+      },
       net: {
+        downloadToData: async (options: DownloadToDataOptions): Promise<DownloadToDataResult> => {
+          if (!plugin.permissions?.includes('storage')) throw permissionError(id, 'storage', 'net.downloadToData')
+          const scope = dataScope(options?.scope)
+          const path = dataPath(options?.path)
+          const onProgress = options.onProgress === undefined ? undefined : requireFunction(options.onProgress, 'onProgress')
+          const call = outbound(options.signal)
+          try {
+            const wire = { ...(await wireRequest({ url: options.url, method: options.method, headers: options.headers,
+              timeoutMs: options.timeoutMs, followRedirects: options.followRedirects }, call.requestId)), scope, path,
+            ...(options.expectedSha256 !== undefined && { expectedSha256: requireText(options.expectedSha256, 'expectedSha256', 64) }) }
+            const response = await ioFetch(token, 'POST', ioOrigin + 'net/download',
+              { body: JSON.stringify(wire), headers: { 'Content-Type': 'application/json' }, signal: call.signal })
+            for await (const event of jsonLines(response)) {
+              if (event.type === 'progress' && onProgress) {
+                try {
+                  onProgress({ received: Number(event.received) || 0, total: Number(event.total) || 0 })
+                } catch (cause) {
+                  this.note(id, 'Download progress: ' + message(cause))
+                }
+              } else if (event.type === 'done') {
+                return { path: String(event.path ?? path), scope, size: Number(event.size) || 0, sha256: String(event.sha256 ?? ''),
+                  status: Number(event.status) || 0, url: String(event.url ?? options.url) }
+              } else if (event.type === 'error') {
+                if (event.code === 'aborted') throw new DOMException('The request was aborted.', 'AbortError')
+                throw new PluginNetError(String(event.message ?? 'The download failed.'), String(event.code ?? 'network'), 0)
+              }
+            }
+            if (call.signal.aborted) throw new DOMException('The request was aborted.', 'AbortError')
+            throw new PluginNetError('The download was interrupted.', 'network', 0)
+          } finally {
+            call.done()
+          }
+        },
         request: async (options: NetRequestOptions): Promise<NetResponse> => {
           const call = outbound(options?.signal)
           try {
