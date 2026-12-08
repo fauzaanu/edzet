@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
 import {
-  batchScope, createChangeBatcher, fullScope, isFullScope, mergeChanges, operationScope, replaceFolderDocuments, unionScope,
+  batchScope, createChangeBatcher, fullScope, isFullScope, mergeChanges, mergeVersions, operationScope, replaceFolderDocuments, unionScope,
 } from '../src/lib/stores/changeBatch.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -87,6 +87,10 @@ test('reloaded folder lists replace their part of the tree in sidebar order', ()
   assert.deepEqual(root.map(item => item.id), ['r9', 'b1', 'a1', 'a2'])
 })
 
+test('merged version maps keep the highest version of each entity', () => {
+  assert.deepEqual(mergeVersions({ a: 6, b: 1 }, undefined, { a: 4, b: 2, c: undefined }, null), { a: 6, b: 2 })
+})
+
 // ---- the store against a fake backend ----
 
 const ids = {}
@@ -115,9 +119,17 @@ const reply = {
   ListTemplates: () => [],
   ListStyles: () => [],
 }
+// A held call answers only once released, so a test can overlap refreshes.
+const held = new Map()
+const hold = name => {
+  let release
+  held.set(name, new Promise(resolve => { release = resolve }))
+  return () => { held.delete(name); release() }
+}
 globalThis.__edzetCall = async (id, ...args) => {
   const name = ids[id]
   backend.calls.push(name ?? 'unknown:' + id)
+  await held.get(name)
   return name ? reply[name](...args) : []
 }
 globalThis.__edzetListen = listener => { backend.listeners.push(listener); return () => undefined }
@@ -266,6 +278,77 @@ test('a mutation followed by its own refresh does not reload twice', async () =>
   await refreshing
   await settle()
   assert.equal(count('ListProjectDocuments'), 2)
+})
+
+const remoteSave = (id, version, body) => {
+  backend.documents = backend.documents.map(item => item.id === id ? { ...item, version, body } : item)
+}
+
+test('the open document reloads without waiting for the sidebar lists', async () => {
+  await studio.selectDocument('a1')
+  const version = editor.draft.document.version + 1
+  remoteSave('a1', version, 'before the lists')
+  const release = hold('ListDocuments')
+  emit({ operation: 'update_document', documentIds: ['a1'], entityIds: ['a1'], versions: { a1: version } })
+  await settle()
+  assert.equal(editor.draft.document.body, 'before the lists')
+  release()
+  await settle()
+})
+
+test('a superseded refresh hands its documents and versions to the one replacing it', async () => {
+  await studio.selectDocument('a1')
+  await editor.listRevisions()
+  backend.calls.length = 0
+  const version = editor.draft.document.version + 1
+  remoteSave('a1', version, 'superseded but kept')
+  const release = hold('ListDocuments')
+  const first = studio.refresh({ documentIds: ['a1'], versions: { a1: version } }, operationScope('update_document', true))
+  const second = studio.refresh({ documentIds: [], versions: {} }, operationScope('import_media', false))
+  release()
+  assert.equal(await first, false)
+  assert.equal(await second, true)
+  assert.equal(editor.draft.document.body, 'superseded but kept')
+  assert.equal(count('ListDocuments'), 2, 'the replacement reloads the same folder')
+  assert.equal(count('ListRevisions'), 1)
+})
+
+test('events covered by a full refresh still reload a newer open document', async () => {
+  await studio.selectDocument('a1')
+  backend.calls.length = 0
+  // The full refresh is still reading when the save lands and its event flushes.
+  const release = hold('ListProjectDocuments')
+  emit({ operation: 'update_document', documentIds: ['a1'], entityIds: ['a1'], versions: {} })
+  const refreshing = studio.refresh()
+  const version = editor.draft.document.version + 1
+  remoteSave('a1', version, 'newer than the refresh')
+  emit({ operation: 'update_document', documentIds: ['a1'], entityIds: ['a1'], versions: { a1: version } })
+  await settle()
+  assert.equal(editor.draft.document.body, 'newer than the refresh')
+  release()
+  await refreshing
+  await settle()
+})
+
+test('a refresh records its start before it reads anything', () => {
+  const store = read('../src/lib/stores/workspace.svelte.ts')
+  const refresh = store.slice(store.indexOf('\n  refresh('), store.indexOf('private async load('))
+  assert.ok(refresh.indexOf('performance.now()') < refresh.indexOf('this.load('))
+})
+
+test('media changes bump the media revision, other changes do not', async () => {
+  const start = studio.mediaRevision
+  emit({ operation: 'import_media' })
+  await settle()
+  assert.equal(studio.mediaRevision, start + 1)
+  emit({ operation: 'delete_media' })
+  await settle()
+  assert.equal(studio.mediaRevision, start + 2)
+  emit({ operation: 'update_style', entityIds: ['s1'] })
+  await settle()
+  assert.equal(studio.mediaRevision, start + 2)
+  studio.bumpMediaRevision()
+  assert.equal(studio.mediaRevision, start + 3)
 })
 
 test('the callers that mutate still refresh, and selectDocument no longer does', () => {

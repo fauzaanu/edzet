@@ -3,7 +3,7 @@ import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type StyleProfile, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
-import { batchScope, createChangeBatcher, fullScope, isFullScope, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
+import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
 import { editor } from './editor.svelte'
 import { presence } from './presence.svelte'
 import { settings } from './settings.svelte'
@@ -27,11 +27,13 @@ class Workspace {
   switching = $state(false)
   error = $state('')
   importError = $state('')
+  /** Counts vault media changes, so open views can reload images. */
+  mediaRevision = $state(0)
   private refreshId = 0
   /** The vault plugins were last told about, so switching away can say it closed. */
   private openVault: { path: string; name: string; projectId: string } | null = null
   /** What the refresh in flight reloads. A refresh that replaces it reloads that too. */
-  private inFlight: { scope: RefreshScope; documentIds: string[] } | null = null
+  private inFlight: { scope: RefreshScope; documentIds: string[]; versions: Record<string, number> } | null = null
   /** The latest full refresh: when it started and whether it was applied. */
   private fullRefresh: { started: number; applied: Promise<boolean> } | null = null
 
@@ -47,7 +49,18 @@ class Workspace {
     }
   }
 
+  bumpMediaRevision() {
+    this.mediaRevision++
+  }
+
   private async applyChanges(batch: ChangeBatch) {
+    if (batch.operations.includes('import_media') || batch.operations.includes('delete_media')) this.bumpMediaRevision()
+    // The open document reloads at once, without waiting for the sidebar lists.
+    const active = this.document
+    if (active && (batch.documentIds.includes(active.id) || batch.versions[active.id] !== undefined)) {
+      void editor.reconcile(active.id, batch.versions[active.id], active.projectId)
+        .catch(cause => { this.error = errorMessage(cause) })
+    }
     if (batch.operations.includes('update_settings') || batch.entityIds.some(id => settings.has(id))) {
       void settings.load()
     }
@@ -68,15 +81,19 @@ class Workspace {
   refresh(change?: Change, scope: RefreshScope = fullScope): Promise<boolean> {
     // The newest refresh replaces one in flight, so it also loads what that one would have.
     const documentIds = [...new Set([...(change?.documentIds ?? []), ...(this.inFlight?.documentIds ?? [])])]
+    const versions = mergeVersions(this.inFlight?.versions, change?.versions)
     if (this.inFlight) scope = unionScope(scope, this.inFlight.scope)
     if (!this.folder) scope = fullScope
-    this.inFlight = { scope, documentIds }
-    const applied = this.load(++this.refreshId, scope, documentIds, change)
-    if (isFullScope(scope)) this.fullRefresh = { started: performance.now(), applied }
+    this.inFlight = { scope, documentIds, versions }
+    // Taken before load starts reading: only earlier events are surely covered.
+    const started = performance.now()
+    const applied = this.load(++this.refreshId, scope, { documentIds, versions })
+    if (isFullScope(scope)) this.fullRefresh = { started, applied }
     return applied
   }
 
-  private async load(request: number, scope: RefreshScope, documentIds: string[], change?: Change): Promise<boolean> {
+  private async load(request: number, scope: RefreshScope, change: Change): Promise<boolean> {
+    const documentIds = change.documentIds ?? []
     try {
       let folder = this.folder
       let recent: string[] | null = null, cards: FolderCard[] | null = null
@@ -113,8 +130,8 @@ class Workspace {
       const active = this.document
       if (!tree || !active || active.projectId !== projectId) return true
       const visible = this.documents.find(item => item.id === active.id)
-      await editor.reconcile(active.id, visible && Math.max(visible.version, change?.versions?.[active.id] ?? 0), projectId)
-      if (request !== this.refreshId) return true
+      await editor.reconcile(active.id, visible && Math.max(visible.version, change.versions?.[active.id] ?? 0), projectId)
+      // Even when superseded by now: the newer refresh no longer knows these documents.
       await this.refreshRevisions(change)
       return true
     } catch (cause) {

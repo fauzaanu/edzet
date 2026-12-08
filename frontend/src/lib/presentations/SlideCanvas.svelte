@@ -4,8 +4,10 @@
   import type { DeckEditor } from './editor.svelte'
   import { ensureSlideCSS, renderSlide } from './render'
 
-  let { editor, width, disabled = false, ontextarea }: {
+  let { editor, width, disabled = false, ontextarea, mediaVersion = 0 }: {
     editor: DeckEditor
+    /** Changes when vault media changes so images reload. */
+    mediaVersion?: number
     width: number
     disabled?: boolean
     /** Reports the text field of the element being typed in, for the format bar. */
@@ -39,7 +41,7 @@
   const scale = $derived(Math.max(0.05, width / size[0]))
   // Resolved against the view's deck, so master editing sees the master's own geometry.
   const elements = $derived(view ? resolved(view.deck, view.slide) : [])
-  const markup = $derived(view ? renderSlide(view.deck, view.slide, { media: 'live', ids: true }) : '')
+  const markup = $derived(view ? renderSlide(view.deck, view.slide, { media: 'live', ids: true, mediaVersion }) : '')
   const selected = $derived(elements.find(el => el.id === editor.selected && !el.master))
   const editingElement = $derived(elements.find(el => el.id === editing))
 

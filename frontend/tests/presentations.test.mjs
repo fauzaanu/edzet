@@ -332,3 +332,29 @@ test('Home shows one relative timestamp', async () => {
   assert.equal(greeting(new Date(2026, 5, 15, 14).getTime()), 'Good afternoon')
   assert.equal(greeting(new Date(2026, 5, 15, 22).getTime()), 'Good evening')
 })
+
+test('an outside reload shows a new image, keeps the slide and drops a vanished selection', () => {
+  const editor = new DeckEditor(() => undefined)
+  editor.load('d1', golden)
+  editor.current = 1
+  const old = editor.slide.elements[0]?.id ?? 'gone'
+  editor.selected = old
+  const d = deck.parse(golden)
+  d.slides[1].elements = [{ id: 'img1', type: 'image', src: 'assets/photo.png', x: 0, y: 0, w: 100, h: 100 }]
+  editor.load('d1', deck.serialize(d))
+  assert.equal(editor.current, 1)
+  assert.ok(editor.deck.slides[1].elements.some(el => el.id === 'img1' && el.type === 'image'))
+  assert.equal(editor.selected, null)
+})
+
+test('slide images bust the media cache only when a media version is set', () => {
+  const d = { settings: deck.defaultSettings(), slides: [] }
+  const slide = deck.newSlide(d, 'title-content')
+  slide.elements.push({ id: 'img', type: 'image', src: 'assets/photo.png', x: 0, y: 0, w: 100, h: 100 })
+  d.slides.push(slide)
+  const plain = render.renderSlide(d, slide, { media: 'static' })
+  assert.match(plain, /src="[^"]*\/edzet-media\/[^"?]*photo\.png"/)
+  assert.doesNotMatch(render.renderSlide(d, slide, { media: 'static', mediaVersion: 0 }), /v=/)
+  assert.match(render.renderSlide(d, slide, { media: 'static', mediaVersion: 3 }), /photo\.png\?v=3"/)
+  assert.doesNotMatch(render.printDocument(d, 'Deck', { mode: 'slides' }), /\?v=/)
+})

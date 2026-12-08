@@ -13,6 +13,8 @@ export interface RenderOptions {
   mediaURL?: (src: string) => string | undefined
   /** Adds data-element ids so the editor can find drawn elements. */
   ids?: boolean
+  /** Busts cached loads of vault media after the vault's media changes. Ignored with a custom mediaURL. */
+  mediaVersion?: number
 }
 
 const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -76,7 +78,10 @@ function elementHTML(deck: Deck, el: ResolvedElement, options: RenderOptions) {
   const fill = safeColor(el.style?.fill)
   const stroke = safeColor(el.style?.stroke)
   const strokeWidth = Math.max(0, num(el.style?.strokeWidth, 0))
-  const mediaURL = options.mediaURL ?? defaultMediaURL
+  const version = options.mediaVersion ?? 0
+  const mediaURL = options.mediaURL ?? (version > 0
+    ? (src: string) => { const url = defaultMediaURL(src); return url ? `${url}${url.includes('?') ? '&' : '?'}v=${version}` : url }
+    : defaultMediaURL)
   switch (el.type) {
     case 'image': {
       const url = el.src ? mediaURL(el.src) : undefined

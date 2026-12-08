@@ -1,8 +1,11 @@
 import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
+import { callTarget } from '../ai/presence'
 import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
 import { hooks } from '../plugins/core.svelte'
+import { editor } from './editor.svelte'
 import { presence } from './presence.svelte'
+import { studio } from './workspace.svelte'
 
 export type Activity = { kind: 'thinking'; text: string } | {
   kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
@@ -59,6 +62,9 @@ class Assistant {
   /** What each run was started for, repeated in its lifecycle hooks. */
   private runInfo = new Map<string, Record<string, unknown>>()
   private discardedInlineRuns = new Set<string>()
+  /** Runs that finished a write tool, and runs that generated an image. */
+  private wroteRuns = new Set<string>()
+  private imageRuns = new Set<string>()
   private syncs = new Map<string, Promise<void>>()
   private modelRequests = new Map<HarnessId, Promise<void>>()
 
@@ -298,6 +304,7 @@ class Assistant {
       if (event.toolName !== 'image_generation') {
         presence.observe(run.id, { callId: event.callId, toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
       }
+      if (event.status === 'Done') this.written(run.id, event.toolName, event.arguments ?? '')
       if (previous?.kind === 'mcp') {
         previous.status = event.status
         // An image reports its saved path only when it finishes.
@@ -310,9 +317,34 @@ class Assistant {
     }
   }
 
+  // The vault watcher stays silent about the app's own writes, so a delayed or
+  // missed workspace:changed would leave the open views stale: reload them here too.
+  private written(runId: string, toolName: string, args: string) {
+    if (toolName === 'image_generation') {
+      this.imageRuns.add(runId)
+      studio.bumpMediaRevision()
+      return
+    }
+    const target = callTarget(toolName, args)
+    if (target.mode !== 'write') return
+    this.wroteRuns.add(runId)
+    const open = editor.draft?.document.id
+    if (!target.documents.length || target.documents.some(document => document.id === open)) this.reloadOpen()
+  }
+
+  private reloadOpen() {
+    const open = editor.draft?.document
+    // Best effort: workspace:changed reports a failing read.
+    if (open) void editor.reconcile(open.id, undefined, open.projectId).catch(() => undefined)
+  }
+
   private finish(run: LiveRun) {
     run.settled = true
     presence.end(run.id)
+    const wrote = this.wroteRuns.delete(run.id)
+    const generated = this.imageRuns.delete(run.id)
+    if (wrote || generated) this.reloadOpen()
+    if (generated) studio.bumpMediaRevision()
     const info = this.runInfo.get(run.id)
     this.runInfo.delete(run.id)
     const ended = { runId: run.id, ...info, status: run.status, error: run.error }

@@ -28,15 +28,24 @@ const union = (into: string[], more?: string[] | null) => {
   for (const id of more ?? []) if (!into.includes(id)) into.push(id)
 }
 
+/** Merges two version maps, keeping the highest version of each entity. */
+export function mergeVersions(...maps: (WorkspaceChange['versions'] | undefined)[]): Record<string, number> {
+  const merged: Record<string, number> = {}
+  for (const map of maps) {
+    for (const [id, version] of Object.entries(map ?? {})) {
+      if (version !== undefined) merged[id] = Math.max(merged[id] ?? 0, version)
+    }
+  }
+  return merged
+}
+
 export function mergeChanges(batch: ChangeBatch | null, change: WorkspaceChange, receivedAt: number): ChangeBatch {
   const merged: ChangeBatch = batch ?? { operation: change.operation, operations: [], projectIds: [], documentIds: [], entityIds: [], versions: {}, receivedAt }
   union(merged.operations, [change.operation])
   union(merged.projectIds, change.projectIds)
   union(merged.documentIds, change.documentIds)
   union(merged.entityIds, change.entityIds)
-  for (const [id, version] of Object.entries(change.versions ?? {})) {
-    if (version !== undefined) merged.versions[id] = Math.max(merged.versions[id] ?? 0, version)
-  }
+  merged.versions = mergeVersions(merged.versions, change.versions)
   merged.operation = merged.operations.length === 1 ? merged.operations[0] : 'batch'
   merged.receivedAt = Math.max(merged.receivedAt, receivedAt)
   return merged

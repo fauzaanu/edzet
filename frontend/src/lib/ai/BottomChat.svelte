@@ -472,6 +472,11 @@
         thread.error = editor.error || 'Save the document before starting a chat turn.'
         return
       }
+      // A vault chat can still write the open document: save clean pending edits first.
+      if (!target.documentId && editor.draft) {
+        await editor.flush()
+        if (key !== storageKey) return
+      }
       const text = thread.text.trim()
       const contexts = $state.snapshot(thread.contexts ?? [])
       const message = contexts.length

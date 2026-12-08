@@ -33,14 +33,12 @@ class Editor {
 
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined
-  private generation = 0
 
   private load(draft: Draft | null) {
     this.saved = draft
     this.draft = structuredClone(draft)
     this.conflict = false
     this.error = ''
-    this.generation++
   }
 
   async open(id: string | null) {
@@ -161,23 +159,26 @@ class Editor {
     return this.pending
   }
 
-  async reconcile(id: string, listedVersion?: number, projectId?: string) {
-    if (this.draft?.document.id !== id) return
-    await this.pending
-    const base = this.saved
-    const generation = this.generation
-    if (!base || base.document.id !== id) return
-    if (listedVersion !== undefined && listedVersion <= base.document.version) return
-    const saved = await this.review()
-    const remote = projectId && saved?.document.projectId !== projectId ? null : saved
-    if (generation !== this.generation) return
-    if (base !== this.saved || this.pending) {
-      await this.reconcile(id, listedVersion, projectId)
+  /**
+   * Brings the open document up to the saved one, never over unsaved edits.
+   * Calls may overlap: one whose base was replaced while it read (an earlier
+   * reload, a save, or another document) reads again instead of giving up, so
+   * a newer version is never dropped.
+   */
+  async reconcile(id: string, listedVersion?: number, projectId?: string): Promise<void> {
+    while (this.draft?.document.id === id) {
+      await this.pending
+      const base = this.saved
+      if (!base || base.document.id !== id) return
+      if (listedVersion !== undefined && listedVersion <= base.document.version) return
+      const saved = await this.review()
+      if (base !== this.saved || this.pending) continue
+      const remote = projectId && saved?.document.projectId !== projectId ? null : saved
+      if (remote && remote.document.version <= base.document.version) return
+      if (this.dirty || this.conflict || this.inlinePaused) this.conflict = true
+      else this.load(remote)
       return
     }
-    if (remote && remote.document.version <= base.document.version) return
-    if (this.dirty || this.conflict || this.inlinePaused) this.conflict = true
-    else this.load(remote)
   }
 
   async review() {

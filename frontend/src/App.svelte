@@ -564,6 +564,7 @@
                     {#key document.id}
                       {#if deckView.component}
                         <deckView.component {document} disabled={editor.locked || studio.switching || aiLocked}
+                          onreview={() => { panel = 'conflict' }} mediaVersion={studio.mediaRevision}
                           onsetup={openSetup} onexported={(file: { path: string; filename: string }) => { exported = file }} />
                       {/if}
                     {/key}

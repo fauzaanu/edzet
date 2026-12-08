@@ -2,7 +2,7 @@
   import { dimensions, type Deck, type Slide } from './deck'
   import { ensureSlideCSS, renderSlide, type MediaMode } from './render'
 
-  let { deck, slide, width, media = 'static', ids = false, label }: {
+  let { deck, slide, width, media = 'static', ids = false, label, mediaVersion = 0 }: {
     deck: Deck
     slide: Slide
     /** Rendered width in CSS pixels; the slide scales to fit. */
@@ -10,12 +10,14 @@
     media?: MediaMode
     ids?: boolean
     label?: string
+    /** Changes when vault media changes so images reload. */
+    mediaVersion?: number
   } = $props()
 
   ensureSlideCSS()
   const size = $derived(dimensions(deck.settings.size))
   const scale = $derived(Math.max(0.01, width / size[0]))
-  const markup = $derived(renderSlide(deck, slide, { media, ids }))
+  const markup = $derived(renderSlide(deck, slide, { media, ids, mediaVersion }))
 </script>
 
 <div class="slide-view" role="img" aria-label={label} style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>

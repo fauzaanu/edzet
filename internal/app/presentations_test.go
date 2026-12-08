@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,5 +97,42 @@ func TestPresentationVaultRoundTrip(t *testing.T) {
 	}
 	if _, _, err := w.GetPresentation(ctx, note.ID); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("a note opened as a presentation: %v", err)
+	}
+}
+
+func TestEditPresentationPublishesChange(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var events []WorkspaceChangedEvent
+	w := NewWorkspace(db, EventPublisher(func(event WorkspaceChangedEvent) { events = append(events, event) }))
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := w.CreatePresentation(ctx, opened.Workspace.ID, nil, "Deck", presentations.Deck{Settings: presentations.DefaultSettings("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = nil
+	updated, _, err := w.EditPresentation(ctx, doc.ID, doc.Version, func(d *presentations.Deck) error {
+		slide := d.NewSlide(presentations.LayoutSection)
+		slide.SetPlaceholder("title", "Realtime")
+		_, err := d.Insert(slide, 0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("published %d events: %#v", len(events), events)
+	}
+	event := events[0]
+	if event.Operation != "update_document" || !slices.Contains(event.DocumentIDs, doc.ID) ||
+		updated.Version != doc.Version+1 || event.Versions[doc.ID] != updated.Version {
+		t.Fatalf("event for version %d: %#v", updated.Version, event)
 	}
 }

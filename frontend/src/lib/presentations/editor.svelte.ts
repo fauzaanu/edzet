@@ -64,6 +64,7 @@ export class DeckEditor {
       this.view = 'edit'
     }
     this.current = Math.max(0, Math.min(this.current, this.deck.slides.length - 1))
+    if (this.selected && !this.element) this.selected = null
     this.sync()
   }
 

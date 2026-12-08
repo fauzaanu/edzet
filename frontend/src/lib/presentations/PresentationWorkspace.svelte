@@ -31,9 +31,13 @@
   import SlideView from './SlideView.svelte'
   import type { PrintMode } from './render'
 
-  let { document: doc, disabled = false, onsetup, onexported }: {
+  let { document: doc, disabled = false, onsetup, onexported, onreview, mediaVersion = 0 }: {
     document: Document
     disabled?: boolean
+    /** Opens the conflict review for this presentation. */
+    onreview?: () => void
+    /** Changes when vault media changes so slide images reload. */
+    mediaVersion?: number
     onsetup: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
@@ -728,6 +732,12 @@
     {@render formatBar()}
   {/if}
 
+  {#if documentEditor.conflict}
+    <div class="deck-notice deck-conflict" role="alert">
+      <p dir="auto">This presentation changed outside this view. Live updates are paused until you review.</p>
+      <button type="button" onclick={() => onreview?.()} title="Compare your edits with the saved presentation">Review</button>
+    </div>
+  {/if}
   {#if notice || deckEditor.error}
     <p class="deck-notice" class:error={noticeFailed || !!deckEditor.error} role={noticeFailed || deckEditor.error ? 'alert' : 'status'} dir="auto">{deckEditor.error || notice}</p>
   {/if}
@@ -745,7 +755,7 @@
               ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
               onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
               <span class="number">{index + 1}</span>
-              <SlideView {deck} {slide} width={148} label={slideTitle(slide) || `Slide ${index + 1}`} />
+              <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
             </li>
           {/each}
         </ol>
@@ -756,7 +766,7 @@
           ondrop={dropOnCanvas}>
           {#if deckEditor.slide || deckEditor.master}
             <div class="canvas-frame" class:ai-glow={aiRuns.length > 0 || !!canvasGlow} data-ai={canvasGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
-              <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked}
+              <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked} {mediaVersion}
                 ontextarea={field => { textField = field }} />
             </div>
           {/if}
@@ -785,7 +795,7 @@
             ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
             onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') { deckEditor.go(index); deckEditor.view = 'edit' } }} ondblclick={() => { deckEditor.go(index); deckEditor.view = 'edit' }}
             oncontextmenu={event => slideMenu(event, index)}>
-            <SlideView {deck} {slide} width={232} label={slideTitle(slide) || `Slide ${index + 1}`} />
+            <SlideView {deck} {slide} width={232} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
             <span class="caption"><span class="number">{index + 1}</span><bdi dir="auto">{slideTitle(slide)}</bdi>{#if slide.hidden}<EyeOff size={12} aria-label="Hidden" />{/if}</span>
           </li>
         {/each}
@@ -1025,6 +1035,8 @@
   .master-banner button { display: inline-flex; align-items: center; gap: 4px; }
   .deck-notice { margin: 0; padding: 6px 14px; font-size: var(--fs-13); background: var(--paper); border-block-end: 1px solid var(--line); }
   .deck-notice.error { color: var(--danger); }
+  .deck-conflict { display: flex; align-items: center; gap: 12px; color: var(--danger); }
+  .deck-conflict p { margin: 0; flex: 1; }
   .format-bar input.font { inline-size: 9.5rem; }
   .format-bar input.size { inline-size: 4.2rem; }
   .format-bar input.alt { inline-size: 14rem; }
