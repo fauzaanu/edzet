@@ -1,15 +1,21 @@
 <script lang="ts">
   import {
-    BookOpen, Blocks, FolderKanban, FolderPlus, Gauge, Languages, PenLine, Icon, ListTree, MessageSquareQuote, Palette, Puzzle, RefreshCw, Search, ShieldAlert, Sparkles, Trash2, Type, Wrench,
+    BookOpen, Eye, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { errorMessage } from '../api/errors'
-  import { pluginService, SourceKind, type PluginInfo } from '../api/plugins'
+  import {
+    inspectPlugin, pinPluginRef, pluginService, previewPluginUpdate, readPluginFile, setVaultPluginEnabled, SourceKind, writePluginFile,
+    type PluginDetail, type PluginInfo, type SettingField, type SettingsScope, type UpdatePreview,
+  } from '../api/plugins'
   import { t } from '../i18n.svelte'
   import { hooks, hookState } from '../plugins/core.svelte'
-  import { plugins } from '../plugins/runtime.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { plugins, type ToolTestResult } from '../plugins/runtime.svelte'
   import { layout } from '../stores/layout.svelte'
+  import { studio } from '../stores/workspace.svelte'
+  import Modal from './Modal.svelte'
 
   type Tab = 'installed' | 'starters' | 'tools'
   let { onclose, onbuild }: { onclose: () => void; onbuild: () => void } = $props()
@@ -21,7 +27,7 @@
     installGitHub: 'Install GitHub',
     installHeading: 'Install from GitHub',
     addFolder: 'Add Folder',
-    reloadAll: 'Reload all plugins',
+    reloadAll: 'Reload every plugin in Edzet and the webview',
     cancel: 'Cancel',
     optional: 'Optional',
     refPlaceholder: 'main',
@@ -69,10 +75,16 @@
     ['path', { d: 'M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4' }],
     ['path', { d: 'M9 18c-4.51 2-5-2-7-2' }],
   ]
-  const glyphs = { callouts: MessageSquareQuote, 'editorial-theme': Type, 'reading-stats': Gauge, 'toc-generator': ListTree, 'html-design': Palette,
-    'dhivehi-thaana': Languages, 'plugin-builder': Blocks, 'workspace-organizer': FolderKanban, 'writing-assistant': PenLine } as const
-  const glyphOf = (plugin: PluginInfo) =>
-    glyphs[plugin.id as keyof typeof glyphs] ?? (plugin.source === SourceKind.SourceCustom ? Sparkles : Puzzle)
+  const glyphOf = (plugin: PluginInfo) => resolvePluginIcon(plugin.icon, plugin.source === SourceKind.SourceCustom ? 'Sparkles' : 'Puzzle')
+
+  /** Permissions that reach beyond reading: shown first and marked. */
+  const sensitive: Record<string, string> = {
+    network: 'Can reach the internet',
+    'workspace:write': 'Can create, change and delete documents',
+    'editor:write': 'Can change the open document',
+  }
+  const permissionsOf = (plugin: PluginInfo) => [...(plugin.permissions ?? [])]
+    .sort((a, b) => Number(b in sensitive) - Number(a in sensitive) || a.localeCompare(b))
 
   /** A calm, deterministic tile hue per plugin id, chosen from a curated palette. */
   const hues = [214, 262, 326, 22, 168, 142, 192, 288, 4, 44]
@@ -249,6 +261,258 @@
     return plugins.list.find(plugin => plugin.id === id)?.name ?? id
   }
 
+  // ---- Themes, reload and review ----
+
+  const themePacks = $derived(plugins.list.filter(plugin => plugin.kind === 'theme'))
+  const enabledThemes = $derived(plugins.themes())
+
+  function fullReload() {
+    void run('reload', () => plugins.fullReload())
+  }
+
+  function toggle(plugin: PluginInfo) {
+    // Plugins awaiting review open the inspector so permissions and files are seen first.
+    if (!plugin.enabled && plugin.pendingReview) return openInspector(plugin, 'files')
+    void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, !plugin.enabled))
+  }
+
+  // ---- Inspector ----
+
+  type InspectTab = 'overview' | 'settings' | 'files' | 'logs'
+  let inspectingId = $state('')
+  let inspectTab = $state<InspectTab>('overview')
+  let inspectError = $state('')
+  let detail = $state<PluginDetail | null>(null)
+  let filePath = $state('')
+  let fileText = $state('')
+  let fileOriginal = $state('')
+  let fileLoading = $state(false)
+  let settingsScope = $state<SettingsScope>('global')
+  let settingsValues = $state<Record<string, unknown>>({})
+  let resetArmed = $state(false)
+  let pinDraft = $state('')
+  const inspecting = $derived(plugins.list.find(plugin => plugin.id === inspectingId) ?? null)
+  const inventory = $derived.by(() => {
+    void hookState.revision
+    return inspecting ? plugins.inspect(inspecting.id) : null
+  })
+  const editable = $derived(!!detail?.editable && !!inspecting &&
+    (inspecting.source === SourceKind.SourceCustom || inspecting.source === SourceKind.SourceLocal) && !inspecting.vaultScope)
+  const inspectTabs = $derived([
+    { id: 'overview', label: 'Overview' },
+    ...(inspecting?.settingsSchema?.length || Object.keys(settingsValues).length ? [{ id: 'settings', label: 'Settings' }] : []),
+    { id: 'files', label: 'Files' },
+    { id: 'logs', label: 'Logs' },
+  ] as { id: InspectTab; label: string }[])
+
+  async function openInspector(plugin: PluginInfo, tab: InspectTab = 'overview') {
+    inspectingId = plugin.id
+    inspectTab = tab
+    inspectError = ''
+    detail = null
+    filePath = fileText = fileOriginal = ''
+    settingsScope = 'global'
+    settingsValues = {}
+    resetArmed = false
+    pinDraft = plugin.pinnedRef ?? ''
+    void loadSettings()
+    try {
+      detail = await inspectPlugin(plugin.id)
+      const first = detail.files?.find(file => file.path === 'edzet-plugin.json') ?? detail.files?.[0]
+      if (first && tab === 'files') await openFile(first.path)
+    } catch (cause) {
+      inspectError = errorMessage(cause)
+    }
+  }
+
+  function closeInspector() {
+    inspectingId = ''
+    detail = null
+  }
+
+  async function openFile(path: string) {
+    if (!inspectingId) return
+    filePath = path
+    fileLoading = true
+    inspectError = ''
+    try {
+      fileText = fileOriginal = await readPluginFile(inspectingId, path)
+    } catch (cause) {
+      fileText = fileOriginal = ''
+      inspectError = errorMessage(cause)
+    } finally {
+      fileLoading = false
+    }
+  }
+
+  async function saveFile() {
+    const id = inspectingId
+    if (!id || !filePath) return
+    const ok = await run(id, async () => {
+      await writePluginFile(id, filePath, fileText)
+      await plugins.fullReload(id)
+    })
+    if (ok) fileOriginal = fileText
+  }
+
+  async function confirmEnable() {
+    const id = inspectingId
+    if (!id) return
+    if (await run(id, () => pluginService.SetPluginEnabled(id, true))) inspectTab = 'overview'
+  }
+
+  async function loadSettings() {
+    const id = inspectingId
+    if (!id) return
+    try {
+      const values = await plugins.getSettings(id)
+      if (id === inspectingId) settingsValues = values
+    } catch (cause) {
+      inspectError = errorMessage(cause)
+    }
+  }
+
+  async function setting(field: SettingField, value: unknown) {
+    const id = inspectingId
+    if (!id) return
+    inspectError = ''
+    try {
+      await plugins.updateSettings(id, { [field.key]: value }, settingsScope)
+      await loadSettings()
+    } catch (cause) {
+      inspectError = errorMessage(cause)
+    }
+  }
+
+  async function resetSettings() {
+    if (!resetArmed) { resetArmed = true; return }
+    resetArmed = false
+    const id = inspectingId
+    try {
+      await plugins.resetSettings(id, settingsScope)
+      await loadSettings()
+    } catch (cause) {
+      inspectError = errorMessage(cause)
+    }
+  }
+
+  function vaultChoice(plugin: PluginInfo) {
+    return plugin.vaultOverride === true ? 'on' : plugin.vaultOverride === false ? 'off' : 'inherit'
+  }
+
+  function setVaultChoice(plugin: PluginInfo, choice: string) {
+    void run(plugin.id, () => setVaultPluginEnabled(plugin.id, choice === 'inherit' ? null : choice === 'on'))
+  }
+
+  function pin(plugin: PluginInfo, ref: string) {
+    void run(plugin.id, () => pinPluginRef(plugin.id, ref.trim()))
+  }
+
+  function inventoryRows() {
+    const info = inventory
+    if (!info) return []
+    const names = <T,>(items: T[], name: (item: T) => string) => items.map(name)
+    return [
+      { label: 'Hooks', items: info.hooks.map(hook => hook.name + ' (' + hook.kind + ')') },
+      { label: 'Commands', items: names(info.commands, item => item.name) },
+      { label: 'Slash commands', items: names(info.slashCommands, item => '/' + item.token) },
+      { label: 'Panels', items: names(info.panels, item => item.title || item.dockId) },
+      { label: 'Document views', items: names(info.documentViews, item => item.label) },
+      { label: 'Status items', items: names(info.statusItems, item => item.key.split(':').at(-1) ?? item.key) },
+      { label: 'Inline actions', items: names(info.inlineActions, item => item.label) },
+      { label: 'Menu items', items: names(info.contextMenuItems, item => item.label) },
+      { label: 'Block renderers', items: names(info.blockRenderers, item => item.language) },
+      { label: 'Importers', items: names(info.importers, item => item.label) },
+      { label: 'Publishers', items: names(info.publishers, item => item.label) },
+      { label: 'AI tools', items: names(info.tools, item => item.name) },
+      { label: 'Masthead buttons', items: names(info.mastheadButtons, item => item.label) },
+      { label: 'Export formats', items: names(info.exportFormats, item => item.label) },
+    ].filter(row => row.items.length)
+  }
+
+  const formatTime = (time: number) => new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+  // ---- Safe GitHub update ----
+
+  let preview = $state<{ plugin: PluginInfo; data: UpdatePreview } | null>(null)
+
+  function update(plugin: PluginInfo) {
+    if (plugin.source !== SourceKind.SourceGitHub) {
+      void run(plugin.id, () => pluginService.UpdatePlugin(plugin.id))
+      return
+    }
+    void run(plugin.id, async () => { preview = { plugin, data: await previewPluginUpdate(plugin.id) } })
+  }
+
+  async function applyUpdate() {
+    const target = preview
+    if (!target) return
+    if (await run(target.plugin.id, () => pluginService.UpdatePlugin(target.plugin.id))) preview = null
+  }
+
+  const short = (commit: string) => (commit || '').slice(0, 7)
+
+  // ---- Tool and command runner ----
+
+  let runnerTarget = $state('')
+  let runnerInput = $state('{}')
+  let runnerResult = $state<ToolTestResult | null>(null)
+  let runnerBusy = $state(false)
+  const runnerTool = $derived(plugins.aiTools.find(tool => 'tool:' + tool.key === runnerTarget) ?? null)
+  const runnerCommand = $derived(plugins.commands.find(command => 'cmd:' + command.key === runnerTarget) ?? null)
+
+  function skeleton(schema: Record<string, unknown> | null | undefined): unknown {
+    if (!schema || typeof schema !== 'object') return {}
+    if ('default' in schema) return schema.default
+    if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum[0]
+    switch (schema.type) {
+      case 'string': return ''
+      case 'number': case 'integer': return 0
+      case 'boolean': return false
+      case 'array': return []
+      case 'object': default: {
+        const properties = schema.properties
+        if (!properties || typeof properties !== 'object') return {}
+        return Object.fromEntries(Object.entries(properties as Record<string, Record<string, unknown>>)
+          .map(([name, spec]) => [name, skeleton(spec)]))
+      }
+    }
+  }
+
+  function chooseRunner(value: string) {
+    runnerTarget = value
+    runnerResult = null
+    const tool = plugins.aiTools.find(item => 'tool:' + item.key === value)
+    runnerInput = tool ? JSON.stringify(skeleton(tool.inputSchema as Record<string, unknown> | null) ?? {}, null, 2) : '{}'
+  }
+
+  async function runTarget() {
+    if (runnerBusy) return
+    runnerResult = null
+    if (runnerCommand) {
+      const started = performance.now()
+      const ok = plugins.runCommand(runnerCommand.key)
+      runnerResult = { ok, output: ok ? 'Command ran. Check the plugin log for any errors.' : '', error: ok ? '' : 'This command is not available.',
+        durationMs: Math.round(performance.now() - started) }
+      return
+    }
+    if (!runnerTool) return
+    let args: unknown
+    try {
+      args = JSON.parse(runnerInput || '{}')
+      if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Input must be a JSON object.')
+    } catch (cause) {
+      runnerResult = { ok: false, output: '', error: 'Invalid JSON: ' + errorMessage(cause), durationMs: 0 }
+      return
+    }
+    runnerBusy = true
+    try {
+      runnerResult = await plugins.testTool(runnerTool.pluginId, runnerTool.name, args as Record<string, unknown>)
+    } finally {
+      runnerBusy = false
+    }
+  }
+
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
     // Escape clears a filled search field first.
@@ -318,8 +582,18 @@
         <button class="secondary" type="button" title={t('pluginAddLocalTitle')} disabled={!!busy} onclick={addLocal}>
           <FolderPlus size={15} strokeWidth={1.75} />{copy.addFolder}
         </button>
+        {#if themePacks.length}
+          <label class="theme-pick" title="Theme pack that styles Edzet">
+            <span>Theme</span>
+            <select value={plugins.activeThemeId ?? ''} disabled={!enabledThemes.length}
+              onchange={event => plugins.setActiveTheme(event.currentTarget.value || null)}>
+              <option value="">None</option>
+              {#each enabledThemes as theme (theme.id)}<option value={theme.id}>{theme.theme?.label || theme.name}</option>{/each}
+            </select>
+          </label>
+        {/if}
         <button class="ghost icon reload" class:spinning={busy === 'reload'} type="button" title={copy.reloadAll} aria-label={copy.reloadAll}
-          disabled={!!busy || !reloadable} onclick={() => void run('reload', () => plugins.reloadAll())}>
+          disabled={!!busy || !reloadable} onclick={fullReload}>
           <RefreshCw size={16} strokeWidth={1.75} />
         </button>
       </div>
@@ -350,6 +624,37 @@
 
     <div id={titleId + '-panel'} class="panel" role="tabpanel" aria-labelledby={titleId + '-tab-' + tab}>
       {#if tab === 'tools'}
+        <div class="runner">
+          <div class="runner-row">
+            <select aria-label="Tool or command to run" value={runnerTarget} onchange={event => chooseRunner(event.currentTarget.value)}>
+              <option value="">Choose a tool or command</option>
+              {#if plugins.aiTools.length}
+                <optgroup label="AI tools">
+                  {#each plugins.aiTools as tool (tool.key)}<option value={'tool:' + tool.key}>{tool.name} · {pluginName(tool.pluginId)}</option>{/each}
+                </optgroup>
+              {/if}
+              {#if plugins.commands.length}
+                <optgroup label="Commands">
+                  {#each plugins.commands as command (command.key)}<option value={'cmd:' + command.key}>{command.name} · {pluginName(command.pluginId)}</option>{/each}
+                </optgroup>
+              {/if}
+            </select>
+            <button class="primary" type="button" disabled={!runnerTool && !runnerCommand || runnerBusy} onclick={() => void runTarget()}
+              title={runnerCommand ? 'Run this command now' : 'Run this tool with the input below'}>
+              <Play size={14} strokeWidth={1.75} />{runnerCommand ? 'Run Command' : 'Run Tool'}
+            </button>
+          </div>
+          {#if runnerTool}
+            <textarea class="code" bind:value={runnerInput} dir="ltr" spellcheck="false" rows="6" aria-label="Input as JSON"></textarea>
+          {/if}
+          {#if runnerResult}
+            <div class="result" role="status">
+              <p class="result-head">{runnerResult.ok ? 'Done' : 'Failed'}<span>{runnerResult.durationMs} ms</span></p>
+              {#if runnerResult.ok}<pre class="code" dir="ltr">{runnerResult.output}</pre>
+              {:else}<p class="problem" dir="auto">{runnerResult.error}</p>{/if}
+            </div>
+          {/if}
+        </div>
         {#if tools.length}
           <div class="table-scroll">
             <table class="tools">
@@ -395,12 +700,15 @@
               {@const Glyph = glyphOf(plugin)}
               <li class="row" aria-busy={busy === plugin.id}>
                 <span class="tile" style:--hue={hueOf(plugin.id)} aria-hidden="true">
-                  {#if github}<Icon iconNode={githubMark} size={18} strokeWidth={1.75} />{:else}<Glyph size={18} strokeWidth={1.75} />{/if}
+                  {#if github && !plugin.icon}<Icon iconNode={githubMark} size={18} strokeWidth={1.75} />{:else}<Glyph size={18} strokeWidth={1.75} />{/if}
                 </span>
                 <div class="body">
                   <div class="name">
                     <h2><bdi>{plugin.name}</bdi></h2>
                     {#if plugin.version}<span class="version" dir="ltr">{plugin.version}</span>{/if}
+                    {#if plugin.pendingReview}<span class="state review">Needs review</span>{/if}
+                    {#if plugin.vaultScope}<span class="state">This vault</span>{/if}
+                    {#if plugin.pinnedRef}<span class="state" title="Updates stay on this ref"><Pin size={11} strokeWidth={2} aria-hidden="true" />{plugin.pinnedRef}</span>{/if}
                     {#if state.tone !== 'on' && state.tone !== 'off'}
                       <span class="state {state.tone}" role="status">{state.label}</span>
                     {/if}
@@ -416,6 +724,15 @@
                         {plugin.skills.length === 1 ? 'Skill: ' + plugin.skills[0] : plugin.skills.length + ' skills'}
                       </span>
                     {/if}
+                    {#if plugin.permissions?.length}
+                      <span class="chips" aria-label="Permissions">
+                        {#each permissionsOf(plugin) as permission (permission)}
+                          <span class="pill chip perm" class:sensitive={permission in sensitive} title={sensitive[permission] ?? 'Permission: ' + permission}>
+                            {#if permission === 'network'}<Globe size={11} strokeWidth={2} aria-hidden="true" />{:else if permission in sensitive}<PenLine size={11} strokeWidth={2} aria-hidden="true" />{/if}{permission}
+                          </span>
+                        {/each}
+                      </span>
+                    {/if}
                     {#if adds.length}
                       <span class="chips" aria-label={t('pluginCapabilities')}>
                         {#each adds as item (item.label)}<span class="pill chip" title={item.title}>{item.label}</span>{/each}
@@ -425,10 +742,19 @@
                   {#if problem}<p class="problem" role="alert" dir="auto">{problem}</p>{/if}
                 </div>
                 <div class="side">
+                  {#if plugin.pendingReview && !plugin.enabled}
+                    <button class="secondary sm" type="button" disabled={!!busy} title="Read its permissions and files, then enable it"
+                      onclick={() => void openInspector(plugin, 'files')}>
+                      <ShieldCheck size={13} strokeWidth={1.75} />Review & Enable
+                    </button>
+                  {/if}
+                  <div class="row-actions" class:held={confirming === plugin.id}>
+                    <button class="ghost sm" type="button" title="Inspect status, settings, files and logs" onclick={() => void openInspector(plugin)}>
+                      <Eye size={13} strokeWidth={1.75} />Inspect
+                    </button>
                   {#if !bundled(plugin)}
-                    <div class="row-actions" class:held={confirming === plugin.id}>
                       <button class="ghost sm" type="button" disabled={!!busy} title={t(github ? 'pluginUpdateTitle' : 'pluginReloadTitle')}
-                        onclick={() => void run(plugin.id, () => pluginService.UpdatePlugin(plugin.id))}>
+                        onclick={() => update(plugin)}>
                         <RefreshCw size={13} strokeWidth={1.75} />{t(github ? 'pluginUpdate' : 'reload')}
                       </button>
                       <button class="ghost sm danger" class:confirm={confirming === plugin.id} type="button" disabled={!!busy}
@@ -436,12 +762,12 @@
                         onclick={() => remove(plugin)}>
                         <Trash2 size={13} strokeWidth={1.75} />{t(confirming === plugin.id ? 'pluginRemoveConfirm' : 'pluginRemove')}
                       </button>
-                    </div>
                   {/if}
+                  </div>
                   <button class="switch" type="button" role="switch" aria-checked={plugin.enabled} disabled={!!busy}
                     aria-label={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable') + ' ' + plugin.name}
                     title={t(plugin.enabled ? 'pluginDisable' : 'pluginEnable')}
-                    onclick={() => void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, !plugin.enabled))}></button>
+                    onclick={() => toggle(plugin)}></button>
                 </div>
               </li>
             {/each}
@@ -473,6 +799,199 @@
     </div>
   </div>
 </section>
+
+{#if inspecting}
+  {@const plugin = inspecting}
+  <Modal title={plugin.name} size="wide" onclose={closeInspector}>
+    <div class="inspector">
+      <div class="segments" role="tablist" aria-label="Inspector sections">
+        {#each inspectTabs as item (item.id)}
+          <button type="button" role="tab" aria-selected={inspectTab === item.id}
+            onclick={() => { inspectTab = item.id; if (item.id === 'files' && !filePath && detail?.files?.length) void openFile((detail.files.find(file => file.path === 'edzet-plugin.json') ?? detail.files[0]).path) }}>
+            {item.label}{#if item.id === 'logs' && plugins.logs[plugin.id]?.length}<span class="count">{plugins.logs[plugin.id].length}</span>{/if}
+          </button>
+        {/each}
+      </div>
+      {#if inspectError}<p class="alert" role="alert" dir="auto">{inspectError}</p>{/if}
+      {#if error && failed === plugin.id}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
+
+      {#if inspectTab === 'overview'}
+        <dl class="facts">
+          <dt>Status</dt><dd>{plugin.pendingReview ? 'Needs review' : stateOf(plugin).label}{problemOf(plugin) ? ' · ' + problemOf(plugin) : ''}</dd>
+          <dt>Version</dt><dd dir="ltr">{plugin.version || '—'}</dd>
+          <dt>API</dt><dd dir="ltr">v{plugin.apiVersion || 1}{plugin.minEdzetVersion ? ' · needs Edzet ' + plugin.minEdzetVersion : ''}</dd>
+          <dt>Source</dt><dd dir="ltr">{origin(plugin) || t(sourceLabels[plugin.source])}</dd>
+          {#if plugin.isolation === 'sandbox'}<dt>Isolation</dt><dd>Sandboxed</dd>{/if}
+          {#if inventory?.activationMs != null}<dt>Startup</dt><dd>{Math.round(inventory.activationMs)} ms</dd>{/if}
+          <dt>Needs</dt><dd dir="ltr">{plugin.dependencies?.length ? plugin.dependencies.join(', ') : 'Nothing else'}</dd>
+          <dt>Permissions</dt>
+          <dd>
+            {#if plugin.permissions?.length}
+              <ul class="perm-list">
+                {#each permissionsOf(plugin) as permission (permission)}
+                  <li class:sensitive={permission in sensitive}><code dir="ltr">{permission}</code>{#if sensitive[permission]}<span>{sensitive[permission]}</span>{/if}</li>
+                {/each}
+              </ul>
+            {:else}None declared{/if}
+          </dd>
+        </dl>
+        {#if plugin.warnings?.length}
+          <div class="warnings" role="note">
+            <strong>Manifest warnings</strong>
+            <ul>{#each plugin.warnings as warning (warning)}<li dir="auto">{warning}</li>{/each}</ul>
+          </div>
+        {/if}
+        {#if studio.folder && plugin.enabled !== undefined}
+          <label class="inline-field" title="Turn this plugin on or off for the open vault only">
+            <span>In this vault</span>
+            <select value={vaultChoice(plugin)} disabled={!!busy} onchange={event => setVaultChoice(plugin, event.currentTarget.value)}>
+              <option value="inherit">Follow global</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+        {/if}
+        {#if plugin.source === SourceKind.SourceGitHub}
+          <form class="inline-field" onsubmit={event => { event.preventDefault(); pin(plugin, pinDraft) }}>
+            <span>Pinned ref</span>
+            <input bind:value={pinDraft} dir="ltr" spellcheck="false" autocomplete="off" placeholder="Not pinned" maxlength="200" aria-label="Ref, tag or commit to pin" />
+            <button class="secondary sm" type="submit" disabled={!!busy} title="Keep updates on this ref, tag or commit">Pin ref</button>
+            {#if plugin.pinnedRef}<button class="ghost sm" type="button" disabled={!!busy} onclick={() => { pinDraft = ''; pin(plugin, '') }}>Unpin</button>{/if}
+          </form>
+        {/if}
+        <h3 class="sub">Registered now</h3>
+        {#if inventoryRows().length}
+          <dl class="facts">
+            {#each inventoryRows() as row (row.label)}<dt>{row.label}</dt><dd dir="auto">{row.items.join(', ')}</dd>{/each}
+          </dl>
+        {:else}
+          <p class="quiet">{plugin.enabled ? 'Nothing registered yet.' : 'Enable the plugin to see what it adds.'}</p>
+        {/if}
+
+      {:else if inspectTab === 'settings'}
+        <div class="settings">
+          {#if studio.folder}
+            <label class="inline-field">
+              <span>Save to</span>
+              <select bind:value={settingsScope} onchange={() => void loadSettings()}>
+                <option value="global">All vaults</option>
+                <option value="vault">This vault</option>
+              </select>
+            </label>
+          {/if}
+          {#each plugin.settingsSchema ?? [] as field (field.key)}
+            {@const value = settingsValues[field.key]}
+            <div class="setting">
+              <label for={'setting-' + field.key}>{field.label || field.key}</label>
+              {#if field.type === 'boolean'}
+                <input id={'setting-' + field.key} type="checkbox" checked={value === true} onchange={event => void setting(field, event.currentTarget.checked)} />
+              {:else if field.type === 'number'}
+                <input id={'setting-' + field.key} type="number" value={typeof value === 'number' ? value : ''} min={field.min ?? undefined} max={field.max ?? undefined}
+                  onchange={event => { const n = event.currentTarget.valueAsNumber; void setting(field, Number.isFinite(n) ? n : null) }} />
+              {:else if field.type === 'select'}
+                <select id={'setting-' + field.key} value={typeof value === 'string' ? value : ''} onchange={event => void setting(field, event.currentTarget.value)}>
+                  {#each field.options ?? [] as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
+                </select>
+              {:else if field.type === 'color'}
+                <input id={'setting-' + field.key} type="color" value={typeof value === 'string' ? value : '#000000'} onchange={event => void setting(field, event.currentTarget.value)} />
+              {:else if field.type === 'multiline'}
+                <textarea id={'setting-' + field.key} dir="auto" rows="4" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
+                  onchange={event => void setting(field, event.currentTarget.value)}></textarea>
+              {:else}
+                <input id={'setting-' + field.key} type="text" dir="auto" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
+                  onchange={event => void setting(field, event.currentTarget.value)} />
+              {/if}
+              {#if field.description}<p class="quiet" dir="auto">{field.description}</p>{/if}
+            </div>
+          {/each}
+          {#if !plugin.settingsSchema?.length}
+            <pre class="code" dir="ltr">{JSON.stringify(settingsValues, null, 2)}</pre>
+          {/if}
+          <div>
+            <button class="ghost sm danger" class:confirm={resetArmed} type="button" title="Clear the plugin's saved settings for this scope"
+              onclick={() => void resetSettings()}>
+              <Trash2 size={13} strokeWidth={1.75} />{resetArmed ? 'Confirm reset' : 'Reset Data'}
+            </button>
+          </div>
+        </div>
+
+      {:else if inspectTab === 'files'}
+        <div class="files">
+          <ul class="file-list" aria-label="Plugin files">
+            {#each detail?.files ?? [] as file (file.path)}
+              <li><button type="button" class="ghost sm" aria-current={file.path === filePath} dir="ltr" title={file.size + ' bytes'}
+                onclick={() => void openFile(file.path)}>{file.path}</button></li>
+            {:else}<li class="quiet">{detail ? 'No files' : 'Loading'}</li>{/each}
+          </ul>
+          <div class="file-body">
+            {#if fileLoading}<p class="quiet">Loading</p>
+            {:else if filePath && editable}
+              <textarea class="code editor" bind:value={fileText} dir="ltr" spellcheck="false" aria-label={'Edit ' + filePath}></textarea>
+            {:else if filePath}
+              <pre class="code viewer" dir="ltr">{fileText}</pre>
+            {:else}<p class="quiet">Choose a file to read it.</p>{/if}
+          </div>
+        </div>
+
+      {:else}
+        {#if plugins.logs[plugin.id]?.length}
+          <ol class="log">
+            {#each [...plugins.logs[plugin.id]].reverse() as entry, index (index)}
+              <li class={entry.level}>
+                <time>{formatTime(entry.time)}</time><span class="level">{entry.level}</span><span class="src" dir="auto">{entry.source}</span>
+                <span class="msg" dir="auto">{entry.message}</span>
+              </li>
+            {/each}
+          </ol>
+        {:else}<p class="quiet">No log entries yet.</p>{/if}
+      {/if}
+    </div>
+    {#snippet footer()}
+      {#if inspectTab === 'files' && editable && filePath}
+        <button class="primary" type="button" disabled={!!busy || fileText === fileOriginal} title="Save this file and reload the plugin"
+          onclick={() => void saveFile()}>Save & Reload</button>
+      {/if}
+      {#if plugin.pendingReview && !plugin.enabled}
+        <button class="primary" type="button" disabled={!!busy} title="I have reviewed this plugin; enable it" onclick={() => void confirmEnable()}>
+          <ShieldCheck size={14} strokeWidth={1.75} />Enable
+        </button>
+      {/if}
+      <button class="ghost" type="button" onclick={closeInspector}>Close</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if preview}
+  {@const data = preview.data}
+  <Modal title={'Update ' + preview.plugin.name} onclose={() => { preview = null }}>
+    <div class="update">
+      <p dir="ltr" class="refs">
+        <code>{data.currentRef || '—'} {short(data.currentCommit)}</code> → <code>{data.targetRef || '—'} {short(data.targetCommit)}</code>
+      </p>
+      {#if !data.hasUpdates}
+        <p class="quiet">Already up to date.</p>
+      {:else}
+        {#if data.commits?.length}
+          <h3 class="sub">Commits</h3>
+          <ul class="commits">
+            {#each data.commits as commit (commit.hash)}
+              <li><code dir="ltr">{short(commit.hash)}</code><span dir="auto">{commit.subject}</span>{#if commit.author}<span class="quiet">{commit.author}</span>{/if}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if data.changedFiles?.length}
+          <h3 class="sub">Changed files</h3>
+          <ul class="changed" dir="ltr">{#each data.changedFiles as file (file)}<li><code>{file}</code></li>{/each}</ul>
+        {/if}
+      {/if}
+      {#if error && failed === preview.plugin.id}<p class="alert" role="alert" dir="auto">{error}</p>{/if}
+    </div>
+    {#snippet footer()}
+      <button class="ghost" type="button" onclick={() => { preview = null }}>Cancel</button>
+      <button class="primary" type="button" disabled={!!busy || !data.hasUpdates} onclick={() => void applyUpdate()}>Apply Update</button>
+    {/snippet}
+  </Modal>
+{/if}
 
 <style>
   /* Full-screen studio on the app frame: no outer card, the page fills the window. */
@@ -785,6 +1304,66 @@
   }
   .empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
   .empty p { max-inline-size: 30rem; color: var(--muted); font-size: var(--fs-13); }
+
+  .theme-pick { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); }
+  .theme-pick select { block-size: var(--h-control); }
+  .state { display: inline-flex; align-items: center; gap: 3px; color: var(--quiet); }
+  .state.review { color: var(--ink); }
+  .perm { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono-font); font-size: 11px; color: var(--muted); }
+  .perm.sensitive { color: var(--ink); font-weight: 600; }
+  .side .secondary { gap: 5px; background: var(--surface); color: var(--ink); }
+
+  .runner { display: grid; gap: 8px; padding: 12px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
+  .runner-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .runner-row select { flex: 1 1 240px; min-inline-size: 0; block-size: var(--h-control); }
+  .code { margin: 0; font-family: var(--mono-font); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.code { max-block-size: 320px; overflow: auto; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface); }
+  .result { display: grid; gap: 6px; }
+  .result-head { display: flex; gap: 10px; font-size: var(--fs-13); font-weight: 600; }
+  .result-head span { color: var(--quiet); font-weight: 400; }
+
+  .inspector { display: grid; gap: 14px; padding-block-start: 4px; }
+  .inspector .segments { justify-self: start; }
+  .facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--fs-13); }
+  .facts dt { color: var(--quiet); }
+  .facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  .perm-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+  .perm-list li { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); }
+  .perm-list li.sensitive code { font-weight: 600; }
+  .perm-list code { color: var(--ink); font-family: var(--mono-font); font-size: 12px; }
+  .warnings { padding: 8px 11px; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-13); }
+  .warnings ul { margin: 4px 0 0; padding-inline-start: 18px; color: var(--muted); }
+  .inline-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--muted); }
+  .inline-field :is(select, input) { block-size: var(--h-control); }
+  .sub { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
+  .quiet { color: var(--quiet); font-size: var(--fs-13); }
+  .settings { display: grid; gap: 12px; }
+  .setting { display: grid; gap: 4px; font-size: var(--fs-13); }
+  .setting label { color: var(--muted); font-weight: 500; }
+  .settings .danger { color: var(--danger); }
+  .settings .confirm { background: var(--danger-tint); }
+  .files { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; min-block-size: 280px; }
+  .file-list { margin: 0; padding: 0; list-style: none; overflow: auto; max-block-size: 380px; }
+  .file-list button { inline-size: 100%; justify-content: flex-start; font-family: var(--mono-font); font-size: 12px; color: var(--muted); }
+  .file-list button[aria-current="true"] { background: var(--hover); color: var(--ink); }
+  .file-body { min-inline-size: 0; }
+  .viewer { max-block-size: 380px; }
+  .editor { inline-size: 100%; min-block-size: 360px; resize: vertical; }
+  .log { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; max-block-size: 400px; overflow: auto; }
+  .log li { display: grid; grid-template-columns: auto 44px minmax(60px, auto) minmax(0, 1fr); gap: 8px; padding: 3px 4px; border-block-end: 1px solid var(--line); }
+  .log time { color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .log .level { font-weight: 600; color: var(--muted); }
+  .log .error .level, .log .error .msg { color: var(--danger); }
+  .log .src { color: var(--quiet); }
+  .log .msg { overflow-wrap: anywhere; color: var(--ink); }
+  .update { display: grid; gap: 10px; font-size: var(--fs-13); }
+  .refs code, .commits code, .changed code { font-family: var(--mono-font); font-size: 12px; }
+  .commits, .changed { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; max-block-size: 200px; overflow: auto; }
+  .commits li { display: flex; gap: 8px; }
+  @media (max-width: 640px) {
+    .files { grid-template-columns: 1fr; }
+    .facts { grid-template-columns: 1fr; }
+  }
 
   @media (max-width: 720px) {
     .search { inline-size: 100%; }

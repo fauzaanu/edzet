@@ -67,15 +67,17 @@ type toolEntry struct {
 
 type toolCatalog struct {
 	readOnly   bool
+	workspace  *app.Workspace
 	plugins    *plugins.Manager
 	entries    []*toolEntry
 	byName     map[string]*toolEntry
 	writeNames map[string]bool
 }
 
-func newToolCatalog(readOnly bool, p *plugins.Manager) *toolCatalog {
+func newToolCatalog(readOnly bool, workspace *app.Workspace, p *plugins.Manager) *toolCatalog {
 	return &toolCatalog{
 		readOnly:   readOnly,
+		workspace:  workspace,
 		plugins:    p,
 		byName:     map[string]*toolEntry{},
 		writeNames: map[string]bool{},
@@ -103,7 +105,7 @@ func unavailableTool(name string) *sdk.CallToolResult {
 }
 
 func buildCatalog(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool) *toolCatalog {
-	cat := newToolCatalog(readOnly, manager)
+	cat := newToolCatalog(readOnly, workspace, manager)
 	registerTools(cat, workspace, exports, manager, skillsManager)
 	registerAttachments(cat, files)
 	return cat
@@ -132,6 +134,26 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 		for _, entry := range cat.entries {
 			if cat.available(entry) {
 				entry.addToServer(server)
+			}
+		}
+		if !cat.readOnly && cat.plugins != nil {
+			for _, pt := range cat.plugins.AllTools() {
+				tool := pt
+				schema := tool.InputSchema
+				if len(schema) == 0 {
+					schema = map[string]any{"type": "object"}
+				}
+				desc := strings.TrimSpace(tool.Description)
+				if desc == "" {
+					desc = "Plugin tool exposed by " + tool.PluginID
+				}
+				server.AddTool(&sdk.Tool{
+					Name:        dynamicPluginToolName(tool.PluginID, tool.Name),
+					Description: "[plugin:" + tool.PluginID + "] " + desc,
+					InputSchema: schema,
+				}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+					return invokeDynamicPluginTool(ctx, cat.plugins, cat.workspace, tool, req.Params.Arguments), nil
+				})
 			}
 		}
 		return server

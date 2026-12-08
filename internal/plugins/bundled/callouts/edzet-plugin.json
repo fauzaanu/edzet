@@ -1,8 +1,11 @@
 {
+  "apiVersion": 1,
   "id": "callouts",
   "name": "Callouts & Admonitions",
   "version": "1.0.0",
   "description": "Turns blockquotes that start with [!NOTE], [!TIP], [!WARNING], [!IMPORTANT] or [!CAUTION] into styled callout cards. Adds the /callout, /tip and /warning commands.",
   "author": "Edzet",
-  "entry": "index.js"
+  "icon": "MessageSquareQuote",
+  "entry": "index.js",
+  "permissions": ["ui:css", "ui:chrome"]
 }

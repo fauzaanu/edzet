@@ -31,23 +31,23 @@ const (
 
 // APIReference is the compact plugin API summary given to AI chat and to MCP
 // clients that author plugins. docs/PLUGINS.md is the full reference.
-const APIReference = `A plugin is one ES module with no build step and no npm imports:
+const APIReference = `A plugin is an ES module (no build step, no npm imports) with edzet-plugin.json:
 export function activate(api) { /* register everything here */ }
-export function deactivate() { /* optional: stop timers */ }
-api.plugin: { id, name, version }
-api.editor: getContent(), setContent(text), getSelection() -> { start, end, text } | null, replaceSelection(text), insertAtCursor(text), getActiveDocument() -> { id, title, body, kind } | null
-api.commands.registerSlashCommand({ id, name, description, run(ctx) }) with ctx.insert(text), ctx.editor, ctx.document
-api.ui.registerPanel({ id, title, defaultSide: 'left' | 'right', render(container) { /* build DOM, may return a cleanup function */ } }) -> { show, hide, toggle }
-api.ui.registerMastheadButton({ id, label, title, onClick() })
-api.ui.registerSelectionAction({ id, label, run(selection, ctx) }) with ctx.replace(text)
-api.ui.registerExportFormat({ id, label, ext, run(document) -> string })
-api.ui.injectCSS(css), api.ui.notify(message)
-api.ai.registerTool({ name, description, inputSchema, execute(args) }) exposes a tool to AI chat. name is snake_case, inputSchema is a JSON Schema object, and execute returns a JSON value.
-api.hooks.addAction(name, fn) for app:ready, document:open, document:close, document:change, document:afterSave, document:create, document:delete, export:after. Document hooks receive { id, title, body, kind }.
-api.hooks.addFilter(name, fn) for document:beforeSave ({ title, body }), markdown:beforeRender (sync, Markdown), markdown:afterRender (sync, HTML), html:css (publication CSS), ai:prompt, ai:response
-api.storage.get() and api.storage.set(object) persist one JSON object per plugin.
-api.workspace: listDocuments(), getDocument(id), createDocument({ title, body }), updateDocument(id, { title, body }), listFolders()
-Rules: ids use lowercase letters, digits and hyphens. Labels have at most three words. Build panel DOM with document.createElement and textContent. Style with the app's CSS variables: var(--ink), var(--muted), var(--accent), var(--bezel), var(--surface), var(--pill). Edzet removes everything a plugin registered when it is disabled or reloaded.`
+export function deactivate() { /* optional: only storage/settings work here */ }
+Manifest (edzet-plugin.json): apiVersion (1), minEdzetVersion, id, name, version, description, author, icon (Lucide name), kind ('extension'|'theme'), isolation ('host'|'sandbox'), entry, styles, permissions, dependencies, settingsSchema, documentKinds, theme, headlessTools.
+Canonical permissions (12, enforced at runtime): editor:read, editor:write, workspace:read, workspace:write, media:read, media:write, ai:tools, ai:hooks, ui:css, ui:chrome, storage, network.
+Review policy: newly installed GitHub, AI-built (unless confirmed), and vault-local (.edzet/plugins/) plugins start disabled with pendingReview: true until the user inspects and enables them.
+api.plugin: { id, name, version, permissions }
+api.document: getMeta(key, opts?), getAllMeta(opts?), setMeta(key, value, opts?), deleteMeta(key, opts?) (frontmatter under meta.<plugin-id>)
+api.editor: getContent(), setContent(text), getSelection(), getSelections(), getBlocks(), getActiveBlock(), getStats(), replaceSelection(text), insertAtCursor(text), replaceRange(start, end, text), getActiveDocument(), openDocument(id), scrollToOffset(offset), scrollToHeading(heading), setDecorations(group, decorations), clearDecorations(group?), registerInputRule(rule), registerBlockRenderer(renderer)
+api.commands: registerSlashCommand({ id, name, description, run(ctx) }), registerCommand({ id, name, description, category, shortcut, when, run(ctx) })
+api.ui: registerMastheadButton({ id, label, title, icon, when, active, popover, onClick }), registerPanel({ id, title, defaultSide, defaultVisible, render(container) }), registerDocumentView({ id, label, icon, mode: 'replace'|'split', when, render(container, doc), onUpdate }), registerSelectionAction, registerExportFormat({ id, label, ext, color, run(doc) -> string|Uint8Array|ArrayBuffer|Blob|{content,filename} }), registerStatusItem, registerContextMenuItem, registerSidebarBadge, openModal, confirm, showQuickPick, injectCSS(css), notify(message)
+api.ai: registerTool({ name, description, inputSchema, execute(args) }), registerInlineAction({ id, label, hint, icon, scope, supportsRegister, prompt, systemHint, run, onApply, when }), registerChatCommand, registerContextProvider, registerMessageAction
+api.io: registerImporter({ id, label, extensions, import(file) }), registerPublisher({ id, label, icon, publish(doc, ctx) })
+api.hooks (28 hooks): addAction/addFilter/doAction/applyFilters/applyFiltersSync for app:ready, vault:open, vault:close, document:beforeOpen/open/change/close/create/delete/beforeSave/afterSave, selection:change, editor:paste, editor:drop, markdown:beforeRender/afterRender (sync, sanitized), html:css, export:before/after, media:beforeImport/afterImport, theme:change, ai:prompt/response/runStart/toolCall/chatResponse/runEnd (ai:* requires ai:hooks).
+api.storage: get/set/patch/delete/reset with optional { scope: 'global'|'vault' }. api.settings: get(key), getAll(), set(key, value, opts?), onChange(fn).
+api.workspace: listDocuments, getDocument, createDocument, updateDocument, deleteDocument, duplicateDocument, moveDocument, listFolders, createFolder, renameFolder, searchDocuments, listRevisions, createRevision, listMedia, importMedia, mediaUrl, deleteMedia, listStyles, listTemplates, applyTemplate, listDocumentKinds, registerDocumentKind.
+Rules: ids use lowercase letters, digits and hyphens. Labels have at most three words. Build DOM with document.createElement and textContent. Style with CSS variables: var(--ink), var(--muted), var(--accent), var(--bezel), var(--surface), var(--pill). Edzet removes everything a plugin registered when it is disabled or reloaded.`
 
 var authoredExtensions = []string{".js", ".mjs", ".css", ".json", ".md"}
 
@@ -72,11 +72,15 @@ type CreateInput struct {
 	Description string
 	Version     string
 	Author      string
+	Permissions []string
 	// EntryCode is the content of index.js.
 	EntryCode string
 	// StylesCSS, if set, becomes styles.css and is listed in the manifest.
 	StylesCSS string
 	Enabled   bool
+	// Confirmed must be true for a newly authored plugin to start enabled
+	// immediately. Otherwise it starts disabled with PendingReview: true.
+	Confirmed bool
 }
 
 func authorablePath(name string) bool {
@@ -265,7 +269,7 @@ func writeAtomic(root *os.Root, name, content string) error {
 // registers it.
 func (m *Manager) Create(input CreateInput) (Plugin, error) {
 	manifest := Manifest{ID: input.ID, Name: input.Name, Version: input.Version, Description: input.Description,
-		Author: input.Author, Entry: defaultEntry}
+		Author: input.Author, Entry: defaultEntry, Permissions: input.Permissions}
 	if manifest.Version == "" {
 		manifest.Version = "1.0.0"
 	}
@@ -303,21 +307,22 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 		return Plugin{}, unavailable
 	}
 	defer managed.Close()
-	// A leftover folder is never overwritten or adopted.
-	if _, err := managed.Lstat(manifest.ID); err == nil {
-		return Plugin{}, failure(model.ErrConflict, "a folder named "+manifest.ID+" already exists in the Edzet plugins folder")
-	} else if !errors.Is(err, os.ErrNotExist) {
+
+	// Stage the new plugin in a private directory and promote atomically using
+	// the same leftover-folder policy as GitHub installs.
+	stagingAbs, err := os.MkdirTemp(m.pluginsDir(), ".staging-")
+	if err != nil {
 		return Plugin{}, unavailable
 	}
-	if err := managed.Mkdir(manifest.ID, 0700); err != nil {
+	stagingBase := filepath.Base(stagingAbs)
+	defer func() { _ = managed.RemoveAll(stagingBase) }()
+
+	stagedRel := filepath.Join(stagingBase, "plugin")
+	if err := managed.Mkdir(stagedRel, 0700); err != nil {
 		return Plugin{}, unavailable
 	}
-	now := m.timestamp()
-	plugin := Plugin{Source: SourceCustom, Path: filepath.Join(m.pluginsDir(), manifest.ID),
-		Enabled: input.Enabled, InstalledAt: now, UpdatedAt: now, Revision: 1}
-	plugin.apply(manifest)
-	err = func() error {
-		root, err := managed.OpenRoot(manifest.ID)
+	if err := func() error {
+		root, err := managed.OpenRoot(stagedRel)
 		if err != nil {
 			return unavailable
 		}
@@ -334,9 +339,26 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 		if _, err := readManifest(root); err != nil {
 			return err
 		}
-		return m.insert(plugin)
-	}()
-	if err != nil {
+		return nil
+	}(); err != nil {
+		return Plugin{}, err
+	}
+
+	if err := m.promoteManagedDir(manifest.ID, stagingBase, stagedRel); err != nil {
+		return Plugin{}, err
+	}
+
+	enabled := false
+	pendingReview := true
+	if input.Confirmed {
+		enabled = input.Enabled
+		pendingReview = false
+	}
+	now := m.timestamp()
+	plugin := Plugin{Source: SourceCustom, Path: filepath.Join(m.pluginsDir(), manifest.ID),
+		Enabled: enabled, PendingReview: pendingReview, InstalledAt: now, UpdatedAt: now, Revision: 1}
+	plugin.apply(manifest)
+	if err := m.insert(plugin); err != nil {
 		_ = managed.RemoveAll(manifest.ID)
 		return Plugin{}, err
 	}

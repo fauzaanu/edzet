@@ -6,6 +6,15 @@ export {
 } from "./models.js";
 
 export type {
+    CommitSummary,
+    DocumentKindSpec,
+    HeadlessToolSpec,
     Plugin,
-    Tool
+    PluginDetail,
+    PluginFile,
+    SettingField,
+    SettingOption,
+    ThemeSpec,
+    Tool,
+    UpdatePreview
 } from "./models.js";

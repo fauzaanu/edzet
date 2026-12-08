@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"strings"
 
 	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/store"
+	"edzet/internal/vault"
 )
 
 func (w *Workspace) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
@@ -23,6 +25,7 @@ func (w *Workspace) GetDocument(ctx context.Context, id string) (model.Document,
 }
 
 func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (model.Document, error) {
+	item.Kind = model.NormalizeDocumentKind(string(item.Kind))
 	if item.HTMLCSS != nil {
 		if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
 			return model.Document{}, err
@@ -43,6 +46,9 @@ func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (mo
 }
 
 func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, version int) (model.Document, error) {
+	if item.Kind != "" {
+		item.Kind = model.NormalizeDocumentKind(string(item.Kind))
+	}
 	// Legacy custom types cannot be assigned anymore. Switching a legacy
 	// custom document to a built-in kind drops its type.
 	if item.Kind != "" && item.Kind != model.DocumentKindCustom {
@@ -170,4 +176,135 @@ func (w *Workspace) RestoreRevision(ctx context.Context, request model.RestoreRe
 		return nil
 	})
 	return result, err
+}
+
+// GetDocumentMeta returns the namespaced YAML frontmatter metadata stored under
+// meta.<namespace> for the given document.
+func (w *Workspace) GetDocumentMeta(ctx context.Context, docID, namespace string) (map[string]any, error) {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return nil, invalid("metadata namespace is required")
+	}
+	doc, err := w.store.GetDocument(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	roots, err := w.store.VaultRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	root := roots[doc.ProjectID]
+	if root == "" {
+		return map[string]any{}, nil
+	}
+	entries, err := w.store.VaultEntries(ctx, doc.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	var entry store.VaultEntry
+	for _, e := range entries {
+		if e.ID == docID && !e.Directory {
+			entry = e
+			break
+		}
+	}
+	if entry.ID == "" {
+		return map[string]any{}, nil
+	}
+	disk, err := vault.Open(root)
+	if err != nil {
+		return nil, vaultFailure(err)
+	}
+	defer disk.Close()
+	raw, err := disk.Read(entry.Path)
+	if err != nil {
+		return nil, vaultFailure(err)
+	}
+	file, err := vault.Parse(entry.Path, raw)
+	if err != nil {
+		return nil, vaultFailure(err)
+	}
+	meta := file.Meta(namespace)
+	if meta == nil {
+		return map[string]any{}, nil
+	}
+	return meta, nil
+}
+
+// SetDocumentMeta updates the namespaced YAML frontmatter metadata stored under
+// meta.<namespace> for the given document and emits workspace:changed.
+func (w *Workspace) SetDocumentMeta(ctx context.Context, docID, namespace string, data map[string]any) (map[string]any, error) {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return nil, invalid("metadata namespace is required")
+	}
+	event := change("set_document_meta")
+	var result map[string]any
+	err := w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
+		doc, err := tx.GetDocument(ctx, docID)
+		if err != nil {
+			return err
+		}
+		roots, err := tx.VaultRoots(ctx)
+		if err != nil {
+			return err
+		}
+		root := roots[doc.ProjectID]
+		if root == "" {
+			return invalid("document has no vault folder")
+		}
+		entries, err := tx.VaultEntries(ctx, doc.ProjectID)
+		if err != nil {
+			return err
+		}
+		var entry store.VaultEntry
+		for _, e := range entries {
+			if e.ID == docID && !e.Directory {
+				entry = e
+				break
+			}
+		}
+		if entry.ID == "" {
+			return invalid("document is missing from the vault index")
+		}
+		disk, err := files.open(root)
+		if err != nil {
+			return vaultFailure(err)
+		}
+		prior, err := checkedBytes(disk, entry)
+		if err != nil {
+			return err
+		}
+		file, err := vault.Parse(entry.Path, prior)
+		if err != nil {
+			return vaultFailure(err)
+		}
+		if err := file.SetMeta(namespace, data); err != nil {
+			return invalid("%s", err)
+		}
+		nextBytes, err := file.Bytes()
+		if err != nil {
+			return vaultFailure(err)
+		}
+		if err := files.write(disk, entry.Path, nextBytes, prior); err != nil {
+			return vaultFailure(err)
+		}
+		entry.Hash = vault.Hash(nextBytes)
+		if err := tx.SetVaultEntry(ctx, entry); err != nil {
+			return err
+		}
+		result = file.Meta(namespace)
+		if result == nil {
+			result = map[string]any{}
+		}
+		event.document(doc)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	w.emit(event)
+	return result, nil
 }

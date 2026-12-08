@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"edzet/internal/app"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -121,7 +122,7 @@ func (cat *toolCatalog) dynamicPluginEntries() []discoveredTool {
 	if cat.readOnly || cat.plugins == nil {
 		return nil
 	}
-	live := cat.plugins.Tools()
+	live := cat.plugins.AllTools()
 	if len(live) == 0 {
 		return nil
 	}
@@ -317,11 +318,11 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		if entry, ok := cat.byName[name]; ok {
 			return entry.invoke(ctx, req, in.Arguments)
 		}
-		// Check live dynamic plugin tools in read-write mode.
+		// Check live dynamic & headless plugin tools in read-write mode.
 		if !cat.readOnly && cat.plugins != nil && strings.HasPrefix(name, "edzet_plugin_") {
-			for _, pt := range cat.plugins.Tools() {
+			for _, pt := range cat.plugins.AllTools() {
 				if dynamicPluginToolName(pt.PluginID, pt.Name) == name {
-					return invokeDynamicPluginTool(ctx, cat.plugins, pt, in.Arguments), nil
+					return invokeDynamicPluginTool(ctx, cat.plugins, cat.workspace, pt, in.Arguments), nil
 				}
 			}
 		}
@@ -332,16 +333,30 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 	})
 }
 
-func invokeDynamicPluginTool(ctx context.Context, manager *plugins.Manager, pt plugins.Tool, rawArgs json.RawMessage) *sdk.CallToolResult {
-	var argMap map[string]any
+func invokeDynamicPluginTool(ctx context.Context, manager *plugins.Manager, workspace *app.Workspace, pt plugins.Tool, rawArgs json.RawMessage) *sdk.CallToolResult {
+	argMap := map[string]any{}
 	if len(rawArgs) > 0 && string(rawArgs) != "null" {
 		if err := json.Unmarshal(rawArgs, &argMap); err != nil {
 			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "plugin tool arguments must be a JSON object"}).Error())
 		}
 	}
-	res, err := manager.CallTool(ctx, pt.PluginID, pt.Name, argMap)
-	if err != nil {
-		return toolErrorResult(domainError(err).Error())
+	if err := plugins.ValidateToolInput(pt.InputSchema, argMap); err != nil {
+		return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: err.Error()}).Error())
+	}
+	var res any
+	if rawJSON, handled, err := manager.ExecuteHeadlessTool(ctx, pt.PluginID, pt.Name, argMap, workspace); handled {
+		if err != nil {
+			return toolErrorResult(domainError(err).Error())
+		}
+		if err := json.Unmarshal([]byte(rawJSON), &res); err != nil {
+			res = rawJSON
+		}
+	} else {
+		var err error
+		res, err = manager.CallTool(ctx, pt.PluginID, pt.Name, argMap)
+		if err != nil {
+			return toolErrorResult(domainError(err).Error())
+		}
 	}
 	out := pluginToolResult{PluginID: pt.PluginID, Name: pt.Name, Result: res}
 	encoded, err := json.Marshal(out)

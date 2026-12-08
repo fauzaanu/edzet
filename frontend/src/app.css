@@ -777,3 +777,60 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: 2px;
   padding-inline: .1em;
 }
+
+/* Plugins 2.0: status strip slots, sidebar badges, editor decorations and document views. */
+.studio-status .status-slot { display: inline-flex; align-items: center; gap: 10px; min-inline-size: 0; white-space: nowrap; }
+.studio-status .status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  max-inline-size: 16rem;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+}
+.studio-status button.status-item {
+  min-block-size: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: transparent;
+  cursor: pointer;
+}
+.studio-status button.status-item:hover { background: var(--hover); color: var(--ink); }
+
+.plugin-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border-radius: var(--r-chip);
+  background: var(--surface);
+  color: var(--quiet);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.ft-item:has(.plugin-badge) { display: flex; align-items: center; }
+
+.plugin-decoration { text-decoration: underline wavy var(--warning); text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.plugin-decoration.error { text-decoration-color: var(--danger); }
+.plugin-decoration.info { text-decoration-style: dotted; text-decoration-color: var(--accent); }
+.plugin-annotation { color: var(--muted); font-size: var(--fs-12); }
+
+.document-view-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; min-block-size: 0; block-size: 100%; }
+.document-view-split > * { min-inline-size: 0; min-block-size: 0; overflow: auto; }
+.document-view-split > * + * { border-inline-start: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .document-view-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .document-view-split > * + * { border-inline-start: 0; border-block-start: 1px solid var(--line); }
+}
+
+@media print {
+  .plugin-annotation, .plugin-badge, .studio-status .status-slot { display: none !important; }
+  .plugin-decoration { text-decoration: none !important; }
+}

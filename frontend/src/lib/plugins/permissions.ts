@@ -1,0 +1,48 @@
+// The canonical plugin capabilities and which API method needs which one.
+// Pure TypeScript: the runtime and the sandbox host share this table.
+
+export const CANONICAL_PERMISSIONS = [
+  'editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',
+  'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network',
+] as const
+
+export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
+
+const grants: Record<string, string[]> = {
+  'editor:read': ['editor.getActiveDocument', 'editor.getContent', 'editor.getSelection', 'editor.getSelections',
+    'editor.getBlocks', 'editor.getActiveBlock', 'editor.getStats', 'document.getMeta', 'document.getAllMeta'],
+  'editor:write': ['editor.setContent', 'editor.replaceSelection', 'editor.insertAtCursor', 'editor.replaceRange',
+    'editor.openDocument', 'editor.scrollToOffset', 'editor.scrollToHeading', 'editor.setDecorations',
+    'editor.clearDecorations', 'editor.registerInputRule', 'document.setMeta', 'document.deleteMeta'],
+  'workspace:read': ['workspace.listDocuments', 'workspace.getDocument', 'workspace.listFolders', 'workspace.searchDocuments',
+    'workspace.listRevisions', 'workspace.listStyles', 'workspace.listTemplates', 'workspace.listDocumentKinds'],
+  'workspace:write': ['workspace.createDocument', 'workspace.updateDocument', 'workspace.deleteDocument',
+    'workspace.duplicateDocument', 'workspace.moveDocument', 'workspace.createFolder', 'workspace.renameFolder',
+    'workspace.createRevision', 'workspace.applyTemplate', 'workspace.registerDocumentKind'],
+  'media:read': ['workspace.listMedia', 'workspace.mediaUrl'],
+  'media:write': ['workspace.importMedia', 'workspace.deleteMedia'],
+  'ai:tools': ['ai.registerTool', 'ai.registerInlineAction', 'ai.registerChatCommand', 'ai.registerContextProvider',
+    'ai.registerMessageAction'],
+  'ui:css': ['ui.injectCSS'],
+  'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
+    'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
+    'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
+    'commands.registerCommand', 'editor.registerBlockRenderer', 'io.registerImporter', 'io.registerPublisher'],
+  storage: ['storage.get', 'storage.set', 'storage.patch', 'storage.delete', 'storage.reset',
+    'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange'],
+}
+
+/** `namespace.method` to the permission it needs. Methods not listed need none. */
+export const METHOD_PERMISSIONS: Readonly<Record<string, PluginPermission>> = Object.freeze(Object.fromEntries(
+  Object.entries(grants).flatMap(([permission, methods]) => methods.map(method => [method, permission as PluginPermission])),
+))
+
+/** Registering an ai:* hook needs ai:hooks. Other hooks need no permission. */
+export function hookPermission(name: string): PluginPermission | null {
+  return typeof name === 'string' && name.startsWith('ai:') ? 'ai:hooks' : null
+}
+
+export function permissionError(pluginId: string, permission: PluginPermission, what: string) {
+  return new Error('Plugin ' + pluginId + ' needs the "' + permission + '" permission to use ' + what +
+    '. Add it to "permissions" in edzet-plugin.json.')
+}

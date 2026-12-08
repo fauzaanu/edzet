@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -172,7 +173,126 @@ func (f File) String(key string) string {
 const (
 	htmlCSSKey   = "html_css"
 	directionKey = "direction"
+	metaKey      = "meta"
 )
+
+var (
+	metaNamespacePattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,63}$`)
+	reservedMetaNamespace = map[string]bool{
+		"edzet":          true,
+		"kind":           true,
+		"style_id":       true,
+		"custom_type_id": true,
+		"html_css":       true,
+		"direction":      true,
+		"title":          true,
+	}
+)
+
+func validateMetaNamespace(namespace string) error {
+	if !metaNamespacePattern.MatchString(namespace) {
+		return fmt.Errorf("invalid metadata namespace %q", namespace)
+	}
+	if reservedMetaNamespace[namespace] {
+		return fmt.Errorf("reserved metadata namespace %q", namespace)
+	}
+	return nil
+}
+
+// AllMeta returns all plugin/extension metadata namespaces stored under the
+// top-level "meta" frontmatter mapping. Returns nil if no metadata is present.
+func (f File) AllMeta() map[string]map[string]any {
+	var raw map[string]any
+	ok, err := f.Decode(metaKey, &raw)
+	if !ok || err != nil || len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]any, len(raw))
+	for ns, val := range raw {
+		if m, ok := val.(map[string]any); ok && len(m) > 0 {
+			cp := make(map[string]any, len(m))
+			for k, v := range m {
+				cp[k] = v
+			}
+			out[ns] = cp
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Meta returns the metadata map for namespace under frontmatter "meta.<namespace>",
+// or nil if absent.
+func (f File) Meta(namespace string) map[string]any {
+	all := f.AllMeta()
+	if all == nil {
+		return nil
+	}
+	return all[namespace]
+}
+
+// SetMeta merges data into frontmatter "meta.<namespace>". Nil values delete
+// individual keys; if the resulting namespace map is empty, the namespace is
+// removed (and "meta" itself is removed when no namespaces remain).
+func (f *File) SetMeta(namespace string, data map[string]any) error {
+	if err := validateMetaNamespace(namespace); err != nil {
+		return err
+	}
+	all := f.AllMeta()
+	if all == nil {
+		all = make(map[string]map[string]any)
+	}
+	existing := all[namespace]
+	if existing == nil {
+		existing = make(map[string]any)
+	}
+	for k, v := range data {
+		if v == nil {
+			delete(existing, k)
+		} else {
+			existing[k] = v
+		}
+	}
+	if len(existing) == 0 {
+		delete(all, namespace)
+	} else {
+		all[namespace] = existing
+	}
+	if len(all) == 0 {
+		f.Delete(metaKey)
+		return nil
+	}
+	return f.Set(metaKey, all)
+}
+
+// DeleteMeta removes key from frontmatter "meta.<namespace>", or removes the
+// entire namespace when key is empty.
+func (f *File) DeleteMeta(namespace string, key string) error {
+	if err := validateMetaNamespace(namespace); err != nil {
+		return err
+	}
+	all := f.AllMeta()
+	if all == nil {
+		return nil
+	}
+	if key == "" {
+		delete(all, namespace)
+	} else if ns, ok := all[namespace]; ok {
+		delete(ns, key)
+		if len(ns) == 0 {
+			delete(all, namespace)
+		} else {
+			all[namespace] = ns
+		}
+	}
+	if len(all) == 0 {
+		f.Delete(metaKey)
+		return nil
+	}
+	return f.Set(metaKey, all)
+}
 
 func (f File) HTMLCSS() *string {
 	if css := f.String(htmlCSSKey); css != "" {

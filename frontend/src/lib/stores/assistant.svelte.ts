@@ -56,6 +56,8 @@ class Assistant {
   detectionError = $state('')
   models = $state<Partial<Record<HarnessId, Model[]>>>({})
   runs = $state<Record<string, LiveRun>>({})
+  /** What each run was started for, repeated in its lifecycle hooks. */
+  private runInfo = new Map<string, Record<string, unknown>>()
   private discardedInlineRuns = new Set<string>()
   private syncs = new Map<string, Promise<void>>()
   private modelRequests = new Map<HarnessId, Promise<void>>()
@@ -176,7 +178,8 @@ class Assistant {
       harness: request.harness, model: request.model, documentId: request.scope.documentId })
     const id = await ai.StartChat({ ...request, message })
     presence.start(id, 'chat', request.harness, request.scope)
-    this.track(id)
+    this.track(id, { kind: 'chat', action: 'chat', harness: request.harness, model: request.model,
+      documentId: request.scope.documentId })
     return id
   }
 
@@ -185,7 +188,8 @@ class Assistant {
       harness: request.harness, model: request.model, documentId: request.target.documentId })
     const id = await ai.StartInlineAction({ ...request, instruction })
     presence.start(id, 'inline', request.harness, { projectId: request.scope.projectId, documentId: request.target.documentId })
-    this.track(id)
+    this.track(id, { kind: 'inline', action: request.action, harness: request.harness, model: request.model,
+      documentId: request.target.documentId })
     if (request.action === 'imagine') {
       const provider = imageProviders.find(item => item.id === request.harness)
       if (provider) {
@@ -210,7 +214,9 @@ class Assistant {
     }
   }
 
-  private track(id: string) {
+  private track(id: string, info: Record<string, unknown>) {
+    this.runInfo.set(id, info)
+    void hooks.doAction('ai:runStart', { runId: id, ...info })
     this.runs[id] = {
       id, sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
       error: '', connectionError: '', stopRequested: false, settled: false,
@@ -284,6 +290,10 @@ class Assistant {
       && (event.toolName?.startsWith('edzet_') || event.toolName === 'image_generation')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
+      if (hooks.hasAction('ai:toolCall')) {
+        void hooks.doAction('ai:toolCall', { runId: run.id, ...this.runInfo.get(run.id), callId: event.callId,
+          toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
+      }
       // Codex's own image tool touches no document, so nothing glows for it.
       if (event.toolName !== 'image_generation') {
         presence.observe(run.id, { callId: event.callId, toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
@@ -303,6 +313,13 @@ class Assistant {
   private finish(run: LiveRun) {
     run.settled = true
     presence.end(run.id)
+    const info = this.runInfo.get(run.id)
+    this.runInfo.delete(run.id)
+    const ended = { runId: run.id, ...info, status: run.status, error: run.error }
+    if (info?.kind === 'chat' && run.text && !run.error && run.status !== 'failed' && run.status !== 'cancelled') {
+      void hooks.doAction('ai:chatResponse', { ...ended, text: run.text, sessionId: run.sessionId })
+    }
+    void hooks.doAction('ai:runEnd', ended)
     if (this.discardedInlineRuns.delete(run.id)) delete this.runs[run.id]
   }
 }

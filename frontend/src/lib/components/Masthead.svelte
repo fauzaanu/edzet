@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, CodeXml, Ellipsis, FileDown, History, House, LoaderCircle, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, History, House, LoaderCircle, MessageSquare, PanelLeft, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { errorMessage } from '../api/errors'
-  import { exportDocument, exportStyled, printDocument } from '../api/exports'
+  import { exportDocument, exportRendered, exportStyled, printDocument } from '../api/exports'
+  import { renderMarkdown } from '../markdown'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { sanitizePluginHTML } from '../plugins/sanitize'
   import { ExportFormat, type Revision } from '../api/workspace'
   import { writing } from '../api/writing'
   import { hooks } from '../plugins/core.svelte'
-  import { exportCSS, htmlDesign } from '../htmlDesign/feature.svelte'
+  import { exportCSS } from '../htmlDesign/feature.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
@@ -22,7 +25,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, onreview, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, onreview, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
@@ -32,8 +35,6 @@
     ontoggleplugins: () => void
     chatOpen: boolean
     ontogglechat: () => void
-    htmlView: boolean
-    ontogglehtml: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
   // Document tools step aside while the Plugins view covers the canvas.
@@ -142,9 +143,7 @@
         const file = await plugins.runExportFormat(custom)
         if (file) exported(id, custom.key, file)
       } else if (format) {
-        const css = editor.draft ? await exportCSS(format, editor.draft.document) : null
-        const result = css === null ? await exportDocument(id, format) : await exportStyled(id, format, css)
-        if (!result.cancelled && result.path) exported(id, format, { path: result.path, filename: result.filename })
+        await runBuiltinExport(id, format)
       } else if (await printDocument(id)) {
         report(t('printed'))
       }
@@ -154,6 +153,63 @@
       exporting = false
     }
   }
+
+  type ExportBefore = { documentId: string; format: string; title: string; content: string; htmlCss: string; cancel?: boolean }
+  const renderedFormats: readonly string[] = [ExportFormat.ExportHTML, ExportFormat.ExportPDF, ExportFormat.ExportHTMLPDF]
+
+  /** Whether plugins change how Markdown renders, so exports must use the webview's rendering. */
+  const pluginRendering = () => plugins.blockRenderers.length > 0 ||
+    hooks.hasFilter('markdown:beforeRender') || hooks.hasFilter('markdown:afterRender')
+
+  /** Renders Markdown through the plugin pipeline: filters, block renderers and sanitizing. */
+  function renderForExport(source: string, direction: 'rtl' | 'ltr' | 'auto') {
+    const context = { direction, document: true, purpose: 'export' }
+    const filtered: unknown = hooks.applyFiltersSync('markdown:beforeRender', source, context)
+    const text = typeof filtered === 'string' ? filtered : source
+    let html = renderMarkdown(text, direction, true)
+    if (plugins.blockRenderers.length && typeof DOMParser !== 'undefined') {
+      const parsed = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html')
+      for (const code of parsed.querySelectorAll('pre > code[class*="language-"]')) {
+        const language = /language-(\S+)/.exec(code.className)?.[1]
+        const block = language ? plugins.renderBlock(language, code.textContent ?? '') : null
+        if (block === null) continue
+        const holder = parsed.createElement('div')
+        holder.className = 'plugin-block'
+        holder.innerHTML = block
+        code.parentElement!.replaceWith(holder)
+      }
+      html = parsed.body.innerHTML
+    }
+    const output: unknown = hooks.applyFiltersSync('markdown:afterRender', html, { ...context, source: text })
+    return sanitizePluginHTML(typeof output === 'string' ? output : html)
+  }
+
+  /** Runs a built-in export after the export:before filter, which may change content and CSS or cancel. */
+  async function runBuiltinExport(id: string, format: ExportFormat) {
+    const document = editor.draft?.document
+    if (!document) return
+    const initial: ExportBefore = { documentId: id, format, title: document.title, content: document.body,
+      htmlCss: document.htmlCss ?? '' }
+    const prepared = await hooks.applyFilters<ExportBefore | false | null>('export:before', initial)
+    if (!prepared || prepared.cancel) {
+      report('Export cancelled')
+      return
+    }
+    const content = typeof prepared.content === 'string' ? prepared.content : initial.content
+    const htmlCss = typeof prepared.htmlCss === 'string' ? prepared.htmlCss : initial.htmlCss
+    const css = await exportCSS(format, { id, htmlCss })
+    let result
+    if (renderedFormats.includes(format) && (pluginRendering() || content !== initial.content)) {
+      const direction = document.direction === 'rtl' || document.direction === 'ltr' ? document.direction : 'auto'
+      result = await exportRendered(id, format, css, renderForExport(content, direction))
+    } else {
+      result = css === null ? await exportDocument(id, format) : await exportStyled(id, format, css)
+    }
+    if (!result.cancelled && result.path) exported(id, format, { path: result.path, filename: result.filename })
+  }
+
+  const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
+  const visibleViews = $derived(active ? plugins.documentViews.filter(view => plugins.isVisible(view)) : [])
 
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {
@@ -198,17 +254,37 @@
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       <UpdateButton {updates} />
-      {#if active && htmlDesign.enabled}
-        <button class="ghost labelled" type="button" aria-pressed={htmlView}
-          title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
-          <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
+      {#each visibleViews as view (view.key)}
+        {@const ViewIcon = resolvePluginIcon(view.icon)}
+        <button type="button" class="ghost labelled plugin-button" aria-pressed={plugins.activeDocumentViewId === view.key}
+          title={view.label} disabled={studio.switching}
+          onclick={() => plugins.openDocumentView(plugins.activeDocumentViewId === view.key ? null : view.key)}>
+          <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
         </button>
-      {/if}
-      {#each plugins.mastheadButtons as button (button.key)}
-        <button type="button" class="ghost plugin-button" title={button.title || button.label}
-          onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
-          <span dir="auto">{button.label}</span>
-        </button>
+      {/each}
+      {#each visibleButtons as button (button.key)}
+        {@const ButtonIcon = button.icon ? resolvePluginIcon(button.icon) : null}
+        {#if button.popover}
+          <Popover label={button.label} title={button.title || button.label} triggerClass="ghost labelled plugin-button" width="14rem">
+            {#snippet trigger()}{#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>{/snippet}
+            {#snippet children(close)}
+              {#each plugins.popoverItems(button) as item, index (index)}
+                {@const ItemIcon = item.icon ? resolvePluginIcon(item.icon) : null}
+                <button type="button" class="ghost popover-row" onclick={() => { close(); plugins.runPopoverItem(button, item) }}>
+                  {#if ItemIcon}<ItemIcon size={15} strokeWidth={1.75} />{/if}<span dir="auto">{item.label}</span>
+                </button>
+              {:else}
+                <p class="popover-empty">No actions</p>
+              {/each}
+            {/snippet}
+          </Popover>
+        {:else}
+          <button type="button" class="ghost labelled plugin-button" title={button.title || button.label}
+            aria-label={button.title || button.label} aria-pressed={button.active ? plugins.isActive(button) : undefined}
+            onpointerdown={event => event.preventDefault()} onclick={() => plugins.runMastheadButton(button)}>
+            {#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>
+          </button>
+        {/if}
       {/each}
       <button id="plugins-toggle" type="button" class="ghost labelled" aria-pressed={pluginsOpen}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
@@ -241,7 +317,7 @@
       <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
-          <MoreOptions outline={active} onselect={panel => {
+          <MoreOptions outline={active} onclose={close} onselect={panel => {
             close()
             onopen(panel)
           }} />
@@ -278,6 +354,7 @@
   .revision-meta { color: var(--muted); font-size: .8125rem; }
   .plugin-button { max-inline-size: 11rem; padding-inline: 8px; }
   .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
+  .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
 
   .export-notice {
     position: absolute;

@@ -10,7 +10,9 @@
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
-  import { filterPublicationCSS, hookState } from '../plugins/core.svelte'
+  import { filterPublicationCSS, hookState, hooks } from '../plugins/core.svelte'
+  import { plugins } from '../plugins/runtime.svelte'
+  import { renderMarkdownWithPlugins } from '../markdown'
 
   let { documentId, visible, onsetup }: { documentId: string; visible: boolean; onsetup: () => void } = $props()
   let prompt = $state('')
@@ -35,6 +37,26 @@
   const canKeep = $derived(draftCss !== null && !stale && !previewError &&
     preview?.css === draftCss && preview?.version === version)
 
+  /** Whether plugins change how Markdown renders: block renderers or markdown:* filters. */
+  function pluginRendering() {
+    return plugins.blockRenderers.length > 0 || hooks.hasFilter('markdown:beforeRender') || hooks.hasFilter('markdown:afterRender')
+  }
+
+  /**
+   * Puts the body rendered like the canvas (plugin blocks and markdown:*
+   * filters, sanitized) into the publication page, keeping its header and CSS.
+   */
+  function withPluginRendering(html: string) {
+    const current = editor.draft?.document
+    if (!current || current.id !== documentId || !pluginRendering()) return html
+    const start = html.indexOf('</header>')
+    const end = html.lastIndexOf('</main>')
+    if (start < 0 || end < start) return html
+    const direction = current.direction === 'rtl' || current.direction === 'ltr' ? current.direction : 'auto'
+    const body = renderMarkdownWithPlugins(current.body, direction, true)
+    return html.slice(0, start + '</header>'.length) + '\n' + body + '\n' + html.slice(end)
+  }
+
   $effect(() => {
     if (!visible || version === undefined) return
     const css = draftCss
@@ -48,7 +70,7 @@
       void filterPublicationCSS(base, { documentId, purpose: 'preview' })
         .then(filtered => previewHTML(documentId, filtered ?? css))
         .then(html => {
-          if (active) preview = { html, version: currentVersion, css }
+          if (active) preview = { html: withPluginRendering(html), version: currentVersion, css }
         }, cause => {
           if (active) previewError = errorMessage(cause)
         })

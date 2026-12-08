@@ -3,7 +3,6 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -92,7 +91,7 @@ func (m *Manager) InstallFromGitHub(ctx context.Context, repo, ref string) (Plug
 	}
 	now := m.timestamp()
 	plugin := Plugin{Source: SourceGitHub, Repo: owner + "/" + name, Ref: ref, Commit: clone.commit,
-		Path: filepath.Join(m.pluginsDir(), clone.manifest.ID), Enabled: true, InstalledAt: now, UpdatedAt: now, Revision: 1}
+		Path: filepath.Join(m.pluginsDir(), clone.manifest.ID), Enabled: false, PendingReview: true, InstalledAt: now, UpdatedAt: now, Revision: 1}
 	plugin.apply(clone.manifest)
 	if err := m.insert(plugin); err != nil {
 		_ = m.removeManaged(plugin)
@@ -111,7 +110,11 @@ func (m *Manager) refetch(ctx context.Context, plugin Plugin) (*staged, error) {
 	if err != nil {
 		return nil, err
 	}
-	clone, err := m.clone(ctx, owner, name, plugin.Ref)
+	targetRef := plugin.Ref
+	if plugin.PinnedRef != "" {
+		targetRef = plugin.PinnedRef
+	}
+	clone, err := m.clone(ctx, owner, name, targetRef)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +123,107 @@ func (m *Manager) refetch(ctx context.Context, plugin Plugin) (*staged, error) {
 		return nil, invalid("the repository now declares a different plugin id: %s", clone.manifest.ID)
 	}
 	return clone, nil
+}
+
+// CommitSummary describes one git commit in an update preview.
+type CommitSummary struct {
+	Hash    string `json:"hash"`
+	Subject string `json:"subject"`
+	Author  string `json:"author,omitempty"`
+	Date    string `json:"date,omitempty"`
+}
+
+// UpdatePreview describes available updates for a GitHub plugin without
+// modifying the installed copy.
+type UpdatePreview struct {
+	PluginID      string          `json:"pluginId"`
+	CurrentRef    string          `json:"currentRef"`
+	CurrentCommit string          `json:"currentCommit"`
+	TargetRef     string          `json:"targetRef"`
+	TargetCommit  string          `json:"targetCommit"`
+	Commits       []CommitSummary `json:"commits"`
+	ChangedFiles  []string        `json:"changedFiles"`
+	HasUpdates    bool            `json:"hasUpdates"`
+}
+
+// PreviewUpdate stages the target ref of a GitHub plugin in a temporary
+// directory and compares commits and changed files against the installed copy
+// without mutating the installed plugin.
+func (m *Manager) PreviewUpdate(ctx context.Context, id string) (UpdatePreview, error) {
+	current, err := m.Get(id)
+	if err != nil {
+		return UpdatePreview{}, err
+	}
+	if current.Source != SourceGitHub {
+		return UpdatePreview{}, invalid("update preview is only available for GitHub plugins")
+	}
+	targetRef := current.Ref
+	if current.PinnedRef != "" {
+		targetRef = current.PinnedRef
+	}
+	clone, err := m.refetch(ctx, current)
+	if err != nil {
+		return UpdatePreview{}, err
+	}
+	defer m.discard(clone)
+
+	preview := UpdatePreview{
+		PluginID:      current.ID,
+		CurrentRef:    current.Ref,
+		CurrentCommit: current.Commit,
+		TargetRef:     targetRef,
+		TargetCommit:  clone.commit,
+		Commits:       []CommitSummary{},
+		ChangedFiles:  []string{},
+		HasUpdates:    clone.commit != "" && clone.commit != current.Commit,
+	}
+	if !preview.HasUpdates {
+		return preview, nil
+	}
+
+	git, err := findGit()
+	if err != nil {
+		return preview, nil
+	}
+	// Compare file trees between installed plugin path and staged clone.
+	if out, err := runGit(ctx, git, "diff", "--no-index", "--name-only", "--", current.Path, clone.repo); err != nil && out != "" {
+		// git diff --no-index exits 1 when differences exist; stdout holds the paths.
+		for _, line := range strings.Split(out, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.Contains(line, "/.git/") || strings.HasSuffix(line, "/.git") {
+				continue
+			}
+			// Normalize to relative path inside the plugin.
+			if rel, ok := strings.CutPrefix(line, clone.repo+"/"); ok {
+				preview.ChangedFiles = append(preview.ChangedFiles, rel)
+			} else if rel, ok := strings.CutPrefix(line, current.Path+"/"); ok {
+				preview.ChangedFiles = append(preview.ChangedFiles, rel)
+			} else {
+				preview.ChangedFiles = append(preview.ChangedFiles, filepath.Base(line))
+			}
+		}
+	}
+	// Read the target commit summary from the shallow clone.
+	if out, err := runGit(ctx, git, "-C", clone.repo, "log", "-n", "10", "--format=%H\t%s\t%an\t%aI"); err == nil && out != "" {
+		for _, line := range strings.Split(out, "\n") {
+			parts := strings.SplitN(line, "\t", 4)
+			if len(parts) < 2 {
+				continue
+			}
+			if parts[0] == current.Commit {
+				break
+			}
+			cs := CommitSummary{Hash: parts[0], Subject: parts[1]}
+			if len(parts) > 2 {
+				cs.Author = parts[2]
+			}
+			if len(parts) > 3 {
+				cs.Date = parts[3]
+			}
+			preview.Commits = append(preview.Commits, cs)
+		}
+	}
+	return preview, nil
 }
 
 func (m *Manager) clone(ctx context.Context, owner, name, ref string) (*staged, error) {
@@ -221,30 +325,8 @@ func gitEnvironment() []string {
 // promote moves a staged clone to <data>/plugins/<id>. An existing copy is
 // parked inside the staging directory and restored if the move fails.
 func (m *Manager) promote(clone *staged) error {
-	unavailable := failure(model.ErrUnavailable, "plugin could not be installed into the Edzet plugins folder")
-	root, err := m.openManaged()
-	if err != nil {
-		return unavailable
-	}
-	defer root.Close()
-	id, staging := clone.manifest.ID, filepath.Base(clone.dir)
-	previous := filepath.Join(staging, "previous")
-	parked := false
-	if _, err := root.Lstat(id); err == nil {
-		if err := root.Rename(id, previous); err != nil {
-			return unavailable
-		}
-		parked = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return unavailable
-	}
-	if err := root.Rename(filepath.Join(staging, "repo"), id); err != nil {
-		if parked {
-			_ = root.Rename(previous, id)
-		}
-		return unavailable
-	}
-	return nil
+	staging := filepath.Base(clone.dir)
+	return m.promoteManagedDir(clone.manifest.ID, staging, filepath.Join(staging, "repo"))
 }
 
 // discard deletes a staging directory, which Edzet created under its own

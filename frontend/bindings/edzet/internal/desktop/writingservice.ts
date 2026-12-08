@@ -32,8 +32,16 @@ export function GetDocument(id: string): $CancellablePromise<model$0.Document> {
     return $Call.ByID(4167612832, id);
 }
 
+export function GetDocumentMeta(docID: string, $namespace: string): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(2371101637, docID, $namespace);
+}
+
 export function GetRevision(id: string): $CancellablePromise<model$0.Revision> {
     return $Call.ByID(175230092, id);
+}
+
+export function ImportPluginDocument(folderID: string, title: string, content: string, kind: string, meta: { [_ in string]?: any } | null): $CancellablePromise<model$0.Document> {
+    return $Call.ByID(1374045216, folderID, title, content, kind, meta);
 }
 
 export function ListDocuments(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
@@ -69,6 +77,10 @@ export function RestoreRevision(request: model$0.RestoreRequest): $CancellablePr
  */
 export function SearchDocuments(query: string, folderID: string | null, limit: number): $CancellablePromise<model$0.DocumentMatch[] | null> {
     return $Call.ByID(533913355, query, folderID, limit);
+}
+
+export function SetDocumentMeta(docID: string, $namespace: string, data: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(3784422513, docID, $namespace, data);
 }
 
 export function UpdateDocument(item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {

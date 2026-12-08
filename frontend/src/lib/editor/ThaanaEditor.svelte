@@ -1,11 +1,11 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Bold, ClipboardPaste, Code, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect } from '@lucide/svelte'
+  import { Bold, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, type OutlineHeading } from '../markdown'
-  import type { Token } from 'marked'
+  import type { Token, Tokens } from 'marked'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
@@ -16,7 +16,10 @@
   import { blockCommands } from './commands'
   import { isActionsShortcut, locateSelection, slashOpensActions, trimScope, type ScopeKind } from './inlineActions'
   import { showInTopLayer, type CaretAnchor } from './slash'
-  import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
+  import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
+  import { hooks } from '../plugins/core.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import type { Decoration } from '../plugins/types'
   import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
   import { blockKey as aiBlockKey } from '../ai/presence'
@@ -184,13 +187,14 @@
     ])
   })
 
-  export async function focusBlock(start: number) {
+  export async function focusBlock(start: number, smooth = false) {
     if (!composing && !importingMedia) endEdit()
     await tick()
     const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
       ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
     target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth && !calm ? 'smooth' : 'auto' })
   }
 
   export function focusStart() {
@@ -256,6 +260,10 @@
     if (slip) return null
     const live = liveSelection()
     if (live) return live
+    if (!editing && pageRange && pageRange.body === body) {
+      const { start, end } = pageRange
+      return { start, end, text: body.slice(start, end) }
+    }
     if (!lastSelection || lastSelection.body !== body) return null
     const { start, end } = lastSelection
     return { start, end, text: body.slice(start, end) }
@@ -275,6 +283,67 @@
     endEdit()
     updateDocument(next)
     lastSelection = { start: start + text.length, end: start + text.length, body: next }
+    return true
+  }
+
+  // Words selected across rendered blocks, as one document range.
+  let pageRange: { start: number; end: number; body: string } | null = null
+
+  function allBlocks() {
+    return markdownBlocks(body, references)
+  }
+
+  function blockType(token: Token) {
+    return token.type === 'blockquote' ? 'quote' : token.type
+  }
+
+  function pluginBlocks(): EditorBlock[] {
+    return allBlocks().map((block, index) => ({ index, type: blockType(block.token), start: block.start, end: block.end, text: block.raw }))
+  }
+
+  function pluginActiveBlock(): EditorBlock | null {
+    const at = pluginSelection()?.start ?? editing?.start
+    if (at === undefined) return null
+    return pluginBlocks().find(block => block.start <= at && block.end >= at) ?? null
+  }
+
+  function pluginSelections(): EditorSelection[] {
+    const selection = pluginSelection()
+    if (!selection) return []
+    const parts = pluginBlocks().filter(block => block.start < selection.end && block.end > selection.start)
+    if (parts.length < 2) return [selection]
+    return parts.map(block => {
+      const start = Math.max(block.start, selection.start)
+      const end = Math.min(block.end, selection.end)
+      return { start, end, text: body.slice(start, end) }
+    })
+  }
+
+  function scrollToOffset(offset: number) {
+    if (!Number.isInteger(offset) || offset < 0 || offset > body.length) return false
+    const all = allBlocks()
+    const block = all.find(item => item.start <= offset && item.end >= offset) ?? all.find(item => item.start >= offset) ?? all.at(-1)
+    if (!block) return false
+    void focusBlock(block.start, true)
+    return true
+  }
+
+  function headingSlug(text: string) {
+    return text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s-]/gu, '').replace(/\s+/g, '-')
+  }
+
+  function scrollToHeading(heading: string) {
+    if (typeof heading !== 'string' || !heading.trim()) return false
+    const wanted = heading.trim().replace(/^#+\s*/, '')
+    const label = wanted.toLowerCase()
+    const slug = headingSlug(wanted.replace(/^#/, ''))
+    const found = allBlocks().find(block => {
+      if (block.token.type !== 'heading') return false
+      const text = (block.token as Tokens.Heading).text.replace(/[*_~=`]/g, '').trim()
+      return text.toLowerCase() === label || headingSlug(text) === slug
+    })
+    if (!found) return false
+    void focusBlock(found.start, true)
     return true
   }
 
@@ -379,7 +448,20 @@
     literalSlash = null
     acceptInput(canvas.value)
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
+    else if (inputType?.startsWith('insert')) applyInputRule()
     queuePosition()
+  }
+
+  // Plugin input rules expand the text before the caret as it is typed. They
+  // never run while an IME is composing.
+  function applyInputRule() {
+    if (composing || !plugins.inputRules.length || !canvas?.isConnected) return
+    const { selectionStart: caret, selectionEnd: end } = canvas
+    if (caret !== end) return
+    const before = canvas.value.slice(0, caret)
+    const match = plugins.matchInputRule(before)
+    if (!match || match.start < 0 || match.start > caret || before.slice(match.start) === match.text) return
+    replaceText({ start: match.start, end: caret, text: match.text, from: match.text.length, to: match.text.length })
   }
 
   function alignBlockToCaret() {
@@ -577,17 +659,49 @@
     const { start, end } = readSelection(canvas)
     void insertMedia(start, end, async () => {
       const paths: string[] = []
-      for (const file of files) {
+      for (const original of files) {
         try {
+          const file = await beforeMediaImport(original)
+          if (!file) continue
           const encoded = await readMediaBase64(file)
           if (!canImportMedia()) break
-          paths.push(await workspace.ImportMediaBytes(file.name, encoded))
+          const path = await workspace.ImportMediaBytes(file.name, encoded)
+          paths.push(path)
+          if (hooks.hasAction('media:afterImport')) void hooks.doAction('media:afterImport', { documentId, filename: file.name, path })
         } catch {
           mediaError = 'mediaImportError'
         }
       }
       return paths
     })
+  }
+
+  // media:beforeImport may rename, replace or reject a file. A filter returning
+  // false or null, or { reject: true }, skips it.
+  async function beforeMediaImport(file: File): Promise<File | null> {
+    let next: File | null = file
+    if (hooks.hasFilter('media:beforeImport')) {
+      const result: unknown = await hooks.applyFilters('media:beforeImport',
+        { documentId, filename: file.name, size: file.size, type: file.type, file })
+      next = mediaDecision(file, result)
+    }
+    if (next && hooks.hasAction('media:beforeImport')) {
+      await hooks.doAction('media:beforeImport', { documentId, filename: next.name, size: next.size, type: next.type })
+    }
+    return next
+  }
+
+  function mediaDecision(file: File, result: unknown): File | null {
+    if (result === false || result === null) return null
+    if (result instanceof File) return result
+    if (!result || typeof result !== 'object') return file
+    const decision = result as { reject?: unknown; filename?: unknown; file?: unknown }
+    if (decision.reject === true) return null
+    const blob = decision.file instanceof Blob ? decision.file : file
+    const name = typeof decision.filename === 'string' && decision.filename.trim()
+      ? decision.filename.trim().replace(/[\\/]/g, '-').slice(0, 200) : file.name
+    if (blob === file && name === file.name) return file
+    return new File([blob], name, { type: blob.type || file.type })
   }
 
   function dragOver(event: DragEvent) {
@@ -599,27 +713,90 @@
   }
 
   async function dropFiles(event: DragEvent, block?: BlockRange, append = false) {
-    const files = Array.from(event.dataTransfer?.files ?? [])
-    if (!files.length) return
+    const transfer = event.dataTransfer
+    let files = Array.from(transfer?.files ?? [])
+    const filtered = hooks.hasFilter('editor:drop')
+    // Dropped text goes to plugins only while one filters drops; otherwise the native drop keeps it.
+    let text = filtered ? transfer?.getData('text/plain') ?? '' : ''
+    const uriList = filtered ? transfer?.getData('text/uri-list') ?? '' : ''
+    if (!files.length && !text) return
     event.preventDefault()
+    if (disabled || composing || slipBusy) return
+    if (filtered) {
+      const result: unknown = await hooks.applyFilters('editor:drop',
+        { documentId, files, text, uriList, offset: block?.start ?? null, handled: false })
+      if (!result || typeof result !== 'object' || (result as { handled?: unknown }).handled === true) {
+        if (hooks.hasAction('editor:drop')) void hooks.doAction('editor:drop', { documentId, handled: true })
+        return
+      }
+      const next = result as { files?: unknown; text?: unknown }
+      files = Array.isArray(next.files) ? next.files.filter((file): file is File => file instanceof File) : []
+      text = typeof next.text === 'string' ? next.text : ''
+    }
+    if (hooks.hasAction('editor:drop')) void hooks.doAction('editor:drop', { documentId, files, text, handled: false })
+    if (!files.length && !text) return
     if (block) await editBlock(block, block.end - block.start)
     else if (append || !editing) await startEmptyBlock()
-    if (canvas) importFiles(files)
+    if (!canvas?.isConnected) return
+    if (files.length) importFiles(files)
+    else insertAtCaret(text)
+  }
+
+  function clipboardFiles(clipboard: DataTransfer) {
+    return clipboard.files.length ? Array.from(clipboard.files)
+      : Array.from(clipboard.items).flatMap(item => item.getAsFile() ?? [])
+  }
+
+  function imageFiles(files: File[]) {
+    return files.filter(file => file.type.startsWith('image/') || mediaKind(file.name) === 'image').map(file => {
+      if (mediaKind(file.name) === 'image') return file
+      const extension = file.type.slice('image/'.length).split('+')[0]
+      return new File([file], 'image.' + extension, { type: file.type })
+    })
   }
 
   function pasteImage(event: ClipboardEvent) {
     if (!canImportMedia() || !event.clipboardData) return
-    const clipboard = event.clipboardData
-    const files = clipboard.files.length ? Array.from(clipboard.files)
-      : Array.from(clipboard.items).flatMap(item => item.getAsFile() ?? [])
-    const images = files.filter(file => file.type.startsWith('image/') || mediaKind(file.name) === 'image')
+    const images = imageFiles(clipboardFiles(event.clipboardData))
     if (!images.length) return
     event.preventDefault()
-    importFiles(images.map(file => {
-      if (mediaKind(file.name) === 'image') return file
-      const extension = file.type.slice('image/'.length).split('+')[0]
-      return new File([file], 'image.' + extension, { type: file.type })
-    }))
+    importFiles(images)
+  }
+
+  // editor:paste lets a plugin transform or claim pasted text, HTML or files
+  // before the default handling. Without a filter the native paste runs.
+  function paste(event: ClipboardEvent) {
+    const clipboard = event.clipboardData
+    if (composing || !clipboard) return
+    if (!hooks.hasFilter('editor:paste')) {
+      const files = clipboardFiles(clipboard)
+      if (hooks.hasAction('editor:paste')) {
+        void hooks.doAction('editor:paste', { documentId, text: clipboard.getData('text/plain'), files, handled: false })
+      }
+      pasteImage(event)
+      return
+    }
+    if (!canImportMedia()) return
+    event.preventDefault()
+    const payload = { documentId, text: clipboard.getData('text/plain'), html: clipboard.getData('text/html'),
+      files: clipboardFiles(clipboard), handled: false }
+    const selection = readSelection(canvas)
+    const source = canvas.value
+    void (async () => {
+      const result: unknown = await hooks.applyFilters('editor:paste', payload)
+      const claimed = !result || (typeof result === 'object' && (result as { handled?: unknown }).handled === true)
+      if (hooks.hasAction('editor:paste')) void hooks.doAction('editor:paste', claimed ? { ...payload, handled: true } : result)
+      if (claimed || !canvas?.isConnected || canvas.value !== source || !canImportMedia()) return
+      const next = typeof result === 'string' ? { text: result, files: [] } : result as { text?: unknown; files?: unknown }
+      canvas.focus({ preventScroll: true })
+      canvas.setSelectionRange(selection.start, selection.end, selection.direction)
+      const images = imageFiles(Array.isArray(next.files) ? next.files.filter((file): file is File => file instanceof File) : [])
+      if (images.length) return importFiles(images)
+      if (typeof next.text !== 'string' || !next.text) return
+      const text = next.text.replace(/\r\n?/g, '\n')
+      replaceText({ start: selection.start, end: selection.end, text, from: text.length, to: text.length })
+      alignBlockToCaret()
+    })()
   }
 
   function openSlip(next: { kind: ScopeKind; start: number; end: number; caret: number; fromCanvas?: boolean; slash?: boolean },
@@ -790,12 +967,15 @@
       ...(editable && !selected ? [
         { label: 'Actions', icon: PenLine, shortcut: command + 'K', run: () => { restore(); openFromCanvas() } },
       ] satisfies MenuEntry[] : []),
+      ...pluginMenu(liveSelection(), restore),
     ], () => void checkBlur())
   }
 
   function previewMenu(event: MouseEvent) {
     if (event.target === canvas || interactive(event.target)) return
     const text = window.getSelection()?.toString() ?? ''
+    trackPageSelection()
+    const range = pluginSelection()
     contextMenu.open(event, [
       { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !text, run: () => navigator.clipboard.writeText(text) },
       { label: 'Select all', icon: TextSelect, shortcut: command + 'A', run: () => {
@@ -804,7 +984,21 @@
         window.getSelection()?.removeAllRanges()
         window.getSelection()?.addRange(range)
       } },
+      ...(range && range.start !== range.end && !disabled ? [
+        'divider',
+        ...plugins.selectionActions.map(action => ({ label: action.label, icon: Puzzle,
+          run: () => plugins.runSelectionAction(action, range) })),
+      ] satisfies MenuEntry[] : []),
+      ...pluginMenu(range),
     ])
+  }
+
+  // Plugin items for the canvas context menu.
+  function pluginMenu(selection: EditorSelection | null, restore?: () => void): MenuEntry[] {
+    const items = plugins.contextMenuFor('canvas', { selection })
+    if (!items.length) return []
+    return ['divider', ...items.map(entry => ({ label: entry.label, icon: resolvePluginIcon(entry.icon),
+      run: () => { restore?.(); plugins.runContextMenuItem(entry, { selection }) } }))]
   }
 
   function bubbleEscape(event: KeyboardEvent) {
@@ -848,16 +1042,38 @@
     anchor = { x: (left + right) / 2, top: first.top, bottom: first.bottom }
   }
 
+  // The document range of a selection over one or more rendered blocks. The
+  // rendered text differs from its Markdown, so an end that cannot be found
+  // widens to the edge of its block.
+  function readPageRange(range: Range, first: HTMLElement, last: HTMLElement) {
+    const from = blocks.find(item => item?.start === Number(first.dataset.blockStart))
+    const to = blocks.find(item => item?.start === Number(last.dataset.blockStart))
+    if (!from || !to) return null
+    const head = document.createRange()
+    head.setStart(range.startContainer, range.startOffset)
+    head.setEnd(first, first.childNodes.length)
+    const tail = document.createRange()
+    tail.setStart(last, 0)
+    tail.setEnd(range.endContainer, range.endOffset)
+    const start = from.start + (locateSelection(from.raw, head.toString())?.start ?? 0)
+    const end = to.start + (locateSelection(to.raw, tail.toString())?.end ?? to.raw.length)
+    return end > start ? { start, end, body } : null
+  }
+
   // Words selected in a rendered block move its margin mark beside them.
   function trackPageSelection() {
     const selection = window.getSelection()
     let next: typeof pageSelection = null
+    if (!selection || selection.isCollapsed) pageRange = null
     if (selection && !selection.isCollapsed && selection.rangeCount && !slip && writingBody) {
       const range = selection.getRangeAt(0)
       const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)
         ?.closest<HTMLElement>('.writing-preview[data-block-start]')
       const element = owner(range.startContainer)
-      if (element && element === owner(range.endContainer) && writingBody.contains(element)) {
+      const last = owner(range.endContainer)
+      pageRange = element && last && writingBody.contains(element) && writingBody.contains(last)
+        ? readPageRange(range, element, last) : null
+      if (element && element === last && writingBody.contains(element)) {
         const start = Number(element.dataset.blockStart)
         const block = blocks.find(item => item?.start === start)
         const found = block ? locateSelection(block.raw, selection.toString()) : null
@@ -877,7 +1093,24 @@
       frame = 0
       positionBubble()
       trackPageSelection()
+      noteSelection()
     })
+  }
+
+  // selection:change, coalesced so a drag fires once it settles.
+  let selectionTimer = 0
+  let emittedSelection = ''
+  function noteSelection() {
+    if (!hooks.hasAction('selection:change')) return
+    clearTimeout(selectionTimer)
+    selectionTimer = window.setTimeout(() => {
+      if (composing) return
+      const selection = pluginSelection()
+      const key = documentId + ':' + (selection ? selection.start + ':' + selection.end : '')
+      if (key === emittedSelection) return
+      emittedSelection = key
+      void hooks.doAction('selection:change', { documentId, selection })
+    }, 120)
   }
 
   onMount(() => {
@@ -887,6 +1120,11 @@
       get documentId() { return documentId },
       getSelection: pluginSelection,
       replaceRange: pluginReplace,
+      getSelections: pluginSelections,
+      getBlocks: pluginBlocks,
+      getActiveBlock: pluginActiveBlock,
+      scrollToOffset,
+      scrollToHeading,
     })
     window.addEventListener('scroll', queuePosition, true)
     return () => {
@@ -894,7 +1132,123 @@
       observer.disconnect()
       detachBridge()
       cancelAnimationFrame(frame)
+      clearTimeout(selectionTimer)
+      clearHighlights()
     }
+  })
+
+  // Plugin decorations on the open document: a subtle underline on the
+  // decorated words (CSS highlights, so the rendered HTML is never changed)
+  // and a note in the end margin with the messages and quick fixes.
+  type Severity = NonNullable<Decoration['severity']>
+  type PlacedDecoration = Decoration & { severity: Severity; id: string }
+  const severityRank: Record<Severity, number> = { info: 0, warning: 1, error: 2 }
+  const severityLabel: Record<Severity, string> = { info: 'Info', warning: 'Warning', error: 'Error' }
+  let decorations = $derived(plugins.decorations.filter(entry => entry.documentId === documentId).flatMap(entry =>
+    entry.decorations.flatMap((item, index) => {
+      if (!item || !Number.isInteger(item.start) || !Number.isInteger(item.end) || item.start < 0 || item.end < item.start) return []
+      const severity: Severity = item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info'
+      return [{ ...item, severity, id: entry.key + ':' + index }]
+    })))
+  let diagnostic = $state<number | null>(null)
+
+  function blockDecorations(block: BlockRange): PlacedDecoration[] {
+    return decorations.filter(item => item.start === item.end
+      ? item.start >= block.start && item.start <= block.end
+      : item.start < block.end && item.end > block.start)
+  }
+
+  function topSeverity(items: PlacedDecoration[]): Severity {
+    return items.reduce<Severity>((top, item) => severityRank[item.severity] > severityRank[top] ? item.severity : top, 'info')
+  }
+
+  function applyFix(item: PlacedDecoration, fix: { label: string; text: string }) {
+    diagnostic = null
+    if (typeof fix?.text !== 'string' || item.end > body.length) return
+    pluginReplace(item.start, item.end, fix.text)
+  }
+
+  function closeDiagnostic(event: Event) {
+    if (diagnostic === null) return
+    if (event instanceof KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      const start = diagnostic
+      diagnostic = null
+      writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"] .margin-note')?.focus({ preventScroll: true })
+      return
+    }
+    if (event.target instanceof Element && event.target.closest('.diagnostic, .margin-note')) return
+    diagnostic = null
+  }
+
+  const highlightNames = ['info', 'warning', 'error'].map(name => 'edzet-' + name)
+  function clearHighlights() {
+    if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
+    for (const name of highlightNames) CSS.highlights.delete(name)
+  }
+
+  // Finds a decorated stretch in the rendered text of its block.
+  function renderedRange(element: HTMLElement, raw: string, from: number, to: number) {
+    const needle = raw.slice(from, to).replace(/[*_~=`]/g, '').trim()
+    if (!needle) return null
+    const content = element.querySelector('.markdown-content') ?? element
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    let text = ''
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      nodes.push(node as Text)
+      text += (node as Text).data
+    }
+    // Prefer the same occurrence as in the source.
+    let seen = 0
+    for (let at = raw.indexOf(needle); at >= 0 && at < from; at = raw.indexOf(needle, at + 1)) seen++
+    let index = text.indexOf(needle)
+    for (let n = 0; n < seen && index >= 0; n++) {
+      const next = text.indexOf(needle, index + 1)
+      if (next < 0) break
+      index = next
+    }
+    if (index < 0) return null
+    const range = document.createRange()
+    let offset = 0
+    let started = false
+    for (const node of nodes) {
+      const end = offset + node.data.length
+      if (!started && index < end) {
+        range.setStart(node, index - offset)
+        started = true
+      }
+      if (started && index + needle.length <= end) {
+        range.setEnd(node, index + needle.length - offset)
+        return range
+      }
+      offset = end
+    }
+    return null
+  }
+
+  function paintHighlights() {
+    if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return
+    const groups: Record<Severity, Range[]> = { info: [], warning: [], error: [] }
+    for (const item of decorations) {
+      if (item.start === item.end) continue
+      const block = blocks.find(entry => entry && entry.start <= item.start && entry.end >= item.start)
+      if (!block) continue
+      const element = writingBody?.querySelector<HTMLElement>('.writing-preview[data-block-start="' + block.start + '"]')
+      const range = element && renderedRange(element, block.raw, item.start - block.start, Math.min(item.end, block.end) - block.start)
+      if (range) groups[item.severity].push(range)
+    }
+    for (const severity of ['info', 'warning', 'error'] as const) {
+      if (groups[severity].length) CSS.highlights.set('edzet-' + severity, new Highlight(...groups[severity]))
+      else CSS.highlights.delete('edzet-' + severity)
+    }
+  }
+
+  $effect(() => {
+    void [decorations, blocks]
+    if (!decorations.length) return clearHighlights()
+    void tick().then(paintHighlights)
   })
 
   $effect(() => {
@@ -906,7 +1260,8 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={bubbleEscape} />
+<svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event) }}
+  onpointerdown={closeDiagnostic} />
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={actionsShortcut} />
 
 
@@ -918,6 +1273,43 @@
     onmousedown={event => event.preventDefault()} onclick={event => { event.stopPropagation(); open() }}>
     {#if line}<Plus size={15} strokeWidth={1.9} />{:else}<PenLine size={14} strokeWidth={1.9} />{/if}
   </button>
+{/snippet}
+
+{#snippet notes(block: BlockRange, items: PlacedDecoration[])}
+  {#if items.length}{@render note(block, items)}{/if}
+{/snippet}
+
+{#snippet note(block: BlockRange, items: PlacedDecoration[])}
+  {@const severity = topSeverity(items)}
+  {@const Icon = severity === 'error' ? CircleAlert : severity === 'warning' ? TriangleAlert : Info}
+  {@const summary = items.map(item => severityLabel[item.severity] + (item.message ? ': ' + item.message : '')).join('\n')}
+  <button type="button" class="margin-note" data-severity={severity} aria-expanded={diagnostic === block.start}
+    aria-label={items.length + (items.length === 1 ? ' note' : ' notes') + ', ' + severityLabel[severity]} title={summary}
+    onpointerdown={event => event.preventDefault()} onmousedown={event => event.preventDefault()}
+    onclick={event => { event.stopPropagation(); diagnostic = diagnostic === block.start ? null : block.start }}
+    onkeydown={event => event.stopPropagation()}>
+    <Icon size={13} strokeWidth={2} />
+  </button>
+  {#if diagnostic === block.start}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Clicks are only stopped from reaching the block; the buttons inside are the controls.) -->
+    <div class="diagnostic" role="dialog" tabindex="-1" aria-label="Notes" dir="ltr" lang="en"
+      onclick={event => event.stopPropagation()} onkeydown={event => event.stopPropagation()}>
+      {#each items as item (item.id)}
+        <div class="diagnostic-item" data-severity={item.severity}>
+          <strong>{severityLabel[item.severity]}</strong>
+          {#if item.message}<p dir="auto">{item.message}</p>{/if}
+          {#if item.fixes?.length}
+            <div class="diagnostic-fixes">
+              {#each item.fixes as fix, index (index)}
+                <button type="button" class="ghost" disabled={disabled || slipBusy}
+                  title={'Replace with “' + fix.text + '”'} onclick={() => applyFix(item, fix)}>{fix.label}</button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet activeBlock()}
@@ -936,7 +1328,7 @@
       oninput={input}
       ondragover={dragOver}
       ondrop={dropFiles}
-      onpaste={pasteImage}
+      onpaste={paste}
       onkeydown={keydown}
       onselect={queuePosition}
       onscroll={queuePosition}
@@ -1031,6 +1423,7 @@
           }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
           <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
           {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
+          {#if decorations.length}{@render notes(block, blockDecorations(block))}{/if}
         </div>
       {/if}
     {:else}
@@ -1195,6 +1588,66 @@
     .margin-mark { transition: none; }
     .ai-glow::before, .ai-glow::after { animation: none; }
   }
+  /* Plugin notes: a quiet icon in the end margin and a subtle underline on the
+     decorated words. Severity shows as the icon shape and its label. */
+  .margin-note {
+    position: absolute;
+    top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
+    right: -22px;
+    display: grid;
+    place-items: center;
+    inline-size: 20px;
+    block-size: 22px;
+    min-block-size: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .writing-body[dir='rtl'] .margin-note { right: auto; left: -22px; }
+  .margin-note[data-severity='warning'] { color: var(--warning, var(--ink)); }
+  .margin-note[data-severity='error'] { color: var(--danger); }
+  .margin-note:hover { background: var(--hover); }
+  .margin-note:is(:focus, :focus-visible) { outline: none; }
+  .margin-note:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  .ai-glow > .margin-note { visibility: hidden; }
+  .diagnostic {
+    position: absolute;
+    z-index: 5;
+    top: calc(var(--mark-gap, 0em) + 1.6em);
+    right: -22px;
+    display: grid;
+    gap: 8px;
+    inline-size: min(320px, 80vw);
+    padding: 10px 12px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    color: var(--ink);
+    font-family: var(--ui-font, inherit);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+    text-align: left;
+  }
+  .writing-body[dir='rtl'] .diagnostic { right: auto; left: -22px; }
+  .diagnostic-item { display: grid; gap: 4px; }
+  .diagnostic-item strong { font-weight: 600; color: var(--muted); }
+  .diagnostic-item[data-severity='error'] strong { color: var(--danger); }
+  .diagnostic-item p { margin: 0; text-align: start; }
+  .diagnostic-fixes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .diagnostic-fixes button { min-block-size: 26px; padding-inline: 8px; font-size: var(--fs-13); }
+  :global(::highlight(edzet-info)) { text-decoration: underline dotted; text-decoration-color: var(--muted); text-underline-offset: 4px; }
+  :global(::highlight(edzet-warning)) { text-decoration: underline wavy; text-decoration-color: var(--warning, #c8891a); text-underline-offset: 4px; }
+  :global(::highlight(edzet-error)) { text-decoration: underline wavy; text-decoration-color: var(--danger); text-underline-offset: 4px; }
+
   /* Marks and AI glows belong to the editor and never reach paper. */
   @media print { .margin-mark, .ai-glow::before, .ai-glow::after { display: none; } }
+  /* Plugin notes and their underlines never reach paper either. */
+  @media print {
+    .margin-note, .diagnostic { display: none; }
+    :global(::highlight(edzet-info)), :global(::highlight(edzet-warning)), :global(::highlight(edzet-error)) { text-decoration: none; }
+  }
 </style>

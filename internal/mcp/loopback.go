@@ -56,11 +56,11 @@ type Loopback struct {
 	plugins   *plugins.Manager
 	skills    *skills.Manager
 	root      *modeHandlers
-	// rootCatalog serves the owner token. rootDesign is the HTML Design state
-	// the root servers were built with; they are rebuilt when it flips so a
-	// full catalog never lists a turned-off plugin's tools.
-	rootCatalog *toolCatalog
-	rootDesign  bool
+	// rootCatalog serves the owner token. rootPluginRev tracks
+	// plugins.ToolsRevision() so any plugin enable/disable/reload/remove/tool
+	// sync rebuilds the root servers for both search and full modes.
+	rootCatalog   *toolCatalog
+	rootPluginRev int64
 	// readOnlyCatalog is the shared catalog of read-only runs without
 	// attachments. Catalogs are immutable once built, so runs share them and
 	// keep only their own servers, token and activity observer.
@@ -114,10 +114,10 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 		exports:     exports,
 		plugins:     manager,
 		skills:      skillsManager,
-		root:        newModeHandlers(rootCatalog, nil),
-		rootCatalog: rootCatalog,
-		rootDesign:  manager.HTMLDesignEnabled(),
-		cancel:      cancel,
+		root:          newModeHandlers(rootCatalog, nil),
+		rootCatalog:   rootCatalog,
+		rootPluginRev: manager.ToolsRevision(),
+		cancel:        cancel,
 		runs:        make(map[string]capability),
 	}
 	l.server = &http.Server{Handler: l, BaseContext: func(net.Listener) context.Context { return ctx },
@@ -201,14 +201,15 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	handlers.forMode(mode).ServeHTTP(w, r)
 }
 
-// rootHandlers returns the owner's servers, rebuilt if HTML Design was toggled.
+// rootHandlers returns the owner's servers, rebuilt whenever the plugin tool
+// catalog revision changes.
 func (l *Loopback) rootHandlers() *modeHandlers {
-	design := l.plugins.HTMLDesignEnabled()
+	rev := l.plugins.ToolsRevision()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if design != l.rootDesign {
+	if rev != l.rootPluginRev {
 		l.root = newModeHandlers(l.rootCatalog, nil)
-		l.rootDesign = design
+		l.rootPluginRev = rev
 	}
 	return l.root
 }

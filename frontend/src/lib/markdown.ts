@@ -52,12 +52,14 @@ function escapeHtml(text: string): string {
 class MarkdownRenderer extends Renderer {
   private readonly autoDirection: boolean
   private readonly vaultMedia: boolean
+  private readonly blockRenderer?: CodeBlockRenderer
   private listDepth = 0
 
-  constructor(direction: MarkdownDirection, vaultMedia: boolean) {
+  constructor(direction: MarkdownDirection, vaultMedia: boolean, blockRenderer?: CodeBlockRenderer) {
     super()
     this.autoDirection = direction === 'auto'
     this.vaultMedia = vaultMedia
+    this.blockRenderer = blockRenderer
   }
 
   private dirAttr(raw?: string): string {
@@ -104,6 +106,12 @@ class MarkdownRenderer extends Renderer {
   }
 
   code(token: Tokens.Code): string {
+    const language = (token.lang ?? '').trim().split(/\s+/)[0]
+    if (language && this.blockRenderer) {
+      // A plugin block renderer returns HTML that is already sanitized.
+      const html = this.blockRenderer(language, token.text)
+      if (typeof html === 'string') return `<div class="plugin-block" data-language="${escapeHtml(language.toLowerCase())}" dir="auto">${html}</div>\n`
+    }
     return super.code(token).replace(/^<pre>/, '<pre dir="ltr">')
   }
 
@@ -337,4 +345,65 @@ export function renderMarkdown(text: string, direction: MarkdownDirection, vault
     renderedCharacters -= oldest.length + value.length
   }
   return html
+}
+
+/** Renders a fenced code block of a language a plugin claims, or returns null. */
+export type CodeBlockRenderer = (language: string, source: string) => string | null
+
+/**
+ * The plugin side of rendering, registered by the plugin runtime host
+ * (MarkdownContent.svelte) so this module stays free of runtime imports.
+ */
+export interface MarkdownPluginAdapter {
+  /** Whether any plugin renders this fence language. */
+  hasBlockRenderer(language: string): boolean
+  /** Whether any plugin renders fenced blocks at all. */
+  hasBlockRenderers(): boolean
+  renderBlock: CodeBlockRenderer
+  beforeRender(source: string, context: { direction: MarkdownDirection; document: boolean }): string
+  /** Must return sanitized HTML. */
+  afterRender(html: string, context: { direction: MarkdownDirection; document: boolean; source: string }): string
+  /** Whether a markdown:beforeRender or markdown:afterRender filter is registered. */
+  hasFilters(): boolean
+}
+
+let pluginAdapter: MarkdownPluginAdapter | null = null
+
+export function registerMarkdownPlugins(adapter: MarkdownPluginAdapter | null) {
+  pluginAdapter = adapter
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]+)/gmu
+
+/** Whether the Markdown holds a fence whose language a plugin renders. */
+export function hasPluginBlocks(text: string): boolean {
+  const adapter = pluginAdapter
+  if (!adapter?.hasBlockRenderers()) return false
+  FENCE.lastIndex = 0
+  for (let match = FENCE.exec(text); match; match = FENCE.exec(text)) {
+    if (adapter.hasBlockRenderer(match[2].toLowerCase())) return true
+  }
+  return false
+}
+
+/**
+ * Markdown rendered as the canvas shows it: markdown:beforeRender, plugin
+ * block renderers for fenced code, and a sanitized markdown:afterRender. The
+ * HTML view and HTML/PDF export use this for the same output as the editor.
+ */
+export function renderMarkdownWithPlugins(text: string, direction: MarkdownDirection, vaultMedia = false, token?: Token): string {
+  const adapter = pluginAdapter
+  if (!adapter) return renderMarkdown(text, direction, vaultMedia, token)
+  const filters = adapter.hasFilters()
+  const context = { direction, document: vaultMedia }
+  const source = filters ? adapter.beforeRender(text, context) : text
+  let html: string
+  if (hasPluginBlocks(source)) {
+    // Plugin output can change at any time, so it is never cached.
+    const options = { ...renderOptions(direction, vaultMedia), renderer: new MarkdownRenderer(direction, vaultMedia, adapter.renderBlock) }
+    html = source === text && token ? markdown.parser([token], options) : markdown.parse(source, options)
+  } else {
+    html = renderMarkdown(source, direction, vaultMedia, source === text ? token : undefined)
+  }
+  return filters ? adapter.afterRender(html, { ...context, source }) : html
 }

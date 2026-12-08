@@ -129,6 +129,12 @@ func runDesktop() error {
 	// HTML Design exists only while its plugin is on, and a plugin's skills only
 	// while that plugin is on.
 	domain.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
+	domain.SetOnVaultChange(pluginManager.SetActiveVault)
+	domain.SetPluginPacks(pluginManager.PluginTemplates, pluginManager.PluginStyles)
+	domain.SetPluginDocumentKinds(pluginManager.ListDocumentKinds)
+	if openVault := domain.OpenVaultPath(); openVault != "" {
+		pluginManager.SetActiveVault(openVault)
+	}
 	skillsManager.SetOwnerEnabled(pluginManager.IsEnabled)
 	skillsManager.SetPluginSkills(pluginManager.PluginSkills)
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)

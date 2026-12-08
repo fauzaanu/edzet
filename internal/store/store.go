@@ -42,8 +42,11 @@ var htmlDesignMigration string
 //go:embed migrations/007_document_direction.sql
 var documentDirectionMigration string
 
+//go:embed migrations/009_extensible_kinds.sql
+var extensibleKindsMigration string
+
 const (
-	schemaVersion = 9
+	schemaVersion = 10
 	databaseName  = "workspace.sqlite"
 )
 
@@ -273,6 +276,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		fallthrough
 	case 8:
 		if _, err := tx.ExecContext(ctx, documentSearchMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 9:
+		if _, err := tx.ExecContext(ctx, extensibleKindsMigration); err != nil {
 			return err
 		}
 	default:

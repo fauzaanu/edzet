@@ -10,6 +10,8 @@ import { filterPublicationCSS } from '../plugins/core.svelte'
 import { plugins } from '../plugins/runtime.svelte'
 
 export const HTML_DESIGN_PLUGIN = 'html-design'
+/** The registry key of the HTML view the plugin registers with api.ui.registerDocumentView. */
+export const HTML_DESIGN_VIEW = HTML_DESIGN_PLUGIN + ':view:html'
 
 /** Whether a plugin registry has HTML Design enabled and loadable. */
 export function designEnabledIn(list: readonly { id: string; enabled: boolean; error?: string }[]) {
@@ -19,6 +21,10 @@ export function designEnabledIn(list: readonly { id: string; enabled: boolean; e
 class HTMLDesignFeature {
   /** Follows the plugin registry, so views update when the plugin is toggled. */
   get enabled() { return designEnabledIn(plugins.list) }
+  /** The HTML view the plugin registered, while it is loaded. */
+  get view() { return plugins.documentViews.find(view => view.key === HTML_DESIGN_VIEW) }
+  /** Whether the HTML view is the open document view. */
+  get open() { return plugins.activeDocumentViewId === HTML_DESIGN_VIEW }
 }
 
 export const htmlDesign = new HTMLDesignFeature()
@@ -38,6 +44,8 @@ export const designPDFFormat = {
 export async function exportCSS(format: ExportFormat, document: { id: string; htmlCss?: string | null },
   enabled = htmlDesign.enabled): Promise<string | null> {
   if (format !== ExportFormat.ExportHTML && format !== ExportFormat.ExportHTMLPDF) return null
-  const base = enabled ? document.htmlCss ?? '' : ''
-  return filterPublicationCSS(base, { documentId: document.id, purpose: 'export', format })
+  // With HTML Design off, exports carry no publication CSS at all: neither the
+  // saved design nor what html:css filters (such as editorial-theme) add.
+  if (!enabled) return ''
+  return filterPublicationCSS(document.htmlCss ?? '', { documentId: document.id, purpose: 'export', format })
 }

@@ -38,6 +38,7 @@ func quoteCSSFont(name string) string {
 type Document struct {
 	Media         *vault.Disk
 	HTMLCSS       *string
+	RenderedHTML  string
 	Typography    Typography
 	Title         string
 	Language      string

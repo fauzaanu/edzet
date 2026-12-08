@@ -1,0 +1,21 @@
+{
+  "apiVersion": 1,
+  "id": "starter-plugin",
+  "name": "Starter Plugin",
+  "version": "0.1.0",
+  "description": "Minimal Edzet Plugins 2.0 starter template.",
+  "author": "Your Name",
+  "icon": "Sparkles",
+  "entry": "index.js",
+  "isolation": "host",
+  "permissions": ["editor:read", "ui:chrome", "storage"],
+  "settingsSchema": [
+    {
+      "key": "greeting",
+      "label": "Greeting",
+      "description": "Message shown when the command runs.",
+      "type": "string",
+      "default": "Hello from Starter Plugin!"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@edzet/plugin-types",
+  "version": "0.1.0",
+  "description": "TypeScript type definitions and starter kit for Edzet Plugins 2.0",
+  "license": "AGPL-3.0-or-later",
+  "types": "index.d.ts",
+  "files": [
+    "index.d.ts",
+    "README.md",
+    "starter"
+  ],
+  "scripts": {
+    "generate": "node scripts/sync.mjs",
+    "check": "node scripts/sync.mjs --check"
+  }
+}

@@ -46,6 +46,7 @@ class Editor {
   async open(id: string | null) {
     if ((this.draft?.document.id ?? null) === id) return true
     if (!await this.flush()) return false
+    if (id && hooks.hasAction('document:beforeOpen')) await this.beforeOpen(id)
     const draft = id ? await readDraft(id) : null
     if (!await this.flush()) return false
     const previous = this.draft?.document
@@ -55,6 +56,16 @@ class Editor {
     if (draft) void hooks.doAction('document:open', pluginDocument(draft.document))
     else if (previous) void hooks.doAction('document:close', pluginDocument(previous))
     return true
+  }
+
+  /** A slow plugin may delay opening a document, but never block it. */
+  private async beforeOpen(id: string) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      hooks.doAction('document:beforeOpen', { id }),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) }),
+    ])
+    clearTimeout(timer)
   }
 
   editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'styleId' | 'direction'>>) {

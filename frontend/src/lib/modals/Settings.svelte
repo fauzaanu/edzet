@@ -2,7 +2,7 @@
   import { tick, type Snippet } from 'svelte'
   import {
     ChevronLeft, CircleArrowUp, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
-    Sparkles, Sun, Trash2,
+    Sparkles, Sun, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
@@ -10,6 +10,7 @@
   import { useModal } from '../components/Modal.svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import { encodeMediaPath } from '../media'
+  import { hooks } from '../plugins/core.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
@@ -279,6 +280,64 @@
     }
   }
 
+  const maxMediaBytes = 16 * 1024 * 1024
+  let mediaInput = $state<HTMLInputElement>()
+
+  function base64Of(bytes: Uint8Array) {
+    let binary = ''
+    for (let index = 0; index < bytes.length; index += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+    }
+    return btoa(binary)
+  }
+
+  /** Bytes from a media:beforeImport result, or null when it gave none. */
+  function bytesOf(value: unknown): Uint8Array | null {
+    if (value instanceof Uint8Array) return value
+    if (value instanceof ArrayBuffer) return new Uint8Array(value)
+    return null
+  }
+
+  /**
+   * Imports picked files into assets/. Plugins see each file through the
+   * media:beforeImport filter first: they may rename or transform it, or skip
+   * it by returning false, null or { reject: true }.
+   */
+  async function importMedia(files: File[]) {
+    if (mediaBusy || !files.length) return
+    mediaBusy = true
+    mediaError = ''
+    try {
+      for (const file of files) {
+        let filename = file.name
+        let mimeType = file.type
+        let data: Uint8Array = new Uint8Array(await file.arrayBuffer())
+        if (hooks.hasFilter('media:beforeImport')) {
+          const result: unknown = await hooks.applyFilters('media:beforeImport', { filename, mimeType, data })
+          if (result === false || result === null) continue
+          if (result && typeof result === 'object') {
+            const decision = result as { reject?: unknown; filename?: unknown; mimeType?: unknown; data?: unknown }
+            if (decision.reject === true) continue
+            if (typeof decision.filename === 'string' && decision.filename.trim()) {
+              filename = decision.filename.trim().replace(/[\\/]/g, '-').slice(0, 200)
+            }
+            if (typeof decision.mimeType === 'string') mimeType = decision.mimeType
+            data = bytesOf(decision.data) ?? data
+          }
+        }
+        if (data.byteLength > maxMediaBytes) throw new Error(filename + ' exceeds 16 MiB.')
+        const path = await workspace.ImportMediaBytes(filename, base64Of(data))
+        if (hooks.hasAction('media:afterImport')) void hooks.doAction('media:afterImport', { filename, path, mimeType })
+      }
+    } catch (cause) {
+      mediaError = errorMessage(cause)
+    } finally {
+      mediaBusy = false
+      if (mediaInput) mediaInput.value = ''
+      await loadMedia()
+    }
+  }
+
   async function removeMedia(item: MediaItem) {
     if (mediaBusy) return
     mediaBusy = true
@@ -445,6 +504,12 @@
     {:else if section === 'media'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
         {#snippet mediaActions()}
+          <input bind:this={mediaInput} type="file" multiple accept="image/*,audio/*,video/*" hidden
+            onchange={event => void importMedia(Array.from(event.currentTarget.files ?? []))} />
+          <button type="button" class="ghost sm" disabled={!studio.folder || mediaBusy}
+            title="Import media files into assets/" onclick={() => mediaInput?.click()}>
+            <Upload size={13} strokeWidth={1.75} />Import
+          </button>
           <button type="button" class="ghost sm" disabled={!studio.folder || mediaLoading || mediaBusy}
             title="Reload vault media" onclick={() => void loadMedia()}>
             <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}

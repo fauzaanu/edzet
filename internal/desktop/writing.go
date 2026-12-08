@@ -71,3 +71,15 @@ func (s *WritingService) CreateSnapshot(ctx context.Context, request model.Snaps
 func (s *WritingService) RestoreRevision(ctx context.Context, request model.RestoreRequest) (model.Document, error) {
 	return s.workspace.RestoreRevision(ctx, request)
 }
+
+func (s *WritingService) GetDocumentMeta(ctx context.Context, docID, namespace string) (map[string]any, error) {
+	return s.workspace.GetDocumentMeta(ctx, docID, namespace)
+}
+
+func (s *WritingService) SetDocumentMeta(ctx context.Context, docID, namespace string, data map[string]any) (map[string]any, error) {
+	return s.workspace.SetDocumentMeta(ctx, docID, namespace, data)
+}
+
+func (s *WritingService) ImportPluginDocument(ctx context.Context, folderID, title, content, kind string, meta map[string]any) (model.Document, error) {
+	return s.workspace.ImportPluginDocument(ctx, folderID, title, content, kind, meta)
+}

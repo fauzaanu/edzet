@@ -41,6 +41,9 @@ export interface InlineRequest {
     "action": string;
     "language": string;
     "instruction": string;
+    "customPrompt"?: string;
+    "customSystemHint"?: string;
+    "actionLabel"?: string;
     "target": InlineTarget;
 }
 

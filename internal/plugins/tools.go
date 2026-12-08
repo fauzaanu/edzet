@@ -88,8 +88,9 @@ func (m *Manager) SyncTools(tools []Tool) error {
 		return strings.Compare(a.PluginID+"\x00"+a.Name, b.PluginID+"\x00"+b.Name)
 	})
 	m.toolMu.Lock()
-	defer m.toolMu.Unlock()
 	m.tools = catalog
+	m.toolMu.Unlock()
+	m.toolsRev.Add(1)
 	return nil
 }
 
@@ -113,23 +114,51 @@ func (m *Manager) Tools() []Tool {
 
 // hasTool reports whether an enabled plugin exposes the tool right now.
 func (m *Manager) hasTool(pluginID, name string) bool {
-	m.toolMu.Lock()
-	registered := slices.ContainsFunc(m.tools, func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name })
-	m.toolMu.Unlock()
-	if !registered {
-		return false
-	}
-	_, enabled := m.enabled(pluginID)
-	return enabled
+	_, ok := m.findTool(pluginID, name)
+	return ok
 }
 
-// CallTool runs a plugin tool in the webview and waits for its JSON result.
-func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments map[string]any) (any, error) {
-	if !m.hasTool(pluginID, name) {
-		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call edzet_list_plugin_tools for the current tools")
+// findTool returns the registered webview tool if its plugin is enabled right now.
+func (m *Manager) findTool(pluginID, name string) (Tool, bool) {
+	m.toolMu.Lock()
+	idx := slices.IndexFunc(m.tools, func(tool Tool) bool { return tool.PluginID == pluginID && tool.Name == name })
+	var found Tool
+	if idx >= 0 {
+		found = m.tools[idx]
 	}
+	m.toolMu.Unlock()
+	if idx < 0 {
+		return Tool{}, false
+	}
+	if _, enabled := m.enabled(pluginID); !enabled {
+		return Tool{}, false
+	}
+	return found, true
+}
+
+// CallTool runs a plugin tool in the webview (or via its declared headless
+// handler) after validating arguments against the tool's inputSchema.
+func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments map[string]any) (any, error) {
 	if arguments == nil {
 		arguments = map[string]any{}
+	}
+	tool, ok := m.findTool(pluginID, name)
+	if !ok {
+		// Fall back to headless tools declared in an enabled plugin's manifest.
+		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, nil); handled {
+			if err != nil {
+				return nil, err
+			}
+			var parsed any
+			if json.Unmarshal([]byte(res), &parsed) == nil {
+				return parsed, nil
+			}
+			return res, nil
+		}
+		return nil, failure(model.ErrNotFound, "no enabled plugin exposes this tool; call edzet_list_plugin_tools for the current tools")
+	}
+	if err := ValidateToolInput(tool.InputSchema, arguments); err != nil {
+		return nil, err
 	}
 	token := make([]byte, 16)
 	if _, err := rand.Read(token); err != nil {
@@ -145,6 +174,17 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	}
 	m.toolMu.Unlock()
 	if dispatch == nil {
+		// If the desktop app is not open, check if a headless handler exists for this tool.
+		if res, handled, err := m.ExecuteHeadlessTool(ctx, pluginID, name, arguments, nil); handled {
+			if err != nil {
+				return nil, err
+			}
+			var parsed any
+			if json.Unmarshal([]byte(res), &parsed) == nil {
+				return parsed, nil
+			}
+			return res, nil
+		}
 		return nil, failure(model.ErrUnavailable, "plugin tools run in the Edzet desktop app, which is not open")
 	}
 	defer func() {

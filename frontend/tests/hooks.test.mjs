@@ -1,7 +1,7 @@
 // Headless checks for the plugin hook engine. Run with: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Hooks } from '../src/lib/plugins/hooks.ts'
+import { Hooks, KNOWN_HOOKS, setUnknownHookSink } from '../src/lib/plugins/hooks.ts'
 
 const later = (value, ms = 5) => new Promise(resolve => setTimeout(() => resolve(value), ms))
 
@@ -211,4 +211,22 @@ test('registration validates its arguments', () => {
   assert.throws(() => hooks.addFilter('x', () => {}, '10'), TypeError)
   assert.equal(hooks.hasAction('x'), false)
   assert.equal(hooks.hasFilter('x'), false)
+})
+
+test('Edzet hooks are listed, unknown names warn and still work between plugins', async () => {
+  assert.equal(KNOWN_HOOKS.size, 28)
+  const warned = []
+  setUnknownHookSink(info => warned.push(info.hook))
+  const { hooks } = tracked()
+  const calls = []
+  hooks.addAction('document:opened', () => calls.push('typo'), 10, 'alpha')
+  hooks.addAction('document:open', () => {}, 5, 'alpha')
+  hooks.addFilter('html:css', css => css, 10, 'alpha')
+  hooks.addAction('core:thing', () => {})
+  await hooks.doAction('document:opened')
+  assert.deepEqual(warned, ['document:opened'])
+  assert.deepEqual(calls, ['typo'])
+  assert.deepEqual(hooks.listForPlugin('alpha'), [
+    { name: 'document:opened', kind: 'action', priority: 10 }, { name: 'document:open', kind: 'action', priority: 5 },
+    { name: 'html:css', kind: 'filter', priority: 10 }])
 })
