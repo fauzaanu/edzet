@@ -72,7 +72,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Edzet-macos-arm64
-          path: release/Edzet-macos-arm64.zip
+          path: |
+            release/Edzet-macos-arm64.zip
+            release/Edzet-macos-arm64.dmg
           if-no-files-found: error
 
   linux:
@@ -107,13 +109,41 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Edzet-linux-${{ matrix.arch }}
-          path: release/Edzet-linux-${{ matrix.arch }}.tar.gz
+          path: |
+            release/Edzet-linux-${{ matrix.arch }}.tar.gz
+            release/Edzet-linux-${{ matrix.arch }}.deb
+          if-no-files-found: error
+
+  windows:
+    name: Windows (amd64 & arm64)
+    needs: frontend
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Test and package
+        shell: bash
+        run: sh build/ci/jobs.sh windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Edzet-windows
+          path: |
+            release/Edzet-windows-amd64.zip
+            release/Edzet-windows-amd64-setup.exe
+            release/Edzet-windows-arm64.zip
+            release/Edzet-windows-arm64-setup.exe
           if-no-files-found: error
 
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, linux]
+    needs: [frontend, macos, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

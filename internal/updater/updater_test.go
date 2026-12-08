@@ -73,7 +73,19 @@ func TestAssetNamesMatchCI(t *testing.T) {
 		return string(data)
 	}
 	jobs := read("build/ci/jobs.sh")
-	for _, want := range []string{"release/Edzet-macos-arm64.zip", "Edzet-linux-amd64.tar.gz", "Edzet-linux-arm64.tar.gz", "SHA256SUMS.txt"} {
+	for _, want := range []string{
+		"Edzet-macos-arm64.zip",
+		"Edzet-macos-arm64.dmg",
+		"Edzet-linux-amd64.tar.gz",
+		"Edzet-linux-amd64.deb",
+		"Edzet-linux-arm64.tar.gz",
+		"Edzet-linux-arm64.deb",
+		"Edzet-windows-amd64.zip",
+		"Edzet-windows-amd64-setup.exe",
+		"Edzet-windows-arm64.zip",
+		"Edzet-windows-arm64-setup.exe",
+		"SHA256SUMS.txt",
+	} {
 		if !strings.Contains(jobs, want) {
 			t.Errorf("build/ci/jobs.sh does not produce %s", want)
 		}
@@ -81,6 +93,64 @@ func TestAssetNamesMatchCI(t *testing.T) {
 	if !strings.Contains(read("build/linux/package.sh"), `name="Edzet-linux-$arch"`) ||
 		!strings.Contains(read("build/windows/package.sh"), `name="Edzet-windows-$arch"`) {
 		t.Error("package scripts no longer use the folder names the updater unpacks")
+	}
+}
+
+// A multi-platform release carries both self-update archives and end-user
+// installers (.dmg, .deb, -setup.exe). Even when installers appear first in
+// the release JSON, every platform selects its exact self-update archive.
+func TestAssetMatchingFullRelease(t *testing.T) {
+	allAssets := []string{
+		"SHA256SUMS.txt",
+		"Edzet-macos-arm64.dmg",
+		"Edzet-linux-amd64.deb",
+		"Edzet-linux-arm64.deb",
+		"Edzet-windows-amd64-setup.exe",
+		"Edzet-windows-arm64-setup.exe",
+		"Edzet-macos-arm64.zip",
+		"Edzet-linux-amd64.tar.gz",
+		"Edzet-linux-arm64.tar.gz",
+		"Edzet-windows-amd64.zip",
+		"Edzet-windows-arm64.zip",
+	}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/fauzaanu/edzet/releases/latest" {
+			http.NotFound(w, r)
+			return
+		}
+		var assets []releaseAsset
+		for _, name := range allAssets {
+			assets = append(assets, releaseAsset{
+				Name:  name,
+				State: "uploaded",
+				Size:  1234,
+				URL:   server.URL + "/fauzaanu/edzet/releases/download/v0.2.0/" + name,
+			})
+		}
+		_ = json.NewEncoder(w).Encode(release{
+			TagName: "v0.2.0",
+			Name:    "Edzet 0.2.0",
+			Assets:  assets,
+		})
+	}))
+	defer server.Close()
+
+	wantByPlatform := map[string]string{
+		"darwin/arm64":  "Edzet-macos-arm64.zip",
+		"linux/amd64":   "Edzet-linux-amd64.tar.gz",
+		"linux/arm64":   "Edzet-linux-arm64.tar.gz",
+		"windows/amd64": "Edzet-windows-amd64.zip",
+		"windows/arm64": "Edzet-windows-arm64.zip",
+	}
+	for platform, want := range wantByPlatform {
+		goos, goarch, _ := strings.Cut(platform, "/")
+		u := New(Options{Version: "0.1.0", GOOS: goos, GOARCH: goarch, TestBaseURL: server.URL})
+		result := u.Check(t.Context())
+		if result.Error != "" || !result.UpdateAvailable || result.AssetName != want {
+			t.Errorf("%s: Check() = {AssetName:%q UpdateAvailable:%v Error:%q}, want %q",
+				platform, result.AssetName, result.UpdateAvailable, result.Error, want)
+		}
 	}
 }
 

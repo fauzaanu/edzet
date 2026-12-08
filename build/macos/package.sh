@@ -30,6 +30,13 @@ fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
+dmg_stage="$stage/dmg"
+mkdir -p "$dmg_stage"
+ditto "$app" "$dmg_stage/Edzet.app"
+ln -s /Applications "$dmg_stage/Applications"
+hdiutil create -quiet -volname "Edzet" -srcfolder "$dmg_stage" -ov -format UDZO "$stage/Edzet-macos-arm64.dmg"
+hdiutil verify -quiet "$stage/Edzet-macos-arm64.dmg"
+
 # Both bundles are on the same volume. Swap them in a single filesystem
 # operation so a failed publication leaves the previous app at its path.
 clang -Wall -Wextra -Werror -x c -o "$stage/publish" - <<'C'
@@ -51,4 +58,6 @@ int main(int argc, char **argv) {
 }
 C
 "$stage/publish" "$app" release/Edzet.app
+mv -f "$stage/Edzet-macos-arm64.dmg" release/Edzet-macos-arm64.dmg
 printf 'App bundle written to %s\n' release/Edzet.app
+printf 'Disk image written to %s\n' release/Edzet-macos-arm64.dmg

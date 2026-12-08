@@ -9,6 +9,12 @@
   Your work stays in plain Markdown files in folders you choose.
 </p>
 
+<p align="center">
+
+[![Build](https://github.com/fauzaanu/edzet/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/fauzaanu/edzet/actions/workflows/build.yml)
+
+</p>
+
 > [!WARNING]
 > **Edzet is alpha software.** Expect bugs, and expect features to change. Keep backups of anything important.
 
@@ -84,7 +90,7 @@ make test            # Go tests
 
 Frontend checks run from `frontend/`: `npm run check`, `npm test` and `npm run build`.
 
-Windows and Linux packaging targets exist (`make package-windows`, `make package-linux`), but macOS is the platform checked day to day.
+CI builds and tests macOS (`arm64`), Linux (`amd64`, `arm64`) and Windows (`amd64`, `arm64`), and publishes `.zip`/`.dmg`, `.tar.gz`/`.deb` and `.zip`/`-setup.exe` release packages (`make package-macos`, `make package-linux`, `make package-windows`).
 
 Documents live in `~/Documents/Edzet` by default. App data lives in `~/Library/Application Support/Edzet/`. Set `EDZET_VAULT_DIR` or `EDZET_DATA_DIR` to change either.
 

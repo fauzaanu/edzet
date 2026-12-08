@@ -40,20 +40,22 @@ build: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
 		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/edzet ./cmd/edzet
 
-# Apple Silicon app bundle, ad-hoc signed and published to release/Edzet.app.
+# Apple Silicon app bundle and disk image, ad-hoc signed and published to
+# release/Edzet.app and release/Edzet-macos-arm64.dmg.
 package: package-macos
 
 package-macos: build
 	sh build/macos/package.sh
 
 # Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):
-# release/Edzet-windows-{amd64,arm64}.zip
+# release/Edzet-windows-{amd64,arm64}.zip (+ -setup.exe when makensis is available)
 package-windows: frontend $(WAILS)
 	WAILS="$(WAILS)" sh build/windows/package.sh
 
-# Linux desktop tarballs: release/Edzet-linux-<arch>.tar.gz. On Linux with
-# libgtk-3-dev and libwebkit2gtk-4.1-dev this links GTK natively; elsewhere it
-# cross-compiles the CGO-free purego backend for amd64 and arm64.
+# Linux desktop packages: release/Edzet-linux-<arch>.tar.gz (+ .deb when
+# dpkg-deb is available). On Linux with libgtk-3-dev and libwebkit2gtk-4.1-dev
+# this links GTK natively; elsewhere it cross-compiles the CGO-free purego
+# backend for amd64 and arm64.
 package-linux: frontend
 	sh build/linux/package.sh
 

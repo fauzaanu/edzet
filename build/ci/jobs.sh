@@ -1,11 +1,11 @@
 #!/bin/sh
 # Runs one job of .github/workflows/build.yml. Runner setup (checkout, Go,
-# Node, apt packages, artifacts) stays in the workflow. Windows is not part of
-# CI; its packaging targets stay in the Makefile.
+# Node, apt packages, artifacts) stays in the workflow.
 #
 #   frontend        npm ci, svelte-check, node tests, vite build
-#   macos           headless Go tests and the Apple Silicon app bundle
-#   linux           Go tests and the cgo GTK3 package for EDZET_LINUX_ARCHES
+#   macos           headless Go tests, Apple Silicon app bundle, .zip and .dmg
+#   linux           Go tests and the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
+#   windows         Go tests and Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
 #                   the packages in release/
 set -eu
@@ -30,10 +30,42 @@ macos)
     sh build/macos/package.sh
     rm -f release/Edzet-macos-arm64.zip
     ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
+    test -s release/Edzet-macos-arm64.zip
+    test -s release/Edzet-macos-arm64.dmg
     ;;
 linux)
     go test ./internal/...
-    EDZET_LINUX_BACKEND=cgo-gtk3 sh build/linux/package.sh
+    EDZET_LINUX_BACKEND=cgo-gtk3 EDZET_LINUX_REQUIRE_DEB=1 sh build/linux/package.sh
+    for arch in ${EDZET_LINUX_ARCHES:-$(go env GOHOSTARCH)}; do
+        test -s "release/Edzet-linux-$arch.tar.gz"
+        test -s "release/Edzet-linux-$arch.deb"
+    done
+    ;;
+windows)
+    CGO_ENABLED=0 go test ./internal/...
+    wails_version=v3.1.0
+    wails_bin="build/bin/wails3-$wails_version"
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) wails_bin="$wails_bin.exe" ;;
+    esac
+    if [ ! -x "$wails_bin" ]; then
+        mkdir -p build/bin
+        gobin="$(pwd)/build/bin"
+        if command -v cygpath >/dev/null 2>&1; then
+            gobin=$(cygpath -w "$gobin")
+        fi
+        CGO_ENABLED=0 GOBIN="$gobin" go install "github.com/wailsapp/wails/v3/cmd/wails3@$wails_version"
+        if [ -f build/bin/wails3.exe ]; then
+            mv build/bin/wails3.exe "$wails_bin"
+        else
+            mv build/bin/wails3 "$wails_bin"
+        fi
+    fi
+    EDZET_WINDOWS_REQUIRE_INSTALLER=1 WAILS="$wails_bin" sh build/windows/package.sh
+    for arch in ${EDZET_WINDOWS_ARCHES:-amd64 arm64}; do
+        test -s "release/Edzet-windows-$arch.zip"
+        test -s "release/Edzet-windows-$arch-setup.exe"
+    done
     ;;
 release)
     tag=${GITHUB_REF_NAME:?release runs on a tag}
@@ -41,18 +73,40 @@ release)
         echo "Tag $tag does not match internal/version/VERSION." >&2
         exit 1
     fi
-    # The in-app updater downloads these names and checks these sums.
-    (cd release && sha256sum Edzet-macos-arm64.zip Edzet-linux-amd64.tar.gz Edzet-linux-arm64.tar.gz >SHA256SUMS.txt)
+    # The in-app updater downloads the platform archives (.zip / .tar.gz) and
+    # checks SHA256SUMS.txt; end-user installers (.dmg, .deb, -setup.exe) are
+    # hashed and published alongside them.
+    set -- \
+        Edzet-macos-arm64.zip \
+        Edzet-macos-arm64.dmg \
+        Edzet-linux-amd64.tar.gz \
+        Edzet-linux-amd64.deb \
+        Edzet-linux-arm64.tar.gz \
+        Edzet-linux-arm64.deb \
+        Edzet-windows-amd64.zip \
+        Edzet-windows-amd64-setup.exe \
+        Edzet-windows-arm64.zip \
+        Edzet-windows-arm64-setup.exe
+    for asset in "$@"; do
+        if [ ! -s "release/$asset" ]; then
+            echo "Missing release asset: release/$asset" >&2
+            exit 1
+        fi
+    done
+    (cd release && sha256sum "$@" >SHA256SUMS.txt)
     # A hyphenated tag is a prerelease, which stable builds must not be offered.
     prerelease=
     case "$tag" in *-*) prerelease=--prerelease ;; esac
     # Drafted first, so the release is only public once every file is on it.
-    gh release create "$tag" --verify-tag --draft ${prerelease:+"$prerelease"} --title "Edzet ${tag#v}" --generate-notes \
-        release/Edzet-macos-arm64.zip release/Edzet-linux-amd64.tar.gz release/Edzet-linux-arm64.tar.gz release/SHA256SUMS.txt
+    (
+        cd release
+        gh release create "$tag" --verify-tag --draft ${prerelease:+"$prerelease"} \
+            --title "Edzet ${tag#v}" --generate-notes "$@" SHA256SUMS.txt
+    )
     gh release edit "$tag" --draft=false
     ;;
 *)
-    echo "usage: $0 frontend|macos|linux|release" >&2
+    echo "usage: $0 frontend|macos|linux|windows|release" >&2
     exit 2
     ;;
 esac

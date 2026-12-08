@@ -3,6 +3,7 @@
 #   release/Edzet-linux-<arch>/  (edzet, edzet.desktop, edzet.png,
 #                                    install.sh, README)
 #   release/Edzet-linux-<arch>.tar.gz
+#   release/Edzet-linux-<arch>.deb (when dpkg-deb is installed)
 #
 # EDZET_LINUX_BACKEND picks how Wails reaches GTK and WebKitGTK:
 #   purego-gtk3  CGO-free, loads GTK 3 + WebKit2GTK 4.1 at runtime. Cross-
@@ -49,11 +50,13 @@ case "$backend" in
         runtime='- Debian/Ubuntu: libgtk-3-0 libwebkit2gtk-4.1-0
 - Fedora: gtk3 webkit2gtk4.1
 - Arch: gtk3 webkit2gtk-4.1'
+        deb_depends='libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0'
         ;;
     *)
         runtime='- Debian 12+/Ubuntu 24.04+: libgtk-4-1 libwebkitgtk-6.0-4
 - Fedora: gtk4 webkitgtk6.0
 - Arch: gtk4 webkitgtk-6.0'
+        deb_depends='libgtk-4-1, libwebkitgtk-6.0-4'
         ;;
 esac
 if [ "$cgo" = 1 ]; then
@@ -73,6 +76,14 @@ if [ "$cgo" = 1 ]; then
 else
     arches=${arches:-"amd64 arm64"}
     note="$backend (CGO-free; GTK and WebKitGTK load at runtime)"
+fi
+
+have_dpkg_deb=0
+if command -v dpkg-deb >/dev/null 2>&1; then
+    have_dpkg_deb=1
+elif [ "${EDZET_LINUX_REQUIRE_DEB:-0}" = 1 ]; then
+    echo "dpkg-deb is required to build Debian packages." >&2
+    exit 1
 fi
 
 mkdir -p release
@@ -111,6 +122,32 @@ for arch in $arches; do
     fi
     (cd "$stage" && COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" "$name")
     tar -tzf "$stage/$name.tar.gz" >/dev/null
+    if [ "$have_dpkg_deb" = 1 ]; then
+        deb_root="$stage/deb-$arch"
+        mkdir -p "$deb_root/DEBIAN" "$deb_root/usr/bin" \
+            "$deb_root/usr/share/applications" \
+            "$deb_root/usr/share/icons/hicolor/512x512/apps"
+        install -m 755 "$out/edzet" "$deb_root/usr/bin/edzet"
+        install -m 644 build/linux/edzet.desktop "$deb_root/usr/share/applications/edzet.desktop"
+        install -m 644 build/linux/edzet.png "$deb_root/usr/share/icons/hicolor/512x512/apps/edzet.png"
+        cat >"$deb_root/DEBIAN/control" <<EOF
+Package: edzet
+Version: $version
+Section: editors
+Priority: optional
+Architecture: $arch
+Maintainer: Fauzaan Gasim <fauzaan@edzet.com>
+Depends: $deb_depends
+Homepage: https://edzet.com
+Description: AI-first document studio for Dhivehi (Thaana) and English
+ Edzet is an offline-capable Markdown document studio focused on
+ Dhivehi (Thaana) and English writing.
+EOF
+        chmod 644 "$deb_root/DEBIAN/control"
+        dpkg-deb --root-owner-group --build "$deb_root" "$stage/$name.deb" >/dev/null
+        dpkg-deb --info "$stage/$name.deb" >/dev/null
+        dpkg-deb --contents "$stage/$name.deb" >/dev/null
+    fi
 done
 
 for arch in $arches; do
@@ -121,4 +158,8 @@ for arch in $arches; do
     mv "$stage/$name" "release/$name"
     mv -f "$stage/$name.tar.gz" "release/$name.tar.gz"
     printf 'Linux %s build written to release/%s.tar.gz\n' "$arch" "$name"
+    if [ "$have_dpkg_deb" = 1 ]; then
+        mv -f "$stage/$name.deb" "release/$name.deb"
+        printf 'Linux %s package written to release/%s.deb\n' "$arch" "$name"
+    fi
 done

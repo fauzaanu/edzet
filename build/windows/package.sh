@@ -4,6 +4,7 @@
 # toolchain is involved. Output, per architecture:
 #   release/Edzet-windows-<arch>/Edzet.exe (+ README.txt)
 #   release/Edzet-windows-<arch>.zip
+#   release/Edzet-windows-<arch>-setup.exe (when makensis is installed)
 # The previous release stays in place unless the new build verifies.
 set -eu
 
@@ -20,13 +21,14 @@ if [ ! -x "$wails" ]; then
     echo "Wails CLI not found at $wails. Run make $wails first." >&2
     exit 1
 fi
-case "$version" in
+num_version=${version%%-*}
+case "$num_version" in
     *[!0-9.]* | "" | .* | *. | *..*)
-        echo "EDZET_VERSION must be numeric, such as 0.1.0." >&2
+        echo "EDZET_VERSION must start with a numeric version, such as 0.1.0." >&2
         exit 1
         ;;
 esac
-version4=$(printf '%s.0.0.0' "$version" | cut -d. -f1-4)
+version4=$(printf '%s.0.0.0' "$num_version" | cut -d. -f1-4)
 
 mkdir -p release
 stage=$(mktemp -d release/.edzet-windows.XXXXXX)
@@ -41,14 +43,50 @@ trap cleanup EXIT
 sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/Edzet.exe.manifest.in >"$stage/Edzet.exe.manifest"
 sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/info.json.in >"$stage/info.json"
 
+winpath() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+makensis_bin=""
+if command -v makensis >/dev/null 2>&1; then
+    makensis_bin=$(command -v makensis)
+elif [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+    makensis_bin="/c/Program Files (x86)/NSIS/makensis.exe"
+elif [ -x "/c/Program Files/NSIS/makensis.exe" ]; then
+    makensis_bin="/c/Program Files/NSIS/makensis.exe"
+elif [ "${EDZET_WINDOWS_REQUIRE_INSTALLER:-0}" = 1 ]; then
+    echo "makensis (NSIS) is required to build Windows installers." >&2
+    exit 1
+fi
+
 archive() { # archive <zip> <dir-name> (run inside $stage)
     if command -v zip >/dev/null 2>&1; then
         (cd "$stage" && zip -qrX "$1" "$2")
-    elif command -v python3 >/dev/null 2>&1; then
+    elif command -v python3 >/dev/null 2>&1 && python3 -I -c 'import zipfile' >/dev/null 2>&1; then
         (cd "$stage" && python3 -I -m zipfile -c "$1" "$2")
+    elif command -v python >/dev/null 2>&1 && python -I -c 'import zipfile' >/dev/null 2>&1; then
+        (cd "$stage" && python -I -m zipfile -c "$1" "$2")
+    elif command -v powershell.exe >/dev/null 2>&1; then
+        (cd "$stage" && powershell.exe -NoProfile -Command "Compress-Archive -Path '$2' -DestinationPath '$1' -Force")
     else
-        echo "zip or python3 is required to create $1." >&2
+        echo "zip, python3, python or powershell.exe is required to create $1." >&2
         exit 1
+    fi
+}
+
+verify_zip() { # verify_zip <zip-path>
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -tq "$1" >/dev/null
+    elif command -v python3 >/dev/null 2>&1 && python3 -I -c 'import zipfile' >/dev/null 2>&1; then
+        python3 -I -m zipfile -t "$1" >/dev/null
+    elif command -v python >/dev/null 2>&1 && python -I -c 'import zipfile' >/dev/null 2>&1; then
+        python -I -m zipfile -t "$1" >/dev/null
+    else
+        test -s "$1"
     fi
 }
 
@@ -80,7 +118,21 @@ for arch in $arches; do
     fi
     install -m 644 build/windows/README.txt "$out/README.txt"
     archive "$name.zip" "$name"
-    unzip -tq "$stage/$name.zip" >/dev/null 2>&1 || python3 -I -m zipfile -t "$stage/$name.zip" >/dev/null
+    verify_zip "$stage/$name.zip"
+    if [ -n "$makensis_bin" ]; then
+        "$makensis_bin" -V2 \
+            -DVERSION="$version" \
+            -DVERSION4="$version4" \
+            -DARCH="$arch" \
+            -DSRCDIR="$(winpath "$out")" \
+            -DICON="$(winpath "build/windows/Edzet.ico")" \
+            -DOUTFILE="$(winpath "$stage/$name-setup.exe")" \
+            "$(winpath "build/windows/installer.nsi")"
+        if [ ! -s "$stage/$name-setup.exe" ]; then
+            echo "NSIS installer was not created for $arch." >&2
+            exit 1
+        fi
+    fi
 done
 
 # Publish only after every architecture verified. A replaced folder moves into
@@ -93,4 +145,8 @@ for arch in $arches; do
     mv "$stage/$name" "release/$name"
     mv -f "$stage/$name.zip" "release/$name.zip"
     printf 'Windows %s build written to release/%s.zip\n' "$arch" "$name"
+    if [ -n "$makensis_bin" ]; then
+        mv -f "$stage/$name-setup.exe" "release/$name-setup.exe"
+        printf 'Windows %s installer written to release/%s-setup.exe\n' "$arch" "$name"
+    fi
 done
