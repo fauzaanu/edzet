@@ -555,7 +555,8 @@
     gap: 6px;
     min-block-size: 28px;
     block-size: 28px;
-    max-inline-size: min(19rem, 62vw);
+    min-inline-size: 0;
+    max-inline-size: min(19rem, 62vw, 100%);
     padding: 0 8px 0 9px;
     border: 1px solid transparent;
     border-radius: 999px;
@@ -629,7 +630,7 @@
     margin: 0;
     padding: 0;
     inline-size: min(420px, calc(100vw - 16px));
-    max-block-size: 468px;
+    max-block-size: min(468px, calc(100vh - 32px));
     min-block-size: 0;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto auto;

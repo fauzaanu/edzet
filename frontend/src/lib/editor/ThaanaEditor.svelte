@@ -1499,6 +1499,12 @@
     transition: opacity 120ms var(--ease), top 120ms var(--ease);
   }
   .writing-body[dir='rtl'] .margin-mark { left: auto; right: -20px; }
+  /* On a narrow desk the sheet's side padding is at its 28px floor, so the
+     mark sits closer to the text and stays clear of the paper's edge. */
+  @container desk (max-width: 520px) {
+    .margin-mark { left: -18px; inline-size: 18px; }
+    .writing-body[dir='rtl'] .margin-mark { left: auto; right: -18px; }
+  }
   :is(.writing-preview, .writing-input):is(:hover, :focus-within) > .margin-mark { opacity: 1; }
   .margin-mark:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) { opacity: 1; background: var(--accent-solid); color: #fff; }

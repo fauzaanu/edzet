@@ -32,7 +32,7 @@
 
   // One row of recent cards: as many as fit at a steady thumbnail width.
   let contentWidth = $state(0)
-  const columns = $derived(Math.min(8, Math.max(2, Math.floor((contentWidth - 20) / 260) || 3)))
+  const columns = $derived(Math.min(8, Math.max(contentWidth > 0 && contentWidth < 460 ? 1 : 2, Math.floor((contentWidth - 20) / 260) || 3)))
   const checking = $derived(!assistant.harnesses && !assistant.detectionError)
   const vaultName = $derived(studio.folder?.name || studio.project?.name || '')
 
@@ -190,6 +190,7 @@
     flex-direction: column;
     gap: 40px;
     inline-size: 100%;
+    min-inline-size: 0;
     padding: 32px clamp(20px, 3cqi, 32px) 20px;
   }
   /* Comfortable view: the same page in a centred column. */

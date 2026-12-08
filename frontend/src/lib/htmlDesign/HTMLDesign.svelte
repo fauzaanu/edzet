@@ -249,7 +249,7 @@
     background: var(--elevated);
     box-shadow: var(--raise-popover);
   }
-  form { flex: 1 1 16rem; display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  form { flex: 1 1 11rem; display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   form > :global(svg) { flex: none; color: var(--accent); }
   form input {
     flex: 1;
@@ -287,12 +287,17 @@
 
   /* The preview is the paper: same sheet, same shadow as the editor. */
   iframe {
-    flex: 1 0 320px;
+    flex: 1 1 240px;
+    min-block-size: 240px;
     inline-size: min(816px, calc(100% - 48px));
     margin: 24px auto 48px;
     border: 0;
     border-radius: var(--r-paper);
     background: #fff;
     box-shadow: var(--paper-shadow);
+  }
+  @container desk (max-width: 640px) {
+    .command-bar, .design-panel, iframe { inline-size: min(816px, calc(100% - 24px)); }
+    iframe { margin-block: 12px 24px; }
   }
 </style>

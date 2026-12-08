@@ -267,8 +267,13 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding-inline: 10px;
+  /* No overflow clip here: the export notice hangs below the row. */
+  container-type: inline-size;
+  container-name: masthead;
   background: var(--masthead);
   backdrop-filter: blur(20px) saturate(180%);
   border-block-end: 1px solid var(--line);
@@ -292,7 +297,9 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .masthead-group { display: flex; align-items: center; flex: none; gap: 4px; }
 .masthead-lead { display: flex; align-items: center; gap: 4px; flex: none; }
 .breadcrumb {
+  flex: 1 1 0;
   min-inline-size: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -300,9 +307,10 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-size: var(--fs-13);
 }
 .breadcrumb bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.masthead .breadcrumb .crumb { min-inline-size: 0; max-inline-size: 180px; padding-inline: 6px; font-weight: 500; }
+.masthead .breadcrumb .crumb { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 180px; padding-inline: 6px; font-weight: 500; }
+.masthead .breadcrumb .crumb:focus-visible { outline-offset: -2px; }
 .breadcrumb .crumb-divider { color: var(--quiet); padding-inline: 1px; }
-.breadcrumb .document-crumb { min-inline-size: 0; padding-inline: 6px 0; color: var(--ink); font-weight: 600; }
+.breadcrumb .document-crumb { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 6px 0; color: var(--ink); font-weight: 600; }
 .save-status {
   display: inline-flex;
   flex: none;
@@ -330,7 +338,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-weight: 500;
 }
 .masthead .save-failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
-.masthead-actions { display: flex; align-items: center; flex: none; gap: 12px; margin-inline-start: auto; }
+.masthead-actions { display: flex; align-items: center; flex: 0 1 auto; min-inline-size: 0; gap: 8px; margin-inline-start: auto; }
 
 /* ==========================================================================
    Workspace shell
@@ -485,19 +493,31 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   align-items: center;
   gap: 12px;
   inline-size: 100%;
+  min-inline-size: 0;
   block-size: 28px;
   padding-inline: 14px 8px;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: status;
   background: var(--frame);
   color: var(--muted);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
 }
-.studio-status .counts { display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; white-space: nowrap; }
+.studio-status .counts { display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-status .counts .sep { color: var(--quiet); }
 .studio-status .status-alert { display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0; color: var(--danger); }
 .studio-status .status-alert span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio-status .status-alert button { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); font-size: var(--fs-12); }
-.studio-status .status-meta { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
+.studio-status .status-meta { flex: none; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
+/* A container cannot restyle itself from its own query, so the strip's own gap
+   and padding tighten on the window width and its children on the strip width. */
+@container status (max-width: 440px) {
+  .studio-status :is(.counts, .status-meta, .status-slot, .status-alert) { gap: 6px; }
+}
+@media (max-width: 440px) {
+  .studio-status { gap: 6px; padding-inline: 8px 6px; }
+}
 .direction-pill {
   display: inline-flex;
   align-items: center;
@@ -578,6 +598,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-heading button { min-block-size: var(--h-compact); padding-inline: 8px; color: var(--muted); font-size: var(--fs-13); }
 .two-columns { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 560px) { .two-columns { grid-template-columns: minmax(0, 1fr); } }
 .checkbox { display: flex; align-items: center; }
 .snapshot {
   display: grid;
@@ -591,15 +612,26 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .text-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .separated { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 
-@media (max-width: 860px) {
+/* The masthead compacts on its own width; the media queries are the fallback
+   and carry the row's own padding and gap, which its query cannot reach. */
+@container masthead (max-width: 980px) {
   .masthead-actions .action-label { display: none; }
   .masthead button.labelled { padding-inline: 7px; }
-  .masthead-actions { gap: 8px; }
+  .masthead-actions { gap: 6px; }
 }
-@media (max-width: 580px) {
+@media (max-width: 980px) {
+  .masthead-actions .action-label { display: none; }
+  .masthead button.labelled { padding-inline: 7px; }
+  .masthead-actions { gap: 6px; }
+}
+@container masthead (max-width: 680px) {
+  .masthead-actions { gap: 4px; }
+  .breadcrumb .crumb-divider, .breadcrumb .document-crumb, .save-status { display: none; }
+}
+@media (max-width: 680px) {
   .masthead { padding-inline: 6px; gap: 6px; }
   .masthead-actions { gap: 4px; }
-  .masthead-actions .action-label, .breadcrumb .crumb-divider, .breadcrumb .document-crumb { display: none; }
+  .breadcrumb .crumb-divider, .breadcrumb .document-crumb, .save-status { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   button, :is(button.switch, .switch)::after { transition: none; }
@@ -825,6 +857,10 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .document-view-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; min-block-size: 0; block-size: 100%; }
 .document-view-split > * { min-inline-size: 0; min-block-size: 0; overflow: auto; }
 .document-view-split > * + * { border-inline-start: 1px solid var(--line); }
+@container canvas (max-width: 760px) {
+  .document-view-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .document-view-split > * + * { border-inline-start: 0; border-block-start: 1px solid var(--line); }
+}
 @media (max-width: 900px) {
   .document-view-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .document-view-split > * + * { border-inline-start: 0; border-block-start: 1px solid var(--line); }

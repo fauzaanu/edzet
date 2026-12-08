@@ -202,20 +202,25 @@
     border: 0;
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
+    max-inline-size: calc(100vw - 24px);
+    max-block-size: calc(100vh - 32px);
+    overflow-y: auto;
   }
 
   .line {
     display: grid;
-    grid-template-columns: 13px 72px minmax(24px, 1fr) 34px 20px;
+    /* The name gives way first, so every column fits a 200px sidebar. */
+    grid-template-columns: 13px minmax(0, 72px) minmax(24px, 1fr) 34px 20px;
     align-items: center;
     gap: 8px;
+    min-inline-size: 0;
     min-block-size: 20px;
     color: var(--muted);
     font-size: var(--fs-12);
     line-height: 1.35;
     white-space: nowrap;
   }
-  .line-name { overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-align: start; }
+  .line-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-align: start; }
   .line-value { color: var(--ink); text-align: end; font-variant-numeric: tabular-nums; }
   .line-period { color: var(--quiet); font-size: var(--fs-11); text-align: start; }
   .line[data-tone="warning"] .line-value { color: var(--warning); }

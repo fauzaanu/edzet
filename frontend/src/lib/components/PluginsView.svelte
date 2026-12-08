@@ -999,6 +999,9 @@
     position: absolute;
     inset: 0;
     z-index: 2;
+    min-inline-size: 0;
+    container-type: inline-size;
+    container-name: plugins;
     overflow: auto;
     background: var(--frame);
     scrollbar-width: thin;
@@ -1239,7 +1242,7 @@
   .invite button { background: var(--surface); color: var(--ink); }
 
   /* Tools: a real table with hairlines between rows and no outer card. */
-  .table-scroll { overflow-x: auto; }
+  .table-scroll { overflow-x: auto; max-inline-size: 100%; min-inline-size: 0; }
   .tools { inline-size: 100%; min-inline-size: 640px; border-collapse: collapse; table-layout: fixed; }
   .c-tool { inline-size: 190px; }
   .c-plugin { inline-size: 170px; }
@@ -1366,6 +1369,15 @@
   }
 
   @media (max-width: 720px) {
+    .search { inline-size: 100%; }
+    .row-actions { opacity: 1; }
+  }
+  /* The studio's own width: Chat open beside it narrows it before the window does. */
+  @container plugins (max-width: 640px) {
+    .files { grid-template-columns: 1fr; }
+    .facts { grid-template-columns: 1fr; }
+  }
+  @container plugins (max-width: 720px) {
     .search { inline-size: 100%; }
     .row-actions { opacity: 1; }
   }

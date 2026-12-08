@@ -701,6 +701,7 @@
   .inline-slip.bad { border-inline-start-color: var(--danger); background: color-mix(in srgb, var(--danger-tint) 55%, var(--surface)); }
   .slip-body { display: grid; gap: 8px; padding: 10px 12px; text-align: start; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-inline-size: 0; }
+  .row > :global(*) { min-inline-size: 0; max-inline-size: 100%; }
   .row.top { align-items: flex-start; }
   .grow { flex: 1 1 140px; min-inline-size: 0; }
   .meta { color: var(--muted); font-size: var(--fs-12); }
@@ -789,7 +790,7 @@
     border-block-start: 1px solid var(--line);
   }
   .dial legend { float: inline-start; margin-inline-end: 4px; padding: 0; color: var(--muted); font-size: var(--fs-12); line-height: 26px; }
-  .dial label { position: relative; display: block; max-inline-size: 100%; font-weight: 400; }
+  .dial label { position: relative; display: block; min-inline-size: 0; max-inline-size: 100%; font-weight: 400; }
   .dial input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
   .dial span {
     display: block;
@@ -855,6 +856,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     .bar::before { animation: none; inline-size: 100%; opacity: .5; }
+  }
+  @container desk (max-width: 540px) {
+    .hint, .keys { display: none; }
   }
   @media (max-width: 520px) {
     .hint, .keys { display: none; }

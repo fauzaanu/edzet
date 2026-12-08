@@ -49,7 +49,10 @@
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  @media (max-width: 1100px) {
+  @container masthead (max-width: 1140px) {
+    .mode-label { display: none; }
+  }
+  @media (max-width: 1140px) {
     .mode-label { display: none; }
   }
 </style>

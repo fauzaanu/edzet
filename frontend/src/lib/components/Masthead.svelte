@@ -268,7 +268,7 @@
       <UpdateButton {updates} />
       {#each visibleViews as view (view.key)}
         {@const ViewIcon = resolvePluginIcon(view.icon)}
-        <button type="button" class="ghost labelled plugin-button" aria-pressed={plugins.activeDocumentViewId === view.key}
+        <button type="button" class="ghost labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
           title={view.label} disabled={studio.switching}
           onclick={() => plugins.openDocumentView(plugins.activeDocumentViewId === view.key ? null : view.key)}>
           <ViewIcon size={15} strokeWidth={1.75} /><span class="action-label" dir="auto">{view.label}</span>
@@ -298,7 +298,7 @@
           </button>
         {/if}
       {/each}
-      <button id="plugins-toggle" type="button" class="ghost labelled" aria-pressed={pluginsOpen}
+      <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={pluginsOpen}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
         <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
       </button>
@@ -364,8 +364,9 @@
 
 <style>
   .revision-meta { color: var(--muted); font-size: .8125rem; }
-  .plugin-button { max-inline-size: 11rem; padding-inline: 8px; }
-  .plugin-button span { overflow: hidden; text-overflow: ellipsis; }
+  .plugin-button { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
+  .plugin-button :global(svg) { flex: none; }
+  .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
 
   .export-notice {

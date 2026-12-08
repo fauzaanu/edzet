@@ -979,7 +979,7 @@
 {/if}
 
 <style>
-  .deck-workspace { flex: 1; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
+  .deck-workspace { flex: 1; min-block-size: 0; min-inline-size: 0; container-type: inline-size; container-name: deck; display: flex; flex-direction: column; background: var(--frame); }
   .deck-toolbar, .format-bar {
     display: flex;
     flex-wrap: wrap;
@@ -1037,16 +1037,16 @@
   .deck-notice.error { color: var(--danger); }
   .deck-conflict { display: flex; align-items: center; gap: 12px; color: var(--danger); }
   .deck-conflict p { margin: 0; flex: 1; }
-  .format-bar input.font { inline-size: 9.5rem; }
+  .format-bar input.font { inline-size: 9.5rem; max-inline-size: 100%; min-inline-size: 0; }
   .format-bar input.size { inline-size: 4.2rem; }
-  .format-bar input.alt { inline-size: 14rem; }
+  .format-bar input.alt { inline-size: 14rem; max-inline-size: 100%; min-inline-size: 0; }
   .format-bar select { inline-size: auto; }
   .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-compact); block-size: var(--h-compact); border-radius: var(--r-control); }
   .swatch:hover { background: var(--pill); }
   .swatch input { inline-size: 20px; block-size: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .danger { color: var(--danger); }
-  .deck-body { flex: 1; min-block-size: 0; display: flex; }
+  .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
   .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); }
   .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; }
   .filmstrip li, .sorter li { position: relative; display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
@@ -1096,15 +1096,15 @@
   @media print {
     .canvas-frame.ai-glow::after, li.ai-glow::after { display: none; }
   }
-  .stage { flex: 1; min-block-size: 220px; display: grid; place-items: center; overflow: hidden; padding: 12px 16px; }
+  .stage { flex: 1; min-inline-size: 0; min-block-size: 180px; display: grid; place-items: center; overflow: hidden; padding: 12px 16px; }
   .notes { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); }
   .notes-label { font-size: var(--fs-12); color: var(--muted); font-weight: 600; }
   .private { font-weight: 400; color: var(--quiet); margin-inline-start: 6px; }
-  .notes textarea { resize: vertical; min-block-size: 4.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.5; }
+  .notes textarea { resize: vertical; min-block-size: 3.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.5; }
   .slip-host { padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); max-block-size: 50%; overflow: auto; }
-  .sorter { flex: 1; list-style: none; margin: 0; padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; align-content: start; overflow: auto; }
+  .sorter { flex: 1; list-style: none; margin: 0; padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 18px; align-content: start; overflow: auto; }
   .sorter li { flex-direction: column; }
-  .caption { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); color: var(--muted); max-inline-size: 232px; overflow: hidden; }
+  .caption { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); color: var(--muted); max-inline-size: 100%; overflow: hidden; }
   .caption bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; min-block-size: 0; }
   .source-help { margin: 0; color: var(--muted); font-size: var(--fs-13); }
@@ -1123,5 +1123,15 @@
   @media (max-width: 760px) {
     .filmstrip-pane { inline-size: 120px; }
     .deck-toolbar .label { display: none; }
+  }
+  /* The deck's own width, not the window's: Files and Chat open beside it narrow it first. */
+  @container deck (max-width: 760px) {
+    .filmstrip-pane { inline-size: 124px; }
+    .deck-toolbar .label { display: none; }
+  }
+  @container deck (max-width: 560px) {
+    .filmstrip-pane { inline-size: 104px; }
+    .filmstrip { padding: 8px 6px 16px; gap: 8px; }
+    .stage { padding: 8px 10px; }
   }
 </style>

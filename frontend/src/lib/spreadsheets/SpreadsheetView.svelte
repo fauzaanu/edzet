@@ -440,7 +440,7 @@
 {/if}
 
 <style>
-  .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; background: var(--frame); }
+  .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; min-inline-size: 0; container-type: inline-size; container-name: sheet; background: var(--frame); }
   .title-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-block-size: 32px; }
   h1 { margin: 0; font-size: var(--fs-15); font-weight: 600; font-family: var(--writing-font, var(--ui-font)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .save-status { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
@@ -453,7 +453,7 @@
   .name-box input { inline-size: 7.5rem; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-12); }
   .fx { color: var(--muted); font-style: italic; font-family: var(--mono-font); font-size: var(--fs-12); }
   .formula { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-13); }
-  .body { flex: 1; min-block-size: 0; display: flex; }
+  .body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
 
   /* AI presence on the grid: a calm emerald halo while a run holds the
      workbook, a soft sweep for reads and a gradient rim for writes. Never printed. */
@@ -492,7 +492,7 @@
   /* One quiet strip, matching Status.svelte: 28px, 12px muted text, hairline above. */
   .status-row { flex: none; display: flex; align-items: stretch; min-inline-size: 0; block-size: 28px; border-block-start: 1px solid var(--line); background: var(--frame); color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .status-row :global(.sheet-tabs) { flex: 1; min-inline-size: 0; }
-  .stats { display: flex; align-items: center; gap: 12px; padding-inline: 12px 14px; white-space: nowrap; }
+  .stats { display: flex; align-items: center; gap: 12px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; padding-inline: 12px 14px; white-space: nowrap; }
   .stats b { color: var(--ink); font-weight: 600; }
   .stats button { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
   .stats button:hover { background: var(--pill); color: var(--ink); }
@@ -502,6 +502,13 @@
   .print-options label { display: flex; align-items: center; gap: 6px; }
   .print-options input[type="number"] { inline-size: 4rem; }
   .print-sheet { display: none; }
+
+  /* A narrow sheet (Files and Chat open beside it): charts move under the grid. */
+  @container sheet (max-width: 680px) {
+    .body { flex-direction: column; }
+    .charts { inline-size: 100%; max-block-size: 42%; border-inline-start: 0; border-block-start: 1px solid var(--line); }
+    .name-box input { inline-size: 5.5rem; }
+  }
 
   @media print {
     :global(.masthead), :global(.dock-slot), :global(.chat-sidebar), :global(.status) { display: none !important; }

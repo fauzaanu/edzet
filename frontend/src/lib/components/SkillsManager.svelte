@@ -169,6 +169,7 @@
   .skills-trigger {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 5px;
     block-size: 28px;
     padding: 0 9px;
@@ -189,6 +190,7 @@
     z-index: 60;
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr);
+    max-inline-size: calc(100vw - 24px);
     max-block-size: min(420px, calc(100vh - 32px));
     overflow: hidden;
     color: var(--ink);

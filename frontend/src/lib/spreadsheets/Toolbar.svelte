@@ -179,6 +179,7 @@
     align-items: center;
     gap: 4px 12px;
     min-block-size: 40px;
+    min-inline-size: 0;
     padding: 5px 10px;
     border-block-end: 1px solid var(--line);
     background: var(--chrome);
@@ -190,10 +191,10 @@
   .toolbar :global(button:not([popover] *, :disabled):hover) { background: var(--pill); color: var(--ink); }
   .toolbar :global(button:not([popover] *):is([aria-pressed="true"], [aria-expanded="true"])) { background: var(--tree-active); color: var(--ink); }
   .toolbar :global(button:not([popover] *):disabled) { color: var(--quiet); }
-  .group { display: flex; align-items: center; gap: 2px; }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-inline-size: 0; }
   .group.end { margin-inline-start: auto; }
   .toolbar :global(button), .toolbar select { min-block-size: var(--h-compact); }
-  .toolbar select { padding-inline: 6px; font-size: var(--fs-13); }
+  .toolbar select { max-inline-size: 100%; padding-inline: 6px; font-size: var(--fs-13); }
   .toolbar .compact { padding-inline: 6px; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .toolbar .labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
   .color {

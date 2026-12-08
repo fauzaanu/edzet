@@ -7,6 +7,7 @@
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
+  import { shouldOverlayChat } from './lib/ai/chatLayout'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
@@ -59,8 +60,13 @@
   let dragging = $state<PanelId | null>(null)
   let drop = $state<Drop | null>(null)
   const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || (editor.draft && !isSpreadsheet))))
-  const canvasMinWidth = 320
-  const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width, canvasMinWidth))
+  let windowWidth = $state(window.innerWidth)
+  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0))
+  // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
+  const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
+  // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
+  const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
+  const workspaceMinWidth = $derived(dockWidth + canvasMinWidth)
   const workspaceItems = $derived([
     ...docks.filter(item => item.side === 'left'),
     { id: 'canvas' as const },
@@ -481,7 +487,7 @@
   }
 </script>
 
-<svelte:window onkeydown={shortcuts} oncontextmenu={event => {
+<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} oncontextmenu={event => {
   // Text fields keep the native editing menu; other surfaces offer their own menus.
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
 }} />
@@ -529,7 +535,7 @@
     {/if}
     {#if pluginsOpen}
       <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
-      <div class="plugins-layer" style:inset-inline-end={(chatOpen ? chatInlineSize : 0) + 'px'}>
+      <div class="plugins-layer" style:inset-inline-end={(chatOpen && !chatOverlay ? chatInlineSize : 0) + 'px'}>
         {#if pluginsView.component}
           <pluginsView.component onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
         {/if}
@@ -662,8 +668,9 @@
 
     <!-- Chat is a full-height right sidebar outside the docks, so right-docked panels sit beside it.
          It stays mounted while collapsed, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" class:open={chatOpen} bind:offsetWidth={chatInlineSize}>
-      <BottomChat bind:this={chat} open={chatOpen} onclose={toggleChat} onsetup={openSetup} />
+    <div class="chat-sidebar" class:open={chatOpen} class:overlay={chatOverlay} bind:offsetWidth={chatInlineSize}>
+      <BottomChat bind:this={chat} open={chatOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
+        onclose={toggleChat} onsetup={openSetup} />
     </div>
   </div>
 
@@ -692,16 +699,18 @@
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; }
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
-  /* Narrow windows: chat overlays the workspace instead of squeezing the canvas. */
-  @media (max-width: 720px) {
-    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-1); }
+  /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
+  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-popover); }
+  @media (max-width: 900px) {
+    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-popover); }
   }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
   .plugins-layer { position: absolute; z-index: 3; inset: 0; background: var(--frame); }
 
   /* The canvas column holds the desk and the status strip. */
-  .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
-  .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
+  .canvas-column { flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; }
+  .canvas-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
+    container-type: inline-size; container-name: canvas; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }
@@ -771,6 +780,11 @@
     border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
   .plugin-view.replace { min-block-size: calc(100% - 32px); }
   .doc-stage.split .plugin-view { position: sticky; top: 16px; max-block-size: calc(100vh - 140px); }
+  /* A narrow canvas (docks or chat open) stacks the plugin view under the document. */
+  @container canvas (max-width: 760px) {
+    .doc-stage.split { grid-template-columns: minmax(0, 1fr); }
+    .doc-stage.split .plugin-view { position: static; max-block-size: none; }
+  }
   .plugin-view-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-block-end: 1px solid var(--line);
     font-size: var(--fs-13); color: var(--muted); }
   .plugin-view-title { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

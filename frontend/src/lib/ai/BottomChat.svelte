@@ -4,6 +4,7 @@
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
+  import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import SkillsManager from '../components/SkillsManager.svelte'
@@ -55,15 +56,19 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup }: { open: boolean; onclose: () => void; onsetup: () => void } = $props()
+  let { open, onclose, onsetup, reservedWidth = 0, overlay = false }: {
+    open: boolean; onclose: () => void; onsetup: () => void
+    /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
+    reservedWidth?: number; overlay?: boolean
+  } = $props()
   const widthKey = 'edzet.chat.width'
-  const minWidth = 300
   const fileLimit = 8
   let viewportWidth = $state(window.innerWidth)
-  // Leave room for a 360px writing canvas; narrow windows let chat overlay instead.
-  const maxWidth = $derived(Math.max(minWidth, viewportWidth - 360))
+  // Leave the canvas a comfortable width beside the open docks; chat overlays when that cannot fit.
+  const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
+  const maxWidth = $derived(maxChatWidth(viewportWidth, reservedWidth, overlay))
   let requestedWidth = $state(readWidth())
-  const width = $derived(Math.max(minWidth, Math.min(requestedWidth, maxWidth)))
+  const width = $derived(clampChatWidth(requestedWidth, viewportWidth, reservedWidth, overlay))
   let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
@@ -210,7 +215,7 @@
   function readWidth() {
     try {
       const saved = Number(localStorage.getItem(widthKey))
-      if (Number.isFinite(saved) && saved >= minWidth) return saved
+      if (Number.isFinite(saved) && saved >= CHAT_MIN_WIDTH) return saved
     } catch { /* Use the default size. */ }
     return 400
   }
@@ -783,7 +788,7 @@
     --column: 720px;
     position: relative;
     inline-size: var(--chat-width);
-    max-inline-size: 100%;
+    max-inline-size: min(100%, 100vw);
     block-size: 100%;
     min-block-size: 0;
     display: grid;
@@ -977,10 +982,10 @@
   .grow textarea:dir(rtl) { font-family: var(--writing-font); }
   .grow textarea:hover { border-color: transparent; }
   .grow textarea:focus-visible { outline: none; }
-  .composer-actions { justify-content: space-between; min-block-size: 32px; gap: 8px; }
+  .composer-actions { flex-wrap: wrap; justify-content: space-between; min-inline-size: 0; min-block-size: 32px; gap: 8px; }
   .attach { margin-inline-start: -4px; color: var(--muted); }
   .attach:hover:not(:disabled) { color: var(--ink); }
-  .send-actions { gap: 6px; min-inline-size: 0; }
+  .send-actions { flex: 1 1 auto; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
   .send {
     flex: none;
     inline-size: 32px;
