@@ -183,7 +183,8 @@ func (cat *toolCatalog) searchDescription() string {
 		}
 		parts = append(parts, fmt.Sprintf("%s (%d: %s)", info.Name, count, info.Description))
 	}
-	return "Search Edzet tools and load full JSON input schemas on demand. " +
+	return "Search additional Edzet tools and load their full JSON input schemas on demand. " +
+		"The core everyday tools are already listed directly: call those without searching, and use this for any other Edzet tool. " +
 		"Call with no arguments for the category directory, or filter with category, query, or names. " +
 		"Categories: " + strings.Join(parts, "; ") + "."
 }
@@ -218,7 +219,53 @@ func directory(all []discoveredTool) searchToolsResult {
 	}
 }
 
+// coreTools are the everyday tools Search Mode lists directly, next to the two
+// meta-tools. A name the catalog lacks (read-only runs, no attachments, a run
+// in Manual skills mode) is not listed.
+var coreTools = []string{
+	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",
+	"edzet_list_folders", "edzet_list_open_folders",
+	"edzet_get_document_design", "edzet_update_document_design",
+	"edzet_create_presentation", "edzet_get_presentation", "edzet_set_slide", "edzet_add_slide",
+	"edzet_create_spreadsheet", "edzet_list_sheets", "edzet_read_range", "edzet_write_range",
+	"edzet_read_attachment",
+	"edzet_read_skill", "edzet_read_skill_file",
+}
+
+// registerCoreTools adds the core tools. A core tool of a plugin is listed only
+// while that plugin is on, checked on every tools/list because a stdio server
+// outlives plugin changes.
+func registerCoreTools(server *sdk.Server, cat *toolCatalog) {
+	gated := map[string]*toolEntry{}
+	for _, name := range coreTools {
+		entry := cat.byName[name]
+		if entry == nil || cat.hidden(name) {
+			continue
+		}
+		entry.addDirect(server)
+		if entry.plugin != "" {
+			gated[name] = entry
+		}
+	}
+	if len(gated) == 0 {
+		return
+	}
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
+			result, err := next(ctx, method, request)
+			if list, ok := result.(*sdk.ListToolsResult); ok && list != nil {
+				list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
+					entry := gated[t.Name]
+					return entry != nil && !cat.enabled(entry)
+				})
+			}
+			return result, err
+		}
+	})
+}
+
 func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
+	registerCoreTools(server, cat)
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        searchToolName,
 		Description: cat.searchDescription(),
@@ -311,7 +358,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 
 	server.AddTool(&sdk.Tool{
 		Name:        callToolName,
-		Description: "Execute an Edzet tool discovered via edzet_search_tools. Pass the exact edzet_* tool name and its JSON arguments object.",
+		Description: "Execute an Edzet tool that is not listed directly, discovered via edzet_search_tools. Pass the exact edzet_* tool name and its JSON arguments object.",
 		InputSchema: callToolInputSchema,
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly},
 	}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -327,6 +374,9 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		}
 		if name == searchToolName || name == callToolName {
 			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "cannot invoke search or dispatch meta-tools recursively"}).Error()), nil
+		}
+		if cat.hidden(name) {
+			return hiddenTool(name), nil
 		}
 		if entry, ok := cat.byName[name]; ok {
 			return entry.invoke(ctx, req, in.Arguments)

@@ -108,17 +108,17 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 	ctx, cancel := context.WithCancel(context.Background())
 	rootCatalog := buildCatalog(w, exports, manager, skillsManager, nil, false)
 	l := &Loopback{
-		URL:         "http://" + listener.Addr().String() + "/mcp",
-		Token:       ai.NewToken(),
-		workspace:   w,
-		exports:     exports,
-		plugins:     manager,
-		skills:      skillsManager,
+		URL:           "http://" + listener.Addr().String() + "/mcp",
+		Token:         ai.NewToken(),
+		workspace:     w,
+		exports:       exports,
+		plugins:       manager,
+		skills:        skillsManager,
 		root:          newModeHandlers(rootCatalog, nil),
 		rootCatalog:   rootCatalog,
 		rootPluginRev: manager.ToolsRevision(),
 		cancel:        cancel,
-		runs:        make(map[string]capability),
+		runs:          make(map[string]capability),
 	}
 	l.server = &http.Server{Handler: l, BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
@@ -131,6 +131,9 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
 	cat := l.runCatalog(readOnly, files)
+	if options, ok := ai.GrantOptionsFromContext(ctx); ok {
+		cat = cat.forRun(options)
+	}
 	redact := ai.TextRedactor(l.Token, token)
 	var observe func(*sdk.Server)
 	if emit != nil {

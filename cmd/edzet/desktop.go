@@ -188,6 +188,10 @@ func runDesktop() error {
 		}
 		return result
 	})
+	assistant.SetSkillReader(func(name string) (string, error) {
+		detail, err := skillsManager.Get(name)
+		return detail.Body, err
+	})
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())

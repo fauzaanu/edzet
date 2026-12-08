@@ -155,13 +155,11 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("second owner: %v", err)
 	}
 
-	// Default Search Mode exposes only edzet_search_tools and edzet_call_tool across HTTP and stdio.
+	// Default Search Mode exposes the core tools and the two meta-tools across HTTP and stdio.
 	searchHTTP := overHTTP(t, loop.URL, loop.Token)
 	searchProxy := stdio(t, dir)
 	searchCatalog := catalog(t, searchHTTP)
-	if len(searchCatalog) != 2 || searchCatalog["edzet_search_tools"] == "" || searchCatalog["edzet_call_tool"] == "" {
-		t.Fatalf("default search catalog = %v", searchCatalog)
-	}
+	wantTools(t, searchCatalog, hybridWrite...)
 	if got := catalog(t, searchProxy); !reflect.DeepEqual(searchCatalog, got) {
 		t.Fatal("default stdio search catalog differs from HTTP")
 	}
@@ -348,9 +346,7 @@ func TestScopedActivityAndStaleOwner(t *testing.T) {
 	// Default Search Mode on a read-only grant resolves inner tool names and redacts secrets in chat activity.
 	searchSession := overHTTP(t, access.URL, access.Token)
 	searchCat := catalog(t, searchSession)
-	if len(searchCat) != 2 || searchCat["edzet_search_tools"] == "" || searchCat["edzet_call_tool"] == "" {
-		t.Fatalf("read-only search catalog = %v", searchCat)
-	}
+	wantTools(t, searchCat, hybridRead...)
 	successful(t, searchSession, "call_tool", `{"name":"edzet_get_workspace","arguments":{}}`)
 	for _, status := range []string{"Running", "Done"} {
 		e := <-events
@@ -736,9 +732,7 @@ func TestGrantSharesCatalogAndBuildsFullModeLazily(t *testing.T) {
 	}
 
 	// Search Mode never builds the flat server; ?mode=full builds it once.
-	if got := catalog(t, overHTTP(t, read.URL, read.Token)); len(got) != 2 {
-		t.Fatalf("search catalog = %v", got)
-	}
+	wantTools(t, catalog(t, overHTTP(t, read.URL, read.Token)), hybridRead...)
 	if handlers(read.Token).full != nil {
 		t.Fatal("Full Mode server was built without a ?mode=full request")
 	}

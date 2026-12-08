@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -364,7 +365,10 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "plugins", "get_plugin", "Get a plugin with the files in its folder. editable tells whether edzet_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
 		return p.Inspect(in.ID)
 	})
-	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Edzet-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(_ context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Edzet-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(ctx context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+		if err := runMayReadPluginFile(ctx, sk, in.Path); err != nil {
+			return pluginFileContent{}, err
+		}
 		content, err := p.ReadFile(in.ID, in.Path)
 		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
 	})
@@ -429,22 +433,32 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 
 	// skills
 	if sk != nil {
-		tool(cat, "skills", "list_skills", "List available Agent Skills (bundled, user, and vault) with name, description, source, enabled state, and hasReferences.", func(_ context.Context, _ *sdk.CallToolRequest, in pagination) (page[skills.Skill], error) {
+		tool(cat, "skills", "list_skills", "List available Agent Skills (bundled, user, and vault) with name, description, source, enabled state, and hasReferences.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[skills.Skill], error) {
 			items, err := sk.List()
+			items = runSkills(ctx, items)
 			return paginate(items, in, err)
 		})
-		tool(cat, "skills", "read_skill", "Load a skill's full SKILL.md / skills.md instructions and list of companion files (Level-2 disclosure).", func(_ context.Context, _ *sdk.CallToolRequest, in skillNameInput) (skills.SkillDetail, error) {
-			return sk.Get(in.Name)
+		tool(cat, "skills", "read_skill", "Load a skill's full SKILL.md / skills.md instructions and list of companion files (Level-2 disclosure).", func(ctx context.Context, _ *sdk.CallToolRequest, in skillNameInput) (skills.SkillDetail, error) {
+			return readableSkill(ctx, sk, in.Name)
 		})
-		tool(cat, "skills", "read_skill_file", "Read a companion file inside a skill's references/ or assets/ folder (Level-3 disclosure).", func(_ context.Context, _ *sdk.CallToolRequest, in skillFileInput) (skillFileContent, error) {
+		tool(cat, "skills", "read_skill_file", "Read a companion file inside a skill's references/ or assets/ folder (Level-3 disclosure).", func(ctx context.Context, _ *sdk.CallToolRequest, in skillFileInput) (skillFileContent, error) {
+			if _, err := readableSkill(ctx, sk, in.Name); err != nil {
+				return skillFileContent{}, err
+			}
 			content, err := sk.ReadFile(in.Name, in.Path)
 			return skillFileContent{Name: in.Name, Path: in.Path, Content: content}, err
 		})
 		tool(cat, "skills", "create_skill", "Create a new user Agent Skill in SKILL.md format. Provide either raw SKILL.md text or name, description, and body.", func(_ context.Context, _ *sdk.CallToolRequest, in skills.CreateInput) (skills.SkillDetail, error) {
 			return sk.Create(in)
 		})
-		tool(cat, "skills", "update_skill", "Update an existing user Agent Skill's SKILL.md / skills.md content.", func(_ context.Context, _ *sdk.CallToolRequest, in skills.UpdateInput) (skills.SkillDetail, error) {
-			return sk.Update(in)
+		tool(cat, "skills", "update_skill", "Update an existing user Agent Skill's SKILL.md / skills.md content.", func(ctx context.Context, _ *sdk.CallToolRequest, in skills.UpdateInput) (skills.SkillDetail, error) {
+			detail, err := sk.Update(in)
+			// A partial update echoes the saved instructions, which an AI run
+			// may only see for a skill it can read.
+			if _, restricted := ai.GrantOptionsFromContext(ctx); restricted && err == nil && !runMayRead(ctx, detail.Skill) {
+				detail = skills.SkillDetail{Skill: detail.Skill, Files: []skills.SkillFile{}}
+			}
+			return detail, err
 		})
 		tool(cat, "skills", "delete_skill", "Delete a user Agent Skill. Bundled and vault skills cannot be deleted.", func(_ context.Context, _ *sdk.CallToolRequest, in skillNameInput) (operationResult, error) {
 			err := sk.Delete(in.Name)

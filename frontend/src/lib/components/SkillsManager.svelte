@@ -2,14 +2,21 @@
   import { BookOpen, Check, Search } from '@lucide/svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { skillSourceLabel } from '../api/skills'
-  import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillSelection } from '../ai/skillsManager'
+  import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
 
-  let { selection, disabled = false, onchange }: {
+  let { mode = 'manual', selection, disabled = false, onchange, onmodechange }: {
+    mode?: SkillMode
     selection: SkillSelection | undefined
     disabled?: boolean
     onchange: (next: SkillSelection) => void
+    onmodechange: (next: SkillMode) => void
   } = $props()
+
+  const modes: { id: SkillMode; label: string; title: string }[] = [
+    { id: 'manual', label: 'Manual', title: 'Send only the checked skills' },
+    { id: 'auto', label: 'Auto', title: 'Let the AI read enabled skills on demand' },
+  ]
 
   const popoverId = `skills-manager-${Math.random().toString(36).slice(2, 9)}`
   let open = $state(false)
@@ -20,12 +27,15 @@
   let position = $state('')
 
   const available = $derived(skillsManager.available)
-  const loaded = $derived(new Set(loadedSkills(available, selection)))
+  const auto = $derived(mode === 'auto')
+  const loaded = $derived(new Set(loadedSkills(available, selection ?? [])))
   const count = $derived(loaded.size)
-  const label = $derived(available.length ? `Skills ${count}/${available.length}` : 'Skills')
-  const triggerTitle = $derived(available.length
-    ? `Chat skills: ${count} of ${available.length} loaded for this chat`
-    : 'Chat skills: none enabled')
+  const label = $derived(auto ? 'Skills Auto' : available.length ? `Skills ${count}/${available.length}` : 'Skills')
+  const triggerTitle = $derived(auto
+    ? 'Chat skills: Auto — AI reads enabled skills on demand'
+    : available.length
+      ? `Chat skills: ${count} of ${available.length} loaded directly (Manual mode)`
+      : 'Chat skills: none enabled')
   const shown = $derived.by(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return available
@@ -73,7 +83,11 @@
 
   function focusRow(index: number) {
     const rows = sheet?.querySelectorAll<HTMLButtonElement>('[data-skill-row]')
-    if (!rows?.length) {
+    if (auto || !rows?.length) {
+      if (auto) {
+        sheet?.querySelector<HTMLElement>('[data-mode][aria-checked="true"]')?.focus()
+        return
+      }
       sheet?.querySelector<HTMLElement>('input, button')?.focus()
       return
     }
@@ -82,7 +96,20 @@
   }
 
   function flip(name: string) {
-    onchange(toggleSkill(selection, name, available))
+    if (auto) return
+    onchange(toggleSkill(selection ?? [], name, available))
+  }
+
+  function modeKey(event: KeyboardEvent, index: number) {
+    let next = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') next = (index + 1) % modes.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = modes.length - 1
+    if (next < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    onmodechange(modes[next].id)
+    void tick().then(() => sheet?.querySelectorAll<HTMLButtonElement>('[data-mode]')[next]?.focus())
   }
 
   function keydown(event: KeyboardEvent) {
@@ -90,10 +117,10 @@
       event.preventDefault()
       event.stopPropagation()
       close()
-    } else if (event.key === 'ArrowDown') {
+    } else if (event.key === 'ArrowDown' && !auto) {
       event.preventDefault()
       focusRow(active + 1)
-    } else if (event.key === 'ArrowUp') {
+    } else if (event.key === 'ArrowUp' && !auto) {
       event.preventDefault()
       focusRow(active - 1)
     }
@@ -122,13 +149,25 @@
     style={position} onkeydown={keydown}>
     <header>
       <h2>Chat Skills</h2>
+      <div class="modes" role="radiogroup" aria-label="Skills mode">
+        {#each modes as option, index (option.id)}
+          <button type="button" class="mode" data-mode role="radio" aria-checked={mode === option.id}
+            tabindex={mode === option.id ? 0 : -1} title={option.title}
+            onclick={() => onmodechange(option.id)} onkeydown={event => modeKey(event, index)}>{option.label}</button>
+        {/each}
+      </div>
+    </header>
+    <div class="subhead">
+      <p class="hint">{auto ? 'AI reads enabled skills on demand.' : 'Only checked skills are sent. AI cannot read other skills.'}</p>
+      {#if !auto}
       <div class="quick">
         <button type="button" class="ghost sm" title="Load every skill for this chat"
           disabled={!available.length} onclick={() => onchange(allSkills())}>All</button>
         <button type="button" class="ghost sm" title="Load no skills for this chat"
           disabled={!available.length} onclick={() => onchange(noSkills())}>None</button>
       </div>
-    </header>
+      {/if}
+    </div>
     {#if available.length > 5}
       <label class="search">
         <Search size={14} strokeWidth={2} aria-hidden="true" />
@@ -140,6 +179,20 @@
       <p class="empty">No skills are enabled. Turn skills on in Plugins Studio or Settings.</p>
     {:else if !shown.length}
       <p class="empty">No skills match.</p>
+    {:else if auto}
+      <ul class="readonly" aria-label="Enabled skills the AI can read">
+        {#each shown as skill (skill.name)}
+          <li class="row static" title="Managed by AI from enabled skills">
+            <span class="text">
+              <span class="line">
+                <span class="name" dir="auto">{skill.name}</span>
+                <span class="source">{skillSourceLabel(skill)}</span>
+              </span>
+              {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
     {:else}
       <ul role="listbox" aria-multiselectable="true" aria-label="Skills loaded for this chat">
         {#each shown as skill, index (skill.name)}
@@ -189,7 +242,7 @@
     position: fixed;
     z-index: 60;
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
     max-inline-size: calc(100vw - 24px);
     max-block-size: min(420px, calc(100vh - 32px));
     overflow: hidden;
@@ -208,7 +261,36 @@
     padding: 10px 10px 6px 14px;
   }
   h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; }
-  .quick { display: flex; gap: 2px; }
+  .quick { display: flex; gap: 2px; flex: none; }
+  .subhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px 6px 14px;
+  }
+  .hint { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.35; }
+  .modes {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+  .mode {
+    block-size: 22px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  .mode:hover { color: var(--ink); }
+  .mode[aria-checked="true"] { background: var(--selection); color: var(--ink); }
+  .readonly .static { color: var(--muted); }
+  .readonly .static .name { color: var(--muted); }
   .search {
     display: flex;
     align-items: center;

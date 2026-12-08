@@ -40,10 +40,14 @@ type Request struct {
 	Harness, Model, SessionID, Prompt string
 	// Effort is the reasoning effort for this run, or empty for the
 	// provider's default.
-	Effort       string
-	ReadOnly     bool
-	ReviewTarget any
-	SaveImage    generatedImageWriter
+	Effort   string
+	ReadOnly bool
+	// SkillMode and AllowedSkills limit the run's MCP grant. Chat runs set
+	// them; an empty mode leaves the grant unrestricted.
+	SkillMode     string
+	AllowedSkills []string
+	ReviewTarget  any
+	SaveImage     generatedImageWriter
 	// ImageStore saves each image a Codex app-server turn generates.
 	ImageStore generatedImageWriter
 	// Dir is the open vault, used as the CLI's working directory. Without one
@@ -423,7 +427,7 @@ func (r *Runner) executeOpenRouter(ctx context.Context, id string, req Request, 
 	}
 	if req.SaveImage == nil && r.grant != nil {
 		var revoke func()
-		access, revoke = r.grant(ctx, req.ReadOnly, req.attachmentFiles, emit)
+		access, revoke = r.grant(req.grantContext(ctx), req.ReadOnly, req.attachmentFiles, emit)
 		defer revoke()
 	}
 	return r.openRouter.execute(ctx, req, key, access, emit)
@@ -447,7 +451,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	var access Access
 	if req.SaveImage == nil {
 		var revoke func()
-		access, revoke = r.grant(ctx, req.ReadOnly, req.attachmentFiles, emit)
+		access, revoke = r.grant(req.grantContext(ctx), req.ReadOnly, req.attachmentFiles, emit)
 		defer revoke()
 	}
 	input := attachmentPrompt(req.Prompt, req.attachmentFiles)

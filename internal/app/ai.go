@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -31,6 +32,11 @@ type ChatRequest struct {
 	// available skill and an empty list means none. Unknown or unavailable
 	// names are ignored.
 	SkillNames *[]string `json:"skillNames,omitempty"`
+	// SkillMode is "manual" (the default, also when empty) or "auto". Manual
+	// loads only the skills named in SkillNames, none when it is nil, and puts
+	// their instructions in the prompt. Auto lists the skills above and lets
+	// the model read them.
+	SkillMode string `json:"skillMode,omitempty"`
 }
 
 type InlineTarget struct {
@@ -76,10 +82,15 @@ type AI struct {
 	runner    *ai.Runner
 	// skills lists currently enabled Level-1 skill summaries for prompt injection.
 	skills func() []ai.SkillSummary
+	// readSkill returns a skill's instructions for Manual mode chats.
+	readSkill func(name string) (string, error)
 }
 
 // SetSkills supplies the currently enabled Level-1 skills injected into AI prompts.
 func (a *AI) SetSkills(list func() []ai.SkillSummary) { a.skills = list }
+
+// SetSkillReader supplies the SKILL.md body of a skill.
+func (a *AI) SetSkillReader(read func(name string) (string, error)) { a.readSkill = read }
 
 func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
@@ -128,6 +139,14 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 // chatRun builds a chat turn. A chat sent without a project works in the open
 // folder, so it is never scopeless while a folder is on screen.
 func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, error) {
+	mode := cmp.Or(strings.TrimSpace(request.SkillMode), ai.SkillModeManual)
+	if mode != ai.SkillModeManual && mode != ai.SkillModeAuto {
+		return ai.Request{}, invalid("skill mode must be manual or auto")
+	}
+	selected := request.SkillNames
+	if mode == ai.SkillModeManual && selected == nil {
+		selected = &[]string{}
+	}
 	scope := request.Scope
 	if scope.ProjectID == "" {
 		if scope.DocumentID != "" {
@@ -140,8 +159,17 @@ func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, erro
 			scope.ProjectID = open.Workspace.ID
 		}
 	}
-	writing, err := a.writingContext(ctx, scope, request.SkillNames)
+	writing, err := a.writingContext(ctx, scope, selected)
 	if err != nil {
+		return ai.Request{}, err
+	}
+	writing.SkillMode = mode
+	var allowed []string
+	if mode == ai.SkillModeAuto {
+		for _, skill := range writing.Skills {
+			allowed = append(allowed, skill.Name)
+		}
+	} else if err := a.loadSkillBodies(writing.Skills); err != nil {
 		return ai.Request{}, err
 	}
 	if folder, err := a.workspace.SidebarFolder(ctx, scope.ProjectID); err == nil {
@@ -149,9 +177,26 @@ func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, erro
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
+		SkillMode: mode, AllowedSkills: allowed,
 		Prompt: ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	a.useVault(ctx, &run)
 	return run, nil
+}
+
+// loadSkillBodies reads the instructions of the user's selected skills. A
+// selected skill that cannot be read fails the turn instead of being dropped.
+func (a *AI) loadSkillBodies(list []ai.SkillSummary) error {
+	if a.readSkill == nil {
+		return nil
+	}
+	for i := range list {
+		body, err := a.readSkill(list[i].Name)
+		if err != nil {
+			return err
+		}
+		list[i].Body = body
+	}
+	return nil
 }
 
 // useVault runs the CLI in the folder of the run's project and lets Codex save
@@ -399,9 +444,9 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 		}
 	}
 	if a.skills != nil {
-		c.Skills = a.skills()
+		c.Skills = slices.Clone(a.skills())
 		if skillNames != nil {
-			c.Skills = slices.DeleteFunc(slices.Clone(c.Skills), func(skill ai.SkillSummary) bool {
+			c.Skills = slices.DeleteFunc(c.Skills, func(skill ai.SkillSummary) bool {
 				return !slices.Contains(*skillNames, skill.Name)
 			})
 		}

@@ -60,7 +60,10 @@ type toolEntry struct {
 	inputSchema   map[string]any
 	resolvedInput *jsonschema.Resolved
 	addToServer   func(*sdk.Server)
-	invoke        func(context.Context, *sdk.CallToolRequest, json.RawMessage) (*sdk.CallToolResult, error)
+	// addDirect lists a core tool in Search Mode. It reuses the cached input
+	// schema and the invoke path, so a grant derives no schemas.
+	addDirect func(*sdk.Server)
+	invoke    func(context.Context, *sdk.CallToolRequest, json.RawMessage) (*sdk.CallToolResult, error)
 	// plugin names the plugin that owns the tool. The tool exists only while
 	// that plugin is enabled.
 	plugin string
@@ -73,6 +76,8 @@ type toolCatalog struct {
 	entries    []*toolEntry
 	byName     map[string]*toolEntry
 	writeNames map[string]bool
+	// run limits one AI run's view of the catalog. Nil leaves it unrestricted.
+	run *ai.GrantOptions
 }
 
 func newToolCatalog(readOnly bool, workspace *app.Workspace, p *plugins.Manager) *toolCatalog {
@@ -95,8 +100,14 @@ func (cat *toolCatalog) gate(pluginID string, names ...string) {
 	}
 }
 
-// available reports whether a tool's plugin, if any, is enabled.
+// available reports whether the run may see a tool and the tool's plugin, if
+// any, is enabled.
 func (cat *toolCatalog) available(entry *toolEntry) bool {
+	return !cat.hidden(entry.name) && cat.enabled(entry)
+}
+
+// enabled reports whether a tool's plugin, if any, is enabled.
+func (cat *toolCatalog) enabled(entry *toolEntry) bool {
 	return entry.plugin == "" || cat.plugins.IsEnabled(entry.plugin)
 }
 
@@ -129,6 +140,9 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: version.Version}, nil)
+	if cat.run != nil {
+		applyRunOptions(server, cat)
+	}
 	if mode == ModeFull {
 		// A full catalog lists what is enabled now. A tool whose plugin is
 		// turned off later still refuses to run.
@@ -217,7 +231,7 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 				Description: description,
 				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: isRead},
 			}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-				if !cat.available(entry) {
+				if !cat.enabled(entry) {
 					var zero Out
 					return unavailableTool(fullName), zero, nil
 				}
@@ -229,7 +243,7 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 			})
 		},
 		invoke: func(ctx context.Context, outer *sdk.CallToolRequest, rawArgs json.RawMessage) (*sdk.CallToolResult, error) {
-			if !cat.available(entry) {
+			if !cat.enabled(entry) {
 				return unavailableTool(fullName), nil
 			}
 			if len(rawArgs) == 0 || string(rawArgs) == "null" {
@@ -272,6 +286,16 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 				StructuredContent: out,
 			}, nil
 		},
+	}
+	entry.addDirect = func(s *sdk.Server) {
+		s.AddTool(&sdk.Tool{
+			Name:        fullName,
+			Description: description,
+			InputSchema: schemaMap,
+			Annotations: &sdk.ToolAnnotations{ReadOnlyHint: isRead},
+		}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return entry.invoke(ctx, req, req.Params.Arguments)
+		})
 	}
 	cat.entries = append(cat.entries, entry)
 	cat.byName[fullName] = entry

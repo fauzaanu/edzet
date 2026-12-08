@@ -8,7 +8,7 @@
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import SkillsManager from '../components/SkillsManager.svelte'
-  import { skillsRequestField, type SkillSelection } from './skillsManager'
+  import { defaultManualSkills, DEFAULT_SKILL_MODE, normalizeSkillMode, skillsRequest, type SkillMode, type SkillSelection } from './skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant, type Activity } from '../stores/assistant.svelte'
@@ -45,6 +45,8 @@
     files: ChatAttachment[]
     /** Skills loaded for this scope: missing or null means all available, [] means none. */
     skills?: SkillSelection
+    /** Manual sends only the checked skills; Auto lets the AI read enabled skills on demand. */
+    skillMode?: SkillMode
     pending?: boolean
     staging?: boolean
     runId?: string
@@ -252,7 +254,7 @@
   }
 
   function load(storageKey: string): Conversation {
-    const empty: Conversation = { messages: [], sessions: {}, text: '', files: [] }
+    const empty: Conversation = { messages: [], sessions: {}, text: '', files: [], skills: defaultManualSkills(), skillMode: DEFAULT_SKILL_MODE }
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as
         (Partial<Conversation> & { antigravityProtocol?: string }) | null
@@ -262,7 +264,16 @@
         const session = saved?.sessions?.[id]
         if (typeof session === 'string') empty.sessions[id] = session
       }
-      if (Array.isArray(saved?.skills)) empty.skills = saved.skills.filter((name): name is string => typeof name === 'string')
+      if (saved) {
+        // Saved chats keep their selection; a saved chat without one predates the setting and loads all.
+        empty.skills = Array.isArray(saved.skills)
+          ? saved.skills.filter((name): name is string => typeof name === 'string')
+          : null
+        empty.skillMode = normalizeSkillMode(saved.skillMode)
+      } else {
+        empty.skills = defaultManualSkills()
+        empty.skillMode = DEFAULT_SKILL_MODE
+      }
     } catch { /* Start a new conversation if storage is unavailable. */ }
     return empty
   }
@@ -271,7 +282,8 @@
     try {
       localStorage.setItem(storageKey, JSON.stringify({
         messages: thread.messages, sessions: thread.sessions, antigravityProtocol: 'acp',
-        ...(Array.isArray(thread.skills) ? { skills: thread.skills } : {}),
+        skills: Array.isArray(thread.skills) ? thread.skills : null,
+        skillMode: normalizeSkillMode(thread.skillMode),
       }))
     } catch { /* Keep the conversation in memory. */ }
   }
@@ -279,6 +291,12 @@
   function setSkills(next: SkillSelection) {
     if (!conversation) return
     conversation.skills = next
+    save(key, conversation)
+  }
+
+  function setSkillMode(next: SkillMode) {
+    if (!conversation) return
+    conversation.skillMode = normalizeSkillMode(next)
     save(key, conversation)
   }
 
@@ -492,7 +510,12 @@
         scope: target, harness, model: assistant.selectedModel(harness),
         effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)), sessionId: thread.sessions[harness] ?? '',
         message, attachments: files,
-        skillNames: skillsManager.loaded ? skillsRequestField(thread.skills, skillsManager.available) : (thread.skills ?? null), history: harness === 'openrouter' ? history(thread.messages) : [],
+        ...(skillsManager.loaded
+          ? skillsRequest(normalizeSkillMode(thread.skillMode), thread.skills, skillsManager.available)
+          : normalizeSkillMode(thread.skillMode) === 'auto'
+            ? { skillMode: 'auto', skillNames: null }
+            : { skillMode: 'manual', skillNames: Array.isArray(thread.skills) ? thread.skills : [] }),
+        history: harness === 'openrouter' ? history(thread.messages) : [],
       })
       thread.harness = harness
       thread.model = modelName(harness)
@@ -720,8 +743,8 @@
         {/if}
         <div class="send-actions">
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
-          <SkillsManager selection={conversation.skills} disabled={conversation.pending || !!conversation.runId}
-            onchange={next => setSkills(next)} />
+          <SkillsManager mode={conversation.skillMode ?? 'manual'} selection={conversation.skills ?? []} disabled={conversation.pending || !!conversation.runId}
+            onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
           {#if run && !run.settled}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
               onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>

@@ -14,11 +14,16 @@ import (
 type SkillSummary struct {
 	Name        string
 	Description string
+	// Body is the skill's full instructions, set only for a Manual mode chat.
+	Body string
 }
 
 // WritingContext carries the scoped document and enabled Level-1 skills into AI prompts.
 type WritingContext struct {
 	Skills []SkillSummary
+	// SkillMode is the chat's skills mode. In SkillModeManual the skill bodies
+	// are put in the prompt instead of the Level-1 list.
+	SkillMode string
 	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
 	Kind model.DocumentKind
 	// Open describes the scoped document so chat edits it in place.
@@ -52,13 +57,45 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
 	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
-	b.WriteString("Tools: find them with edzet_search_tools {\"query\":\"create document\"}, run them with edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n")
-	if block := skillsBlock(c.Skills); block != "" {
+	b.WriteString(toolsLine(c))
+	block := skillsBlock(c.Skills)
+	if c.SkillMode == SkillModeManual {
+		block = activeSkillsBlock(c.Skills)
+	}
+	if block != "" {
 		b.WriteString(block)
 		b.WriteByte('\n')
 	}
 	b.WriteString("\nUser message:\n")
 	b.WriteString(message)
+	return b.String()
+}
+
+// toolsLine tells the model which tools to call directly, so it does not
+// search for the everyday ones.
+func toolsLine(c WritingContext) string {
+	design := ""
+	if c.HTMLDesign {
+		design = ", design"
+	}
+	return "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
+		", slides, sheets) directly, without searching. Only for extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
+}
+
+// activeSkillsBlock carries the full instructions of the skills the user
+// selected for a Manual mode chat.
+func activeSkillsBlock(list []SkillSummary) string {
+	var b strings.Builder
+	for _, item := range list {
+		body := strings.TrimSpace(item.Body)
+		if body == "" {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("Active skills (user-selected):")
+		}
+		fmt.Fprintf(&b, "\n--- BEGIN SKILL %s ---\n%s\n--- END SKILL %s ---", item.Name, body, item.Name)
+	}
 	return b.String()
 }
 

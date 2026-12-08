@@ -34,6 +34,14 @@ export interface ChatRequest {
      * names are ignored.
      */
     "skillNames"?: string[] | null;
+
+    /**
+     * SkillMode is "manual" (the default, also when empty) or "auto". Manual
+     * loads only the skills named in SkillNames, none when it is nil, and puts
+     * their instructions in the prompt. Auto lists the skills above and lets
+     * the model read them.
+     */
+    "skillMode"?: string;
 }
 
 /**

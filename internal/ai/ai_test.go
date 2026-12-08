@@ -156,7 +156,7 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 
 	// 1. Bare prompt without skills is compact and includes tool-search hint.
 	bare := ChatPrompt(WritingContext{}, scope, "Hello")
-	if len(bare) > 300 {
+	if len(bare) > 450 {
 		t.Fatalf("bare chat prompt is too verbose (%d bytes):\n%s", len(bare), bare)
 	}
 	for _, want := range []string{"edzet_search_tools", "edzet_call_tool", "project=project-1", "document=doc-1"} {
@@ -170,7 +170,7 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 		}
 	}
 	sheet := ChatPrompt(WritingContext{Kind: model.DocumentSpreadsheet}, scope, "Hello")
-	if !strings.Contains(sheet, "edzet_read_range") || strings.Contains(bare, "edzet_read_range") || len(sheet) > 450 {
+	if !strings.Contains(sheet, "edzet_read_range") || strings.Contains(bare, "edzet_read_range") || len(sheet) > 600 {
 		t.Fatalf("spreadsheet chat prompt:\n%s", sheet)
 	}
 	inlineBare := InlinePrompt(WritingContext{}, "rewrite", "", "", "Body")

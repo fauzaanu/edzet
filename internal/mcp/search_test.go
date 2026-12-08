@@ -38,18 +38,13 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = loop.Close() })
 
-	// 1. Default tools/list exposes ONLY edzet_search_tools and edzet_call_tool
-	//    with a dramatically smaller schema footprint than ?mode=full.
+	// 1. Default tools/list exposes the core tools, edzet_search_tools and
+	//    edzet_call_tool with a much smaller footprint than ?mode=full.
 	searchSession := overHTTP(t, loop.URL, loop.Token)
 	fullSession := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 	searchCat := catalog(t, searchSession)
 	fullCat := catalog(t, fullSession)
-	if len(searchCat) != 2 {
-		t.Fatalf("default search mode returned %d tools, want 2: %v", len(searchCat), searchCat)
-	}
-	if searchCat[searchToolName] == "" || searchCat[callToolName] == "" {
-		t.Fatalf("missing search or call meta-tool: %v", searchCat)
-	}
+	wantTools(t, searchCat, hybridWrite...)
 	var searchBytes, fullBytes int
 	for _, v := range searchCat {
 		searchBytes += len(v)
@@ -57,8 +52,8 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	for _, v := range fullCat {
 		fullBytes += len(v)
 	}
-	if searchBytes >= fullBytes/4 {
-		t.Fatalf("search mode footprint (%d bytes) did not dramatically shrink full catalog (%d bytes)", searchBytes, fullBytes)
+	if searchBytes >= fullBytes/2 {
+		t.Fatalf("search mode footprint (%d bytes) did not shrink full catalog (%d bytes)", searchBytes, fullBytes)
 	}
 	// Verify search tool description lists available categories and omits attachments when none exist.
 	for _, catName := range []string{"workspace", "folders", "documents", "templates", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {

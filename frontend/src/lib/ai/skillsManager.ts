@@ -52,3 +52,32 @@ export function skillsRequestField(selection: SkillSelection | undefined, availa
   if (selection == null) return null
   return loadedSkills(available, selection)
 }
+
+/** Manual sends only the checked skills; Auto lets the AI read enabled skills on demand. */
+export type SkillMode = 'manual' | 'auto'
+
+export const DEFAULT_SKILL_MODE: SkillMode = 'manual'
+
+/** A brand-new Manual chat starts with no skills checked. */
+export function defaultManualSkills(): SkillSelection {
+  return []
+}
+
+/** Anything other than `'auto'` is Manual. */
+export function normalizeSkillMode(value: unknown): SkillMode {
+  return value === 'auto' ? 'auto' : 'manual'
+}
+
+/**
+ * The `ChatRequest.skillMode` and `skillNames` values. Auto sends `null` so every
+ * enabled skill is discoverable. Manual always sends a list: `undefined` means a
+ * new chat (none), while a saved legacy `null` keeps every available skill.
+ */
+export function skillsRequest(
+  mode: SkillMode,
+  selection: SkillSelection | undefined,
+  available: readonly NamedSkill[],
+): { skillMode: SkillMode; skillNames: string[] | null } {
+  if (mode === 'auto') return { skillMode: 'auto', skillNames: null }
+  return { skillMode: 'manual', skillNames: loadedSkills(available, selection === undefined ? [] : selection) }
+}

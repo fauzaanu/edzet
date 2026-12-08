@@ -55,3 +55,29 @@ test('skillsRequestField', () => {
   assert.deepEqual(m.skillsRequestField([], available), [])
   assert.deepEqual(m.skillsRequestField(['b', 'gone'], available), ['b'])
 })
+
+test('default mode is manual with no skills', () => {
+  assert.equal(m.DEFAULT_SKILL_MODE, 'manual')
+  assert.deepEqual(m.defaultManualSkills(), [])
+  assert.deepEqual(m.loadedSkills(available, m.defaultManualSkills()), [])
+})
+
+test('normalizeSkillMode', () => {
+  assert.equal(m.normalizeSkillMode('auto'), 'auto')
+  for (const v of ['manual', undefined, null, 'AUTO', 1, {}]) assert.equal(m.normalizeSkillMode(v), 'manual')
+})
+
+test('skillsRequest manual', () => {
+  assert.deepEqual(m.skillsRequest('manual', undefined, available), { skillMode: 'manual', skillNames: [] })
+  assert.deepEqual(m.skillsRequest('manual', [], available), { skillMode: 'manual', skillNames: [] })
+  assert.deepEqual(m.skillsRequest('manual', ['b', 'gone'], available), { skillMode: 'manual', skillNames: ['b'] })
+  assert.deepEqual(m.skillsRequest('manual', ['c', 'a', 'b'], available), { skillMode: 'manual', skillNames: ['a', 'b', 'c'] })
+  assert.deepEqual(m.skillsRequest('manual', null, available), { skillMode: 'manual', skillNames: ['a', 'b', 'c'] })
+  assert.deepEqual(m.skillsRequest('manual', null, []), { skillMode: 'manual', skillNames: [] })
+})
+
+test('skillsRequest auto', () => {
+  for (const sel of [undefined, null, [], ['a']]) {
+    assert.deepEqual(m.skillsRequest('auto', sel, available), { skillMode: 'auto', skillNames: null })
+  }
+})
