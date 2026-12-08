@@ -537,7 +537,7 @@ func TestGitHubInstallUpdateRemove(t *testing.T) {
 	if err != nil || kept.Version != "2.0.0" || kept.Commit != second || kept.Error != "" {
 		t.Fatalf("plugin after failed updates: %+v, %v", kept, err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(managed, "index.js")); string(got) != "export const version = 2\n" {
+	if got, _ := os.ReadFile(filepath.Join(managed, "index.js")); strings.ReplaceAll(string(got), "\r\n", "\n") != "export const version = 2\n" {
 		t.Fatalf("failed update replaced the installed entry: %q", got)
 	}
 

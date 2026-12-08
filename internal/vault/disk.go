@@ -188,7 +188,7 @@ func (d *Disk) Available(parent, base, extension, current string) (string, error
 		if suffix > 1 {
 			name = fmt.Sprintf("%s %d%s", base, suffix, extension)
 		}
-		path := filepath.Join(parent, name)
+		path := filepath.ToSlash(filepath.Join(parent, name))
 		info, err := d.checked(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			return path, nil

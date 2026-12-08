@@ -503,10 +503,10 @@
                       {/if}
                     {/key}
                   {:else if workspaceMode.current === 'presentations'}
-                    {#if deckStart.component}<deckStart.component />{/if}
+                    {#if deckStart.component}<deckStart.component onopenSetup={openSetup} />{/if}
                   {:else if workspaceMode.current === 'spreadsheets'}
                     {#if spreadsheetHome.component}
-                      <spreadsheetHome.component onopen={id => void studio.selectDocument(id)} />
+                      <spreadsheetHome.component onopen={id => void studio.selectDocument(id)} onopenSetup={openSetup} />
                     {/if}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}

@@ -1,36 +1,43 @@
 <script lang="ts">
-  import { FileUp, Plus, Sheet } from '@lucide/svelte'
+  import { FileUp, Sheet } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
+  import HomeSection from '../components/HomeSection.svelte'
+  import HomeShell from '../components/HomeShell.svelte'
+  import RecentGrid from '../components/RecentGrid.svelte'
+  import StarterStrip from '../components/StarterStrip.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { createSpreadsheet, importSpreadsheet, listSpreadsheets } from './api'
+  import { createSpreadsheet, importSpreadsheet, saveWorkbook } from './api'
+  import { gridOf, previewOf } from './preview'
+  import SheetThumbnail from './SheetThumbnail.svelte'
+  import { SHEET_STARTERS, applyStarter, starterCells, type SheetStarter } from './starters'
 
-  let { onopen }: { onopen: (id: string) => void } = $props()
+  let { onopen, onopenSetup }: {
+    onopen: (id: string) => void
+    onopenSetup?: (harnessId?: string) => void
+  } = $props()
 
-  type Item = Awaited<ReturnType<typeof listSpreadsheets>>[number]
-  let items = $state.raw<Item[]>([])
-  let title = $state('')
-  let rtl = $state(false)
   let busy = $state(false)
   let problem = $state('')
   let picker = $state<HTMLInputElement>()
 
-  // Reload when the vault's documents change.
-  $effect(() => {
-    void studio.documents
-    const project = studio.projectId ?? ''
-    if (!studio.folder) return
-    listSpreadsheets(project).then(list => { items = list }).catch(cause => { problem = errorMessage(cause) })
-  })
+  // Each workbook is read once per change, for its thumbnail and sheet count.
+  const books = $derived(studio.documents.filter(item => item.kind === 'spreadsheet')
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .map(item => ({ ...item, preview: previewOf(item.body) })))
+  const starters = SHEET_STARTERS.map(starter => ({ ...starter, grid: gridOf(starterCells(starter)) }))
+  const ready = $derived(!busy && !studio.switching && !!studio.folder)
 
-  async function create(event: SubmitEvent) {
-    event.preventDefault()
-    if (busy || !studio.folder) return
+  async function create(starter: SheetStarter) {
+    if (!ready) return
     busy = true
     problem = ''
     try {
-      const created = await createSpreadsheet({ title: title.trim() || 'Untitled spreadsheet', rtl })
-      title = ''
-      await studio.refresh()
+      const created = await createSpreadsheet({ title: starter.title, sheetName: starter.sheetName, rtl: !!starter.rtl })
+      try {
+        if (created.workbook && applyStarter(created.workbook, starter)) await saveWorkbook(created.id, created.version, created.workbook)
+      } finally {
+        await studio.refresh()
+      }
       onopen(created.id)
     } catch (cause) {
       problem = errorMessage(cause)
@@ -67,60 +74,36 @@
       if (picker) picker.value = ''
     }
   }
-
-  const when = (value: string) => {
-    const date = new Date(value)
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en', { day: 'numeric', month: 'short', year: 'numeric' })
-  }
 </script>
 
-<section class="home" aria-labelledby="sheets-heading">
-  <header>
-    <h1 id="sheets-heading">Spreadsheets</h1>
-    <p>Workbooks with formulas, stored as .edzet files in this folder. Sheets can run right to left for Dhivehi.</p>
-  </header>
+<HomeShell count={books.length} noun={['spreadsheet', 'spreadsheets']} {onopenSetup}>
+  {#snippet children({ columns, now })}
+    <HomeSection id="sheets-recent" title="Recent spreadsheets">
+      <RecentGrid items={books.slice(0, columns * 2)} {columns} {now} icon={Sheet} untitled="Untitled spreadsheet"
+        empty="No spreadsheets in this folder yet. Pick a starter below or import a file; workbooks are saved as .edzet files beside your documents."
+        detail={item => `${item.preview.sheets} ${item.preview.sheets === 1 ? 'sheet' : 'sheets'}`}
+        onopen={item => onopen(item.id)}>
+        {#snippet thumbnail(item)}<SheetThumbnail rows={item.preview.rows} rtl={item.preview.rtl} />{/snippet}
+      </RecentGrid>
+    </HomeSection>
 
-  <form class="create" onsubmit={create}>
-    <input dir="auto" placeholder="New spreadsheet title" aria-label="New spreadsheet title" bind:value={title} disabled={busy || !studio.folder} />
-    <label title="Column A on the right, for Dhivehi"><input type="checkbox" bind:checked={rtl} /> Right to left</label>
-    <button type="submit" class="primary" disabled={busy || !studio.folder}><Plus size={15} strokeWidth={1.75} /> Create</button>
-    <button type="button" disabled={busy || !studio.folder} title="Import a .csv, .tsv or .xlsx file" onclick={() => picker?.click()}>
-      <FileUp size={15} strokeWidth={1.75} /> Import
-    </button>
-    <input bind:this={picker} type="file" accept=".csv,.tsv,.txt,.xlsx" hidden
-      onchange={event => { const file = event.currentTarget.files?.[0]; if (file) void importFile(file) }} />
-  </form>
-  {#if problem}<p class="error" role="alert" dir="auto">{problem}</p>{/if}
-
-  {#if items.length}
-    <ul class="list">
-      {#each items as item (item.id)}
-        <li>
-          <button type="button" class="ghost" onclick={() => onopen(item.id)}>
-            <Sheet size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span class="name" dir="auto">{item.title || 'Untitled spreadsheet'}</span>
-            <span class="meta" dir="auto">{(item.sheets ?? []).slice(0, 4).join(' · ')}{(item.sheets?.length ?? 0) > 4 ? ' …' : ''}</span>
-            <span class="meta">{when(item.updatedAt)}</span>
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {:else if studio.folder}
-    <p class="empty">No spreadsheets in this folder yet.</p>
-  {/if}
-</section>
+    <HomeSection id="sheets-start" title="Start a new spreadsheet">
+      {#snippet actions()}
+        <button type="button" class="ghost sm" disabled={!ready} title="Import a .csv, .tsv or .xlsx file" onclick={() => picker?.click()}>
+          <FileUp size={14} strokeWidth={1.75} />Import
+        </button>
+      {/snippet}
+      <StarterStrip items={starters} ratio="4 / 3" width={184} label="Spreadsheet starters" {busy} disabled={!ready}
+        onpick={starter => void create(starter)}>
+        {#snippet preview(starter)}<SheetThumbnail rows={starter.grid} rtl={starter.rtl} framed={false} />{/snippet}
+      </StarterStrip>
+      <input bind:this={picker} type="file" accept=".csv,.tsv,.txt,.xlsx" hidden
+        onchange={event => { const file = event.currentTarget.files?.[0]; if (file) void importFile(file) }} />
+      {#if problem}<p class="error" role="alert" dir="auto">{problem}</p>{/if}
+    </HomeSection>
+  {/snippet}
+</HomeShell>
 
 <style>
-  .home { display: grid; gap: 16px; max-inline-size: 46rem; margin: 0 auto; padding: 48px 24px; }
-  h1 { margin: 0; font-size: var(--fs-22); }
-  header p { margin: 4px 0 0; color: var(--muted); }
-  .create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .create input:not([type]), .create input[dir] { flex: 1; min-inline-size: 12rem; }
-  .create label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-13); }
-  .create button { display: inline-flex; align-items: center; gap: 6px; }
-  .list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .list button { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 8px 10px; text-align: start; }
-  .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--writing-font, var(--ui-font)); }
-  .meta { color: var(--muted); font-size: var(--fs-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: 14rem; }
-  .empty { color: var(--muted); }
+  .error { margin: 0; font-size: var(--fs-13); }
 </style>

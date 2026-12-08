@@ -372,3 +372,45 @@ test('deep formula chains and deeply nested formulas fail cleanly', () => {
   assert.equal(F.valueText(new F.Evaluator([{ name: 'S', cells: { A1: '=1' + '+1'.repeat(100_000) } }]).value(0, { row: 0, col: 0 })), '#REF!')
   assert.equal(run('1' + '+1'.repeat(999)), '1000')
 })
+
+test('Home starters fill a new workbook with headings and working formulas', async () => {
+  const starters = await server.ssrLoadModule('/src/lib/spreadsheets/starters.ts')
+  assert.deepEqual(starters.SHEET_STARTERS.map(item => item.id), ['blank', 'rtl', 'budget', 'tracker'])
+  for (const starter of starters.SHEET_STARTERS) assert.ok(starter.name.split(' ').length <= 3, starter.name)
+  const [blank, rtl, budget, tracker] = starters.SHEET_STARTERS
+  const empty = { active: 0, sheets: [W.newSheet('Sheet1')] }
+  assert.equal(starters.applyStarter(empty, blank), false)
+  assert.equal(starters.applyStarter(empty, rtl), false)
+  assert.ok(rtl.rtl)
+  assert.deepEqual(empty.sheets[0].cells, {})
+
+  const wb = { active: 0, sheets: [W.newSheet('Budget')] }
+  assert.equal(starters.applyStarter(wb, budget), true)
+  const sheet = wb.sheets[0]
+  assert.equal(sheet.cells.A1, 'Item')
+  assert.equal(sheet.cells.B7, '=SUM(B2:B6)')
+  assert.equal(sheet.cells.C5, undefined)
+  assert.deepEqual(sheet.styles.A1, { bold: true })
+  assert.deepEqual(sheet.styles.A7, { bold: true })
+  assert.deepEqual(sheet.freeze, { rows: 1, cols: 0 })
+  for (const value of Object.values(sheet.cells)) if (value.startsWith('=')) assert.doesNotThrow(() => F.parseFormula(value.slice(1)), value)
+
+  const tasks = { active: 0, sheets: [W.newSheet('Tasks')] }
+  assert.equal(starters.applyStarter(tasks, tracker), true)
+  assert.equal(tasks.sheets[0].cells.C3, 'In progress')
+})
+
+test('a Home thumbnail reads the stored workbook text', async () => {
+  const P = await server.ssrLoadModule('/src/lib/spreadsheets/preview.ts')
+  const stored = '<!-- edzet:workbook {"active":1,"sheets":[{"name":"One"},{"name":"ދެވަނަ","rtl":true}]} -->\n'
+    + '## One\n\nA1\tfirst\n\n## ދެވަނަ\n\nA1\tނަން\nB1\tAmount\nB2\t=SUM(1,2)\nA3\ta\\tb\\\\c\nZ99\tfar\nnot a cell\n'
+  const preview = P.previewOf(stored, 3, 2)
+  assert.equal(preview.rtl, true)
+  assert.equal(preview.sheets, 2)
+  assert.deepEqual(preview.rows, [['ނަން', 'Amount'], ['', '=SUM(1,2)'], ['a\tb\\c', '']])
+  // A body without the header, and an unreadable one, still give a grid.
+  assert.deepEqual(P.previewOf('## S\n\nB1\tx\n', 1, 2), { rtl: false, sheets: 1, rows: [['', 'x']] })
+  assert.deepEqual(P.previewOf('<!-- edzet:workbook {broken -->\n', 1, 1), { rtl: false, sheets: 1, rows: [['']] })
+  assert.deepEqual(P.previewOf('', 1, 1).rows, [['']])
+  assert.deepEqual(P.gridOf({ A1: 'a', C2: 'c', bad: 'x' }, 2, 3), [['a', '', ''], ['', '', 'c']])
+})

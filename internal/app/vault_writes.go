@@ -181,7 +181,7 @@ func (f *fileChanges) syncFolder(ctx context.Context, tx *store.Store, disk *vau
 		for _, child := range index {
 			prefix := old.Path + string(filepath.Separator)
 			if strings.HasPrefix(child.Path, prefix) {
-				child.Path = filepath.Join(path, strings.TrimPrefix(child.Path, prefix))
+				child.Path = filepath.ToSlash(filepath.Join(path, strings.TrimPrefix(child.Path, prefix)))
 				index[child.ID] = child
 				if err := tx.SetVaultEntry(ctx, child); err != nil {
 					return err
