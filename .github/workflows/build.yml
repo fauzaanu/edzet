@@ -35,28 +35,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  version:
-    name: Resolve version
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      tag: ${{ steps.resolve.outputs.tag }}
-      should_release: ${{ steps.resolve.outputs.should_release }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - id: resolve
-        name: Resolve release version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh build/ci/jobs.sh resolve-version
-
   frontend:
     name: Frontend
-    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -66,9 +46,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       # Every job's commands live in build/ci/jobs.sh.
-      - env:
-          EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
-        run: sh build/ci/jobs.sh frontend
+      - run: sh build/ci/jobs.sh frontend
       - uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
@@ -78,7 +56,7 @@ jobs:
 
   macos:
     name: macOS (arm64)
-    needs: [version, frontend]
+    needs: frontend
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -90,8 +68,6 @@ jobs:
           name: frontend-dist
           path: frontend/dist
       - name: Test and build Apple Silicon app
-        env:
-          EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh macos
       - uses: actions/upload-artifact@v7
         with:
@@ -103,7 +79,7 @@ jobs:
 
   linux:
     name: Linux (${{ matrix.arch }})
-    needs: [version, frontend]
+    needs: frontend
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +105,6 @@ jobs:
       - name: Test and package
         env:
           EDZET_LINUX_ARCHES: ${{ matrix.arch }}
-          EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh linux
       - uses: actions/upload-artifact@v7
         with:
@@ -141,7 +116,7 @@ jobs:
 
   windows:
     name: Windows (amd64 & arm64)
-    needs: [version, frontend]
+    needs: frontend
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -154,8 +129,6 @@ jobs:
           path: frontend/dist
       - name: Test and package
         shell: bash
-        env:
-          EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh windows
       - uses: actions/upload-artifact@v7
         with:
@@ -169,8 +142,8 @@ jobs:
 
   release:
     name: Release
-    if: (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main') && needs.version.outputs.should_release == 'true'
-    needs: [version, frontend, macos, linux, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [frontend, macos, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -184,6 +157,4 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          EDZET_RELEASE_TAG: ${{ needs.version.outputs.tag }}
-          EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh release
