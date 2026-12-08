@@ -42,6 +42,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "media", Description: "vault assets/ media files"},
 	{Name: "exports", Description: "Markdown, HTML, DOCX, and PDF export"},
 	{Name: "design", Description: "HTML Design publication CSS (HTML Design plugin)"},
+	{Name: "presentations", Description: "slide decks: slides, layouts, notes, themes and PPTX export"},
 	{Name: "settings", Description: "non-secret workspace settings"},
 	{Name: "batch", Description: "atomic multi-command transactions"},
 	{Name: "plugins", Description: "Plugins 2.0 and live plugin tools"},

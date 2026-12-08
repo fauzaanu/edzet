@@ -1,0 +1,30 @@
+<script lang="ts">
+  import { dimensions, type Deck, type Slide } from './deck'
+  import { ensureSlideCSS, renderSlide, type MediaMode } from './render'
+
+  let { deck, slide, width, media = 'static', ids = false, label }: {
+    deck: Deck
+    slide: Slide
+    /** Rendered width in CSS pixels; the slide scales to fit. */
+    width: number
+    media?: MediaMode
+    ids?: boolean
+    label?: string
+  } = $props()
+
+  ensureSlideCSS()
+  const size = $derived(dimensions(deck.settings.size))
+  const scale = $derived(Math.max(0.01, width / size[0]))
+  const markup = $derived(renderSlide(deck, slide, { media, ids }))
+</script>
+
+<div class="slide-view" role="img" aria-label={label} style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>
+  <div class="slide-scale" style:transform={`scale(${scale})`}>{@html markup}</div>
+</div>
+
+<style>
+  .slide-view { position: relative; overflow: hidden; flex: none; }
+  .slide-scale { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  /* Slides are always laid out left to right; text inside sets its own direction. */
+  .slide-scale { direction: ltr; }
+</style>

@@ -181,6 +181,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_styles get_style create_style update_style delete_style
  list_revisions get_revision create_snapshot restore_revision export_document
  get_document_design update_document_design
+ list_presentations create_presentation get_presentation get_slide set_slide add_slide delete_slide reorder_slides set_slide_notes update_presentation_theme export_presentation
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool

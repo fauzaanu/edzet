@@ -269,6 +269,11 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		return err
 	}
 	file.Body = document.Body
+	if document.Kind == model.DocumentPresentation {
+		if err := setPresentation(&file, document.Body); err != nil {
+			return err
+		}
+	}
 	if err := file.SetVersion(path); err != nil {
 		return err
 	}

@@ -36,6 +36,9 @@ const (
 	DocumentArticle    DocumentKind = "article"
 	DocumentNote       DocumentKind = "note"
 	DocumentKindCustom DocumentKind = "custom"
+	// DocumentPresentation is a slide deck stored as Marp-style Markdown
+	// (see internal/presentations).
+	DocumentPresentation DocumentKind = "presentation"
 )
 
 type LetterVariant string

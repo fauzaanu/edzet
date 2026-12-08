@@ -1,0 +1,189 @@
+import { History } from './history'
+import {
+  deleteSlide, duplicateSlide, insertSlide, moveSlide, newSlide, normalize, parse, resolved, serialize,
+  type Deck, type ResolvedElement, type Slide, type SlideElement,
+} from './deck'
+
+export type DeckView = 'edit' | 'sorter' | 'source'
+
+/**
+ * The open deck: its parsed model, the slide and element in focus, and undo
+ * history. Every edit serializes the deck and hands the body to `save`,
+ * which goes through the document editor's revision-checked autosave.
+ */
+export class DeckEditor {
+  documentId = $state<string | null>(null)
+  deck = $state<Deck>({ settings: parse('').settings, slides: [] })
+  current = $state(0)
+  selected = $state<string | null>(null)
+  view = $state<DeckView>('edit')
+  /** The master being edited in place of the slide, if any. */
+  master = $state<string | null>(null)
+  error = $state('')
+  canUndo = $state(false)
+  canRedo = $state(false)
+  private history: History<string>
+  private body = ''
+
+  constructor(private save: (body: string) => void, now?: () => number) {
+    this.history = new History<string>(100, 800, now)
+  }
+
+  get slide(): Slide | undefined { return this.deck.slides[this.current] }
+
+  get element(): SlideElement | undefined {
+    const elements = this.master ? this.deck.settings.masters[this.master]?.elements : this.slide?.elements
+    return elements?.find(el => el.id === this.selected)
+  }
+
+  /** The elements to draw for a slide, with master placeholders resolved. */
+  resolve(slide: Slide): ResolvedElement[] { return resolved(this.deck, slide) }
+
+  /**
+   * Loads a stored body. The deck's own last save is ignored so typing never
+   * reloads under the cursor; anything else (an AI or MCP edit, a restore)
+   * replaces the deck and keeps the slide position.
+   */
+  load(documentId: string, body: string) {
+    if (documentId === this.documentId && body === this.body) return
+    const switched = documentId !== this.documentId
+    try {
+      this.deck = parse(body)
+      this.error = ''
+    } catch (cause) {
+      this.error = cause instanceof Error ? cause.message : String(cause)
+      return
+    }
+    this.body = body
+    this.documentId = documentId
+    if (switched) {
+      this.history.clear()
+      this.current = 0
+      this.selected = null
+      this.master = null
+      this.view = 'edit'
+    }
+    this.current = Math.max(0, Math.min(this.current, this.deck.slides.length - 1))
+    this.sync()
+  }
+
+  /** The stored body of the deck as last loaded or saved. */
+  get source() { return this.body }
+
+  /** Applies an edit, records it for undo and saves the deck. */
+  commit(edit: (deck: Deck) => void, key = '') {
+    const before = this.body
+    try {
+      edit(this.deck)
+      normalize(this.deck)
+    } catch (cause) {
+      this.error = cause instanceof Error ? cause.message : String(cause)
+      this.deck = parse(before)
+      return false
+    }
+    const body = serialize(this.deck)
+    if (body === before) return false
+    this.history.record(before, key)
+    this.body = body
+    this.error = ''
+    this.sync()
+    this.save(body)
+    return true
+  }
+
+  undo() { this.restore(this.history.undo(this.body)) }
+  redo() { this.restore(this.history.redo(this.body)) }
+
+  private restore(body: string | undefined) {
+    if (body === undefined) return
+    this.deck = parse(body)
+    this.body = body
+    this.current = Math.max(0, Math.min(this.current, this.deck.slides.length - 1))
+    if (this.selected && !this.element) this.selected = null
+    this.sync()
+    this.save(body)
+  }
+
+  private sync() {
+    this.canUndo = this.history.canUndo
+    this.canRedo = this.history.canRedo
+  }
+
+  go(index: number) {
+    if (!this.deck.slides.length) return
+    const next = Math.max(0, Math.min(index, this.deck.slides.length - 1))
+    if (next !== this.current) this.selected = null
+    this.current = next
+    this.master = null
+  }
+
+  addSlide(layout = 'title-content') {
+    let index = -1
+    if (this.commit(deck => { index = insertSlide(deck, newSlide(deck, layout), this.current + 1) })) this.go(index)
+  }
+
+  duplicate(index = this.current) {
+    let copy = -1
+    if (this.commit(deck => { copy = duplicateSlide(deck, index) })) this.go(copy)
+  }
+
+  remove(index = this.current) {
+    if (!this.deck.slides[index]) return
+    this.commit(deck => deleteSlide(deck, index))
+    this.current = Math.max(0, Math.min(index, this.deck.slides.length - 1))
+    this.selected = null
+  }
+
+  move(from: number, to: number) {
+    let target = from
+    if (this.commit(deck => { target = moveSlide(deck, from, to) })) this.current = target
+  }
+
+  /** Updates fields of an element on the current slide or master being edited. */
+  updateElement(id: string, patch: Partial<SlideElement>, key = '') {
+    const master = this.master
+    const index = this.current
+    this.commit(deck => {
+      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
+      const el = elements?.find(item => item.id === id)
+      if (el) Object.assign(el, patch)
+    }, key ? `${key}:${id}` : '')
+  }
+
+  addElement(element: SlideElement) {
+    const master = this.master
+    const index = this.current
+    if (this.commit(deck => {
+      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
+      elements?.push(element)
+    })) this.selected = element.id
+  }
+
+  removeElement(id: string) {
+    const master = this.master
+    const index = this.current
+    this.commit(deck => {
+      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
+      const at = elements?.findIndex(item => item.id === id) ?? -1
+      if (elements && at >= 0) elements.splice(at, 1)
+    })
+    if (this.selected === id) this.selected = null
+  }
+
+  /** Moves an element up or down the drawing order. */
+  reorderElement(id: string, direction: 1 | -1) {
+    const index = this.current
+    const master = this.master
+    this.commit(deck => {
+      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
+      const at = elements?.findIndex(item => item.id === id) ?? -1
+      const to = at + direction
+      if (elements && at >= 0 && to >= 0 && to < elements.length) elements.splice(to, 0, ...elements.splice(at, 1))
+    })
+  }
+
+  setNotes(notes: string) {
+    const index = this.current
+    this.commit(deck => { if (deck.slides[index]) deck.slides[index].notes = notes }, `notes:${index}`)
+  }
+}

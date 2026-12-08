@@ -60,7 +60,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 		t.Fatalf("search mode footprint (%d bytes) did not dramatically shrink full catalog (%d bytes)", searchBytes, fullBytes)
 	}
 	// Verify search tool description lists available categories and omits attachments when none exist.
-	for _, catName := range []string{"workspace", "folders", "documents", "templates", "styles", "revisions", "media", "exports", "design", "settings", "batch", "plugins", "skills"} {
+	for _, catName := range []string{"workspace", "folders", "documents", "templates", "styles", "revisions", "media", "exports", "design", "presentations", "settings", "batch", "plugins", "skills", "updates"} {
 		if !strings.Contains(searchCat[searchToolName], catName) {
 			t.Errorf("edzet_search_tools description missing category %q", catName)
 		}
@@ -86,7 +86,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{}`), &dirRes); err != nil {
 		t.Fatal(err)
 	}
-	if dirRes.Mode != "directory" || len(dirRes.Categories) != 14 || dirRes.TotalTools != len(fullCat) {
+	if dirRes.Mode != "directory" || len(dirRes.Categories) != 15 || dirRes.TotalTools != len(fullCat) {
 		t.Fatalf("directory result = %+v (full=%d)", dirRes, len(fullCat))
 	}
 

@@ -4,4 +4,10 @@ import { mount } from 'svelte'
 import App from './App.svelte'
 import './app.css'
 
-mount(App, { target: document.getElementById('app')! })
+const target = document.getElementById('app')!
+// A presentation's audience window shows slides only.
+if (location.hash === '#edzet-audience') {
+  void import('./lib/presentations/AudienceView.svelte').then(({ default: AudienceView }) => mount(AudienceView, { target }))
+} else {
+  mount(App, { target })
+}
