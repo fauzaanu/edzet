@@ -334,19 +334,9 @@ nav .nav-cta:hover {
   padding-block: 44px 0;
 }
 
-.kicker,
-.eyebrow {
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--accent);
-}
-
 .hero-head {
   display: grid;
   gap: 24px;
-  margin-top: 18px;
 }
 
 .hero h1 {
@@ -514,26 +504,18 @@ section h2 {
 .features-list {
   display: grid;
   gap: 80px;
-  counter-reset: feature;
 }
 
 .feature-row {
   display: grid;
   gap: 28px;
-  counter-increment: feature;
-}
-
-.eyebrow::before {
-  content: "0" counter(feature) " / ";
-  color: var(--muted);
 }
 
 .feature-copy h2 {
-  margin-top: 12px;
   font-size: clamp(1.6rem, 2.7vw, 2.2rem);
 }
 
-.feature-copy > p:not(.eyebrow) {
+.feature-copy > p {
   margin-top: 14px;
   color: var(--muted);
   font-size: 1.03rem;
@@ -710,7 +692,6 @@ section h2 {
 }
 
 .docs-head h1 {
-  margin-top: 14px;
   font-size: clamp(2.2rem, 5.5vw, 3.6rem);
   line-height: 1.05;
   letter-spacing: -0.025em;
@@ -863,7 +844,6 @@ section h2 {
 }
 
 .lost h1 {
-  margin-top: 14px;
   font-size: clamp(2.6rem, 8vw, 5rem);
   line-height: 1.02;
   letter-spacing: -0.03em;
