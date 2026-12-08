@@ -323,8 +323,8 @@ type openRouterCompletion struct {
 		FinishReason string          `json:"finish_reason"`
 		Error        json.RawMessage `json:"error"`
 		Delta        struct {
-			Reasoning        string `json:"reasoning"`
-			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string                      `json:"reasoning"`
+			ReasoningContent string                      `json:"reasoning_content"`
 			ReasoningDetails []openRouterReasoningDetail `json:"reasoning_details"`
 			Content          string                      `json:"content"`
 			Refusal          string                      `json:"refusal"`
