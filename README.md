@@ -18,7 +18,7 @@
 > [!WARNING]
 > **Edzet is alpha software.** Expect bugs, and expect features to change. Keep backups of anything important.
 
-![A Dhivehi and English document open in Edzet, with the Files sidebar on the left](docs/screenshots/editor.png)
+![A formal Dhivehi letter open in Edzet, with folder cards in the Files sidebar and AI quota in its footer](docs/screenshots/editor.png)
 
 ## Highlights
 
@@ -28,9 +28,17 @@
 - **AI-first.** Chat works on your open document or the whole workspace. Inline actions (Draft, Polish, Translate, Grammar, Continue) show each change as a diff you keep or revert. Edzet's MCP tools let the AI read and edit your workspace. While the AI works, the paragraph it changes glows on the page.
 - **Plugins and skills.** Starter plugins ship in Plugins Studio, and so do the bundled skills. Build a plugin or skill in the app with **Build with AI**. In Chat, a Skills Manager picks which skills stay loaded for each chat.
 
-![The inline action slip under a paragraph, listing Polish, Grammar, Translate, Continue and Design](docs/screenshots/inline-actions.png)
+![The inline action slip under a Dhivehi paragraph, listing Polish, Grammar, Translate and Continue with the register dial](docs/screenshots/inline-actions.png)
 
-![Chat running an edit: the second paragraph glows emerald while the page shows AI writing](docs/screenshots/chat-ai-glow.png)
+![A Polish result shown as a diff in the page, with each change kept or reverted on its own](docs/screenshots/inline-diff.png)
+
+![Chat running an edit: the paragraph being rewritten glows emerald while the page shows AI writing with a Stop button](docs/screenshots/chat-ai-glow.png)
+
+![The Presentations workspace with the slide rail, a slide with an illustration and speaker notes](docs/screenshots/presentations.png)
+
+![The slide sorter showing all six slides of a Dhivehi deck](docs/screenshots/presentations-sorter.png)
+
+![A right-to-left Eid budget spreadsheet in MVR, with the total cell selected showing =SUM(D2:D9)](docs/screenshots/spreadsheets.png)
 
 ## Writing and files
 
@@ -47,13 +55,21 @@
 | `Cmd/Ctrl+L` | Show or hide Chat |
 | `Cmd/Ctrl+S` | Save now (Edzet also saves as you type) |
 
+![The Writing styles dialog with the four registers: highest, formal, ordinary and literary](docs/screenshots/style.png)
+
+![The Templates dialog with Dhivehi letter, report, minutes and story templates](docs/screenshots/templates.png)
+
+![Settings for the Dhivehi and English writing fonts, size and line height](docs/screenshots/settings.png)
+
 ## Chat, MCP and plugins
 
 - Chat is a resizable sidebar. It keeps the latest 50 messages per document or workspace, and each call shows its exact `edzet_*` name with `Running`, `Done` or `Failed`.
 - You can attach files to a message.
 - Edzet exposes its workspace as [Model Context Protocol](https://modelcontextprotocol.io/) tools. Run `edzet mcp` to use them from another client. The default mode offers two tools, `edzet_search_tools` and `edzet_call_tool`. Add `--full` to list every tool.
 
-![The Plugins view listing the five built-in starter plugins](docs/screenshots/plugins.png)
+![Chat on a Dhivehi report, with Thinking and the edzet_get_document and edzet_update_document calls marked Done](docs/screenshots/chat.png)
+
+![The Plugins view listing the built-in starter plugins with their permissions](docs/screenshots/plugins.png)
 
 Plugins are small folders with a manifest and a plain JavaScript module, with no build step. Install one from GitHub, link a local folder, or press **Build with AI**. Plugins run inside the app with access to your documents, so enable only the ones you trust, including ones Chat wrote. The [plugin guide](docs/PLUGINS.md) covers the details.
 
@@ -73,6 +89,8 @@ Edzet does not ship a model. It uses a coding CLI you already have signed in to,
 | Claude Code | `claude` | Yes |
 | Antigravity | `agy acp` | Yes |
 | OpenRouter | Direct API with your key | No |
+
+![The ModelPicker with the writer's picks Best Dhivehi, Cheapest good and Most quota left, every provider's models and quota, and the Thinking level](docs/screenshots/model-picker.png)
 
 Writing, organising, media, plugins and export all work without AI. The sidebar footer shows each CLI's quota left, as the CLI reports it. Images generated through Codex are saved into the vault's `assets/` folder.
 
