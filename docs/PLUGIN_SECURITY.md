@@ -59,3 +59,18 @@ Because Wails v3 serves the frontend and `/edzet-plugins/<id>/` assets from the 
 | WebKit native message handlers | `sandboxDocument()` attempts to shadow `webkit`, `chrome`, `_wails`, `wails`, and `go` on `window` before running guest code. Depending on the host webview engine, native handler hiding is best-effort. |
 | Iframe self-navigation | Without `allow-top-navigation`, the sandboxed iframe cannot navigate the main Edzet window, but it can still navigate itself (which terminates its `MessageChannel` session). |
 | Webview CSP compatibility | Because a `srcdoc` iframe inherits the parent document's CSP, `frontend/index.html` must allow `'unsafe-inline'` and `blob:` in `script-src` for the sandbox bootstrap to load. |
+
+---
+
+## 4. Storage & SQLite Isolation
+
+Plugins never modify the SQLite schema or execute raw SQL:
+
+- **Registry and settings**: Global plugin registry state and settings are stored in `<appData>/plugins.json`, with optional per-vault overrides/settings in `<vaultRoot>/.edzet/plugins-state.json`.
+- **Per-document metadata and bundled assets**: Document-level plugin metadata is stored in `.edzet` YAML frontmatter under `meta.<pluginId>`, and plugin-bundled templates and styles are merged read-only in memory.
+- **Safe uninstall ordering**: Uninstalling persists `<appData>/plugins.json` before removing managed plugin files and clears global settings, so install/uninstall/reinstall sequences cannot corrupt SQLite.
+
+### Non-Corrupting Install/Uninstall Edge Cases
+
+1. **Reused plugin ID**: Installing a different plugin that reuses an uninstalled plugin's `id` inherits any leftover `meta.<id>` frontmatter keys in existing `.edzet` files and any un-reset entries in `<vaultRoot>/.edzet/plugins-state.json`.
+2. **Logical content writes**: A plugin granted `editor:write` or `workspace:write` can still make unwanted logical edits to document or workspace content (while preserving SQLite integrity and revision history), which is why declared permissions and review-before-enable remain mandatory.
