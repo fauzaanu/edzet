@@ -382,53 +382,6 @@ nav .nav-cta:hover {
   }
 }
 
-/* Two scripts meeting at one spine */
-.sample {
-  display: grid;
-  margin-top: 44px;
-  border-block: 1px solid var(--line);
-}
-
-.sample p {
-  padding-block: 18px;
-}
-
-.sample p[lang="dv"] {
-  font-size: 1.3rem;
-  line-height: 1.9;
-  border-bottom: 1px solid var(--line);
-}
-
-.sample p[lang="en"] {
-  color: var(--muted);
-  font-family: var(--serif);
-  font-size: 1.08rem;
-  line-height: 1.6;
-}
-
-@media (min-width: 760px) {
-  .sample {
-    grid-template-columns: 1fr 1fr;
-    align-items: center;
-  }
-
-  .sample p {
-    padding: 22px 28px;
-  }
-
-  .sample p[lang="dv"] {
-    border-bottom: 0;
-    border-inline-end: 2px solid var(--accent);
-    padding-inline-start: 0;
-    font-size: 1.42rem;
-  }
-
-  .sample p[lang="en"] {
-    padding-inline-end: 0;
-  }
-}
-
-/* Screenshots */
 .shot {
   position: relative;
   margin: 0;
