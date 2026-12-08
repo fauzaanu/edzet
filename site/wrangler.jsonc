@@ -1,0 +1,9 @@
+{
+  "name": "edzet-site",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./public", "html_handling": "auto-trailing-slash", "not_found_handling": "404-page" },
+  "routes": [
+    { "pattern": "edzet.com", "custom_domain": true },
+    { "pattern": "www.edzet.com", "custom_domain": true }
+  ]
+}

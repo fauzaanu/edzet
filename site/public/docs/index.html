@@ -1,0 +1,30 @@
+<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="/style.css"><title>Edzet Docs</title></head><body><header class="top"><div class="wrap"><a class="brand" href="/"><span class="logo">E</span>Edzet</a><nav><a href="/#features">Features</a><a href="/docs/">Docs</a><a href="/#download">Download</a><a href="https://github.com/fauzaanu/edzet">GitHub</a></nav></div></header>
+<main class="wrap docs"><h1>Docs</h1><p class="lead">A short guide to Edzet 0.1.0. The full details live in the <a href="https://github.com/fauzaanu/edzet#readme">README</a>.</p>
+<h2 id="start">Getting started</h2>
+<ol><li>Download the build for your system from <a href="https://github.com/fauzaanu/edzet/releases">GitHub Releases</a> and open it.</li>
+<li>Press <strong>Add folder</strong> in the Files sidebar to open a folder as a vault. Each folder becomes a card; removing a card never deletes files.</li>
+<li>Use a card's <strong>+</strong> to create a document, a folder (one level deep) or import a file.</li>
+<li>Pick your Dhivehi, English and interface fonts in Settings. Edzet bundles no fonts.</li></ol>
+<h2 id="ai">AI setup</h2>
+<p>Edzet does not ship a model. It runs a CLI you are already signed in to, or an OpenRouter API key.</p>
+<ul><li><strong>Codex</strong> via <code>codex app-server</code></li><li><strong>Claude Code</strong> via <code>claude</code></li><li><strong>Antigravity</strong> via <code>agy acp</code></li><li><strong>OpenRouter</strong> with your own key (no workspace tools)</li></ul>
+<p>Choose a model in the ModelPicker in chat or the inline slip. The sidebar footer shows each CLI's quota left. Open the inline slip with <code>Cmd/Ctrl+K</code> or <code>/</code> on an empty line.</p>
+<p class="warn">Coding CLIs run unrestricted: they can run commands, change files and use the network without asking, and text in a document can steer them. Use them only with material you trust.</p>
+<h2 id="mcp">MCP</h2>
+<p>Use Edzet's workspace tools from another MCP client over stdio:</p>
+<pre><code>edzet mcp          # tool search mode: edzet_search_tools + edzet_call_tool
+edzet mcp --full   # list every edzet_* tool</code></pre>
+<h2 id="plugins">Plugins and Skills</h2>
+<p>Plugins are folders with a manifest and a plain JavaScript module, no build step. Install from GitHub, link a local folder, or press <strong>Build with AI</strong> in Plugins Studio. Enable only plugins you trust.</p>
+<p>Skills are <code>SKILL.md</code> files. Bundled skills ship as plugins; write your own in the app data <code>skills/</code> folder or in a vault under <code>.edzet/skills/</code>. The Skills Manager in chat picks which skills stay loaded.</p>
+<h2 id="storage">Storage format</h2>
+<p>Each document is a portable <code>.edzet</code> file: YAML frontmatter with <code>edzet: 1</code>, then a Markdown body. Media lives in the vault's <code>assets/</code> folder. Unknown frontmatter keys are kept.</p>
+<pre><code>---
+edzet: 1
+title: ލިޔުން
+---
+# ސުރުހީ
+
+Body text in Markdown.</code></pre>
+</main>
+<footer><div class="wrap">Edzet 0.1.0 · alpha · <a href="https://github.com/fauzaanu/edzet">github.com/fauzaanu/edzet</a></div></footer></body></html>
