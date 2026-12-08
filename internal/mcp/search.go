@@ -188,6 +188,36 @@ func (cat *toolCatalog) searchDescription() string {
 		"Categories: " + strings.Join(parts, "; ") + "."
 }
 
+// directory lists every tool name by category.
+func directory(all []discoveredTool) searchToolsResult {
+	byCat := map[string][]toolSummary{}
+	for _, t := range all {
+		byCat[t.Category] = append(byCat[t.Category], toolSummary{
+			Name:        t.Name,
+			Description: oneLineSummary(t.Description),
+			ReadOnly:    t.ReadOnly,
+		})
+	}
+	dirs := make([]categoryDirectory, 0, len(categoryOrder))
+	for _, info := range categoryOrder {
+		list := byCat[info.Name]
+		if len(list) == 0 {
+			continue
+		}
+		dirs = append(dirs, categoryDirectory{
+			Name:        info.Name,
+			Description: info.Description,
+			Count:       len(list),
+			Tools:       list,
+		})
+	}
+	return searchToolsResult{
+		Mode:       "directory",
+		Categories: fitDirectory(dirs),
+		TotalTools: len(all),
+	}
+}
+
 func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        searchToolName,
@@ -200,32 +230,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		hasFilter := category != "" || query != "" || len(in.Names) > 0
 
 		if !hasFilter {
-			byCat := map[string][]toolSummary{}
-			for _, t := range all {
-				byCat[t.Category] = append(byCat[t.Category], toolSummary{
-					Name:        t.Name,
-					Description: oneLineSummary(t.Description),
-					ReadOnly:    t.ReadOnly,
-				})
-			}
-			dirs := make([]categoryDirectory, 0, len(categoryOrder))
-			for _, info := range categoryOrder {
-				list := byCat[info.Name]
-				if len(list) == 0 {
-					continue
-				}
-				dirs = append(dirs, categoryDirectory{
-					Name:        info.Name,
-					Description: info.Description,
-					Count:       len(list),
-					Tools:       list,
-				})
-			}
-			return nil, searchToolsResult{
-				Mode:       "directory",
-				Categories: fitDirectory(dirs),
-				TotalTools: len(all),
-			}, nil
+			return nil, directory(all), nil
 		}
 
 		nameSet := map[string]bool{}
@@ -245,7 +250,9 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 			tool  discoveredTool
 			score int
 		}
-		var hits []scored
+		// partial holds tools matching only some words, used when no tool
+		// matches them all.
+		var hits, partial []scored
 		for _, item := range all {
 			if category != "" && item.Category != category {
 				continue
@@ -254,12 +261,12 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 				continue
 			}
 			score := 0
+			matched := true
 			if len(queryTokens) > 0 {
 				nameLower := strings.ToLower(item.Name)
 				catLower := strings.ToLower(item.Category)
 				descLower := strings.ToLower(item.Description)
 				haystack := nameLower + " " + catLower + " " + descLower
-				matched := true
 				for _, tok := range queryTokens {
 					switch {
 					case strings.Contains(nameLower, tok):
@@ -271,15 +278,21 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 					default:
 						matched = false
 					}
-					if !matched {
-						break
-					}
-				}
-				if !matched {
-					continue
 				}
 			}
-			hits = append(hits, scored{tool: item, score: score})
+			if matched {
+				hits = append(hits, scored{tool: item, score: score})
+			} else if score > 0 {
+				partial = append(partial, scored{tool: item, score: score})
+			}
+		}
+		if len(hits) == 0 {
+			hits = partial
+		}
+		// An empty answer reads as "Edzet has no such tools", so a free-text
+		// query that matches nothing gets the directory instead.
+		if len(hits) == 0 && category == "" && len(nameSet) == 0 {
+			return nil, directory(all), nil
 		}
 		if len(queryTokens) > 0 {
 			slices.SortStableFunc(hits, func(a, b scored) int {

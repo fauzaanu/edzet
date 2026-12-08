@@ -131,7 +131,7 @@ func registerPresentationTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		return paginate(items, in.pagination, err)
 	})
 	tool(cat, "presentations", "create_presentation", "Create a slide deck as an .edzet file in the vault root or a folder. Optionally pass slides with a layout (title, title-content, two-column, section, blank) and placeholder text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID string               `json:"projectId"`
+		ProjectID string               `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string              `json:"folderId,omitempty"`
 		Title     string               `json:"title"`
 		Size      string               `json:"size,omitempty" jsonschema:"16:9 (default) or 4:3"`
@@ -162,7 +162,11 @@ func registerPresentationTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 				return presentationResult{}, &model.Error{Code: model.ErrValidation, Message: err.Error()}
 			}
 		}
-		d, err := w.CreatePresentation(ctx, in.ProjectID, in.FolderID, in.Title, deck)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return presentationResult{}, err
+		}
+		d, err := w.CreatePresentation(ctx, projectID, in.FolderID, in.Title, deck)
 		if err != nil {
 			return presentationResult{}, err
 		}

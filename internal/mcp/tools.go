@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"edzet/internal/app"
@@ -45,6 +47,27 @@ func paginate[T any](items []T, p pagination, err error) (page[T], error) {
 		result.NextOffset = &end
 	}
 	return result, nil
+}
+
+// targetProject picks the workspace new content goes into. It defaults to the
+// open folder and refuses folders the user cannot see in the Edzet sidebar.
+func targetProject(ctx context.Context, w *app.Workspace, id string) (string, error) {
+	if id == "" {
+		open, err := w.GetOpenFolder(ctx)
+		if err != nil {
+			return "", &model.Error{Code: model.ErrValidation, Message: "no folder is open in Edzet; pass projectId from edzet_list_projects"}
+		}
+		return open.Workspace.ID, nil
+	}
+	if w.OpenVaultPath() == "" {
+		return id, nil
+	}
+	if _, err := w.SidebarFolder(ctx, id); errors.Is(err, model.ErrNotFound) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "projectId " + strconv.Quote(id) + " is not a folder in the Edzet sidebar; omit projectId to use the open folder"}
+	} else if err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugins.Manager, sk *skills.Manager) {
@@ -90,12 +113,16 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return paginate(items, in.pagination, err)
 	})
 	tool(cat, "folders", "create_folder", "Create a folder in the vault root. Folders cannot be nested.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID string  `json:"projectId"`
+		ProjectID string  `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		Name      string  `json:"name"`
 		ParentID  *string `json:"parentId,omitempty" jsonschema:"Leave empty. Nested folders are rejected."`
 		Position  int     `json:"position,omitempty"`
 	}) (model.Folder, error) {
-		return w.CreateFolder(ctx, model.Folder{ProjectID: in.ProjectID, Name: in.Name, ParentID: in.ParentID, Position: in.Position})
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return model.Folder{}, err
+		}
+		return w.CreateFolder(ctx, model.Folder{ProjectID: projectID, Name: in.Name, ParentID: in.ParentID, Position: in.Position})
 	})
 	tool(cat, "folders", "update_folder", "Rename or reposition a folder at the expected version. Folders cannot be nested.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
@@ -137,15 +164,19 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return page[model.DocumentMatch]{Items: items}, err
 	})
 	tool(cat, "documents", "create_document", "Create a Markdown document as an .edzet file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ProjectID string                  `json:"projectId"`
+		ProjectID string                  `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string                 `json:"folderId,omitempty"`
-		Kind      model.DocumentKind      `json:"kind"`
+		Kind      model.DocumentKind      `json:"kind,omitempty"`
 		Title     string                  `json:"title,omitempty"`
 		Body      string                  `json:"body,omitempty"`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		Position  int                     `json:"position,omitempty"`
 	}) (model.Document, error) {
-		return w.CreateDocument(ctx, model.Document{ProjectID: in.ProjectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position})
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return model.Document{}, err
+		}
+		return w.CreateDocument(ctx, model.Document{ProjectID: projectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position})
 	})
 	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
@@ -235,6 +266,10 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return operationResult{OK: true}, w.DeleteTemplate(ctx, in.ID, in.Version)
 	})
 	tool(cat, "templates", "apply_template", "Create a document from a template.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.TemplateApplication) (model.Document, error) {
+		var err error
+		if in.ProjectID, err = targetProject(ctx, w, in.ProjectID); err != nil {
+			return model.Document{}, err
+		}
 		return w.ApplyTemplate(ctx, in)
 	})
 

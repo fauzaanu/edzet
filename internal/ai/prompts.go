@@ -1,9 +1,11 @@
 package ai
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"edzet/internal/model"
 )
@@ -19,11 +21,21 @@ type WritingContext struct {
 	Skills []SkillSummary
 	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
 	Kind model.DocumentKind
-	// Open describes the scoped presentation or spreadsheet so chat edits it in place.
+	// Open describes the scoped document so chat edits it in place.
 	Open *OpenItem
+	// Folder is the Edzet folder the chat works in, when the user has one.
+	Folder *ActiveFolder
+	// HTMLDesign reports whether the HTML Design tools exist.
+	HTMLDesign bool
 }
 
-// OpenItem is the presentation or spreadsheet open in the chat's scope.
+// ActiveFolder is the folder on screen: its name and directory on disk.
+type ActiveFolder struct {
+	Name string
+	Path string
+}
+
+// OpenItem is the document open in the chat's scope.
 type OpenItem struct {
 	ID    string
 	Title string
@@ -37,9 +49,10 @@ type OpenItem struct {
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
-	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
+	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
+	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
-	b.WriteString("Tools: use edzet_search_tools to inspect categories/schemas and edzet_call_tool to run tools.\n")
+	b.WriteString("Tools: find them with edzet_search_tools {\"query\":\"create document\"}, run them with edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n")
 	if block := skillsBlock(c.Skills); block != "" {
 		b.WriteString(block)
 		b.WriteByte('\n')
@@ -49,7 +62,41 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	return b.String()
 }
 
-// openLine tells a chat run that the open presentation or spreadsheet is the
+// folderBlock states where the chat is working and keeps its output where the
+// user can see it. Every provider receives it with every chat turn.
+func folderBlock(c WritingContext, scope Scope) string {
+	if c.Folder == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Active folder: \"%s\" (project=%s)\n", oneLine(c.Folder.Name), scope.ProjectID)
+	fmt.Fprintf(&b, "Working directory: \"%s\"\n", oneLine(c.Folder.Path))
+	if scope.DocumentID == "" {
+		b.WriteString("Open document: none. The user is in this folder with no document selected; create new documents directly in it.\n")
+	}
+	design := ""
+	if c.HTMLDesign {
+		design = " Design a page by saving CSS on its document with edzet_update_document_design."
+	}
+	b.WriteString("Workspace rules (mandatory):\n")
+	fmt.Fprintf(&b, "- Create and save every document, letter, presentation and spreadsheet in project=%s with Edzet MCP tools (edzet_create_document, edzet_create_presentation, edzet_create_spreadsheet).%s\n", scope.ProjectID, design)
+	b.WriteString("- NEVER write standalone .html, .md, .docx or other document files to disk in place of an Edzet document: the user cannot see them in Edzet.\n")
+	b.WriteString("- NEVER create folders or write files outside the user's Edzet folders. Use another folder only when the user asks for one already in Edzet (edzet_list_projects).\n")
+	b.WriteString("- If an Edzet tool cannot be found or fails, search again or report it; do not fall back to writing files.\n")
+	return b.String()
+}
+
+// oneLine keeps a file system name from adding lines to the prompt.
+func oneLine(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+// openLine tells a chat run that the open document is the
 // one to edit, so a request to build a deck or a table fills it in place
 // instead of creating a duplicate.
 func openLine(c WritingContext) string {
@@ -70,6 +117,10 @@ func openLine(c WritingContext) string {
 		}
 		return fmt.Sprintf("Open spreadsheet: id=%s title=%q sheets=%s. Edit it in place with edzet_list_sheets, edzet_read_range, edzet_write_range, edzet_add_sheet, edzet_rename_sheet, edzet_delete_sheet and edzet_set_sheet_rtl; call edzet_create_spreadsheet only when the user asks for a separate new workbook.\n",
 			c.Open.ID, c.Open.Title, quotedList(c.Open.Sheets))
+	}
+	if c.Open != nil {
+		return fmt.Sprintf("Open document: id=%s title=%q. Edit it in place with edzet_get_document and edzet_update_document unless the user asks for a new one.\n",
+			c.Open.ID, c.Open.Title)
 	}
 	return ""
 }

@@ -1,0 +1,58 @@
+package app
+
+import (
+	"strings"
+	"testing"
+
+	"edzet/internal/ai"
+)
+
+// A chat in a blank folder knows the folder and runs inside it, with or without
+// a project in the request.
+func TestChatRunWorksInTheFolderOnScreen(t *testing.T) {
+	ctx := t.Context()
+	w, first, _ := spreadsheetWorkspace(t)
+	a := &AI{workspace: w}
+	run := func(scope ai.Scope) ai.Request {
+		t.Helper()
+		request, err := a.chatRun(ctx, ChatRequest{Scope: scope, Harness: "claude", Message: "Write a letter"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	check := func(request ai.Request, id, name, path string) {
+		t.Helper()
+		if request.Scope.ProjectID != id || request.Dir != path {
+			t.Fatalf("run scope=%q dir=%q, want %q in %q", request.Scope.ProjectID, request.Dir, id, path)
+		}
+		for _, want := range []string{
+			`Active folder: "` + name + `" (project=` + id + ")",
+			`Working directory: "` + path + `"`,
+			"Open document: none.", "Workspace rules (mandatory):",
+		} {
+			if !strings.Contains(request.Prompt, want) {
+				t.Errorf("prompt lacks %q:\n%s", want, request.Prompt)
+			}
+		}
+	}
+	check(run(ai.Scope{ProjectID: first.Workspace.ID}), first.Workspace.ID, first.Name, first.Path)
+	check(run(ai.Scope{}), first.Workspace.ID, first.Name, first.Path)
+
+	second, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(run(ai.Scope{}), second.Workspace.ID, second.Name, second.Path)
+	// A chat still scoped to another sidebar folder stays in that folder.
+	check(run(ai.Scope{ProjectID: first.Workspace.ID}), first.Workspace.ID, first.Name, first.Path)
+
+	// A folder taken off the sidebar is no longer a place to work in.
+	if err := w.RemoveFolderCard(ctx, first.Path); err != nil {
+		t.Fatal(err)
+	}
+	removed := run(ai.Scope{ProjectID: first.Workspace.ID})
+	if removed.Dir != "" || strings.Contains(removed.Prompt, "Working directory") {
+		t.Fatalf("run in a removed folder: dir=%q\n%s", removed.Dir, removed.Prompt)
+	}
+}

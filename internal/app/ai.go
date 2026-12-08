@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -116,27 +118,85 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
 		return "", invalid("enter a chat message up to 1 MiB")
 	}
-	context, err := a.writingContext(ctx, request.Scope, request.SkillNames)
+	run, err := a.chatRun(ctx, request)
 	if err != nil {
 		return "", err
 	}
-	run := ai.Request{Scope: request.Scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
-		Prompt: ai.ChatPrompt(context, request.Scope, request.Message), Attachments: request.Attachments, History: request.History}
-	a.useVault(ctx, &run)
 	return a.runner.Start(run)
 }
 
-// useVault runs the CLI in the open vault of the run's project and lets Codex
-// save generated images there. Without that vault the run has neither.
+// chatRun builds a chat turn. A chat sent without a project works in the open
+// folder, so it is never scopeless while a folder is on screen.
+func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, error) {
+	scope := request.Scope
+	if scope.ProjectID == "" {
+		if scope.DocumentID != "" {
+			doc, err := a.workspace.GetDocument(ctx, scope.DocumentID)
+			if err != nil {
+				return ai.Request{}, err
+			}
+			scope.ProjectID = doc.ProjectID
+		} else if open, err := a.workspace.GetOpenFolder(ctx); err == nil {
+			scope.ProjectID = open.Workspace.ID
+		}
+	}
+	writing, err := a.writingContext(ctx, scope, request.SkillNames)
+	if err != nil {
+		return ai.Request{}, err
+	}
+	if folder, err := a.workspace.SidebarFolder(ctx, scope.ProjectID); err == nil {
+		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+	}
+	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
+		Prompt: ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
+	a.useVault(ctx, &run)
+	return run, nil
+}
+
+// useVault runs the CLI in the folder of the run's project and lets Codex save
+// generated images there. A project the user cannot see has neither.
 func (a *AI) useVault(ctx context.Context, run *ai.Request) {
-	folder, err := a.workspace.GetOpenFolder(ctx)
-	if err != nil || folder.Path == "" || folder.Workspace.ID != run.Scope.ProjectID {
+	folder, err := a.workspace.SidebarFolder(ctx, run.Scope.ProjectID)
+	if err != nil {
 		return
 	}
 	run.Dir = folder.Path
 	if run.Harness == "codex" && run.SaveImage == nil {
 		run.ImageStore = a.vaultImageWriter(folder.Path)
 	}
+}
+
+// SidebarFolder returns the folder of a project the user can see in Edzet: the
+// open vault or one of the sidebar's folder cards.
+func (w *Workspace) SidebarFolder(ctx context.Context, projectID string) (model.OpenFolder, error) {
+	hidden := &model.Error{Code: model.ErrNotFound, Message: "project is not a folder in the Edzet sidebar"}
+	if projectID == "" {
+		return model.OpenFolder{}, hidden
+	}
+	if open, err := w.GetOpenFolder(ctx); err == nil && open.Path != "" && open.Workspace.ID == projectID {
+		return open, nil
+	}
+	roots, err := w.store.VaultRoots(ctx)
+	if err != nil {
+		return model.OpenFolder{}, err
+	}
+	cards, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey)
+	if err != nil {
+		return model.OpenFolder{}, err
+	}
+	path := roots[projectID]
+	if path == "" || !slices.Contains(cards, path) {
+		return model.OpenFolder{}, hidden
+	}
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
+		return model.OpenFolder{}, hidden
+	}
+	project, err := w.store.GetProject(ctx, projectID)
+	if err != nil {
+		return model.OpenFolder{}, err
+	}
+	return model.OpenFolder{Path: path, Name: filepath.Base(path), Workspace: project}, nil
 }
 
 // vaultImageWriter saves generated images into the assets of the vault that was
@@ -349,7 +409,7 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 	return c, nil
 }
 
-// openItem summarizes a scoped presentation or spreadsheet for the chat prompt.
+// openItem summarizes the scoped document for the chat prompt.
 func openItem(doc model.Document) *ai.OpenItem {
 	switch doc.Kind {
 	case model.DocumentPresentation:
@@ -366,7 +426,7 @@ func openItem(doc model.Document) *ai.OpenItem {
 		}
 		return item
 	}
-	return nil
+	return &ai.OpenItem{ID: doc.ID, Title: doc.Title}
 }
 
 // blankDeck reports a fresh deck: at most one slide, with no text, media or notes.

@@ -33,6 +33,10 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		return paginate(items, in.pagination, err)
 	})
 	tool(cat, "spreadsheets", "create_spreadsheet", "Create an empty spreadsheet with one sheet in the vault root or a folder. Set rtl for a Dhivehi (right-to-left) sheet.", func(ctx context.Context, _ *sdk.CallToolRequest, in app.CreateSpreadsheetRequest) (sheetList, error) {
+		var err error
+		if in.ProjectID, err = targetProject(ctx, w, in.ProjectID); err != nil {
+			return sheetList{}, err
+		}
 		created, err := w.CreateSpreadsheet(ctx, in)
 		if err != nil {
 			return sheetList{}, err
