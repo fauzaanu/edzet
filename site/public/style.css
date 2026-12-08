@@ -436,8 +436,8 @@ nav .nav-cta:hover {
 
 .hero-intro .lead {
   max-width: none;
-  font-size: clamp(1.06rem, 0.85rem + 0.8vw, 1.3rem);
-  line-height: 1.5;
+  font-size: clamp(1.15rem, 0.9rem + 1vw, 1.6rem);
+  line-height: 1.45;
   text-wrap: pretty;
 }
 
@@ -477,7 +477,7 @@ nav .nav-cta:hover {
   }
 
   .hero-intro .lead {
-    max-width: 64ch;
+    max-width: 940px;
     text-wrap: balance;
   }
 
