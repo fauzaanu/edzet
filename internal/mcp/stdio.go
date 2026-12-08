@@ -58,10 +58,25 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 	}()
 	skillsManager := skills.NewManager(dir, workspace.OpenVaultPath, nil)
 	pluginManager := plugins.NewManager(dir, nil)
+	WirePlugins(workspace, pluginManager, skillsManager)
+	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), pluginManager, skillsManager, mode), transport)
+}
+
+// WirePlugins connects a workspace, its plugin registry and its skills, the
+// same way for the desktop app and for standalone stdio MCP: HTML Design and
+// plugin skills follow their plugin's enabled state, the registry follows the
+// open vault (vault plugins, overrides and vault settings), and plugin
+// template packs and document kinds reach the workspace.
+func WirePlugins(workspace *app.Workspace, pluginManager *plugins.Manager, skillsManager *skills.Manager) {
 	workspace.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
+	workspace.SetOnVaultChange(pluginManager.SetActiveVault)
+	workspace.SetPluginPacks(pluginManager.PluginTemplates)
+	workspace.SetPluginDocumentKinds(pluginManager.ListDocumentKinds)
+	if openVault := workspace.OpenVaultPath(); openVault != "" {
+		pluginManager.SetActiveVault(openVault)
+	}
 	skillsManager.SetOwnerEnabled(pluginManager.IsEnabled)
 	skillsManager.SetPluginSkills(pluginManager.PluginSkills)
-	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), pluginManager, skillsManager, mode), transport)
 }
 
 func runProtocol(ctx context.Context, server *sdk.Server, transport sdk.Transport) error {

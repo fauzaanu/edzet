@@ -3,11 +3,13 @@ package plugins
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,8 +85,8 @@ func (m *Manager) InstallFromGitHub(ctx context.Context, repo, ref string) (Plug
 	if err := m.load(); err != nil {
 		return Plugin{}, err
 	}
-	if m.find(clone.manifest.ID) >= 0 {
-		return Plugin{}, failure(model.ErrConflict, "a plugin with id "+clone.manifest.ID+" is already installed")
+	if err := m.idTaken(clone.manifest.ID); err != nil {
+		return Plugin{}, err
 	}
 	if err := m.promote(clone); err != nil {
 		return Plugin{}, err
@@ -186,22 +188,9 @@ func (m *Manager) PreviewUpdate(ctx context.Context, id string) (UpdatePreview, 
 		return preview, nil
 	}
 	// Compare file trees between installed plugin path and staged clone.
-	if out, err := runGit(ctx, git, "diff", "--no-index", "--name-only", "--", current.Path, clone.repo); err != nil && out != "" {
-		// git diff --no-index exits 1 when differences exist; stdout holds the paths.
-		for _, line := range strings.Split(out, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.Contains(line, "/.git/") || strings.HasSuffix(line, "/.git") {
-				continue
-			}
-			// Normalize to relative path inside the plugin.
-			if rel, ok := strings.CutPrefix(line, clone.repo+"/"); ok {
-				preview.ChangedFiles = append(preview.ChangedFiles, rel)
-			} else if rel, ok := strings.CutPrefix(line, current.Path+"/"); ok {
-				preview.ChangedFiles = append(preview.ChangedFiles, rel)
-			} else {
-				preview.ChangedFiles = append(preview.ChangedFiles, filepath.Base(line))
-			}
-		}
+	// git diff --no-index exits 1 when the trees differ and prints the paths.
+	if out, differ, err := runGitDiff(ctx, git, "diff", "--no-index", "--name-only", "--no-renames", "-z", "--", current.Path, clone.repo); err == nil && differ {
+		preview.ChangedFiles = changedFiles(out, current.Path, clone.repo)
 	}
 	// Read the target commit summary from the shallow clone.
 	if out, err := runGit(ctx, git, "-C", clone.repo, "log", "-n", "10", "--format=%H\t%s\t%an\t%aI"); err == nil && out != "" {
@@ -307,6 +296,51 @@ func runGit(ctx context.Context, git string, args ...string) (string, error) {
 		return detail, err
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// runGitDiff runs a git diff whose exit status 1 means "differences found".
+// It returns stdout untrimmed, because -z output is NUL separated.
+func runGitDiff(ctx context.Context, git string, args ...string) (out string, differ bool, err error) {
+	command := exec.CommandContext(ctx, git, args...)
+	command.Env = gitEnvironment()
+	var stdout bytes.Buffer
+	command.Stdout = &stdout
+	err = command.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return stdout.String(), true, nil
+	}
+	return stdout.String(), false, err
+}
+
+// changedFiles turns the NUL-separated paths of a diff between two plugin
+// folders into sorted paths relative to the plugin, without duplicates.
+func changedFiles(out string, roots ...string) []string {
+	files := []string{}
+	for _, line := range strings.Split(out, "\x00") {
+		// A file on one side only is compared with /dev/null.
+		if line == "" || line == "/dev/null" || line == "dev/null" {
+			continue
+		}
+		rel := ""
+		for _, root := range roots {
+			for _, base := range []string{root, strings.TrimPrefix(root, "/")} {
+				if cut, ok := strings.CutPrefix(line, base+"/"); ok && rel == "" {
+					rel = cut
+				}
+			}
+		}
+		if rel == "" {
+			rel = filepath.Base(line)
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == ".git" || strings.HasPrefix(rel, ".git/") || slices.Contains(files, rel) {
+			continue
+		}
+		files = append(files, rel)
+	}
+	slices.Sort(files)
+	return files
 }
 
 // gitEnvironment keeps git non-interactive and passes only what it needs to

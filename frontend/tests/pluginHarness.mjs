@@ -17,6 +17,60 @@ export function manifest(id, overrides = {}) {
     installedAt: '', updatedAt: '', revision: 1, error: '', ...overrides }
 }
 
+/**
+ * Stands in for Go's plugin sessions and PluginHostService. It adds the
+ * session handlers, and `resolve` turns a host call (session token first)
+ * into the core binding with the same effect, with the plugin id taken from
+ * the session the way Go takes it. Tests can therefore stub one set of
+ * handlers for both the Plugins view's calls and a plugin's own.
+ */
+export function hostBridge(handlers) {
+  const sessions = new Map()
+  let issued = 0
+  handlers['pluginservice.IssuePluginSession'] ??= id => {
+    const token = 'session-' + (++issued) + '-' + id
+    sessions.set(token, id)
+    return token
+  }
+  handlers['pluginservice.RevokePluginSession'] ??= token => void sessions.delete(token)
+  handlers['pluginservice.GetSafeMode'] ??= () => ({ active: false, reason: '' })
+  handlers['pluginservice.MarkBootHealthy'] ??= () => undefined
+  const routes = {
+    GetSettings: (id, scope) => !scope || scope === 'global' ? ['pluginservice.GetPluginSettings', id]
+      : ['pluginservice.GetScopedPluginSettings', id, scope],
+    SetSettings: (id, data) => ['pluginservice.SetPluginSettings', id, data],
+    PatchSettings: (id, patch, scope) => ['pluginservice.PatchPluginSettings', id, patch, scope],
+    ResetSettings: (id, scope) => ['pluginservice.ResetPluginSettings', id, scope],
+    GetDocumentMeta: (id, documentId) => ['writingservice.GetDocumentMeta', documentId, id],
+    SetDocumentMeta: (id, documentId, data) => ['writingservice.SetDocumentMeta', documentId, id, data],
+    ImportDocument: (id, folderId, title, content, kind, meta) =>
+      ['writingservice.ImportPluginDocument', folderId, title, content, kind, meta ? { [id]: meta } : null],
+    ListDocumentKinds: () => ['pluginservice.ListDocumentKinds'],
+    ListFolders: (_id, projectId) => ['workspaceservice.ListFolders', projectId, null],
+    GetFolder: (_id, ...rest) => ['workspaceservice.GetFolder', ...rest],
+    CreateFolder: (_id, ...rest) => ['workspaceservice.CreateFolder', ...rest],
+    UpdateFolder: (_id, ...rest) => ['workspaceservice.UpdateFolder', ...rest],
+    ListMedia: () => ['workspaceservice.ListMedia'],
+    ImportMediaBytes: (_id, ...rest) => ['workspaceservice.ImportMediaBytes', ...rest],
+    // A plugin's own delete never forces.
+    DeleteMedia: (_id, path) => ['workspaceservice.DeleteMedia', path, false],
+    ListTemplates: (_id, ...rest) => ['libraryservice.ListTemplates', ...rest],
+    ApplyTemplate: (_id, ...rest) => ['libraryservice.ApplyTemplate', ...rest],
+  }
+  return {
+    sessions,
+    /** The core call a binding call stands for, or the call itself. Throws for a token that is no session. */
+    resolve(method, args) {
+      if (!method?.startsWith('pluginhostservice.')) return [method, ...args]
+      const [token, ...rest] = args
+      const id = sessions.get(token)
+      if (!id) throw new Error('plugin session is not valid')
+      const name = method.slice('pluginhostservice.'.length)
+      return routes[name] ? routes[name](id, ...rest) : ['writingservice.' + name, ...rest]
+    },
+  }
+}
+
 class FakeElement {
   constructor(tag) { this.tagName = tag; this.dataset = {}; this.children = []; this.parent = null; this.textContent = '' }
   append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node) } }
@@ -55,7 +109,10 @@ export async function startHarness(name) {
       methodNames.set(Number(id), file.replace('.ts', '') + '.' + method)
     }
   }
-  const backend = { registry: [], global: {}, vault: {}, files: {}, calls: [], handlers: {}, listeners: new Map(), documents: new Map() }
+  // calls records what reached the backend, with a plugin's host calls shown as the core call they stand for.
+  // hostCalls records those host calls as sent: the method and the session token, never a plugin id.
+  const backend = { registry: [], global: {}, vault: {}, files: {}, calls: [], hostCalls: [], handlers: {}, listeners: new Map(),
+    documents: new Map() }
   const patch = (target, values) => {
     for (const [key, value] of Object.entries(values)) {
       if (value === null) delete target[key]
@@ -81,15 +138,27 @@ export async function startHarness(name) {
     'pluginservice.ListDocumentKinds': () => backend.registry.filter(p => p.enabled).flatMap(p => p.documentKinds ?? []),
     'writingservice.GetDocument': id => structuredClone(backend.documents.get(id)),
   })
-  globalThis.__edzetCall = (id, args) => {
-    const method = methodNames.get(id)
+  const host = hostBridge(backend.handlers)
+  backend.sessions = host.sessions
+  globalThis.__edzetCall = (id, sent) => {
+    const binding = methodNames.get(id)
+    if (binding?.startsWith('pluginhostservice.')) backend.hostCalls.push([binding, ...sent])
+    let method, args
+    try {
+      [method, ...args] = host.resolve(binding, sent)
+    } catch (cause) {
+      return Promise.reject(cause)
+    }
     backend.calls.push([method, ...args])
     if (!backend.handlers[method]) return Promise.reject(new Error('unstubbed binding ' + method))
     return Promise.resolve().then(() => backend.handlers[method](...args))
   }
   globalThis.__edzetEvents = backend.listeners
   const wails = `
-    export const Call = { ByID: (id, ...args) => globalThis.__edzetCall(id, args) }
+    export class RuntimeError extends Error {}
+    export const Call = { ByID: (id, ...args) => globalThis.__edzetCall(id, args), RuntimeError }
+    export const clientId = 'test-client'
+    export function setTransport(transport) { globalThis.__edzetTransport = transport }
     export const Create = new Proxy({}, { get: () => () => value => value })
     export class CancellablePromise extends Promise {}
     export const Browser = { OpenURL: async () => undefined }

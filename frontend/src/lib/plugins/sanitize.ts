@@ -58,7 +58,11 @@ function unsafeCSS(css: string) {
   return /expression\s*\(|@import|javascript:|vbscript:|-moz-binding|behavior\s*:|data:text\/html/.test(plain)
 }
 
-function cleanStylesheet(css: string) {
+/**
+ * CSS that is safe to put in a style element: no markup, @import, script
+ * URLs, expression() or behavior. Empty when it cannot be made safe.
+ */
+export function cleanStylesheet(css: string) {
   const stripped = css.replace(/</g, '')
   if (!unsafeCSS(stripped)) return stripped
   const withoutImports = stripped.replace(/@import[^;{}]*;?/gi, '').replace(/expression\s*\(/gi, 'blocked(')

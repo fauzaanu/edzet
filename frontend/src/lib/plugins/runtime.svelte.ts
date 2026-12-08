@@ -2,9 +2,11 @@
 // everything a plugin registered when it is disabled, reloaded or removed.
 import { exportCustom, saveCustomExportBytes } from '../api/exports'
 import { errorMessage } from '../api/errors'
-import { onPluginsChanged, onPluginToolCall, pluginService, type PluginInfo, type PluginToolCall } from '../api/plugins'
-import { DocumentKind, library, record, RevisionSource, workspace } from '../api/workspace'
-import { getDocumentMeta, importPluginDocument, setDocumentMeta, writing } from '../api/writing'
+import {
+  getSafeMode, markBootHealthy, onPluginsChanged, onPluginToolCall, pluginHost, pluginService, setSafeMode,
+  type PluginInfo, type PluginToolCall, type SafeModeStatus,
+} from '../api/plugins'
+import { DocumentKind, record, RevisionSource, workspace } from '../api/workspace'
 import { commands as builtinSlashCommands } from '../editor/commands'
 import { measureDocument } from '../editor/stats'
 import { encodeMediaPath } from '../media'
@@ -17,8 +19,7 @@ import { editorBridge, type EditorBlock, type EditorSelection } from './editorBr
 import { setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
-import { sanitizePluginHTML } from './sanitize'
-import { iframeTransport, SandboxPluginHost, type SandboxTransport } from './sandbox'
+import { cleanStylesheet, sanitizePluginHTML } from './sanitize'
 import type {
   AIToolDefinition, BlockRenderer, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
   ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
@@ -105,9 +106,18 @@ interface Instance {
   settingsListeners: Set<(values: Record<string, unknown>) => void>
   module: PluginModule | null
   disposers: Set<() => void>
+  /**
+   * The instance's session token. Go reads the plugin's identity from it on
+   * every call the plugin's API makes. It never reaches the plugin, a log or
+   * the DOM.
+   */
+  session: string
 }
 
-const idPattern = /^[a-z0-9][a-z0-9_-]{0,47}$/
+/** The same ids the backend accepts (internal/plugins/manifest.go). */
+export const idPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/
+/** After the plugins loaded, how long the app must stay up to count as a healthy boot. */
+const healthyBootDelay = 10_000
 const slashPattern = /^[a-z0-9][a-z0-9-]{0,31}$/
 const toolPattern = /^[a-z][a-z0-9_]{0,47}$/
 const maxSchemaLength = 16 * 1024
@@ -291,8 +301,8 @@ class PluginRuntime {
   logs = $state.raw<Record<string, PluginLogEntry[]>>({})
   activationMs = $state.raw<Record<string, number>>({})
   keybindingRevision = $state(0)
-  /** How sandboxed plugins are hosted; tests replace it. */
-  createSandboxTransport: (plugin: PluginInfo) => SandboxTransport = () => iframeTransport()
+  /** Whether Safe Mode is pausing every plugin that is not built in, and why. */
+  safeMode = $state.raw<SafeModeStatus>({ active: false, reason: '' })
   private appearance = ''
   private reloadingAll = 0
 
@@ -333,16 +343,21 @@ class PluginRuntime {
     const disconnectChanges = onPluginsChanged(change => {
       // A reload without a plugin id asks for every enabled plugin to load afresh.
       if (change.operation === 'reload' && !change.pluginId) return this.reloadingAll ? undefined : void this.reloadAll()
+      if (change.operation === 'safe_mode') void this.refreshSafeMode()
       void this.sync().then(() => {
-        // A plugin written over MCP starts running at once, so say that it arrived.
-        if (change.operation === 'create' && change.pluginId && this.list.some(plugin => plugin.id === change.pluginId)) {
-          this.toast(change.pluginId, 'New plugin added. Review it in Plugins.')
-        }
+        if (!change.pluginId || !this.list.some(plugin => plugin.id === change.pluginId)) return
+        // A plugin written or changed over MCP waits for the user, so say that it did.
+        if (change.operation === 'create') this.toast(change.pluginId, 'New plugin added. Review it in Plugins.')
+        if (change.operation === 'pending_review') this.toast(change.pluginId, 'Changed by AI and paused. Review it in Plugins.')
       })
     })
     const disconnectCalls = onPluginToolCall(call => void this.runToolCall(call))
-    const disconnect = () => { disconnectChanges(); disconnectCalls(); unsubscribeKeys(); stopWatching() }
+    let healthy: ReturnType<typeof setTimeout> | undefined
+    const disconnect = () => { clearTimeout(healthy); disconnectChanges(); disconnectCalls(); unsubscribeKeys(); stopWatching() }
+    void this.refreshSafeMode()
     void this.sync().then(async () => {
+      // A boot that gets this far and stays up resets the startup crash guard.
+      if (!this.listError) healthy = setTimeout(() => void markBootHealthy().catch(() => undefined), healthyBootDelay)
       await hooks.doAction('app:ready', { plugins: [...this.instances.keys()] })
       // Replay what opened while the plugins were still loading.
       const folder = studio.folder
@@ -351,6 +366,20 @@ class PluginRuntime {
       if (document) await hooks.doAction('document:open', document)
     })
     return disconnect
+  }
+
+  private async refreshSafeMode() {
+    try {
+      const status = await getSafeMode()
+      this.safeMode = { active: !!status?.active, reason: status?.reason ?? '' }
+    } catch { /* Safe Mode stays as last known. */ }
+  }
+
+  /** Resumes the paused plugins without a restart. */
+  async exitSafeMode() {
+    const status = await setSafeMode(false)
+    this.safeMode = { active: !!status?.active, reason: status?.reason ?? '' }
+    await this.sync()
   }
 
   /** Brings the loaded plugins in line with the registry. */
@@ -487,7 +516,7 @@ class PluginRuntime {
   private async load(plugin: PluginInfo) {
     const token = plugin.revision + '-' + (++this.nonce).toString(36)
     const instance: Instance = { id: plugin.id, revision: plugin.revision, active: true, deactivating: false,
-      settingsListeners: new Set(), module: null, disposers: new Set() }
+      settingsListeners: new Set(), module: null, disposers: new Set(), session: '' }
     this.instances.set(plugin.id, instance)
     this.failed.delete(plugin.id)
     this.status[plugin.id] = { state: 'loading', error: '' }
@@ -508,12 +537,8 @@ class PluginRuntime {
       }
       if (styled && plugin.kind === 'theme' && plugin.theme) this.addThemeTokens(instance, plugin)
       this.refreshTheme()
-      if (plugin.isolation === 'sandbox') {
-        instance.module = await this.sandboxModule(plugin, instance)
-        await withTimeout(instance.module.activate(this.createAPI(plugin, instance)), activateTimeout, 'activate()')
-        this.activated(plugin.id, started)
-        return
-      }
+      // The session comes first: Go knows the plugin only by it.
+      instance.session = await pluginService.IssuePluginSession(plugin.id)
       let loaded: Record<string, unknown>
       try {
         loaded = await import(/* @vite-ignore */ assetURL(plugin.id, plugin.entry, token))
@@ -544,22 +569,6 @@ class PluginRuntime {
     this.log(id, 'info', 'load', 'Activated in ' + ms + ' ms.')
   }
 
-  /** A sandboxed entry is one file: its code is handed to an isolated frame. */
-  private async sandboxModule(plugin: PluginInfo, instance: Instance): Promise<PluginModule> {
-    const source = await pluginService.ReadPluginFile(plugin.id, plugin.entry)
-    let host: SandboxPluginHost | null = null
-    return {
-      activate: api => {
-        host = new SandboxPluginHost({ api, source, transport: this.createSandboxTransport(plugin),
-          onError: text => this.log(plugin.id, 'error', 'sandbox', text) })
-        const running = host
-        this.track(instance, () => running.terminate())
-        return running.activate()
-      },
-      deactivate: () => host?.deactivate(),
-    }
-  }
-
   private async unload(id: string) {
     const instance = this.instances.get(id)
     if (!instance) return
@@ -583,6 +592,12 @@ class PluginRuntime {
   private cleanup(instance: Instance) {
     const id = instance.id
     instance.active = false
+    if (instance.session) {
+      // Go also revokes it when the plugin is disabled, reloaded or removed.
+      const session = instance.session
+      instance.session = ''
+      void Promise.resolve().then(() => pluginService.RevokePluginSession(session)).catch(() => undefined)
+    }
     for (const dispose of [...instance.disposers]) {
       try { dispose() } catch (cause) { console.error('[plugin ' + id + '] cleanup failed', cause) }
     }
@@ -862,9 +877,11 @@ class PluginRuntime {
     try {
       const result = await entry.import({ name: file.name, data: file.data, text: new TextDecoder().decode(file.data) })
       if (!result || typeof result.body !== 'string') throw new TypeError('An importer must return { body }.')
-      const meta = result.meta ? { [entry.pluginId]: result.meta } : null
-      return await importPluginDocument(folderId, result.title || file.name.replace(/\.[^.]*$/, ''), result.body,
-        result.kind ?? 'note', meta)
+      const session = this.instances.get(entry.pluginId)?.session
+      if (!session) throw new Error('Plugin ' + entry.pluginId + ' is not active.')
+      // Go files the metadata under the importing plugin's own namespace.
+      return await pluginHost.ImportDocument(session, folderId, result.title || file.name.replace(/\.[^.]*$/, ''), result.body,
+        result.kind ?? 'note', result.meta ?? null)
     } catch (cause) {
       this.note(entry.pluginId, entry.label + ': ' + message(cause))
       throw cause
@@ -999,21 +1016,26 @@ class PluginRuntime {
 
   // ---- Settings, shared by the plugin API and the Plugins view. ----
 
-  /** Schema defaults, then global values, then this vault's. */
-  async getSettings(pluginId: string): Promise<Record<string, unknown>> {
+  /**
+   * Schema defaults, then global values, then this vault's. The Plugins view
+   * reads any plugin's settings; a plugin reads its own through its session.
+   */
+  async getSettings(pluginId: string, session?: string): Promise<Record<string, unknown>> {
     const schema = this.list.find(plugin => plugin.id === pluginId)?.settingsSchema ?? []
     const defaults = Object.fromEntries(schema.filter(field => field.default !== undefined && field.default !== null)
       .map(field => [field.key, field.default]))
-    const global = await pluginService.GetPluginSettings(pluginId)
+    const read = (scope: SettingsScope) => session ? pluginHost.GetSettings(session, scope)
+      : scope === 'global' ? pluginService.GetPluginSettings(pluginId) : pluginService.GetScopedPluginSettings(pluginId, scope)
+    const global = await read('global')
     let vault: Record<string, unknown> | null = null
     if (studio.folder) {
-      try { vault = await pluginService.GetScopedPluginSettings(pluginId, 'vault') } catch { /* No vault settings. */ }
+      try { vault = await read('vault') } catch { /* No vault settings. */ }
     }
     return { ...defaults, ...global, ...vault }
   }
 
   /** Merges a patch into one scope; a null value goes back to the default. */
-  async updateSettings(pluginId: string, patch: Record<string, unknown>, scope: SettingsScope = 'global') {
+  async updateSettings(pluginId: string, patch: Record<string, unknown>, scope: SettingsScope = 'global', session?: string) {
     const schema = this.list.find(plugin => plugin.id === pluginId)?.settingsSchema ?? []
     for (const [key, value] of Object.entries(patch)) {
       const field = schema.find(item => item.key === key)
@@ -1025,12 +1047,14 @@ class PluginRuntime {
         throw new TypeError('The value for setting "' + key + '" is not valid.')
       }
     }
-    await pluginService.PatchPluginSettings(pluginId, patch, scope)
+    if (session) await pluginHost.PatchSettings(session, patch, scope)
+    else await pluginService.PatchPluginSettings(pluginId, patch, scope)
     await this.settingsChanged(pluginId)
   }
 
-  async resetSettings(pluginId: string, scope: SettingsScope = 'global') {
-    await pluginService.ResetPluginSettings(pluginId, scope)
+  async resetSettings(pluginId: string, scope: SettingsScope = 'global', session?: string) {
+    if (session) await pluginHost.ResetSettings(session, scope)
+    else await pluginService.ResetPluginSettings(pluginId, scope)
     await this.settingsChanged(pluginId)
   }
 
@@ -1185,6 +1209,9 @@ class PluginRuntime {
 
   private createAPI(plugin: PluginInfo, instance: Instance): EdzetPluginAPI {
     const id = plugin.id
+    // Every call into Go below carries this and no plugin id: Go takes the
+    // identity from the session, so a plugin cannot act as another one.
+    const token = instance.session
     /** For writes that happen after an await, when the plugin may be gone. */
     const live = () => {
       if (!instance.active) throw new Error('Plugin ' + id + ' is not active.')
@@ -1205,7 +1232,7 @@ class PluginRuntime {
         throw new Error(editor.error || 'The document could not be saved.')
       }
       live()
-      return setDocumentMeta(documentId, id, patch)
+      return { ...(await pluginHost.SetDocumentMeta(token, documentId, patch)) } as Record<string, unknown>
     }
     const requireKey = (value: unknown) => requireText(value, 'A metadata key', 120)
 
@@ -1214,7 +1241,7 @@ class PluginRuntime {
       if (editor.draft?.document.id === documentId && !await editor.flush()) {
         throw new Error(editor.error || 'The document could not be saved.')
       }
-      const found = await writing.GetDocument(documentId)
+      const found = await pluginHost.GetDocument(token, documentId)
       live()
       return found
     }
@@ -1227,9 +1254,21 @@ class PluginRuntime {
       }
       return data as Record<string, unknown>
     }
-    const readStore = async (scope: SettingsScope = 'global'): Promise<Record<string, unknown>> => ({
-      ...(scope === 'global' ? await pluginService.GetPluginSettings(id) : await pluginService.GetScopedPluginSettings(id, scope)),
-    })
+    const readStore = async (scope: SettingsScope = 'global'): Promise<Record<string, unknown>> =>
+      ({ ...(await pluginHost.GetSettings(token, scope)) })
+    const ownMeta = async (options?: { documentId?: string }) =>
+      ({ ...(await pluginHost.GetDocumentMeta(token, metaTarget(options))) }) as Record<string, unknown>
+    /** Asks the user before media that documents still use is deleted. */
+    const confirmDelete = (path: string, uses: number) => {
+      this.activeConfirm?.resolve(false)
+      return new Promise<boolean>(resolve => {
+        const entry: ActiveConfirm = { pluginId: id, title: 'Delete media in use',
+          message: plugin.name + ' wants to delete ' + path + ', which ' + uses + (uses === 1 ? ' document uses.' : ' documents use.'),
+          confirmLabel: 'Delete', danger: true,
+          resolve: ok => { if (this.activeConfirm === entry) this.activeConfirm = null; resolve(ok === true) } }
+        this.activeConfirm = entry
+      })
+    }
 
     const api = {
       hooks: {
@@ -1245,9 +1284,8 @@ class PluginRuntime {
         applyFiltersSync: (name: string, value: unknown, ...args: unknown[]) => hooks.applyFiltersSync(name, value, ...args),
       },
       document: {
-        getMeta: async (name: string, options?: { documentId?: string }) =>
-          (await getDocumentMeta(metaTarget(options), id))[requireKey(name)],
-        getAllMeta: async (options?: { documentId?: string }) => getDocumentMeta(metaTarget(options), id),
+        getMeta: async (name: string, options?: { documentId?: string }) => (await ownMeta(options))[requireKey(name)],
+        getAllMeta: async (options?: { documentId?: string }) => ownMeta(options),
         setMeta: async (name: string, value: unknown, options?: { documentId?: string }) =>
           writeMeta({ [requireKey(name)]: value ?? null }, options),
         deleteMeta: async (name: string, options?: { documentId?: string }) => writeMeta({ [requireKey(name)]: null }, options),
@@ -1458,9 +1496,15 @@ class PluginRuntime {
         },
         injectCSS: (css: string) => {
           if (typeof css !== 'string') throw new TypeError('injectCSS needs a string of CSS.')
+          // The same cleaning as a style element in plugin HTML: no @import, script URLs or expressions.
+          const safe = cleanStylesheet(css)
+          if (safe !== css) {
+            this.log(id, 'warn', 'styles', safe.trim() ? 'injectCSS removed CSS that is not allowed.'
+              : 'injectCSS dropped a stylesheet that is not allowed (@import, script URLs or expressions).')
+          }
           const style = document.createElement('style')
           style.dataset.pluginId = id
-          style.textContent = css
+          style.textContent = safe
           this.themeNode(plugin, style)
           document.head.append(style)
           return this.track(instance, () => style.remove())
@@ -1549,29 +1593,29 @@ class PluginRuntime {
         set: async (data: Record<string, unknown>, options?: { scope?: SettingsScope }) => {
           const next = storageData(data)
           const scope = options?.scope ?? 'global'
-          if (scope === 'global') await pluginService.SetPluginSettings(id, next)
+          if (scope === 'global') await pluginHost.SetSettings(token, next)
           else {
             const removed = Object.keys(await readStore(scope)).filter(name => !(name in next))
-            await pluginService.PatchPluginSettings(id, { ...next, ...Object.fromEntries(removed.map(name => [name, null])) }, scope)
+            await pluginHost.PatchSettings(token, { ...next, ...Object.fromEntries(removed.map(name => [name, null])) }, scope)
           }
           await this.settingsChanged(id)
         },
         patch: async (patch: Record<string, unknown>, options?: { scope?: SettingsScope }) => {
-          const next = await pluginService.PatchPluginSettings(id, storageData(patch), options?.scope ?? 'global')
+          const next = await pluginHost.PatchSettings(token, storageData(patch), options?.scope ?? 'global')
           await this.settingsChanged(id)
           return { ...next } as Record<string, unknown>
         },
         delete: async (name: string, options?: { scope?: SettingsScope }) => {
-          await pluginService.PatchPluginSettings(id, { [name]: null }, options?.scope ?? 'global')
+          await pluginHost.PatchSettings(token, { [name]: null }, options?.scope ?? 'global')
           await this.settingsChanged(id)
         },
-        reset: async (options?: { scope?: SettingsScope }) => this.resetSettings(id, options?.scope),
+        reset: async (options?: { scope?: SettingsScope }) => this.resetSettings(id, options?.scope, token),
       },
       settings: {
-        get: async (name: string) => (await this.getSettings(id))[name],
-        getAll: async () => this.getSettings(id),
+        get: async (name: string) => (await this.getSettings(id, token))[name],
+        getAll: async () => this.getSettings(id, token),
         set: async (name: string, value: unknown, options?: { scope?: SettingsScope }) =>
-          this.updateSettings(id, { [name]: value ?? null }, options?.scope),
+          this.updateSettings(id, { [name]: value ?? null }, options?.scope, token),
         onChange: (listener: (values: Record<string, unknown>) => void) => {
           instance.settingsListeners.add(requireFunction(listener, 'onChange'))
           return this.track(instance, () => { instance.settingsListeners.delete(listener) })
@@ -1580,14 +1624,14 @@ class PluginRuntime {
       workspace: {
         listDocuments: async () => studio.documents.map(pluginDocument),
         getDocument: async (documentId: string) => {
-          const doc = await writing.GetDocument(documentId)
+          const doc = await pluginHost.GetDocument(token, documentId)
           if (!doc) throw new Error('Document not found: ' + documentId)
           return pluginDocument(doc)
         },
         createDocument: async (input: { title: string; body?: string; folderId?: string | null; kind?: string }) => {
           const projectId = requireProject()
           const folderId = typeof input?.folderId === 'string' && input.folderId ? input.folderId : null
-          const created = await writing.CreateDocument({ ...record(), projectId, folderId,
+          const created = await pluginHost.CreateDocument(token, { ...record(), projectId, folderId,
             title: requireText(input?.title, 'A document title', 300), body: typeof input.body === 'string' ? input.body : '',
             position: position(folderId), kind: (input.kind || DocumentKind.DocumentNote) as DocumentKind,
             customTypeId: null, styleId: null })
@@ -1605,9 +1649,9 @@ class PluginRuntime {
             if (!await editor.flush() || !editor.draft) throw new Error(editor.error || 'The document could not be saved.')
             return pluginDocument(editor.draft.document)
           }
-          const found = await writing.GetDocument(documentId)
+          const found = await pluginHost.GetDocument(token, documentId)
           live()
-          return pluginDocument(await writing.UpdateDocument({ ...found, ...changes }, found.version))
+          return pluginDocument(await pluginHost.UpdateDocument(token, { ...found, ...changes }, found.version))
         },
         deleteDocument: async (documentId: string) => {
           if (editor.draft?.document.id === documentId && (editor.locked || editor.inlinePaused)) {
@@ -1615,39 +1659,39 @@ class PluginRuntime {
           }
           const found = await current(documentId)
           if (editor.draft?.document.id === documentId) await editor.open(null)
-          await writing.DeleteDocument(documentId, found.version)
+          await pluginHost.DeleteDocument(token, documentId, found.version)
         },
         duplicateDocument: async (documentId: string) => {
           await current(documentId)
-          return pluginDocument(await writing.DuplicateDocument(documentId))
+          return pluginDocument(await pluginHost.DuplicateDocument(token, documentId))
         },
         moveDocument: async (documentId: string, folderId: string | null) => {
           const found = await current(documentId)
-          return pluginDocument(await writing.MoveDocument({ id: documentId, version: found.version,
+          return pluginDocument(await pluginHost.MoveDocument(token, { id: documentId, version: found.version,
             projectId: found.projectId, folderId: folderId || null, position: position(folderId || null) }))
         },
         listFolders: async () => {
           const projectId = studio.projectId
-          const folders = projectId ? await workspace.ListFolders(projectId, null) : []
+          const folders = projectId ? await pluginHost.ListFolders(token, projectId) : []
           return (folders ?? []).map(folderOf)
         },
-        createFolder: async (name: string) => folderOf(await workspace.CreateFolder({ ...record(), projectId: requireProject(),
+        createFolder: async (name: string) => folderOf(await pluginHost.CreateFolder(token, { ...record(), projectId: requireProject(),
           parentId: null, name: requireText(name, 'A folder name', 120),
           position: Math.max(-1, ...studio.folders.map(item => item.position)) + 1 })),
         renameFolder: async (folderId: string, name: string) => {
-          const found = await workspace.GetFolder(folderId)
+          const found = await pluginHost.GetFolder(token, folderId)
           live()
-          return folderOf(await workspace.UpdateFolder({ ...found, name: requireText(name, 'A folder name', 120) }, found.version))
+          return folderOf(await pluginHost.UpdateFolder(token, { ...found, name: requireText(name, 'A folder name', 120) }, found.version))
         },
         searchDocuments: async (query: string, options?: { folderId?: string | null; limit?: number }) =>
-          (await writing.SearchDocuments(String(query), options?.folderId ?? null, options?.limit ?? 50)) ?? [],
-        listRevisions: async (documentId: string) => (await writing.ListRevisions(documentId)) ?? [],
+          (await pluginHost.SearchDocuments(token, String(query), options?.folderId ?? null, options?.limit ?? 50)) ?? [],
+        listRevisions: async (documentId: string) => (await pluginHost.ListRevisions(token, documentId)) ?? [],
         createRevision: async (documentId: string, label: string) => {
           const found = await current(documentId)
-          return writing.CreateSnapshot({ id: documentId, version: found.version,
+          return pluginHost.CreateSnapshot(token, { id: documentId, version: found.version,
             label: requireText(label, 'A revision label', 120), source: RevisionSource.RevisionUser })
         },
-        listMedia: async () => ((await workspace.ListMedia()) ?? []) as unknown as { path: string }[],
+        listMedia: async () => ((await pluginHost.ListMedia(token)) ?? []) as unknown as { path: string }[],
         importMedia: async (filename: string, data: Uint8Array | ArrayBuffer | Blob) => {
           const blob = exportBlob(data)
           if (blob.size > maxMediaBytes) throw new Error('The file exceeds 16 MiB.')
@@ -1655,20 +1699,31 @@ class PluginRuntime {
           if (hooks.hasAction('media:beforeImport')) await hooks.doAction('media:beforeImport', { filename: name, size: blob.size })
           const encoded = await blobBase64(blob)
           live()
-          const path = await workspace.ImportMediaBytes(name, encoded)
+          const path = await pluginHost.ImportMediaBytes(token, name, encoded)
           void hooks.doAction('media:afterImport', { filename: name, path })
           return path
         },
         mediaUrl: (path: string) => mediaURL(String(path)),
-        deleteMedia: async (path: string, options?: { force?: boolean }) => workspace.DeleteMedia(path, options?.force === true),
-        listTemplates: async () => (await library.ListTemplates(studio.projectId)) ?? [],
+        deleteMedia: async (path: string, options?: { force?: boolean }) => {
+          const target = String(path)
+          // A plugin's own call never forces: Go refuses media that a document still uses.
+          if (options?.force !== true) return pluginHost.DeleteMedia(token, target)
+          const uses = ((await pluginHost.ListMedia(token)) ?? []).find(item => item.path === target)?.documentIds?.length ?? 0
+          live()
+          if (!uses) return pluginHost.DeleteMedia(token, target)
+          // "force" is a request, not a right. Only the user can delete media in use.
+          if (!await confirmDelete(target, uses)) throw new Error('The file is still used and was kept.')
+          live()
+          return workspace.DeleteMedia(target, true)
+        },
+        listTemplates: async () => (await pluginHost.ListTemplates(token, studio.projectId)) ?? [],
         applyTemplate: async (templateId: string, options?: { folderId?: string | null; title?: string }) => {
           const folderId = options?.folderId || null
-          return pluginDocument(await library.ApplyTemplate({ templateId, projectId: requireProject(), folderId,
+          return pluginDocument(await pluginHost.ApplyTemplate(token, { templateId, projectId: requireProject(), folderId,
             title: options?.title ?? null, position: position(folderId) }))
         },
         listDocumentKinds: async () => {
-          const declared = ((await pluginService.ListDocumentKinds()) ?? []) as DocumentKindDefinition[]
+          const declared = ((await pluginHost.ListDocumentKinds(token)) ?? []) as DocumentKindDefinition[]
           const registered = this.documentKinds.map(entry => entry.spec)
           return [...declared.filter(kind => !registered.some(other => other.id === kind.id)), ...registered]
         },

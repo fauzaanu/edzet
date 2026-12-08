@@ -14,35 +14,48 @@ import (
 )
 
 type ExportService struct {
+	core
 	exports  *app.Exports
 	choose   app.SaveDialog
 	mu       sync.RWMutex
 	exported map[string]struct{}
 }
 
-func NewExportService(exports *app.Exports, choose app.SaveDialog) *ExportService {
-	return &ExportService{exports: exports, choose: choose, exported: make(map[string]struct{})}
+func NewExportService(gate *CoreGate, exports *app.Exports, choose app.SaveDialog) *ExportService {
+	return &ExportService{core: core{gate}, exports: exports, choose: choose, exported: make(map[string]struct{})}
 }
 
 func (s *ExportService) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
 	return s.remember(s.exports.ExportWithDialog(ctx, request, s.choose))
 }
 
 // ExportDocumentStyled exports with publication CSS supplied by the webview
 // in place of the saved design. Plugins use it through the html:css filter.
 func (s *ExportService) ExportDocumentStyled(ctx context.Context, request model.ExportRequest, css *string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
 	return s.remember(s.exports.ExportStyledWithDialog(ctx, request, s.choose, css))
 }
 
 // ExportDocumentRendered exports with optional publication CSS and pre-rendered
 // HTML supplied by the webview (e.g. from plugin block renderers / markdown hooks).
 func (s *ExportService) ExportDocumentRendered(ctx context.Context, request model.ExportRequest, css *string, renderedHTML string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
 	return s.remember(s.exports.ExportRenderedWithDialog(ctx, request, s.choose, css, renderedHTML))
 }
 
 // SaveCustomExport saves base64 content from a plugin export format to the
 // path the user picks in the native save dialog.
-func (s *ExportService) SaveCustomExport(filename, dataBase64 string) (model.ExportResult, error) {
+func (s *ExportService) SaveCustomExport(ctx context.Context, filename, dataBase64 string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
 	if len(dataBase64) > base64.StdEncoding.EncodedLen(app.MaxCustomExport) {
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "export exceeds 16 MiB"}
 	}
@@ -56,7 +69,10 @@ func (s *ExportService) SaveCustomExport(filename, dataBase64 string) (model.Exp
 // SaveCustomExportBytes saves base64 binary content (up to 16 MiB) using the
 // provided defaultName and extension through the native save dialog, returning
 // the written file path (or empty string if cancelled).
-func (s *ExportService) SaveCustomExportBytes(defaultName, ext, base64Data string) (string, error) {
+func (s *ExportService) SaveCustomExportBytes(ctx context.Context, defaultName, ext, base64Data string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
 	result, err := s.remember(s.exports.SaveCustomBytes(defaultName, ext, base64Data, s.choose))
 	if err != nil {
 		return "", err
@@ -77,18 +93,27 @@ func (s *ExportService) remember(result model.ExportResult, err error) (model.Ex
 	return result, err
 }
 
-func (s *ExportService) Platform() string {
+func (s *ExportService) Platform(ctx context.Context) string {
+	if err := s.check(ctx); err != nil {
+		return ""
+	}
 	return runtime.GOOS
 }
 
-func (s *ExportService) OpenExportedFile(path string) error {
+func (s *ExportService) OpenExportedFile(ctx context.Context, path string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	if err := s.checkExportedFile(path); err != nil {
 		return err
 	}
 	return openExport(path, false)
 }
 
-func (s *ExportService) RevealExportedFile(path string) error {
+func (s *ExportService) RevealExportedFile(ctx context.Context, path string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	if err := s.checkExportedFile(path); err != nil {
 		return err
 	}
@@ -115,9 +140,15 @@ func (s *ExportService) checkExportedFile(path string) error {
 }
 
 func (s *ExportService) PreviewHTML(ctx context.Context, documentID string, overrideCSS *string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
 	return s.exports.PreviewHTML(ctx, documentID, overrideCSS)
 }
 
 func (s *ExportService) PrintDocument(ctx context.Context, documentID string) (bool, error) {
+	if err := s.check(ctx); err != nil {
+		return false, err
+	}
 	return s.exports.PrintDocument(ctx, documentID)
 }

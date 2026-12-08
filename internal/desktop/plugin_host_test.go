@@ -1,0 +1,243 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/store"
+)
+
+type hostFixture struct {
+	host      *PluginHostService
+	manager   *plugins.Manager
+	workspace *app.Workspace
+	projectID string
+}
+
+// newHost opens a vault and registers two enabled local plugins, alpha and
+// beta, with different permissions.
+func newHost(t *testing.T) hostFixture {
+	t.Helper()
+	ctx := t.Context()
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	workspace := app.NewWorkspace(db, nil)
+	if err := workspace.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	folder, err := workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := plugins.NewManager(dir, nil)
+	for id, permissions := range map[string]string{
+		"alpha": `"storage","editor:read","editor:write","workspace:read","workspace:write","ui:chrome"`,
+		"beta":  `"storage","editor:read","editor:write"`,
+	} {
+		source, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest := `{"id":"` + id + `","name":"` + id + `","permissions":[` + permissions + `]}`
+		for name, content := range map[string]string{"edzet-plugin.json": manifest, "index.js": "export function activate() {}\n"} {
+			if err := os.WriteFile(filepath.Join(source, name), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := manager.AddLocal(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return hostFixture{host: NewPluginHostService(NewTestCoreGate(), manager, workspace), manager: manager,
+		workspace: workspace, projectID: folder.Workspace.ID}
+}
+
+func (f hostFixture) token(t *testing.T, id string) string {
+	t.Helper()
+	session, err := f.manager.IssueSession(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session.Token
+}
+
+func unauthorized(t *testing.T, what string, err error) {
+	t.Helper()
+	if !errors.Is(err, model.ErrUnauthorized) {
+		t.Fatalf("%s: got %v, want unauthorized", what, err)
+	}
+}
+
+func TestPluginHostTakesIdentityFromTheSession(t *testing.T) {
+	fixture := newHost(t)
+	host, ctx := fixture.host, t.Context()
+	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")
+	document, err := host.CreateDocument(ctx, alpha, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "Notes", Body: "Text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A plugin id, a made-up token and an altered token are not sessions.
+	for _, forged := range []string{"", "alpha", "beta", strings.Repeat("a", 64), alpha[:63] + "0", alpha + beta} {
+		if forged == alpha {
+			continue
+		}
+		_, err := host.GetDocument(ctx, forged, document.ID)
+		unauthorized(t, "forged token "+forged, err)
+		_, err = host.GetSettings(ctx, forged, "")
+		unauthorized(t, "forged token "+forged+" on settings", err)
+	}
+
+	// Metadata lands under the caller's own namespace, whoever the caller is.
+	if _, err := host.SetDocumentMeta(ctx, alpha, document.ID, map[string]any{"status": "draft"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.SetDocumentMeta(ctx, beta, document.ID, map[string]any{"status": "beta was here", "alpha": map[string]any{"status": "forged"}}); err != nil {
+		t.Fatal(err)
+	}
+	if meta, err := host.GetDocumentMeta(ctx, alpha, document.ID); err != nil || !reflect.DeepEqual(meta, map[string]any{"status": "draft"}) {
+		t.Fatalf("alpha's metadata after beta wrote: %v, %v", meta, err)
+	}
+	if meta, err := host.GetDocumentMeta(ctx, beta, document.ID); err != nil || meta["status"] != "beta was here" {
+		t.Fatalf("beta's metadata: %v, %v", meta, err)
+	}
+	if stored, err := fixture.workspace.GetDocumentMeta(ctx, document.ID, "alpha"); err != nil || !reflect.DeepEqual(stored, map[string]any{"status": "draft"}) {
+		t.Fatalf("meta.alpha on disk: %v, %v", stored, err)
+	}
+
+	// An importer's metadata is stamped under the importing plugin, never under a namespace it names.
+	imported, err := host.ImportDocument(ctx, alpha, "", "Imported", "Body", "note", map[string]any{"beta": map[string]any{"owned": true}, "source": "feed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := fixture.workspace.GetDocumentMeta(ctx, imported.ID, "beta"); len(stored) != 0 {
+		t.Fatalf("an import wrote meta.beta: %v", stored)
+	}
+	if stored, err := fixture.workspace.GetDocumentMeta(ctx, imported.ID, "alpha"); err != nil || stored["source"] != "feed" {
+		t.Fatalf("meta.alpha of the import: %v, %v", stored, err)
+	}
+
+	// Settings are the caller's own.
+	if _, err := host.PatchSettings(ctx, alpha, map[string]any{"secretish": "alpha only"}, "global"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.SetSettings(ctx, beta, map[string]any{"mine": true}); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := host.GetSettings(ctx, beta, ""); err != nil || !reflect.DeepEqual(settings, map[string]any{"mine": true}) {
+		t.Fatalf("beta's settings: %v, %v", settings, err)
+	}
+	if settings, err := host.GetSettings(ctx, alpha, "global"); err != nil || !reflect.DeepEqual(settings, map[string]any{"secretish": "alpha only"}) {
+		t.Fatalf("alpha's settings: %v, %v", settings, err)
+	}
+	if err := host.ResetSettings(ctx, beta, "global"); err != nil {
+		t.Fatal(err)
+	}
+	if settings, _ := host.GetSettings(ctx, alpha, ""); settings["secretish"] != "alpha only" {
+		t.Fatalf("beta's reset reached alpha: %v", settings)
+	}
+}
+
+func TestPluginHostEnforcesManifestPermissions(t *testing.T) {
+	fixture := newHost(t)
+	host, ctx := fixture.host, t.Context()
+	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")
+	document, err := host.CreateDocument(ctx, alpha, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "Notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// beta declares neither workspace nor media permissions.
+	_, err = host.GetDocument(ctx, beta, document.ID)
+	unauthorized(t, "GetDocument", err)
+	_, err = host.CreateDocument(ctx, beta, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "No"})
+	unauthorized(t, "CreateDocument", err)
+	_, err = host.UpdateDocument(ctx, beta, document, document.Version)
+	unauthorized(t, "UpdateDocument", err)
+	_, err = host.DeleteDocument(ctx, beta, document.ID, document.Version)
+	unauthorized(t, "DeleteDocument", err)
+	_, err = host.SearchDocuments(ctx, beta, "Notes", nil, 10)
+	unauthorized(t, "SearchDocuments", err)
+	_, err = host.ListFolders(ctx, beta, fixture.projectID)
+	unauthorized(t, "ListFolders", err)
+	_, err = host.ImportDocument(ctx, beta, "", "x", "y", "note", nil)
+	unauthorized(t, "ImportDocument", err)
+	// alpha has workspace access but no media permission.
+	_, err = host.ListMedia(ctx, alpha)
+	unauthorized(t, "ListMedia", err)
+	_, err = host.ImportMediaBytes(ctx, alpha, "a.png", "")
+	unauthorized(t, "ImportMediaBytes", err)
+	unauthorized(t, "DeleteMedia", host.DeleteMedia(ctx, alpha, "assets/a.png"))
+
+	if found, err := host.GetDocument(ctx, alpha, document.ID); err != nil || found.Title != "Notes" {
+		t.Fatalf("a permitted read: %+v, %v", found, err)
+	}
+	if matches, err := host.SearchDocuments(ctx, alpha, "Notes", nil, 10); err != nil || len(matches) != 1 {
+		t.Fatalf("a permitted search: %+v, %v", matches, err)
+	}
+}
+
+func TestPluginHostRefusesRevokedSessionsAndUngatedCalls(t *testing.T) {
+	fixture := newHost(t)
+	host, ctx := fixture.host, t.Context()
+	alpha := fixture.token(t, "alpha")
+	document, err := host.CreateDocument(ctx, alpha, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "Notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Disabling the plugin ends its session for everything but saving its own state.
+	if _, err := fixture.manager.SetEnabled("alpha", false); err != nil {
+		t.Fatal(err)
+	}
+	_, err = host.GetDocument(ctx, alpha, document.ID)
+	unauthorized(t, "read with a revoked session", err)
+	_, err = host.SetDocumentMeta(ctx, alpha, document.ID, map[string]any{"late": true})
+	unauthorized(t, "metadata write with a revoked session", err)
+	if _, err := host.PatchSettings(ctx, alpha, map[string]any{"savedOnDeactivate": true}, "global"); err != nil {
+		t.Fatalf("deactivate() could not save state: %v", err)
+	}
+
+	// The token of the old code does not come back to life with the plugin.
+	if _, err := fixture.manager.SetEnabled("alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	_, err = host.GetDocument(ctx, alpha, document.ID)
+	unauthorized(t, "old token after re-enable", err)
+	fresh := fixture.token(t, "alpha")
+	if _, err := host.GetDocument(ctx, fresh, document.ID); err != nil {
+		t.Fatal(err)
+	}
+	fixture.manager.Sessions().RevokeToken(fresh)
+	_, err = host.GetDocument(ctx, fresh, document.ID)
+	unauthorized(t, "explicitly revoked token", err)
+
+	// A valid session is not enough without the core capability on the call.
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := NewPluginHostService(gate, fixture.manager, fixture.workspace)
+	live := fixture.token(t, "alpha")
+	_, err = strict.GetDocument(context.Background(), live, document.ID)
+	unauthorized(t, "session without the core capability", err)
+	if _, err := strict.GetDocument(gate.WithCore(context.Background()), live, document.ID); err != nil {
+		t.Fatal(err)
+	}
+}

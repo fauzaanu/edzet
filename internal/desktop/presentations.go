@@ -13,13 +13,14 @@ import (
 // self-contained HTML. Deck editing itself goes through WritingService and
 // native PPTX through ExportService.
 type PresentationService struct {
+	core
 	exports *app.Exports
 	choose  app.SaveDialog
 	saved   *ExportService
 }
 
-func NewPresentationService(exports *app.Exports, choose app.SaveDialog, saved *ExportService) *PresentationService {
-	return &PresentationService{exports: exports, choose: choose, saved: saved}
+func NewPresentationService(gate *CoreGate, exports *app.Exports, choose app.SaveDialog, saved *ExportService) *PresentationService {
+	return &PresentationService{core: core{gate}, exports: exports, choose: choose, saved: saved}
 }
 
 func checkMarkup(markup string) error {
@@ -30,7 +31,10 @@ func checkMarkup(markup string) error {
 }
 
 // PrintSlides opens the native print dialog for a deck's print layout.
-func (s *PresentationService) PrintSlides(markup string) (bool, error) {
+func (s *PresentationService) PrintSlides(ctx context.Context, markup string) (bool, error) {
+	if err := s.check(ctx); err != nil {
+		return false, err
+	}
 	if err := checkMarkup(markup); err != nil {
 		return false, err
 	}
@@ -39,6 +43,9 @@ func (s *PresentationService) PrintSlides(markup string) (bool, error) {
 
 // SaveSlidesPDF renders a deck's print layout to PDF at a path the user picks.
 func (s *PresentationService) SaveSlidesPDF(ctx context.Context, title, markup string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
 	if err := checkMarkup(markup); err != nil {
 		return model.ExportResult{}, err
 	}

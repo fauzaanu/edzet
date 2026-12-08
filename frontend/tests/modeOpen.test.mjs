@@ -184,7 +184,7 @@ test('a finished publish dismisses itself and writing styles are gone from every
   assert.match(app, /if \(job\?\.status !== 'done'\) return\s*const timer = setTimeout\(\(\) => \{ if \(plugins\.activePublish === job\) plugins\.dismissPublish\(\) \}, 4000\)/)
   const sources = ['../src/App.svelte', '../src/lib/popovers/MoreOptions.svelte', '../src/lib/stores/workspace.svelte.ts',
     '../src/lib/stores/editor.svelte.ts', '../src/lib/editor/InlineSlip.svelte', '../src/lib/editor/inlineActions.ts',
-    '../src/lib/plugins/runtime.svelte.ts', '../src/lib/plugins/sandbox.ts', '../src/lib/plugins/permissions.ts',
+    '../src/lib/plugins/runtime.svelte.ts', '../src/lib/plugins/permissions.ts',
     '../src/lib/plugins/types.ts', '../src/lib/modals/Templates.svelte', '../src/lib/components/DocumentTree.svelte']
   for (const path of sources) {
     assert.doesNotMatch(read(path), /StyleProfile|ListStyles|listStyles|Register\.|registers\b|toneInstruction|supportsRegister|panel === 'style'|studio\.styles/, path)

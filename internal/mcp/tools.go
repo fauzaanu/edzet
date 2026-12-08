@@ -320,8 +320,8 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := p.List()
 		return paginate(items, in, err)
 	})
-	tool(cat, "plugins", "enable_plugin", "Enable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
-		return p.SetEnabled(in.ID, true)
+	tool(cat, "plugins", "enable_plugin", "Enable an installed plugin by ID. A plugin that is pending review (new, AI-written or changed over MCP) is refused until the user reviews and enables it in Plugins Studio.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
+		return p.EnableFromMCP(in.ID)
 	})
 	tool(cat, "plugins", "disable_plugin", "Disable an installed plugin by ID.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.Plugin, error) {
 		return p.SetEnabled(in.ID, false)
@@ -333,7 +333,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		content, err := p.ReadFile(in.ID, in.Path)
 		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
 	})
-	tool(cat, "plugins", "create_plugin", "Create a custom Edzet plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "create_plugin", "Create a custom Edzet plugin in the managed plugins folder. It starts disabled and pending review: the user reviews and enables it in Plugins Studio. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		ID          string   `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
 		Name        string   `json:"name"`
 		Description string   `json:"description,omitempty"`
@@ -341,16 +341,16 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		EntryCode   string   `json:"entryCode" jsonschema:"The JavaScript ES module saved as index.js. It must export activate(api)"`
 		StylesCSS   string   `json:"stylesCss,omitempty" jsonschema:"Optional CSS saved as styles.css and loaded with the plugin"`
 		Permissions []string `json:"permissions,omitempty" jsonschema:"Optional list of canonical permission strings for the manifest"`
-		Enable      *bool    `json:"enable,omitempty" jsonschema:"Whether the plugin starts enabled. Defaults to true"`
+		Enable      *bool    `json:"enable,omitempty" jsonschema:"Ignored. A new plugin always waits for the user to review and enable it"`
 	}) (plugins.Plugin, error) {
 		return p.Create(plugins.CreateInput{ID: in.ID, Name: in.Name, Description: in.Description, Version: in.Version,
-			Author: "AI chat", EntryCode: in.EntryCode, StylesCSS: in.StylesCSS, Permissions: in.Permissions, Enabled: in.Enable == nil || *in.Enable})
+			Author: "AI chat", EntryCode: in.EntryCode, StylesCSS: in.StylesCSS, Permissions: in.Permissions})
 	})
-	tool(cat, "plugins", "update_plugin_file", "Create or replace one file of a custom or GitHub plugin, then reload it in the desktop app. Built-in plugins and linked local folders are refused.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "update_plugin_file", "Create or replace one file of a custom or GitHub plugin. The plugin is then paused and pending review until the user reviews and enables it in Plugins Studio. Built-in plugins and linked local folders are refused.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		pluginFileInput
 		Content string `json:"content" jsonschema:"The whole file as UTF-8 text, up to 256 KiB"`
 	}) (plugins.Plugin, error) {
-		return p.WriteFile(in.ID, in.Path, in.Content)
+		return p.WriteFileForReview(in.ID, in.Path, in.Content)
 	})
 	tool(cat, "plugins", "reload_plugins", "Reload plugin files in the open desktop app. Pass id for one plugin or omit it for every enabled plugin.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		ID string `json:"id,omitempty"`

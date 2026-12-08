@@ -78,7 +78,7 @@ func TestManifestValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Manifest{APIVersion: 1, ID: "a", Name: "Plain", Version: "0.0.0", Kind: "extension", Isolation: "host", Entry: "index.js", Styles: []string{}, Permissions: []string{}}
+	want := Manifest{APIVersion: 1, ID: "a", Name: "Plain", Version: "0.0.0", Kind: "extension", Entry: "index.js", Styles: []string{}, Permissions: []string{}}
 	if !reflect.DeepEqual(manifest, want) {
 		t.Fatalf("defaults: got %+v", manifest)
 	}

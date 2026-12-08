@@ -118,6 +118,12 @@ export interface Plugin {
     "warnings"?: string[] | null;
 
     /**
+     * SafeModePaused is true while Safe Mode keeps a third-party plugin from
+     * loading. Its saved enabled state is untouched. It is not persisted.
+     */
+    "safeModePaused"?: boolean;
+
+    /**
      * Error reports a manifest or registry record that can no longer be loaded. It is not persisted.
      */
     "error": string;

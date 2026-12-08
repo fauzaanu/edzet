@@ -1,8 +1,15 @@
 import { Events } from '@wailsio/runtime'
-import { PluginService } from '../../../bindings/edzet/internal/desktop'
+import { PluginHostService, PluginService } from '../../../bindings/edzet/internal/desktop'
+import type { SafeModeStatus } from '../../../bindings/edzet/internal/desktop/models'
 import { SourceKind, type Plugin, type Tool } from '../../../bindings/edzet/internal/plugins/models'
 
 export { PluginService as pluginService, SourceKind }
+/**
+ * What a plugin's API calls in Go. Every method takes the plugin instance's
+ * session token first; Go reads the plugin's identity from it alone.
+ */
+export { PluginHostService as pluginHost }
+export type { SafeModeStatus }
 export type { Plugin as PluginInfo, Tool as PluginToolInfo }
 
 /** What changed in the registry: an operation such as enable, create or reload, and the plugin it touched. */
@@ -39,3 +46,9 @@ export const writePluginFile = (id: string, path: string, content: string) => Pl
 /** An empty id reloads every plugin. */
 export const reloadPlugin = (id: string) => PluginService.ReloadPlugin(id)
 export const listDocumentKinds = async () => (await PluginService.ListDocumentKinds()) ?? []
+/** Whether third-party plugins are paused, and why. */
+export const getSafeMode = () => PluginService.GetSafeMode()
+/** Pauses or resumes third-party plugins at once. */
+export const setSafeMode = (on: boolean) => PluginService.SetSafeMode(on)
+/** Tells the startup crash guard that this boot loaded its plugins and stayed up. */
+export const markBootHealthy = () => PluginService.MarkBootHealthy()

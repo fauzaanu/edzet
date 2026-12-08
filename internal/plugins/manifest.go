@@ -184,6 +184,8 @@ type Manifest struct {
 	Warnings []string `json:"-"`
 }
 
+const isolationDeprecated = `manifest field "isolation" is deprecated and ignored; all plugins run in Edzet's unified host runtime with Go-side confinement`
+
 func invalid(format string, args ...any) error {
 	return &model.Error{Code: model.ErrValidation, Message: fmt.Sprintf(format, args...)}
 }
@@ -387,11 +389,13 @@ func (m *Manifest) normalize() error {
 	if m.Kind != "extension" && m.Kind != "theme" {
 		return invalid("plugin kind %q must be \"extension\" or \"theme\"", m.Kind)
 	}
-	if m.Isolation == "" {
-		m.Isolation = "host"
-	}
-	if m.Isolation != "host" && m.Isolation != "sandbox" {
-		return invalid("plugin isolation %q must be \"host\" or \"sandbox\"", m.Isolation)
+	// Earlier manifests chose "host" or "sandbox". There is one runtime now, so
+	// the field loads, does nothing and says so.
+	if m.Isolation != "" {
+		m.Isolation = ""
+		if !slices.Contains(m.Warnings, isolationDeprecated) {
+			m.Warnings = append(m.Warnings, isolationDeprecated)
+		}
 	}
 	if m.Entry == "" {
 		m.Entry = defaultEntry

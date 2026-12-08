@@ -3,8 +3,10 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,8 +53,15 @@ func TestCanonicalPermissionsAndManifestHardening(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid extended manifest failed: %v", err)
 	}
-	if len(m.Warnings) != 1 || !strings.Contains(m.Warnings[0], "extraKey") {
-		t.Fatalf("expected unknown key warning, got %v", m.Warnings)
+	// The retired "isolation" field loads with a warning and is cleared.
+	if len(m.Warnings) != 2 || !strings.Contains(m.Warnings[0], "extraKey") || m.Warnings[1] != isolationDeprecated || m.Isolation != "" {
+		t.Fatalf("expected unknown key and isolation warnings, got %v (isolation %q)", m.Warnings, m.Isolation)
+	}
+	for _, legacy := range []string{"host", "sandbox", "anything"} {
+		got, err := parseManifest([]byte(`{"id":"p1","name":"P1","isolation":"` + legacy + `"}`))
+		if err != nil || got.Isolation != "" || len(got.Warnings) != 1 || got.Warnings[0] != isolationDeprecated {
+			t.Fatalf("isolation %q: %+v, %v", legacy, got, err)
+		}
 	}
 
 	// Bad theme token rejected
@@ -331,6 +340,10 @@ func TestPreviewUpdateAndPinRef(t *testing.T) {
 	if err != nil || !preview.HasUpdates || preview.TargetCommit != second || len(preview.Commits) == 0 {
 		t.Fatalf("expected update preview with commit, got %+v, %v", preview, err)
 	}
+	// The changed files are real paths inside the plugin, not a git error line.
+	if want := []string{ManifestName, "index.js"}; !slices.Equal(preview.ChangedFiles, want) {
+		t.Fatalf("changed files: got %q, want %q", preview.ChangedFiles, want)
+	}
 	// Installed copy must remain untouched after preview
 	afterPreview, _ := manager.Get("hello-world")
 	if afterPreview.Commit != first || afterPreview.Version != "1.0.0" {
@@ -345,5 +358,165 @@ func TestPreviewUpdateAndPinRef(t *testing.T) {
 	// Verify file on disk still v1
 	if data, err := os.ReadFile(filepath.Join(manager.pluginsDir(), "hello-world", "index.js")); err != nil || !strings.Contains(string(data), "v = 1") {
 		t.Fatalf("installed file was unexpectedly changed: %q, %v", string(data), err)
+	}
+}
+
+// An MCP client can write a plugin but cannot run it: enabling waits for the
+// user, and a file written over MCP pauses the plugin again.
+func TestMCPCannotRunUnreviewedCode(t *testing.T) {
+	manager, events := newManager(t)
+	created, err := manager.Create(CreateInput{ID: "word-goal", Name: "Word Goal", EntryCode: "export function activate() {}\n", Enabled: true})
+	if err != nil || created.Enabled || !created.PendingReview {
+		t.Fatalf("an unconfirmed plugin must wait for review: %+v, %v", created, err)
+	}
+	wantCode(t, ignore(manager.EnableFromMCP("word-goal")), model.ErrUnauthorized)
+	if plugin, _ := manager.Get("word-goal"); plugin.Enabled || !plugin.PendingReview {
+		t.Fatalf("a refused enable changed the plugin: %+v", plugin)
+	}
+
+	// The user reviews it in Plugins Studio. After that MCP may toggle it.
+	if plugin, err := manager.SetEnabled("word-goal", true); err != nil || !plugin.Enabled || plugin.PendingReview {
+		t.Fatalf("user enable: %+v, %v", plugin, err)
+	}
+	if _, err := manager.SetEnabled("word-goal", false); err != nil {
+		t.Fatal(err)
+	}
+	if plugin, err := manager.EnableFromMCP("word-goal"); err != nil || !plugin.Enabled {
+		t.Fatalf("MCP enable of a reviewed plugin: %+v, %v", plugin, err)
+	}
+
+	session, err := manager.IssueSession("word-goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	*events = nil
+	paused, err := manager.WriteFileForReview("word-goal", "index.js", "export function activate() { /* new */ }\n")
+	if err != nil || paused.Enabled || !paused.PendingReview {
+		t.Fatalf("an MCP write must pause the plugin: %+v, %v", paused, err)
+	}
+	if len(*events) != 1 || (*events)[0] != (ChangedEvent{Operation: "pending_review", PluginID: "word-goal"}) {
+		t.Fatalf("events: %+v", *events)
+	}
+	if manager.IsEnabled("word-goal") {
+		t.Fatal("the plugin still counts as enabled")
+	}
+	if _, err := manager.Sessions().Resolve(session.Token); !errors.Is(err, model.ErrUnauthorized) || session.Ctx.Err() == nil {
+		t.Fatalf("the session of rewritten code survived: %v", err)
+	}
+	wantCode(t, ignore(manager.EnableFromMCP("word-goal")), model.ErrUnauthorized)
+
+	// A write to a disabled plugin marks it for review too.
+	if _, err := manager.SetEnabled("word-goal", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SetEnabled("word-goal", false); err != nil {
+		t.Fatal(err)
+	}
+	if plugin, err := manager.WriteFileForReview("word-goal", "extra.js", "export const x = 1\n"); err != nil || plugin.Enabled || !plugin.PendingReview {
+		t.Fatalf("MCP write to a disabled plugin: %+v, %v", plugin, err)
+	}
+
+	// An edit the user makes in Plugins Studio keeps the plugin running.
+	if _, err := manager.SetEnabled("word-goal", true); err != nil {
+		t.Fatal(err)
+	}
+	if plugin, err := manager.WriteFile("word-goal", "index.js", "export function activate() { /* mine */ }\n"); err != nil || !plugin.Enabled || plugin.PendingReview {
+		t.Fatalf("a user edit must not pause the plugin: %+v, %v", plugin, err)
+	}
+}
+
+func TestDuplicateRegistryEntryIsReported(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := writePlugin(t, validManifest, nil), writePlugin(t, validManifest, nil)
+	entry := func(path string) string {
+		encoded, _ := json.Marshal(path)
+		return `{"plugin":{"id":"hello-world","source":"local","path":` + string(encoded) + `,"enabled":true,"revision":1}}`
+	}
+	registry := `{"version":1,"plugins":[` + entry(first) + `,` + entry(second) + `]}`
+	if err := os.WriteFile(filepath.Join(dir, registryName), []byte(registry), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := withoutBundled(NewManager(dir, nil))
+	list, err := manager.List()
+	if err != nil || len(list) != 1 || list[0].Path != first {
+		t.Fatalf("list: %+v, %v", list, err)
+	}
+	if !slices.Contains(list[0].Warnings, "duplicate registry entry ignored") {
+		t.Fatalf("the retained entry carries no warning: %v", list[0].Warnings)
+	}
+}
+
+func TestInstallRefusesIDOfVaultPlugin(t *testing.T) {
+	manager, _ := newManager(t)
+	vault, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, filepath.Join(vault, vaultConfigDir, vaultPluginsDir, "hello-world"), validManifest, nil)
+	manager.SetActiveVault(vault)
+	if plugin, err := manager.Get("hello-world"); err != nil || plugin.VaultScope != ScopeVault {
+		t.Fatalf("vault plugin: %+v, %v", plugin, err)
+	}
+	wantCode(t, ignore(manager.AddLocal(writePlugin(t, validManifest, nil))), model.ErrConflict)
+	wantCode(t, ignore(manager.Create(CreateInput{ID: "hello-world", Name: "Hello", EntryCode: "export function activate() {}\n"})), model.ErrConflict)
+	if list, _ := manager.List(); len(list) != 1 || list[0].VaultScope != ScopeVault {
+		t.Fatalf("a refused install changed the registry: %+v", list)
+	}
+}
+
+func TestSafeModePausesThirdPartyPlugins(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []ChangedEvent
+	manager := NewManager(dir, func(event ChangedEvent) { events = append(events, event) })
+	local, err := manager.AddLocal(writePlugin(t, validManifest, nil))
+	if err != nil || !local.Enabled {
+		t.Fatalf("add local: %+v, %v", local, err)
+	}
+	third, err := manager.IssueSession("hello-world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtIn, err := manager.IssueSession(HTMLDesign)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	events = nil
+	manager.SetSafeMode(true)
+	if !manager.SafeMode() || len(events) != 1 || events[0].Operation != "safe_mode" {
+		t.Fatalf("safe mode on: %v, %+v", manager.SafeMode(), events)
+	}
+	paused, err := manager.Get("hello-world")
+	if err != nil || paused.Enabled || !paused.SafeModePaused || manager.IsEnabled("hello-world") {
+		t.Fatalf("a third-party plugin runs in Safe Mode: %+v, %v", paused, err)
+	}
+	if !manager.IsEnabled(HTMLDesign) {
+		t.Fatal("Safe Mode paused a built-in plugin")
+	}
+	if _, err := manager.Sessions().Resolve(third.Token); !errors.Is(err, model.ErrUnauthorized) {
+		t.Fatalf("third-party session survived Safe Mode: %v", err)
+	}
+	if _, err := manager.Sessions().Resolve(builtIn.Token); err != nil {
+		t.Fatalf("built-in session was revoked: %v", err)
+	}
+	wantCode(t, ignore(manager.IssueSession("hello-world")), model.ErrUnauthorized)
+
+	// Saved enablement is untouched, so leaving Safe Mode restores the plugin.
+	data, err := os.ReadFile(filepath.Join(dir, registryName))
+	if err != nil || strings.Contains(string(data), "safeModePaused") {
+		t.Fatalf("Safe Mode reached plugins.json: %v", err)
+	}
+	if reopened, err := NewManager(dir, nil).Get("hello-world"); err != nil || !reopened.Enabled {
+		t.Fatalf("saved enablement was lost: %+v, %v", reopened, err)
+	}
+	manager.SetSafeMode(false)
+	if restored, err := manager.Get("hello-world"); err != nil || !restored.Enabled || restored.SafeModePaused {
+		t.Fatalf("after Safe Mode: %+v, %v", restored, err)
 	}
 }

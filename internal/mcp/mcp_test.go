@@ -607,8 +607,13 @@ func TestPluginAuthoringTools(t *testing.T) {
 		plugin.Source != plugins.SourceCustom || plugin.Enabled || !plugin.PendingReview || plugin.Author != "AI chat" {
 		t.Fatalf("create: %+v, %v", plugin, err)
 	}
-	if err := json.Unmarshal(successful(t, session, "enable_plugin", `{"id":"word-goal"}`), &plugin); err != nil ||
-		!plugin.Enabled {
+	// An MCP client cannot turn on code the user has not reviewed.
+	failed("enable_plugin", `{"id":"word-goal"}`, "unauthorized")
+	if plugin, err := manager.Get("word-goal"); err != nil || plugin.Enabled || !plugin.PendingReview {
+		t.Fatalf("refused enable changed the plugin: %+v, %v", plugin, err)
+	}
+	// The user reviews and enables it in Plugins Studio.
+	if plugin, err := manager.SetEnabled("word-goal", true); err != nil || !plugin.Enabled || plugin.PendingReview {
 		t.Fatalf("enable after review: %+v, %v", plugin, err)
 	}
 	failed("create_plugin", created, "conflict")
@@ -622,9 +627,10 @@ func TestPluginAuthoringTools(t *testing.T) {
 		t.Fatalf("get_plugin: %+v, %v", detail, err)
 	}
 	if err := json.Unmarshal(successful(t, session, "update_plugin_file", `{"id":"word-goal","path":"styles.css","content":".goal { color: var(--accent) }"}`), &plugin); err != nil ||
-		plugin.Revision != 3 {
-		t.Fatalf("update file: %+v, %v", plugin, err)
+		plugin.Revision != 3 || plugin.Enabled || !plugin.PendingReview {
+		t.Fatalf("update file must pause the plugin for review: %+v, %v", plugin, err)
 	}
+	failed("enable_plugin", `{"id":"word-goal"}`, "unauthorized")
 	failed("update_plugin_file", `{"id":"word-goal","path":"../../escape.js","content":"x"}`, "validation")
 	failed("update_plugin_file", `{"id":"word-goal","path":"run.sh","content":"x"}`, "validation")
 	if err := json.Unmarshal(successful(t, session, "read_plugin_file", `{"id":"word-goal","path":"styles.css"}`), &file); err != nil ||
@@ -633,8 +639,12 @@ func TestPluginAuthoringTools(t *testing.T) {
 	}
 	successful(t, session, "reload_plugins", `{"id":"word-goal"}`)
 	successful(t, session, "reload_plugins", `{}`)
-	if got := strings.Join(changes, " "); got != "create:word-goal enable:word-goal update:word-goal reload:word-goal reload:" {
+	if got := strings.Join(changes, " "); got != "create:word-goal enable:word-goal pending_review:word-goal reload:word-goal reload:" {
 		t.Fatalf("change events: %s", got)
+	}
+	// The user approves the changed file, which turns the plugin back on.
+	if plugin, err := manager.SetEnabled("word-goal", true); err != nil || !plugin.Enabled || plugin.PendingReview {
+		t.Fatalf("enable after file review: %+v, %v", plugin, err)
 	}
 
 	// Plugin tools run in the webview: without it they are unavailable.

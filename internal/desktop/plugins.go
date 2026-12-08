@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"sync"
 
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -9,25 +10,126 @@ import (
 
 // PluginService exposes the plugin registry to the desktop webview.
 type PluginService struct {
+	core
 	plugins    *plugins.Manager
+	guard      *plugins.CrashGuard
 	pickFolder func() (string, error)
+
+	safeMu     sync.Mutex
+	safeReason string
 }
 
-func NewPluginService(manager *plugins.Manager, pickFolder func() (string, error)) *PluginService {
-	return &PluginService{plugins: manager, pickFolder: pickFolder}
+// NewPluginService takes the crash guard of this boot, which may be nil, and
+// why the boot started in Safe Mode, if it did.
+func NewPluginService(gate *CoreGate, manager *plugins.Manager, guard *plugins.CrashGuard, safeModeReason string, pickFolder func() (string, error)) *PluginService {
+	return &PluginService{core: core{gate}, plugins: manager, guard: guard, safeReason: safeModeReason, pickFolder: pickFolder}
 }
 
-func (s *PluginService) ListPlugins() ([]plugins.Plugin, error) {
+// Why Safe Mode is on.
+const (
+	SafeModeRequested  = "requested"
+	SafeModeCrashGuard = "crash_guard"
+	SafeModeUser       = "user"
+)
+
+// SafeModeStatus tells the webview whether third-party plugins are paused.
+type SafeModeStatus struct {
+	Active bool `json:"active"`
+	// Reason is "requested" for --safe-mode or a one-shot request,
+	// "crash_guard" after two boots that never became healthy, and "user"
+	// when it was turned on in this session.
+	Reason string `json:"reason"`
+}
+
+func (s *PluginService) safeModeStatus() SafeModeStatus {
+	s.safeMu.Lock()
+	defer s.safeMu.Unlock()
+	if !s.plugins.SafeMode() {
+		return SafeModeStatus{}
+	}
+	return SafeModeStatus{Active: true, Reason: s.safeReason}
+}
+
+// GetSafeMode reports whether Safe Mode is on and why.
+func (s *PluginService) GetSafeMode(ctx context.Context) (SafeModeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return SafeModeStatus{}, err
+	}
+	return s.safeModeStatus(), nil
+}
+
+// SetSafeMode pauses or resumes third-party plugins at once, without a restart.
+func (s *PluginService) SetSafeMode(ctx context.Context, on bool) (SafeModeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return SafeModeStatus{}, err
+	}
+	s.safeMu.Lock()
+	if on && !s.plugins.SafeMode() {
+		s.safeReason = SafeModeUser
+	}
+	s.safeMu.Unlock()
+	s.plugins.SetSafeMode(on)
+	return s.safeModeStatus(), nil
+}
+
+// MarkBootHealthy resets the startup crash guard. The webview calls it once
+// its plugins have loaded and it has stayed up for a moment.
+func (s *PluginService) MarkBootHealthy(ctx context.Context) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if s.guard == nil {
+		return nil
+	}
+	if err := s.guard.MarkHealthy(); err != nil {
+		return &model.Error{Code: model.ErrUnavailable, Message: "startup guard could not be saved"}
+	}
+	return nil
+}
+
+// IssuePluginSession returns the session token of a plugin instance that is
+// about to activate. The token goes to PluginHostService with every call the
+// instance makes, and Go takes the plugin's identity from it alone.
+func (s *PluginService) IssuePluginSession(ctx context.Context, id string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	session, err := s.plugins.IssueSession(id)
+	if err != nil {
+		return "", err
+	}
+	return session.Token, nil
+}
+
+// RevokePluginSession ends the session of an instance that was unloaded.
+func (s *PluginService) RevokePluginSession(ctx context.Context, token string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	s.plugins.Sessions().RevokeToken(token)
+	return nil
+}
+
+func (s *PluginService) ListPlugins(ctx context.Context) ([]plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.plugins.List()
 }
 
 func (s *PluginService) InstallPluginFromGitHub(ctx context.Context, repo, ref string) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.InstallFromGitHub(ctx, repo, ref)
 }
 
 // AddLocalPlugin links a folder without copying it. An empty path opens the
 // native folder picker, and a cancelled picker returns nil.
-func (s *PluginService) AddLocalPlugin(path string) (*plugins.Plugin, error) {
+func (s *PluginService) AddLocalPlugin(ctx context.Context, path string) (*plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	if path == "" {
 		if s.pickFolder == nil {
 			return nil, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
@@ -45,63 +147,108 @@ func (s *PluginService) AddLocalPlugin(path string) (*plugins.Plugin, error) {
 	return &plugin, nil
 }
 
-func (s *PluginService) SetPluginEnabled(id string, enabled bool) (plugins.Plugin, error) {
+func (s *PluginService) SetPluginEnabled(ctx context.Context, id string, enabled bool) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.SetEnabled(id, enabled)
 }
 
-func (s *PluginService) SetVaultPluginEnabled(id string, enabled *bool) (plugins.Plugin, error) {
+func (s *PluginService) SetVaultPluginEnabled(ctx context.Context, id string, enabled *bool) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.SetVaultEnabled(id, enabled)
 }
 
 func (s *PluginService) UpdatePlugin(ctx context.Context, id string) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.Update(ctx, id)
 }
 
 func (s *PluginService) PreviewPluginUpdate(ctx context.Context, id string) (plugins.UpdatePreview, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.UpdatePreview{}, err
+	}
 	return s.plugins.PreviewUpdate(ctx, id)
 }
 
-func (s *PluginService) PinPluginRef(id, ref string) (plugins.Plugin, error) {
+func (s *PluginService) PinPluginRef(ctx context.Context, id, ref string) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.PinRef(id, ref)
 }
 
-func (s *PluginService) RemovePlugin(id string) error {
+func (s *PluginService) RemovePlugin(ctx context.Context, id string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.plugins.Remove(id)
 }
 
-func (s *PluginService) GetPluginSettings(id string) (map[string]any, error) {
+func (s *PluginService) GetPluginSettings(ctx context.Context, id string) (map[string]any, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.plugins.GetSettings(id)
 }
 
-func (s *PluginService) SetPluginSettings(id string, settings map[string]any) (map[string]any, error) {
+func (s *PluginService) SetPluginSettings(ctx context.Context, id string, settings map[string]any) (map[string]any, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.plugins.SetSettings(id, settings)
 }
 
-func (s *PluginService) GetScopedPluginSettings(id, scope string) (map[string]any, error) {
+func (s *PluginService) GetScopedPluginSettings(ctx context.Context, id, scope string) (map[string]any, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.plugins.GetScopedSettings(id, scope)
 }
 
-func (s *PluginService) PatchPluginSettings(id string, patch map[string]any, scope string) (map[string]any, error) {
+func (s *PluginService) PatchPluginSettings(ctx context.Context, id string, patch map[string]any, scope string) (map[string]any, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.plugins.PatchSettings(id, patch, scope)
 }
 
-func (s *PluginService) ResetPluginSettings(id, scope string) error {
+func (s *PluginService) ResetPluginSettings(ctx context.Context, id, scope string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.plugins.ResetSettings(id, scope)
 }
 
-func (s *PluginService) InspectPlugin(id string) (plugins.PluginDetail, error) {
+func (s *PluginService) InspectPlugin(ctx context.Context, id string) (plugins.PluginDetail, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.PluginDetail{}, err
+	}
 	return s.plugins.Inspect(id)
 }
 
-func (s *PluginService) ReadPluginFile(id, relPath string) (string, error) {
+func (s *PluginService) ReadPluginFile(ctx context.Context, id, relPath string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
 	return s.plugins.ReadFile(id, relPath)
 }
 
-func (s *PluginService) WritePluginFile(id, relPath, content string) (plugins.Plugin, error) {
+func (s *PluginService) WritePluginFile(ctx context.Context, id, relPath, content string) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	return s.plugins.WriteFile(id, relPath, content)
 }
 
-func (s *PluginService) ReloadPlugin(id string) (plugins.Plugin, error) {
+func (s *PluginService) ReloadPlugin(ctx context.Context, id string) (plugins.Plugin, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.Plugin{}, err
+	}
 	if err := s.plugins.Reload(id); err != nil {
 		return plugins.Plugin{}, err
 	}
@@ -111,18 +258,27 @@ func (s *PluginService) ReloadPlugin(id string) (plugins.Plugin, error) {
 	return s.plugins.Get(id)
 }
 
-func (s *PluginService) ListDocumentKinds() []plugins.DocumentKindSpec {
+func (s *PluginService) ListDocumentKinds(ctx context.Context) []plugins.DocumentKindSpec {
+	if err := s.check(ctx); err != nil {
+		return nil
+	}
 	return s.plugins.ListDocumentKinds()
 }
 
 // SyncPluginTools receives the tools that loaded plugins registered with
 // api.ai.registerTool, so MCP clients can list and call them.
-func (s *PluginService) SyncPluginTools(tools []plugins.Tool) error {
+func (s *PluginService) SyncPluginTools(ctx context.Context, tools []plugins.Tool) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.plugins.SyncTools(tools)
 }
 
 // ResolvePluginToolCall answers a plugins:tool_call event. resultJSON is the
 // tool's JSON result and failure its error message, if it failed.
-func (s *PluginService) ResolvePluginToolCall(callID, resultJSON, failure string) error {
+func (s *PluginService) ResolvePluginToolCall(ctx context.Context, callID, resultJSON, failure string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.plugins.ResolveToolCall(callID, resultJSON, failure)
 }

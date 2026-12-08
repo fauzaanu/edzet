@@ -87,6 +87,32 @@ func runDesktop() error {
 
 	adoptWebStorage()
 
+	// Only Edzet's own frontend may call the bound Go services. See desktop.CoreGate.
+	coreGate, err := desktop.NewCoreGate()
+	if err != nil {
+		_ = workspace.Close()
+		_ = lease.Close()
+		return err
+	}
+	// EDZET_DEV=1 lets a dev server reload the page. Never set it for normal use.
+	if os.Getenv("EDZET_DEV") == "1" {
+		coreGate.AllowReloads()
+	}
+	// Two boots in a row that never became healthy start this one in Safe Mode.
+	// A guard file that cannot be written must not stop Edzet from starting.
+	crashGuard := plugins.NewCrashGuard(dir)
+	safeMode, guardErr := crashGuard.Begin(safeModeRequested)
+	if guardErr != nil {
+		slog.Warn("startup guard could not be saved", "error", guardErr)
+	}
+	safeModeReason := ""
+	if safeMode {
+		safeModeReason = desktop.SafeModeCrashGuard
+		if safeModeRequested {
+			safeModeReason = desktop.SafeModeRequested
+		}
+	}
+
 	var desktopApp *application.App
 	var window *application.WebviewWindow
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
@@ -121,22 +147,17 @@ func runDesktop() error {
 			desktopApp.Event.Emit(plugins.ToolCall, call)
 		}
 	})
+	if safeMode {
+		pluginManager.SetSafeMode(true)
+	}
 	skillsManager := skills.NewManager(dir, domain.OpenVaultPath, func(event skills.ChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(skills.Changed, event)
 		}
 	})
 	// HTML Design exists only while its plugin is on, and a plugin's skills only
-	// while that plugin is on.
-	domain.SetHTMLDesign(pluginManager.HTMLDesignEnabled)
-	domain.SetOnVaultChange(pluginManager.SetActiveVault)
-	domain.SetPluginPacks(pluginManager.PluginTemplates)
-	domain.SetPluginDocumentKinds(pluginManager.ListDocumentKinds)
-	if openVault := domain.OpenVaultPath(); openVault != "" {
-		pluginManager.SetActiveVault(openVault)
-	}
-	skillsManager.SetOwnerEnabled(pluginManager.IsEnabled)
-	skillsManager.SetPluginSkills(pluginManager.PluginSkills)
+	// while that plugin is on. Standalone stdio MCP wires the same way.
+	mcp.WirePlugins(domain, pluginManager, skillsManager)
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)
 	if err != nil {
 		_ = workspace.Close()
@@ -175,7 +196,7 @@ func runDesktop() error {
 		return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
 			CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 	}
-	exportService := desktop.NewExportService(exports, saveExport)
+	exportService := desktop.NewExportService(coreGate, exports, saveExport)
 	options := application.Options{
 		Name:        "Edzet",
 		Description: "Dhivehi Writing Studio",
@@ -186,33 +207,36 @@ func runDesktop() error {
 		ErrorHandler: reportDesktopError,
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
-			application.NewService(desktop.NewWorkspaceService(domain, func() (string, error) {
+			application.NewService(desktop.NewWorkspaceService(coreGate, domain, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 			}, func(kind, pattern string) (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
 			})),
-			application.NewService(desktop.NewAIService(assistant, func() ([]string, error) {
+			application.NewService(desktop.NewAIService(coreGate, assistant, func() ([]string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
 			})),
-			application.NewService(desktop.NewWritingService(domain)),
-			application.NewService(desktop.NewLibraryService(domain)),
-			application.NewService(desktop.NewSpreadsheetService(domain)),
-			application.NewService(desktop.NewPluginService(pluginManager, func() (string, error) {
+			application.NewService(desktop.NewWritingService(coreGate, domain)),
+			application.NewService(desktop.NewLibraryService(coreGate, domain)),
+			application.NewService(desktop.NewSpreadsheetService(coreGate, domain)),
+			application.NewService(desktop.NewPluginService(coreGate, pluginManager, crashGuard, safeModeReason, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					AttachToWindow(window).PromptForSingleSelection()
 			})),
-			application.NewService(desktop.NewSkillsService(skillsManager)),
-			application.NewService(desktop.NewUpdateService(domain, func() { desktopApp.Quit() })),
+			// Plugins reach Go only through this service, with their session token.
+			application.NewService(desktop.NewPluginHostService(coreGate, pluginManager, domain)),
+			application.NewService(desktop.NewSkillsService(coreGate, skillsManager)),
+			application.NewService(desktop.NewUpdateService(coreGate, domain, func() { desktopApp.Quit() })),
 			application.NewService(exportService),
-			application.NewService(desktop.NewPresentationService(exports, saveExport, exportService)),
+			application.NewService(desktop.NewPresentationService(coreGate, exports, saveExport, exportService)),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
 			Middleware: func(next http.Handler) http.Handler {
-				return vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Middleware(next))
+				// The gate comes first, ahead of the Wails runtime transport.
+				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Middleware(next)))
 			},
 		},
 	}
@@ -227,6 +251,8 @@ func runDesktop() error {
 		URL:       "/",
 	}
 	configureWindow(&windowOptions)
+	// One native window may redeem the core capability, once.
+	coreGate.ArmWindow()
 	window = desktopApp.Window.NewWithOptions(windowOptions)
 	go func() {
 		defer close(watchDone)

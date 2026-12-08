@@ -39,7 +39,7 @@ func TestExportedFileAllowlist(t *testing.T) {
 
 	selected := filepath.Join(dir, "Selected document.html")
 	exports := app.NewExports(workspace, dir)
-	service := NewExportService(exports, func(string, export.FormatInfo) (string, error) {
+	service := NewExportService(NewTestCoreGate(), exports, func(string, export.FormatInfo) (string, error) {
 		return selected, nil
 	})
 	request := model.ExportRequest{DocumentID: document.ID, Format: model.ExportHTML}
@@ -67,7 +67,7 @@ func TestExportedFileAllowlist(t *testing.T) {
 	for _, path := range []string{arbitrary, dir, request.Destination, dir + string(os.PathSeparator) + "." + string(os.PathSeparator) + filepath.Base(selected)} {
 		assertExportActionsRejected(t, service, path)
 	}
-	assertExportActionsRejected(t, NewExportService(exports, nil), selected)
+	assertExportActionsRejected(t, NewExportService(NewTestCoreGate(), exports, nil), selected)
 
 	if err := os.Remove(selected); err != nil {
 		t.Fatal(err)
@@ -87,10 +87,10 @@ func TestExportedFileAllowlist(t *testing.T) {
 
 func assertExportActionsRejected(t *testing.T, service *ExportService, path string) {
 	t.Helper()
-	if err := service.OpenExportedFile(path); !errors.Is(err, model.ErrValidation) {
+	if err := service.OpenExportedFile(t.Context(), path); !errors.Is(err, model.ErrValidation) {
 		t.Errorf("open %q: expected validation error, got %v", path, err)
 	}
-	if err := service.RevealExportedFile(path); !errors.Is(err, model.ErrValidation) {
+	if err := service.RevealExportedFile(t.Context(), path); !errors.Is(err, model.ErrValidation) {
 		t.Errorf("reveal %q: expected validation error, got %v", path, err)
 	}
 }
@@ -116,7 +116,7 @@ func TestStyledAndCustomExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	var chosen, offered string
-	service := NewExportService(app.NewExports(workspace, dir), func(name string, format export.FormatInfo) (string, error) {
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), func(name string, format export.FormatInfo) (string, error) {
 		offered = name + "|" + format.Extension
 		return chosen, nil
 	})
@@ -138,7 +138,7 @@ func TestStyledAndCustomExports(t *testing.T) {
 
 	// A plugin export format saves its own bytes through the native dialog.
 	chosen = filepath.Join(dir, "Report.txt")
-	result, err = service.SaveCustomExport("Re/port: draft.TXT", base64.StdEncoding.EncodeToString([]byte("ހެލޯ plugin")))
+	result, err = service.SaveCustomExport(t.Context(), "Re/port: draft.TXT", base64.StdEncoding.EncodeToString([]byte("ހެލޯ plugin")))
 	if err != nil || result.Path != chosen || result.Filename != "Report.txt" || offered != "port draft.txt|.txt" {
 		t.Fatalf("custom export: %+v, offered %q, %v", result, offered, err)
 	}
@@ -150,19 +150,19 @@ func TestStyledAndCustomExports(t *testing.T) {
 	}
 
 	chosen = ""
-	if result, err = service.SaveCustomExport("cancelled.txt", ""); err != nil || !result.Cancelled || result.Path != "" {
+	if result, err = service.SaveCustomExport(t.Context(), "cancelled.txt", ""); err != nil || !result.Cancelled || result.Path != "" {
 		t.Fatalf("cancelled dialog: %+v, %v", result, err)
 	}
 	chosen = filepath.Join(dir, "wrong.md")
 	for name, data := range map[string]string{"noextension": "", "bad.ex t": "", "long.abcdefghijklm": "", "data.txt": "not base64!", "other.txt": ""} {
-		if _, err := service.SaveCustomExport(name, data); !errors.Is(err, model.ErrValidation) {
+		if _, err := service.SaveCustomExport(t.Context(), name, data); !errors.Is(err, model.ErrValidation) {
 			t.Errorf("SaveCustomExport(%q): %v", name, err)
 		}
 	}
 	if _, err := os.Stat(chosen); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rejected export was written: %v", err)
 	}
-	if _, err := NewExportService(app.NewExports(workspace, dir), nil).SaveCustomExport("a.txt", ""); !errors.Is(err, model.ErrUnavailable) {
+	if _, err := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), nil).SaveCustomExport(t.Context(), "a.txt", ""); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("missing dialog: %v", err)
 	}
 }

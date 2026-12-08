@@ -4,6 +4,7 @@
 import * as AIService from "./aiservice.js";
 import * as ExportService from "./exportservice.js";
 import * as LibraryService from "./libraryservice.js";
+import * as PluginHostService from "./pluginhostservice.js";
 import * as PluginService from "./pluginservice.js";
 import * as PresentationService from "./presentationservice.js";
 import * as SkillsService from "./skillsservice.js";
@@ -15,6 +16,7 @@ export {
     AIService,
     ExportService,
     LibraryService,
+    PluginHostService,
     PluginService,
     PresentationService,
     SkillsService,
@@ -25,5 +27,6 @@ export {
 };
 
 export type {
+    SafeModeStatus,
     SpreadsheetExport
 } from "./models.js";

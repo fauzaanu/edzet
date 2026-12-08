@@ -1,0 +1,153 @@
+package desktop
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"path"
+	"sync/atomic"
+
+	"edzet/internal/model"
+)
+
+const (
+	// CoreBootstrapPath hands the core capability to Edzet's own frontend, once
+	// per native window.
+	CoreBootstrapPath = "/edzet-internal/core-bootstrap"
+	// CoreCapabilityHeader carries the capability on every Wails runtime call.
+	CoreCapabilityHeader = "X-Edzet-Core-Cap"
+
+	internalPrefix   = "/edzet-internal/"
+	wailsRuntimePath = "/wails/runtime"
+)
+
+type coreVerifiedKey struct{}
+
+// CoreGate keeps the Wails bridge to Edzet's own frontend. Plugins share the
+// webview with that frontend, so an open bridge would let any plugin call
+// every bound Go method, including the ones that start AI CLIs with a shell.
+// The gate mints one capability per process, gives it to the frontend bundle
+// once per native window before any plugin code is fetched, and refuses every
+// runtime call that does not carry it.
+type CoreGate struct {
+	tokenHex string
+	// pending counts bootstrap redemptions that native windows are still owed.
+	// Only ArmWindow raises it. No HTTP request can.
+	pending atomic.Int32
+	// rearm lets a developer reload the page. See AllowReloads.
+	rearm atomic.Bool
+	// allowTestBypass is set only by NewTestCoreGate, which exists in test
+	// binaries alone (capability_test.go).
+	allowTestBypass bool
+}
+
+// NewCoreGate mints the capability of this process.
+func NewCoreGate() (*CoreGate, error) {
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return nil, &model.Error{Code: model.ErrUnavailable, Message: "core capability could not be created"}
+	}
+	return &CoreGate{tokenHex: hex.EncodeToString(token[:])}, nil
+}
+
+// ArmWindow allows one bootstrap redemption. The desktop shell calls it just
+// before it creates a native webview window.
+func (g *CoreGate) ArmWindow() { g.pending.Add(1) }
+
+// AllowReloads lets every page load redeem the capability again. It is for
+// development with a reloading dev server and must stay off in normal use: a
+// page load is something a plugin can cause.
+func (g *CoreGate) AllowReloads() { g.rearm.Store(true) }
+
+// redeem takes one pending redemption, if any is left.
+func (g *CoreGate) redeem() bool {
+	if g.rearm.Load() {
+		return true
+	}
+	for {
+		pending := g.pending.Load()
+		if pending <= 0 {
+			return false
+		}
+		if g.pending.CompareAndSwap(pending, pending-1) {
+			return true
+		}
+	}
+}
+
+func refuse(rw http.ResponseWriter, status int, message string) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(map[string]string{"kind": "Error", "message": message})
+}
+
+// Middleware must wrap the asset chain ahead of the Wails runtime transport.
+// It serves the one-time bootstrap, hides the scripts that would hand the
+// Wails runtime to any page script, and lets a runtime call through only with
+// the capability.
+func (g *CoreGate) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		clean := path.Clean("/" + r.URL.Path)
+		switch {
+		case clean == CoreBootstrapPath:
+			if r.Method != http.MethodPost {
+				rw.Header().Set("Allow", http.MethodPost)
+				refuse(rw, http.StatusMethodNotAllowed, "method not allowed")
+				return
+			}
+			if !g.redeem() {
+				refuse(rw, http.StatusForbidden, "core capability was already redeemed")
+				return
+			}
+			rw.Header().Set("Content-Type", "application/json")
+			rw.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(rw).Encode(map[string]string{"token": g.tokenHex})
+		case clean+"/" == internalPrefix || len(clean) > len(internalPrefix) && clean[:len(internalPrefix)] == internalPrefix:
+			http.NotFound(rw, r)
+		case clean == "/wails/runtime.js" || clean == "/wails/transport.js":
+			// Edzet bundles the Wails runtime. Nothing else may load it.
+			http.NotFound(rw, r)
+		case clean == wailsRuntimePath:
+			presented := r.Header.Get(CoreCapabilityHeader)
+			if subtle.ConstantTimeCompare([]byte(presented), []byte(g.tokenHex)) != 1 {
+				refuse(rw, http.StatusForbidden, "this call needs the Edzet core capability")
+				return
+			}
+			next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), coreVerifiedKey{}, g)))
+		default:
+			next.ServeHTTP(rw, r)
+		}
+	})
+}
+
+// WithCore marks a context as coming from Edzet's own frontend. Only the
+// middleware and tests of the refusal path use it.
+func (g *CoreGate) WithCore(ctx context.Context) context.Context {
+	return context.WithValue(ctx, coreVerifiedKey{}, g)
+}
+
+// RequireCore refuses a call that did not come through the gate. Service
+// methods call it first, so they stay closed even if a route around the
+// middleware ever appears.
+func (g *CoreGate) RequireCore(ctx context.Context) error {
+	if g != nil {
+		if g.allowTestBypass {
+			return nil
+		}
+		if ctx != nil {
+			if verified, _ := ctx.Value(coreVerifiedKey{}).(*CoreGate); verified == g {
+				return nil
+			}
+		}
+	}
+	return &model.Error{Code: model.ErrUnauthorized, Message: "this action is reserved for Edzet itself"}
+}
+
+// core is embedded by every desktop service.
+type core struct{ gate *CoreGate }
+
+func (c core) check(ctx context.Context) error { return c.gate.RequireCore(ctx) }

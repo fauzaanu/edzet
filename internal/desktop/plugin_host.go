@@ -1,0 +1,289 @@
+package desktop
+
+import (
+	"context"
+
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+)
+
+// PluginHostService is the only Go surface a plugin's API reaches. Every
+// method takes the session token of the calling plugin instance first. Go
+// takes the plugin's identity and permissions from that session and never
+// from an argument, so a plugin cannot act as another plugin, read another
+// plugin's settings, or write another plugin's document metadata.
+//
+// The calls still arrive through the core-gated Wails transport: Edzet's
+// frontend makes them on the plugin's behalf, and holds the tokens.
+type PluginHostService struct {
+	core
+	plugins   *plugins.Manager
+	workspace *app.Workspace
+}
+
+func NewPluginHostService(gate *CoreGate, manager *plugins.Manager, workspace *app.Workspace) *PluginHostService {
+	return &PluginHostService{core: core{gate}, plugins: manager, workspace: workspace}
+}
+
+// session resolves the calling plugin and checks that its manifest declares
+// at least one of the given permissions. No permissions means any live
+// session will do.
+func (s *PluginHostService) session(ctx context.Context, token string, anyOf ...string) (*plugins.PluginSession, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	session, err := s.plugins.Sessions().Resolve(token)
+	if err != nil {
+		return nil, err
+	}
+	return permitted(session, anyOf)
+}
+
+// stateSession is session for a plugin's own settings, which stay usable for
+// a moment after a disable or reload so deactivate() can save state.
+func (s *PluginHostService) stateSession(ctx context.Context, token string) (*plugins.PluginSession, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	session, err := s.plugins.Sessions().ResolveDraining(token)
+	if err != nil {
+		return nil, err
+	}
+	return permitted(session, []string{"storage"})
+}
+
+func permitted(session *plugins.PluginSession, anyOf []string) (*plugins.PluginSession, error) {
+	if len(anyOf) == 0 {
+		return session, nil
+	}
+	for _, permission := range anyOf {
+		if session.HasPermission(permission) {
+			return session, nil
+		}
+	}
+	return nil, &model.Error{Code: model.ErrUnauthorized,
+		Message: "plugin " + session.PluginID + " needs the \"" + anyOf[0] + "\" permission"}
+}
+
+const (
+	editorRead     = "editor:read"
+	editorWrite    = "editor:write"
+	workspaceRead  = "workspace:read"
+	workspaceWrite = "workspace:write"
+	mediaRead      = "media:read"
+	mediaWrite     = "media:write"
+)
+
+// ---- The plugin's own settings and storage ----
+
+// GetSettings returns the calling plugin's settings in one scope: "global"
+// (the default) or "vault".
+func (s *PluginHostService) GetSettings(ctx context.Context, token, scope string) (map[string]any, error) {
+	session, err := s.stateSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if scope == "" || scope == plugins.ScopeGlobal {
+		return s.plugins.GetSettings(session.PluginID)
+	}
+	return s.plugins.GetScopedSettings(session.PluginID, scope)
+}
+
+// SetSettings replaces the calling plugin's global settings.
+func (s *PluginHostService) SetSettings(ctx context.Context, token string, settings map[string]any) (map[string]any, error) {
+	session, err := s.stateSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return s.plugins.SetSettings(session.PluginID, settings)
+}
+
+// PatchSettings merges keys into one scope of the calling plugin's settings.
+func (s *PluginHostService) PatchSettings(ctx context.Context, token string, patch map[string]any, scope string) (map[string]any, error) {
+	session, err := s.stateSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return s.plugins.PatchSettings(session.PluginID, patch, scope)
+}
+
+func (s *PluginHostService) ResetSettings(ctx context.Context, token, scope string) error {
+	session, err := s.stateSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.plugins.ResetSettings(session.PluginID, scope)
+}
+
+// ---- Document metadata, always under meta.<calling plugin> ----
+
+func (s *PluginHostService) GetDocumentMeta(ctx context.Context, token, docID string) (map[string]any, error) {
+	session, err := s.session(ctx, token, editorRead, workspaceRead)
+	if err != nil {
+		return nil, err
+	}
+	return s.workspace.GetDocumentMeta(ctx, docID, session.PluginID)
+}
+
+func (s *PluginHostService) SetDocumentMeta(ctx context.Context, token, docID string, data map[string]any) (map[string]any, error) {
+	session, err := s.session(ctx, token, editorWrite, workspaceWrite)
+	if err != nil {
+		return nil, err
+	}
+	return s.workspace.SetDocumentMeta(ctx, docID, session.PluginID, data)
+}
+
+// ImportDocument saves what a plugin importer produced. Its metadata lands
+// under the calling plugin's own namespace only.
+func (s *PluginHostService) ImportDocument(ctx context.Context, token, folderID, title, content, kind string, meta map[string]any) (model.Document, error) {
+	session, err := s.session(ctx, token, "ui:chrome", workspaceWrite)
+	if err != nil {
+		return model.Document{}, err
+	}
+	var stamped map[string]any
+	if len(meta) > 0 {
+		stamped = map[string]any{session.PluginID: meta}
+	}
+	return s.workspace.ImportPluginDocument(ctx, folderID, title, content, kind, stamped)
+}
+
+// ---- Documents and folders of the open vault ----
+
+func (s *PluginHostService) GetDocument(ctx context.Context, token, id string) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceRead, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.GetDocument(ctx, id)
+}
+
+func (s *PluginHostService) CreateDocument(ctx context.Context, token string, item model.Document) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.CreateDocument(ctx, item)
+}
+
+func (s *PluginHostService) UpdateDocument(ctx context.Context, token string, item model.Document, version int) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.UpdateDocument(ctx, item, version)
+}
+
+func (s *PluginHostService) DeleteDocument(ctx context.Context, token, id string, version int) (model.WorkspaceChangedEvent, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.WorkspaceChangedEvent{}, err
+	}
+	return s.workspace.DeleteDocument(ctx, id, version)
+}
+
+func (s *PluginHostService) DuplicateDocument(ctx context.Context, token, id string) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.DuplicateDocument(ctx, id)
+}
+
+func (s *PluginHostService) MoveDocument(ctx context.Context, token string, move model.DocumentMove) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.MoveDocument(ctx, move)
+}
+
+func (s *PluginHostService) SearchDocuments(ctx context.Context, token, query string, folderID *string, limit int) ([]model.DocumentMatch, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.SearchDocuments(ctx, query, folderID, limit)
+}
+
+func (s *PluginHostService) ListRevisions(ctx context.Context, token, documentID string) ([]model.Revision, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListRevisions(ctx, documentID)
+}
+
+func (s *PluginHostService) CreateSnapshot(ctx context.Context, token string, request model.SnapshotRequest) (model.Revision, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Revision{}, err
+	}
+	return s.workspace.CreateSnapshot(ctx, request)
+}
+
+func (s *PluginHostService) ListFolders(ctx context.Context, token, projectID string) ([]model.Folder, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListFolders(ctx, projectID, nil)
+}
+
+func (s *PluginHostService) GetFolder(ctx context.Context, token, id string) (model.Folder, error) {
+	if _, err := s.session(ctx, token, workspaceRead, workspaceWrite); err != nil {
+		return model.Folder{}, err
+	}
+	return s.workspace.GetFolder(ctx, id)
+}
+
+func (s *PluginHostService) CreateFolder(ctx context.Context, token string, item model.Folder) (model.Folder, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Folder{}, err
+	}
+	return s.workspace.CreateFolder(ctx, item)
+}
+
+func (s *PluginHostService) UpdateFolder(ctx context.Context, token string, item model.Folder, version int) (model.Folder, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Folder{}, err
+	}
+	return s.workspace.UpdateFolder(ctx, item, version)
+}
+
+func (s *PluginHostService) ListTemplates(ctx context.Context, token string, projectID *string) ([]model.Template, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListTemplates(ctx, projectID)
+}
+
+func (s *PluginHostService) ApplyTemplate(ctx context.Context, token string, request model.TemplateApplication) (model.Document, error) {
+	if _, err := s.session(ctx, token, workspaceWrite); err != nil {
+		return model.Document{}, err
+	}
+	return s.workspace.ApplyTemplate(ctx, request)
+}
+
+func (s *PluginHostService) ListDocumentKinds(ctx context.Context, token string) ([]plugins.DocumentKindSpec, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.plugins.ListDocumentKinds(), nil
+}
+
+// ---- Media in the open vault's assets folder ----
+
+func (s *PluginHostService) ListMedia(ctx context.Context, token string) ([]model.MediaItem, error) {
+	if _, err := s.session(ctx, token, mediaRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListMedia(ctx)
+}
+
+func (s *PluginHostService) ImportMediaBytes(ctx context.Context, token, filename, dataBase64 string) (string, error) {
+	if _, err := s.session(ctx, token, mediaWrite); err != nil {
+		return "", err
+	}
+	return s.workspace.ImportMediaBytes(filename, dataBase64)
+}
+
+// DeleteMedia removes a file that no document uses. A plugin can never force
+// the deletion of referenced media: that takes the user's confirmation, which
+// Edzet's own frontend asks for and then carries out itself.
+func (s *PluginHostService) DeleteMedia(ctx context.Context, token, path string) error {
+	if _, err := s.session(ctx, token, mediaWrite); err != nil {
+		return err
+	}
+	return s.workspace.DeleteMedia(ctx, path, false)
+}

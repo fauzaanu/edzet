@@ -1,5 +1,5 @@
 // The canonical plugin capabilities and which API method needs which one.
-// Pure TypeScript: the runtime and the sandbox host share this table.
+// Pure TypeScript, so the runtime and the Node tests share this table.
 
 export const CANONICAL_PERMISSIONS = [
   'editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',

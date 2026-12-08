@@ -14,6 +14,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as plugins$0 from "../plugins/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 /**
  * AddLocalPlugin links a folder without copying it. An empty path opens the
  * native folder picker, and a cancelled picker returns nil.
@@ -24,6 +28,13 @@ export function AddLocalPlugin(path: string): $CancellablePromise<plugins$0.Plug
 
 export function GetPluginSettings(id: string): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(2882775402, id);
+}
+
+/**
+ * GetSafeMode reports whether Safe Mode is on and why.
+ */
+export function GetSafeMode(): $CancellablePromise<$models.SafeModeStatus> {
+    return $Call.ByID(1691798430);
 }
 
 export function GetScopedPluginSettings(id: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
@@ -38,12 +49,29 @@ export function InstallPluginFromGitHub(repo: string, ref: string): $Cancellable
     return $Call.ByID(2748932959, repo, ref);
 }
 
+/**
+ * IssuePluginSession returns the session token of a plugin instance that is
+ * about to activate. The token goes to PluginHostService with every call the
+ * instance makes, and Go takes the plugin's identity from it alone.
+ */
+export function IssuePluginSession(id: string): $CancellablePromise<string> {
+    return $Call.ByID(4238268756, id);
+}
+
 export function ListDocumentKinds(): $CancellablePromise<plugins$0.DocumentKindSpec[] | null> {
     return $Call.ByID(905435260);
 }
 
 export function ListPlugins(): $CancellablePromise<plugins$0.Plugin[] | null> {
     return $Call.ByID(3319592592);
+}
+
+/**
+ * MarkBootHealthy resets the startup crash guard. The webview calls it once
+ * its plugins have loaded and it has stayed up for a moment.
+ */
+export function MarkBootHealthy(): $CancellablePromise<void> {
+    return $Call.ByID(1236056926);
 }
 
 export function PatchPluginSettings(id: string, patch: { [_ in string]?: any } | null, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
@@ -82,12 +110,26 @@ export function ResolvePluginToolCall(callID: string, resultJSON: string, failur
     return $Call.ByID(843686453, callID, resultJSON, failure);
 }
 
+/**
+ * RevokePluginSession ends the session of an instance that was unloaded.
+ */
+export function RevokePluginSession(token: string): $CancellablePromise<void> {
+    return $Call.ByID(1679542731, token);
+}
+
 export function SetPluginEnabled(id: string, enabled: boolean): $CancellablePromise<plugins$0.Plugin> {
     return $Call.ByID(1589536496, id, enabled);
 }
 
 export function SetPluginSettings(id: string, settings: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(4241219350, id, settings);
+}
+
+/**
+ * SetSafeMode pauses or resumes third-party plugins at once, without a restart.
+ */
+export function SetSafeMode(on: boolean): $CancellablePromise<$models.SafeModeStatus> {
+    return $Call.ByID(160300354, on);
 }
 
 export function SetVaultPluginEnabled(id: string, enabled: boolean | null): $CancellablePromise<plugins$0.Plugin> {

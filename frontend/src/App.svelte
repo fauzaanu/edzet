@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack } from 'svelte'
-  import { X } from '@lucide/svelte'
+  import { ShieldAlert, X } from '@lucide/svelte'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
@@ -22,6 +22,7 @@
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
+  import { coreReady } from './lib/core/capability'
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
   import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
@@ -325,9 +326,14 @@
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
-    const disconnectPlugins = plugins.start()
+    // No plugin code is fetched before this window holds the core capability:
+    // by then its one redemption is spent, so a plugin can never redeem it.
+    let unmounted = false
+    let disconnectPlugins = () => {}
+    void coreReady.then(() => { if (!unmounted) disconnectPlugins = plugins.start() }, () => undefined)
     const disconnectUpdates = updates.start()
     return () => {
+      unmounted = true
       disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
       window.removeEventListener('edzet:command-palette', openPalette)
@@ -336,6 +342,18 @@
       disconnectWorkspace()
     }
   })
+
+  let leavingSafeMode = $state(false)
+  async function exitSafeMode() {
+    leavingSafeMode = true
+    try {
+      await plugins.exitSafeMode()
+    } catch (cause) {
+      console.error('[plugins] could not leave Safe Mode', cause)
+    } finally {
+      leavingSafeMode = false
+    }
+  }
 
   const close = () => {
     panel = null
@@ -540,6 +558,17 @@
       {#key exported}
         <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />
       {/key}
+    {/if}
+    {#if plugins.safeMode.active}
+      <div class="safe-mode" role="status">
+        <ShieldAlert size={15} aria-hidden="true" />
+        <span class="safe-mode-label">Safe Mode</span>
+        <span class="safe-mode-text">
+          {plugins.safeMode.reason === 'crash_guard' ? 'Edzet did not start cleanly twice. Added plugins are paused.' : 'Added plugins are paused.'}
+        </span>
+        <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { pluginsOpen = true }}>Open Plugins</button>
+        <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
+      </div>
     {/if}
     <PluginToasts />
     {#if followOffer && followToast.component}
@@ -793,6 +822,15 @@
     display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, calc(100% - 24px)); padding: 6px 6px 6px 12px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
   .publish-label { font-weight: 600; }
+  .safe-mode { position: absolute; z-index: 5; inset-block-start: 8px; inset-inline-start: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px)); padding: 5px 6px 5px 10px;
+    border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
+  .safe-mode :global(svg) { flex: none; }
+  .safe-mode-label { flex: none; font-weight: 600; }
+  .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .safe-mode button { flex: none; }
+  @media (max-width: 720px) { .safe-mode-text { display: none; } }
+  @media print { .safe-mode { display: none; } }
   .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
   /* DockPanel owns its chrome tone and inner hairline. */

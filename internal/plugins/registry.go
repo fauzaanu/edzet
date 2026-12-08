@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +102,9 @@ type Plugin struct {
 	Skills []string `json:"skills,omitempty"`
 	// Warnings holds non-fatal manifest warnings. It is not persisted.
 	Warnings []string `json:"warnings,omitempty"`
+	// SafeModePaused is true while Safe Mode keeps a third-party plugin from
+	// loading. Its saved enabled state is untouched. It is not persisted.
+	SafeModePaused bool `json:"safeModePaused,omitempty"`
 	// Error reports a manifest or registry record that can no longer be loaded. It is not persisted.
 	Error string `json:"error"`
 }
@@ -160,6 +164,13 @@ type Manager struct {
 	toolTimeout  time.Duration
 	toolsRev     atomic.Int64
 
+	// sessions holds the per-plugin session tokens of loaded plugin instances.
+	sessions *SessionManager
+	// safeMode pauses every plugin that is not built in. See SetSafeMode.
+	safeMode atomic.Bool
+	// registryWarnings holds what load noticed about a record, by plugin id.
+	registryWarnings atomic.Pointer[map[string][]string]
+
 	// Overridable in tests so the clone flow runs against a local bare repo.
 	remoteURL func(owner, repo string) string
 	now       func() time.Time
@@ -167,9 +178,53 @@ type Manager struct {
 
 // NewManager uses dir as the Edzet data directory. onChange may be nil.
 func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
-	return &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
+	m := &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
 		bundled: builtins(), pendingCalls: map[string]chan toolOutcome{}, toolTimeout: toolCallTimeout}
+	m.sessions = NewSessionManager(m.enabled)
+	return m
 }
+
+// Sessions returns the session tokens of loaded plugin instances.
+func (m *Manager) Sessions() *SessionManager { return m.sessions }
+
+// IssueSession creates a session for an enabled plugin. Only Edzet's own
+// frontend may ask for one, just before it activates the plugin.
+func (m *Manager) IssueSession(id string) (*PluginSession, error) {
+	plugin, err := m.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	vault := m.vaultRoot
+	m.mu.RUnlock()
+	return m.sessions.Issue(plugin, vault)
+}
+
+// SetSafeMode pauses or resumes every plugin that is not built in. Saved
+// enablement and settings are left as they are.
+func (m *Manager) SetSafeMode(on bool) {
+	if m.safeMode.Swap(on) == on {
+		return
+	}
+	if on {
+		m.mu.Lock()
+		if m.load() == nil {
+			for _, item := range m.records {
+				if item.Plugin.Source != SourceBundled {
+					m.sessions.RevokePlugin(item.Plugin.ID)
+				}
+			}
+		}
+		for _, plugin := range m.vaultPlugins {
+			m.sessions.RevokePlugin(plugin.ID)
+		}
+		m.mu.Unlock()
+	}
+	m.notify("safe_mode", "")
+}
+
+// SafeMode reports whether third-party plugins are paused.
+func (m *Manager) SafeMode() bool { return m != nil && m.safeMode.Load() }
 
 func failure(code model.ErrorCode, message string) error {
 	return &model.Error{Code: code, Message: message}
@@ -200,6 +255,7 @@ func (m *Manager) load() error {
 		}
 	}
 	m.records = m.records[:0]
+	duplicates := map[string][]string{}
 	for _, item := range file.Plugins {
 		item.Plugin.Error, item.Plugin.Skills, item.Plugin.Warnings = "", nil, nil
 		item.Plugin.VaultScope, item.Plugin.VaultOverride = "", nil
@@ -212,6 +268,9 @@ func (m *Manager) load() error {
 			continue
 		}
 		if m.find(item.Plugin.ID) >= 0 {
+			// The first entry wins. Say so on it instead of dropping the second silently.
+			slog.Warn("duplicate plugin registry entry ignored", "plugin", item.Plugin.ID)
+			duplicates[item.Plugin.ID] = []string{"duplicate registry entry ignored"}
 			continue
 		}
 		if !m.validRecord(item.Plugin) {
@@ -230,6 +289,7 @@ func (m *Manager) load() error {
 				InstalledAt: now, UpdatedAt: now, Revision: 1}})
 		}
 	}
+	m.registryWarnings.Store(&duplicates)
 	m.loaded = true
 	return nil
 }
@@ -254,6 +314,7 @@ func (m *Manager) save() error {
 	for i, item := range m.records {
 		item.Plugin.Error, item.Plugin.Skills, item.Plugin.Warnings = "", nil, nil
 		item.Plugin.VaultScope, item.Plugin.VaultOverride = "", nil
+		item.Plugin.SafeModePaused, item.Plugin.Isolation = false, ""
 		file.Plugins[i] = item
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
@@ -300,6 +361,15 @@ func (m *Manager) notify(operation, id string) {
 	m.manifestMu.Lock()
 	m.manifests = nil
 	m.manifestMu.Unlock()
+	// Code that changed or stopped must lose its session at once.
+	switch operation {
+	case "disable", "remove", "update", "reload", "pending_review":
+		if id == "" {
+			m.sessions.RevokeAll()
+		} else {
+			m.sessions.RevokePlugin(id)
+		}
+	}
 	if m.onChange != nil {
 		m.onChange(ChangedEvent{Operation: operation, PluginID: id})
 	}
@@ -448,6 +518,12 @@ func (m *Manager) view(plugin Plugin) Plugin {
 		plugin.apply(manifest)
 		plugin.Skills = m.shippedSkills(plugin)
 	}
+	// view can run under the registry lock, so the warnings are read without it.
+	if noted := m.registryWarnings.Load(); noted != nil && plugin.VaultScope == "" {
+		if extra := (*noted)[plugin.ID]; len(extra) > 0 {
+			plugin.Warnings = append(slices.Clone(plugin.Warnings), extra...)
+		}
+	}
 	if plugin.Styles == nil {
 		plugin.Styles = []string{}
 	}
@@ -488,6 +564,15 @@ func (m *Manager) effectivePlugin(item record) Plugin {
 			p.Enabled = ov
 		}
 	}
+	return m.safeModeView(p)
+}
+
+// safeModeView pauses a plugin that is not built in while Safe Mode is on.
+func (m *Manager) safeModeView(p Plugin) Plugin {
+	if m.safeMode.Load() && p.Source != SourceBundled && p.Enabled {
+		p.Enabled = false
+		p.SafeModePaused = true
+	}
 	return p
 }
 
@@ -501,7 +586,7 @@ func (m *Manager) effectiveVaultPlugin(p Plugin) Plugin {
 			p.PendingReview = false
 		}
 	}
-	return p
+	return m.safeModeView(p)
 }
 
 // List returns every registered plugin in install order, followed by any
@@ -579,8 +664,8 @@ func (m *Manager) AddLocal(folder string) (Plugin, error) {
 	if err := m.load(); err != nil {
 		return Plugin{}, err
 	}
-	if m.find(manifest.ID) >= 0 {
-		return Plugin{}, failure(model.ErrConflict, "a plugin with id "+manifest.ID+" is already installed")
+	if err := m.idTaken(manifest.ID); err != nil {
+		return Plugin{}, err
 	}
 	now := m.timestamp()
 	plugin := Plugin{Source: SourceLocal, Path: resolved, Enabled: true, InstalledAt: now, UpdatedAt: now, Revision: 1}
@@ -591,6 +676,18 @@ func (m *Manager) AddLocal(folder string) (Plugin, error) {
 	m.notify("add", plugin.ID)
 	plugin.Skills = m.shippedSkills(plugin)
 	return plugin, nil
+}
+
+// idTaken refuses an id that a registered plugin or a plugin of the open
+// vault already uses. The caller holds m.mu.
+func (m *Manager) idTaken(id string) error {
+	if m.find(id) >= 0 {
+		return failure(model.ErrConflict, "a plugin with id "+id+" is already installed")
+	}
+	if m.findVault(id) >= 0 {
+		return failure(model.ErrConflict, "the open folder already has a plugin with id "+id+" in .edzet/plugins")
+	}
+	return nil
 }
 
 func (m *Manager) insert(plugin Plugin) error {
@@ -622,6 +719,23 @@ func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
 		return Plugin{}, err
 	}
 	return m.view(plugin), nil
+}
+
+// reviewRequired is what an MCP client is told when it tries to turn on code
+// the user has not looked at.
+const reviewRequired = "plugin requires explicit user review and confirmation in Plugins Studio before enabling"
+
+// EnableFromMCP turns a plugin on for an MCP client. It refuses a plugin that
+// waits for review, so an AI cannot write code and then run it by itself.
+func (m *Manager) EnableFromMCP(id string) (Plugin, error) {
+	current, err := m.Get(id)
+	if err != nil {
+		return Plugin{}, err
+	}
+	if current.PendingReview {
+		return Plugin{}, failure(model.ErrUnauthorized, reviewRequired)
+	}
+	return m.SetEnabled(id, true)
 }
 
 func (m *Manager) checkDependencies(plugin Plugin) error {

@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { createServer } from 'vite'
+import { hostBridge } from './pluginHarness.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -82,8 +83,15 @@ const handlers = {
     return { cancelled: false, path: '/exports/' + filename, filename }
   },
 }
-globalThis.__edzetCall = (id, args) => {
-  const name = methodNames.get(id)
+// A plugin's own calls arrive with its session token and are answered by the handlers above.
+const host = hostBridge(handlers)
+globalThis.__edzetCall = (id, sent) => {
+  let name, args
+  try {
+    [name, ...args] = host.resolve(methodNames.get(id), sent)
+  } catch (cause) {
+    return Promise.reject(cause)
+  }
   if (!handlers[name]) return Promise.reject(new Error('unstubbed binding ' + name))
   return Promise.resolve().then(() => handlers[name](...args))
 }

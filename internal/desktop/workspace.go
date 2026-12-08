@@ -10,20 +10,27 @@ import (
 )
 
 type WorkspaceService struct {
+	core
 	workspace  *app.Workspace
 	pickFolder func() (string, error)
 	pickFile   func(kind, pattern string) (string, error)
 }
 
-func NewWorkspaceService(workspace *app.Workspace, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace, pickFolder: pickFolder, pickFile: pickFile}
+func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
+	return &WorkspaceService{core: core{gate}, workspace: workspace, pickFolder: pickFolder, pickFile: pickFile}
 }
 
 func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
+	if err := s.check(ctx); err != nil {
+		return model.OpenFolder{}, err
+	}
 	return s.workspace.GetOpenFolder(ctx)
 }
 
 func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.OpenFolder, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	if path == "" {
 		if s.pickFolder == nil {
 			return nil, &model.Error{Code: model.ErrUnavailable, Message: "folder picker is unavailable"}
@@ -39,6 +46,9 @@ func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.
 }
 
 func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
 	pattern := vault.MediaFilter(kind)
 	if pattern == "" {
 		return "", &model.Error{Code: model.ErrValidation, Message: "unsupported media kind"}
@@ -58,6 +68,9 @@ func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, 
 }
 
 func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourcePath string) (*model.Document, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	var expectedVault string
 	if sourcePath == "" {
 		if s.pickFile == nil {
@@ -81,89 +94,152 @@ func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourceP
 }
 
 func (s *WorkspaceService) ImportDocumentBytes(ctx context.Context, folderID, filename, dataBase64 string) (model.Document, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Document{}, err
+	}
 	return s.workspace.ImportDocumentBytes(ctx, folderID, filename, dataBase64)
 }
 
-func (s *WorkspaceService) ImportMediaBytes(filename, dataBase64 string) (string, error) {
+func (s *WorkspaceService) ImportMediaBytes(ctx context.Context, filename, dataBase64 string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
 	return s.workspace.ImportMediaBytes(filename, dataBase64)
 }
 
 // ListMedia lists the files in the open vault's assets folder and the documents that use them.
 func (s *WorkspaceService) ListMedia(ctx context.Context) ([]model.MediaItem, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ListMedia(ctx)
 }
 
 // DeleteMedia removes a file from assets/. Referenced files need force.
 func (s *WorkspaceService) DeleteMedia(ctx context.Context, path string, force bool) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.workspace.DeleteMedia(ctx, path, force)
 }
 
 func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ListRecentFolders(ctx)
 }
 
 // ListFolderCards lists the sidebar's opened folders in order, marking the active one.
 func (s *WorkspaceService) ListFolderCards(ctx context.Context) ([]model.FolderCard, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ListFolderCards(ctx)
 }
 
 // RemoveFolderCard takes a folder off the sidebar list without touching its files.
 func (s *WorkspaceService) RemoveFolderCard(ctx context.Context, path string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
 	return s.workspace.RemoveFolderCard(ctx, path)
 }
 
 func (s *WorkspaceService) RefreshVault(ctx context.Context) (model.WorkspaceChangedEvent, error) {
+	if err := s.check(ctx); err != nil {
+		return model.WorkspaceChangedEvent{}, err
+	}
 	return s.workspace.RefreshVault(ctx)
 }
 
 func (s *WorkspaceService) GetWorkspace(ctx context.Context) (model.Workspace, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Workspace{}, err
+	}
 	return s.workspace.GetWorkspace(ctx)
 }
 
 func (s *WorkspaceService) UpdateProject(ctx context.Context, item model.Project, version int) (model.Project, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Project{}, err
+	}
 	return s.workspace.UpdateProject(ctx, item, version)
 }
 
 func (s *WorkspaceService) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ListFolders(ctx, projectID, parentID)
 }
 
 func (s *WorkspaceService) GetFolder(ctx context.Context, id string) (model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Folder{}, err
+	}
 	return s.workspace.GetFolder(ctx, id)
 }
 
 func (s *WorkspaceService) CreateFolder(ctx context.Context, item model.Folder) (model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Folder{}, err
+	}
 	return s.workspace.CreateFolder(ctx, item)
 }
 
 func (s *WorkspaceService) UpdateFolder(ctx context.Context, item model.Folder, version int) (model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Folder{}, err
+	}
 	return s.workspace.UpdateFolder(ctx, item, version)
 }
 
 func (s *WorkspaceService) DeleteFolder(ctx context.Context, id string, version int) (model.WorkspaceChangedEvent, error) {
+	if err := s.check(ctx); err != nil {
+		return model.WorkspaceChangedEvent{}, err
+	}
 	return s.workspace.DeleteFolder(ctx, id, version)
 }
 
 func (s *WorkspaceService) MoveFolder(ctx context.Context, move model.FolderMove) (model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Folder{}, err
+	}
 	return s.workspace.MoveFolder(ctx, move)
 }
 
 func (s *WorkspaceService) ReorderFolders(ctx context.Context, order model.SiblingOrder) ([]model.Folder, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ReorderFolders(ctx, order)
 }
 
 func (s *WorkspaceService) GetSettings(ctx context.Context) ([]model.Setting, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.GetSettings(ctx)
 }
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, updates []model.SettingUpdate) ([]model.Setting, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.UpdateSettings(ctx, updates)
 }
 
 func (s *WorkspaceService) ListSystemFonts(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
 	return s.workspace.ListSystemFonts(ctx, refresh)
 }
 
 func (s *WorkspaceService) Batch(ctx context.Context, commands []model.Command) (model.WorkspaceChangedEvent, error) {
+	if err := s.check(ctx); err != nil {
+		return model.WorkspaceChangedEvent{}, err
+	}
 	return s.workspace.Batch(ctx, commands)
 }

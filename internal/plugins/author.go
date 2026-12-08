@@ -34,7 +34,7 @@ const (
 const APIReference = `A plugin is an ES module (no build step, no npm imports) with edzet-plugin.json:
 export function activate(api) { /* register everything here */ }
 export function deactivate() { /* optional: only storage/settings work here */ }
-Manifest (edzet-plugin.json): apiVersion (1), minEdzetVersion, id, name, version, description, author, icon (Lucide name), kind ('extension'|'theme'), isolation ('host'|'sandbox'), entry, styles, permissions, dependencies, settingsSchema, documentKinds, theme, headlessTools.
+Manifest (edzet-plugin.json): apiVersion (1), minEdzetVersion, id, name, version, description, author, icon (Lucide name), kind ('extension'|'theme'), entry, styles, permissions, dependencies, settingsSchema, documentKinds, theme, headlessTools.
 Canonical permissions (12, enforced at runtime): editor:read, editor:write, workspace:read, workspace:write, media:read, media:write, ai:tools, ai:hooks, ui:css, ui:chrome, storage, network.
 Review policy: newly installed GitHub, AI-built (unless confirmed), and vault-local (.edzet/plugins/) plugins start disabled with pendingReview: true until the user inspects and enables them.
 api.plugin: { id, name, version, permissions }
@@ -295,8 +295,8 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 	if err := m.load(); err != nil {
 		return Plugin{}, err
 	}
-	if m.find(manifest.ID) >= 0 {
-		return Plugin{}, failure(model.ErrConflict, "a plugin with id "+manifest.ID+" is already installed")
+	if err := m.idTaken(manifest.ID); err != nil {
+		return Plugin{}, err
 	}
 	unavailable := failure(model.ErrUnavailable, "Edzet plugins folder is unavailable")
 	if err := os.MkdirAll(m.pluginsDir(), 0700); err != nil {
@@ -368,8 +368,18 @@ func (m *Manager) Create(input CreateInput) (Plugin, error) {
 
 // WriteFile creates or replaces one source file of a managed plugin and bumps
 // its revision so the webview reloads it. Bundled plugins and linked local
-// folders are refused.
+// folders are refused. It is for edits the user makes in Plugins Studio.
 func (m *Manager) WriteFile(id, name, content string) (Plugin, error) {
+	return m.writeFile(id, name, content, true)
+}
+
+// WriteFileForReview is WriteFile for an MCP client. The plugin is paused and
+// marked for review, so code the user has not seen never reloads live.
+func (m *Manager) WriteFileForReview(id, name, content string) (Plugin, error) {
+	return m.writeFile(id, name, content, false)
+}
+
+func (m *Manager) writeFile(id, name, content string, reviewed bool) (Plugin, error) {
 	if !authorablePath(name) {
 		return Plugin{}, invalid("path must be a relative .js, .mjs, .css, .json or .md file inside the plugin")
 	}
@@ -425,12 +435,17 @@ func (m *Manager) WriteFile(id, name, content string) (Plugin, error) {
 	}
 	plugin.UpdatedAt = m.timestamp()
 	plugin.Revision++
+	operation := "update"
+	if !reviewed {
+		plugin.Enabled, plugin.PendingReview = false, true
+		operation = "pending_review"
+	}
 	m.records[index].Plugin = plugin
 	if err := m.save(); err != nil {
 		m.records[index].Plugin = previous
 		return Plugin{}, err
 	}
-	m.notify("update", id)
+	m.notify(operation, id)
 	return m.view(plugin), nil
 }
 
