@@ -1,26 +1,179 @@
-<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="/style.css"><title>Edzet</title><meta name="description" content="Edzet is an AI-first document studio for Dhivehi (Thaana) and English, powered by Markdown files."></head><body><header class="top"><div class="wrap"><a class="brand" href="/"><span class="logo">E</span>Edzet</a><nav><a href="/#features">Features</a><a href="/docs/">Docs</a><a href="/#download">Download</a><a href="https://github.com/fauzaanu/edzet">GitHub</a></nav></div></header>
-<main><div class="wrap hero"><span class="badge">Version 0.1.0 · alpha</span>
-<h1>Write Dhivehi and English,<br>with AI beside you.</h1>
-<p class="lead">Edzet is an AI-first document studio for Dhivehi (Thaana) and English. Your work stays in plain Markdown <code>.edzet</code> files in folders you choose, and writing works offline.</p>
-<div class="btns"><a class="btn primary" href="#download">Download</a><a class="btn" href="/docs/">Read the docs</a></div>
-<div class="sample"><p dir="auto" lang="dv">ދިވެހި ބަހުން ލިޔުމަށް ތައްޔާރުކުރެވިފައިވާ ސްޓޫޑިއޯއެއް.</p><p dir="auto" lang="en">English and Thaana flow side by side, each in its own direction.</p></div>
-</div>
-<section id="features"><div class="wrap"><h2>Features</h2><div class="grid">
-<div class="card"><h3>Mixed-script writing</h3><p>Thaana runs right to left, English left to right, and mixed paragraphs flow naturally. Uses your installed system fonts.</p></div>
-<div class="card"><h3>Vault folders</h3><p>Open several folders of <code>.edzet</code> files. Full-text search, templates, snapshots, media and import of common formats.</p></div>
-<div class="card"><h3>Style and tone</h3><p>Reusable registers: highest, formal, ordinary and literary, for a workspace or a single document, passed to the AI.</p></div>
-<div class="card"><h3>Inline action slip</h3><p>Draft, Polish, Translate, Grammar, Continue and more, shown as a diff you keep or revert change by change.</p></div>
-<div class="card"><h3>Chat sidebar</h3><p>Uses the Codex, Claude Code or Antigravity CLI you already sign in to, or an OpenRouter key. Edzet ships no model.</p></div>
-<div class="card"><h3>MCP server</h3><p>The workspace is exposed as Model Context Protocol tools. Run <code>edzet mcp</code> from any client.</p></div>
-<div class="card"><h3>Plugins and Agent Skills</h3><p>Plugins Studio with bundled starter plugins, GitHub or local plugins, Build with AI, and <code>SKILL.md</code> skills.</p></div>
-<div class="card"><h3>HTML Design</h3><p>A bundled plugin for publication CSS, an HTML view and designed PDF export.</p></div>
-<div class="card"><h3>Export</h3><p>PDF, DOCX, HTML and Markdown export, plus print.</p></div>
-<div class="card"><h3>Presentations and spreadsheets</h3><p>Slides with themes, notes and slide show; workbooks with formulas, charts and XLSX import and export. Coming in the next release.</p></div>
-<div class="card"><h3>Self-update</h3><p>Verified updates from official GitHub releases, with rollback. You choose when to restart.</p></div>
-</div></div></section>
-<section id="download"><div class="wrap"><h2>Download</h2>
-<p>Builds for macOS (Apple Silicon), Windows (x64, arm64) and Linux (x64, arm64) are published on GitHub, with <code>SHA256SUMS.txt</code>.</p>
-<div class="btns"><a class="btn primary" href="https://github.com/fauzaanu/edzet/releases">Get Edzet from GitHub Releases</a></div>
-<p class="warn"><strong>Alpha software.</strong> Expect bugs and breaking changes, and keep backups of your writing.</p>
-</div></section></main>
-<footer><div class="wrap">Edzet 0.1.0 · alpha · <a href="https://github.com/fauzaanu/edzet">github.com/fauzaanu/edzet</a></div></footer></body></html>
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Edzet — Writing studio for Dhivehi and English</title>
+  <meta name="description" content="Write Dhivehi (Thaana) and English naturally, match the right register, edit with AI in place, and export polished PDFs and Word documents.">
+  <link rel="icon" type="image/png" href="/img/edzet-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/">
+        <img src="/img/edzet-icon.png" width="28" height="28" alt="Edzet logo">
+        <span>Edzet</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="/#features">Features</a>
+        <a href="/docs/">Docs</a>
+        <a href="/#download">Download</a>
+        <a href="https://github.com/fauzaanu/edzet">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <span class="badge">Version 0.1.1 · Alpha</span>
+      <h1>Write Dhivehi and English without fighting your editor.</h1>
+      <p class="lead">Edzet is a desktop writing studio built for Thaana and English. Draft, translate, hit the right register, and export polished PDFs and Word documents—offline or with your AI assistant beside you.</p>
+      <div class="btns">
+        <a class="btn primary" href="#download">Download Edzet</a>
+        <a class="btn" href="/docs/">Read the docs</a>
+      </div>
+
+      <div class="sample" aria-label="Mixed-script writing sample">
+        <p lang="dv" dir="auto">ދިވެހި ބަހާއި އިނގިރޭސި ބަސް އެއް ލިޔުމެއްގައި، ފަސޭހައިން އަދި ރީތިކޮށް ލިޔެލެވޭނެ.</p>
+        <p lang="en" dir="auto">Thaana flows right to left, English flows left to right, and your system fonts render both cleanly.</p>
+      </div>
+
+      <figure class="shot">
+        <img src="/img/editor.png" width="1600" height="1000" alt="A Dhivehi and English document open in Edzet with the Files sidebar on the left">
+      </figure>
+    </div>
+
+    <section id="who">
+      <div class="wrap">
+        <h2>Made for people who write in Dhivehi and English</h2>
+        <p class="section-intro">No more broken right-to-left punctuation, clumsy copy-pasting into chat windows, or wrestling with layout before a deadline.</p>
+        <div class="grid cols-4">
+          <div class="card">
+            <h3>Journalists &amp; editors</h3>
+            <p>Draft, translate, and tighten bilingual stories in one clean canvas without losing your cursor or flow.</p>
+          </div>
+          <div class="card">
+            <h3>Officials &amp; offices</h3>
+            <p>Switch effortlessly between <strong>highest</strong> (<span lang="dv" dir="auto">އެންމެ މާތް</span>) and <strong>formal</strong> (<span lang="dv" dir="auto">މާތް</span>) registers for official letters and reports.</p>
+          </div>
+          <div class="card">
+            <h3>Authors &amp; students</h3>
+            <p>Keep chapters, essays, and research notes organized in folders with reusable templates and full-text search.</p>
+          </div>
+          <div class="card">
+            <h3>Teams &amp; studios</h3>
+            <p>Turn rough drafts into designed PDFs, DOCX files, presentations, and spreadsheets from one workspace.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="features-list">
+          <div class="feature-row">
+            <div class="feature-copy">
+              <p class="eyebrow">Inline editing</p>
+              <h3>Polish, translate, and match the right tone on the page</h3>
+              <p>Highlight a paragraph or press <code>Cmd/Ctrl+K</code> to draft, rewrite, translate, check grammar, or continue writing—without leaving your document.</p>
+              <ul>
+                <li>Review every change as an inline diff and keep or revert each edit individually.</li>
+                <li>Pick a register—<strong>highest</strong>, <strong>formal</strong>, <strong>ordinary</strong>, or <strong>literary</strong>—for your whole workspace or a single document.</li>
+                <li>Uses the Dhivehi and English fonts already installed on your computer.</li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <figure class="shot">
+                <img src="/img/inline-actions.png" width="1600" height="1000" loading="lazy" alt="The inline action slip under a paragraph listing Polish, Grammar, Translate, Continue and Design">
+              </figure>
+            </div>
+          </div>
+
+          <div class="feature-row reverse">
+            <div class="feature-copy">
+              <p class="eyebrow">AI beside you</p>
+              <h3>See exactly where AI is working on your draft</h3>
+              <p>Open the chat sidebar to revise a section, translate a report, or reorganize a folder. While AI edits your open document, the exact paragraphs it touches glow on the page.</p>
+              <ul>
+                <li>Stop any run at any time; your writing is saved before AI touches the page.</li>
+                <li>Bring the AI you already use: Codex, Claude Code, Antigravity, or an OpenRouter key.</li>
+                <li>Everything outside AI—writing, search, templates, and export—works completely offline.</li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <figure class="shot">
+                <img src="/img/chat-ai-glow.png" width="1600" height="1000" loading="lazy" alt="Chat running an edit while the second paragraph glows emerald on the page">
+              </figure>
+            </div>
+          </div>
+
+          <div class="feature-row">
+            <div class="feature-copy">
+              <p class="eyebrow">Calm organization</p>
+              <h3>Your folders, your files, ready to publish</h3>
+              <p>Open the folders you already keep on your machine. Each folder becomes a neat card with recent documents, templates, and revision snapshots you can preview and restore.</p>
+              <ul>
+                <li>Import PDF, Word, RTF, ODT, HTML, or Markdown files and keep images tidy in <code>assets/</code>.</li>
+                <li>Export clean PDF, DOCX, HTML, or Markdown—or print directly with your chosen fonts.</li>
+                <li>Also includes presentations and spreadsheets for decks and data alongside your writing.</li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <figure class="shot">
+                <img src="/img/home.png" width="1600" height="1000" loading="lazy" alt="The Edzet start screen with recent documents, templates and folder cards">
+              </figure>
+            </div>
+          </div>
+
+          <div class="feature-row reverse">
+            <div class="feature-copy">
+              <p class="eyebrow">Design &amp; plugins</p>
+              <h3>Make it look published, and extend it your way</h3>
+              <p>Use the built-in HTML Design plugin to style documents for print and export designed PDFs, or add plugins and Agent Skills tailored to your workflow.</p>
+              <ul>
+                <li>Starter plugins and skills come ready out of the box and can be toggled any time.</li>
+                <li>Install community plugins from GitHub, link a local folder, or press <strong>Build with AI</strong>.</li>
+                <li>Your work stays in portable plain-text Markdown files you own forever.</li>
+              </ul>
+            </div>
+            <div class="feature-media">
+              <figure class="shot">
+                <img src="/img/plugins.png" width="1600" height="1000" loading="lazy" alt="The Plugins view listing the built-in starter plugins">
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="wrap">
+        <div class="download-box">
+          <h2>Download Edzet</h2>
+          <p class="lead">Free, open-source desktop app for macOS, Windows, and Linux.</p>
+          <div class="btns">
+            <a class="btn primary" href="https://github.com/fauzaanu/edzet/releases">Download from GitHub Releases</a>
+            <a class="btn" href="/docs/">Getting started guide</a>
+          </div>
+          <p class="platforms">macOS (Apple Silicon) · Windows (x64, arm64) · Linux (x64, arm64) · Verified with <code>SHA256SUMS.txt</code></p>
+          <p class="warn"><strong>Alpha software:</strong> Edzet is in active alpha. Expect bugs and changes between releases, and keep backups of important writing.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Edzet 0.1.1 · Alpha</span>
+      <div class="links">
+        <a href="/docs/">Docs</a>
+        <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
+        <a href="https://github.com/fauzaanu/edzet">GitHub</a>
+        <a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE">AGPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

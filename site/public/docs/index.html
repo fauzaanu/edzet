@@ -1,30 +1,97 @@
-<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="/style.css"><title>Edzet Docs</title></head><body><header class="top"><div class="wrap"><a class="brand" href="/"><span class="logo">E</span>Edzet</a><nav><a href="/#features">Features</a><a href="/docs/">Docs</a><a href="/#download">Download</a><a href="https://github.com/fauzaanu/edzet">GitHub</a></nav></div></header>
-<main class="wrap docs"><h1>Docs</h1><p class="lead">A short guide to Edzet 0.1.0. The full details live in the <a href="https://github.com/fauzaanu/edzet#readme">README</a>.</p>
-<h2 id="start">Getting started</h2>
-<ol><li>Download the build for your system from <a href="https://github.com/fauzaanu/edzet/releases">GitHub Releases</a> and open it.</li>
-<li>Press <strong>Add folder</strong> in the Files sidebar to open a folder as a vault. Each folder becomes a card; removing a card never deletes files.</li>
-<li>Use a card's <strong>+</strong> to create a document, a folder (one level deep) or import a file.</li>
-<li>Pick your Dhivehi, English and interface fonts in Settings. Edzet bundles no fonts.</li></ol>
-<h2 id="ai">AI setup</h2>
-<p>Edzet does not ship a model. It runs a CLI you are already signed in to, or an OpenRouter API key.</p>
-<ul><li><strong>Codex</strong> via <code>codex app-server</code></li><li><strong>Claude Code</strong> via <code>claude</code></li><li><strong>Antigravity</strong> via <code>agy acp</code></li><li><strong>OpenRouter</strong> with your own key (no workspace tools)</li></ul>
-<p>Choose a model in the ModelPicker in chat or the inline slip. The sidebar footer shows each CLI's quota left. Open the inline slip with <code>Cmd/Ctrl+K</code> or <code>/</code> on an empty line.</p>
-<p class="warn">Coding CLIs run unrestricted: they can run commands, change files and use the network without asking, and text in a document can steer them. Use them only with material you trust.</p>
-<h2 id="mcp">MCP</h2>
-<p>Use Edzet's workspace tools from another MCP client over stdio:</p>
-<pre><code>edzet mcp          # tool search mode: edzet_search_tools + edzet_call_tool
-edzet mcp --full   # list every edzet_* tool</code></pre>
-<h2 id="plugins">Plugins and Skills</h2>
-<p>Plugins are folders with a manifest and a plain JavaScript module, no build step. Install from GitHub, link a local folder, or press <strong>Build with AI</strong> in Plugins Studio. Enable only plugins you trust.</p>
-<p>Skills are <code>SKILL.md</code> files. Bundled skills ship as plugins; write your own in the app data <code>skills/</code> folder or in a vault under <code>.edzet/skills/</code>. The Skills Manager in chat picks which skills stay loaded.</p>
-<h2 id="storage">Storage format</h2>
-<p>Each document is a portable <code>.edzet</code> file: YAML frontmatter with <code>edzet: 1</code>, then a Markdown body. Media lives in the vault's <code>assets/</code> folder. Unknown frontmatter keys are kept.</p>
-<pre><code>---
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Edzet Docs</title>
+  <meta name="description" content="Quick guide to getting started with Edzet: writing in Dhivehi and English, style registers, AI setup, plugins, and files.">
+  <link rel="icon" type="image/png" href="/img/edzet-icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/">
+        <img src="/img/edzet-icon.png" width="28" height="28" alt="Edzet logo">
+        <span>Edzet</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="/#features">Features</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/#download">Download</a>
+        <a href="https://github.com/fauzaanu/edzet">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap docs">
+    <h1>Edzet Docs</h1>
+    <p class="lead">Everything you need to start writing in Edzet 0.1.1. For full technical reference, see the <a href="https://github.com/fauzaanu/edzet#readme">README on GitHub</a>.</p>
+
+    <div class="toc" aria-label="On this page">
+      <a href="#start">Getting started</a>
+      <a href="#writing">Writing &amp; export</a>
+      <a href="#ai">AI setup</a>
+      <a href="#plugins">Plugins &amp; skills</a>
+      <a href="#files">Files &amp; MCP</a>
+    </div>
+
+    <h2 id="start">Getting started</h2>
+    <ol>
+      <li>Download the build for macOS, Windows, or Linux from <a href="https://github.com/fauzaanu/edzet/releases">GitHub Releases</a> and open Edzet.</li>
+      <li>Click <strong>Add folder</strong> in the Files sidebar to open any folder on your computer. Each folder appears as a card; removing a card never deletes your files.</li>
+      <li>Use a card's <strong>+</strong> button to create a document, add a subfolder (one level deep), or import an existing file.</li>
+      <li>Open <strong>Settings</strong> to pick your installed system fonts for Dhivehi, English, and the interface, plus font size and line height. Edzet bundles no fonts.</li>
+    </ol>
+
+    <h2 id="writing">Writing, registers &amp; export</h2>
+    <ul>
+      <li><strong>Natural direction:</strong> Paragraphs and titles automatically follow their script—Thaana runs right to left and English left to right. You can also set Auto, RTL, or LTR per document from the status bar.</li>
+      <li><strong>Style registers:</strong> Create and reuse style profiles for <strong>highest</strong> (<span lang="dv" dir="auto">އެންމެ މާތް</span>), <strong>formal</strong> (<span lang="dv" dir="auto">މާތް</span>), <strong>ordinary</strong> (<span lang="dv" dir="auto">އާދައިގެ</span>), and <strong>literary</strong> registers. Set a default for the workspace or override it per document.</li>
+      <li><strong>Templates &amp; history:</strong> Save any document as a reusable template, search across titles and body text, and preview or restore snapshots when you need an earlier version.</li>
+      <li><strong>Import &amp; export:</strong> Import PDF, DOC, DOCX, RTF, ODT, HTML, Markdown, and plain text. Export to PDF, DOCX, HTML, or Markdown, or print directly. Edzet also includes presentations and spreadsheets.</li>
+    </ul>
+
+    <h2 id="ai">AI setup</h2>
+    <p>Writing, organization, templates, media, plugins, and export all work offline. When you want AI help, Edzet connects to a coding CLI you are already signed in to, or an OpenRouter API key. Edzet does not ship its own model.</p>
+    <ul>
+      <li><strong>Codex</strong> via <code>codex app-server</code> (supports workspace tools and image generation)</li>
+      <li><strong>Claude Code</strong> via <code>claude</code> (supports workspace tools)</li>
+      <li><strong>Antigravity</strong> via <code>agy acp</code> (supports workspace tools)</li>
+      <li><strong>OpenRouter</strong> with your own API key (chat and inline writing without workspace tools)</li>
+    </ul>
+    <p>Key shortcuts: press <code>Cmd/Ctrl+K</code> (or type <code>/</code> on an empty line) to open the inline action slip for Draft, Polish, Translate, Grammar, Continue, or Design. Press <code>Cmd/Ctrl+L</code> to toggle the Chat sidebar. The Files sidebar footer shows each CLI's remaining quota as reported by that CLI.</p>
+    <p class="warn"><strong>Safety note:</strong> Coding CLIs run unrestricted—they can run commands, read or write files your account can access, and use the network without asking. Text in a document can steer a model, so only use coding CLIs with material you trust.</p>
+
+    <h2 id="plugins">Plugins, HTML Design &amp; Agent Skills</h2>
+    <p>Open <strong>Plugins Studio</strong> to toggle bundled plugins, install a plugin from GitHub, link a local folder, or press <strong>Build with AI</strong>. The bundled <strong>HTML Design</strong> plugin adds publication CSS, an HTML preview, and designed PDF export.</p>
+    <p><strong>Agent Skills</strong> are <code>SKILL.md</code> guides that teach AI how to handle specific tasks. Bundled skills ship as plugins, and you can add your own in the app data <code>skills/</code> folder or inside a vault under <code>.edzet/skills/</code>. Use the Skills Manager in Chat to choose which enabled skills stay loaded for each conversation.</p>
+
+    <h2 id="files">Files &amp; MCP</h2>
+    <p>Every document is saved as a portable <code>.edzet</code> file—plain Markdown with YAML frontmatter—inside the folder you chose. Images and other media live in the vault's <code>assets/</code> folder, and unknown frontmatter keys are preserved.</p>
+    <pre><code>---
 edzet: 1
 title: ލިޔުން
 ---
 # ސުރުހީ
 
 Body text in Markdown.</code></pre>
-</main>
-<footer><div class="wrap">Edzet 0.1.0 · alpha · <a href="https://github.com/fauzaanu/edzet">github.com/fauzaanu/edzet</a></div></footer></body></html>
+    <p>To use Edzet's workspace tools from another Model Context Protocol (MCP) client over stdio:</p>
+    <pre><code>edzet mcp          # tool search mode: edzet_search_tools + edzet_call_tool
+edzet mcp --full   # list every edzet_* tool</code></pre>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Edzet 0.1.1 · Alpha</span>
+      <div class="links">
+        <a href="/">Home</a>
+        <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
+        <a href="https://github.com/fauzaanu/edzet">GitHub</a>
+        <a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE">AGPL-3.0</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
