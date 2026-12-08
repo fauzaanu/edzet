@@ -25,6 +25,26 @@ export interface HooksOptions {
   onChange?: () => void
 }
 
+/** The hooks Edzet itself fires. Other names stay usable between plugins. */
+export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
+  'app:ready', 'vault:open', 'vault:close', 'document:beforeOpen', 'document:open', 'document:change', 'document:close',
+  'document:create', 'document:delete', 'document:beforeSave', 'document:afterSave', 'selection:change', 'editor:paste',
+  'editor:drop', 'markdown:beforeRender', 'markdown:afterRender', 'html:css', 'export:before', 'export:after',
+  'media:beforeImport', 'media:afterImport', 'theme:change', 'ai:prompt', 'ai:response', 'ai:runStart', 'ai:toolCall',
+  'ai:chatResponse', 'ai:runEnd',
+])
+
+export interface UnknownHook { owner: string; hook: string; kind: HookKind }
+
+let unknownSink: (info: UnknownHook) => void = info => {
+  console.warn('[plugin ' + info.owner + '] ' + info.kind + ' "' + info.hook + '" is not a hook Edzet fires.')
+}
+
+/** Receives plugin registrations on names Edzet does not fire, usually typos. */
+export function setUnknownHookSink(sink: (info: UnknownHook) => void) {
+  unknownSink = sink
+}
+
 export const defaultPriority = 10
 export const coreOwner = 'core'
 
@@ -155,6 +175,17 @@ export class Hooks {
     return count
   }
 
+  /** The callbacks one plugin has registered, for the Plugin Inspector. */
+  listForPlugin(owner: string): { name: string; kind: HookKind; priority: number }[] {
+    const found: { name: string; kind: HookKind; priority: number }[] = []
+    for (const [table, kind] of [[this.actions, 'action'], [this.filters, 'filter']] as const) {
+      for (const [name, entries] of table) {
+        for (const entry of entries) if (entry.owner === owner) found.push({ name, kind, priority: entry.priority })
+      }
+    }
+    return found
+  }
+
   private add(table: Map<string, Entry[]>, name: string, fn: HookCallback, priority: number, owner: string) {
     if (typeof name !== 'string' || !name.trim()) throw new TypeError('A hook name is required.')
     if (typeof fn !== 'function') throw new TypeError('The callback for ' + name + ' must be a function.')
@@ -168,6 +199,9 @@ export class Hooks {
     while (index > 0 && entries[index - 1].priority > priority) index--
     table.set(name, [...entries.slice(0, index), entry, ...entries.slice(index)])
     this.options.onChange?.()
+    if (owner !== coreOwner && !KNOWN_HOOKS.has(name)) {
+      unknownSink({ owner, hook: name, kind: table === this.actions ? 'action' : 'filter' })
+    }
     return () => { this.remove(table, name, candidate => candidate === entry) }
   }
 

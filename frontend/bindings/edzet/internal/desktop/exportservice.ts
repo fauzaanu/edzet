@@ -14,6 +14,14 @@ export function ExportDocument(request: model$0.ExportRequest): $CancellableProm
 }
 
 /**
+ * ExportDocumentRendered exports with optional publication CSS and pre-rendered
+ * HTML supplied by the webview (e.g. from plugin block renderers / markdown hooks).
+ */
+export function ExportDocumentRendered(request: model$0.ExportRequest, css: string | null, renderedHTML: string): $CancellablePromise<model$0.ExportResult> {
+    return $Call.ByID(2188750239, request, css, renderedHTML);
+}
+
+/**
  * ExportDocumentStyled exports with publication CSS supplied by the webview
  * in place of the saved design. Plugins use it through the html:css filter.
  */
@@ -47,4 +55,13 @@ export function RevealExportedFile(path: string): $CancellablePromise<void> {
  */
 export function SaveCustomExport(filename: string, dataBase64: string): $CancellablePromise<model$0.ExportResult> {
     return $Call.ByID(1930623589, filename, dataBase64);
+}
+
+/**
+ * SaveCustomExportBytes saves base64 binary content (up to 16 MiB) using the
+ * provided defaultName and extension through the native save dialog, returning
+ * the written file path (or empty string if cancelled).
+ */
+export function SaveCustomExportBytes(defaultName: string, ext: string, base64Data: string): $CancellablePromise<string> {
+    return $Call.ByID(1602340228, defaultName, ext, base64Data);
 }

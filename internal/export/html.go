@@ -3,6 +3,7 @@ package export
 import (
 	"bytes"
 	"html/template"
+	"strings"
 )
 
 var page = template.Must(template.New("document").Parse(`<!doctype html>
@@ -50,8 +51,8 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 <body><main class="{{.Variant}}">
 <header>{{if .Title}}<h1{{if .AutoDirection}} dir="auto"{{end}}>{{.Title}}</h1>{{end}}
 {{if .Metadata}}<dl>{{range .Metadata}}<dt>{{.Label}}</dt><dd{{if $.AutoDirection}} dir="auto"{{end}}>{{.Text}}</dd>{{end}}</dl>{{end}}</header>
-{{range .Blocks}}{{if .Heading}}<h2{{if $.AutoDirection}} dir="auto"{{end}}>{{.Text}}</h2>{{else if .Closing}}<p{{if $.AutoDirection}} dir="auto"{{end}} class="closing">{{.Text}}</p>{{else}}{{.HTML}}{{end}}
-{{end}}</main></body>
+{{if .PreRenderedHTML}}{{.PreRenderedHTML}}{{else}}{{range .Blocks}}{{if .Heading}}<h2{{if $.AutoDirection}} dir="auto"{{end}}>{{.Text}}</h2>{{else if .Closing}}<p{{if $.AutoDirection}} dir="auto"{{end}} class="closing">{{.Text}}</p>{{else}}{{.HTML}}{{end}}
+{{end}}{{end}}</main></body>
 </html>
 `))
 
@@ -74,25 +75,30 @@ func HTML(d Document) ([]byte, error) {
 	}
 	data := struct {
 		Document
-		Blocks      []htmlBlock
-		CustomCSS   template.CSS
-		WritingFont template.CSS
+		Blocks          []htmlBlock
+		PreRenderedHTML template.HTML
+		CustomCSS       template.CSS
+		WritingFont     template.CSS
 	}{
 		Document:    d,
 		Blocks:      make([]htmlBlock, 0, len(d.Blocks)),
 		CustomCSS:   template.CSS(css),
 		WritingFont: template.CSS(d.Typography.Stack()),
 	}
-	for _, block := range d.Blocks {
-		entry := htmlBlock{Block: block}
-		if block.Heading == 0 && !block.Closing {
-			var err error
-			entry.HTML, err = markdownHTML(markdownRenderer, block.Text)
-			if err != nil {
-				return nil, err
+	if strings.TrimSpace(d.RenderedHTML) != "" {
+		data.PreRenderedHTML = template.HTML(SanitizeHTML(d.RenderedHTML))
+	} else {
+		for _, block := range d.Blocks {
+			entry := htmlBlock{Block: block}
+			if block.Heading == 0 && !block.Closing {
+				var err error
+				entry.HTML, err = markdownHTML(markdownRenderer, block.Text)
+				if err != nil {
+					return nil, err
+				}
 			}
+			data.Blocks = append(data.Blocks, entry)
 		}
-		data.Blocks = append(data.Blocks, entry)
 	}
 	var out bytes.Buffer
 	err := page.Execute(&out, data)

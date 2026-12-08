@@ -86,6 +86,16 @@ test('HTML Design is offered only while its plugin is on', () => {
   assert.equal(ids(options({ kind: 'line', text: '', query: 'des' })).includes('design'), false)
 })
 
+test('HTML Design reaches the slip as its plugin inline action, not a built-in option', () => {
+  const design = { key: 'html-design:inline:design', pluginId: 'html-design', id: 'design', label: 'Design',
+    hint: 'Open HTML Design', icon: 'Palette', scope: 'both', supportsRegister: false, run: () => null }
+  const found = options({ pluginActions: [design] }).filter(option => option.label === 'Design')
+  assert.deepEqual(found.map(option => [option.id, option.kind]), [['html-design:inline:design', 'plugin']])
+  const line = options({ kind: 'line', text: '', query: 'des', pluginActions: [design] })
+  assert.deepEqual(line.filter(option => option.label === 'Design').map(option => option.id), ['html-design:inline:design'])
+  assert.equal(options({ pluginActions: [] }).some(option => option.label === 'Design'), false)
+})
+
 test('each action maps to an existing read-only inline action', () => {
   assert.deepEqual(verbRequest('polish', 'paragraph', ''), { action: 'polish', instruction: '' })
   assert.deepEqual(verbRequest('grammar', 'selection', '', 'Use a formal tone.'), { action: 'grammar', instruction: 'Use a formal tone.' })

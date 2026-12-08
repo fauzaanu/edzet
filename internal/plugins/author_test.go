@@ -155,7 +155,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(manager.pluginsDir(), "word-goal")
-	if plugin.Source != SourceCustom || plugin.Path != folder || !plugin.Enabled || plugin.Name != "Word Goal" ||
+	if plugin.Source != SourceCustom || plugin.Path != folder || plugin.Enabled || !plugin.PendingReview || plugin.Name != "Word Goal" ||
 		plugin.Version != "1.0.0" || plugin.Revision != 1 || !reflect.DeepEqual(plugin.Styles, []string{"styles.css"}) {
 		t.Fatalf("created plugin: %+v", plugin)
 	}
@@ -177,12 +177,15 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 		t.Fatalf("files: %v", names)
 	}
 
-	// Duplicates and leftover folders are refused, and invalid input writes nothing.
+	// Active duplicates are refused, untracked leftover folders are safely replaced,
+	// and invalid input writes nothing.
 	wantCode(t, ignore(manager.Create(CreateInput{ID: "word-goal", Name: "Again", EntryCode: authoredEntry})), model.ErrConflict)
 	if err := os.Mkdir(filepath.Join(manager.pluginsDir(), "leftover"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, ignore(manager.Create(CreateInput{ID: "leftover", Name: "Leftover", EntryCode: authoredEntry})), model.ErrConflict)
+	if _, err := manager.Create(CreateInput{ID: "leftover", Name: "Leftover", EntryCode: authoredEntry}); err != nil {
+		t.Fatalf("leftover folder should be safely replaced: %v", err)
+	}
 	for name, input := range map[string]CreateInput{
 		"traversal id": {ID: "../escape", Name: "x", EntryCode: authoredEntry},
 		"uppercase id": {ID: "Escape", Name: "x", EntryCode: authoredEntry},
@@ -282,7 +285,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 	for _, event := range *events {
 		operations = append(operations, event.Operation+":"+event.PluginID)
 	}
-	want := "create:word-goal update:word-goal update:word-goal add:hello-world reload:word-goal reload: remove:word-goal"
+	want := "create:word-goal create:leftover update:word-goal update:word-goal add:hello-world reload:word-goal reload: remove:word-goal"
 	if got := strings.Join(operations, " "); got != want {
 		t.Fatalf("change events: %s", got)
 	}

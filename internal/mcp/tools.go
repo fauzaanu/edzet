@@ -186,6 +186,22 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "documents", "delete_document", "Delete a document at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.VersionedID) (app.WorkspaceChangedEvent, error) {
 		return w.DeleteDocument(ctx, in.ID, in.Version)
 	})
+	tool(cat, "documents", "get_document_meta", "Read namespaced YAML frontmatter metadata stored under meta.<namespace> for a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		DocumentID string `json:"documentId"`
+		Namespace  string `json:"namespace"`
+	}) (map[string]any, error) {
+		return w.GetDocumentMeta(ctx, in.DocumentID, in.Namespace)
+	})
+	tool(cat, "documents", "set_document_meta", "Update namespaced YAML frontmatter metadata stored under meta.<namespace> for a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		DocumentID string         `json:"documentId"`
+		Namespace  string         `json:"namespace"`
+		Data       map[string]any `json:"data"`
+	}) (map[string]any, error) {
+		return w.SetDocumentMeta(ctx, in.DocumentID, in.Namespace, in.Data)
+	})
+	tool(cat, "documents", "list_document_kinds", "List built-in document kinds and any custom document kinds contributed by enabled plugins.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.DocumentKindSpec], error) {
+		return page[plugins.DocumentKindSpec]{Items: w.ListDocumentKinds()}, nil
+	})
 
 	registerDesignTools(cat, w)
 	registerPresentationTools(cat, w, e)
@@ -352,16 +368,17 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return pluginFileContent{ID: in.ID, Path: in.Path, Content: content}, err
 	})
 	tool(cat, "plugins", "create_plugin", "Create a custom Edzet plugin in the managed plugins folder. It loads in the open desktop app at once unless enable is false. Read the plugin-builder skill for the full Plugins 2.0 API.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
-		ID          string `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
-		Name        string `json:"name"`
-		Description string `json:"description,omitempty"`
-		Version     string `json:"version,omitempty" jsonschema:"Defaults to 1.0.0"`
-		EntryCode   string `json:"entryCode" jsonschema:"The JavaScript ES module saved as index.js. It must export activate(api)"`
-		StylesCSS   string `json:"stylesCss,omitempty" jsonschema:"Optional CSS saved as styles.css and loaded with the plugin"`
-		Enable      *bool  `json:"enable,omitempty" jsonschema:"Whether the plugin starts enabled. Defaults to true"`
+		ID          string   `json:"id" jsonschema:"Lowercase letters, digits, hyphens or underscores, such as word-goal"`
+		Name        string   `json:"name"`
+		Description string   `json:"description,omitempty"`
+		Version     string   `json:"version,omitempty" jsonschema:"Defaults to 1.0.0"`
+		EntryCode   string   `json:"entryCode" jsonschema:"The JavaScript ES module saved as index.js. It must export activate(api)"`
+		StylesCSS   string   `json:"stylesCss,omitempty" jsonschema:"Optional CSS saved as styles.css and loaded with the plugin"`
+		Permissions []string `json:"permissions,omitempty" jsonschema:"Optional list of canonical permission strings for the manifest"`
+		Enable      *bool    `json:"enable,omitempty" jsonschema:"Whether the plugin starts enabled. Defaults to true"`
 	}) (plugins.Plugin, error) {
 		return p.Create(plugins.CreateInput{ID: in.ID, Name: in.Name, Description: in.Description, Version: in.Version,
-			Author: "AI chat", EntryCode: in.EntryCode, StylesCSS: in.StylesCSS, Enabled: in.Enable == nil || *in.Enable})
+			Author: "AI chat", EntryCode: in.EntryCode, StylesCSS: in.StylesCSS, Permissions: in.Permissions, Enabled: in.Enable == nil || *in.Enable})
 	})
 	tool(cat, "plugins", "update_plugin_file", "Create or replace one file of a custom or GitHub plugin, then reload it in the desktop app. Built-in plugins and linked local folders are refused.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		pluginFileInput
@@ -376,14 +393,36 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return operationResult{OK: err == nil}, err
 	})
 	tool(cat, "plugins", "list_plugin_tools", "List the tools that enabled plugins expose, with their input schemas. Run one with edzet_call_plugin_tool.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (page[plugins.Tool], error) {
-		return page[plugins.Tool]{Items: p.Tools()}, nil
+		return page[plugins.Tool]{Items: p.AllTools()}, nil
 	})
-	tool(cat, "plugins", "call_plugin_tool", "Run a tool of an enabled plugin in the open desktop app and return its JSON result.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "plugins", "call_plugin_tool", "Run a tool of an enabled plugin (headless or in the open desktop app) and return its JSON result.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		PluginID  string         `json:"pluginId"`
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments,omitempty" jsonschema:"Arguments that match the tool's input schema"`
 	}) (pluginToolResult, error) {
-		result, err := p.CallTool(ctx, in.PluginID, in.Name, in.Arguments)
+		args := in.Arguments
+		if args == nil {
+			args = map[string]any{}
+		}
+		for _, pt := range p.AllTools() {
+			if pt.PluginID == in.PluginID && pt.Name == in.Name {
+				if err := plugins.ValidateToolInput(pt.InputSchema, args); err != nil {
+					return pluginToolResult{}, &model.Error{Code: model.ErrValidation, Message: err.Error()}
+				}
+				break
+			}
+		}
+		if rawJSON, handled, err := p.ExecuteHeadlessTool(ctx, in.PluginID, in.Name, args, w); handled {
+			if err != nil {
+				return pluginToolResult{}, err
+			}
+			var decoded any
+			if err := json.Unmarshal([]byte(rawJSON), &decoded); err != nil {
+				decoded = rawJSON
+			}
+			return pluginToolResult{PluginID: in.PluginID, Name: in.Name, Result: decoded}, nil
+		}
+		result, err := p.CallTool(ctx, in.PluginID, in.Name, args)
 		return pluginToolResult{PluginID: in.PluginID, Name: in.Name, Result: result}, err
 	})
 

@@ -33,9 +33,11 @@
   import { imageProviders, providers, type HarnessId } from '../ai/providers'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
-  import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { translationLanguages, t } from '../i18n.svelte'
-  import { hooks } from '../plugins/core.svelte'
+  import { hooks, pluginDocument } from '../plugins/core.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { plugins, type InlineActionEntry } from '../plugins/runtime.svelte'
+  import type { InlineActionContext } from '../plugins/types'
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
@@ -46,7 +48,7 @@
   } from './inlineActions'
   import { addsInstructions, registers, tone } from './registers'
 
-  let { documentId, target, body, blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, ondesign, onblock, onreopen }: {
+  let { documentId, target, body, blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
     documentId: string
     target: SlipTarget
     /** The current document text. */
@@ -62,7 +64,13 @@
   } = $props()
 
   type Mode = 'ask' | 'thinking' | 'review' | 'preview' | 'none' | 'error'
-  type Job = { verb: Verb; label: string; instruction: string; language: string; register: string; action: InlineActionName; prompt: string }
+  type Job = {
+    verb: Verb; label: string; instruction: string; language: string; register: string; action: InlineActionName; prompt: string
+    /** The plugin action this job runs, if any. */
+    plugin?: InlineActionEntry
+    /** The plugin produces the result itself, without an AI run. */
+    local?: boolean
+  }
 
   const id = $props.id()
   let root: HTMLElement
@@ -82,6 +90,8 @@
   let proposed = $state('')
   let refine = $state('')
   let request: InlineRequest | undefined
+  let localAbort: AbortController | undefined
+  let localContext: InlineActionContext | undefined
   let settledRun = ''
   // Stopping or restarting abandons a start that is still in flight.
   let attempt = 0
@@ -100,9 +110,10 @@
     return others.length > 1 || index < 0 ? others[(index + 1) % others.length] : undefined
   })
   const options = $derived(prompting ? [] : actionOptions({
-    query, kind: target.kind, text: target.scope.text, last, design: htmlDesign.enabled && !!ondesign,
+    query, kind: target.kind, text: target.scope.text, last, design: false,
     image: imageProviders.some(item => assistant.imageAvailable(item.id)) || !assistant.harnesses,
     languages: translationLanguages, blocks,
+    pluginActions: plugins.inlineActions.filter(entry => plugins.isVisible(entry)),
   }))
   const current = $derived(Math.min(active, options.length - 1))
   const registerChoice = $derived.by(() => {
@@ -121,7 +132,7 @@
   const kept = $derived(review ? review.kept.filter(Boolean).length : 0)
   const thoughts = $derived(run?.activity.filter(item => item.kind === 'thinking').slice(-4) ?? [])
   const calls = $derived(run?.activity.filter(item => item.kind === 'mcp') ?? [])
-  const status = $derived(thoughts.length ? '' : run?.text ? t('writing') : t('waitingProvider'))
+  const status = $derived(job?.local ? 'Running ' + job.label : thoughts.length ? '' : run?.text ? t('writing') : t('waitingProvider'))
 
   $effect(() => { busy = mode !== 'ask' })
 
@@ -149,6 +160,7 @@
 
   onMount(() => () => {
     disposed = true
+    localAbort?.abort()
     if (runId) assistant.discardInline(runId)
     if (paused) editor.resumeAfterInline()
   })
@@ -162,6 +174,7 @@
     if (option.kind === 'again') return Repeat
     if (option.kind === 'design') return Palette
     if (option.kind === 'block') return blocks.find(block => block.token === option.token)?.icon
+    if (option.kind === 'plugin') return resolvePluginIcon(option.icon)
     return { polish: Sparkles, grammar: SpellCheck, translate: Languages, continue: ArrowRight, ask: MessageCircle,
       insert: TextCursorInput, draft: Plus, image: ImagePlus }[option.verb!]
   }
@@ -170,9 +183,9 @@
     const option = options[index]
     if (!option) return
     if (option.kind === 'block') return onblock(option.token!)
-    if (option.kind === 'design') {
-      onclose(false, false)
-      ondesign?.()
+    if (option.kind === 'plugin') {
+      const entry = plugins.inlineActions.find(item => item.key === option.id)
+      if (entry) runPlugin(entry, query.trim())
       return
     }
     const verb = option.verb!
@@ -192,6 +205,68 @@
     last = { verb, label, instruction, language }
     request = undefined
     void start()
+  }
+
+  /** Runs a plugin inline action: its own `run`, or an AI run with the plugin's prompt. */
+  function runPlugin(entry: InlineActionEntry, instruction: string) {
+    const style = entry.supportsRegister === false || target.kind === 'line' ? null : registerChoice
+    const line = target.kind === 'line'
+    const built = verbRequest(line ? 'draft' : 'ask', target.kind, instruction, style?.instruction ?? '')
+    job = { verb: line ? 'draft' : 'ask', label: entry.label, instruction, language: '', register: style?.label ?? '',
+      action: line ? 'insert' : 'rewrite', prompt: built.instruction, plugin: entry, local: !!entry.run }
+    request = undefined
+    if (entry.run) void startLocal()
+    else void start()
+  }
+
+  function pluginContext(task: Job): InlineActionContext {
+    const document = editor.draft?.document
+    const inserts = task.action === 'insert'
+    return {
+      text: inserts ? '' : target.scope.text,
+      selection: inserts ? { start: target.caret, end: target.caret, text: '' } : { ...target.scope },
+      document: document ? pluginDocument(document) : null,
+      instruction: task.instruction,
+      register: task.register,
+    }
+  }
+
+  async function startLocal() {
+    const task = job
+    if (!task?.plugin || applying) return
+    const mine = ++attempt
+    const abandoned = () => disposed || mine !== attempt
+    resetRun()
+    localAbort?.abort()
+    const controller = new AbortController()
+    localAbort = controller
+    mode = 'thinking'
+    starting = true
+    usedHarness = undefined
+    const document = editor.draft?.document
+    if (!document || document.id !== documentId || document.body.replace(/\r\n?/g, '\n') !== target.source) {
+      starting = false
+      return fail('Text changed', 'This text was edited, so nothing was run. Run it again on the current text.', true)
+    }
+    const context = { ...pluginContext(task), signal: controller.signal }
+    try {
+      const result: unknown = await plugins.runInlineAction(task.plugin, context)
+      if (abandoned() || controller.signal.aborted) return
+      const text = typeof result === 'string' ? result
+        : result && typeof result === 'object' && typeof (result as { text?: unknown }).text === 'string'
+          ? (result as { text: string }).text : null
+      if (text === null) {
+        // Actions such as opening a view finish on their own.
+        onclose(false, false)
+        return
+      }
+      localContext = context
+      showResult(task, text.replace(/\r\n?/g, '\n').trim())
+    } catch (cause) {
+      if (!abandoned() && !controller.signal.aborted) fail('Run failed', errorMessage(cause))
+    } finally {
+      if (mine === attempt) starting = false
+    }
   }
 
   function resetRun() {
@@ -251,6 +326,7 @@
         harness: chosen,
         model: chosenModel,
         effort: forImage ? '' : modelPicker.effortFor(chosen, chosenModel),
+        ...(task.plugin ? plugins.inlineRequestFields(task.plugin) : {}),
       }
       const started = await assistant.startInline(request)
       if (abandoned()) return assistant.discardInline(started)
@@ -282,8 +358,13 @@
       if (typeof filtered === 'string' && filtered.trim()) output = filtered
     }
     output = output.replace(/\r\n?/g, '\n').trim()
+    showResult(task, output)
+  }
+
+  /** Shows a finished result for review. Nothing is applied until the user confirms. */
+  function showResult(task: Job, output: string) {
     if (!output) {
-      return fail('No usable response', (provider?.label ?? 'The AI') +
+      return fail('No usable response', (task.local ? task.label : provider?.label ?? 'The AI') +
         ' returned an empty reply. Your text is unchanged and your request is kept.')
     }
     if (task.action === 'insert' || task.action === 'imagine') {
@@ -308,6 +389,8 @@
   }
 
   function backToAsk() {
+    localAbort?.abort()
+    localAbort = undefined
     const instruction = job && (job.verb === 'ask' || job.verb === 'insert') ? job.instruction : ''
     const prompted = job && (job.verb === 'draft' || job.verb === 'image') ? job.verb : null
     const kept = job?.instruction ?? ''
@@ -321,17 +404,19 @@
   }
 
   function stop() {
+    if (job?.local) return backToAsk()
     if (runId && run && activeRun(run.status)) void assistant.stop(runId)
     else backToAsk()
   }
 
   function retry() {
     if (failure?.stale || body !== target.source) return onreopen(job?.instruction ?? '')
-    void start()
+    if (job?.local) void startLocal()
+    else void start()
   }
 
   function swap() {
-    if (!nextProvider) return
+    if (!nextProvider || job?.local) return
     harnessChoice = nextProvider.id
     void start()
   }
@@ -341,13 +426,15 @@
     const instruction = refine.trim()
     if (!instruction || !job) return
     refine = ''
+    if (job.plugin) return runPlugin(job.plugin, instruction)
     if (job.action === 'insert') launch(job.verb === 'continue' ? 'draft' : job.verb, verbLabels[job.verb === 'continue' ? 'draft' : job.verb], instruction, '')
     else if (job.action === 'imagine') launch('image', verbLabels.image, instruction, '')
     else launch('ask', verbLabels.ask, instruction, '')
   }
 
   async function apply() {
-    if (applying || !request || !runId || (mode !== 'review' && mode !== 'preview')) return
+    const local = !!job?.local
+    if (applying || (!local && (!request || !runId)) || (mode !== 'review' && mode !== 'preview')) return
     if (body !== target.source) {
       return fail('Text changed', 'This text was edited after the review, so nothing was applied. Run it again on the current text.', true)
     }
@@ -362,7 +449,9 @@
       text = padding.before + proposed.trim() + padding.after
     }
     if (!text.trim()) return
-    const { version } = request.target
+    const task = job
+    if (local && task) return applyLocal(task, text)
+    const { version } = request!.target
     applying = true
     try {
       const applied = await editor.applyInline(document => {
@@ -370,10 +459,32 @@
         return ai.ApplyInlineAction({ runId, text, replaceBody: false })
       })
       if (disposed) return
+      if (applied && task?.plugin) {
+        plugins.applyInlineAction(task.plugin, text, localContext ?? pluginContext(task))
+      }
       if (applied) onclose(true, true)
       else fail('Not applied', editor.error || t('inlinePreviewChanged'), true)
     } catch (cause) {
       if (!disposed) fail('Not applied', errorMessage(cause))
+    } finally {
+      applying = false
+    }
+  }
+
+  /** Applies a plugin's own result against the exact text the user reviewed. */
+  async function applyLocal(task: Job, text: string) {
+    const document = editor.draft?.document
+    if (!document || document.id !== documentId || document.body.replace(/\r\n?/g, '\n') !== target.source || editor.locked) {
+      return fail('Text changed', 'This text was edited after the review, so nothing was applied. Run it again on the current text.', true)
+    }
+    const inserts = task.action === 'insert'
+    const from = inserts ? target.caret : target.scope.start
+    const to = inserts ? target.caret : target.scope.end
+    applying = true
+    try {
+      editor.editDocument({ body: target.source.slice(0, from) + text + target.source.slice(to) })
+      plugins.applyInlineAction(task.plugin!, text, localContext ?? pluginContext(task))
+      if (!disposed) onclose(true, true)
     } finally {
       applying = false
     }

@@ -14,6 +14,7 @@ import (
 
 	"edzet/internal/legacy"
 	"edzet/internal/model"
+	"edzet/internal/plugins"
 	"edzet/internal/store"
 	"edzet/internal/vault"
 	"github.com/google/uuid"
@@ -71,10 +72,15 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	}
 	event := change("open_folder")
 	publish := false
+	var notifyVault string
+	var notifyFn func(string)
 	w.vaultMu.Lock()
 	defer func() {
 		w.vaultMu.Unlock()
 		if publish {
+			if notifyFn != nil {
+				notifyFn(notifyVault)
+			}
 			w.emit(event)
 		}
 	}()
@@ -183,9 +189,59 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	w.snapshot = nil
 	w.opened = opened.Path
 	w.activeProject = opened.Workspace.ID
+	notifyVault = opened.Path
+	notifyFn = w.onVaultChange
 	event.project(w.activeProject)
 	publish = true
 	return opened, nil
+}
+
+// SetOnVaultChange registers a callback invoked whenever the active vault
+// folder is opened or switched.
+func (w *Workspace) SetOnVaultChange(fn func(vaultRoot string)) {
+	w.vaultMu.Lock()
+	w.onVaultChange = fn
+	w.vaultMu.Unlock()
+}
+
+// SetPluginDocumentKinds registers a provider of document kinds contributed by
+// enabled plugins.
+func (w *Workspace) SetPluginDocumentKinds(fn func() []plugins.DocumentKindSpec) {
+	w.vaultMu.Lock()
+	w.pluginKinds = fn
+	w.vaultMu.Unlock()
+}
+
+// ListDocumentKinds returns the built-in document kinds followed by any
+// deduplicated kinds contributed by enabled plugins.
+func (w *Workspace) ListDocumentKinds() []plugins.DocumentKindSpec {
+	builtins := []plugins.DocumentKindSpec{
+		{ID: string(model.DocumentNote), Label: "Note", Icon: "FileText"},
+		{ID: string(model.DocumentArticle), Label: "Article", Icon: "Newspaper"},
+		{ID: string(model.DocumentEssay), Label: "Essay", Icon: "BookOpen"},
+		{ID: string(model.DocumentStory), Label: "Story", Icon: "Feather"},
+		{ID: string(model.DocumentLetter), Label: "Letter", Icon: "Mail"},
+	}
+	seen := make(map[string]bool, len(builtins))
+	for _, b := range builtins {
+		seen[b.ID] = true
+	}
+	w.vaultMu.Lock()
+	fn := w.pluginKinds
+	w.vaultMu.Unlock()
+	if fn == nil {
+		return builtins
+	}
+	for _, spec := range fn() {
+		id := strings.ToLower(strings.TrimSpace(spec.ID))
+		if id == "" || seen[id] || !model.IsValidDocumentKind(id) {
+			continue
+		}
+		seen[id] = true
+		spec.ID = id
+		builtins = append(builtins, spec)
+	}
+	return builtins
 }
 
 func (w *Workspace) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
@@ -460,10 +516,9 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 		} else {
 			row := model.Document{Record: model.Record{ID: old.ID, CreatedAt: item.File.String("created"), UpdatedAt: item.File.String("updated")},
 				ProjectID: project, FolderID: parent, Title: item.File.Title(item.Path), Body: item.File.Body,
-				Kind: model.DocumentKind(item.File.String("kind")), StyleID: optionalString(item.File.String("style_id")),
+				Kind: model.NormalizeDocumentKind(item.File.String("kind")), StyleID: optionalString(item.File.String("style_id")),
 				CustomTypeID: optionalString(item.File.String("custom_type_id")), HTMLCSS: css, Direction: direction}
 			switch row.Kind {
-			case model.DocumentLetter, model.DocumentStory, model.DocumentArticle, model.DocumentEssay, model.DocumentKindCustom:
 			case model.DocumentPresentation:
 				body, err := presentationBody(item.File)
 				if err != nil {
@@ -474,8 +529,6 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 				if row.Body, err = workbookFromFile(item.File); err != nil {
 					return fmt.Errorf("%s: %w", item.Path, err)
 				}
-			default:
-				row.Kind = model.DocumentNote
 			}
 			if old.ID != "" {
 				row.Version = 1 // identifies an existing indexed row

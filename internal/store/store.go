@@ -45,8 +45,11 @@ var documentDirectionMigration string
 //go:embed migrations/009_document_kinds.sql
 var documentKindsMigration string
 
+//go:embed migrations/010_extensible_kinds.sql
+var extensibleKindsMigration string
+
 const (
-	schemaVersion = 10
+	schemaVersion = 11
 	databaseName  = "workspace.sqlite"
 )
 
@@ -286,6 +289,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, migration); err != nil {
 				return err
 			}
+		}
+		fallthrough
+	case 10:
+		if _, err := tx.ExecContext(ctx, extensibleKindsMigration); err != nil {
+			return err
 		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)

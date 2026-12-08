@@ -18,3 +18,24 @@ export function onPluginsChanged(listener: (change: PluginsChange) => void) {
 export function onPluginToolCall(listener: (call: PluginToolCall) => void) {
   return Events.On('plugins:tool_call', event => listener(event.data as PluginToolCall))
 }
+
+export type {
+  CommitSummary, DocumentKindSpec, HeadlessToolSpec, PluginDetail, PluginFile, SettingField, SettingOption, ThemeSpec, UpdatePreview,
+} from '../../../bindings/edzet/internal/plugins/models'
+
+export type SettingsScope = 'global' | 'vault'
+
+export const setVaultPluginEnabled = (id: string, enabled: boolean | null) => PluginService.SetVaultPluginEnabled(id, enabled)
+export const previewPluginUpdate = (id: string) => PluginService.PreviewPluginUpdate(id)
+export const pinPluginRef = (id: string, ref: string) => PluginService.PinPluginRef(id, ref)
+export const getScopedPluginSettings = async (id: string, scope: SettingsScope = 'global') =>
+  ({ ...(await PluginService.GetScopedPluginSettings(id, scope)) }) as Record<string, unknown>
+export const patchPluginSettings = async (id: string, patch: Record<string, unknown>, scope: SettingsScope = 'global') =>
+  ({ ...(await PluginService.PatchPluginSettings(id, patch, scope)) }) as Record<string, unknown>
+export const resetPluginSettings = (id: string, scope: SettingsScope = 'global') => PluginService.ResetPluginSettings(id, scope)
+export const inspectPlugin = (id: string) => PluginService.InspectPlugin(id)
+export const readPluginFile = (id: string, path: string) => PluginService.ReadPluginFile(id, path)
+export const writePluginFile = (id: string, path: string, content: string) => PluginService.WritePluginFile(id, path, content)
+/** An empty id reloads every plugin. */
+export const reloadPlugin = (id: string) => PluginService.ReloadPlugin(id)
+export const listDocumentKinds = async () => (await PluginService.ListDocumentKinds()) ?? []

@@ -177,7 +177,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	actual := catalog(t, httpSession)
 	const expected = `get_workspace list_projects list_open_folders get_project update_project
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
- list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document
+ list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document get_document_meta set_document_meta list_document_kinds
  list_templates get_template create_template update_template delete_template apply_template
  list_styles get_style create_style update_style delete_style
  list_revisions get_revision create_snapshot restore_revision export_document
@@ -616,8 +616,12 @@ func TestPluginAuthoringTools(t *testing.T) {
 	var plugin plugins.Plugin
 	created := `{"id":"word-goal","name":"Word Goal","entryCode":"export function activate(api) { api.ai.registerTool({ name: 'goal', description: 'Daily goal', execute: () => 500 }) }"}`
 	if err := json.Unmarshal(successful(t, session, "create_plugin", created), &plugin); err != nil ||
-		plugin.Source != plugins.SourceCustom || !plugin.Enabled || plugin.Author != "AI chat" {
+		plugin.Source != plugins.SourceCustom || plugin.Enabled || !plugin.PendingReview || plugin.Author != "AI chat" {
 		t.Fatalf("create: %+v, %v", plugin, err)
+	}
+	if err := json.Unmarshal(successful(t, session, "enable_plugin", `{"id":"word-goal"}`), &plugin); err != nil ||
+		!plugin.Enabled {
+		t.Fatalf("enable after review: %+v, %v", plugin, err)
 	}
 	failed("create_plugin", created, "conflict")
 	failed("create_plugin", `{"id":"../escape","name":"x","entryCode":"export function activate() {}"}`, "validation")
@@ -630,7 +634,7 @@ func TestPluginAuthoringTools(t *testing.T) {
 		t.Fatalf("get_plugin: %+v, %v", detail, err)
 	}
 	if err := json.Unmarshal(successful(t, session, "update_plugin_file", `{"id":"word-goal","path":"styles.css","content":".goal { color: var(--accent) }"}`), &plugin); err != nil ||
-		plugin.Revision != 2 {
+		plugin.Revision != 3 {
 		t.Fatalf("update file: %+v, %v", plugin, err)
 	}
 	failed("update_plugin_file", `{"id":"word-goal","path":"../../escape.js","content":"x"}`, "validation")
@@ -641,7 +645,7 @@ func TestPluginAuthoringTools(t *testing.T) {
 	}
 	successful(t, session, "reload_plugins", `{"id":"word-goal"}`)
 	successful(t, session, "reload_plugins", `{}`)
-	if got := strings.Join(changes, " "); got != "create:word-goal update:word-goal reload:word-goal reload:" {
+	if got := strings.Join(changes, " "); got != "create:word-goal enable:word-goal update:word-goal reload:word-goal reload:" {
 		t.Fatalf("change events: %s", got)
 	}
 

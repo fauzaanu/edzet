@@ -34,6 +34,12 @@ func (s *ExportService) ExportDocumentStyled(ctx context.Context, request model.
 	return s.remember(s.exports.ExportStyledWithDialog(ctx, request, s.choose, css))
 }
 
+// ExportDocumentRendered exports with optional publication CSS and pre-rendered
+// HTML supplied by the webview (e.g. from plugin block renderers / markdown hooks).
+func (s *ExportService) ExportDocumentRendered(ctx context.Context, request model.ExportRequest, css *string, renderedHTML string) (model.ExportResult, error) {
+	return s.remember(s.exports.ExportRenderedWithDialog(ctx, request, s.choose, css, renderedHTML))
+}
+
 // SaveCustomExport saves base64 content from a plugin export format to the
 // path the user picks in the native save dialog.
 func (s *ExportService) SaveCustomExport(filename, dataBase64 string) (model.ExportResult, error) {
@@ -45,6 +51,20 @@ func (s *ExportService) SaveCustomExport(filename, dataBase64 string) (model.Exp
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "export content must be base64"}
 	}
 	return s.remember(s.exports.SaveCustom(filename, data, s.choose))
+}
+
+// SaveCustomExportBytes saves base64 binary content (up to 16 MiB) using the
+// provided defaultName and extension through the native save dialog, returning
+// the written file path (or empty string if cancelled).
+func (s *ExportService) SaveCustomExportBytes(defaultName, ext, base64Data string) (string, error) {
+	result, err := s.remember(s.exports.SaveCustomBytes(defaultName, ext, base64Data, s.choose))
+	if err != nil {
+		return "", err
+	}
+	if result.Cancelled {
+		return "", nil
+	}
+	return result.Path, nil
 }
 
 // remember allows Open and Reveal for a file written in this session.

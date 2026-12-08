@@ -63,8 +63,10 @@
   import { exportDocument } from '../api/exports'
   import { workspaceMode } from '../stores/mode.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
-  import { hooks } from '../plugins/core.svelte'
-  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
+  import { hooks, pluginDocument } from '../plugins/core.svelte'
+  import { plugins, type ContextMenuEntry, type ImporterEntry } from '../plugins/runtime.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -410,6 +412,58 @@
     }
   }
 
+  /** Plugin context menu items for a row, run with that row as context. */
+  function pluginMenu(target: 'document' | 'folder', context: { document?: Document; folder?: Folder }): MenuItem[] {
+    const full = {
+      document: context.document ? pluginDocument(context.document) : undefined,
+      folder: context.folder ? { id: context.folder.id, name: context.folder.name } : undefined,
+    }
+    const ctx = target === 'document' ? { document: full.document } : { folder: full.folder }
+    const items = plugins.contextMenuFor(target, ctx)
+    if (!items.length) return []
+    return ['divider', ...items.map((entry: ContextMenuEntry) => ({
+      label: entry.label, icon: entry.icon ? resolvePluginIcon(entry.icon) as MenuAction['icon'] : undefined,
+      run: () => plugins.runContextMenuItem(entry, ctx),
+    }))]
+  }
+
+  const documentBadges = (document: Document) => plugins.sidebarBadges.length ? plugins.badgesFor('document', pluginDocument(document)) : []
+  const folderBadges = (folder: Folder) => plugins.sidebarBadges.length ? plugins.badgesFor('folder', { id: folder.id, name: folder.name }) : []
+
+  // Plugin importers read a picked file in the browser and create the document themselves.
+  let importerInput = $state<HTMLInputElement>()
+  let pendingImporter: { entry: ImporterEntry; folderId: string } | null = null
+  function pickWithImporter(entry: ImporterEntry, folderId = '') {
+    pendingImporter = { entry, folderId }
+    if (!importerInput) return
+    importerInput.accept = entry.extensions.join(',')
+    importerInput.value = ''
+    importerInput.click()
+  }
+
+  async function importPicked(files: FileList | null) {
+    const job = pendingImporter
+    pendingImporter = null
+    if (!job || !files?.length) return
+    busy = true
+    error = ''
+    try {
+      for (const file of files) {
+        const lower = file.name.toLowerCase()
+        const entry = plugins.importers.find(item => item.extensions.some(ext => lower.endsWith(ext.toLowerCase()))) ?? job.entry
+        await plugins.runImporter(entry, { name: file.name, data: new Uint8Array(await file.arrayBuffer()) }, job.folderId)
+      }
+    } catch (cause) {
+      error = errorMessage(cause)
+    } finally {
+      busy = false
+    }
+  }
+
+  const importerRows = (folderId = ''): MenuItem[] => plugins.importers.map(entry => ({
+    label: entry.label, icon: FileUp, disabled: busy || studio.switching, run: () => pickWithImporter(entry, folderId),
+  }))
+
   /** Opens a row menu and keeps that row marked until the menu closes. */
   function openMenu(event: MouseEvent, id: string, entries: MenuItem[]) {
     menuTarget = id
@@ -433,6 +487,8 @@
         { label: 'HTML', icon: FileCode, run: () => exportFrom(document, ExportFormat.ExportHTML) },
       ] },
       'divider',
+      ...pluginMenu('document', { document }),
+      'divider',
       { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
     ])
   }
@@ -443,6 +499,8 @@
       { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree('document', folder.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
+      ...importerRows(folder.id),
+      ...pluginMenu('folder', { folder }),
       'divider',
       { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
     ])
@@ -455,6 +513,7 @@
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree('document') },
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
+      ...importerRows(),
       'divider',
       { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
       { label: t('addFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
@@ -528,6 +587,15 @@
     aria-haspopup="menu" {onclick}><Ellipsis size={15} strokeWidth={1.75} /></button>
 {/snippet}
 
+{#snippet badges(list: { key: string; text?: string; icon?: string; title?: string }[])}
+  {#each list as badge (badge.key)}
+    {@const Icon = badge.icon ? resolvePluginIcon(badge.icon) : null}
+    <span class="plugin-badge" title={badge.title || badge.text}>
+      {#if Icon}<Icon size={11} strokeWidth={1.75} aria-hidden="true" />{/if}{#if badge.text}<span dir="auto">{badge.text}</span>{/if}
+    </span>
+  {/each}
+{/snippet}
+
 {#snippet documents(parent: string | null, depth: number)}
   {#each childDocuments(parent) as document (document.id)}
     {@const title = titleOf(document)}
@@ -542,6 +610,7 @@
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
           <bdi class="ft-label">{title}</bdi>
+          {@render badges(documentBadges(document))}
         </button>
         <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
       {/if}
@@ -562,6 +631,7 @@
               onclick={event => folderMenu(event, folder)}
               ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
               <bdi class="ft-label">{folder.name}</bdi>
+              {@render badges(folderBadges(folder))}
             </button>
             <span class="ft-actions">
               <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
@@ -619,6 +689,12 @@
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, onimport) }}>
                   <FileUp size={15} strokeWidth={1.75} /><span>{t('importDocument')}…</span>
                 </button>
+                {#each plugins.importers as importer (importer.key)}
+                  <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
+                    onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
+                    <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
+                  </button>
+                {/each}
               </div>
             {/snippet}
           </Popover>
@@ -674,6 +750,8 @@
 {/snippet}
 
 <div class="document-tree">
+  <input class="importer-input" type="file" multiple hidden bind:this={importerInput}
+    onchange={event => void importPicked(event.currentTarget.files)} />
   <div class="ft-header">
     <div class="ft-toolbar">
       <label class="ft-search">

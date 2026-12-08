@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack } from 'svelte'
-  import { Square } from '@lucide/svelte'
+  import { Square, X } from '@lucide/svelte'
   import ProviderIcon from './lib/components/ProviderIcon.svelte'
   import type { HarnessId } from './lib/ai/providers'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
@@ -21,7 +21,10 @@
   import { htmlDesign } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
-  import { plugins } from './lib/plugins/runtime.svelte'
+  import PluginModalHost from './lib/components/PluginModalHost.svelte'
+  import CommandPalette from './lib/components/CommandPalette.svelte'
+  import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
+  import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
@@ -35,9 +38,10 @@
   import { kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
-  let htmlView = $state(false)
   let chatOpen = $state(false)
   let pluginsOpen = $state(false)
+  let paletteOpen = $state(false)
+  let viewError = $state('')
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
@@ -73,6 +77,64 @@
   const isSpreadsheet = $derived(editor.draft?.document.kind === 'spreadsheet')
   const aiActivity = $derived(aiGlow.page === 'write' || [...aiGlow.blocks.values()].includes('write') ? 'write'
     : aiGlow.page || aiGlow.blocks.size ? 'read' : null)
+
+  // A plugin document view shows in place of the editor or beside it.
+  const activePluginView = $derived(plugins.documentViews.find(view => view.key === plugins.activeDocumentViewId))
+  const pluginDoc = $derived(editor.draft ? pluginDocument(editor.draft.document) : null)
+  const replacing = $derived(!!activePluginView && activePluginView.mode === 'replace')
+  // The html-design plugin's document view hosts Edzet's own designer.
+  const htmlView = $derived(htmlDesign.open && !!activePluginView)
+
+  // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
+  $effect(() => {
+    if (!plugins.activeDocumentViewId) return
+    if (!editor.draft || !activePluginView || !plugins.isVisible(activePluginView)) {
+      untrack(() => plugins.openDocumentView(null))
+    }
+  })
+  $effect(() => {
+    void plugins.activeDocumentViewId
+    viewError = ''
+  })
+
+  /** Mounts a plugin view and keeps it updated with the document. */
+  function mountView(node: HTMLElement, params: { entry: DocumentViewEntry; doc: PluginDocument }) {
+    let entry = params.entry
+    let cleanup: (() => void) | undefined
+    const mount = (doc: PluginDocument) => {
+      viewError = ''
+      try {
+        const result = plugins.renderDocumentView(entry, node, doc)
+        cleanup = result
+        result?.ready?.catch(cause => { viewError = errorMessage(cause) })
+      } catch (cause) {
+        viewError = errorMessage(cause)
+      }
+    }
+    const unmount = () => {
+      try { cleanup?.() } catch (cause) { console.error(cause) }
+      cleanup = undefined
+      node.replaceChildren()
+    }
+    mount(params.doc)
+    if (entry.mode === 'replace') void tick().then(() => node.focus({ preventScroll: true }))
+    return {
+      update(next: { entry: DocumentViewEntry; doc: PluginDocument }) {
+        if (next.entry !== entry) {
+          unmount()
+          entry = next.entry
+          mount(next.doc)
+        } else plugins.updateDocumentView(entry, next.doc)
+      },
+      destroy: unmount,
+    }
+  }
+
+  async function closePluginView() {
+    plugins.openDocumentView(null)
+    await tick()
+    await livePreview?.focusStart()
+  }
 
   // Save typed text before the AI works on the document, so nothing is lost
   // and the AI's write does not conflict with unsaved edits.
@@ -213,7 +275,7 @@
     if (id === visibleDocument) return
     savePosition()
     visibleDocument = id
-    htmlView = false
+    if (untrack(() => htmlDesign.open)) untrack(() => plugins.openDocumentView(null))
     void tick().then(() => {
       if (id === visibleDocument && writingSurface) writingSurface.scrollTop = id ? positions.get(id) ?? 0 : 0
     })
@@ -231,6 +293,8 @@
       }
     } catch { /* New reading positions will replace invalid storage. */ }
     window.addEventListener('pagehide', savePosition)
+    const openPalette = () => { paletteOpen = true }
+    window.addEventListener('edzet:command-palette', openPalette)
     void exportPlatform().then(value => { platform = value }).catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
@@ -240,6 +304,7 @@
     return () => {
       disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
+      window.removeEventListener('edzet:command-palette', openPalette)
       disconnectPlugins()
       disconnectAI()
       disconnectWorkspace()
@@ -262,27 +327,29 @@
     workspaceSurface.querySelector<HTMLElement>('.document-tree .vault-switcher')?.focus()
   }
 
-  // Turning the HTML Design plugin off closes its view.
-  $effect(() => {
-    if (!htmlDesign.enabled) htmlView = false
-  })
-
-  async function toggleHTML() {
-    if (!htmlView && !htmlDesign.enabled) return
-    if (!htmlView) {
-      savePosition()
-      htmlView = true
-      void editor.flush()
+  // Opening the HTML view (its masthead button or Design in the slip) saves
+  // the reading position and pending edits; closing it restores the position.
+  let wasHTML = false
+  $effect.pre(() => {
+    const open = htmlView
+    if (open === wasHTML) return
+    wasHTML = open
+    if (open) {
+      // Runs before the sheet hides, so its scroll position is still there.
+      untrack(() => {
+        if (visibleDocument && writingSurface) positions.set(visibleDocument, writingSurface.scrollTop)
+        void editor.flush()
+      })
       return
     }
-    const id = visibleDocument
-    htmlView = false
-    await tick()
-    if (id && id === visibleDocument && writingSurface) writingSurface.scrollTop = positions.get(id) ?? 0
-  }
+    const id = untrack(() => visibleDocument)
+    void tick().then(() => {
+      if (id && id === visibleDocument && writingSurface) writingSurface.scrollTop = positions.get(id) ?? 0
+    })
+  })
 
   async function jumpToHeading(start: number) {
-    htmlView = false
+    if (htmlView) plugins.openDocumentView(null)
     await tick()
     await livePreview?.focusBlock(start)
   }
@@ -387,6 +454,13 @@
   }
 
   function shortcuts(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    const mod = event.metaKey || event.ctrlKey
+    if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'p' || event.code === 'KeyP')) {
+      event.preventDefault()
+      if (!event.repeat) paletteOpen = !paletteOpen
+      return
+    }
     if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
         !event.altKey && !event.isComposing && !panel) {
       event.preventDefault()
@@ -396,7 +470,14 @@
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
       event.preventDefault()
       void editor.flush()
+      return
     }
+    // Text fields and dialogs keep plain keys; plugin shortcuts need a modifier there.
+    const target = event.target instanceof Element ? event.target : null
+    const typing = !!target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+    const inDialog = !!target?.closest('dialog, [role="dialog"]')
+    if (paletteOpen || panel || (!mod && !event.altKey && (typing || inDialog))) return
+    if (plugins.handleKeyboardEvent(event)) event.preventDefault()
   }
 </script>
 
@@ -410,8 +491,8 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet}
+  <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
+    ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet}
     deck={isPresentation} onmode={changeMode} onhome={goHome}
     onreview={() => { panel = 'conflict' }}
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
@@ -427,6 +508,24 @@
       {@const offer = followOffer}
       <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
         onopen={() => void openFollowed(offer.documentId, offer.scope)} onclose={() => { followOffer = null }} />
+    {/if}
+    {#if plugins.activePublish}
+      {@const job = plugins.activePublish}
+      <div class="publish-strip" role="status" aria-live="polite">
+        <span class="publish-label" dir="auto">{job.label}</span>
+        <span class="publish-state" dir="auto">
+          {job.status === 'running' ? (job.message || 'Publishing') + (job.fraction !== null ? ' · ' + Math.round(job.fraction * 100) + '%' : '')
+            : job.status === 'done' ? job.message || 'Published' : job.status === 'failed' ? job.message || 'Publishing failed' : 'Cancelled'}
+        </span>
+        {#if job.status === 'done' && job.url}<span class="publish-url" dir="ltr" title={job.url}>{job.url}</span>{/if}
+        {#if job.status === 'running'}
+          <button type="button" class="ghost sm" title="Cancel publishing" onclick={() => job.cancel()}>Cancel</button>
+        {:else}
+          <button type="button" class="ghost sm icon" aria-label="Dismiss" title="Dismiss" onclick={() => plugins.dismissPublish()}>
+            <X size={14} strokeWidth={1.75} />
+          </button>
+        {/if}
+      </div>
     {/if}
     {#if pluginsOpen}
       <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
@@ -479,8 +578,9 @@
                   {:else if editor.draft}
                     {@const document = editor.draft.document}
                     {#key document.id}
+                      <div class="doc-stage" class:split={activePluginView?.mode === 'split'}>
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
-                        hidden={htmlView} aria-busy={aiLocked}>
+                        hidden={htmlView || replacing} aria-busy={aiLocked}>
                         {#if aiLocked}
                           <div class="ai-lock" role="status" title="The AI is working on this document. Editing returns when it finishes or you stop it.">
                             <ProviderIcon provider={aiLocks[0].harness as HarnessId} size={14} />
@@ -494,11 +594,33 @@
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
-                            oninput={body => editor.editDocument({ body })} onsetup={openSetup}
-                            ondesign={htmlDesign.enabled ? () => void toggleHTML() : undefined} />
+                            oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                         </fieldset>
                       </article>
-                      {#if htmlDesign.enabled && designView.component}
+                      {#if activePluginView && pluginDoc && !htmlView}
+                        <section class="plugin-view" class:replace={replacing} aria-label={activePluginView.label}>
+                          <div class="plugin-view-bar">
+                            <span class="plugin-view-title" dir="auto">{activePluginView.label}</span>
+                            <button type="button" class="ghost sm" title="Return to the editor (Esc)" onclick={() => void closePluginView()}>
+                              Editor
+                            </button>
+                          </div>
+                          {#if viewError}<p class="plugin-view-error" role="alert" dir="auto">{viewError}</p>{/if}
+                          {#key activePluginView.key}
+                            <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape inside the view returns to the editor.) -->
+                            <div class="plugin-view-host" tabindex="-1" role="region" aria-label={activePluginView.label}
+                              use:mountView={{ entry: activePluginView, doc: pluginDoc }}
+                              onkeydown={event => {
+                                if (event.key === 'Escape' && !event.defaultPrevented && replacing) {
+                                  event.preventDefault()
+                                  void closePluginView()
+                                }
+                              }}></div>
+                          {/key}
+                        </section>
+                      {/if}
+                      </div>
+                      {#if htmlDesign.view && designView.component}
                         <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
                       {/if}
                     {/key}
@@ -547,6 +669,9 @@
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
 
   <ContextMenu />
+
+  <PluginModalHost />
+  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} />
 
   {#if updates.modalOpen && updateModal.component}<updateModal.component {updates} />{/if}
 
@@ -636,6 +761,27 @@
   @media print {
     .sheet.ai-page::after, .ai-lock { display: none; }
   }
+
+  /* Plugin document views, in place of the editor or beside it. */
+  .doc-stage { display: contents; }
+  .doc-stage.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .doc-stage.split { grid-template-columns: minmax(0, 1fr); } }
+  .plugin-view { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 240px; margin: 16px;
+    border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+  .plugin-view.replace { min-block-size: calc(100% - 32px); }
+  .doc-stage.split .plugin-view { position: sticky; top: 16px; max-block-size: calc(100vh - 140px); }
+  .plugin-view-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-block-end: 1px solid var(--line);
+    font-size: var(--fs-13); color: var(--muted); }
+  .plugin-view-title { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plugin-view-host { flex: 1; min-block-size: 0; overflow: auto; outline: none; }
+  .plugin-view-error { margin: 10px; padding: 8px 10px; border-radius: 8px; background: var(--danger-tint); color: var(--danger); }
+  @media print { .plugin-view { display: none; } }
+
+  .publish-strip { position: absolute; z-index: 5; inset-block-end: 12px; inset-inline-start: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, calc(100% - 24px)); padding: 6px 6px 6px 12px;
+    border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
+  .publish-label { font-weight: 600; }
+  .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
   /* DockPanel owns its chrome tone and inner hairline. */
   .dock-slot { display: contents; }

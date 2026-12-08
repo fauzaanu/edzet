@@ -28,6 +28,8 @@ class Workspace {
   error = $state('')
   importError = $state('')
   private refreshId = 0
+  /** The vault plugins were last told about, so switching away can say it closed. */
+  private openVault: { path: string; name: string; projectId: string } | null = null
   /** What the refresh in flight reloads. A refresh that replaces it reloads that too. */
   private inFlight: { scope: RefreshScope; documentIds: string[] } | null = null
   /** The latest full refresh: when it started and whether it was applied. */
@@ -156,7 +158,13 @@ class Workspace {
   private announce(previous: Document[] | null, current: Document[]) {
     if (!previous) {
       const folder = this.folder
-      if (folder) void hooks.doAction('vault:open', { path: folder.path, name: folder.name, projectId: folder.workspace.id })
+      if (folder) {
+        const next = { path: folder.path, name: folder.name, projectId: folder.workspace.id }
+        const closed = this.openVault
+        this.openVault = next
+        if (closed && closed.path !== next.path) void hooks.doAction('vault:close', closed)
+        void hooks.doAction('vault:open', next)
+      }
       return
     }
     // A live chat run that created a document follows it into view.

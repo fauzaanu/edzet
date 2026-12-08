@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -43,6 +44,37 @@ const (
 	// internal/spreadsheets), not Markdown.
 	DocumentSpreadsheet DocumentKind = "spreadsheet"
 )
+
+// BuiltinDocumentKinds lists the core document kinds shipped with Edzet.
+var BuiltinDocumentKinds = []DocumentKind{
+	DocumentLetter,
+	DocumentStory,
+	DocumentEssay,
+	DocumentArticle,
+	DocumentNote,
+	DocumentKindCustom,
+	DocumentPresentation,
+	DocumentSpreadsheet,
+}
+
+var documentKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+
+// IsValidDocumentKind reports whether kind is a built-in document kind or a
+// valid custom slug identifier (lowercase ASCII letter followed by up to 47
+// lowercase letters, digits, underscores, or hyphens).
+func IsValidDocumentKind(kind string) bool {
+	return documentKindPattern.MatchString(kind)
+}
+
+// NormalizeDocumentKind canonicalizes a document kind string, returning the
+// trimmed lowercased kind when valid or DocumentNote otherwise.
+func NormalizeDocumentKind(kind string) DocumentKind {
+	normalized := strings.ToLower(strings.TrimSpace(kind))
+	if IsValidDocumentKind(normalized) {
+		return DocumentKind(normalized)
+	}
+	return DocumentNote
+}
 
 type LetterVariant string
 

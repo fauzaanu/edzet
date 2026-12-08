@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"edzet/internal/model"
+	"edzet/internal/plugins"
 	"edzet/internal/store"
 	"edzet/internal/updater"
 )
@@ -41,6 +42,12 @@ type Workspace struct {
 	files          *fileChanges
 	// htmlDesign reports whether the HTML Design plugin is on. See design.go.
 	htmlDesign func() bool
+	// onVaultChange notifies listeners (such as plugins.Manager) when the active vault changes.
+	onVaultChange func(vaultRoot string)
+	// pluginKinds, pluginTemplates and pluginStyles supply read-only plugin-bundled contributions.
+	pluginKinds     func() []plugins.DocumentKindSpec
+	pluginTemplates func() []model.Template
+	pluginStyles    func() []model.StyleProfile
 	// updater installs new releases. See updates.go.
 	updater     *updater.Updater
 	updaterOnce sync.Once

@@ -15,9 +15,18 @@ export interface LastAction {
 
 export interface BlockCommand { token: string; label: string }
 
+/** A plugin-registered inline action, as the slip offers it. */
+export interface InlineActionOptionInput {
+  key: string
+  label: string
+  hint?: string
+  icon?: string
+  scope?: 'selection' | 'line' | 'both'
+}
+
 export interface ActionOption {
   id: string
-  kind: 'verb' | 'again' | 'design' | 'block'
+  kind: 'verb' | 'again' | 'design' | 'block' | 'plugin'
   verb?: Verb
   label: string
   hint: string
@@ -28,6 +37,10 @@ export interface ActionOption {
   needsPrompt?: boolean
   /** The block command this option inserts. */
   token?: string
+  /** A plugin option's Lucide icon name. */
+  icon?: string
+  /** The plugin action this option runs. */
+  pluginAction?: InlineActionOptionInput
 }
 
 export const verbLabels: Record<Verb, string> = {
@@ -122,6 +135,7 @@ export function actionOptions(input: {
   image: boolean
   languages: readonly { name: string; native: string }[]
   blocks: readonly BlockCommand[]
+  pluginActions?: readonly InlineActionOptionInput[]
 }): ActionOption[] {
   const typed = input.query.trim()
   const query = typed.toLowerCase()
@@ -130,6 +144,12 @@ export function actionOptions(input: {
   const design: ActionOption = { id: 'design', kind: 'design', label: 'Design', hint: 'Open HTML Design' }
   const blockOption = (block: BlockCommand): ActionOption =>
     ({ id: 'block-' + block.token, kind: 'block', label: block.label, hint: '/' + block.token, token: block.token })
+
+  const pluginOptions = (input.pluginActions ?? [])
+    .filter(entry => (entry.scope ?? 'both') === 'both' || (entry.scope === 'line') === line)
+    .filter(entry => !query || matches(entry.label, query) || matches(entry.hint ?? '', query))
+    .map((entry): ActionOption => ({ id: entry.key, kind: 'plugin', label: entry.label, hint: entry.hint ?? '',
+      icon: entry.icon, pluginAction: entry }))
 
   if (query.startsWith('/')) {
     const token = query.slice(1)
@@ -161,6 +181,7 @@ export function actionOptions(input: {
       }
     }
     if (input.design && (!query || matches(design.label, query))) options.push(design)
+    options.push(...pluginOptions)
     if (query) {
       options.push(verbOption('ask', { hint: '“' + typed + '”', instruction: typed }))
       options.push(verbOption('insert', { hint: '“' + typed + '”', instruction: typed }))
@@ -173,6 +194,7 @@ export function actionOptions(input: {
   const named = prompted.filter(verb => !query || matches(verbLabels[verb], query))
   options.push(...named.map(verb => verbOption(verb, { needsPrompt: true })))
   if (input.design && (!query || matches(design.label, query))) options.push(design)
+  options.push(...pluginOptions)
   options.push(...input.blocks.filter(block => !query || block.token.startsWith(query) || matches(block.label, query)).map(blockOption))
   if (query) {
     const free = prompted.filter(verb => !named.includes(verb))

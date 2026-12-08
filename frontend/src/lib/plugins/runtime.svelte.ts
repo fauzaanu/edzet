@@ -1,19 +1,32 @@
 // Loads enabled plugins as ES modules, hands each one its API, and removes
 // everything a plugin registered when it is disabled, reloaded or removed.
-import { exportCustom } from '../api/exports'
+import { exportCustom, saveCustomExportBytes } from '../api/exports'
 import { errorMessage } from '../api/errors'
 import { onPluginsChanged, onPluginToolCall, pluginService, type PluginInfo, type PluginToolCall } from '../api/plugins'
-import { DocumentKind, record, workspace } from '../api/workspace'
-import { writing } from '../api/writing'
+import { DocumentKind, library, record, RevisionSource, workspace } from '../api/workspace'
+import { getDocumentMeta, importPluginDocument, setDocumentMeta, writing } from '../api/writing'
 import { commands as builtinSlashCommands } from '../editor/commands'
+import { measureDocument } from '../editor/stats'
+import { encodeMediaPath } from '../media'
 import { editor } from '../stores/editor.svelte'
 import { layout, type PluginPanelId } from '../stores/layout.svelte'
+import { settings as appSettings } from '../stores/settings.svelte'
 import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
-import { editorBridge, type EditorSelection } from './editorBridge'
+import { editorBridge, type EditorBlock, type EditorSelection } from './editorBridge'
+import { setUnknownHookSink } from './hooks'
+import { keybindings } from './keybindings'
+import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
+import { sanitizePluginHTML } from './sanitize'
+import { iframeTransport, SandboxPluginHost, type SandboxTransport } from './sandbox'
 import type {
-  AIToolDefinition, Dispose, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, MastheadButton, PanelDefinition,
-  PanelHandle, PluginEditorAPI, PluginModule, SelectionAction, SlashCommand,
+  AIToolDefinition, BlockRenderer, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
+  ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
+  DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
+  InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
+  PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
+  QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
+  VisibilityContext, When,
 } from './types'
 
 export type PluginState = 'loading' | 'active' | 'failed'
@@ -21,19 +34,75 @@ export interface PluginStatus { state: PluginState; error: string }
 
 interface Owned { key: string; pluginId: string }
 export interface SlashCommandEntry extends Owned { token: string; name: string; description: string; run: SlashCommand['run'] }
-export interface MastheadButtonEntry extends Owned { label: string; title: string; onClick: MastheadButton['onClick'] }
+export interface MastheadButtonEntry extends Owned {
+  label: string; title: string; icon: string; when?: When; active?: () => boolean
+  popover?: MastheadButton['popover']; onClick: () => unknown
+}
 export interface PanelEntry extends Owned { dockId: PluginPanelId; title: string; render: PanelDefinition['render'] }
 export interface SelectionActionEntry extends Owned { label: string; title: string; run: SelectionAction['run'] }
 export interface ExportFormatEntry extends Owned { label: string; ext: string; color: string; run: ExportFormatDefinition['run'] }
 export interface AIToolEntry extends Owned {
   name: string; description: string; inputSchema: Record<string, unknown>; execute: AIToolDefinition['execute']
 }
+export interface CommandEntry extends Owned {
+  id: string; name: string; description: string; category: string; shortcut: string; when?: When; run: PluginCommand['run']
+}
+export interface DocumentViewEntry extends Owned {
+  label: string; icon: string; mode: 'replace' | 'split'; when?: When
+  render: DocumentViewDefinition['render']; onUpdate?: DocumentViewDefinition['onUpdate']
+}
+export interface StatusItemEntry extends Owned {
+  align: 'left' | 'right'; priority: number; text: string; tooltip: string; icon: string; when?: When
+  onClick?: StatusItemDefinition['onClick']
+}
+export interface ContextMenuEntry extends Owned {
+  target: ContextMenuTarget; label: string; icon: string; when?: ContextMenuItem['when']; run: ContextMenuItem['run']
+}
+export interface SidebarBadgeEntry extends Owned { forDocument?: SidebarBadge['forDocument']; forFolder?: SidebarBadge['forFolder'] }
+export interface BlockRendererEntry extends Owned { language: string; render: BlockRenderer['render'] }
+export interface InputRuleEntry extends Owned { match: RegExp; replace: InputRule['replace'] }
+export interface DecorationEntry extends Owned { group: string; documentId: string; decorations: Decoration[] }
+export interface InlineActionEntry extends Owned {
+  id: string; label: string; hint: string; icon: string; scope: 'selection' | 'line' | 'both'; supportsRegister: boolean
+  prompt: string; systemHint: string; run?: InlineActionDefinition['run']; onApply?: InlineActionDefinition['onApply']; when?: When
+}
+export interface ChatCommandEntry extends Owned { token: string; name: string; description: string; run: ChatCommandDefinition['run'] }
+export interface ContextProviderEntry extends Owned { label: string; description: string; provide: ContextProviderDefinition['provide'] }
+export interface MessageActionEntry extends Owned {
+  label: string; icon: string; when?: MessageActionDefinition['when']; run: MessageActionDefinition['run']
+}
+export interface ImporterEntry extends Owned { label: string; extensions: string[]; import: ImporterDefinition['import'] }
+export interface PublisherEntry extends Owned { label: string; icon: string; publish: PublisherDefinition['publish'] }
+export interface DocumentKindEntry extends Owned { spec: DocumentKindDefinition }
+
+export interface ActiveModal {
+  pluginId: string; title: string; size: 'small' | 'medium' | 'large'; render: ModalDefinition['render']; close: () => void
+}
+export interface ActiveConfirm {
+  pluginId: string; title: string; message: string; confirmLabel: string; danger: boolean; resolve: (ok: boolean) => void
+}
+export interface ActiveQuickPick {
+  pluginId: string; title: string; placeholder: string; items: QuickPickItem[]; resolve: (item: QuickPickItem | null) => void
+}
+export interface ActivePublish {
+  key: string; pluginId: string; label: string; status: 'running' | 'done' | 'failed' | 'cancelled'
+  message: string; fraction: number | null; url: string; cancel: () => void
+}
+
+export type PluginLogLevel = 'info' | 'warn' | 'error'
+export interface PluginLogEntry { time: number; level: PluginLogLevel; source: string; message: string }
+export interface ToolTestResult { ok: boolean; output: string; error: string; durationMs: number }
+/** A cleanup for a render that finishes later; `ready` rejects if the render fails. */
+export type RenderCleanup = (() => void) & { ready?: Promise<void> }
+
 export interface PluginToast { id: number; pluginId: string; source: string; message: string; failed: boolean }
 
 interface Instance {
   id: string
   revision: number
   active: boolean
+  deactivating: boolean
+  settingsListeners: Set<(values: Record<string, unknown>) => void>
   module: PluginModule | null
   disposers: Set<() => void>
 }
@@ -48,6 +117,10 @@ const toolTimeout = 14_000
 const maxExportBytes = 16 * 1024 * 1024
 const activateTimeout = 10_000
 const deactivateTimeout = 3_000
+const maxLogEntries = 100
+const maxMediaBytes = 16 * 1024 * 1024
+const themeStorageKey = 'edzet:active-theme'
+const noTheme = 'none'
 
 const message = (cause: unknown) => errorMessage(cause) || 'Unknown error'
 
@@ -117,29 +190,45 @@ function replaceRange(start: number, end: number, text: string) {
   return currentBridge()?.replaceRange(start, end, text) ?? false
 }
 
-/** One implementation serves every plugin, since the editor is shared. */
-const editorAPI: PluginEditorAPI = {
-  // Offsets in the selection API count from this normalized text.
-  getContent: () => (editor.draft?.document.body ?? '').replace(/\r\n?/g, '\n'),
-  setContent,
-  getSelection: () => currentBridge()?.getSelection() ?? null,
-  replaceSelection(text) {
-    const selection = editorAPI.getSelection()
-    return !!selection && replaceRange(selection.start, selection.end, text)
-  },
-  insertAtCursor(text) {
-    const selection = editorAPI.getSelection()
-    if (selection) return replaceRange(selection.end, selection.end, text)
-    const body = editorAPI.getContent()
-    const gap = !body.trim() ? '' : body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n'
-    return setContent(body + gap + text)
-  },
-  getActiveDocument: activeDocument,
-  async openDocument(id) {
-    if (typeof id !== 'string' || !id) return false
-    await studio.selectDocument(id)
-    return editor.draft?.document.id === id
-  },
+/** Offsets in the selection API count from this normalized text. */
+const content = () => (editor.draft?.document.body ?? '').replace(/\r\n?/g, '\n')
+const selection = () => currentBridge()?.getSelection() ?? null
+
+function insertAtCursor(text: string) {
+  const at = selection()
+  if (at) return replaceRange(at.end, at.end, text)
+  const body = content()
+  const gap = !body.trim() ? '' : body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n'
+  return setContent(body + gap + text)
+}
+
+/** Blocks separated by blank lines, for when no canvas is attached. */
+function plainBlocks(body: string): EditorBlock[] {
+  const blocks: EditorBlock[] = []
+  for (const match of body.matchAll(/(?:[^\n]*\S[^\n]*(?:\n|$))+/g)) {
+    const text = match[0].replace(/\n$/, '')
+    const type = /^ {0,3}#{1,6} /.test(text) ? 'heading' : /^ {0,3}(```|~~~)/.test(text) ? 'code'
+      : /^ {0,3}>/.test(text) ? 'quote' : /^ {0,3}([-+*]|\d+[.)]) /.test(text) ? 'list' : 'paragraph'
+    blocks.push({ index: blocks.length, type, start: match.index, end: match.index + text.length, text })
+  }
+  return blocks
+}
+
+const folderOf = ({ id, name, parentId }: { id: string; name: string; parentId: string | null }) => ({ id, name, parentId })
+
+function requireProject() {
+  const projectId = studio.projectId
+  if (!projectId) throw new Error('No folder is open.')
+  return projectId
+}
+
+function mediaURL(path: string) {
+  return '/edzet-media/' + encodeMediaPath(path.replace(/^\/+/, ''))
+}
+
+function visibility(): VisibilityContext {
+  const document = activeDocument()
+  return { document, kind: document?.kind ?? '', selection: selection() }
 }
 
 function exportBlob(content: ExportContent) {
@@ -178,6 +267,34 @@ class PluginRuntime {
   /** Tools that plugins expose to AI chat through MCP. */
   aiTools = $state.raw<AIToolEntry[]>([])
   toasts = $state.raw<PluginToast[]>([])
+  commands = $state.raw<CommandEntry[]>([])
+  documentViews = $state.raw<DocumentViewEntry[]>([])
+  statusItems = $state.raw<StatusItemEntry[]>([])
+  contextMenuItems = $state.raw<ContextMenuEntry[]>([])
+  sidebarBadges = $state.raw<SidebarBadgeEntry[]>([])
+  blockRenderers = $state.raw<BlockRendererEntry[]>([])
+  inputRules = $state.raw<InputRuleEntry[]>([])
+  decorations = $state.raw<DecorationEntry[]>([])
+  inlineActions = $state.raw<InlineActionEntry[]>([])
+  chatCommands = $state.raw<ChatCommandEntry[]>([])
+  contextProviders = $state.raw<ContextProviderEntry[]>([])
+  messageActions = $state.raw<MessageActionEntry[]>([])
+  importers = $state.raw<ImporterEntry[]>([])
+  publishers = $state.raw<PublisherEntry[]>([])
+  documentKinds = $state.raw<DocumentKindEntry[]>([])
+  activeDocumentViewId = $state<string | null>(null)
+  activeThemeId = $state<string | null>(null)
+  activeModal = $state.raw<ActiveModal | null>(null)
+  activeConfirm = $state.raw<ActiveConfirm | null>(null)
+  activeQuickPick = $state.raw<ActiveQuickPick | null>(null)
+  activePublish = $state.raw<ActivePublish | null>(null)
+  logs = $state.raw<Record<string, PluginLogEntry[]>>({})
+  activationMs = $state.raw<Record<string, number>>({})
+  keybindingRevision = $state(0)
+  /** How sandboxed plugins are hosted; tests replace it. */
+  createSandboxTransport: (plugin: PluginInfo) => SandboxTransport = () => iframeTransport()
+  private appearance = ''
+  private reloadingAll = 0
 
   private readonly instances = new Map<string, Instance>()
   /** Plugins that failed to load, by the revision that failed. */
@@ -202,9 +319,20 @@ class PluginRuntime {
       }
       this.note(failure.owner, label + ': ' + message(failure.error))
     }))
+    setUnknownHookSink(({ owner, hook }) => {
+      console.warn('[plugin ' + owner + '] "' + hook + '" is not a hook Edzet fires.')
+      this.log(owner, 'warn', 'hooks', '"' + hook + '" is not a hook Edzet fires. Only other plugins can fire it.')
+    })
+    const unsubscribeKeys = keybindings.subscribe(() => queueMicrotask(() => { this.keybindingRevision++ }))
+    const stopWatching = $effect.root(() => {
+      $effect(() => {
+        const appearance = appSettings.appearance.theme
+        queueMicrotask(() => this.noteAppearance(appearance))
+      })
+    })
     const disconnectChanges = onPluginsChanged(change => {
       // A reload without a plugin id asks for every enabled plugin to load afresh.
-      if (change.operation === 'reload' && !change.pluginId) return void this.reloadAll()
+      if (change.operation === 'reload' && !change.pluginId) return this.reloadingAll ? undefined : void this.reloadAll()
       void this.sync().then(() => {
         // A plugin written over MCP starts running at once, so say that it arrived.
         if (change.operation === 'create' && change.pluginId && this.list.some(plugin => plugin.id === change.pluginId)) {
@@ -213,7 +341,7 @@ class PluginRuntime {
       })
     })
     const disconnectCalls = onPluginToolCall(call => void this.runToolCall(call))
-    const disconnect = () => { disconnectChanges(); disconnectCalls() }
+    const disconnect = () => { disconnectChanges(); disconnectCalls(); unsubscribeKeys(); stopWatching() }
     void this.sync().then(async () => {
       await hooks.doAction('app:ready', { plugins: [...this.instances.keys()] })
       // Replay what opened while the plugins were still loading.
@@ -236,6 +364,7 @@ class PluginRuntime {
       for (const plugin of wanted.values()) {
         if (!this.instances.has(plugin.id) && this.failed.get(plugin.id) !== plugin.revision) await this.load(plugin)
       }
+      this.refreshTheme()
       await this.pushTools()
     })
   }
@@ -248,6 +377,34 @@ class PluginRuntime {
       for (const id of [...this.instances.keys()]) await this.unload(id)
       this.failed.clear()
       for (const plugin of wanted.values()) await this.load(plugin)
+      this.refreshTheme()
+      await this.pushTools()
+    })
+  }
+
+  /** Reloads one plugin, or all of them, in the backend and then in the webview. */
+  async fullReload(id?: string) {
+    if (!id) {
+      this.reloadingAll++
+      try {
+        await pluginService.ReloadPlugin('')
+        await this.reloadAll()
+      } finally {
+        this.reloadingAll--
+      }
+      return
+    }
+    const before = this.instances.get(id)
+    await pluginService.ReloadPlugin(id)
+    await this.enqueue(async () => {
+      const wanted = await this.refresh()
+      if (!wanted) return
+      this.failed.delete(id)
+      const plugin = wanted.get(id)
+      // The change event may already have replaced the instance.
+      if (before && this.instances.get(id) === before) await this.unload(id)
+      if (plugin && !this.instances.has(id)) await this.load(plugin)
+      this.refreshTheme()
       await this.pushTools()
     })
   }
@@ -329,18 +486,33 @@ class PluginRuntime {
 
   private async load(plugin: PluginInfo) {
     const token = plugin.revision + '-' + (++this.nonce).toString(36)
-    const instance: Instance = { id: plugin.id, revision: plugin.revision, active: true, module: null, disposers: new Set() }
+    const instance: Instance = { id: plugin.id, revision: plugin.revision, active: true, deactivating: false,
+      settingsListeners: new Set(), module: null, disposers: new Set() }
     this.instances.set(plugin.id, instance)
     this.failed.delete(plugin.id)
     this.status[plugin.id] = { state: 'loading', error: '' }
+    const started = performance.now()
     try {
-      for (const style of plugin.styles ?? []) {
+      const styled = !!plugin.permissions?.includes('ui:css')
+      if (!styled && (plugin.styles?.length || plugin.theme)) {
+        this.log(plugin.id, 'warn', 'styles', 'Styles and theme tokens need the "ui:css" permission and were skipped.')
+      }
+      for (const style of styled ? plugin.styles ?? [] : []) {
         const link = document.createElement('link')
         link.rel = 'stylesheet'
         link.href = assetURL(plugin.id, style, token)
         link.dataset.pluginId = plugin.id
+        this.themeNode(plugin, link)
         document.head.append(link)
         this.track(instance, () => link.remove())
+      }
+      if (styled && plugin.kind === 'theme' && plugin.theme) this.addThemeTokens(instance, plugin)
+      this.refreshTheme()
+      if (plugin.isolation === 'sandbox') {
+        instance.module = await this.sandboxModule(plugin, instance)
+        await withTimeout(instance.module.activate(this.createAPI(plugin, instance)), activateTimeout, 'activate()')
+        this.activated(plugin.id, started)
+        return
       }
       let loaded: Record<string, unknown>
       try {
@@ -354,9 +526,10 @@ class PluginRuntime {
       }
       instance.module = candidate
       await withTimeout(candidate.activate(this.createAPI(plugin, instance)), activateTimeout, 'activate()')
-      this.status[plugin.id] = { state: 'active', error: '' }
+      this.activated(plugin.id, started)
     } catch (cause) {
       console.error('[plugin ' + plugin.id + '] failed to load', cause)
+      this.log(plugin.id, 'error', 'load', message(cause))
       this.instances.delete(plugin.id)
       this.cleanup(instance)
       this.failed.set(plugin.id, plugin.revision)
@@ -364,20 +537,46 @@ class PluginRuntime {
     }
   }
 
+  private activated(id: string, started: number) {
+    const ms = Math.round((performance.now() - started) * 10) / 10
+    this.activationMs = { ...this.activationMs, [id]: ms }
+    this.status[id] = { state: 'active', error: '' }
+    this.log(id, 'info', 'load', 'Activated in ' + ms + ' ms.')
+  }
+
+  /** A sandboxed entry is one file: its code is handed to an isolated frame. */
+  private async sandboxModule(plugin: PluginInfo, instance: Instance): Promise<PluginModule> {
+    const source = await pluginService.ReadPluginFile(plugin.id, plugin.entry)
+    let host: SandboxPluginHost | null = null
+    return {
+      activate: api => {
+        host = new SandboxPluginHost({ api, source, transport: this.createSandboxTransport(plugin),
+          onError: text => this.log(plugin.id, 'error', 'sandbox', text) })
+        const running = host
+        this.track(instance, () => running.terminate())
+        return running.activate()
+      },
+      deactivate: () => host?.deactivate(),
+    }
+  }
+
   private async unload(id: string) {
     const instance = this.instances.get(id)
     if (!instance) return
     this.instances.delete(id)
-    // The API stays usable inside deactivate() so a plugin can save its state.
+    // Storage and settings stay usable inside deactivate() so a plugin can save its state.
+    instance.deactivating = true
     if (typeof instance.module?.deactivate === 'function') {
       try {
         await withTimeout(instance.module.deactivate(), deactivateTimeout, 'deactivate()')
       } catch (cause) {
         console.error('[plugin ' + id + '] deactivate failed', cause)
+        this.log(id, 'error', 'deactivate', message(cause))
       }
     }
     this.cleanup(instance)
     delete this.status[id]
+    this.refreshTheme()
   }
 
   /** Removes every trace of a plugin, including what its own disposers missed. */
@@ -400,6 +599,30 @@ class PluginRuntime {
     this.panels = others(this.panels)
     this.selectionActions = others(this.selectionActions)
     this.exportFormats = others(this.exportFormats)
+    this.commands = others(this.commands)
+    this.documentViews = others(this.documentViews)
+    this.statusItems = others(this.statusItems)
+    this.contextMenuItems = others(this.contextMenuItems)
+    this.sidebarBadges = others(this.sidebarBadges)
+    this.blockRenderers = others(this.blockRenderers)
+    this.inputRules = others(this.inputRules)
+    this.decorations = others(this.decorations)
+    this.inlineActions = others(this.inlineActions)
+    this.chatCommands = others(this.chatCommands)
+    this.contextProviders = others(this.contextProviders)
+    this.messageActions = others(this.messageActions)
+    this.importers = others(this.importers)
+    this.publishers = others(this.publishers)
+    this.documentKinds = others(this.documentKinds)
+    instance.settingsListeners.clear()
+    if (this.activeDocumentViewId?.startsWith(id + ':')) this.activeDocumentViewId = null
+    if (this.activeModal?.pluginId === id) this.activeModal.close()
+    if (this.activeConfirm?.pluginId === id) this.activeConfirm.resolve(false)
+    if (this.activeQuickPick?.pluginId === id) this.activeQuickPick.resolve(null)
+    if (this.activePublish?.pluginId === id) {
+      this.activePublish.cancel()
+      this.activePublish = null
+    }
     if (this.aiTools.some(tool => tool.pluginId === id)) {
       this.aiTools = this.aiTools.filter(tool => tool.pluginId !== id)
       this.toolsChanged()
@@ -422,6 +645,7 @@ class PluginRuntime {
 
   /** Records the latest runtime error of a loaded plugin for the Plugins dialog. */
   private note(pluginId: string, text: string) {
+    this.log(pluginId, 'error', 'runtime', text)
     const status = this.status[pluginId]
     if (status && status.error !== text) status.error = text
   }
@@ -453,44 +677,451 @@ class PluginRuntime {
     if (this.toasts.some(toast => toast.id === id)) this.toasts = this.toasts.filter(toast => toast.id !== id)
   }
 
+  log(pluginId: string, level: PluginLogLevel, source: string, text: string) {
+    const entry: PluginLogEntry = { time: Date.now(), level, source, message: text.slice(0, 1000) }
+    const write = () => {
+      this.logs = { ...this.logs, [pluginId]: [...(this.logs[pluginId] ?? []).slice(1 - maxLogEntries), entry] }
+    }
+    // State cannot change while Svelte renders, where filters can fail.
+    try { write() } catch { queueMicrotask(write) }
+  }
+
+  inspect(pluginId: string) {
+    const plugin = this.list.find(item => item.id === pluginId)
+    const own = <T extends Owned>(entries: T[]) => entries.filter(entry => entry.pluginId === pluginId)
+    return {
+      pluginId,
+      state: this.status[pluginId]?.state ?? null,
+      error: this.status[pluginId]?.error ?? plugin?.error ?? '',
+      permissions: [...(plugin?.permissions ?? [])],
+      warnings: [...(plugin?.warnings ?? [])],
+      activationMs: this.activationMs[pluginId] ?? null,
+      logs: [...(this.logs[pluginId] ?? [])],
+      hooks: hooks.listForPlugin(pluginId),
+      commands: own(this.commands), slashCommands: own(this.slashCommands), mastheadButtons: own(this.mastheadButtons),
+      panels: own(this.panels), documentViews: own(this.documentViews), selectionActions: own(this.selectionActions),
+      exportFormats: own(this.exportFormats), tools: own(this.aiTools), statusItems: own(this.statusItems),
+      inlineActions: own(this.inlineActions), chatCommands: own(this.chatCommands),
+      contextProviders: own(this.contextProviders), messageActions: own(this.messageActions),
+      contextMenuItems: own(this.contextMenuItems), sidebarBadges: own(this.sidebarBadges),
+      blockRenderers: own(this.blockRenderers), inputRules: own(this.inputRules), importers: own(this.importers),
+      publishers: own(this.publishers), documentKinds: own(this.documentKinds),
+    }
+  }
+
+  /** Whether an entry's `when` allows it now. A predicate that throws hides it. */
+  isVisible(entry: { pluginId: string; when?: When }, context: VisibilityContext = visibility()) {
+    if (!entry.when) return true
+    try {
+      return !!entry.when(context)
+    } catch (cause) {
+      this.log(entry.pluginId, 'error', 'when', message(cause))
+      return false
+    }
+  }
+
+  isActive(entry: MastheadButtonEntry) {
+    try { return !!entry.active?.() } catch { return false }
+  }
+
+  popoverItems(entry: MastheadButtonEntry) {
+    try {
+      return (typeof entry.popover === 'function' ? entry.popover() : entry.popover) ?? []
+    } catch (cause) {
+      this.log(entry.pluginId, 'error', entry.label, message(cause))
+      return []
+    }
+  }
+
+  runPopoverItem(entry: MastheadButtonEntry, item: { label: string; run(): unknown }) {
+    this.invoke(entry.pluginId, item.label, () => item.run())
+  }
+
   runMastheadButton(entry: MastheadButtonEntry) {
     this.invoke(entry.pluginId, entry.label, () => entry.onClick())
   }
 
+  runCommand(key: string) {
+    const entry = this.commands.find(command => command.key === key)
+    const instance = entry && this.instances.get(entry.pluginId)
+    if (!entry || !instance) return false
+    this.invoke(entry.pluginId, entry.name, () => entry.run({ editor: this.editorFor(entry.pluginId), document: activeDocument() }))
+    return true
+  }
+
+  /** Runs the command a keyboard event is bound to. True when it consumed the event. */
+  handleKeyboardEvent(event: Parameters<typeof keybindings.matchKeyboardEvent>[0]) {
+    const key = keybindings.matchKeyboardEvent(event)
+    const entry = this.commands.find(command => command.key === key)
+    if (!entry || !this.isVisible(entry)) return false
+    return this.runCommand(entry.key)
+  }
+
+  runStatusItem(entry: StatusItemEntry) {
+    if (entry.onClick) this.invoke(entry.pluginId, entry.text, () => entry.onClick!())
+  }
+
+  contextMenuFor(target: ContextMenuTarget, context: Partial<ContextMenuContext> = {}) {
+    const full: ContextMenuContext = { target, document: activeDocument(), folder: null, selection: selection(), ...context }
+    return this.contextMenuItems.filter(item => {
+      if (item.target !== target) return false
+      try { return !item.when || !!item.when(full) } catch { return false }
+    })
+  }
+
+  runContextMenuItem(entry: ContextMenuEntry, context: Partial<ContextMenuContext> = {}) {
+    this.invoke(entry.pluginId, entry.label, () =>
+      entry.run({ target: entry.target, document: activeDocument(), folder: null, selection: selection(), ...context }))
+  }
+
+  badgesFor(kind: 'document' | 'folder', target: PluginDocument | { id: string; name: string }) {
+    return this.sidebarBadges.flatMap(entry => {
+      try {
+        const badge = kind === 'document' ? entry.forDocument?.(target as PluginDocument) : entry.forFolder?.(target as { id: string; name: string })
+        return badge ? [{ key: entry.key, pluginId: entry.pluginId, ...badge }] : []
+      } catch {
+        return []
+      }
+    })
+  }
+
+  /** Sanitized HTML for a code fence a plugin renders, or null. */
+  renderBlock(language: string, source: string): string | null {
+    const entry = this.blockRenderers.find(item => item.language === language.trim().toLowerCase())
+    if (!entry) return null
+    try {
+      const html = entry.render(source, { document: activeDocument(), language: entry.language })
+      return typeof html === 'string' ? sanitizePluginHTML(html) : null
+    } catch (cause) {
+      console.error('[plugin ' + entry.pluginId + '] block renderer failed', cause)
+      this.log(entry.pluginId, 'error', 'block ' + entry.language, message(cause))
+      return null
+    }
+  }
+
+  /** The replacement the first matching input rule makes to the text before the caret. */
+  matchInputRule(before: string): { entry: InputRuleEntry; start: number; text: string } | null {
+    for (const entry of this.inputRules) {
+      try {
+        entry.match.lastIndex = 0
+        const match = entry.match.exec(before)
+        if (!match || match.index + match[0].length !== before.length) continue
+        const text = entry.replace(match)
+        if (typeof text === 'string') return { entry, start: match.index, text }
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'input rule', message(cause))
+      }
+    }
+    return null
+  }
+
+  /** The InlineRequest fields for a plugin action that sends a prompt to an AI. */
+  inlineRequestFields(entry: InlineActionEntry) {
+    return { action: 'plugin:' + entry.pluginId + ':' + entry.id, customPrompt: entry.prompt,
+      customSystemHint: entry.systemHint, actionLabel: entry.label }
+  }
+
+  async runInlineAction(entry: InlineActionEntry, context: InlineActionContext) {
+    try {
+      return (await entry.run?.(context)) ?? null
+    } catch (cause) {
+      this.note(entry.pluginId, entry.label + ': ' + message(cause))
+      throw cause
+    }
+  }
+
+  applyInlineAction(entry: InlineActionEntry, result: string, context: InlineActionContext) {
+    if (entry.onApply) this.invoke(entry.pluginId, entry.label, () => entry.onApply!(result, context))
+  }
+
+  async runChatCommand(entry: ChatCommandEntry, args: string) {
+    try {
+      return (await entry.run(args, { document: activeDocument() })) || null
+    } catch (cause) {
+      this.note(entry.pluginId, '/' + entry.token + ': ' + message(cause))
+      throw cause
+    }
+  }
+
+  async provideContext(entry: ContextProviderEntry, query = '') {
+    try {
+      return String(await withTimeout(entry.provide({ document: activeDocument(), query }), toolTimeout, entry.label) ?? '')
+        .slice(0, maxToolResultLength)
+    } catch (cause) {
+      this.note(entry.pluginId, entry.label + ': ' + message(cause))
+      throw cause
+    }
+  }
+
+  runMessageAction(entry: MessageActionEntry, info: ChatMessageInfo) {
+    this.invoke(entry.pluginId, entry.label, () => entry.run({ ...info }))
+  }
+
+  /** Converts a file with a plugin importer and saves it as a new document. */
+  async runImporter(entry: ImporterEntry, file: { name: string; data: Uint8Array }, folderId = '') {
+    try {
+      const result = await entry.import({ name: file.name, data: file.data, text: new TextDecoder().decode(file.data) })
+      if (!result || typeof result.body !== 'string') throw new TypeError('An importer must return { body }.')
+      const meta = result.meta ? { [entry.pluginId]: result.meta } : null
+      return await importPluginDocument(folderId, result.title || file.name.replace(/\.[^.]*$/, ''), result.body,
+        result.kind ?? 'note', meta)
+    } catch (cause) {
+      this.note(entry.pluginId, entry.label + ': ' + message(cause))
+      throw cause
+    }
+  }
+
+  async runPublisher(entry: PublisherEntry) {
+    const document = activeDocument()
+    if (!document || this.activePublish?.status === 'running') return null
+    const controller = new AbortController()
+    let state: ActivePublish = { key: entry.key, pluginId: entry.pluginId, label: entry.label, status: 'running',
+      message: '', fraction: null, url: '', cancel: () => { controller.abort(); update({ status: 'cancelled' }) } }
+    const update = (patch: Partial<ActivePublish>) => {
+      if (this.activePublish !== state) return
+      state = { ...state, ...patch }
+      this.activePublish = state
+    }
+    this.activePublish = state
+    // $state.raw keeps the object itself, so identity tells whether it is still current.
+    try {
+      const result = await entry.publish(document, { signal: controller.signal,
+        progress: (text, fraction) => update({ message: String(text).slice(0, 200),
+          fraction: typeof fraction === 'number' ? Math.min(1, Math.max(0, fraction)) : null }) })
+      if (controller.signal.aborted) return null
+      const url = typeof result?.url === 'string' && /^https?:/i.test(result.url) ? result.url : ''
+      update({ status: 'done', url, message: result?.message ?? '', fraction: 1 })
+      return result ?? {}
+    } catch (cause) {
+      if (controller.signal.aborted) return null
+      update({ status: 'failed', message: message(cause) })
+      this.note(entry.pluginId, entry.label + ': ' + message(cause))
+      throw cause
+    }
+  }
+
+  dismissPublish() {
+    if (this.activePublish?.status !== 'running') this.activePublish = null
+  }
+
+  openDocumentView(key: string | null) {
+    this.activeDocumentViewId = key && this.documentViews.some(view => view.key === key) ? key : null
+  }
+
+  async testTool(pluginId: string, toolName: string, args: Record<string, unknown> = {}): Promise<ToolTestResult> {
+    const started = performance.now()
+    const done = (ok: boolean, output: string, error: string) =>
+      ({ ok, output, error, durationMs: Math.round(performance.now() - started) })
+    const entry = this.aiTools.find(tool => tool.pluginId === pluginId && tool.name === toolName)
+    if (!entry) return done(false, '', 'This tool is not registered.')
+    try {
+      const value: unknown = await withTimeout(entry.execute({ ...args }), toolTimeout, entry.name)
+      const output = JSON.stringify(value === undefined ? null : value, null, 2) ?? 'null'
+      if (output.length > maxToolResultLength) throw new Error('The result exceeds 512 KiB.')
+      return done(true, output, '')
+    } catch (cause) {
+      this.note(pluginId, entry.name + ': ' + message(cause))
+      return done(false, '', message(cause))
+    }
+  }
+
+  // ---- Themes: only the selected theme pack styles the app. ----
+
+  /** The enabled theme plugins to choose between. */
+  themes() {
+    return this.list.filter(plugin => plugin.kind === 'theme' && plugin.enabled && !plugin.error)
+  }
+
+  /** Selects a theme pack, or none with null. */
+  setActiveTheme(id: string | null) {
+    try { localStorage.setItem(themeStorageKey, id ?? noTheme) } catch { /* The choice lasts this session. */ }
+    this.refreshTheme(id ?? noTheme)
+  }
+
+  /** Called when the light, dark or system appearance changes. */
+  noteAppearance(appearance: string) {
+    if (appearance === this.appearance) return
+    const first = !this.appearance
+    this.appearance = appearance
+    if (!first) this.fireThemeChange()
+  }
+
+  private fireThemeChange() {
+    void hooks.doAction('theme:change', { themeId: this.activeThemeId, appearance: this.appearance })
+  }
+
+  private refreshTheme(choice?: string) {
+    let saved = choice ?? ''
+    if (!saved) {
+      try { saved = localStorage.getItem(themeStorageKey) ?? '' } catch { /* Use the default. */ }
+    }
+    const themes = this.themes()
+    const next = saved === noTheme ? null : (themes.find(plugin => plugin.id === saved) ?? themes[0])?.id ?? null
+    for (const node of document.querySelectorAll('[data-theme-plugin]')) {
+      const element = node as HTMLStyleElement
+      element.media = element.dataset.themePlugin === next ? '' : 'not all'
+    }
+    if (next === this.activeThemeId) return
+    this.activeThemeId = next
+    this.fireThemeChange()
+  }
+
+  /** Marks a stylesheet of a theme pack so it applies only while selected. */
+  private themeNode(plugin: PluginInfo, node: HTMLStyleElement | HTMLLinkElement) {
+    if (plugin.kind !== 'theme') return
+    node.dataset.themePlugin = plugin.id
+    node.media = this.activeThemeId === plugin.id ? '' : 'not all'
+  }
+
+  private addThemeTokens(instance: Instance, plugin: PluginInfo) {
+    const theme = plugin.theme!
+    const declarations = (tokens: Record<string, string | undefined> | null | undefined) => Object.entries(tokens ?? {})
+      .filter(([name, value]) => /^--[a-zA-Z0-9_-]+$/.test(name) && typeof value === 'string' && !/[;{}<>]|@import|expression/i.test(value))
+      .map(([name, value]) => name + ': ' + value + ';').join(' ')
+    const fonts = Object.fromEntries(Object.entries(theme.fonts ?? {})
+      .map(([name, value]) => [name.startsWith('--') ? name : '--' + name + '-font', value]))
+    const base = declarations({ ...theme.tokens, ...fonts })
+    const light = declarations(theme.lightTokens)
+    const dark = declarations(theme.darkTokens)
+    const css = [
+      base && ':root, .app { ' + base + ' }',
+      light && '.app[data-theme="light"] { ' + light + ' }\n@media (prefers-color-scheme: light) { .app[data-theme="system"] { ' + light + ' } }',
+      dark && '.app[data-theme="dark"] { ' + dark + ' }\n@media (prefers-color-scheme: dark) { .app[data-theme="system"] { ' + dark + ' } }',
+    ].filter(Boolean).join('\n')
+    if (!css) return
+    const style = document.createElement('style')
+    style.dataset.pluginId = plugin.id
+    style.textContent = css
+    this.themeNode(plugin, style)
+    document.head.append(style)
+    this.track(instance, () => style.remove())
+  }
+
+  // ---- Settings, shared by the plugin API and the Plugins view. ----
+
+  /** Schema defaults, then global values, then this vault's. */
+  async getSettings(pluginId: string): Promise<Record<string, unknown>> {
+    const schema = this.list.find(plugin => plugin.id === pluginId)?.settingsSchema ?? []
+    const defaults = Object.fromEntries(schema.filter(field => field.default !== undefined && field.default !== null)
+      .map(field => [field.key, field.default]))
+    const global = await pluginService.GetPluginSettings(pluginId)
+    let vault: Record<string, unknown> | null = null
+    if (studio.folder) {
+      try { vault = await pluginService.GetScopedPluginSettings(pluginId, 'vault') } catch { /* No vault settings. */ }
+    }
+    return { ...defaults, ...global, ...vault }
+  }
+
+  /** Merges a patch into one scope; a null value goes back to the default. */
+  async updateSettings(pluginId: string, patch: Record<string, unknown>, scope: SettingsScope = 'global') {
+    const schema = this.list.find(plugin => plugin.id === pluginId)?.settingsSchema ?? []
+    for (const [key, value] of Object.entries(patch)) {
+      const field = schema.find(item => item.key === key)
+      if (!field || value === null) continue
+      const expected = field.type === 'boolean' || field.type === 'number' ? field.type : 'string'
+      const options = field.type === 'select' ? field.options ?? [] : null
+      if (typeof value !== expected || (options && !options.some(option => option.value === value)) ||
+          (typeof value === 'number' && (value < (field.min ?? -Infinity) || value > (field.max ?? Infinity)))) {
+        throw new TypeError('The value for setting "' + key + '" is not valid.')
+      }
+    }
+    await pluginService.PatchPluginSettings(pluginId, patch, scope)
+    await this.settingsChanged(pluginId)
+  }
+
+  async resetSettings(pluginId: string, scope: SettingsScope = 'global') {
+    await pluginService.ResetPluginSettings(pluginId, scope)
+    await this.settingsChanged(pluginId)
+  }
+
+  private async settingsChanged(pluginId: string) {
+    const listeners = this.instances.get(pluginId)?.settingsListeners
+    if (!listeners?.size) return
+    const values = await this.getSettings(pluginId)
+    for (const listener of [...listeners]) this.invoke(pluginId, 'settings.onChange', () => listener({ ...values }))
+  }
+
   runSlashCommand(entry: SlashCommandEntry) {
     this.invoke(entry.pluginId, '/' + entry.token, () => entry.run({
-      editor: editorAPI, document: activeDocument(), insert: text => editorAPI.insertAtCursor(text),
+      editor: this.editorFor(entry.pluginId), document: activeDocument(), insert: this.userInsert(entry.pluginId, insertAtCursor),
     }))
   }
 
   runSelectionAction(entry: SelectionActionEntry, selection: EditorSelection) {
     this.invoke(entry.pluginId, entry.label, () => entry.run({ ...selection }, {
-      editor: editorAPI, document: activeDocument(),
-      replace: text => replaceRange(selection.start, selection.end, text),
+      editor: this.editorFor(entry.pluginId), document: activeDocument(),
+      replace: this.userInsert(entry.pluginId, (text: string) => replaceRange(selection.start, selection.end, text)),
     }))
   }
 
+  private editorFor(pluginId: string): PluginEditorAPI {
+    const api = this.apis.get(pluginId)
+    if (!api) throw new Error('Plugin ' + pluginId + ' is not active.')
+    return api.editor
+  }
+
+  /** An edit the user asked for by running something: it needs liveness, not a permission. */
+  private userInsert(pluginId: string, write: (text: string) => boolean) {
+    const instance = this.instances.get(pluginId)
+    return (text: string) => {
+      if (!instance?.active) throw new Error('Plugin ' + pluginId + ' is not active.')
+      return write(text)
+    }
+  }
+
   /** Calls a panel's render function and reports a failure on the plugin. */
-  renderPanel(entry: PanelEntry, container: HTMLElement): (() => void) | undefined {
+  renderPanel(entry: PanelEntry, container: HTMLElement): RenderCleanup | undefined {
+    return this.render(entry.pluginId, 'panel ' + entry.title, () => entry.render(container))
+  }
+
+  renderDocumentView(entry: DocumentViewEntry, container: HTMLElement, document: PluginDocument): RenderCleanup | undefined {
+    return this.render(entry.pluginId, 'view ' + entry.label, () => entry.render(container, document))
+  }
+
+  updateDocumentView(entry: DocumentViewEntry, document: PluginDocument) {
+    if (entry.onUpdate) this.invoke(entry.pluginId, entry.label, () => entry.onUpdate!(document))
+  }
+
+  private render(pluginId: string, label: string, run: () => unknown): RenderCleanup | undefined {
+    const fail = (cause: unknown) => {
+      console.error('[plugin ' + pluginId + '] ' + label + ' failed', cause)
+      this.note(pluginId, label + ': ' + message(cause))
+    }
+    let result: unknown
     try {
-      const cleanup = entry.render(container)
-      return typeof cleanup === 'function' ? cleanup : undefined
+      result = run()
     } catch (cause) {
-      console.error('[plugin ' + entry.pluginId + '] panel ' + entry.title + ' failed', cause)
-      this.note(entry.pluginId, entry.title + ': ' + message(cause))
+      fail(cause)
       throw cause
     }
+    if (typeof result === 'function') return result as RenderCleanup
+    if (!result || typeof (result as PromiseLike<unknown>).then !== 'function') return undefined
+    let disposed = false
+    let inner: (() => void) | undefined
+    const cleanup: RenderCleanup = () => { disposed = true; inner?.(); inner = undefined }
+    cleanup.ready = Promise.resolve(result).then(value => {
+      if (typeof value !== 'function') return
+      if (disposed) value()
+      else inner = value as () => void
+    }, cause => { fail(cause); throw cause })
+    // A caller that ignores `ready` must not leave an unhandled rejection.
+    cleanup.ready.catch(() => undefined)
+    return cleanup
   }
 
   /**
    * Runs a plugin export format on the saved document and saves the result
    * through the native save dialog. Resolves to null if nothing was saved.
+   * The caller fires export:after.
    */
   async runExportFormat(entry: ExportFormatEntry) {
     const document = activeDocument()
     if (!document) return null
     let output: ExportOutput
     try {
+      if (hooks.hasAction('export:before')) {
+        await hooks.doAction('export:before', { documentId: document.id, format: entry.key, ext: entry.ext })
+      }
       output = await entry.run(document)
     } catch (cause) {
       this.note(entry.pluginId, entry.label + ': ' + message(cause))
@@ -498,10 +1129,15 @@ class PluginRuntime {
     }
     if (output === null || output === undefined) return null
     const named = namedExport(output)
-    const blob = exportBlob(named ? named.content : output as ExportContent)
+    const raw = named ? named.content : output as ExportContent
+    const blob = exportBlob(raw)
     if (blob.size > maxExportBytes) throw new Error('The export exceeds 16 MiB.')
     const name = (typeof named?.filename === 'string' ? named.filename.replace(/\.[^./\\]*$/, '') : '') ||
       document.title || 'Untitled'
+    if (typeof raw !== 'string') {
+      const path = await saveCustomExportBytes(name, entry.ext, await blobBase64(blob))
+      return path ? { path, filename: path.split(/[/\\]/).pop() ?? name + entry.ext } : null
+    }
     const result = await exportCustom(name + entry.ext, await blobBase64(blob))
     return result.cancelled || !result.path ? null : { path: result.path, filename: result.filename }
   }
@@ -512,25 +1148,175 @@ class PluginRuntime {
     return this.track(instance, () => write(read().filter(item => item !== entry)))
   }
 
+  private readonly apis = new Map<string, EdzetPluginAPI>()
+
+  /**
+   * Puts the liveness check and the permission check in front of every method,
+   * so none can be forgotten.
+   */
+  private guard<T extends Record<string, Record<string, unknown>>>(plugin: PluginInfo, instance: Instance, api: T): T {
+    const id = plugin.id
+    const granted = new Set(plugin.permissions ?? [])
+    for (const [namespace, methods] of Object.entries(api)) {
+      const savesState = namespace === 'storage' || namespace === 'settings'
+      for (const [name, raw] of Object.entries(methods)) {
+        const method = namespace + '.' + name
+        const call = raw as (...args: unknown[]) => unknown
+        const check = (args: unknown[]) => {
+          if (!instance.active || (instance.deactivating && !savesState)) throw new Error('Plugin ' + id + ' is not active.')
+          const needed = method === 'hooks.addAction' || method === 'hooks.addFilter'
+            ? hookPermission(args[0] as string) : METHOD_PERMISSIONS[method]
+          if (needed) this.requirePermission(id, granted, needed, method)
+        }
+        methods[name] = call.constructor.name === 'AsyncFunction'
+          ? async (...args: unknown[]) => { check(args); return call(...args) }
+          : (...args: unknown[]) => { check(args); return call(...args) }
+      }
+    }
+    return api
+  }
+
+  private requirePermission(pluginId: string, granted: Set<string>, permission: PluginPermission, method: string) {
+    if (granted.has(permission)) return
+    const error = permissionError(pluginId, permission, 'api.' + method)
+    this.log(pluginId, 'error', 'permission', error.message)
+    throw error
+  }
+
   private createAPI(plugin: PluginInfo, instance: Instance): EdzetPluginAPI {
     const id = plugin.id
+    /** For writes that happen after an await, when the plugin may be gone. */
     const live = () => {
       if (!instance.active) throw new Error('Plugin ' + id + ' is not active.')
     }
     const key = (kind: string, name: string) => id + ':' + kind + ':' + name
+    const add = <T extends Owned>(read: () => T[], write: (next: T[]) => void, entry: T) => this.register(instance, read, write, entry)
+    const optional = <T>(value: T | undefined, what: string) => value === undefined ? undefined : requireFunction(value, what)
 
-    return {
-      plugin: { id, name: plugin.name, version: plugin.version },
+    const metaTarget = (options?: { documentId?: string }) => {
+      const documentId = options?.documentId || editor.draft?.document.id
+      if (!documentId) throw new Error('No document is open. Pass documentId.')
+      return documentId
+    }
+    const writeMeta = async (patch: Record<string, unknown>, options?: { documentId?: string }) => {
+      const documentId = metaTarget(options)
+      // Saving first keeps the metadata write from conflicting with pending edits.
+      if (editor.draft?.document.id === documentId && !await editor.flush()) {
+        throw new Error(editor.error || 'The document could not be saved.')
+      }
+      live()
+      return setDocumentMeta(documentId, id, patch)
+    }
+    const requireKey = (value: unknown) => requireText(value, 'A metadata key', 120)
+
+    /** The saved version of a document, with pending editor changes written first. */
+    const current = async (documentId: string) => {
+      if (editor.draft?.document.id === documentId && !await editor.flush()) {
+        throw new Error(editor.error || 'The document could not be saved.')
+      }
+      const found = await writing.GetDocument(documentId)
+      live()
+      return found
+    }
+    const position = (folderId: string | null) =>
+      Math.max(-1, ...studio.documents.filter(item => item.folderId === folderId).map(item => item.position)) + 1
+
+    const storageData = (data: unknown): Record<string, unknown> => {
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        throw new TypeError('Plugin storage holds one JSON object.')
+      }
+      return data as Record<string, unknown>
+    }
+    const readStore = async (scope: SettingsScope = 'global'): Promise<Record<string, unknown>> => ({
+      ...(scope === 'global' ? await pluginService.GetPluginSettings(id) : await pluginService.GetScopedPluginSettings(id, scope)),
+    })
+
+    const api = {
       hooks: {
-        addAction: (name, fn, priority) => { live(); return hooks.addAction(name, fn, priority, id) },
-        addFilter: (name, fn, priority) => { live(); return hooks.addFilter(name, fn, priority, id) },
-        doAction: (name, ...args) => hooks.doAction(name, ...args),
-        applyFilters: (name, value, ...args) => hooks.applyFilters(name, value, ...args),
+        addAction: (name: string, fn: (...args: any[]) => unknown, priority?: number) => hooks.addAction(name, fn, priority, id),
+        addFilter: (name: string, fn: (...args: any[]) => unknown, priority?: number) => {
+          // An unselected theme pack must not restyle publications either.
+          const run = plugin.kind === 'theme' && name === 'html:css' && typeof fn === 'function'
+            ? (value: unknown, ...args: unknown[]) => this.activeThemeId === id ? fn(value, ...args) : value : fn
+          return hooks.addFilter(name, run, priority, id)
+        },
+        doAction: async (name: string, ...args: unknown[]) => hooks.doAction(name, ...args),
+        applyFilters: async (name: string, value: unknown, ...args: unknown[]) => hooks.applyFilters(name, value, ...args),
+        applyFiltersSync: (name: string, value: unknown, ...args: unknown[]) => hooks.applyFiltersSync(name, value, ...args),
       },
-      editor: editorAPI,
+      document: {
+        getMeta: async (name: string, options?: { documentId?: string }) =>
+          (await getDocumentMeta(metaTarget(options), id))[requireKey(name)],
+        getAllMeta: async (options?: { documentId?: string }) => getDocumentMeta(metaTarget(options), id),
+        setMeta: async (name: string, value: unknown, options?: { documentId?: string }) =>
+          writeMeta({ [requireKey(name)]: value ?? null }, options),
+        deleteMeta: async (name: string, options?: { documentId?: string }) => writeMeta({ [requireKey(name)]: null }, options),
+      },
+      editor: {
+        getContent: () => content(),
+        setContent: (text: string) => setContent(text),
+        getSelection: () => selection(),
+        getSelections: () => {
+          const bridge = currentBridge()
+          const one = selection()
+          return bridge?.getSelections?.() ?? (one ? [one] : [])
+        },
+        getBlocks: () => currentBridge()?.getBlocks?.() ?? plainBlocks(content()),
+        getActiveBlock: () => {
+          const active = currentBridge()?.getActiveBlock?.()
+          if (active !== undefined) return active
+          const at = selection()
+          return at ? plainBlocks(content()).find(block => at.start >= block.start && at.start <= block.end) ?? null : null
+        },
+        getStats: (text?: string) => measureDocument(typeof text === 'string' ? text : content()),
+        replaceSelection: (text: string) => {
+          const at = selection()
+          return !!at && replaceRange(at.start, at.end, text)
+        },
+        insertAtCursor: (text: string) => insertAtCursor(text),
+        replaceRange: (start: number, end: number, text: string) => {
+          if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > content().length) return false
+          return replaceRange(start, end, text)
+        },
+        getActiveDocument: () => activeDocument(),
+        openDocument: async (documentId: string) => {
+          if (typeof documentId !== 'string' || !documentId) return false
+          await studio.selectDocument(documentId)
+          return editor.draft?.document.id === documentId
+        },
+        scrollToOffset: (offset: number) => currentBridge()?.scrollToOffset?.(offset) ?? false,
+        scrollToHeading: (heading: string) => currentBridge()?.scrollToHeading?.(heading) ?? false,
+        setDecorations: (group: string, decorations: Decoration[]) => {
+          const name = requireId(group, 'A decoration group')
+          const documentId = editor.draft?.document.id
+          if (!documentId || !Array.isArray(decorations)) return () => undefined
+          const entry: DecorationEntry = { key: key('decoration', name), pluginId: id, group: name, documentId,
+            decorations: decorations.slice(0, 2000)
+              .filter(item => Number.isInteger(item?.start) && Number.isInteger(item?.end) && item.start >= 0 && item.end >= item.start)
+              .map(item => ({ ...item, className: item.className?.replace(/[^\w -]/g, ''), message: item.message?.slice(0, 400) })) }
+          this.decorations = [...this.decorations.filter(item => item.key !== entry.key), entry]
+          return this.track(instance, () => { this.decorations = this.decorations.filter(item => item !== entry) })
+        },
+        clearDecorations: (group?: string) => {
+          this.decorations = this.decorations.filter(item => item.pluginId !== id || (group !== undefined && item.group !== group))
+        },
+        registerInputRule: (rule: InputRule) => {
+          if (!(rule?.match instanceof RegExp) && Object.prototype.toString.call(rule?.match) !== '[object RegExp]') {
+            throw new TypeError('An input rule needs a RegExp match.')
+          }
+          return add(() => this.inputRules, next => { this.inputRules = next }, { key: key('input', requireId(rule.id, 'An input rule')),
+            pluginId: id, match: rule.match, replace: requireFunction(rule.replace, 'replace') })
+        },
+        registerBlockRenderer: (renderer: BlockRenderer) => {
+          const language = requireText(renderer?.language, 'A block renderer language', 32).toLowerCase()
+          if (this.blockRenderers.some(item => item.language === language)) throw new Error(language + ' blocks already have a renderer.')
+          return add(() => this.blockRenderers, next => { this.blockRenderers = next }, {
+            key: key('block', requireId(renderer.id, 'A block renderer')), pluginId: id, language,
+            render: requireFunction(renderer.render, 'render') })
+        },
+      },
       commands: {
-        registerSlashCommand: command => {
-          live()
+        registerSlashCommand: (command: SlashCommand) => {
           const token = command?.id
           if (typeof token !== 'string' || !slashPattern.test(token)) {
             throw new TypeError('A slash command id must be lowercase letters, digits or hyphens.')
@@ -544,17 +1330,27 @@ class PluginRuntime {
             description: optionalText(command.description, 160), run: requireFunction(command.run, 'run') }
           return this.register(instance, () => this.slashCommands, next => { this.slashCommands = next }, entry)
         },
+        registerCommand: (command: PluginCommand) => {
+          const commandId = requireId(command?.id, 'A command')
+          const entry: CommandEntry = { key: key('cmd', commandId), pluginId: id, id: commandId,
+            name: requireText(command.name, 'A command name', 60), description: optionalText(command.description, 160),
+            category: optionalText(command.category, 40) || plugin.name, shortcut: optionalText(command.shortcut, 40),
+            when: optional(command.when, 'when'), run: requireFunction(command.run, 'run') }
+          const remove = add(() => this.commands, next => { this.commands = next }, entry)
+          const unbind = keybindings.register(entry.key, entry.shortcut)
+          return this.track(instance, () => { unbind(); remove() })
+        },
       },
       ui: {
-        registerMastheadButton: button => {
-          live()
-          const entry: MastheadButtonEntry = { key: key('button', requireId(button?.id, 'A masthead button')), pluginId: id,
+        registerMastheadButton: (button: MastheadButton) => {
+          const popover = Array.isArray(button?.popover) || typeof button?.popover === 'function' ? button.popover : undefined
+          return add(() => this.mastheadButtons, next => { this.mastheadButtons = next }, {
+            key: key('button', requireId(button?.id, 'A masthead button')), pluginId: id,
             label: requireLabel(button.label, 'A masthead button label'), title: optionalText(button.title, 120),
-            onClick: requireFunction(button.onClick, 'onClick') }
-          return this.register(instance, () => this.mastheadButtons, next => { this.mastheadButtons = next }, entry)
+            icon: optionalText(button.icon, 40), when: optional(button.when, 'when'), active: optional(button.active, 'active'),
+            popover, onClick: popover && !button.onClick ? () => undefined : requireFunction(button.onClick!, 'onClick') })
         },
-        registerPanel: panel => {
-          live()
+        registerPanel: (panel: PanelDefinition) => {
           const dockId: PluginPanelId = `plugin:${id}:${requireId(panel?.id, 'A panel')}`
           const entry: PanelEntry = { key: dockId, pluginId: id, dockId, title: requireText(panel.title, 'A panel title', 40),
             render: requireFunction(panel.render, 'render') }
@@ -570,15 +1366,26 @@ class PluginRuntime {
           }
           return handle
         },
-        registerSelectionAction: action => {
-          live()
+        registerDocumentView: (view: DocumentViewDefinition): DocumentViewHandle => {
+          const entry: DocumentViewEntry = { key: key('view', requireId(view?.id, 'A document view')), pluginId: id,
+            label: requireLabel(view.label, 'A document view label'), icon: optionalText(view.icon, 40),
+            mode: view.mode === 'split' ? 'split' : 'replace', when: optional(view.when, 'when'),
+            render: requireFunction(view.render, 'render'), onUpdate: optional(view.onUpdate, 'onUpdate') }
+          const remove = add(() => this.documentViews, next => { this.documentViews = next }, entry)
+          const close = () => { if (this.activeDocumentViewId === entry.key) this.activeDocumentViewId = null }
+          return {
+            open: () => { if (instance.active) this.openDocumentView(entry.key) },
+            close,
+            dispose: () => { close(); remove() },
+          }
+        },
+        registerSelectionAction: (action: SelectionAction) => {
           const entry: SelectionActionEntry = { key: key('selection', requireId(action?.id, 'A selection action')), pluginId: id,
             label: requireLabel(action.label, 'A selection action label'), title: optionalText(action.title, 120),
             run: requireFunction(action.run, 'run') }
           return this.register(instance, () => this.selectionActions, next => { this.selectionActions = next }, entry)
         },
-        registerExportFormat: format => {
-          live()
+        registerExportFormat: (format: ExportFormatDefinition) => {
           const ext = typeof format?.ext === 'string' ? format.ext.trim().toLowerCase().replace(/^\.?/, '.') : ''
           if (!/^\.[a-z0-9]{1,10}$/.test(ext)) throw new TypeError('An export format needs a short alphanumeric extension.')
           const color = typeof format.color === 'string' && CSS.supports('color', format.color) ? format.color : ''
@@ -586,24 +1393,85 @@ class PluginRuntime {
             label: requireLabel(format.label, 'An export format label'), ext, color, run: requireFunction(format.run, 'run') }
           return this.register(instance, () => this.exportFormats, next => { this.exportFormats = next }, entry)
         },
-        injectCSS: css => {
-          live()
+        registerStatusItem: (item: StatusItemDefinition): StatusItemHandle => {
+          let entry: StatusItemEntry = { key: key('status', requireId(item?.id, 'A status item')), pluginId: id,
+            align: item.align === 'left' ? 'left' : 'right', priority: Number(item.priority) || 0,
+            text: optionalText(item.text, 80), tooltip: optionalText(item.tooltip, 200), icon: optionalText(item.icon, 40),
+            when: optional(item.when, 'when'), onClick: optional(item.onClick, 'onClick') }
+          if (this.statusItems.some(other => other.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          const ordered = (items: StatusItemEntry[]) => items.sort((a, b) => b.priority - a.priority)
+          this.statusItems = ordered([...this.statusItems, entry])
+          const dispose = this.track(instance, () => { this.statusItems = this.statusItems.filter(other => other.key !== entry.key) })
+          return {
+            update: patch => {
+              if (!instance.active || !this.statusItems.includes(entry)) return
+              const next = { ...entry,
+                ...(patch.text !== undefined && { text: optionalText(patch.text, 80) }),
+                ...(patch.tooltip !== undefined && { tooltip: optionalText(patch.tooltip, 200) }),
+                ...(patch.icon !== undefined && { icon: optionalText(patch.icon, 40) }) }
+              this.statusItems = this.statusItems.map(other => other === entry ? next : other)
+              entry = next
+            },
+            dispose,
+          }
+        },
+        registerContextMenuItem: (item: ContextMenuItem) => {
+          if (!['canvas', 'document', 'folder', 'more'].includes(item?.target)) {
+            throw new TypeError('A context menu target must be canvas, document, folder or more.')
+          }
+          return add(() => this.contextMenuItems, next => { this.contextMenuItems = next }, {
+            key: key('menu', requireId(item.id, 'A context menu item')), pluginId: id, target: item.target,
+            label: requireText(item.label, 'A context menu label', 40), icon: optionalText(item.icon, 40),
+            when: optional(item.when, 'when'), run: requireFunction(item.run, 'run') })
+        },
+        registerSidebarBadge: (badge: SidebarBadge) => add(() => this.sidebarBadges, next => { this.sidebarBadges = next }, {
+          key: key('badge', requireId(badge?.id, 'A sidebar badge')), pluginId: id,
+          forDocument: optional(badge.forDocument, 'forDocument'), forFolder: optional(badge.forFolder, 'forFolder') }),
+        openModal: (modal: ModalDefinition) => {
+          this.activeModal?.close()
+          let dispose: Dispose = () => undefined
+          const entry: ActiveModal = { pluginId: id, title: requireText(modal?.title, 'A dialog title', 80),
+            size: modal.size ?? 'medium', render: requireFunction(modal.render, 'render'), close: () => dispose() }
+          this.activeModal = entry
+          dispose = this.track(instance, () => { if (this.activeModal === entry) this.activeModal = null })
+          return { close: entry.close }
+        },
+        confirm: async (options: ConfirmOptions) => {
+          const title = requireText(options?.title, 'A dialog title', 80)
+          this.activeConfirm?.resolve(false)
+          return new Promise<boolean>(resolve => {
+            const entry: ActiveConfirm = { pluginId: id, title, message: optionalText(options.message, 600),
+              confirmLabel: optionalText(options.confirmLabel, 28) || 'Confirm', danger: !!options.danger,
+              resolve: ok => { if (this.activeConfirm === entry) this.activeConfirm = null; resolve(ok === true) } }
+            this.activeConfirm = entry
+          })
+        },
+        showQuickPick: async (items: QuickPickItem[], options?: QuickPickOptions) => {
+          if (!Array.isArray(items)) throw new TypeError('showQuickPick needs an array of items.')
+          this.activeQuickPick?.resolve(null)
+          return new Promise<QuickPickItem | null>(resolve => {
+            const entry: ActiveQuickPick = { pluginId: id, title: optionalText(options?.title, 80),
+              placeholder: optionalText(options?.placeholder, 80), items: items.slice(0, 500),
+              resolve: item => { if (this.activeQuickPick === entry) this.activeQuickPick = null; resolve(item) } }
+            this.activeQuickPick = entry
+          })
+        },
+        injectCSS: (css: string) => {
           if (typeof css !== 'string') throw new TypeError('injectCSS needs a string of CSS.')
           const style = document.createElement('style')
           style.dataset.pluginId = id
           style.textContent = css
+          this.themeNode(plugin, style)
           document.head.append(style)
           return this.track(instance, () => style.remove())
         },
-        notify: text => {
-          live()
+        notify: (text: string) => {
           const note = typeof text === 'string' ? text.trim() : ''
           if (note) this.toast(id, note)
         },
       },
       ai: {
-        registerTool: tool => {
-          live()
+        registerTool: (tool: AIToolDefinition) => {
           const name = tool?.name
           if (typeof name !== 'string' || !toolPattern.test(name)) {
             throw new TypeError('An AI tool name must start with a lowercase letter and use lowercase letters, digits or underscores.')
@@ -629,33 +1497,103 @@ class PluginRuntime {
             this.toolsChanged()
           })
         },
+        registerInlineAction: (action: InlineActionDefinition) => {
+          const actionId = requireId(action?.id, 'An inline action')
+          const prompt = optionalText(action.prompt, 4000)
+          if (!prompt && typeof action.run !== 'function') throw new TypeError('An inline action needs a prompt or a run function.')
+          return add(() => this.inlineActions, next => { this.inlineActions = next }, {
+            key: key('inline', actionId), pluginId: id, id: actionId, label: requireLabel(action.label, 'An inline action label'),
+            hint: optionalText(action.hint, 120), icon: optionalText(action.icon, 40),
+            scope: action.scope === 'line' || action.scope === 'both' ? action.scope : 'selection',
+            supportsRegister: !!action.supportsRegister, prompt, systemHint: optionalText(action.systemHint, 2000),
+            run: optional(action.run, 'run'), onApply: optional(action.onApply, 'onApply'), when: optional(action.when, 'when') })
+        },
+        registerChatCommand: (command: ChatCommandDefinition) => {
+          const token = command?.id
+          if (typeof token !== 'string' || !slashPattern.test(token)) {
+            throw new TypeError('A chat command id must be lowercase letters, digits or hyphens.')
+          }
+          if (this.chatCommands.some(item => item.token === token)) throw new Error('The chat command /' + token + ' already exists.')
+          return add(() => this.chatCommands, next => { this.chatCommands = next }, { key: key('chat', token), pluginId: id, token,
+            name: requireText(command.name, 'A chat command name', 40), description: optionalText(command.description, 160),
+            run: requireFunction(command.run, 'run') })
+        },
+        registerContextProvider: (provider: ContextProviderDefinition) =>
+          add(() => this.contextProviders, next => { this.contextProviders = next }, {
+            key: key('context', requireId(provider?.id, 'A context provider')), pluginId: id,
+            label: requireText(provider.label, 'A context provider label', 40), description: optionalText(provider.description, 160),
+            provide: requireFunction(provider.provide, 'provide') }),
+        registerMessageAction: (action: MessageActionDefinition) =>
+          add(() => this.messageActions, next => { this.messageActions = next }, {
+            key: key('message', requireId(action?.id, 'A message action')), pluginId: id,
+            label: requireLabel(action.label, 'A message action label'), icon: optionalText(action.icon, 40),
+            when: optional(action.when, 'when'), run: requireFunction(action.run, 'run') }),
+      },
+      io: {
+        registerImporter: (importer: ImporterDefinition) => {
+          const extensions = (Array.isArray(importer?.extensions) ? importer.extensions : [])
+            .map(ext => String(ext).trim().toLowerCase().replace(/^\.?/, '.')).filter(ext => /^\.[a-z0-9]{1,10}$/.test(ext))
+          if (!extensions.length) throw new TypeError('An importer needs at least one file extension.')
+          return add(() => this.importers, next => { this.importers = next }, {
+            key: key('import', requireId(importer.id, 'An importer')), pluginId: id,
+            label: requireLabel(importer.label, 'An importer label'), extensions, import: requireFunction(importer.import, 'import') })
+        },
+        registerPublisher: (publisher: PublisherDefinition) =>
+          add(() => this.publishers, next => { this.publishers = next }, {
+            key: key('publish', requireId(publisher?.id, 'A publisher')), pluginId: id,
+            label: requireLabel(publisher.label, 'A publisher label'), icon: optionalText(publisher.icon, 40),
+            publish: requireFunction(publisher.publish, 'publish') }),
       },
       storage: {
-        get: async () => ({ ...(await pluginService.GetPluginSettings(id)) }),
-        set: async data => {
-          if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-            throw new TypeError('Plugin storage holds one JSON object.')
+        get: async (options?: { scope?: SettingsScope }) => readStore(options?.scope),
+        set: async (data: Record<string, unknown>, options?: { scope?: SettingsScope }) => {
+          const next = storageData(data)
+          const scope = options?.scope ?? 'global'
+          if (scope === 'global') await pluginService.SetPluginSettings(id, next)
+          else {
+            const removed = Object.keys(await readStore(scope)).filter(name => !(name in next))
+            await pluginService.PatchPluginSettings(id, { ...next, ...Object.fromEntries(removed.map(name => [name, null])) }, scope)
           }
-          await pluginService.SetPluginSettings(id, data)
+          await this.settingsChanged(id)
+        },
+        patch: async (patch: Record<string, unknown>, options?: { scope?: SettingsScope }) => {
+          const next = await pluginService.PatchPluginSettings(id, storageData(patch), options?.scope ?? 'global')
+          await this.settingsChanged(id)
+          return { ...next } as Record<string, unknown>
+        },
+        delete: async (name: string, options?: { scope?: SettingsScope }) => {
+          await pluginService.PatchPluginSettings(id, { [name]: null }, options?.scope ?? 'global')
+          await this.settingsChanged(id)
+        },
+        reset: async (options?: { scope?: SettingsScope }) => this.resetSettings(id, options?.scope),
+      },
+      settings: {
+        get: async (name: string) => (await this.getSettings(id))[name],
+        getAll: async () => this.getSettings(id),
+        set: async (name: string, value: unknown, options?: { scope?: SettingsScope }) =>
+          this.updateSettings(id, { [name]: value ?? null }, options?.scope),
+        onChange: (listener: (values: Record<string, unknown>) => void) => {
+          instance.settingsListeners.add(requireFunction(listener, 'onChange'))
+          return this.track(instance, () => { instance.settingsListeners.delete(listener) })
         },
       },
       workspace: {
         listDocuments: async () => studio.documents.map(pluginDocument),
-        getDocument: async documentId => pluginDocument(await writing.GetDocument(documentId)),
-        createDocument: async input => {
-          live()
-          const projectId = studio.projectId
-          if (!projectId) throw new Error('No folder is open.')
+        getDocument: async (documentId: string) => {
+          const doc = await writing.GetDocument(documentId)
+          if (!doc) throw new Error('Document not found: ' + documentId)
+          return pluginDocument(doc)
+        },
+        createDocument: async (input: { title: string; body?: string; folderId?: string | null; kind?: string }) => {
+          const projectId = requireProject()
           const folderId = typeof input?.folderId === 'string' && input.folderId ? input.folderId : null
-          const siblings = studio.documents.filter(item => item.folderId === folderId)
           const created = await writing.CreateDocument({ ...record(), projectId, folderId,
             title: requireText(input?.title, 'A document title', 300), body: typeof input.body === 'string' ? input.body : '',
-            position: Math.max(-1, ...siblings.map(item => item.position)) + 1,
-            kind: DocumentKind.DocumentNote, customTypeId: null, styleId: null })
+            position: position(folderId), kind: (input.kind || DocumentKind.DocumentNote) as DocumentKind,
+            customTypeId: null, styleId: null })
           return pluginDocument(created)
         },
-        updateDocument: async (documentId, patch) => {
-          live()
+        updateDocument: async (documentId: string, patch: { title?: string; body?: string }) => {
           const changes = {
             ...(typeof patch?.title === 'string' && { title: patch.title }),
             ...(typeof patch?.body === 'string' && { body: patch.body }),
@@ -667,16 +1605,90 @@ class PluginRuntime {
             if (!await editor.flush() || !editor.draft) throw new Error(editor.error || 'The document could not be saved.')
             return pluginDocument(editor.draft.document)
           }
-          const current = await writing.GetDocument(documentId)
-          return pluginDocument(await writing.UpdateDocument({ ...current, ...changes }, current.version))
+          const found = await writing.GetDocument(documentId)
+          live()
+          return pluginDocument(await writing.UpdateDocument({ ...found, ...changes }, found.version))
+        },
+        deleteDocument: async (documentId: string) => {
+          if (editor.draft?.document.id === documentId && (editor.locked || editor.inlinePaused)) {
+            throw new Error('The open document cannot be deleted right now.')
+          }
+          const found = await current(documentId)
+          if (editor.draft?.document.id === documentId) await editor.open(null)
+          await writing.DeleteDocument(documentId, found.version)
+        },
+        duplicateDocument: async (documentId: string) => {
+          await current(documentId)
+          return pluginDocument(await writing.DuplicateDocument(documentId))
+        },
+        moveDocument: async (documentId: string, folderId: string | null) => {
+          const found = await current(documentId)
+          return pluginDocument(await writing.MoveDocument({ id: documentId, version: found.version,
+            projectId: found.projectId, folderId: folderId || null, position: position(folderId || null) }))
         },
         listFolders: async () => {
           const projectId = studio.projectId
           const folders = projectId ? await workspace.ListFolders(projectId, null) : []
-          return (folders ?? []).map(({ id: folderId, name, parentId }) => ({ id: folderId, name, parentId }))
+          return (folders ?? []).map(folderOf)
+        },
+        createFolder: async (name: string) => folderOf(await workspace.CreateFolder({ ...record(), projectId: requireProject(),
+          parentId: null, name: requireText(name, 'A folder name', 120),
+          position: Math.max(-1, ...studio.folders.map(item => item.position)) + 1 })),
+        renameFolder: async (folderId: string, name: string) => {
+          const found = await workspace.GetFolder(folderId)
+          live()
+          return folderOf(await workspace.UpdateFolder({ ...found, name: requireText(name, 'A folder name', 120) }, found.version))
+        },
+        searchDocuments: async (query: string, options?: { folderId?: string | null; limit?: number }) =>
+          (await writing.SearchDocuments(String(query), options?.folderId ?? null, options?.limit ?? 50)) ?? [],
+        listRevisions: async (documentId: string) => (await writing.ListRevisions(documentId)) ?? [],
+        createRevision: async (documentId: string, label: string) => {
+          const found = await current(documentId)
+          return writing.CreateSnapshot({ id: documentId, version: found.version,
+            label: requireText(label, 'A revision label', 120), source: RevisionSource.RevisionUser })
+        },
+        listMedia: async () => ((await workspace.ListMedia()) ?? []) as unknown as { path: string }[],
+        importMedia: async (filename: string, data: Uint8Array | ArrayBuffer | Blob) => {
+          const blob = exportBlob(data)
+          if (blob.size > maxMediaBytes) throw new Error('The file exceeds 16 MiB.')
+          const name = requireText(filename, 'A file name', 200)
+          if (hooks.hasAction('media:beforeImport')) await hooks.doAction('media:beforeImport', { filename: name, size: blob.size })
+          const encoded = await blobBase64(blob)
+          live()
+          const path = await workspace.ImportMediaBytes(name, encoded)
+          void hooks.doAction('media:afterImport', { filename: name, path })
+          return path
+        },
+        mediaUrl: (path: string) => mediaURL(String(path)),
+        deleteMedia: async (path: string, options?: { force?: boolean }) => workspace.DeleteMedia(path, options?.force === true),
+        listStyles: async () => (await library.ListStyles(studio.projectId)) ?? [],
+        listTemplates: async () => (await library.ListTemplates(studio.projectId)) ?? [],
+        applyTemplate: async (templateId: string, options?: { folderId?: string | null; title?: string }) => {
+          const folderId = options?.folderId || null
+          return pluginDocument(await library.ApplyTemplate({ templateId, projectId: requireProject(), folderId,
+            title: options?.title ?? null, position: position(folderId) }))
+        },
+        listDocumentKinds: async () => {
+          const declared = ((await pluginService.ListDocumentKinds()) ?? []) as DocumentKindDefinition[]
+          const registered = this.documentKinds.map(entry => entry.spec)
+          return [...declared.filter(kind => !registered.some(other => other.id === kind.id)), ...registered]
+        },
+        registerDocumentKind: (kind: DocumentKindDefinition) => {
+          const kindId = typeof kind?.id === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(kind.id) ? kind.id : ''
+          if (!kindId) throw new TypeError('A document kind id must be a lowercase slug.')
+          if (this.documentKinds.some(item => item.spec.id === kindId)) throw new Error('The document kind ' + kindId + ' already exists.')
+          return add(() => this.documentKinds, next => { this.documentKinds = next }, {
+            key: key('kind', kindId), pluginId: id, spec: { ...kind, id: kindId, label: requireText(kind.label, 'A document kind label', 80) } })
         },
       },
     }
+    const guarded = {
+      plugin: { id, name: plugin.name, version: plugin.version, permissions: [...(plugin.permissions ?? [])] },
+      ...this.guard(plugin, instance, api as unknown as Record<string, Record<string, unknown>>),
+    } as unknown as EdzetPluginAPI
+    this.apis.set(id, guarded)
+    this.track(instance, () => { if (this.apis.get(id) === guarded) this.apis.delete(id) })
+    return guarded
   }
 }
 

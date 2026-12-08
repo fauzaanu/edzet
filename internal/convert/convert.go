@@ -24,61 +24,15 @@ const (
 	maxMarkupDepth    = 64
 )
 
-var extensions = append([]string{".pdf", ".docx", ".doc", ".rtf", ".odt", ".webarchive", ".html", ".htm", ".md", ".markdown", ".txt"}, vault.Extensions()...)
-
-func FileFilter() string { return "*" + strings.Join(extensions, ";*") }
+func FileFilter() string { return DefaultRegistry.FileFilter() }
 
 // AssetSaver takes a validated raster image and returns its vault-relative URL.
 type AssetSaver func(filename string, data []byte) (string, error)
 
-func Supported(filename string) bool {
-	ext := strings.ToLower(filepath.Ext(filename))
-	for _, candidate := range extensions {
-		if ext == candidate {
-			return true
-		}
-	}
-	return false
-}
+func Supported(filename string) bool { return DefaultRegistry.Supports(filename) }
 
 func Document(ctx context.Context, filename string, data []byte, saveAsset AssetSaver) (vault.File, error) {
-	if err := ctx.Err(); err != nil {
-		return vault.File{}, err
-	}
-	if !Supported(filename) || !utf8.ValidString(filename) || len(filename) > 255 || strings.ContainsAny(filename, "/\\:") || strings.ContainsFunc(filename, unicode.IsControl) {
-		return vault.File{}, fmt.Errorf("unsupported document filename")
-	}
-	if len(data) > MaxSourceBytes {
-		return vault.File{}, fmt.Errorf("document exceeds 16 MiB")
-	}
-
-	var file vault.File
-	var err error
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".md", ".markdown", ".txt", ".edzet", ".fuse", ".dives":
-		file, err = textFile(filename, data)
-	case ".docx":
-		file.Body, err = docx(data, saveAsset)
-	case ".html", ".htm":
-		file.Body, err = htmlMarkdown(data)
-	case ".pdf":
-		file.Body, err = pdf(ctx, data)
-	case ".odt", ".doc", ".rtf", ".webarchive":
-		file.Body, err = legacyDocument(ctx, filepath.Ext(strings.ToLower(filename)), data)
-	}
-	if err != nil {
-		return vault.File{}, err
-	}
-	if len(file.Body) > MaxSourceBytes || !utf8.ValidString(file.Body) {
-		return vault.File{}, fmt.Errorf("converted document exceeds the size limit or is not UTF-8")
-	}
-	if err := ctx.Err(); err != nil {
-		return vault.File{}, err
-	}
-	if err := setMetadata(&file, filename); err != nil {
-		return vault.File{}, err
-	}
-	return file, nil
+	return DefaultRegistry.Convert(ctx, filename, data, saveAsset)
 }
 
 func archiveParts(data []byte) (map[string]*zip.File, error) {

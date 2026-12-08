@@ -45,7 +45,7 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       should_release: ${{ steps.resolve.outputs.should_release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: resolve
@@ -59,8 +59,8 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -69,7 +69,7 @@ jobs:
       - env:
           EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh frontend
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -81,11 +81,11 @@ jobs:
     needs: [version, frontend]
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -93,7 +93,7 @@ jobs:
         env:
           EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Edzet-macos-arm64
           path: |
@@ -114,15 +114,15 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install GTK and WebKitGTK
         run: |
           sudo apt-get update
           xargs -a build/ci/linux-packages.txt sudo apt-get install -y --no-install-recommends
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -131,7 +131,7 @@ jobs:
           EDZET_LINUX_ARCHES: ${{ matrix.arch }}
           EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Edzet-linux-${{ matrix.arch }}
           path: |
@@ -144,11 +144,11 @@ jobs:
     needs: [version, frontend]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -157,7 +157,7 @@ jobs:
         env:
           EDZET_RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: sh build/ci/jobs.sh windows
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Edzet-windows
           path: |
@@ -175,8 +175,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: Edzet-*
           path: release

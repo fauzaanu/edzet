@@ -1,8 +1,11 @@
 {
+  "apiVersion": 1,
   "id": "plugin-builder",
   "name": "Plugin Builder",
   "version": "1.0.0",
   "description": "Build, inspect, update, and run Edzet Plugins 2.0 extensions, hooks, UI panels, and plugin-exposed AI tools via MCP.",
   "author": "Edzet",
-  "entry": "index.js"
+  "icon": "Blocks",
+  "entry": "index.js",
+  "permissions": []
 }

@@ -56,6 +56,9 @@ func (s *Store) ListProjectDocuments(ctx context.Context, projectID string) ([]m
 }
 
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
+	if !model.IsValidDocumentKind(string(d.Kind)) {
+		return model.Document{}, failure(model.ErrValidation, "invalid document kind")
+	}
 	direction, ok := model.NormalizeDirection(d.Direction)
 	if !ok {
 		return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
@@ -109,6 +112,8 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		}
 		if d.Kind == "" {
 			d.Kind = current.Kind
+		} else if !model.IsValidDocumentKind(string(d.Kind)) {
+			return failure(model.ErrValidation, "invalid document kind")
 		}
 		if d.Direction == "" {
 			d.Direction = current.Direction

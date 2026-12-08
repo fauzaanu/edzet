@@ -1,8 +1,11 @@
 {
+  "apiVersion": 1,
   "id": "writing-assistant",
   "name": "Writing Assistant",
   "version": "1.0.0",
   "description": "Draft, rewrite, polish, proofread, and structure documents while honoring the active style profile, register, and voice.",
   "author": "Edzet",
-  "entry": "index.js"
+  "icon": "PenLine",
+  "entry": "index.js",
+  "permissions": []
 }

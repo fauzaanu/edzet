@@ -1,0 +1,161 @@
+// An allowlist HTML sanitizer for markup that plugins produce. It tokenizes
+// and writes the markup out again, so nothing it did not understand survives.
+// Pure TypeScript: the same code runs in the webview and in Node tests.
+
+const allowed = new Set(('a abbr address article aside audio b bdi bdo blockquote br caption cite code col colgroup data dd del ' +
+  'details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img input ins kbd label li main mark ' +
+  'meter nav ol p picture pre progress q rp rt ruby s samp section small source span strong style sub summary sup table ' +
+  'tbody td tfoot th thead time tr track u ul var video wbr button ' +
+  // Static SVG for diagrams and charts. No foreignObject, animation or scripting.
+  'svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient radialgradient stop clippath ' +
+  'mask pattern marker title desc symbol use').split(' '))
+
+/** Removed together with everything inside them. */
+const dropped = new Set(['script', 'iframe', 'object', 'noscript', 'noembed', 'noframes', 'template', 'textarea', 'xmp',
+  'plaintext', 'frameset', 'applet', 'math', 'foreignobject', 'select'])
+/** Their content is not markup, so it ends only at the matching close tag. */
+const rawText = new Set(['script', 'style', 'iframe', 'noscript', 'noembed', 'noframes', 'textarea', 'xmp', 'plaintext', 'title'])
+const voids = new Set(['br', 'col', 'hr', 'img', 'input', 'source', 'track', 'wbr'])
+
+const attributes = new Set(('abbr align alt aria-hidden checked cite class colspan controls datetime dir disabled download ' +
+  'headers height high href id lang loading loop low max min muted open optimum playsinline poster preload rel reversed ' +
+  'role rowspan scope span src start style target title translate type value width kind label srclang for ' +
+  'viewbox preserveaspectratio d x y x1 x2 y1 y2 cx cy r rx ry dx dy points fill fill-opacity fill-rule stroke ' +
+  'stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-opacity opacity transform offset stop-color ' +
+  'stop-opacity gradientunits gradienttransform text-anchor dominant-baseline font-size font-family font-weight xmlns ' +
+  'clip-path clip-rule mask marker-end marker-start marker-mid markerwidth markerheight refx refy orient patternunits ' +
+  'vector-effect').split(' '))
+const urlAttributes = new Set(['href', 'src', 'poster', 'cite'])
+
+const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n',
+  sol: '/', bsol: '\\', lpar: '(', rpar: ')', commat: '@', period: '.', num: '#', quest: '?', excl: '!', semi: ';' }
+
+function decode(value: string) {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);?/gi, (match, body: string) => {
+    if (body[0] !== '#') return named[body.toLowerCase()] ?? match
+    const code = body[1] === 'x' || body[1] === 'X' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
+    return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+  })
+}
+
+function safeURL(raw: string, attribute: string, tag: string) {
+  // Browsers ignore control characters and whitespace inside a scheme.
+  const url = decode(raw).replace(/[\u0000- \u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, '').toLowerCase()
+  if (tag === 'use') return url.startsWith('#')
+  const scheme = /^([^/?#]*?):/.exec(url)
+  // An entity left in the scheme position could still decode to a colon.
+  if (!scheme) return !/^[^/?#]*&[a-z]+;/.test(url)
+  if (['http', 'https', 'mailto', 'tel'].includes(scheme[1])) return true
+  if (attribute !== 'src' && attribute !== 'poster') return false
+  return scheme[1] === 'blob' || /^data:(image|audio|video|font)\//.test(url)
+}
+
+/** Resolves CSS escapes and comments before looking for what must not run. */
+function unsafeCSS(css: string) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)))
+    .replace(/\\(.)/g, '$1').toLowerCase()
+  return /expression\s*\(|@import|javascript:|vbscript:|-moz-binding|behavior\s*:|data:text\/html/.test(plain)
+}
+
+function cleanStylesheet(css: string) {
+  const stripped = css.replace(/</g, '')
+  if (!unsafeCSS(stripped)) return stripped
+  const withoutImports = stripped.replace(/@import[^;{}]*;?/gi, '').replace(/expression\s*\(/gi, 'blocked(')
+  return unsafeCSS(withoutImports) ? '' : withoutImports
+}
+
+const escapeText = (text: string) => text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeAttribute = (text: string) => text.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const tagPattern = /^<(\/?)([a-zA-Z][^\s/>]*)((?:[\s/]+(?:[^\s/>"'=][^\s/>=]*)?(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)[\s/]*>/
+const attributePattern = /([^\s/>"'=][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
+
+function cleanAttributes(tag: string, source: string) {
+  let output = ''
+  const seen = new Set<string>()
+  let type = ''
+  for (const match of source.matchAll(attributePattern)) {
+    const name = match[1].toLowerCase()
+    const value = match[2] ?? match[3] ?? match[4]
+    if (seen.has(name) || !/^[a-z][a-z0-9_:.-]*$/.test(name)) continue
+    seen.add(name)
+    if (!attributes.has(name) && !/^(data|aria)-[a-z0-9_.-]+$/.test(name)) continue
+    if (value !== undefined) {
+      if (urlAttributes.has(name) && !safeURL(value, name, tag)) continue
+      if (name === 'style' && unsafeCSS(decode(value))) continue
+      // SVG presentation attributes accept url(); only same-document references are kept.
+      if (name !== 'style' && !urlAttributes.has(name) && /url\s*\(\s*(?!['"]?#)/i.test(decode(value))) continue
+    }
+    if (name === 'type') type = (value ?? '').toLowerCase()
+    output += ' ' + match[1] + (value === undefined ? '' : '="' + escapeAttribute(value) + '"')
+  }
+  return { output, type }
+}
+
+export function sanitizePluginHTML(raw: string): string {
+  if (typeof raw !== 'string' || !raw) return ''
+  const input = raw.replace(/\u0000/g, '')
+  const lower = input.toLowerCase()
+  let output = ''
+  let index = 0
+  /** Open elements that are being dropped with their content. */
+  let skipping: { tag: string; depth: number } | null = null
+  const emit = (text: string) => { if (!skipping) output += text }
+
+  while (index < input.length) {
+    const open = input.indexOf('<', index)
+    if (open < 0) { emit(escapeText(input.slice(index))); break }
+    emit(escapeText(input.slice(index, open)))
+    if (input.startsWith('<!--', open)) {
+      const end = input.indexOf('-->', open + 4)
+      index = end < 0 ? input.length : end + 3
+      continue
+    }
+    if (input[open + 1] === '!' || input[open + 1] === '?') {
+      const end = input.indexOf('>', open)
+      index = end < 0 ? input.length : end + 1
+      continue
+    }
+    const match = tagPattern.exec(input.slice(open))
+    if (!match) { emit('&lt;'); index = open + 1; continue }
+    const closing = match[1] === '/'
+    const name = match[2]
+    const tag = name.toLowerCase()
+    index = open + match[0].length
+
+    if (skipping) {
+      if (tag === skipping.tag) {
+        if (closing) { if (--skipping.depth === 0) skipping = null }
+        else skipping.depth++
+      }
+      continue
+    }
+    if (rawText.has(tag) && !closing) {
+      let end = lower.indexOf('</' + tag, index)
+      if (end < 0) end = input.length
+      const content = input.slice(index, end)
+      const close = input.indexOf('>', end)
+      index = close < 0 ? input.length : close + 1
+      if (tag === 'style') output += '<style>' + cleanStylesheet(content) + '</style>'
+      else if (tag === 'title') output += '<title>' + escapeText(content) + '</title>'
+      continue
+    }
+    if (dropped.has(tag)) {
+      if (!closing && !match[0].endsWith('/>')) skipping = { tag, depth: 1 }
+      continue
+    }
+    if (!allowed.has(tag)) continue
+    if (closing) { if (!voids.has(tag)) output += '</' + name + '>'; continue }
+    const { output: attrs, type } = cleanAttributes(tag, match[3])
+    // Only inert task-list checkboxes survive among form controls.
+    if (tag === 'input') {
+      if (type !== 'checkbox') continue
+      output += '<input' + attrs + (/\sdisabled(\s|=|$)/i.test(attrs) ? '' : ' disabled') + '>'
+      continue
+    }
+    output += '<' + name + attrs + (tag === 'button' && !type ? ' type="button"' : '') +
+      (match[0].endsWith('/>') && !voids.has(tag) ? '></' + name + '>' : '>')
+  }
+  return output
+}

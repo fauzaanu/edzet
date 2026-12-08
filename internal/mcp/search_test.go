@@ -96,7 +96,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"category":"documents"}`), &docTools); err != nil {
 		t.Fatal(err)
 	}
-	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 10 || docTools.TotalTools != 10 || len(docTools.Tools) == 0 {
+	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 13 || docTools.TotalTools != 13 || len(docTools.Tools) == 0 {
 		t.Fatalf("documents category = %+v", docTools)
 	}
 	// Every search result stays under about 10 KB; left-out tools are named.
@@ -191,6 +191,7 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 		Name:      "Word Goal",
 		EntryCode: "export function activate() {}\n",
 		Enabled:   true,
+		Confirmed: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -46,8 +46,15 @@ func (s *Exports) ExportWithDialog(ctx context.Context, request model.ExportRequ
 // plugins extend it through the html:css filter. The CSS passes the same
 // sanitizer. While HTML Design is off the saved design is never the base.
 func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
+	return s.ExportRenderedWithDialog(ctx, request, choose, overrideCSS, "")
+}
+
+// ExportRenderedWithDialog exports like ExportStyledWithDialog, additionally
+// forwarding pre-rendered HTML (from plugin block renderers / markdown hooks)
+// into export.Document.RenderedHTML.
+func (s *Exports) ExportRenderedWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string, renderedHTML string) (model.ExportResult, error) {
 	if request.Destination == "" {
-		return s.export(ctx, request, choose, overrideCSS)
+		return s.exportWithHTML(ctx, request, choose, overrideCSS, renderedHTML)
 	}
 	dir, err := filepath.Abs(s.workspaceDir)
 	if err != nil {
@@ -57,7 +64,7 @@ func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.Expo
 	if err != nil {
 		return model.ExportResult{}, err
 	}
-	result, err := s.export(ctx, request, choose, overrideCSS)
+	result, err := s.exportWithHTML(ctx, request, choose, overrideCSS, renderedHTML)
 	if err == nil {
 		result.Path = filepath.Join(dir, "exports", filepath.FromSlash(request.Destination))
 	}
@@ -104,7 +111,36 @@ func (s *Exports) SaveCustom(filename string, data []byte, choose SaveDialog) (m
 	return result, nil
 }
 
+// SaveCustomBytes decodes a base64 binary payload (up to 16 MiB) and writes it
+// via SaveCustom using the normalized defaultName + ext.
+func (s *Exports) SaveCustomBytes(defaultName, ext, base64Data string, choose SaveDialog) (model.ExportResult, error) {
+	ext = strings.TrimSpace(ext)
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	ext = strings.ToLower(ext)
+	if !customExtension.MatchString(ext) {
+		return model.ExportResult{}, invalid("export extension must be a short alphanumeric extension")
+	}
+	if len(base64Data) > base64.StdEncoding.EncodedLen(MaxCustomExport) {
+		return model.ExportResult{}, invalid("export exceeds 16 MiB")
+	}
+	data, err := base64.StdEncoding.Strict().DecodeString(base64Data)
+	if err != nil {
+		return model.ExportResult{}, invalid("export content must be base64")
+	}
+	base := strings.TrimSuffix(filepath.Base(strings.TrimSpace(defaultName)), filepath.Ext(strings.TrimSpace(defaultName)))
+	if base == "" || base == "." || base == "/" {
+		base = "export"
+	}
+	return s.SaveCustom(base+ext, data, choose)
+}
+
 func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
+	return s.exportWithHTML(ctx, request, choose, overrideCSS, "")
+}
+
+func (s *Exports) exportWithHTML(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string, renderedHTML string) (model.ExportResult, error) {
 	format, err := export.Format(request.Format)
 	if err != nil {
 		return model.ExportResult{}, err
@@ -125,6 +161,9 @@ func (s *Exports) export(ctx context.Context, request model.ExportRequest, choos
 	}
 	if document.Media != nil {
 		defer document.Media.Close()
+	}
+	if strings.TrimSpace(renderedHTML) != "" {
+		document.RenderedHTML = renderedHTML
 	}
 	s.applyDesign(&document, overrideCSS)
 	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"edzet/internal/legacy"
@@ -53,18 +54,30 @@ const (
 // Plugin describes one registered plugin. Manifest fields are refreshed from
 // disk whenever the registry is listed so a linked local folder stays current.
 type Plugin struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Version     string     `json:"version"`
-	Description string     `json:"description"`
-	Author      string     `json:"author"`
-	Entry       string     `json:"entry"`
-	Styles      []string   `json:"styles"`
-	Permissions []string   `json:"permissions"`
-	Source      SourceKind `json:"source"`
+	APIVersion      int                `json:"apiVersion,omitempty"`
+	MinEdzetVersion string             `json:"minEdzetVersion,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	Version         string             `json:"version"`
+	Description     string             `json:"description"`
+	Author          string             `json:"author"`
+	Icon            string             `json:"icon,omitempty"`
+	Kind            string             `json:"kind,omitempty"`
+	Isolation       string             `json:"isolation,omitempty"`
+	Entry           string             `json:"entry"`
+	Styles          []string           `json:"styles"`
+	Permissions     []string           `json:"permissions"`
+	Dependencies    []string           `json:"dependencies,omitempty"`
+	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
+	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
+	Theme           *ThemeSpec         `json:"theme,omitempty"`
+	HeadlessTools   []HeadlessToolSpec `json:"headlessTools,omitempty"`
+	Source          SourceKind         `json:"source"`
 	// Repo is owner/repo for GitHub plugins and empty for local ones.
 	Repo string `json:"repo"`
 	Ref  string `json:"ref"`
+	// PinnedRef pins a GitHub plugin to a specific branch, tag or commit.
+	PinnedRef string `json:"pinnedRef,omitempty"`
 	// Commit is the checked-out commit of a GitHub plugin.
 	Commit string `json:"commit"`
 	// Path is the plugin root: an Edzet-managed directory for GitHub and
@@ -72,14 +85,23 @@ type Plugin struct {
 	// for bundled plugins, which are served from the binary.
 	Path        string `json:"path"`
 	Enabled     bool   `json:"enabled"`
-	InstalledAt string `json:"installedAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	// PendingReview is true for newly installed GitHub, AI-authored, or vault
+	// plugins until the user explicitly enables them.
+	PendingReview bool `json:"pendingReview,omitempty"`
+	// VaultScope is "" for global plugins or "vault" for plugins discovered in <vaultRoot>/.edzet/plugins/.
+	VaultScope string `json:"vaultScope,omitempty"`
+	// VaultOverride is the per-vault enabled override when set.
+	VaultOverride *bool `json:"vaultOverride,omitempty"`
+	InstalledAt   string `json:"installedAt"`
+	UpdatedAt     string `json:"updatedAt"`
 	// Revision increases on every update or reload and busts the webview's
 	// module cache.
 	Revision int `json:"revision"`
 	// Skills names the Agent Skills the plugin ships. It is not persisted.
 	Skills []string `json:"skills,omitempty"`
-	// Error reports a manifest that can no longer be loaded. It is not persisted.
+	// Warnings holds non-fatal manifest warnings. It is not persisted.
+	Warnings []string `json:"warnings,omitempty"`
+	// Error reports a manifest or registry record that can no longer be loaded. It is not persisted.
 	Error string `json:"error"`
 }
 
@@ -90,13 +112,20 @@ type ChangedEvent struct {
 }
 
 type record struct {
-	Plugin   Plugin          `json:"plugin"`
-	Settings json.RawMessage `json:"settings,omitempty"`
+	Plugin    Plugin          `json:"plugin"`
+	Settings  json.RawMessage `json:"settings,omitempty"`
+	loadError string
 }
 
 type registryFile struct {
 	Version int      `json:"version"`
 	Plugins []record `json:"plugins"`
+}
+
+type vaultPluginState struct {
+	Version   int                        `json:"version"`
+	Overrides map[string]bool            `json:"overrides,omitempty"`
+	Settings  map[string]json.RawMessage `json:"settings,omitempty"`
 }
 
 // Manager owns the plugin registry of one Edzet data directory. The
@@ -105,13 +134,18 @@ type Manager struct {
 	dir      string
 	onChange func(ChangedEvent)
 
-	// mu guards the registry. It is never held across manifest reads, so
-	// asset requests and enabled checks do not wait on the disk.
+	// mu guards the registry and vault plugin state. It is never held across
+	// manifest reads, so asset requests and enabled checks do not wait on the disk.
 	mu      sync.RWMutex
 	loaded  bool
 	records []record
 	// bundled holds the built-in plugins. Tests may replace it before first use.
 	bundled *bundledSet
+
+	// Active vault state for per-vault plugin discovery, overrides & settings.
+	vaultRoot    string
+	vaultPlugins []Plugin
+	vaultState   vaultPluginState
 
 	// manifests caches validated manifests by plugin folder. See manifest().
 	manifestMu sync.Mutex
@@ -124,6 +158,7 @@ type Manager struct {
 	dispatchTool func(ToolCallEvent)
 	pendingCalls map[string]chan toolOutcome
 	toolTimeout  time.Duration
+	toolsRev     atomic.Int64
 
 	// Overridable in tests so the clone flow runs against a local bare repo.
 	remoteURL func(owner, repo string) string
@@ -166,11 +201,25 @@ func (m *Manager) load() error {
 	}
 	m.records = m.records[:0]
 	for _, item := range file.Plugins {
-		// Drop entries that could not have been written by this package.
-		if !ValidID(item.Plugin.ID) || m.find(item.Plugin.ID) >= 0 || !m.validRecord(item.Plugin) {
+		item.Plugin.Error, item.Plugin.Skills, item.Plugin.Warnings = "", nil, nil
+		item.Plugin.VaultScope, item.Plugin.VaultOverride = "", nil
+		// Never silently drop invalid registry entries or their saved settings.
+		// Retain them disabled with a clear error message.
+		if !ValidID(item.Plugin.ID) {
+			item.Plugin.Enabled = false
+			item.loadError = "plugin registry entry has an invalid id"
+			m.records = append(m.records, item)
 			continue
 		}
-		item.Plugin.Error, item.Plugin.Skills = "", nil
+		if m.find(item.Plugin.ID) >= 0 {
+			continue
+		}
+		if !m.validRecord(item.Plugin) {
+			item.Plugin.Enabled = false
+			item.loadError = "plugin registry entry has an invalid source or path"
+			m.records = append(m.records, item)
+			continue
+		}
 		m.records = append(m.records, item)
 	}
 	for _, id := range m.bundled.list() {
@@ -203,7 +252,8 @@ func (m *Manager) save() error {
 	}
 	file := registryFile{Version: 1, Plugins: make([]record, len(m.records))}
 	for i, item := range m.records {
-		item.Plugin.Error, item.Plugin.Skills = "", nil
+		item.Plugin.Error, item.Plugin.Skills, item.Plugin.Warnings = "", nil, nil
+		item.Plugin.VaultScope, item.Plugin.VaultOverride = "", nil
 		file.Plugins[i] = item
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
@@ -244,13 +294,24 @@ func (m *Manager) lookup(id string) (int, error) {
 }
 
 func (m *Manager) notify(operation, id string) {
-	// Every registry change, update and reload reads manifests afresh.
+	// Every registry change, update and reload reads manifests afresh and bumps
+	// the monotonic tools revision so MCP servers refresh cleanly.
+	m.toolsRev.Add(1)
 	m.manifestMu.Lock()
 	m.manifests = nil
 	m.manifestMu.Unlock()
 	if m.onChange != nil {
 		m.onChange(ChangedEvent{Operation: operation, PluginID: id})
 	}
+}
+
+// ToolsRevision returns a monotonic counter bumped on every plugin registry,
+// vault-scope, enable/disable, reload, or tool-sync change.
+func (m *Manager) ToolsRevision() int64 {
+	if m == nil {
+		return 0
+	}
+	return m.toolsRev.Load()
 }
 
 // manifest reads a plugin's manifest from its folder or from the binary.
@@ -279,6 +340,11 @@ func (c cachedManifest) copy() Manifest {
 	manifest := c.manifest
 	manifest.Styles = slices.Clone(manifest.Styles)
 	manifest.Permissions = slices.Clone(manifest.Permissions)
+	manifest.Dependencies = slices.Clone(manifest.Dependencies)
+	manifest.SettingsSchema = slices.Clone(manifest.SettingsSchema)
+	manifest.DocumentKinds = slices.Clone(manifest.DocumentKinds)
+	manifest.HeadlessTools = slices.Clone(manifest.HeadlessTools)
+	manifest.Warnings = slices.Clone(manifest.Warnings)
 	return manifest
 }
 
@@ -363,6 +429,15 @@ func unchanged(root *os.Root, files []fileStat) bool {
 
 // view refreshes the manifest fields from disk without touching the registry.
 func (m *Manager) view(plugin Plugin) Plugin {
+	if plugin.Error != "" {
+		if plugin.Styles == nil {
+			plugin.Styles = []string{}
+		}
+		if plugin.Permissions == nil {
+			plugin.Permissions = []string{}
+		}
+		return plugin
+	}
 	manifest, err := m.manifest(plugin)
 	switch {
 	case err != nil:
@@ -383,21 +458,66 @@ func (m *Manager) view(plugin Plugin) Plugin {
 }
 
 func (p *Plugin) apply(manifest Manifest) {
+	p.APIVersion = manifest.APIVersion
+	p.MinEdzetVersion = manifest.MinEdzetVersion
 	p.ID, p.Name, p.Version = manifest.ID, manifest.Name, manifest.Version
 	p.Description, p.Author, p.Entry = manifest.Description, manifest.Author, manifest.Entry
+	p.Icon, p.Kind, p.Isolation = manifest.Icon, manifest.Kind, manifest.Isolation
 	p.Styles, p.Permissions = manifest.Styles, manifest.Permissions
+	p.Dependencies = manifest.Dependencies
+	p.SettingsSchema = manifest.SettingsSchema
+	p.DocumentKinds = manifest.DocumentKinds
+	p.Theme = manifest.Theme
+	p.HeadlessTools = manifest.HeadlessTools
+	p.Warnings = manifest.Warnings
 }
 
-// List returns every registered plugin in install order.
+// effectivePlugin copies a global record's Plugin and applies any loadError and
+// active vault override. Caller must hold m.mu.
+func (m *Manager) effectivePlugin(item record) Plugin {
+	p := item.Plugin
+	if item.loadError != "" {
+		p.Error = item.loadError
+		p.Enabled = false
+		return p
+	}
+	if m.vaultRoot != "" {
+		if ov, ok := m.vaultState.Overrides[p.ID]; ok {
+			val := ov
+			p.VaultOverride = &val
+			p.Enabled = ov
+		}
+	}
+	return p
+}
+
+// effectiveVaultPlugin applies vault overrides to a vault-scoped plugin. Caller must hold m.mu.
+func (m *Manager) effectiveVaultPlugin(p Plugin) Plugin {
+	if ov, ok := m.vaultState.Overrides[p.ID]; ok {
+		val := ov
+		p.VaultOverride = &val
+		p.Enabled = ov
+		if ov {
+			p.PendingReview = false
+		}
+	}
+	return p
+}
+
+// List returns every registered plugin in install order, followed by any
+// vault-scoped plugins discovered in the active vault.
 func (m *Manager) List() ([]Plugin, error) {
 	m.mu.Lock()
 	if err := m.load(); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
-	result := make([]Plugin, len(m.records))
-	for i, item := range m.records {
-		result[i] = item.Plugin
+	result := make([]Plugin, 0, len(m.records)+len(m.vaultPlugins))
+	for _, item := range m.records {
+		result = append(result, m.effectivePlugin(item))
+	}
+	for _, vp := range m.vaultPlugins {
+		result = append(result, m.effectiveVaultPlugin(vp))
 	}
 	m.mu.Unlock()
 	// Manifests are read from the snapshot, outside the registry lock.
@@ -407,17 +527,29 @@ func (m *Manager) List() ([]Plugin, error) {
 	return result, nil
 }
 
-// Get returns one registered plugin.
+// Get returns one registered plugin (global or active vault-scoped).
 func (m *Manager) Get(id string) (Plugin, error) {
 	m.mu.Lock()
-	index, err := m.lookup(id)
-	if err != nil {
+	if err := m.load(); err != nil {
 		m.mu.Unlock()
 		return Plugin{}, err
 	}
-	plugin := m.records[index].Plugin
+	if index := m.find(id); index >= 0 {
+		plugin := m.effectivePlugin(m.records[index])
+		m.mu.Unlock()
+		return m.view(plugin), nil
+	}
+	if vidx := m.findVault(id); vidx >= 0 {
+		plugin := m.effectiveVaultPlugin(m.vaultPlugins[vidx])
+		m.mu.Unlock()
+		return m.view(plugin), nil
+	}
 	m.mu.Unlock()
-	return m.view(plugin), nil
+	return Plugin{}, failure(model.ErrNotFound, "plugin is not installed")
+}
+
+func (m *Manager) findVault(id string) int {
+	return slices.IndexFunc(m.vaultPlugins, func(p Plugin) bool { return p.ID == id })
 }
 
 // AddLocal links a folder on disk. The folder is never copied, modified or
@@ -471,7 +603,20 @@ func (m *Manager) insert(plugin Plugin) error {
 }
 
 // SetEnabled turns a plugin on or off without touching its files.
+// Enabling a plugin checks its declared dependencies and clears PendingReview.
 func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
+	if enabled {
+		current, err := m.Get(id)
+		if err != nil {
+			return Plugin{}, err
+		}
+		if current.Error != "" {
+			return Plugin{}, invalid("plugin %s cannot be enabled: %s", id, current.Error)
+		}
+		if err := m.checkDependencies(current); err != nil {
+			return Plugin{}, err
+		}
+	}
 	plugin, err := m.setEnabled(id, enabled)
 	if err != nil {
 		return Plugin{}, err
@@ -479,16 +624,55 @@ func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
 	return m.view(plugin), nil
 }
 
+func (m *Manager) checkDependencies(plugin Plugin) error {
+	if len(plugin.Dependencies) == 0 {
+		return nil
+	}
+	enabled := m.enabledIDs()
+	for _, dep := range plugin.Dependencies {
+		if !enabled[dep] {
+			return invalid("plugin %s requires dependency %q to be installed and enabled", plugin.ID, dep)
+		}
+	}
+	return nil
+}
+
 func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	index, err := m.lookup(id)
-	if err != nil {
+	if err := m.load(); err != nil {
 		return Plugin{}, err
 	}
+	// Vault-scoped plugins are toggled via the active vault's override map.
+	if vidx := m.findVault(id); vidx >= 0 {
+		if m.vaultState.Overrides == nil {
+			m.vaultState.Overrides = map[string]bool{}
+		}
+		m.vaultState.Overrides[id] = enabled
+		if err := m.saveVaultStateLocked(); err != nil {
+			return Plugin{}, err
+		}
+		op := "disable"
+		if enabled {
+			op = "enable"
+		}
+		m.notify(op, id)
+		return m.effectiveVaultPlugin(m.vaultPlugins[vidx]), nil
+	}
+	index := m.find(id)
+	if index < 0 {
+		return Plugin{}, failure(model.ErrNotFound, "plugin is not installed")
+	}
+	if m.records[index].loadError != "" {
+		return Plugin{}, invalid("plugin %s cannot be toggled: %s", id, m.records[index].loadError)
+	}
 	previous := m.records[index].Plugin
-	if previous.Enabled != enabled {
+	changed := previous.Enabled != enabled || (enabled && previous.PendingReview)
+	if changed {
 		m.records[index].Plugin.Enabled = enabled
+		if enabled {
+			m.records[index].Plugin.PendingReview = false
+		}
 		m.records[index].Plugin.UpdatedAt = m.timestamp()
 		m.records[index].Plugin.Revision++
 		if err := m.save(); err != nil {
@@ -501,7 +685,7 @@ func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 		}
 		m.notify(operation, id)
 	}
-	return m.records[index].Plugin, nil
+	return m.effectivePlugin(m.records[index]), nil
 }
 
 // Update fetches a GitHub plugin again. For every other source it re-reads
@@ -562,6 +746,8 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 // Remove unregisters a plugin. Only the managed directory of a GitHub or
 // custom plugin under the Edzet plugins folder is deleted. A linked local
 // folder is left alone, and a bundled plugin can only be disabled.
+// plugins.json is saved BEFORE deleting managed files so a failed save never
+// leaves a dangling record pointing at a deleted directory.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -574,8 +760,8 @@ func (m *Manager) Remove(id string) error {
 		return failure(model.ErrValidation, "built-in plugins cannot be removed; disable the plugin instead")
 	}
 	if plugin.Source.managed() {
-		if err := m.removeManaged(plugin); err != nil {
-			return err
+		if !ValidID(plugin.ID) || plugin.Path != filepath.Join(m.pluginsDir(), plugin.ID) {
+			return failure(model.ErrValidation, "plugin directory is not managed by Edzet")
 		}
 	}
 	previous := slices.Clone(m.records)
@@ -583,6 +769,12 @@ func (m *Manager) Remove(id string) error {
 	if err := m.save(); err != nil {
 		m.records = previous
 		return err
+	}
+	if plugin.Source.managed() {
+		if err := m.removeManaged(plugin); err != nil {
+			m.notify("remove", id)
+			return err
+		}
 	}
 	m.notify("remove", id)
 	return nil
@@ -668,17 +860,26 @@ func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]an
 	return settings, nil
 }
 
-// enabled returns the registration of an enabled plugin.
+// enabled returns the registration of an enabled plugin (global or vault-scoped).
 func (m *Manager) enabled(id string) (Plugin, bool) {
 	if !m.readLock() {
 		return Plugin{}, false
 	}
 	defer m.mu.RUnlock()
-	index := m.find(id)
-	if index < 0 || !m.records[index].Plugin.Enabled {
+	if index := m.find(id); index >= 0 {
+		p := m.effectivePlugin(m.records[index])
+		if p.Enabled && p.Error == "" {
+			return p, true
+		}
 		return Plugin{}, false
 	}
-	return m.records[index].Plugin, true
+	if vidx := m.findVault(id); vidx >= 0 {
+		p := m.effectiveVaultPlugin(m.vaultPlugins[vidx])
+		if p.Enabled && p.Error == "" {
+			return p, true
+		}
+	}
+	return Plugin{}, false
 }
 
 // readLock takes the registry read lock, loading the registry first if this
@@ -704,10 +905,17 @@ func (m *Manager) enabledIDs() map[string]bool {
 		return nil
 	}
 	defer m.mu.RUnlock()
-	ids := make(map[string]bool, len(m.records))
+	ids := make(map[string]bool, len(m.records)+len(m.vaultPlugins))
 	for _, item := range m.records {
-		if item.Plugin.Enabled {
-			ids[item.Plugin.ID] = true
+		p := m.effectivePlugin(item)
+		if p.Enabled && p.Error == "" {
+			ids[p.ID] = true
+		}
+	}
+	for _, vp := range m.vaultPlugins {
+		p := m.effectiveVaultPlugin(vp)
+		if p.Enabled && p.Error == "" {
+			ids[p.ID] = true
 		}
 	}
 	return ids
@@ -726,3 +934,55 @@ func (m *Manager) IsEnabled(id string) bool {
 
 // HTMLDesignEnabled reports whether the HTML Design plugin is on.
 func (m *Manager) HTMLDesignEnabled() bool { return m.IsEnabled(HTMLDesign) }
+
+// PinRef pins a GitHub plugin to a specific branch, tag, or commit. Passing an
+// empty ref unpins it.
+func (m *Manager) PinRef(id, ref string) (Plugin, error) {
+	ref = strings.TrimSpace(ref)
+	if !validRef(ref) {
+		return Plugin{}, invalid("enter a valid branch, tag or commit ref")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index, err := m.lookup(id)
+	if err != nil {
+		return Plugin{}, err
+	}
+	if m.records[index].Plugin.Source != SourceGitHub {
+		return Plugin{}, invalid("only GitHub plugins can be pinned to a ref")
+	}
+	previous := m.records[index].Plugin
+	m.records[index].Plugin.PinnedRef = ref
+	m.records[index].Plugin.UpdatedAt = m.timestamp()
+	if err := m.save(); err != nil {
+		m.records[index].Plugin = previous
+		return Plugin{}, err
+	}
+	m.notify("pin", id)
+	return m.view(m.effectivePlugin(m.records[index])), nil
+}
+
+// ListDocumentKinds returns all document kinds declared by currently enabled plugins.
+func (m *Manager) ListDocumentKinds() []DocumentKindSpec {
+	if m == nil {
+		return nil
+	}
+	list, err := m.List()
+	if err != nil {
+		return nil
+	}
+	var kinds []DocumentKindSpec
+	seen := map[string]bool{}
+	for _, p := range list {
+		if !p.Enabled || p.Error != "" {
+			continue
+		}
+		for _, k := range p.DocumentKinds {
+			if !seen[k.ID] {
+				seen[k.ID] = true
+				kinds = append(kinds, k)
+			}
+		}
+	}
+	return kinds
+}

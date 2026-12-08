@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Upgrading:** this build upgrades the workspace database to schema 11. Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.
+
+- Expanded Plugins 2.0 platform: extensible plugin-defined document kinds, custom document views, command palette, plugin modals, sidebar badges/context menus/importers, chat slash commands/`@context`/message actions, permissions, sandbox, and authoring SDK.
+- Migrated `html-design` to the generic plugin document view system.
+- Upgraded GitHub Actions workflows to Node 24 action releases.
+
 ## 0.1.1
 
 **Upgrading:** this build upgrades the workspace database to schema 10. Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.

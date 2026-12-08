@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -49,14 +50,17 @@ type InlineSelection struct {
 }
 
 type InlineRequest struct {
-	Scope       ai.Scope     `json:"scope"`
-	Harness     string       `json:"harness"`
-	Model       string       `json:"model"`
-	Effort      string       `json:"effort,omitempty"`
-	Action      string       `json:"action"`
-	Language    string       `json:"language"`
-	Instruction string       `json:"instruction"`
-	Target      InlineTarget `json:"target"`
+	Scope            ai.Scope     `json:"scope"`
+	Harness          string       `json:"harness"`
+	Model            string       `json:"model"`
+	Effort           string       `json:"effort,omitempty"`
+	Action           string       `json:"action"`
+	Language         string       `json:"language"`
+	Instruction      string       `json:"instruction"`
+	CustomPrompt     string       `json:"customPrompt,omitempty"`
+	CustomSystemHint string       `json:"customSystemHint,omitempty"`
+	ActionLabel      string       `json:"actionLabel,omitempty"`
+	Target           InlineTarget `json:"target"`
 }
 
 type ApplyInlineRequest struct {
@@ -182,7 +186,13 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 			return "", invalid("enter an inline prompt up to 1 MiB")
 		}
 	default:
-		return "", invalid("invalid inline action")
+		if request.Action == "custom" || strings.HasPrefix(request.Action, "plugin:") {
+			if strings.TrimSpace(request.CustomPrompt) == "" || len(request.CustomPrompt) > 1<<20 || !utf8.ValidString(request.CustomPrompt) {
+				return "", invalid("custom inline action requires a prompt up to 1 MiB")
+			}
+		} else {
+			return "", invalid("invalid inline action")
+		}
 	}
 	if request.Scope.DocumentID != "" && request.Scope.DocumentID != request.Target.DocumentID {
 		return "", invalid("inline target belongs to a different document")
@@ -227,7 +237,10 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 			offset, _, _ := selectionBounds(body, request.Target.Selection.Start, request.Target.Selection.End)
 			source = body[:offset] + "\n[Insert here]\n" + body[offset:]
 		}
-		run.Prompt = ai.InlinePrompt(writingContext, request.Action, request.Language, request.Instruction, source)
+		run.Prompt = ai.InlinePromptWithOptions(writingContext, request.Action, request.Language, request.Instruction, source, ai.InlinePromptOptions{
+			CustomPrompt:     request.CustomPrompt,
+			CustomSystemHint: request.CustomSystemHint,
+		})
 	}
 	if run.SaveImage == nil {
 		a.useVault(ctx, &run)
@@ -335,9 +348,14 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 	if styleID != nil {
 		style, err := a.workspace.GetStyle(ctx, *styleID)
 		if err != nil {
-			return c, err
+			if strings.HasPrefix(*styleID, "plugin:") && errors.Is(err, model.ErrNotFound) {
+				styleID = nil
+			} else {
+				return c, err
+			}
+		} else {
+			c.Style = &style
 		}
-		c.Style = &style
 	}
 	if a.skills != nil {
 		c.Skills = a.skills()

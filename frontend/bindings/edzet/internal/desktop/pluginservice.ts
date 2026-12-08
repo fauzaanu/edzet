@@ -26,16 +26,52 @@ export function GetPluginSettings(id: string): $CancellablePromise<{ [_ in strin
     return $Call.ByID(2882775402, id);
 }
 
+export function GetScopedPluginSettings(id: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(2677820770, id, scope);
+}
+
+export function InspectPlugin(id: string): $CancellablePromise<plugins$0.PluginDetail> {
+    return $Call.ByID(1460406559, id);
+}
+
 export function InstallPluginFromGitHub(repo: string, ref: string): $CancellablePromise<plugins$0.Plugin> {
     return $Call.ByID(2748932959, repo, ref);
+}
+
+export function ListDocumentKinds(): $CancellablePromise<plugins$0.DocumentKindSpec[] | null> {
+    return $Call.ByID(905435260);
 }
 
 export function ListPlugins(): $CancellablePromise<plugins$0.Plugin[] | null> {
     return $Call.ByID(3319592592);
 }
 
+export function PatchPluginSettings(id: string, patch: { [_ in string]?: any } | null, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
+    return $Call.ByID(2703423564, id, patch, scope);
+}
+
+export function PinPluginRef(id: string, ref: string): $CancellablePromise<plugins$0.Plugin> {
+    return $Call.ByID(2182290081, id, ref);
+}
+
+export function PreviewPluginUpdate(id: string): $CancellablePromise<plugins$0.UpdatePreview> {
+    return $Call.ByID(758590894, id);
+}
+
+export function ReadPluginFile(id: string, relPath: string): $CancellablePromise<string> {
+    return $Call.ByID(2778181025, id, relPath);
+}
+
+export function ReloadPlugin(id: string): $CancellablePromise<plugins$0.Plugin> {
+    return $Call.ByID(1933148786, id);
+}
+
 export function RemovePlugin(id: string): $CancellablePromise<void> {
     return $Call.ByID(929411363, id);
+}
+
+export function ResetPluginSettings(id: string, scope: string): $CancellablePromise<void> {
+    return $Call.ByID(3007824721, id, scope);
 }
 
 /**
@@ -54,6 +90,10 @@ export function SetPluginSettings(id: string, settings: { [_ in string]?: any } 
     return $Call.ByID(4241219350, id, settings);
 }
 
+export function SetVaultPluginEnabled(id: string, enabled: boolean | null): $CancellablePromise<plugins$0.Plugin> {
+    return $Call.ByID(313865316, id, enabled);
+}
+
 /**
  * SyncPluginTools receives the tools that loaded plugins registered with
  * api.ai.registerTool, so MCP clients can list and call them.
@@ -64,4 +104,8 @@ export function SyncPluginTools(tools: plugins$0.Tool[] | null): $CancellablePro
 
 export function UpdatePlugin(id: string): $CancellablePromise<plugins$0.Plugin> {
     return $Call.ByID(1076383198, id);
+}
+
+export function WritePluginFile(id: string, relPath: string, content: string): $CancellablePromise<plugins$0.Plugin> {
+    return $Call.ByID(3489796698, id, relPath, content);
 }

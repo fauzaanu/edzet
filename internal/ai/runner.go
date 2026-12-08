@@ -74,6 +74,7 @@ type runState struct {
 type Runner struct {
 	dir           string
 	openRouter    *openRouter
+	registry      *HarnessRegistry
 	grant         Grant
 	publish       func(Event)
 	usage         *store.Store
@@ -98,9 +99,17 @@ var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Runner{dir: dir, openRouter: newOpenRouter(dir), grant: grant, publish: publish, runs: make(map[string]*runState),
+	r := &Runner{dir: dir, openRouter: newOpenRouter(dir), registry: NewHarnessRegistry(), grant: grant, publish: publish, runs: make(map[string]*runState),
 		sessions: make(map[string]Scope), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
+	registerBuiltinHarnesses(r.registry, r)
+	return r
 }
+
+// Registry returns the runner's pluggable harness registry.
+func (r *Runner) Registry() *HarnessRegistry { return r.registry }
+
+// RegisterHarness registers a custom AI harness driver on the runner.
+func (r *Runner) RegisterHarness(d HarnessDriver) { r.registry.Register(d) }
 
 func (r *Runner) SetOpenRouterKey(key string) error {
 	err := r.openRouter.setKey(key)
@@ -113,12 +122,35 @@ func (r *Runner) HasOpenRouterKey() bool { return r.openRouter.key() != "" }
 
 func (r *Runner) ListHarnesses() []Harness {
 	configured := r.HasOpenRouterKey()
-	return append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured})
+	list := append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured})
+	for _, d := range r.registry.List() {
+		if isBuiltinHarness(d.ID()) {
+			continue
+		}
+		avail := d.Available(r.root)
+		_, supportsImg := d.(ImageHarnessDriver)
+		list = append(list, Harness{
+			ID:        d.ID(),
+			Label:     d.Label(),
+			Available: avail,
+			Image:     avail && supportsImg,
+		})
+	}
+	return list
 }
 
 func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 	if harness == openRouterID {
 		return r.openRouter.listModels(ctx)
+	}
+	if !isBuiltinHarness(harness) {
+		if d, ok := r.registry.Get(harness); ok {
+			models, err := d.ListModels(ctx)
+			if err == nil {
+				return models
+			}
+			return []Model{{Label: "Default"}}
+		}
 	}
 	return listModels(ctx, harness, r.dir)
 }
@@ -126,8 +158,15 @@ func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 func (r *Runner) Start(req Request) (string, error) {
 	_, cli := executables[req.Harness]
 	isOpenRouter := req.Harness == openRouterID
-	if (!cli && !isOpenRouter) ||
-		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity") ||
+	var customDriver HarnessDriver
+	if !cli && !isOpenRouter {
+		if d, ok := r.registry.Get(req.Harness); ok {
+			customDriver = d
+		}
+	}
+	_, customImage := customDriver.(ImageHarnessDriver)
+	if (!cli && !isOpenRouter && customDriver == nil) ||
+		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity" && !customImage) ||
 		(req.ImageStore != nil && (req.Harness != "codex" || req.SaveImage != nil)) ||
 		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
@@ -157,6 +196,10 @@ func (r *Runner) Start(req Request) (string, error) {
 		}
 		if strings.Contains(req.Model, key) {
 			return "", &model.Error{Code: model.ErrValidation, Message: "invalid OpenRouter model"}
+		}
+	} else if customDriver != nil {
+		if !customDriver.Available(r.root) {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "AI harness is not available"}
 		}
 	} else {
 		var err error
@@ -197,6 +240,20 @@ func (r *Runner) Start(req Request) (string, error) {
 		var failure string
 		if isOpenRouter {
 			failure = r.openRouter.execute(ctx, req, key, func(event Event) { r.emit(id, event) })
+		} else if customDriver != nil {
+			emit := func(event Event) {
+				req.alive()
+				r.emit(id, event)
+			}
+			var err error
+			if req.SaveImage != nil {
+				err = customDriver.(ImageHarnessDriver).RunImage(ctx, req, emit)
+			} else {
+				err = customDriver.Run(ctx, req, emit)
+			}
+			if err != nil {
+				failure = err.Error()
+			}
 		} else {
 			failure = r.execute(ctx, path, id, req)
 		}

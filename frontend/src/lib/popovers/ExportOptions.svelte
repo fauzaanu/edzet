@@ -3,6 +3,7 @@
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
   import { designPDFFormat, htmlDesign } from '../htmlDesign/feature.svelte'
 
   let { onexport, onpluginexport }: {
@@ -53,7 +54,50 @@
   <kbd class="shortcut">{printKey}</kbd>
 </button>
 
+{#if plugins.publishers.length || plugins.activePublish}
+  <hr class="popover-divider" />
+  <p class="group-title" aria-hidden="true">Publish</p>
+  {#each plugins.publishers as publisher (publisher.key)}
+    {@const Icon = resolvePluginIcon(publisher.icon, 'Send')}
+    <button type="button" class="ghost popover-row export-row" title={publisher.label}
+      disabled={plugins.activePublish?.status === 'running'} onclick={() => void plugins.runPublisher(publisher).catch(() => undefined)}>
+      <span class="format-badge plugin" aria-hidden="true"><Icon size={15} strokeWidth={1.75} /></span>
+      <span class="format-label"><span class="format-name" dir="auto">{publisher.label}</span></span>
+    </button>
+  {/each}
+  {#if plugins.activePublish}
+    {@const job = plugins.activePublish}
+    <div class="publish-progress" role="status">
+      <p class="publish-line">
+        <span class="format-name" dir="auto">{job.label}</span>
+        <span class="publish-state">{job.status === 'running' ? 'Publishing' : job.status === 'done' ? 'Published'
+          : job.status === 'failed' ? 'Failed' : 'Cancelled'}</span>
+      </p>
+      {#if job.message}<small dir="auto" class:failed={job.status === 'failed'}>{job.message}</small>{/if}
+      {#if job.status === 'running'}
+        <progress max="1" value={job.fraction ?? undefined} aria-label={'Publishing ' + job.label}></progress>
+      {/if}
+      {#if job.url}<small class="publish-url" dir="ltr">{job.url}</small>{/if}
+      <div class="publish-actions">
+        {#if job.status === 'running'}
+          <button type="button" class="ghost" onclick={() => job.cancel()}>Cancel</button>
+        {:else}
+          <button type="button" class="ghost" onclick={() => plugins.dismissPublish()}>Dismiss</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
+{/if}
+
 <style>
+  .publish-progress { display: grid; gap: 4px; padding: 6px 8px; }
+  .publish-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .publish-state { color: var(--muted); font-size: var(--fs-12); }
+  .publish-progress small { color: var(--muted); font-size: var(--fs-12); overflow-wrap: anywhere; }
+  .publish-progress small.failed { color: var(--danger); }
+  .publish-progress progress { inline-size: 100%; block-size: 4px; accent-color: var(--accent); }
+  .publish-actions { display: flex; justify-content: flex-end; }
+  .publish-actions button { min-block-size: 24px; padding: 0 8px; font-size: var(--fs-12); }
   .group-title { padding: 4px 8px 6px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   .export-row { gap: 10px; min-block-size: 32px; padding-block: 4px; }
   .format-badge {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorMessage } from '../api/errors'
-  import { plugins, type PanelEntry } from '../plugins/runtime.svelte'
+  import { plugins, type PanelEntry, type RenderCleanup } from '../plugins/runtime.svelte'
 
   // Hosts the content a plugin draws for its dock panel.
   let { panel }: { panel: PanelEntry } = $props()
@@ -10,14 +10,23 @@
   $effect(() => {
     const entry = panel
     const container = host
-    let cleanup: (() => void) | undefined
+    let cleanup: RenderCleanup | undefined
+    let live = true
     error = ''
     try {
       cleanup = plugins.renderPanel(entry, container)
     } catch (cause) {
       error = errorMessage(cause)
     }
+    // An async render reports its failure through `ready`; show it here instead of leaving it unhandled.
+    const ready = cleanup?.ready
+    if (ready) {
+      void (async () => {
+        try { await ready } catch (cause) { if (live) error = errorMessage(cause) }
+      })()
+    }
     return () => {
+      live = false
       try { cleanup?.() } catch (cause) { console.error('[plugin ' + entry.pluginId + '] panel cleanup failed', cause) }
       container.replaceChildren()
     }

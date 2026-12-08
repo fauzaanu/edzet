@@ -78,16 +78,16 @@ func TestManifestValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Manifest{ID: "a", Name: "Plain", Version: "0.0.0", Entry: "index.js", Styles: []string{}, Permissions: []string{}}
+	want := Manifest{APIVersion: 1, ID: "a", Name: "Plain", Version: "0.0.0", Kind: "extension", Isolation: "host", Entry: "index.js", Styles: []string{}, Permissions: []string{}}
 	if !reflect.DeepEqual(manifest, want) {
 		t.Fatalf("defaults: got %+v", manifest)
 	}
 
 	files := map[string]string{"dist/main.mjs": "", "theme/base.css": "", "index.js": ""}
 	full := `{"id":"full_plugin-1","name":"Full","version":"2.1.0-beta+3","entry":"dist/main.mjs",
-		"styles":["theme/base.css"],"permissions":["workspace:read","ui"],"future":true}`
+		"styles":["theme/base.css"],"permissions":["workspace:read","ui:chrome"],"future":true}`
 	if manifest, err = ReadManifest(writePlugin(t, full, files)); err != nil || manifest.Entry != "dist/main.mjs" ||
-		!reflect.DeepEqual(manifest.Styles, []string{"theme/base.css"}) || len(manifest.Permissions) != 2 {
+		!reflect.DeepEqual(manifest.Styles, []string{"theme/base.css"}) || len(manifest.Permissions) != 2 || len(manifest.Warnings) != 1 {
 		t.Fatalf("full manifest: %+v, %v", manifest, err)
 	}
 
@@ -492,7 +492,7 @@ func TestGitHubInstallUpdateRemove(t *testing.T) {
 	}
 	managed := filepath.Join(manager.pluginsDir(), "hello-world")
 	if plugin.ID != "hello-world" || plugin.Source != SourceGitHub || plugin.Repo != "acme/hello" || plugin.Ref != "" ||
-		plugin.Path != managed || plugin.Commit != first || !plugin.Enabled || plugin.Version != "1.0.0" {
+		plugin.Path != managed || plugin.Commit != first || plugin.Enabled || !plugin.PendingReview || plugin.Version != "1.0.0" {
 		t.Fatalf("installed plugin: %+v", plugin)
 	}
 	if !reflect.DeepEqual(requested, []string{"acme/hello"}) {
@@ -623,12 +623,12 @@ func TestRemoveRefusesUnmanagedGitHubPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(victim, "precious.txt")); err != nil {
 		t.Fatalf("user folder was deleted: %v", err)
 	}
-	// The same forged entry is dropped when a registry is read from disk.
+	// The same forged entry is retained disabled with an error when read from disk (never silently dropped).
 	if err := manager.save(); err != nil {
 		t.Fatal(err)
 	}
-	if listed, err := withoutBundled(NewManager(manager.dir, nil)).List(); err != nil || len(listed) != 0 {
-		t.Fatalf("forged entry was loaded: %+v, %v", listed, err)
+	if listed, err := withoutBundled(NewManager(manager.dir, nil)).List(); err != nil || len(listed) != 1 || listed[0].Enabled || listed[0].Error == "" {
+		t.Fatalf("forged entry on reload: %+v, %v", listed, err)
 	}
 
 	// A managed plugins folder that is a symlink is never followed for removal.

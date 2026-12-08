@@ -174,3 +174,95 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 	w.emit(event)
 	return result, nil
 }
+
+// ImportPluginDocument creates a new .edzet document in the active vault from
+// content produced by a plugin importer, preserving normalized kind and
+// optional namespaced frontmatter metadata.
+func (w *Workspace) ImportPluginDocument(ctx context.Context, folderID, title, content, kind string, meta map[string]any) (model.Document, error) {
+	if len(folderID) > 128 {
+		return model.Document{}, invalid("invalid destination folder ID")
+	}
+	opened, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		return model.Document{}, err
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "Untitled"
+	}
+	normalizedKind := model.NormalizeDocumentKind(kind)
+	file := vault.File{Body: content}
+	for ns, raw := range meta {
+		ns = strings.TrimSpace(ns)
+		if ns == "" {
+			continue
+		}
+		values, ok := raw.(map[string]any)
+		if !ok {
+			return model.Document{}, invalid("metadata for namespace %q must be an object", ns)
+		}
+		if err := file.SetMeta(ns, values); err != nil {
+			return model.Document{}, invalid("%s", err)
+		}
+	}
+	event := change("import_plugin_document")
+	var result model.Document
+	err = w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
+		if files == nil || w.opened != opened.Path || w.activeProject != opened.Workspace.ID {
+			return importConflict()
+		}
+		disk, err := files.open(opened.Path)
+		if err != nil {
+			return vaultFailure(err)
+		}
+		entries, err := tx.VaultEntries(ctx, w.activeProject)
+		if err != nil {
+			return err
+		}
+		index := make(map[string]store.VaultEntry, len(entries))
+		for _, entry := range entries {
+			index[entry.ID] = entry
+		}
+		if folderID != "" {
+			entry := index[folderID]
+			if !entry.Directory || filepath.Dir(entry.Path) != "." {
+				return invalid("choose a direct subfolder of the active vault")
+			}
+			if _, err := checkedBytes(disk, entry); err != nil {
+				return err
+			}
+		}
+		siblings, err := tx.ListDocuments(ctx, w.activeProject, optionalString(folderID))
+		if err != nil {
+			return err
+		}
+		position := 0
+		if len(siblings) > 0 {
+			position = siblings[len(siblings)-1].Position + 1
+		}
+		result, err = tx.CreateDocument(ctx, model.Document{
+			ProjectID: w.activeProject,
+			FolderID:  optionalString(folderID),
+			Kind:      normalizedKind,
+			Title:     title,
+			Body:      content,
+			Position:  position,
+		})
+		if err != nil {
+			return err
+		}
+		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+			return vaultFailure(err)
+		}
+		if folderID != "" {
+			files.populatedFolders = append(files.populatedFolders, folderID)
+		}
+		event.document(result)
+		return nil
+	})
+	if err != nil {
+		return model.Document{}, err
+	}
+	w.emit(event)
+	return result, nil
+}

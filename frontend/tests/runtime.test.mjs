@@ -31,7 +31,8 @@ const head = new FakeElement('head')
 globalThis.document = {
   head,
   createElement: tag => new FakeElement(tag),
-  querySelectorAll: () => head.children.filter(node => node.dataset.pluginId !== undefined),
+  querySelectorAll: selector => head.children.filter(node =>
+    node.dataset[selector === '[data-theme-plugin]' ? 'themePlugin' : 'pluginId'] !== undefined),
 }
 const stored = new Map()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -121,7 +122,8 @@ const servePlugins = {
 
 function manifest(id, overrides = {}) {
   return { id, name: id.toUpperCase(), version: '1.0.0', description: '', author: '', entry: 'index.js', styles: [],
-    permissions: [], source: 'local', repo: '', ref: '', commit: '', path: '/plugins/' + id, enabled: true,
+    permissions: ['editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',
+      'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage'], source: 'local', repo: '', ref: '', commit: '', path: '/plugins/' + id, enabled: true,
     installedAt: '', updatedAt: '', revision: 1, error: '', ...overrides }
 }
 
@@ -516,7 +518,8 @@ test('the built-in starter plugins work against the real plugin API', async () =
     assert.equal(declared.id, id)
     sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
     for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
-    return manifest(id, { name: declared.name, version: declared.version, styles: declared.styles ?? [], source: 'bundled', path: '' })
+    return manifest(id, { name: declared.name, version: declared.version, styles: declared.styles ?? [], source: 'bundled', path: '',
+      permissions: declared.permissions, kind: declared.kind, theme: declared.theme })
   })
   await changed()
   await flush()
@@ -572,8 +575,33 @@ test('the built-in starter plugins work against the real plugin API', async () =
   const stats = await callTool('b-1', 'reading-stats', 'reading_stats', {})
   assert.deepEqual({ id: stats.documentId, title: stats.title, words: stats.words, minutes: stats.readingMinutes },
     { id: 'doc-toc', title: 'Guide', words: 11, minutes: 1 })
-  backend.documents.set('doc-thaana', { ...backend.documents.get('doc-toc'), id: 'doc-thaana', title: 'ދިވެހި', body: 'ދިވެހި ބަހުން ލިޔާ ލިޔުން.' })
-  assert.equal((await callTool('b-2', 'reading-stats', 'reading_stats', { documentId: 'doc-thaana' })).words, 4)
+  // Counting is Edzet's (api.editor.getStats), and works on any document by id as well as the open one.
+  assert.equal(stats.wordsPerMinute, 200)
+  backend.documents.set('doc-other', { id: 'doc-other', version: 1, createdAt: 'c', updatedAt: 'u', deletedAt: null, customTypeId: null,
+    projectId: 'p', folderId: null, kind: 'note', title: 'Other', styleId: null, position: 1,
+    body: 'One two three four five.' })
+  const otherStats = await callTool('b-2', 'reading-stats', 'reading_stats', { documentId: 'doc-other' })
+  assert.deepEqual({ id: otherStats.documentId, title: otherStats.title, words: otherStats.words, minutes: otherStats.readingMinutes },
+    { id: 'doc-other', title: 'Other', words: 5, minutes: 1 })
+  assert.match((await callTool('b-2b', 'reading-stats', 'reading_stats', { documentId: 'doc-missing' })).failure, /Document not found/)
+
+  // Its status bar item shows the same count and opens the panel.
+  const readingStatus = plugins.statusItems.find(item => item.key === 'reading-stats:status:status')
+  assert.ok(readingStatus)
+  assert.equal(readingStatus.align, 'left')
+  assert.equal(plugins.isVisible(readingStatus), true)
+  assert.equal(readingStatus.text, '11 words · 1 min read')
+
+  // HTML Design registers the HTML view and the Design inline action through the generic API.
+  const htmlView = plugins.documentViews.find(view => view.key === 'html-design:view:html')
+  assert.deepEqual({ label: htmlView.label, icon: htmlView.icon, mode: htmlView.mode }, { label: 'HTML', icon: 'Palette', mode: 'replace' })
+  assert.equal(plugins.isVisible(htmlView), true)
+  const designAction = plugins.inlineActions.find(entry => entry.key === 'html-design:inline:design')
+  assert.deepEqual({ label: designAction.label, scope: designAction.scope, supportsRegister: designAction.supportsRegister },
+    { label: 'Design', scope: 'both', supportsRegister: false })
+  assert.equal(await plugins.runInlineAction(designAction, { text: '', selection: null, document: null, instruction: '', register: '' }), null)
+  assert.equal(plugins.activeDocumentViewId, 'html-design:view:html')
+  plugins.openDocumentView(null)
 
   const toc = '## Contents\n\n- Setup\n  - Install now\n- Usage\n'
   const listed = await callTool('b-3', 'toc-generator', 'generate_toc', {})
@@ -622,7 +650,8 @@ test('HTML Design shows only while its built-in plugin is enabled and keeps the 
     const declared = JSON.parse(readFileSync(new URL(id + '/edzet-plugin.json', bundled), 'utf8'))
     sources[id] = { [declared.entry]: readFileSync(new URL(id + '/' + declared.entry, bundled), 'utf8') }
     for (const style of declared.styles ?? []) sources[id][style] = readFileSync(new URL(id + '/' + style, bundled), 'utf8')
-    return manifest(id, { name: declared.name, styles: declared.styles ?? [], source: 'bundled', path: '', enabled })
+    return manifest(id, { name: declared.name, styles: declared.styles ?? [], source: 'bundled', path: '', enabled,
+      permissions: declared.permissions, kind: declared.kind, theme: declared.theme })
   }
   assert.equal(designEnabledIn([]), false)
   assert.equal(designEnabledIn([{ id: 'html-design', enabled: true, error: 'broken manifest' }]), false)
@@ -646,12 +675,14 @@ test('HTML Design shows only while its built-in plugin is enabled and keeps the 
   await flush()
   assert.equal(htmlDesign.enabled, false)
   assert.equal(plugins.status['html-design'], undefined)
-  const plain = await exportCSS('html', document)
-  assert.match(plain, /Editorial Theme/)
-  assert.doesNotMatch(plain, /teal/)
+  // editorial-theme's html:css never leaks into plain HTML exports.
+  assert.equal(await exportCSS('html', document), '')
+  assert.equal(await exportCSS('html_pdf', document), '')
+  assert.equal(plugins.documentViews.some(view => view.pluginId === 'html-design'), false)
+  assert.equal(plugins.inlineActions.some(entry => entry.pluginId === 'html-design'), false)
   backend.registry = [register('html-design', false)]
   await changed()
-  assert.equal(await exportCSS('html', document), null)
+  assert.equal(await exportCSS('html', document), '')
 
   // Enabled again: the untouched saved design is back.
   backend.registry = [register('html-design', true)]
@@ -659,9 +690,17 @@ test('HTML Design shows only while its built-in plugin is enabled and keeps the 
   await flush()
   assert.equal(htmlDesign.enabled, true)
   assert.equal(document.htmlCss, 'main { color: teal; }')
+  assert.equal(htmlDesign.view?.key, 'html-design:view:html')
+  htmlDesign.view && plugins.openDocumentView(htmlDesign.view.key)
+  assert.equal(htmlDesign.open, true)
 
   backend.registry = []
   await changed()
   await flush()
   assert.equal(htmlDesign.enabled, false)
+  // Unloading removes the view, closes it and drops the inline action.
+  assert.equal(htmlDesign.view, undefined)
+  assert.equal(htmlDesign.open, false)
+  assert.equal(plugins.activeDocumentViewId, null)
+  assert.equal(plugins.inlineActions.some(entry => entry.pluginId === 'html-design'), false)
 })

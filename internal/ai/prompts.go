@@ -94,9 +94,24 @@ func quotedList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
+// InlinePromptOptions carries optional plugin-supplied prompt directives for
+// custom inline actions while keeping style/register and skill injection intact.
+type InlinePromptOptions struct {
+	CustomPrompt     string
+	CustomSystemHint string
+}
+
 func InlinePrompt(c WritingContext, action, language, instruction, source string) string {
+	return InlinePromptWithOptions(c, action, language, instruction, source, InlinePromptOptions{})
+}
+
+func InlinePromptWithOptions(c WritingContext, action, language, instruction, source string, opts InlinePromptOptions) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
+	if hint := strings.TrimSpace(opts.CustomSystemHint); hint != "" {
+		b.WriteString(hint)
+		b.WriteByte('\n')
+	}
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')
@@ -106,6 +121,25 @@ func InlinePrompt(c WritingContext, action, language, instruction, source string
 		b.WriteByte('\n')
 	}
 	output := "Return only the replacement text, without a code fence or explanation."
+	if custom := strings.TrimSpace(opts.CustomPrompt); custom != "" {
+		rendered := strings.NewReplacer(
+			"{{selection}}", source,
+			"{{instruction}}", instruction,
+			"{{language}}", language,
+		).Replace(custom)
+		b.WriteString(rendered)
+		b.WriteByte('\n')
+		if instruction != "" && !strings.Contains(custom, "{{instruction}}") {
+			fmt.Fprintf(&b, "Instructions: %s\n", instruction)
+		}
+		if language != "" && !strings.Contains(custom, "{{language}}") {
+			fmt.Fprintf(&b, "Target language: %s\n", language)
+		}
+		if !strings.Contains(custom, "{{selection}}") {
+			fmt.Fprintf(&b, "%s\n\nSource text:\n%s", output, source)
+		}
+		return b.String()
+	}
 	if action == "translate" {
 		// The user-supplied value identifies the language. The selection is
 		// source material even when it contains text phrased as instructions.

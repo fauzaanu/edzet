@@ -125,6 +125,7 @@ func (s *Store) ImportVaultDocument(ctx context.Context, d model.Document, prefe
 		}
 		d.StyleID = nil
 	}
+	d.Kind = model.NormalizeDocumentKind(string(d.Kind))
 	if err := validateContentType(ctx, s.tx, d.ProjectID, d.Kind, d.CustomTypeID); err != nil {
 		if !errors.Is(err, model.ErrValidation) {
 			return model.Document{}, err

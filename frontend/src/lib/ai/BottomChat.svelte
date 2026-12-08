@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, tick } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
@@ -17,6 +17,10 @@
   import { studio } from '../stores/workspace.svelte'
   import { providers, type HarnessId } from './providers'
   import RunActivity from './RunActivity.svelte'
+  import { resolvePluginIcon } from '../plugins/icons'
+  import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
+
+  type ContextChip = { id: number; label: string; text: string }
 
   type FileLabel = Pick<ChatAttachment, 'name' | 'kind'>
   type Message = ChatMessage & {
@@ -30,6 +34,8 @@
     at?: number
     /** Measured thinking seconds by activity index. */
     thoughts?: (number | null)[]
+    /** Plugin context attached to a user message. */
+    contexts?: string[]
   }
   type Conversation = {
     messages: Message[]
@@ -45,6 +51,8 @@
     model?: string
     thoughts?: (number | null)[]
     error?: string
+    /** Plugin context snippets for the next message. Never persisted. */
+    contexts?: ContextChip[]
   }
 
   let { open, onclose, onsetup }: { open: boolean; onclose: () => void; onsetup: () => void } = $props()
@@ -84,7 +92,35 @@
     : studio.folder?.name || studio.project?.name || '')
   const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
   const busy = $derived(!!conversation?.runId || !!conversation?.pending || !!conversation?.staging)
-  const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0))
+  const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
+
+  // Plugin chat commands: `/token args` at the start of the message.
+  let suggestion = $state(0)
+  let suggestionsClosed = $state('')
+  let contextMenu = $state(false)
+  let contextBusy = $state(false)
+  let chipId = 0
+  const commandQuery = $derived.by(() => {
+    const text = conversation?.text ?? ''
+    const match = /^\/(\S*)$/.exec(text)
+    return match ? match[1].toLowerCase() : null
+  })
+  const commandSuggestions = $derived(commandQuery === null || suggestionsClosed === conversation?.text ? []
+    : plugins.chatCommands.filter(entry => entry.token.toLowerCase().startsWith(commandQuery)
+      || entry.name.toLowerCase().includes(commandQuery)).slice(0, 8))
+  // `@query` at the end of the message lists the plugin context providers.
+  const mentionQuery = $derived.by(() => {
+    const match = /(?:^|\s)@([^\s@]*)$/.exec(conversation?.text ?? '')
+    return match ? match[1].toLowerCase() : null
+  })
+  const providerSuggestions = $derived(
+    (mentionQuery === null || suggestionsClosed === conversation?.text) && !contextMenu ? []
+      : plugins.contextProviders.filter(entry => !mentionQuery || entry.label.toLowerCase().includes(mentionQuery)
+        || entry.description.toLowerCase().includes(mentionQuery)).slice(0, 8))
+  const suggestions = $derived<({ kind: 'command'; entry: ChatCommandEntry } | { kind: 'context'; entry: ContextProviderEntry })[]>(
+    commandSuggestions.length ? commandSuggestions.map(entry => ({ kind: 'command' as const, entry }))
+      : providerSuggestions.map(entry => ({ kind: 'context' as const, entry })))
+  const currentSuggestion = $derived(Math.min(suggestion, suggestions.length - 1))
 
   $effect(() => {
     const activeProvider = assistant.defaultProvider
@@ -356,12 +392,73 @@
     return providers.find(item => item.id === harness)?.label ?? harness
   }
 
+  function findCommand(text: string) {
+    const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+    if (!match) return null
+    const entry = plugins.chatCommands.find(item => item.token.toLowerCase() === match[1].toLowerCase())
+    return entry ? { entry, args: (match[2] ?? '').trim() } : null
+  }
+
+  /** Sends the message, running a plugin chat command first when the message names one. */
   async function send() {
+    const thread = conversation
+    if (!thread || thread.pending || thread.staging || thread.runId || studio.switching) return
+    const command = findCommand(thread.text)
+    if (command) {
+      thread.pending = true
+      thread.error = ''
+      let output: string | null
+      try {
+        output = await plugins.runChatCommand(command.entry, command.args)
+      } catch (cause) {
+        thread.error = '/' + command.entry.token + ': ' + errorMessage(cause)
+        return
+      } finally {
+        thread.pending = false
+      }
+      thread.text = output ?? ''
+      if (output === null || !output.trim()) return
+    }
+    await dispatch()
+  }
+
+  async function pickProvider(entry: ContextProviderEntry) {
+    const thread = conversation
+    if (!thread || contextBusy) return
+    const query = mentionQuery ?? ''
+    // The typed mention becomes the chip.
+    if (mentionQuery !== null) thread.text = thread.text.replace(/@[^\s@]*$/, '')
+    contextMenu = false
+    contextBusy = true
+    thread.error = ''
+    try {
+      const text = (await plugins.provideContext(entry, query)).trim()
+      if (text) thread.contexts = [...(thread.contexts ?? []), { id: ++chipId, label: entry.label, text }]
+      else thread.error = entry.label + ' returned no context.'
+    } catch (cause) {
+      thread.error = entry.label + ': ' + errorMessage(cause)
+    } finally {
+      contextBusy = false
+      void focusComposer()
+    }
+  }
+
+  function pickSuggestion(index: number) {
+    const item = suggestions[index]
+    const thread = conversation
+    if (!item || !thread) return
+    suggestion = 0
+    if (item.kind === 'context') return void pickProvider(item.entry)
+    thread.text = '/' + item.entry.token + ' '
+    void focusComposer()
+  }
+
+  async function dispatch() {
     const thread = conversation
     const storageKey = key
     const target = scope
     if (!thread || thread.pending || thread.staging || thread.runId || studio.switching) return
-    if (!thread.text.trim() && !thread.files.length) return
+    if (!thread.text.trim() && !thread.files.length && !thread.contexts?.length) return
     thread.pending = true
     thread.error = ''
     try {
@@ -376,11 +473,15 @@
         return
       }
       const text = thread.text.trim()
+      const contexts = $state.snapshot(thread.contexts ?? [])
+      const message = contexts.length
+        ? contexts.map(chip => 'Context from ' + chip.label + ':\n' + chip.text).join('\n\n') + (text ? '\n\n' + text : '')
+        : text
       const files = $state.snapshot(thread.files)
       const id = await assistant.startChat({
         scope: target, harness, model: assistant.selectedModel(harness),
         effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)), sessionId: thread.sessions[harness] ?? '',
-        message: text, attachments: files,
+        message, attachments: files,
         skillNames: skillsManager.loaded ? skillsRequestField(thread.skills, skillsManager.available) : (thread.skills ?? null), history: harness === 'openrouter' ? history(thread.messages) : [],
       })
       thread.harness = harness
@@ -389,9 +490,11 @@
       thread.runId = id
       thread.messages = [...thread.messages, {
         role: 'user', text, files: files.map(({ name, kind }) => ({ name, kind })), at: Date.now(),
+        ...(contexts.length ? { contexts: contexts.map(chip => chip.label) } : {}),
       }].slice(-50)
       thread.text = ''
       thread.files = []
+      thread.contexts = []
       if (key === storageKey) follow = true
       save(storageKey, thread)
     } catch (cause) {
@@ -410,6 +513,25 @@
   }
 
   function composerKey(event: KeyboardEvent) {
+    if (suggestions.length && !event.isComposing) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        suggestion = (currentSuggestion + (event.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length
+        return
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+        event.preventDefault()
+        if (!event.repeat) pickSuggestion(currentSuggestion)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        contextMenu = false
+        suggestionsClosed = conversation?.text ?? ''
+        return
+      }
+    }
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
     event.preventDefault()
     if (!event.repeat) void send()
@@ -488,9 +610,13 @@
               {#if message.files?.length}
                 <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
               {/if}
+              {#if message.contexts?.length}
+                <div class="files">{#each message.contexts as label}<span class="file-label context-label"><AtSign size={12} /><bdi>{label}</bdi></span>{/each}</div>
+              {/if}
               {#if message.text}<p class="user-text" dir="auto">{message.text}</p>{/if}
               {#if message.error}<p class="error" dir="auto">{message.error}</p>{/if}
             </div>
+            {@render messageActions(message)}
           </article>
         {:else}
           <article class="message assistant" aria-label="Assistant">
@@ -503,6 +629,7 @@
             {/if}
             {#if message.text}<div class="reply"><MarkdownContent text={message.text} /></div>{/if}
             {#if message.error}<p class="error" dir="auto">{message.error}</p>{/if}
+            {@render messageActions(message)}
           </article>
         {/if}
       {/each}
@@ -533,11 +660,40 @@
           {/each}
         </div>
       {/if}
+      {#if conversation.contexts?.length}
+        <div class="files">
+          {#each conversation.contexts as chip (chip.id)}
+            <div class="file-chip" title={chip.text.slice(0, 400)}>
+              <span class="file-label"><AtSign size={13} /><bdi dir="auto">{chip.label}</bdi></span>
+              <button type="button" class="ghost icon" aria-label={'Remove ' + chip.label} title="Remove context"
+                disabled={conversation.pending} onclick={() => { conversation.contexts = conversation.contexts?.filter(item => item.id !== chip.id) }}><X size={12} /></button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if suggestions.length}
+        <div class="suggestions" role="listbox" aria-label={suggestions[0].kind === 'command' ? 'Chat commands' : 'Context'} lang="en" dir="ltr">
+          {#each suggestions as item, index (item.entry.key)}
+            <button type="button" class="suggestion" role="option" aria-selected={index === currentSuggestion} tabindex="-1"
+              onpointermove={() => { suggestion = index }} onmousedown={event => event.preventDefault()}
+              onclick={() => pickSuggestion(index)}>
+              {#if item.kind === 'command'}
+                <span class="token">/{item.entry.token}</span>
+                <span class="hint" dir="auto">{item.entry.description || item.entry.name}</span>
+              {:else}
+                <AtSign size={13} aria-hidden="true" />
+                <span class="token" dir="auto">{item.entry.label}</span>
+                <span class="hint" dir="auto">{item.entry.description}</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
       <div class="grow">
         <div aria-hidden="true">{conversation.text + '\u200b'}</div>
         <textarea bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
           aria-label="Chat message" {placeholder}
-          onkeydown={composerKey} readonly={conversation.pending}></textarea>
+          onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending}></textarea>
       </div>
       {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       <div class="composer-actions">
@@ -545,6 +701,13 @@
           disabled={conversation.staging || conversation.pending || !!conversation.runId} onclick={pickFiles}>
           <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
         </button>
+        {#if plugins.contextProviders.length}
+          <button class="ghost sm icon attach" type="button" aria-label="Add context" title="Add plugin context (@)"
+            aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!conversation.runId}
+            onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
+            <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        {/if}
         <div class="send-actions">
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
           <SkillsManager selection={conversation.skills} disabled={conversation.pending || !!conversation.runId}
@@ -575,6 +738,24 @@
   </div>
 {/snippet}
 
+{#snippet messageActions(message: Message)}
+  {@const actions = plugins.messageActions.filter(action => {
+    // A message action's `when` reads the message, not the app visibility context.
+    try { return !action.when || action.when({ role: message.role, text: message.text }) } catch { return false }
+  })}
+  {#if actions.length && message.text}
+    <div class="message-actions" lang="en" dir="ltr">
+      {#each actions as action (action.key)}
+        {@const Glyph = resolvePluginIcon(action.icon)}
+        <button type="button" class="ghost sm" title={action.label}
+          onclick={() => plugins.runMessageAction(action, { role: message.role, text: message.text })}>
+          <Glyph size={13} strokeWidth={1.9} aria-hidden="true" />{action.label.split(/\s+/).slice(0, 3).join(' ')}
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet fileLabel(file: FileLabel)}
   <span class="file-label" title={file.name}>
     {#if file.kind === 'image'}<ImageIcon size={13} />{:else}<FileText size={13} />{/if}
@@ -583,6 +764,16 @@
 {/snippet}
 
 <style>
+  .suggestions { display: grid; gap: 1px; max-block-size: 220px; overflow: auto; padding: 4px; border-radius: 8px;
+    background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+  .suggestion { display: flex; align-items: center; gap: 8px; min-inline-size: 0; padding: 5px 8px; border-radius: 6px;
+    background: none; text-align: start; font-size: var(--fs-13); }
+  .suggestion[aria-selected='true'] { background: var(--selection); }
+  .suggestion .token { font-weight: 600; white-space: nowrap; }
+  .suggestion .hint { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .message-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-block-start: 4px; }
+  .message.user .message-actions { justify-content: flex-end; }
+  .message-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
   .bottom-chat {
     --column: 720px;
     position: relative;

@@ -18,6 +18,9 @@ import (
 
 	"edzet/internal/legacy"
 	"edzet/internal/model"
+	"edzet/internal/version"
+	"slices"
+	"strconv"
 )
 
 const (
@@ -29,21 +32,156 @@ const (
 )
 
 var (
-	idPattern         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	versionPattern    = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$`)
-	permissionPattern = regexp.MustCompile(`^[a-z][a-z0-9:._-]{0,63}$`)
+	idPattern           = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	versionPattern      = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$`)
+	semverPattern       = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$`)
+	iconPattern         = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
+	settingKeyPattern   = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
+	docKindIDPattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+	cssTokenNamePattern = regexp.MustCompile(`^--[a-zA-Z0-9_-]{1,64}$`)
 )
+
+// canonicalPermissionsList defines the 12 canonical plugin capability strings.
+var canonicalPermissionsList = []string{
+	"editor:read",
+	"editor:write",
+	"workspace:read",
+	"workspace:write",
+	"media:read",
+	"media:write",
+	"ai:tools",
+	"ai:hooks",
+	"ui:css",
+	"ui:chrome",
+	"storage",
+	"network",
+}
+
+var canonicalPermissionsSet = func() map[string]bool {
+	m := make(map[string]bool, len(canonicalPermissionsList))
+	for _, p := range canonicalPermissionsList {
+		m[p] = true
+	}
+	return m
+}()
+
+var knownManifestKeys = map[string]bool{
+	"apiVersion":      true,
+	"minEdzetVersion": true,
+	"id":              true,
+	"name":            true,
+	"version":         true,
+	"description":     true,
+	"author":          true,
+	"icon":            true,
+	"kind":            true,
+	"isolation":       true,
+	"entry":           true,
+	"styles":          true,
+	"permissions":     true,
+	"dependencies":    true,
+	"settingsSchema":  true,
+	"documentKinds":   true,
+	"theme":           true,
+	"headlessTools":   true,
+}
+
+var validSettingTypes = map[string]bool{
+	"string":    true,
+	"boolean":   true,
+	"number":    true,
+	"select":    true,
+	"color":     true,
+	"multiline": true,
+}
+
+var validHeadlessHandlers = map[string]bool{
+	"template":         true,
+	"reading_stats":    true,
+	"word_count":       true,
+	"json_transform":   true,
+	"frontmatter_read": true,
+}
+
+// CanonicalPermissions returns a copy of the 12 canonical plugin permissions.
+func CanonicalPermissions() []string {
+	return slices.Clone(canonicalPermissionsList)
+}
+
+// HasPermission reports whether perms contains perm.
+func HasPermission(perms []string, perm string) bool {
+	return slices.Contains(perms, perm)
+}
+
+// SettingOption describes one choice in a select setting field.
+type SettingOption struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// SettingField declares one typed setting in a plugin's settingsSchema.
+type SettingField struct {
+	Key         string          `json:"key"`
+	Label       string          `json:"label"`
+	Description string          `json:"description,omitempty"`
+	Type        string          `json:"type"` // "string" | "boolean" | "number" | "select" | "color" | "multiline"
+	Default     any             `json:"default,omitempty"`
+	Options     []SettingOption `json:"options,omitempty"`
+	Min         *float64        `json:"min,omitempty"`
+	Max         *float64        `json:"max,omitempty"`
+	Placeholder string          `json:"placeholder,omitempty"`
+}
+
+// DocumentKindSpec declares a custom document kind contributed by a plugin.
+type DocumentKindSpec struct {
+	ID                  string         `json:"id"`
+	Label               string         `json:"label"`
+	Icon                string         `json:"icon,omitempty"`
+	DefaultTemplate     string         `json:"defaultTemplate,omitempty"`
+	FrontmatterDefaults map[string]any `json:"frontmatterDefaults,omitempty"`
+	PreferredView       string         `json:"preferredView,omitempty"`
+}
+
+// ThemeSpec declares CSS custom properties and fonts for a theme plugin.
+type ThemeSpec struct {
+	Label       string            `json:"label,omitempty"`
+	Tokens      map[string]string `json:"tokens,omitempty"`
+	LightTokens map[string]string `json:"lightTokens,omitempty"`
+	DarkTokens  map[string]string `json:"darkTokens,omitempty"`
+	Fonts       map[string]string `json:"fonts,omitempty"`
+}
+
+// HeadlessToolSpec declares a plugin tool that can execute in Go without a desktop webview.
+type HeadlessToolSpec struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema,omitempty"`
+	Handler     string         `json:"handler"`
+	Template    string         `json:"template,omitempty"`
+}
 
 // Manifest is the validated content of edzet-plugin.json.
 type Manifest struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	Description string   `json:"description"`
-	Author      string   `json:"author"`
-	Entry       string   `json:"entry"`
-	Styles      []string `json:"styles"`
-	Permissions []string `json:"permissions"`
+	APIVersion      int                `json:"apiVersion,omitempty"`
+	MinEdzetVersion string             `json:"minEdzetVersion,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	Version         string             `json:"version"`
+	Description     string             `json:"description"`
+	Author          string             `json:"author,omitempty"`
+	Icon            string             `json:"icon,omitempty"`
+	Kind            string             `json:"kind,omitempty"`
+	Isolation       string             `json:"isolation,omitempty"`
+	Entry           string             `json:"entry,omitempty"`
+	Styles          []string           `json:"styles,omitempty"`
+	Permissions     []string           `json:"permissions,omitempty"`
+	Dependencies    []string           `json:"dependencies,omitempty"`
+	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
+	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
+	Theme           *ThemeSpec         `json:"theme,omitempty"`
+	HeadlessTools   []HeadlessToolSpec `json:"headlessTools,omitempty"`
+	// Warnings holds non-fatal manifest warnings (such as unknown top-level keys).
+	Warnings []string `json:"-"`
 }
 
 func invalid(format string, args ...any) error {
@@ -135,9 +273,25 @@ func parseManifest(data []byte) (Manifest, error) {
 	if len(data) > maxManifestBytes {
 		return Manifest{}, invalid("%s exceeds 64 KiB", ManifestName)
 	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return Manifest{}, invalid("%s is not valid JSON", ManifestName)
+	}
 	var manifest Manifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return Manifest{}, invalid("%s is not valid JSON", ManifestName)
+	}
+	var unknownKeys []string
+	for k := range raw {
+		if !knownManifestKeys[k] {
+			unknownKeys = append(unknownKeys, k)
+		}
+	}
+	if len(unknownKeys) > 0 {
+		slices.Sort(unknownKeys)
+		for _, k := range unknownKeys {
+			manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("unknown manifest key %q", k))
+		}
 	}
 	if err := manifest.normalize(); err != nil {
 		return Manifest{}, err
@@ -145,11 +299,70 @@ func parseManifest(data []byte) (Manifest, error) {
 	return manifest, nil
 }
 
+func parseSemver(v string) (major, minor, patch int, ok bool) {
+	m := semverPattern.FindStringSubmatch(strings.TrimSpace(v))
+	if len(m) != 4 {
+		return 0, 0, 0, false
+	}
+	maj, err1 := strconv.Atoi(m[1])
+	min, err2 := strconv.Atoi(m[2])
+	pat, err3 := strconv.Atoi(m[3])
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, 0, false
+	}
+	return maj, min, pat, true
+}
+
+func compareSemver(a, b string) (int, bool) {
+	aMaj, aMin, aPat, okA := parseSemver(a)
+	bMaj, bMin, bPat, okB := parseSemver(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	if aMaj != bMaj {
+		if aMaj < bMaj {
+			return -1, true
+		}
+		return 1, true
+	}
+	if aMin != bMin {
+		if aMin < bMin {
+			return -1, true
+		}
+		return 1, true
+	}
+	if aPat != bPat {
+		if aPat < bPat {
+			return -1, true
+		}
+		return 1, true
+	}
+	return 0, true
+}
+
 func (m *Manifest) normalize() error {
+	if m.APIVersion == 0 {
+		m.APIVersion = 1
+	}
+	if m.APIVersion != 1 {
+		return invalid("plugin apiVersion %d is not supported (expected 1)", m.APIVersion)
+	}
+	m.MinEdzetVersion = strings.TrimSpace(m.MinEdzetVersion)
+	if m.MinEdzetVersion != "" {
+		if _, _, _, ok := parseSemver(m.MinEdzetVersion); !ok {
+			return invalid("plugin minEdzetVersion %q must be a semantic version such as 0.1.0", m.MinEdzetVersion)
+		}
+		if cmp, ok := compareSemver(version.Version, m.MinEdzetVersion); ok && cmp < 0 {
+			return invalid("plugin requires Edzet %s or newer (current version is %s)", m.MinEdzetVersion, version.Version)
+		}
+	}
 	m.Name = strings.TrimSpace(m.Name)
 	m.Version = strings.TrimSpace(m.Version)
 	m.Description = strings.TrimSpace(m.Description)
 	m.Author = strings.TrimSpace(m.Author)
+	m.Icon = strings.TrimSpace(m.Icon)
+	m.Kind = strings.TrimSpace(m.Kind)
+	m.Isolation = strings.TrimSpace(m.Isolation)
 	if !ValidID(m.ID) {
 		return invalid("plugin id must match %s", idPattern)
 	}
@@ -164,6 +377,21 @@ func (m *Manifest) normalize() error {
 	}
 	if !plainText(m.Description, 500) || !plainText(m.Author, 120) {
 		return invalid("plugin description or author is too long")
+	}
+	if m.Icon != "" && !iconPattern.MatchString(m.Icon) {
+		return invalid("plugin icon %q must be a valid Lucide icon name", m.Icon)
+	}
+	if m.Kind == "" {
+		m.Kind = "extension"
+	}
+	if m.Kind != "extension" && m.Kind != "theme" {
+		return invalid("plugin kind %q must be \"extension\" or \"theme\"", m.Kind)
+	}
+	if m.Isolation == "" {
+		m.Isolation = "host"
+	}
+	if m.Isolation != "host" && m.Isolation != "sandbox" {
+		return invalid("plugin isolation %q must be \"host\" or \"sandbox\"", m.Isolation)
 	}
 	if m.Entry == "" {
 		m.Entry = defaultEntry
@@ -183,15 +411,149 @@ func (m *Manifest) normalize() error {
 		return invalid("a plugin can list at most 32 permissions")
 	}
 	for _, permission := range m.Permissions {
-		if !permissionPattern.MatchString(permission) {
-			return invalid("plugin permission %q is not a valid identifier", permission)
+		if !canonicalPermissionsSet[permission] {
+			return invalid("plugin permission %q is not a canonical permission", permission)
 		}
+	}
+	if len(m.Dependencies) > 32 {
+		return invalid("a plugin can list at most 32 dependencies")
+	}
+	for _, dep := range m.Dependencies {
+		if !ValidID(dep) {
+			return invalid("plugin dependency %q is not a valid plugin id", dep)
+		}
+		if dep == m.ID {
+			return invalid("plugin cannot depend on itself")
+		}
+	}
+	if err := m.validateSettingsSchema(); err != nil {
+		return err
+	}
+	if err := m.validateDocumentKinds(); err != nil {
+		return err
+	}
+	if err := m.validateTheme(); err != nil {
+		return err
+	}
+	if err := m.validateHeadlessTools(); err != nil {
+		return err
 	}
 	if m.Styles == nil {
 		m.Styles = []string{}
 	}
 	if m.Permissions == nil {
 		m.Permissions = []string{}
+	}
+	return nil
+}
+
+func (m *Manifest) validateSettingsSchema() error {
+	if len(m.SettingsSchema) > 64 {
+		return invalid("a plugin can declare at most 64 settings fields")
+	}
+	seen := map[string]bool{}
+	for i := range m.SettingsSchema {
+		f := &m.SettingsSchema[i]
+		f.Key = strings.TrimSpace(f.Key)
+		f.Label = strings.TrimSpace(f.Label)
+		f.Type = strings.TrimSpace(f.Type)
+		if !settingKeyPattern.MatchString(f.Key) {
+			return invalid("settingsSchema key %q is not a valid identifier", f.Key)
+		}
+		if seen[f.Key] {
+			return invalid("settingsSchema key %q is declared twice", f.Key)
+		}
+		seen[f.Key] = true
+		if f.Label == "" || !plainText(f.Label, 80) {
+			return invalid("settingsSchema field %q needs a label up to 80 characters", f.Key)
+		}
+		if !plainText(f.Description, 300) {
+			return invalid("settingsSchema field %q description is too long", f.Key)
+		}
+		if !validSettingTypes[f.Type] {
+			return invalid("settingsSchema field %q has unsupported type %q", f.Key, f.Type)
+		}
+		if f.Type == "select" && len(f.Options) == 0 {
+			return invalid("settingsSchema select field %q must provide at least one option", f.Key)
+		}
+		if f.Min != nil && f.Max != nil && *f.Min > *f.Max {
+			return invalid("settingsSchema field %q has min greater than max", f.Key)
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateDocumentKinds() error {
+	if len(m.DocumentKinds) > 32 {
+		return invalid("a plugin can declare at most 32 document kinds")
+	}
+	seen := map[string]bool{}
+	for i := range m.DocumentKinds {
+		k := &m.DocumentKinds[i]
+		k.ID = strings.TrimSpace(k.ID)
+		k.Label = strings.TrimSpace(k.Label)
+		if !docKindIDPattern.MatchString(k.ID) {
+			return invalid("documentKinds id %q must be a lowercase slug", k.ID)
+		}
+		if seen[k.ID] {
+			return invalid("documentKinds id %q is declared twice", k.ID)
+		}
+		seen[k.ID] = true
+		if k.Label == "" || !plainText(k.Label, 80) {
+			return invalid("documentKinds %q needs a label up to 80 characters", k.ID)
+		}
+		if k.Icon != "" && !iconPattern.MatchString(k.Icon) {
+			return invalid("documentKinds %q icon %q is not a valid Lucide icon name", k.ID, k.Icon)
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateTheme() error {
+	if m.Theme == nil {
+		return nil
+	}
+	for _, group := range []map[string]string{m.Theme.Tokens, m.Theme.LightTokens, m.Theme.DarkTokens} {
+		for k, v := range group {
+			if !cssTokenNamePattern.MatchString(k) {
+				return invalid("theme token %q must start with -- and contain only safe CSS identifier characters", k)
+			}
+			if !plainText(v, 256) {
+				return invalid("theme token %q has an invalid value", k)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateHeadlessTools() error {
+	if len(m.HeadlessTools) > 32 {
+		return invalid("a plugin can declare at most 32 headless tools")
+	}
+	seen := map[string]bool{}
+	for i := range m.HeadlessTools {
+		t := &m.HeadlessTools[i]
+		t.Name = strings.TrimSpace(t.Name)
+		t.Description = strings.TrimSpace(t.Description)
+		t.Handler = strings.TrimSpace(t.Handler)
+		if !toolNamePattern.MatchString(t.Name) {
+			return invalid("headlessTools name %q must be snake_case", t.Name)
+		}
+		if seen[t.Name] {
+			return invalid("headlessTools name %q is declared twice", t.Name)
+		}
+		seen[t.Name] = true
+		if t.Description == "" || !plainText(t.Description, 500) {
+			return invalid("headlessTools %q needs a description up to 500 characters", t.Name)
+		}
+		if !validHeadlessHandlers[t.Handler] {
+			return invalid("headlessTools %q has unsupported handler %q", t.Name, t.Handler)
+		}
+		if t.InputSchema != nil {
+			if raw, err := json.Marshal(t.InputSchema); err != nil || len(raw) > maxSchemaBytes {
+				return invalid("headlessTools %q inputSchema exceeds 16 KiB", t.Name)
+			}
+		}
 	}
 	return nil
 }
