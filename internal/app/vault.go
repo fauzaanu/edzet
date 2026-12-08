@@ -470,6 +470,10 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 					return fmt.Errorf("%s: %w", item.Path, err)
 				}
 				row.Body = body
+			case model.DocumentSpreadsheet:
+				if row.Body, err = workbookFromFile(item.File); err != nil {
+					return fmt.Errorf("%s: %w", item.Path, err)
+				}
 			default:
 				row.Kind = model.DocumentNote
 			}

@@ -58,7 +58,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
   import { workspaceMode } from '../stores/mode.svelte'
@@ -154,7 +154,8 @@
     action = next
   }
 
-  const newLabel = $derived(workspaceMode.current === 'presentations' ? 'New presentation' : t('newDocument'))
+  const newLabel = $derived(workspaceMode.current === 'presentations' ? 'New presentation'
+    : workspaceMode.current === 'spreadsheets' ? 'New spreadsheet' : t('newDocument'))
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -183,7 +184,7 @@
     return candidate
   }
 
-  async function createInTree(type: 'folder' | 'document', parent: string | null = null) {
+  async function createInTree(type: 'folder' | 'document' | 'spreadsheet', parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
     query = ''
@@ -195,6 +196,13 @@
         const row = await workspace.CreateFolder({ ...record(), projectId, parentId: parent,
           name: uniqueName(t('untitledFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
         result.item = { type, row }
+      } else if (type === 'spreadsheet') {
+        // The grid takes focus when it loads, so a new spreadsheet skips the inline rename.
+        const titles = studio.documents.filter(item => item.folderId === parent).map(item => item.title)
+        const { createSpreadsheet } = await import('../spreadsheets/api')
+        const created = await createSpreadsheet({ title: uniqueName('Untitled spreadsheet', titles), folderId: parent ?? undefined })
+        await studio.refresh()
+        await studio.selectDocument(created.id)
       } else {
         const siblings = studio.documents.filter(item => item.folderId === parent)
         // In Presentations mode, new files are decks.
@@ -557,7 +565,7 @@
             </button>
             <span class="ft-actions">
               <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                onclick={() => void createInTree('document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+                onclick={() => void createInTree(workspaceMode.current === 'spreadsheets' ? 'spreadsheet' : 'document', folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
               {@render moreButton(folder.name, event => folderMenu(event, folder))}
             </span>
           {/if}
@@ -600,6 +608,9 @@
               <div class="ft-menu">
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                   <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                </button>
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
+                  <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
                 </button>
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
                   <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>

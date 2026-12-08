@@ -4,7 +4,12 @@
 export type {
     ApplyInlineRequest,
     ChatRequest,
+    CreateSpreadsheetRequest,
     InlineRequest,
     InlineSelection,
-    InlineTarget
+    InlineTarget,
+    RangeResult,
+    SpreadsheetSummary,
+    WorkbookDocument,
+    WorkbookSaved
 } from "./models.js";

@@ -31,7 +31,6 @@
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
-  import UpdateModal from './lib/updater/UpdateModal.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
 
@@ -55,7 +54,7 @@
   let visibleDocument: string | undefined
   let dragging = $state<PanelId | null>(null)
   let drop = $state<Drop | null>(null)
-  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || editor.draft)))
+  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || (editor.draft && !isSpreadsheet))))
   const canvasMinWidth = 320
   const workspaceMinWidth = $derived(docks.reduce((width, dock) => width + dock.width, canvasMinWidth))
   const workspaceItems = $derived([
@@ -68,6 +67,10 @@
   const aiLocks = $derived(presence.locking(openDocument))
   const aiLocked = $derived(aiLocks.length > 0)
   const aiGlow = $derived(presence.glow(openDocument))
+  // A presentation opens in the slide workspace and a spreadsheet in the grid,
+  // instead of the writing canvas.
+  const isPresentation = $derived(editor.draft?.document.kind === 'presentation')
+  const isSpreadsheet = $derived(editor.draft?.document.kind === 'spreadsheet')
   const aiActivity = $derived(aiGlow.page === 'write' || [...aiGlow.blocks.values()].includes('write') ? 'write'
     : aiGlow.page || aiGlow.blocks.size ? 'read' : null)
 
@@ -95,13 +98,20 @@
   $effect(() => {
     if (workspaceMode.current === 'presentations') void deckStart.load().catch(loadFailed)
   })
-  // A presentation opens in the slide workspace; the mode follows the open document.
-  const isDeck = $derived(editor.draft?.document.kind === 'presentation')
+  const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
+  const spreadsheetHome = lazy(() => import('./lib/spreadsheets/SpreadsheetHome.svelte'))
   $effect(() => {
-    if (isDeck) void deckView.load().catch(loadFailed)
+    if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
+    else if (!editor.draft && workspaceMode.current === 'spreadsheets') void spreadsheetHome.load().catch(loadFailed)
   })
   $effect(() => {
-    const kind = editor.draft?.document.kind
+    if (isPresentation) void deckView.load().catch(loadFailed)
+  })
+  // The mode follows the open document. Derived, so a reload of the same
+  // document never undoes a mode just chosen while it closes.
+  const openKind = $derived(editor.draft?.document.kind)
+  $effect(() => {
+    const kind = openKind
     if (kind) untrack(() => { if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind)) })
   })
 
@@ -113,9 +123,13 @@
     if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(null)
   }
   const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
+  const updateModal = lazy(() => import('./lib/updater/UpdateModal.svelte'))
   const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
   $effect(() => {
     if (panel) void dialogs[panel].load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (updates.modalOpen) void updateModal.load().catch(loadFailed)
   })
   $effect(() => {
     if (pluginsOpen) void pluginsView.load().catch(loadFailed)
@@ -343,7 +357,8 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} deck={isDeck} onmode={changeMode} onhome={goHome}
+    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet}
+    deck={isPresentation} onmode={changeMode} onhome={goHome}
     onreview={() => { panel = 'conflict' }}
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
@@ -373,7 +388,7 @@
           {#if item.id === 'canvas'}
             <div class="canvas-column">
               <div class="canvas-stage" inert={pluginsOpen}>
-                <main class="writing-pane" class:deck-pane={isDeck} bind:this={writingSurface} dir="ltr">
+                <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr">
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -386,12 +401,20 @@
                       <button class="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</button>
                     </div>
                   {/if}
-                  {#if editor.draft && isDeck}
+                  {#if editor.draft && isPresentation}
                     {@const document = editor.draft.document}
                     {#key document.id}
                       {#if deckView.component}
                         <deckView.component {document} disabled={editor.locked || studio.switching || aiLocked}
                           onsetup={openSetup} onexported={(file: { path: string; filename: string }) => { exported = file }} />
+                      {/if}
+                    {/key}
+                  {:else if editor.draft && isSpreadsheet}
+                    {@const document = editor.draft.document}
+                    {#key document.id}
+                      {#if spreadsheetView.component}
+                        <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
+                          locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
                       {/if}
                     {/key}
                   {:else if editor.draft}
@@ -422,12 +445,16 @@
                     {/key}
                   {:else if workspaceMode.current === 'presentations'}
                     {#if deckStart.component}<deckStart.component />{/if}
+                  {:else if workspaceMode.current === 'spreadsheets'}
+                    {#if spreadsheetHome.component}
+                      <spreadsheetHome.component onopen={id => void studio.selectDocument(id)} />
+                    {/if}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
                       onimport={() => void importDocuments()} ontemplates={() => { panel = 'templates' }} />
                   {/if}
                 </main>
-                {#if editor.draft}<Status onreview={() => { panel = 'conflict' }} />{/if}
+                {#if editor.draft && !isPresentation && !isSpreadsheet}<Status onreview={() => { panel = 'conflict' }} />{/if}
               </div>
             </div>
           {:else}
@@ -462,7 +489,7 @@
 
   <ContextMenu />
 
-  {#if updates.modalOpen}<UpdateModal {updates} />{/if}
+  {#if updates.modalOpen && updateModal.component}<updateModal.component {updates} />{/if}
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
@@ -492,6 +519,7 @@
   .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
+  .writing-pane.grid-pane { overflow: hidden; }
 
   /* AI presence on the page. A run holding the document shows a calm emerald
      halo; a whole-document read or write (when no paragraph can be named)

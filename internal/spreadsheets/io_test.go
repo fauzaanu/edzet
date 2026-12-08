@@ -1,0 +1,270 @@
+package spreadsheets
+
+import (
+	"archive/zip"
+	"bytes"
+	"io"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func sampleWorkbook() *Workbook {
+	two := 2
+	wb := &Workbook{Active: 1, Extra: map[string]any{"theme": "ledger"}}
+	wb.Sheets = []*Sheet{
+		{Name: "Budget", Cells: map[string]string{
+			"A1": "Item", "B1": "Amount", "A2": "Rice", "B2": "12.5", "A3": "Line\tbreak\nand \\ slash", "B3": "=SUM(B2:B2)*2",
+		}, Cols: map[string]int{"A": 140}, Rows: map[string]int{"1": 28}, Freeze: Freeze{Rows: 1},
+			Styles: map[string]Style{"A1": {Bold: true, Fill: "#eef2ff"}, "B2": {Format: "currency", Currency: "MVR", Decimals: &two,
+				Border: &Border{Top: "thin", Bottom: "medium"}}},
+			Validation:  []Validation{{Range: "C2:C10", Type: "list", Values: []string{"Yes", "No"}}},
+			Conditional: []Conditional{{Range: "B2:B10", Op: "gt", Value: "10", Style: Style{Fill: "#fde68a"}}},
+			Charts:      []Chart{{ID: "c1", Type: "bar", Range: "A1:B3", Title: "Spend"}},
+			Print:       Print{FitWidth: true, RepeatRows: 1},
+			Extra:       map[string]any{"owner": "finance"}},
+		{Name: "ދިވެހި", RTL: true, Cells: map[string]string{"A1": "ނަން", "B1": "=LEN(A1)"}},
+	}
+	return wb
+}
+
+func TestStoredRoundTrip(t *testing.T) {
+	wb := sampleWorkbook()
+	stored, err := Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stored, storedPrefix) || strings.Count(strings.SplitN(stored, "\n", 2)[0], "-->") != 1 {
+		t.Fatalf("stored header = %q", strings.SplitN(stored, "\n", 2)[0])
+	}
+	back := FromStored(stored)
+	if !reflect.DeepEqual(back, wb) {
+		t.Fatalf("round trip changed the workbook:\n%#v\n%#v", back.Sheets[0], wb.Sheets[0])
+	}
+	again, err := Stored(back)
+	if err != nil || again != stored {
+		t.Fatal("storing twice is not stable")
+	}
+	meta, body := SplitStored(stored)
+	if meta.Extra["theme"] != "ledger" || meta.Sheets[0].Extra["owner"] != "finance" {
+		t.Fatalf("unknown metadata lost: %+v", meta)
+	}
+	want := "## Budget\n\nA1\tItem\nB1\tAmount\nA2\tRice\nB2\t12.5\nA3\tLine\\tbreak\\nand \\\\ slash\nB3\t=SUM(B2:B2)*2\n\n## ދިވެހި\n\nA1\tނަން\nB1\t=LEN(A1)\n"
+	if body != want {
+		t.Fatalf("body =\n%s\nwant\n%s", body, want)
+	}
+}
+
+func TestDecodeIsLenient(t *testing.T) {
+	// Cells before any heading land on a first sheet; stray lines are kept.
+	wb := Decode(Meta{}, "A1\t5\nnot a cell line\n## Two\nB2\t=A1\n## Two\n")
+	if len(wb.Sheets) != 3 || wb.Sheets[0].Name != "Sheet1" || wb.Sheets[0].Cells["A1"] != "5" || wb.Sheets[2].Name != "Two 2" {
+		t.Fatalf("decoded %#v", wb.Sheets)
+	}
+	if lines, _ := wb.Extra["unparsed"].([]string); len(lines) != 1 || lines[0] != "not a cell line" {
+		t.Fatalf("unparsed = %#v", wb.Extra)
+	}
+	// Metadata follows a sheet by name even when the order changed.
+	meta := Meta{Sheets: []SheetMeta{{Name: "B", RTL: true}, {Name: "A"}}}
+	wb = Decode(meta, "## A\n\n## B\n")
+	if wb.Sheets[0].RTL || !wb.Sheets[1].RTL {
+		t.Fatal("sheet metadata matched by position instead of name")
+	}
+	if empty := FromStored(""); len(empty.Sheets) != 1 || empty.Sheets[0].Name != "Sheet1" {
+		t.Fatalf("empty workbook = %#v", empty.Sheets)
+	}
+}
+
+func TestValidateSheetNames(t *testing.T) {
+	wb := NewWorkbook("Data", false)
+	for _, bad := range []string{"", " Data", "data", "a/b", "'quoted'", strings.Repeat("x", 101), "two\nlines"} {
+		if wb.ValidateSheetName(bad, -1) == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := wb.ValidateSheetName("ޝީޓް", -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := wb.ValidateSheetName("DATA", 0); err != nil {
+		t.Fatal("renaming a sheet to a new case of its own name should work")
+	}
+}
+
+func TestDelimitedRoundTrip(t *testing.T) {
+	input := "\xef\xbb\xbfname,amount,note\r\n\"Ali, Jr\",12,\"says \"\"hi\"\"\"\r\nނަން,=1+1,\r\n\r\nlast,,x\r\n"
+	sheet, err := ImportDelimited(strings.NewReader(input), ',', "Data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A1": "name", "B1": "amount", "C1": "note", "A2": "Ali, Jr", "B2": "12", "C2": `says "hi"`,
+		"A3": "ނަން", "B3": "'=1+1", "A5": "last", "C5": "x"}
+	if !reflect.DeepEqual(sheet.Cells, want) {
+		t.Fatalf("cells = %#v", sheet.Cells)
+	}
+	if !sheet.RTL {
+		t.Fatal("a Dhivehi import should start right to left")
+	}
+	var out bytes.Buffer
+	if err := ExportDelimited(&out, &Workbook{Sheets: []*Sheet{sheet}}, 0, ','); err != nil {
+		t.Fatal(err)
+	}
+	wantCSV := "name,amount,note\r\n\"Ali, Jr\",12,\"says \"\"hi\"\"\"\r\nނަން,=1+1\r\n\r\nlast,,x\r\n"
+	if out.String() != wantCSV {
+		t.Fatalf("csv =\n%q\nwant\n%q", out.String(), wantCSV)
+	}
+	tsv, err := ImportDelimited(strings.NewReader("a\tb\n1\t=A2*2\n"), '\t', "T")
+	if err != nil || tsv.Cells["B2"] != "'=A2*2" || tsv.Cells["B1"] != "b" {
+		t.Fatalf("tsv = %#v %v", tsv.Cells, err)
+	}
+	formulas := &Workbook{Sheets: []*Sheet{{Name: "S", Cells: map[string]string{"A1": "2", "B1": "=A1*21"}}}}
+	out.Reset()
+	if err := ExportDelimited(&out, formulas, 0, '\t'); err != nil || out.String() != "2\t42\n" {
+		t.Fatalf("tsv export = %q %v", out.String(), err)
+	}
+}
+
+func TestDelimitedStreamsLargeInput(t *testing.T) {
+	reader, writer := io.Pipe()
+	go func() {
+		for i := 0; i < 50000; i++ {
+			_, _ = io.WriteString(writer, "row,"+itoa(i)+"\n")
+		}
+		_ = writer.Close()
+	}()
+	sheet, err := ImportDelimited(reader, ',', "Big")
+	if err != nil || len(sheet.Cells) != 100000 || sheet.Cells["B50000"] != "49999" {
+		t.Fatalf("large import: %d cells, %v", len(sheet.Cells), err)
+	}
+}
+
+func TestXLSXRoundTrip(t *testing.T) {
+	wb := sampleWorkbook()
+	wb.Sheets[0].Cells["C1"] = "'0042"
+	wb.Sheets[0].Cells["C2"] = "2024-03-15"
+	wb.Sheets[0].Cells["C3"] = "TRUE"
+	wb.Sheets[0].Cells["C4"] = "=1/0"
+	wb.Sheets[0].Styles["C2"] = Style{Format: "date"}
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]string{}
+	for _, file := range archive.File {
+		reader, _ := file.Open()
+		data, _ := io.ReadAll(reader)
+		_ = reader.Close()
+		parts[file.Name] = string(data)
+	}
+	if !strings.Contains(parts["xl/worksheets/sheet2.xml"], `rightToLeft="1"`) {
+		t.Fatal("RTL sheet is missing rightToLeft=\"1\"")
+	}
+	if strings.Contains(parts["xl/worksheets/sheet1.xml"], `rightToLeft`) {
+		t.Fatal("LTR sheet must not be right to left")
+	}
+	for _, want := range []string{`state="frozen"`, `<f>SUM(B2:B2)*2</f><v>25</v>`, `customWidth="1"`, `fitToWidth="1"`} {
+		if !strings.Contains(parts["xl/worksheets/sheet1.xml"], want) {
+			t.Fatalf("sheet1 lacks %s:\n%s", want, parts["xl/worksheets/sheet1.xml"])
+		}
+	}
+	if !strings.Contains(parts["xl/workbook.xml"], `_xlnm.Print_Titles`) || !strings.Contains(parts["xl/styles.xml"], `MVR `) {
+		t.Fatal("print titles or currency format missing")
+	}
+
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Sheets) != 2 || back.Active != 1 || back.Sheets[1].Name != "ދިވެހި" || !back.Sheets[1].RTL || back.Sheets[0].RTL {
+		t.Fatalf("sheets = %+v", back.Sheets)
+	}
+	first := back.Sheets[0]
+	for ref, want := range map[string]string{"A1": "Item", "B2": "12.5", "A3": "Line\tbreak\nand \\ slash", "B3": "=SUM(B2:B2)*2",
+		"C1": "'0042", "C2": "2024-03-15", "C3": "TRUE", "C4": "=1/0"} {
+		if first.Cells[ref] != want {
+			t.Errorf("%s = %q, want %q", ref, first.Cells[ref], want)
+		}
+	}
+	if first.Freeze != (Freeze{Rows: 1}) || first.Cols["A"] != 140 || first.Rows["1"] != 28 {
+		t.Fatalf("layout = %+v %v %v", first.Freeze, first.Cols, first.Rows)
+	}
+	if s := first.Styles["A1"]; !s.Bold || s.Fill != "#eef2ff" {
+		t.Fatalf("A1 style = %+v", s)
+	}
+	if s := first.Styles["B2"]; s.Format != "currency" || s.Currency != "MVR" || s.Decimals == nil || *s.Decimals != 2 || s.Border == nil || s.Border.Bottom != "medium" {
+		t.Fatalf("B2 style = %+v", s)
+	}
+	if first.Styles["C2"].Format != "date" {
+		t.Fatal("date format lost")
+	}
+}
+
+func TestReadXLSXSharedStringsAndFormulas(t *testing.T) {
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, _ := z.Create(name)
+		_, _ = io.WriteString(w, body)
+	}
+	add("xl/workbook.xml", `<workbook xmlns="`+nsMain+`" xmlns:r="`+nsRelationships+`"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<Relationships xmlns="`+nsPackageRels+`"><Relationship Id="rId1" Type="`+relWorksheet+`" Target="/xl/worksheets/data.xml"/></Relationships>`)
+	add("xl/sharedStrings.xml", `<sst xmlns="`+nsMain+`"><si><t>plain</t></si><si><r><t>rich </t></r><r><t>text</t></r><rPh><t>skip</t></rPh></si></sst>`)
+	add("xl/worksheets/data.xml", `<worksheet xmlns="`+nsMain+`"><sheetViews><sheetView rightToLeft="1"/></sheetViews><sheetData>`+
+		`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>`+
+		`<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="shared" ref="B2:B3" si="0">A2*2</f><v>6</v></c></row>`+
+		`<row r="3"><c r="A3"><v>4</v></c><c r="B3"><f t="shared" si="0"/><v>8</v></c><c><v>0.1</v></c></row></sheetData></worksheet>`)
+	_ = z.Close()
+	wb, err := ReadXLSX(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A1": "plain", "B1": "rich text", "A2": "3", "B2": "=A2*2", "A3": "4", "B3": "8", "C3": "0.1"}
+	if !reflect.DeepEqual(wb.Sheets[0].Cells, want) || !wb.Sheets[0].RTL {
+		t.Fatalf("cells = %#v rtl=%v", wb.Sheets[0].Cells, wb.Sheets[0].RTL)
+	}
+	if _, err := ReadXLSX([]byte("not a zip")); err == nil {
+		t.Fatal("garbage read as XLSX")
+	}
+}
+
+func TestReadAndWriteRange(t *testing.T) {
+	wb := sampleWorkbook()
+	read, err := ReadRange(wb, "Budget", "A1:B3", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Range != "A1:B3" || len(read.Rows) != 3 || read.Rows[2][1] != "25" || read.Truncated {
+		t.Fatalf("read = %+v", read)
+	}
+	var formula RangeCell
+	for _, cell := range read.Cells {
+		if cell.Ref == "B3" {
+			formula = cell
+		}
+	}
+	if formula.Formula != "=SUM(B2:B2)*2" || formula.Value != 25.0 {
+		t.Fatalf("B3 = %+v", formula)
+	}
+	if capped, _ := ReadRange(wb, "", "'Budget'!A1:B3", 4); !capped.Truncated || len(capped.Rows) != 2 {
+		t.Fatalf("capped = %+v", capped)
+	}
+	if used, _ := ReadRange(wb, "Budget", "", 0); used.Range != "A1:B3" {
+		t.Fatalf("used range = %s", used.Range)
+	}
+	if _, err := ReadRange(wb, "Nope", "A1", 0); err == nil {
+		t.Fatal("unknown sheet read")
+	}
+	_, changes, err := WriteRange(wb, "Budget", "B2", [][]string{{"20"}, {"=B2*3"}, {""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 || changes[0] != (CellChange{"B2", "12.5", "20"}) || changes[1].Before != "=SUM(B2:B2)*2" {
+		t.Fatalf("changes = %+v", changes)
+	}
+	if _, _, err := WriteRange(wb, "Budget", "A1", [][]string{{"=SUM("}}); err == nil {
+		t.Fatal("invalid formula written")
+	}
+}

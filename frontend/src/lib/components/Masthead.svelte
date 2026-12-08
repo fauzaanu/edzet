@@ -24,11 +24,12 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, onreview, active: documentOpen, deck = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, onreview, active: textOpen, deck = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
     onreview: () => void
+    /** A text document is open: export, print and HTML design apply to it. */
     active: boolean
     /** A presentation is open: it brings its own export and present tools. */
     deck?: boolean
@@ -42,7 +43,9 @@
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
   // Document tools step aside while the Plugins view covers the canvas.
-  const active = $derived(documentOpen && !pluginsOpen)
+  const active = $derived(textOpen && !pluginsOpen)
+  // A deck shows its title, save state, history and outline too.
+  const documentShown = $derived((textOpen || deck) && !pluginsOpen)
   const saveFailed = $derived(!!editor.conflict || !!editor.error)
   const saveLabel = $derived(saveFailed ? t('notSaved')
     : editor.saving ? t('saving') : editor.dirty ? t('unsaved') : t('saved'))
@@ -168,7 +171,7 @@
     if (event.key.toLowerCase() !== 'p' || !(event.metaKey || event.ctrlKey) || event.shiftKey ||
         event.altKey || event.isComposing) return
     event.preventDefault()
-    if (!event.repeat && active && !deck) void runExport(() => {})
+    if (!event.repeat && active) void runExport(() => {})
   }
 </script>
 
@@ -192,7 +195,7 @@
     {#if pluginsOpen}
       <span class="crumb-divider" aria-hidden="true">/</span>
       <bdi class="document-crumb">{t('plugins')}</bdi>
-    {:else if active}
+    {:else if documentShown}
       <span class="crumb-divider" aria-hidden="true">/</span>
       <bdi class="document-crumb" title={studio.document?.title || t('untitled')}>{studio.document?.title || t('untitled')}</bdi>
       {#if saveFailed}
@@ -207,7 +210,7 @@
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       <UpdateButton {updates} />
-      {#if active && !deck && htmlDesign.enabled}
+      {#if active && htmlDesign.enabled}
         <button class="ghost labelled" type="button" aria-pressed={htmlView}
           title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>
           <CodeXml size={15} strokeWidth={1.75} /><span class="action-label">HTML</span>
@@ -229,7 +232,7 @@
       </button>
     </div>
     <!-- Document tools appear only while a document is open. -->
-    {#if active && !deck}
+    {#if active}
       <Popover label={t('export')} title={t('exportFormats')} triggerClass="secondary labelled export-trigger" disabled={studio.switching} width="16rem">
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
         {#snippet children(close)}
@@ -239,7 +242,7 @@
       </Popover>
     {/if}
     <div class="masthead-group">
-      {#if active}
+      {#if documentShown}
         {#key studio.document?.id}
           <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="21rem">
             {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
@@ -250,7 +253,7 @@
       <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
-          <MoreOptions outline={active} onselect={panel => {
+          <MoreOptions outline={documentShown} onselect={panel => {
             close()
             onopen(panel)
           }} />

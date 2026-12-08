@@ -318,6 +318,7 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 			return c, invalid("document belongs to a different project")
 		}
 		styleID = doc.StyleID
+		c.Kind = doc.Kind
 	}
 	if scope.ProjectID != "" {
 		project, err := a.workspace.GetProject(ctx, scope.ProjectID)

@@ -1,0 +1,452 @@
+<script lang="ts">
+  import { CircleAlert, ChartColumn, Check, LoaderCircle, X } from '@lucide/svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import Modal from '../components/Modal.svelte'
+  import { errorCode, errorMessage } from '../api/errors'
+  import { exportCustom } from '../api/exports'
+  import { editor } from '../stores/editor.svelte'
+  import { exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
+  import ChartDialog from './ChartDialog.svelte'
+  import ChartView from './ChartView.svelte'
+  import { chartData, type ChartType } from './chart'
+  import { SheetController } from './controller.svelte'
+  import FindBar from './FindBar.svelte'
+  import { formatValue } from './format'
+  import { isFormula, numberText } from './formula'
+  import Grid from './Grid.svelte'
+  import { cellRef, parseRange, rangeRef, splitSheetRef } from './refs'
+  import Rules from './Rules.svelte'
+  import SheetTabs from './SheetTabs.svelte'
+  import Shortcuts from './Shortcuts.svelte'
+  import Summary from './Summary.svelte'
+  import Toolbar from './Toolbar.svelte'
+  import { clampRange, rangeValues, sheetsOf, summarize } from './workbook'
+
+  let { documentId, title, version: listedVersion, locked, onexported }: {
+    documentId: string
+    title: string
+    version: number
+    locked: boolean
+    onexported: (file: { path: string; filename: string }) => void
+  } = $props()
+
+  const ctl = new SheetController(() => schedule())
+  let version = $state(0)
+  let loaded = $state(false)
+  let loadError = $state('')
+  let dirty = $state(false)
+  let saving = $state(false)
+  let saveError = $state('')
+  let conflict = $state(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<boolean> | null = null
+  let grid = $state<ReturnType<typeof Grid>>()
+  let finding = $state(false)
+  let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | null>(null)
+  let showCharts = $state(true)
+  let nameBox = $state('')
+  let notice = $state('')
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined
+
+  $effect(() => { ctl.locked = locked || !loaded || conflict })
+
+  async function load() {
+    try {
+      const doc = await getWorkbook(documentId)
+      if (!doc.workbook) throw new Error('The spreadsheet has no workbook')
+      ctl.load(doc.workbook)
+      version = doc.version
+      loaded = true
+      loadError = ''
+      await tick()
+      grid?.focus()
+    } catch (cause) {
+      loadError = errorMessage(cause)
+    }
+  }
+
+  function schedule() {
+    dirty = true
+    saveError = ''
+    clearTimeout(timer)
+    if (!conflict) timer = setTimeout(() => void save(), 600)
+  }
+
+  /** Saves pending edits; the editor calls this before chat runs, exports and switching documents. */
+  function save(): Promise<boolean> {
+    clearTimeout(timer)
+    if (ctl.editing) ctl.commitEdit()
+    if (pending) return pending.then(() => (dirty ? save() : !conflict))
+    if (conflict) return Promise.resolve(false)
+    if (!dirty || !loaded) return Promise.resolve(true)
+    pending = (async () => {
+      saving = true
+      try {
+        while (dirty) {
+          dirty = false
+          const snapshot = structuredClone(ctl.wb)
+          const saved = await saveWorkbook(documentId, version, snapshot)
+          version = saved.version
+        }
+        saveError = ''
+        return true
+      } catch (cause) {
+        dirty = true
+        if (errorCode(cause) === 'conflict') conflict = true
+        else saveError = errorMessage(cause)
+        return false
+      } finally {
+        saving = false
+        pending = null
+      }
+    })()
+    return pending
+  }
+
+  // Another writer (an AI tool, another window) saved a newer version.
+  $effect(() => {
+    const listed = listedVersion
+    if (!loaded || saving || listed <= version) return
+    untrack(() => {
+      if (dirty || ctl.editing) conflict = true
+      else void reload()
+    })
+  })
+
+  async function reload() {
+    try {
+      const doc = await getWorkbook(documentId)
+      if (!doc.workbook) return
+      ctl.replace(doc.workbook)
+      version = doc.version
+      dirty = false
+      conflict = false
+      saveError = ''
+    } catch (cause) {
+      saveError = errorMessage(cause)
+    }
+  }
+
+  /** Keeps this window's workbook: saves it over the newer version. */
+  async function keepMine() {
+    try {
+      const doc = await getWorkbook(documentId)
+      version = doc.version
+      conflict = false
+      dirty = true
+      await save()
+    } catch (cause) {
+      saveError = errorMessage(cause)
+    }
+  }
+
+  onMount(() => {
+    void load()
+    const detach = editor.attach(save)
+    return () => {
+      detach()
+      void save()
+    }
+  })
+  onDestroy(() => clearTimeout(noticeTimer))
+
+  function report(message: string) {
+    clearTimeout(noticeTimer)
+    notice = message
+    if (message) noticeTimer = setTimeout(() => { notice = '' }, 6000)
+  }
+
+  $effect(() => {
+    if (ctl.notice) {
+      const message = ctl.notice
+      untrack(() => report(message))
+      ctl.notice = ''
+    }
+  })
+
+  async function runExport(format: 'csv' | 'tsv' | 'xlsx') {
+    if (!await save()) {
+      report(saveError || 'Save the spreadsheet before exporting')
+      return
+    }
+    try {
+      const file = await exportSpreadsheet(documentId, format, ctl.sheet.name)
+      const result = await exportCustom(file.filename, file.dataBase64)
+      if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
+    } catch (cause) {
+      report(errorMessage(cause))
+    }
+  }
+
+  async function print() {
+    if (ctl.editing) ctl.commitEdit()
+    await tick()
+    window.print()
+  }
+
+  // ------------------------------------------------------------ formula bar
+
+  const active = $derived(ctl.selection.active)
+  const selectionLabel = $derived(ctl.sheet ? rangeRef(clampRange(ctl.sheet, ctl.range)) : '')
+  $effect(() => { nameBox = selectionLabel })
+  const barValue = $derived(ctl.editing ? ctl.editing.value : ctl.raw(active))
+
+  function barInput(event: Event & { currentTarget: HTMLInputElement }) {
+    if (!ctl.editing) ctl.startEdit(event.currentTarget.value, 'edit')
+    else ctl.editing.value = event.currentTarget.value
+  }
+
+  function barKey(event: KeyboardEvent) {
+    if (event.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      ctl.cancelEdit()
+      grid?.focus()
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      event.preventDefault()
+      if (ctl.commitEdit(event.key === 'Enter' && (event.metaKey || event.ctrlKey))) grid?.focus()
+    }
+  }
+
+  function jump(event: SubmitEvent) {
+    event.preventDefault()
+    const split = splitSheetRef(nameBox)
+    if (!split) return
+    if (split.sheet) {
+      const index = ctl.sheets.findIndex(s => s.name.toLowerCase() === split.sheet.toLowerCase())
+      if (index < 0) {
+        report('No sheet named ' + split.sheet)
+        return
+      }
+      ctl.selectSheet(index)
+    }
+    const range = parseRange(split.rest)
+    if (!range) {
+      report('Enter a cell or range such as B4 or A1:C10')
+      return
+    }
+    ctl.selection = { anchor: range.start, active: range.end }
+    grid?.focus()
+  }
+
+  // ------------------------------------------------------------- status bar
+
+  const stats = $derived.by(() => {
+    void ctl.revision
+    if (!ctl.sheet) return null
+    const r = ctl.range
+    if (r.start.row === r.end.row && r.start.col === r.end.col) return null
+    return summarize(rangeValues(ctl.sheet, ctl.sheetIndex, r, ctl.evaluator))
+  })
+  const statText = (n: number) => numberText(Math.round(n * 1e9) / 1e9)
+
+  // ----------------------------------------------------------------- charts
+
+  const charts = $derived.by(() => {
+    void ctl.revision
+    return (ctl.sheet?.charts ?? []).flatMap(chart => {
+      const range = parseRange(chart.range)
+      if (!range) return []
+      return [{ chart, data: chartData(clampRange(ctl.sheet, range), (row, col) => ctl.value({ row, col })) }]
+    })
+  })
+
+  function removeChart(id: string) {
+    const sheet = ctl.sheetIndex
+    ctl.change(wb => {
+      const s = sheetsOf(wb)[sheet]
+      s.charts = (s.charts ?? []).filter(chart => chart.id !== id)
+    })
+  }
+
+  // ------------------------------------------------------------------ print
+
+  const printRows = $derived.by(() => {
+    void ctl.revision
+    const sheet = ctl.sheet
+    if (!sheet) return { head: [], body: [] as number[], cols: [] as number[] }
+    const used = ctl.used
+    const cols = Array.from({ length: Math.min(used.cols, 200) }, (_, i) => i)
+    const all = Array.from({ length: Math.min(used.rows, 20000) }, (_, i) => i).filter(row => !ctl.hiddenRows.has(row))
+    const repeat = Math.min(sheet.print?.repeatRows ?? 0, all.length)
+    return { head: all.slice(0, repeat), body: all.slice(repeat), cols }
+  })
+
+  function setRepeatRows(count: number) {
+    const sheet = ctl.sheetIndex
+    ctl.change(wb => { const s = sheetsOf(wb)[sheet]; s.print = { ...s.print, repeatRows: count } })
+  }
+
+  function setFitWidth(fit: boolean) {
+    const sheet = ctl.sheetIndex
+    ctl.change(wb => { const s = sheetsOf(wb)[sheet]; s.print = { ...s.print, fitWidth: fit } })
+  }
+
+  const saveLabel = $derived(conflict ? 'Changed elsewhere' : saveError ? 'Not saved' : saving ? 'Saving' : dirty ? 'Unsaved' : 'Saved')
+  const dialogTitles = {
+    shortcuts: 'Keyboard shortcuts', validation: 'Data validation', conditional: 'Conditional formatting',
+    chart: 'Insert chart', summary: 'Summary by group',
+  }
+
+  function closeDialog() {
+    dialog = null
+    void tick().then(() => grid?.focus())
+  }
+</script>
+
+<section class="spreadsheet" aria-label={'Spreadsheet ' + title} lang="en" dir="ltr">
+  <div class="title-row">
+    <h1 dir="auto">{title || 'Untitled spreadsheet'}</h1>
+    {#if saveError || conflict}
+      <button type="button" class="save-failed ghost" title={conflict ? 'This spreadsheet changed elsewhere while you edited it' : saveError}
+        onclick={() => conflict ? undefined : void save()}><CircleAlert size={13} strokeWidth={2} />{saveLabel}</button>
+    {:else}
+      <span class="save-status" role="status">{#if saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}{saveLabel}</span>
+    {/if}
+    {#if locked}<span class="lock-note" role="status">The AI is working on this spreadsheet</span>{/if}
+    {#if notice}<span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" onclick={() => { notice = '' }}><X size={12} /></button></span>{/if}
+  </div>
+
+  {#if conflict}
+    <div class="conflict" role="alert">
+      <p>This spreadsheet changed elsewhere, for example through chat, while it had unsaved edits here.</p>
+      <button type="button" onclick={() => void reload()}>Load the newer version</button>
+      <button type="button" class="primary" onclick={() => void keepMine()}>Keep my edits</button>
+    </div>
+  {/if}
+
+  {#if loadError}
+    <div class="conflict" role="alert"><p>{loadError}</p><button type="button" onclick={() => void load()}>Retry</button></div>
+  {:else if loaded}
+    <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
+      onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }} />
+    {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
+
+    <div class="formula-row">
+      <form class="name-box" onsubmit={jump}>
+        <input dir="ltr" aria-label="Cell reference; type one and press Enter to go there" title="Go to a cell or range" bind:value={nameBox} />
+      </form>
+      <span class="fx" aria-hidden="true">fx</span>
+      <input class="formula" dir="ltr" spellcheck="false" autocomplete="off" aria-label={'Contents of ' + cellRef(active)}
+        readonly={ctl.locked} value={barValue} oninput={barInput} onkeydown={barKey}
+        title={isFormula(barValue) ? 'Formula' : 'Cell input'} />
+    </div>
+
+    <div class="body">
+      <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
+      {#if charts.length && showCharts}
+        <aside class="charts" aria-label="Charts">
+          <div class="charts-head">
+            <span>Charts</span>
+            <button type="button" class="icon ghost" aria-label="Hide charts" title="Hide charts" onclick={() => { showCharts = false }}><X size={14} /></button>
+          </div>
+          {#each charts as item (item.chart.id)}
+            <div class="chart-card">
+              <ChartView data={item.data} type={item.chart.type as ChartType} title={item.chart.title} />
+              <div class="chart-meta"><span dir="ltr">{item.chart.range}</span>
+                <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button></div>
+            </div>
+          {/each}
+        </aside>
+      {/if}
+    </div>
+
+    <div class="status-row">
+      <SheetTabs {ctl} onselect={() => grid?.focus()} />
+      <div class="stats" role="status" aria-live="polite">
+        {#if stats}
+          {#if stats.numbers}<span>Sum <b dir="ltr">{statText(stats.sum)}</b></span>
+            <span>Average <b dir="ltr">{stats.average === null ? '' : statText(stats.average)}</b></span>{/if}
+          <span>Count <b dir="ltr">{stats.count}</b></span>
+        {:else if ctl.raw(active)}
+          <span dir="ltr">{cellRef(active)}: {formatValue(ctl.value(active), ctl.sheet?.styles?.[cellRef(active)])}</span>
+        {/if}
+        {#if charts.length && !showCharts}
+          <button type="button" class="ghost sm" onclick={() => { showCharts = true }}><ChartColumn size={13} /> Charts</button>
+        {/if}
+      </div>
+    </div>
+
+    <!-- Printed instead of the grid: the used range as a table whose header rows repeat on every page. -->
+    <table class="print-sheet" class:fit={ctl.sheet?.print?.fitWidth} dir={ctl.rtl ? 'rtl' : 'ltr'} aria-hidden="true">
+      {#if printRows.head.length}
+        <thead>
+          {#each printRows.head as row (row)}
+            <tr>{#each printRows.cols as col (col)}<th style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}><span dir="auto">{ctl.display({ row, col })}</span></th>{/each}</tr>
+          {/each}
+        </thead>
+      {/if}
+      <tbody>
+        {#each printRows.body as row (row)}
+          <tr>{#each printRows.cols as col (col)}<td style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}><span dir="auto">{ctl.display({ row, col })}</span></td>{/each}</tr>
+        {/each}
+      </tbody>
+    </table>
+  {:else}
+    <p class="loading" role="status">Opening the spreadsheet</p>
+  {/if}
+</section>
+
+{#if dialog}
+  <Modal title={dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' || dialog === 'conditional' ? 'wide' : undefined}>
+    {#if dialog === 'shortcuts'}
+      <Shortcuts />
+      <section class="print-options">
+        <h3>Printing</h3>
+        <label><input type="checkbox" checked={ctl.sheet.print?.fitWidth} disabled={ctl.locked} onchange={event => setFitWidth(event.currentTarget.checked)} /> Fit columns to the page width</label>
+        <label>Repeat the first <input type="number" min="0" max="20" value={ctl.sheet.print?.repeatRows ?? 0} disabled={ctl.locked}
+          onchange={event => setRepeatRows(Math.max(0, Math.min(20, Number(event.currentTarget.value) || 0)))} /> rows on every page</label>
+      </section>
+    {:else if dialog === 'validation' || dialog === 'conditional'}
+      <Rules {ctl} kind={dialog} ondone={closeDialog} />
+    {:else if dialog === 'chart'}
+      <ChartDialog {ctl} ondone={closeDialog} />
+    {:else if dialog === 'summary'}
+      <Summary {ctl} />
+    {/if}
+  </Modal>
+{/if}
+
+<style>
+  .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; background: var(--frame); }
+  .title-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-block-size: 32px; }
+  h1 { margin: 0; font-size: var(--fs-15); font-weight: 600; font-family: var(--writing-font, var(--ui-font)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .save-status, .lock-note { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
+  .save-failed { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); font-size: var(--fs-12); min-block-size: 22px; padding-inline: 6px; }
+  .notice { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 2px 4px 2px 10px; border-radius: var(--r-control); background: var(--warning-tint); font-size: var(--fs-12); }
+  .notice button { min-block-size: 20px; inline-size: 20px; }
+  .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--r-card); background: var(--warning-tint); font-size: var(--fs-13); }
+  .conflict p { margin: 0; flex: 1; }
+  .formula-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-block-end: 1px solid var(--line); background: var(--paper); }
+  .name-box input { inline-size: 7.5rem; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-12); }
+  .fx { color: var(--muted); font-style: italic; font-family: var(--mono-font); font-size: var(--fs-12); }
+  .formula { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-13); }
+  .body { flex: 1; min-block-size: 0; display: flex; }
+  .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: grid; align-content: start; gap: 10px; }
+  .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
+  .chart-card { padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
+  .chart-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: var(--fs-12); font-family: var(--mono-font); }
+  .status-row { display: flex; align-items: stretch; min-inline-size: 0; }
+  .status-row :global(.sheet-tabs) { flex: 1; min-inline-size: 0; }
+  .stats { display: flex; align-items: center; gap: 12px; padding-inline: 12px; border-block-start: 1px solid var(--line); background: var(--chrome); color: var(--muted); font-size: var(--fs-12); white-space: nowrap; }
+  .stats b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .loading { padding: 24px; color: var(--muted); }
+  .print-options { display: grid; gap: 8px; margin-block-start: 16px; font-size: var(--fs-13); }
+  .print-options h3 { margin: 0; font-size: var(--fs-13); color: var(--muted); }
+  .print-options label { display: flex; align-items: center; gap: 6px; }
+  .print-options input[type="number"] { inline-size: 4rem; }
+  .print-sheet { display: none; }
+
+  @media print {
+    :global(.masthead), :global(.dock-slot), :global(.chat-sidebar), :global(.status) { display: none !important; }
+    .title-row, .formula-row, .status-row, .conflict, .charts { display: none; }
+    .spreadsheet { block-size: auto; background: none; }
+    .body { display: none; }
+    .print-sheet { display: table; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }
+    .print-sheet.fit { inline-size: 100%; table-layout: fixed; }
+    .print-sheet th, .print-sheet td { padding: 2pt 4pt; border: 0.5pt solid #999; overflow-wrap: anywhere; vertical-align: top; }
+    .print-sheet thead { display: table-header-group; }
+    .print-sheet thead th { background: #eee; font-weight: 700; }
+    .print-sheet tr { break-inside: avoid; }
+  }
+</style>

@@ -75,6 +75,12 @@ export enum DocumentKind {
      * (see internal/presentations).
      */
     DocumentPresentation = "presentation",
+
+    /**
+     * DocumentSpreadsheet is a workbook: its body is a stored workbook (see
+     * internal/spreadsheets), not Markdown.
+     */
+    DocumentSpreadsheet = "spreadsheet",
 };
 
 /**

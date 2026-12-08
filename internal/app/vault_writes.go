@@ -274,6 +274,11 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 			return err
 		}
 	}
+	if document.Kind == model.DocumentSpreadsheet {
+		if err := workbookToFile(&file, document.Body); err != nil {
+			return err
+		}
+	}
 	if err := file.SetVersion(path); err != nil {
 		return err
 	}

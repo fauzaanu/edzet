@@ -176,6 +176,10 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 			t.Errorf("bare chat prompt still contains removed prose %q", removed)
 		}
 	}
+	sheet := ChatPrompt(WritingContext{Kind: model.DocumentSpreadsheet}, scope, "Hello")
+	if !strings.Contains(sheet, "edzet_read_range") || strings.Contains(bare, "edzet_read_range") || len(sheet) > 450 {
+		t.Fatalf("spreadsheet chat prompt:\n%s", sheet)
+	}
 	inlineBare := InlinePrompt(WritingContext{}, "rewrite", "", "", "Body")
 	if len(inlineBare) > 250 {
 		t.Fatalf("bare inline prompt is too verbose (%d bytes):\n%s", len(inlineBare), inlineBare)

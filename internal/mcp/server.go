@@ -36,6 +36,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "workspace", Description: "workspace status and project settings"},
 	{Name: "folders", Description: "one-level vault folders"},
 	{Name: "documents", Description: "notes, search, duplicate, import, and editing"},
+	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "styles", Description: "style profiles and Dhivehi registers"},
 	{Name: "revisions", Description: "snapshots and version restore"},

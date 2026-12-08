@@ -39,6 +39,9 @@ const (
 	// DocumentPresentation is a slide deck stored as Marp-style Markdown
 	// (see internal/presentations).
 	DocumentPresentation DocumentKind = "presentation"
+	// DocumentSpreadsheet is a workbook: its body is a stored workbook (see
+	// internal/spreadsheets), not Markdown.
+	DocumentSpreadsheet DocumentKind = "spreadsheet"
 )
 
 type LetterVariant string

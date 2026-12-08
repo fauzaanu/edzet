@@ -1,9 +1,8 @@
 import type { Component } from 'svelte'
-import { FileText, Presentation } from '@lucide/svelte'
+import { FileText, Presentation, Sheet } from '@lucide/svelte'
 
 /**
- * The workspace modes in the masthead switcher. Each module adds one entry:
- * Spreadsheets slots in as `{ id: 'spreadsheets', kind: 'spreadsheet', ... }`.
+ * The workspace modes in the masthead switcher. Each module adds one entry.
  */
 export type WorkspaceMode = 'documents' | 'presentations' | 'spreadsheets'
 
@@ -18,6 +17,7 @@ export interface ModeEntry {
 export const workspaceModes: ModeEntry[] = [
   { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'presentations', label: 'Presentations', kind: 'presentation', icon: Presentation },
+  { id: 'spreadsheets', label: 'Spreadsheets', kind: 'spreadsheet', icon: Sheet },
 ]
 
 const storageKey = 'edzet.workspace-mode'

@@ -17,6 +17,8 @@ type SkillSummary struct {
 type WritingContext struct {
 	Style  *model.StyleProfile
 	Skills []SkillSummary
+	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
+	Kind model.DocumentKind
 }
 
 var registers = map[model.Register]string{
@@ -30,6 +32,9 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
+	if c.Kind == model.DocumentSpreadsheet {
+		b.WriteString("The document is a spreadsheet: use the spreadsheets tools (edzet_list_sheets, edzet_read_range, edzet_write_range with its version).\n")
+	}
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')
