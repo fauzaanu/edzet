@@ -3,6 +3,7 @@ package plugins
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +13,11 @@ import (
 )
 
 const (
-	vaultConfigDir   = ".edzet"
-	vaultPluginsDir  = "plugins"
-	vaultStateFile   = "plugins-state.json"
-	ScopeGlobal      = "global"
-	ScopeVault       = "vault"
+	vaultConfigDir  = ".edzet"
+	vaultPluginsDir = "plugins"
+	vaultStateFile  = "plugins-state.json"
+	ScopeGlobal     = "global"
+	ScopeVault      = "vault"
 )
 
 // SetActiveVault configures the active vault root for per-vault plugin
@@ -206,6 +207,8 @@ func (m *Manager) GetScopedSettings(id, scope string) (map[string]any, error) {
 	if sc == ScopeGlobal {
 		return m.GetSettings(id)
 	}
+	// A secret is one per plugin on this computer, whichever scope names it.
+	fields := m.secretFields(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.load(); err != nil {
@@ -223,6 +226,7 @@ func (m *Manager) GetScopedSettings(id, scope string) (map[string]any, error) {
 			return nil, failure(model.ErrUnavailable, "vault plugin settings are damaged")
 		}
 	}
+	m.markSecrets(id, fields, settings)
 	return settings, nil
 }
 
@@ -232,6 +236,14 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 	sc, err := normalizeScope(scope)
 	if err != nil {
 		return nil, err
+	}
+	// Secret fields go to secure storage and never into either settings file.
+	fields := m.secretFields(id)
+	if len(fields) > 0 {
+		patch = maps.Clone(patch)
+		if err := m.stowSecrets(id, fields, patch); err != nil {
+			return nil, err
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -256,6 +268,9 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 				current[k] = v
 			}
 		}
+		for key := range fields {
+			delete(current, key)
+		}
 		raw, err := json.Marshal(current)
 		if err != nil {
 			return nil, invalid("plugin settings must be JSON values")
@@ -269,6 +284,7 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 			m.records[index].Settings = previous
 			return nil, err
 		}
+		m.markSecrets(id, fields, current)
 		return current, nil
 	}
 
@@ -295,6 +311,9 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 			current[k] = v
 		}
 	}
+	for key := range fields {
+		delete(current, key)
+	}
 	raw, err := json.Marshal(current)
 	if err != nil {
 		return nil, invalid("plugin settings must be JSON values")
@@ -312,6 +331,7 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 		}
 		return nil, err
 	}
+	m.markSecrets(id, fields, current)
 	return current, nil
 }
 
@@ -322,8 +342,11 @@ func (m *Manager) ResetSettings(id, scope string) error {
 		return err
 	}
 	if sc == ScopeGlobal {
-		_, err := m.SetSettings(id, map[string]any{})
-		return err
+		if _, err := m.SetSettings(id, map[string]any{}); err != nil {
+			return err
+		}
+		// A reset clears every secret of the plugin as well.
+		return m.Secrets().DeleteAll(id)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

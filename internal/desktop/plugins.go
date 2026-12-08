@@ -224,6 +224,26 @@ func (s *PluginService) ResetPluginSettings(ctx context.Context, id, scope strin
 	return s.plugins.ResetSettings(id, scope)
 }
 
+// RevealPluginSecret returns a secret setting for the reveal button in
+// Plugins Studio. Only a key that the plugin's settingsSchema declares as a
+// secret can be revealed.
+func (s *PluginService) RevealPluginSecret(ctx context.Context, id, key string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	plugin, err := s.plugins.Get(id)
+	if err != nil {
+		return "", err
+	}
+	for _, field := range plugin.SettingsSchema {
+		if field.Key == key && field.Type == "secret" {
+			value, _, err := s.plugins.Secrets().Get(id, key)
+			return value, err
+		}
+	}
+	return "", &model.Error{Code: model.ErrNotFound, Message: "this plugin has no secret setting by that name"}
+}
+
 func (s *PluginService) InspectPlugin(ctx context.Context, id string) (plugins.PluginDetail, error) {
 	if err := s.check(ctx); err != nil {
 		return plugins.PluginDetail{}, err

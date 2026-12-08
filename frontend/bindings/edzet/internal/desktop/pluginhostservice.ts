@@ -53,6 +53,10 @@ export function DeleteMedia(token: string, path: string): $CancellablePromise<vo
     return $Call.ByID(3513112703, token, path);
 }
 
+export function DeleteSecret(token: string, key: string): $CancellablePromise<void> {
+    return $Call.ByID(2390753333, token, key);
+}
+
 export function DuplicateDocument(token: string, id: string): $CancellablePromise<model$0.Document> {
     return $Call.ByID(2020633042, token, id);
 }
@@ -70,11 +74,24 @@ export function GetFolder(token: string, id: string): $CancellablePromise<model$
 }
 
 /**
+ * GetSecret returns one secret of the calling plugin, or nil if it stored
+ * none by that key. The plugin id comes from the session, so a plugin can
+ * never name another plugin's secret.
+ */
+export function GetSecret(token: string, key: string): $CancellablePromise<string | null> {
+    return $Call.ByID(3482997058, token, key);
+}
+
+/**
  * GetSettings returns the calling plugin's settings in one scope: "global"
  * (the default) or "vault".
  */
 export function GetSettings(token: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(318565527, token, scope);
+}
+
+export function HasSecret(token: string, key: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2984433038, token, key);
 }
 
 /**
@@ -105,12 +122,35 @@ export function ListRevisions(token: string, documentID: string): $CancellablePr
     return $Call.ByID(2651858616, token, documentID);
 }
 
+/**
+ * ListSecretKeys returns the key names of the calling plugin's secrets, never the values.
+ */
+export function ListSecretKeys(token: string): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1426743134, token);
+}
+
 export function ListTemplates(token: string, projectID: string | null): $CancellablePromise<model$0.Template[] | null> {
     return $Call.ByID(2417948821, token, projectID);
 }
 
 export function MoveDocument(token: string, move: model$0.DocumentMove): $CancellablePromise<model$0.Document> {
     return $Call.ByID(516682742, token, move);
+}
+
+/**
+ * OAuthAuthorize runs one OAuth 2.0 PKCE sign-in for the calling plugin and
+ * waits for the provider's answer. It ends when the plugin is unloaded.
+ */
+export function OAuthAuthorize(token: string, request: plugins$0.OAuthRequest): $CancellablePromise<plugins$0.OAuthResult> {
+    return $Call.ByID(1692093072, token, request);
+}
+
+/**
+ * OpenExternal shows an http or https link in the system browser. No other
+ * scheme is accepted, and a plugin can open only a few links in a row.
+ */
+export function OpenExternal(token: string, url: string): $CancellablePromise<void> {
+    return $Call.ByID(3960891477, token, url);
 }
 
 /**
@@ -130,6 +170,13 @@ export function SearchDocuments(token: string, query: string, folderID: string |
 
 export function SetDocumentMeta(token: string, docID: string, data: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(584964174, token, docID, data);
+}
+
+/**
+ * SetSecret stores one secret of the calling plugin. An empty value deletes it.
+ */
+export function SetSecret(token: string, key: string, value: string): $CancellablePromise<void> {
+    return $Call.ByID(2157893414, token, key, value);
 }
 
 /**

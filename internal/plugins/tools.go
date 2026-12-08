@@ -198,10 +198,12 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 	defer timer.Stop()
 	select {
 	case outcome := <-answer:
+		// A tool must not leak the plugin's stored secrets to an AI or an MCP client.
+		redactor := m.Secrets().Redactor(pluginID)
 		if outcome.err != "" {
-			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" failed: "+outcome.err)
+			return nil, failure(model.ErrUnavailable, "plugin tool "+name+" failed: "+redactor.Redact(outcome.err))
 		}
-		return outcome.result, nil
+		return redactor.RedactValue(outcome.result), nil
 	case <-timer.C:
 		return nil, failure(model.ErrUnavailable, "plugin tool "+name+" did not answer in time")
 	case <-ctx.Done():

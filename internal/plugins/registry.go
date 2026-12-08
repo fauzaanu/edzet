@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,6 +167,13 @@ type Manager struct {
 
 	// sessions holds the per-plugin session tokens of loaded plugin instances.
 	sessions *SessionManager
+	// net relays the outbound web requests of plugins. See net.go.
+	net *NetProxy
+	// oauth runs sign-ins and opens external links. See oauth.go.
+	oauth *OAuthManager
+	// secrets is the per-plugin secure storage, opened on first use.
+	secretsOnce sync.Once
+	secrets     *SecretStore
 	// safeMode pauses every plugin that is not built in. See SetSafeMode.
 	safeMode atomic.Bool
 	// registryWarnings holds what load noticed about a record, by plugin id.
@@ -181,7 +189,90 @@ func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	m := &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
 		bundled: builtins(), pendingCalls: map[string]chan toolOutcome{}, toolTimeout: toolCallTimeout}
 	m.sessions = NewSessionManager(m.enabled)
+	m.net = NewNetProxy(m.sessions, DefaultNetLimits())
+	m.oauth = NewOAuthManager(m.net.HTTPClient)
 	return m
+}
+
+// Net returns the outbound network proxy of plugins.
+func (m *Manager) Net() *NetProxy { return m.net }
+
+// OAuth returns the sign-in and external link manager of plugins.
+func (m *Manager) OAuth() *OAuthManager { return m.oauth }
+
+// Secrets returns the secure storage of plugin secrets. Under go test it is
+// in memory unless SetSecretBackend chose otherwise.
+func (m *Manager) Secrets() *SecretStore {
+	m.secretsOnce.Do(func() {
+		if m.secrets == nil {
+			m.secrets = NewSecretStore(m.dir, nil)
+		}
+	})
+	return m.secrets
+}
+
+// SetSecretBackend replaces the secure storage. Call it before first use.
+func (m *Manager) SetSecretBackend(backend SecretBackend) {
+	m.secrets = NewSecretStore(m.dir, backend)
+}
+
+// secretFields returns the settings keys a plugin declares as type "secret".
+// It reads the manifest, so the caller must not hold m.mu.
+func (m *Manager) secretFields(id string) map[string]bool {
+	plugin, err := m.Get(id)
+	if err != nil {
+		return nil
+	}
+	var fields map[string]bool
+	for _, field := range plugin.SettingsSchema {
+		if field.Type == "secret" {
+			if fields == nil {
+				fields = map[string]bool{}
+			}
+			fields[field.Key] = true
+		}
+	}
+	return fields
+}
+
+// stowSecrets moves the secret fields of a settings write into secure
+// storage and takes them out of settings, so they never reach a JSON file.
+// A string stores the secret, null or "" deletes it, and the marker that
+// GetSettings returns leaves it as it is.
+func (m *Manager) stowSecrets(id string, fields map[string]bool, settings map[string]any) error {
+	for key := range fields {
+		value, present := settings[key]
+		if !present {
+			continue
+		}
+		delete(settings, key)
+		switch typed := value.(type) {
+		case nil:
+			if err := m.Secrets().Delete(id, key); err != nil {
+				return err
+			}
+		case string:
+			if err := m.Secrets().Set(id, key, typed); err != nil {
+				return err
+			}
+		case map[string]any:
+			// {"__secretSet": true} is what a read returned.
+		default:
+			return invalid("setting %q is a secret and must be a string", key)
+		}
+	}
+	return nil
+}
+
+// markSecrets replaces every secret field in settings that were read with a
+// marker saying whether a secret is stored. The value itself is never returned.
+func (m *Manager) markSecrets(id string, fields map[string]bool, settings map[string]any) {
+	for key := range fields {
+		delete(settings, key)
+		if m.Secrets().Has(id, key) {
+			settings[key] = map[string]any{SecretSetMarker: true}
+		}
+	}
 }
 
 // Sessions returns the session tokens of loaded plugin instances.
@@ -884,6 +975,8 @@ func (m *Manager) Remove(id string) error {
 		m.records = previous
 		return err
 	}
+	// The plugin is gone from the registry, so its secrets go too.
+	secretsErr := m.Secrets().DeleteAll(id)
 	if plugin.Source.managed() {
 		if err := m.removeManaged(plugin); err != nil {
 			m.notify("remove", id)
@@ -891,6 +984,9 @@ func (m *Manager) Remove(id string) error {
 		}
 	}
 	m.notify("remove", id)
+	if secretsErr != nil {
+		return failure(model.ErrUnavailable, "the plugin was removed, but its saved secrets could not be deleted from secure storage")
+	}
 	return nil
 }
 
@@ -932,6 +1028,7 @@ func (m *Manager) openManaged() (*os.Root, error) {
 
 // GetSettings returns the key-value settings a plugin stored.
 func (m *Manager) GetSettings(id string) (map[string]any, error) {
+	fields := m.secretFields(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	index, err := m.lookup(id)
@@ -944,13 +1041,20 @@ func (m *Manager) GetSettings(id string) (map[string]any, error) {
 			return nil, failure(model.ErrUnavailable, "plugin settings are damaged")
 		}
 	}
+	m.markSecrets(id, fields, settings)
 	return settings, nil
 }
 
 // SetSettings replaces a plugin's settings with a JSON object.
 func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]any, error) {
+	// The caller's map is not changed.
+	settings = maps.Clone(settings)
 	if settings == nil {
 		settings = map[string]any{}
+	}
+	fields := m.secretFields(id)
+	if err := m.stowSecrets(id, fields, settings); err != nil {
+		return nil, err
 	}
 	raw, err := json.Marshal(settings)
 	if err != nil {
@@ -971,6 +1075,7 @@ func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]an
 		m.records[index].Settings = previous
 		return nil, err
 	}
+	m.markSecrets(id, fields, settings)
 	return settings, nil
 }
 

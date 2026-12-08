@@ -29,7 +29,10 @@ const grants: Record<string, string[]> = {
     'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
     'commands.registerCommand', 'editor.registerBlockRenderer', 'io.registerImporter', 'io.registerPublisher'],
   storage: ['storage.get', 'storage.set', 'storage.patch', 'storage.delete', 'storage.reset',
-    'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange'],
+    'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange',
+    'secrets.get', 'secrets.set', 'secrets.delete', 'secrets.has', 'secrets.keys'],
+  // Go checks "network" again on every request, by the plugin's session.
+  network: ['net.request', 'net.stream', 'net.connectWebSocket', 'oauth.authorize'],
 }
 
 /** `namespace.method` to the permission it needs. Methods not listed need none. */

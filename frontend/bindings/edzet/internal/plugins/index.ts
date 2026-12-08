@@ -9,6 +9,8 @@ export type {
     CommitSummary,
     DocumentKindSpec,
     HeadlessToolSpec,
+    OAuthRequest,
+    OAuthResult,
     Plugin,
     PluginDetail,
     PluginFile,

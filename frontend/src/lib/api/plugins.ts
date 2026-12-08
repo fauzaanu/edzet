@@ -52,3 +52,214 @@ export const getSafeMode = () => PluginService.GetSafeMode()
 export const setSafeMode = (on: boolean) => PluginService.SetSafeMode(on)
 /** Tells the startup crash guard that this boot loaded its plugins and stayed up. */
 export const markBootHealthy = () => PluginService.MarkBootHealthy()
+
+// ---- Plugin network I/O, served by Go under /edzet-plugin-io/net/ ----
+//
+// Go authenticates each call by the plugin instance's session token and
+// applies the "network" permission, rate limits and address rules there. The
+// token rides in a header of a fetch taken before any plugin loads, so a
+// plugin that replaces fetch later never sees another plugin's token.
+
+const nativeFetch = globalThis.fetch.bind(globalThis)
+const netOrigin = globalThis.location?.origin ?? ''
+const netPath = '/edzet-plugin-io/net/'
+const sessionHeader = 'X-Edzet-Plugin-Session'
+
+/** A request Go refused or could not finish, with Go's reason code. */
+export class PluginNetError extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) {
+    super(message)
+    this.name = 'PluginNetError'
+  }
+}
+
+export interface NetWireRequest {
+  requestId?: string
+  url: string
+  method?: string
+  headers?: Record<string, string>
+  bodyBase64?: string
+  bodyText?: string
+  multipart?: { fieldName: string; filename?: string; contentType?: string; textValue?: string; dataBase64?: string }[]
+  timeoutMs?: number
+  followRedirects?: boolean
+  responseType?: 'text' | 'bytes'
+}
+
+export interface NetWireResponse {
+  status: number
+  statusText: string
+  url: string
+  headers: Record<string, string>
+  bodyText?: string
+  bodyBase64?: string
+}
+
+export interface NetWireSocketEvent {
+  type: 'open' | 'message' | 'close' | 'error'
+  id?: string
+  protocol?: string
+  text?: string
+  base64?: string
+  binary?: boolean
+  code?: number
+  reason?: string
+  message?: string
+}
+
+function aborted() {
+  return new DOMException('The request was aborted.', 'AbortError')
+}
+
+async function netPost(session: string, action: string, body: unknown, signal?: AbortSignal) {
+  // Objects without a prototype: a getter on Object.prototype must not see the token.
+  const headers = Object.assign(Object.create(null), { 'Content-Type': 'application/json', [sessionHeader]: session })
+  const init = Object.assign(Object.create(null), { method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', signal })
+  if (signal?.aborted) throw aborted()
+  let response: Response
+  try {
+    response = await nativeFetch(netOrigin + netPath + action, init as RequestInit)
+  } catch (cause) {
+    if (signal?.aborted) throw aborted()
+    throw new PluginNetError('Edzet could not send the request.', 'network', 0)
+  }
+  if (response.ok) return response
+  let text = 'The request failed.'
+  let code = 'network'
+  try {
+    const failure = await response.json() as { error?: unknown; code?: unknown }
+    if (typeof failure?.error === 'string') text = failure.error
+    if (typeof failure?.code === 'string') code = failure.code
+  } catch { /* Not a JSON error. */ }
+  if (code === 'aborted') throw aborted()
+  throw new PluginNetError(text, code, response.status)
+}
+
+export function bytesToBase64(bytes: Uint8Array) {
+  let binary = ''
+  for (let start = 0; start < bytes.length; start += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000))
+  }
+  return btoa(binary)
+}
+
+export function base64ToBytes(encoded: string) {
+  const binary = atob(encoded)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+export async function netRequest(session: string, request: NetWireRequest, signal?: AbortSignal) {
+  const response = await netPost(session, 'request', request, signal)
+  try {
+    return await response.json() as NetWireResponse
+  } catch (cause) {
+    if (signal?.aborted) throw aborted()
+    throw new PluginNetError('Edzet could not read the response.', 'network', 0)
+  }
+}
+
+/** Stops a running request or stream in Go. A failure here changes nothing. */
+export function netCancel(session: string, requestId: string) {
+  void netPost(session, 'cancel', { requestId }).catch(() => undefined)
+}
+
+/**
+ * Reads Go's framed stream: a type byte ('d' data, 'e' end), a 4-byte length
+ * and the payload. A stream that ends without its end frame was cut, and
+ * that is an error, never a short success.
+ */
+export async function* readNetFrames(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
+  const reader = body.getReader()
+  let buffer = new Uint8Array(0)
+  try {
+    for (;;) {
+      while (buffer.length >= 5) {
+        const size = new DataView(buffer.buffer, buffer.byteOffset + 1, 4).getUint32(0)
+        if (buffer.length < 5 + size) break
+        const kind = buffer[0]
+        const payload = buffer.slice(5, 5 + size)
+        buffer = buffer.subarray(5 + size)
+        if (kind === 0x64) {
+          if (payload.length) yield payload
+          continue
+        }
+        const end = JSON.parse(new TextDecoder().decode(payload)) as { ok?: boolean; error?: string }
+        if (end.error) throw new PluginNetError(end.error, 'stream', 0)
+        return
+      }
+      let chunk: ReadableStreamReadResult<Uint8Array>
+      try {
+        chunk = await reader.read()
+      } catch (cause) {
+        if (signal?.aborted) throw aborted()
+        throw new PluginNetError('The stream was interrupted.', 'stream', 0)
+      }
+      if (chunk.done) {
+        if (signal?.aborted) throw aborted()
+        throw new PluginNetError('The stream was interrupted.', 'stream', 0)
+      }
+      const joined = new Uint8Array(buffer.length + chunk.value.length)
+      joined.set(buffer)
+      joined.set(chunk.value, buffer.length)
+      buffer = joined
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+}
+
+export async function netStream(session: string, request: NetWireRequest, signal?: AbortSignal) {
+  const response = await netPost(session, 'stream', request, signal)
+  let headers: Record<string, string> = {}
+  try {
+    headers = JSON.parse(new TextDecoder().decode(base64ToBytes(response.headers.get('X-Edzet-Net-Headers') ?? '')))
+  } catch { /* No upstream headers. */ }
+  if (!response.body) throw new PluginNetError('Edzet could not read the stream.', 'network', 0)
+  return { status: Number(response.headers.get('X-Edzet-Net-Status')) || 0, url: response.headers.get('X-Edzet-Net-Url') ?? request.url,
+    headers, chunks: readNetFrames(response.body, signal) }
+}
+
+async function* readSocketEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<NetWireSocketEvent, void, void> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return
+      pending += decoder.decode(chunk.value, { stream: true })
+      for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
+        const line = pending.slice(0, end).trim()
+        pending = pending.slice(end + 1)
+        if (line) yield JSON.parse(line) as NetWireSocketEvent
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined)
+  }
+}
+
+/** Opens a relayed WebSocket. Resolves once the server accepted the handshake. */
+export async function netSocketOpen(session: string, request: { url: string; protocols?: string[]; headers?: Record<string, string> },
+  signal?: AbortSignal) {
+  const response = await netPost(session, 'ws/open', request, signal)
+  if (!response.body) throw new PluginNetError('Edzet could not open the WebSocket.', 'network', 0)
+  const events = readSocketEvents(response.body)
+  const first = await events.next()
+  if (first.done || first.value.type !== 'open' || !first.value.id) {
+    throw new PluginNetError('Edzet could not open the WebSocket.', 'network', 0)
+  }
+  return { id: first.value.id, protocol: first.value.protocol ?? '', events }
+}
+
+export const netSocketSend = (session: string, message: { id: string; text?: string; base64?: string; binary?: boolean }) =>
+  netPost(session, 'ws/send', message).then(() => undefined)
+
+export function netSocketClose(session: string, id: string, code?: number, reason?: string) {
+  void netPost(session, 'ws/close', { id, code, reason }).catch(() => undefined)
+}
+
+/** Reads a secret setting for the reveal button in the Plugins view. */
+export const revealPluginSecret = (id: string, key: string) => PluginService.RevealPluginSecret(id, key)

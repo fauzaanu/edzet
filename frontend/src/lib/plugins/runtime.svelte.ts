@@ -3,8 +3,9 @@
 import { exportCustom, saveCustomExportBytes } from '../api/exports'
 import { errorMessage } from '../api/errors'
 import {
-  getSafeMode, markBootHealthy, onPluginsChanged, onPluginToolCall, pluginHost, pluginService, setSafeMode,
-  type PluginInfo, type PluginToolCall, type SafeModeStatus,
+  base64ToBytes, bytesToBase64, getSafeMode, markBootHealthy, netCancel, netRequest, netSocketClose, netSocketOpen, netSocketSend,
+  netStream, onPluginsChanged, onPluginToolCall, pluginHost, pluginService, setSafeMode,
+  type NetWireRequest, type PluginInfo, type PluginToolCall, type SafeModeStatus,
 } from '../api/plugins'
 import { DocumentKind, record, RevisionSource, workspace } from '../api/workspace'
 import { commands as builtinSlashCommands } from '../editor/commands'
@@ -25,7 +26,8 @@ import type {
   ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
-  PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
+  NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
+  PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
   QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   VisibilityContext, When,
 } from './types'
@@ -133,6 +135,73 @@ const themeStorageKey = 'edzet:active-theme'
 const noTheme = 'none'
 
 const message = (cause: unknown) => errorMessage(cause) || 'Unknown error'
+
+/** What a stored secret is shown as, the same word Go uses. */
+export const REDACTED = '[REDACTED]'
+const minRedactLength = 6
+const secretKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+
+/** Replaces every known secret value in a text, longest first. Values under 6 characters are left alone. */
+export function redactSecrets(text: string, values: Iterable<string>) {
+  if (!text) return text
+  let result = text
+  for (const value of [...values].sort((a, b) => b.length - a.length)) {
+    if (value.length < minRedactLength) continue
+    result = result.split(value).join(REDACTED)
+    // The same value as it reads inside a JSON string.
+    const escaped = JSON.stringify(value).slice(1, -1)
+    if (escaped !== value) result = result.split(escaped).join(REDACTED)
+  }
+  return result
+}
+
+/** Parses a text/event-stream body into events, across chunk borders. */
+export async function* parseServerSentEvents(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<NetServerSentEvent, void, void> {
+  const decoder = new TextDecoder()
+  let pending = ''
+  let event = ''
+  let data: string[] = []
+  let id = ''
+  const lines = function* (final: boolean) {
+    for (;;) {
+      const match = /\r\n|\n|\r/.exec(pending)
+      // A lone \r at the end of a chunk may be half of \r\n.
+      if (!match || (!final && match[0] === '\r' && match.index === pending.length - 1)) break
+      const line = pending.slice(0, match.index)
+      pending = pending.slice(match.index + match[0].length)
+      yield line
+    }
+    if (final && pending) {
+      const line = pending
+      pending = ''
+      yield line
+    }
+  }
+  const take = function* (final: boolean): Generator<NetServerSentEvent> {
+    for (const line of lines(final)) {
+      if (line === '') {
+        if (data.length) yield { event: event || 'message', data: data.join('\n'), id }
+        event = ''
+        data = []
+        continue
+      }
+      if (line.startsWith(':')) continue
+      const colon = line.indexOf(':')
+      const field = colon < 0 ? line : line.slice(0, colon)
+      const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '')
+      if (field === 'event') event = value
+      else if (field === 'data') data.push(value)
+      else if (field === 'id' && !value.includes('\0')) id = value
+    }
+  }
+  for await (const chunk of chunks) {
+    pending += decoder.decode(chunk, { stream: true })
+    yield* take(false)
+  }
+  pending += decoder.decode()
+  yield* take(true)
+  if (data.length) yield { event: event || 'message', data: data.join('\n'), id }
+}
 
 function requireId(value: unknown, what: string) {
   if (typeof value !== 'string' || !idPattern.test(value)) {
@@ -659,7 +728,8 @@ class PluginRuntime {
   }
 
   /** Records the latest runtime error of a loaded plugin for the Plugins dialog. */
-  private note(pluginId: string, text: string) {
+  private note(pluginId: string, raw: string) {
+    const text = this.scrub(pluginId, raw)
     this.log(pluginId, 'error', 'runtime', text)
     const status = this.status[pluginId]
     if (status && status.error !== text) status.error = text
@@ -681,7 +751,26 @@ class PluginRuntime {
     }
   }
 
-  private toast(pluginId: string, text: string, failed = false) {
+  /**
+   * The secret values each plugin has read or written in this run. They are
+   * taken out of everything Edzet shows for the plugin: logs, toasts, errors.
+   */
+  private readonly secretValues = new Map<string, Set<string>>()
+
+  private knowSecret(pluginId: string, value: unknown) {
+    if (typeof value !== 'string' || value.length < minRedactLength) return
+    let known = this.secretValues.get(pluginId)
+    if (!known) this.secretValues.set(pluginId, known = new Set())
+    known.add(value)
+  }
+
+  private scrub(pluginId: string, text: string) {
+    const known = this.secretValues.get(pluginId)
+    return known?.size ? redactSecrets(text, known) : text
+  }
+
+  private toast(pluginId: string, raw: string, failed = false) {
+    const text = this.scrub(pluginId, raw)
     const id = ++this.toastId
     const source = this.list.find(plugin => plugin.id === pluginId)?.name ?? pluginId
     this.toasts = [...this.toasts.slice(-3), { id, pluginId, source, message: text.slice(0, 400), failed }]
@@ -693,7 +782,7 @@ class PluginRuntime {
   }
 
   log(pluginId: string, level: PluginLogLevel, source: string, text: string) {
-    const entry: PluginLogEntry = { time: Date.now(), level, source, message: text.slice(0, 1000) }
+    const entry: PluginLogEntry = { time: Date.now(), level, source, message: this.scrub(pluginId, text).slice(0, 1000) }
     const write = () => {
       this.logs = { ...this.logs, [pluginId]: [...(this.logs[pluginId] ?? []).slice(1 - maxLogEntries), entry] }
     }
@@ -1270,6 +1359,73 @@ class PluginRuntime {
       })
     }
 
+    const secretKey = (name: unknown) => {
+      if (typeof name !== 'string' || !secretKeyPattern.test(name)) {
+        throw new TypeError('A secret key is 1 to 64 letters, digits, dots, dashes or underscores.')
+      }
+      return name
+    }
+    const plainHeaders = (headers: unknown): Record<string, string> | undefined => {
+      if (headers === undefined || headers === null) return undefined
+      if (typeof headers !== 'object' || Array.isArray(headers)) throw new TypeError('Headers are an object of strings.')
+      return Object.fromEntries(Object.entries(headers as Record<string, unknown>).map(([name, value]) => [name, String(value)]))
+    }
+    /**
+     * One outbound call: an id Go can cancel it by, and an abort that follows
+     * the caller's signal and the plugin's unload.
+     */
+    const outbound = (signal?: AbortSignal) => {
+      const controller = new AbortController()
+      const requestId = id + '-' + (++this.nonce).toString(36) + '-' + Math.random().toString(36).slice(2, 10)
+      const listeners = new Set<() => void>()
+      let finished = false
+      const abort = () => {
+        if (finished || controller.signal.aborted) return
+        controller.abort()
+        // Go stops the upstream request even where the webview does not report the abort.
+        if (instance.session) netCancel(token, requestId)
+        for (const listener of [...listeners]) listener()
+      }
+      const untrack = this.track(instance, abort)
+      const done = () => {
+        if (finished) return
+        finished = true
+        signal?.removeEventListener('abort', abort)
+        instance.disposers.delete(untrack)
+      }
+      if (signal?.aborted) abort()
+      else signal?.addEventListener('abort', abort, { once: true })
+      return { requestId, signal: controller.signal, abort, done, onAbort: (listener: () => void) => { listeners.add(listener) } }
+    }
+    const wireRequest = async (options: NetRequestOptions | NetStreamOptions, requestId: string): Promise<NetWireRequest> => {
+      const wire: NetWireRequest = { requestId, url: requireText(options?.url, 'A URL', 8192) }
+      if (options.method !== undefined) wire.method = String(options.method)
+      const headers = plainHeaders(options.headers) ?? {}
+      if (typeof options.timeoutMs === 'number' && options.timeoutMs > 0) wire.timeoutMs = Math.round(options.timeoutMs)
+      if (options.followRedirects === false) wire.followRedirects = false
+      if ([options.body, options.json, options.multipart].filter(part => part !== undefined).length > 1) {
+        throw new TypeError('Give at most one of body, json and multipart.')
+      }
+      if (options.multipart !== undefined) {
+        if (!Array.isArray(options.multipart)) throw new TypeError('multipart is a list of parts.')
+        wire.multipart = await Promise.all(options.multipart.map(async part => ({
+          fieldName: requireText(part?.name, 'A multipart field name', 200),
+          ...(part.filename !== undefined && { filename: String(part.filename) }),
+          ...(part.contentType !== undefined && { contentType: String(part.contentType) }),
+          ...(part.data !== undefined ? { dataBase64: await blobBase64(exportBlob(part.data)) } : { textValue: String(part.value ?? '') }),
+        })))
+      } else if (options.json !== undefined) {
+        wire.bodyText = JSON.stringify(options.json)
+        if (!Object.keys(headers).some(name => name.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json'
+      } else if (typeof options.body === 'string') {
+        wire.bodyText = options.body
+      } else if (options.body !== undefined && options.body !== null) {
+        wire.bodyBase64 = await blobBase64(exportBlob(options.body))
+      }
+      if (Object.keys(headers).length) wire.headers = headers
+      return wire
+    }
+
     const api = {
       hooks: {
         addAction: (name: string, fn: (...args: any[]) => unknown, priority?: number) => hooks.addAction(name, fn, priority, id),
@@ -1513,6 +1669,12 @@ class PluginRuntime {
           const note = typeof text === 'string' ? text.trim() : ''
           if (note) this.toast(id, note)
         },
+        openExternal: async (url: string) => {
+          if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
+            throw new TypeError('Only http: and https: links can be opened.')
+          }
+          await pluginHost.OpenExternal(token, url.trim())
+        },
       },
       ai: {
         registerTool: (tool: AIToolDefinition) => {
@@ -1614,11 +1776,166 @@ class PluginRuntime {
       settings: {
         get: async (name: string) => (await this.getSettings(id, token))[name],
         getAll: async () => this.getSettings(id, token),
-        set: async (name: string, value: unknown, options?: { scope?: SettingsScope }) =>
-          this.updateSettings(id, { [name]: value ?? null }, options?.scope, token),
+        set: async (name: string, value: unknown, options?: { scope?: SettingsScope }) => {
+          if (plugin.settingsSchema?.some(field => field.key === name && field.type === 'secret')) this.knowSecret(id, value)
+          return this.updateSettings(id, { [name]: value ?? null }, options?.scope, token)
+        },
         onChange: (listener: (values: Record<string, unknown>) => void) => {
           instance.settingsListeners.add(requireFunction(listener, 'onChange'))
           return this.track(instance, () => { instance.settingsListeners.delete(listener) })
+        },
+      },
+      net: {
+        request: async (options: NetRequestOptions): Promise<NetResponse> => {
+          const call = outbound(options?.signal)
+          try {
+            const wire = await wireRequest(options, call.requestId)
+            wire.responseType = options.responseType === 'bytes' ? 'bytes' : 'text'
+            const answer = await netRequest(token, wire, call.signal)
+            const response: NetResponse = { status: answer.status, statusText: answer.statusText,
+              ok: answer.status >= 200 && answer.status < 300, url: answer.url, headers: { ...answer.headers },
+              text: answer.bodyText ?? '' }
+            if (options.responseType === 'bytes') response.bytes = base64ToBytes(answer.bodyBase64 ?? '')
+            if (options.responseType === 'json' && response.text.trim()) {
+              try { response.json = JSON.parse(response.text) } catch { throw new Error('The response is not valid JSON.') }
+            }
+            return response
+          } finally {
+            call.done()
+          }
+        },
+        stream: async (options: NetStreamOptions): Promise<NetStreamHandle> => {
+          const call = outbound(options?.signal)
+          try {
+            const opened = await netStream(token, await wireRequest(options, call.requestId), call.signal)
+            const chunks = async function* () {
+              try { yield* opened.chunks } finally { call.done() }
+            }
+            let taken = false
+            const iterate = () => {
+              if (taken) throw new Error('A stream can be read once.')
+              taken = true
+              return chunks()
+            }
+            return { status: opened.status, ok: opened.status >= 200 && opened.status < 300, url: opened.url,
+              headers: opened.headers, abort: () => call.abort(), [Symbol.asyncIterator]: () => iterate(),
+              events: () => parseServerSentEvents(iterate()) }
+          } catch (cause) {
+            call.done()
+            throw cause
+          }
+        },
+        connectWebSocket: async (options: { url: string; protocols?: string[]; headers?: Record<string, string>; signal?: AbortSignal }):
+          Promise<PluginWebSocket> => {
+          const call = outbound(options?.signal)
+          let socketId = ''
+          let closed = false
+          const onMessage = new Set<(data: string | Uint8Array) => void>()
+          const onClose = new Set<(event: { code: number; reason: string; error?: string }) => void>()
+          // Frames that arrive before the plugin listens are kept, up to a point.
+          let early: (string | Uint8Array)[] = []
+          const safely = (run: () => void) => {
+            try { run() } catch (cause) { this.note(id, 'WebSocket listener: ' + message(cause)) }
+          }
+          const finish = (event: { code: number; reason: string; error?: string }) => {
+            if (closed) return
+            closed = true
+            call.done()
+            for (const listener of [...onClose]) safely(() => listener(event))
+            onMessage.clear()
+            onClose.clear()
+          }
+          call.onAbort(() => {
+            if (socketId) netSocketClose(token, socketId, 1000, '')
+            finish({ code: 1000, reason: '' })
+          })
+          let opened: Awaited<ReturnType<typeof netSocketOpen>>
+          try {
+            opened = await netSocketOpen(token, { url: requireText(options?.url, 'A WebSocket URL', 8192),
+              protocols: Array.isArray(options.protocols) ? options.protocols.map(String) : undefined,
+              headers: plainHeaders(options.headers) }, call.signal)
+          } catch (cause) {
+            call.done()
+            throw cause
+          }
+          socketId = opened.id
+          void (async () => {
+            try {
+              for await (const event of opened.events) {
+                if (event.type === 'message') {
+                  const data = event.binary ? base64ToBytes(event.base64 ?? '') : event.text ?? ''
+                  if (onMessage.size) for (const listener of [...onMessage]) safely(() => listener(data))
+                  else if (early.length < 256) early.push(data)
+                } else if (event.type === 'close') {
+                  finish({ code: event.code ?? 1005, reason: event.reason ?? '' })
+                } else if (event.type === 'error') {
+                  finish({ code: 1006, reason: '', error: event.message || 'The WebSocket connection was lost.' })
+                }
+              }
+              finish({ code: 1006, reason: '' })
+            } catch (cause) {
+              finish({ code: 1006, reason: '', error: call.signal.aborted ? undefined : message(cause) })
+            }
+          })()
+          return {
+            protocol: opened.protocol,
+            send: async (data: string | Uint8Array | ArrayBuffer) => {
+              if (closed) throw new Error('The WebSocket is closed.')
+              if (typeof data === 'string') return netSocketSend(token, { id: socketId, text: data })
+              const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data
+              if (!(bytes instanceof Uint8Array)) throw new TypeError('A WebSocket frame is a string, Uint8Array or ArrayBuffer.')
+              return netSocketSend(token, { id: socketId, binary: true, base64: bytesToBase64(bytes) })
+            },
+            close: (code?: number, reason?: string) => {
+              if (!closed) netSocketClose(token, socketId, code, reason)
+            },
+            onMessage: (listener: (data: string | Uint8Array) => void) => {
+              onMessage.add(requireFunction(listener, 'onMessage'))
+              const waiting = early
+              early = []
+              for (const data of waiting) safely(() => listener(data))
+              return () => { onMessage.delete(listener) }
+            },
+            onClose: (listener: (event: { code: number; reason: string; error?: string }) => void) => {
+              onClose.add(requireFunction(listener, 'onClose'))
+              return () => { onClose.delete(listener) }
+            },
+          }
+        },
+      },
+      secrets: {
+        get: async (name: string) => {
+          const value = await pluginHost.GetSecret(token, secretKey(name))
+          this.knowSecret(id, value)
+          return value ?? null
+        },
+        set: async (name: string, value: string) => {
+          if (typeof value !== 'string') throw new TypeError('A secret is a string.')
+          // Known before it is stored, so not even a failed write can show it.
+          this.knowSecret(id, value)
+          await pluginHost.SetSecret(token, secretKey(name), value)
+        },
+        delete: async (name: string) => pluginHost.DeleteSecret(token, secretKey(name)),
+        has: async (name: string) => pluginHost.HasSecret(token, secretKey(name)),
+        keys: async () => [...((await pluginHost.ListSecretKeys(token)) ?? [])],
+      },
+      oauth: {
+        authorize: async (options: OAuthOptions): Promise<OAuthResult> => {
+          const extra = plainHeaders(options?.extraParams)
+          const result = await pluginHost.OAuthAuthorize(token, {
+            authUrl: requireText(options?.authUrl, 'authUrl', 2048), clientId: requireText(options.clientId, 'clientId', 512),
+            ...(options.tokenUrl && { tokenUrl: String(options.tokenUrl) }),
+            ...(Array.isArray(options.scopes) && { scopes: options.scopes.map(String) }),
+            ...(options.redirect && { redirect: String(options.redirect) }),
+            ...(extra && { extraParams: extra }),
+          })
+          // Codes and tokens are secrets from here on.
+          this.knowSecret(id, result.code)
+          this.knowSecret(id, result.codeVerifier)
+          for (const value of Object.values(result.token ?? {})) this.knowSecret(id, value)
+          return { state: result.state, redirectUri: result.redirectUri,
+            ...(result.code && { code: result.code, codeVerifier: result.codeVerifier }),
+            ...(result.token && { token: { ...result.token } as Record<string, unknown> }) }
         },
       },
       workspace: {

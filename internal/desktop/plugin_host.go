@@ -73,6 +73,8 @@ const (
 	workspaceWrite = "workspace:write"
 	mediaRead      = "media:read"
 	mediaWrite     = "media:write"
+
+	storagePermission = "storage"
 )
 
 // ---- The plugin's own settings and storage ----
@@ -286,4 +288,80 @@ func (s *PluginHostService) DeleteMedia(ctx context.Context, token, path string)
 		return err
 	}
 	return s.workspace.DeleteMedia(ctx, path, false)
+}
+
+// ---- The plugin's own secrets, in the operating system's secure storage ----
+
+// GetSecret returns one secret of the calling plugin, or nil if it stored
+// none by that key. The plugin id comes from the session, so a plugin can
+// never name another plugin's secret.
+func (s *PluginHostService) GetSecret(ctx context.Context, token, key string) (*string, error) {
+	session, err := s.session(ctx, token, storagePermission)
+	if err != nil {
+		return nil, err
+	}
+	value, found, err := s.plugins.Secrets().Get(session.PluginID, key)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &value, nil
+}
+
+// SetSecret stores one secret of the calling plugin. An empty value deletes it.
+func (s *PluginHostService) SetSecret(ctx context.Context, token, key, value string) error {
+	session, err := s.session(ctx, token, storagePermission)
+	if err != nil {
+		return err
+	}
+	return s.plugins.Secrets().Set(session.PluginID, key, value)
+}
+
+func (s *PluginHostService) DeleteSecret(ctx context.Context, token, key string) error {
+	session, err := s.session(ctx, token, storagePermission)
+	if err != nil {
+		return err
+	}
+	return s.plugins.Secrets().Delete(session.PluginID, key)
+}
+
+func (s *PluginHostService) HasSecret(ctx context.Context, token, key string) (bool, error) {
+	session, err := s.session(ctx, token, storagePermission)
+	if err != nil {
+		return false, err
+	}
+	return s.plugins.Secrets().Has(session.PluginID, key), nil
+}
+
+// ListSecretKeys returns the key names of the calling plugin's secrets, never the values.
+func (s *PluginHostService) ListSecretKeys(ctx context.Context, token string) ([]string, error) {
+	session, err := s.session(ctx, token, storagePermission)
+	if err != nil {
+		return nil, err
+	}
+	return s.plugins.Secrets().Keys(session.PluginID), nil
+}
+
+// ---- The system browser ----
+
+// OpenExternal shows an http or https link in the system browser. No other
+// scheme is accepted, and a plugin can open only a few links in a row.
+func (s *PluginHostService) OpenExternal(ctx context.Context, token, url string) error {
+	session, err := s.session(ctx, token)
+	if err != nil {
+		return err
+	}
+	return s.plugins.OAuth().OpenExternal(session.PluginID, url)
+}
+
+// OAuthAuthorize runs one OAuth 2.0 PKCE sign-in for the calling plugin and
+// waits for the provider's answer. It ends when the plugin is unloaded.
+func (s *PluginHostService) OAuthAuthorize(ctx context.Context, token string, request plugins.OAuthRequest) (plugins.OAuthResult, error) {
+	session, err := s.session(ctx, token, plugins.NetworkPermission)
+	if err != nil {
+		return plugins.OAuthResult{}, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(session.Ctx, cancel)()
+	return s.plugins.OAuth().Authorize(ctx, session.PluginID, request)
 }

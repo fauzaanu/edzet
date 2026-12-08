@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!--
       Webview policy. 'self' covers the Wails asset server (wails://localhost,
-      http://wails.localhost), the Vite dev server, /edzet-plugins/ and
-      /edzet-media/. The sandboxed plugin frame is a srcdoc iframe, which
-      inherits this policy: its inline bootstrap and blob: entry scripts need
-      'unsafe-inline' and blob: in script-src. Its own meta policy narrows it
-      further (connect-src 'none').
+      http://wails.localhost), the Vite dev server, /edzet-plugins/,
+      /edzet-media/ and /edzet-plugin-io/. Plugins run in this page, so the
+      policy is theirs too: connect-src allows https: and wss: for their
+      outbound requests, script-src allows 'wasm-unsafe-eval' for local WASM
+      but no remote scripts, and frame-src keeps external embeds out.
     -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' wails: http://wails.localhost:* http://localhost:*; script-src 'self' 'unsafe-inline' blob: wails: http://wails.localhost:* http://localhost:*; style-src 'self' 'unsafe-inline' wails: http://wails.localhost:* http://localhost:*; img-src 'self' data: blob: https: wails: http://wails.localhost:* http://localhost:*; media-src 'self' data: blob: wails: http://wails.localhost:* http://localhost:*; font-src 'self' data: wails: http://wails.localhost:* http://localhost:*; connect-src 'self' wails: http://wails.localhost:* http://localhost:* ws://localhost:* ws://127.0.0.1:* http://127.0.0.1:*; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' wails: http://wails.localhost:* http://localhost:*; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: wails: http://wails.localhost:* http://localhost:*; style-src 'self' 'unsafe-inline' wails: http://wails.localhost:* http://localhost:*; img-src 'self' data: blob: https: wails: http://wails.localhost:* http://localhost:*; media-src 'self' data: blob: https: wails: http://wails.localhost:* http://localhost:*; font-src 'self' data: blob: wails: http://wails.localhost:* http://localhost:*; connect-src 'self' https: wss: wails: http://wails.localhost:* http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; worker-src 'self' blob:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <title>Edzet</title>
   </head>
   <body>

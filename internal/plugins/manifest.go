@@ -93,6 +93,8 @@ var validSettingTypes = map[string]bool{
 	"select":    true,
 	"color":     true,
 	"multiline": true,
+	// A secret is kept in the operating system's secure storage, never in settings.
+	"secret": true,
 }
 
 var validHeadlessHandlers = map[string]bool{
@@ -124,7 +126,7 @@ type SettingField struct {
 	Key         string          `json:"key"`
 	Label       string          `json:"label"`
 	Description string          `json:"description,omitempty"`
-	Type        string          `json:"type"` // "string" | "boolean" | "number" | "select" | "color" | "multiline"
+	Type        string          `json:"type"` // "string" | "boolean" | "number" | "select" | "color" | "multiline" | "secret"
 	Default     any             `json:"default,omitempty"`
 	Options     []SettingOption `json:"options,omitempty"`
 	Min         *float64        `json:"min,omitempty"`

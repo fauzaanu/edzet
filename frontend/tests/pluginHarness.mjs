@@ -55,6 +55,14 @@ export function hostBridge(handlers) {
     // A plugin's own delete never forces.
     DeleteMedia: (_id, path) => ['workspaceservice.DeleteMedia', path, false],
     ListTemplates: (_id, ...rest) => ['libraryservice.ListTemplates', ...rest],
+    // Secrets, links and sign-in keep the plugin id that Go takes from the session.
+    GetSecret: (id, key) => ['pluginhostservice.GetSecret', id, key],
+    SetSecret: (id, key, value) => ['pluginhostservice.SetSecret', id, key, value],
+    DeleteSecret: (id, key) => ['pluginhostservice.DeleteSecret', id, key],
+    HasSecret: (id, key) => ['pluginhostservice.HasSecret', id, key],
+    ListSecretKeys: id => ['pluginhostservice.ListSecretKeys', id],
+    OpenExternal: (id, url) => ['pluginhostservice.OpenExternal', id, url],
+    OAuthAuthorize: (id, request) => ['pluginhostservice.OAuthAuthorize', id, request],
     ApplyTemplate: (_id, ...rest) => ['libraryservice.ApplyTemplate', ...rest],
   }
   return {
@@ -102,6 +110,12 @@ export async function startHarness(name) {
   const startTimer = globalThis.setTimeout
   globalThis.setTimeout = (...args) => { const timer = startTimer(...args); timer.unref?.(); return timer }
 
+  // Plugin network I/O goes through fetch to /edzet-plugin-io/. The runtime
+  // takes fetch when it loads, so the stand-in is in place before that.
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (url, init) => String(url).includes('/edzet-plugin-io/')
+    ? Promise.resolve().then(() => backend.netFetch(String(url), init)) : realFetch(url, init)
+
   const methodNames = new Map()
   const bindings = root + 'bindings/edzet/internal/desktop/'
   for (const file of readdirSync(bindings)) {
@@ -112,7 +126,7 @@ export async function startHarness(name) {
   // calls records what reached the backend, with a plugin's host calls shown as the core call they stand for.
   // hostCalls records those host calls as sent: the method and the session token, never a plugin id.
   const backend = { registry: [], global: {}, vault: {}, files: {}, calls: [], hostCalls: [], handlers: {}, listeners: new Map(),
-    documents: new Map() }
+    documents: new Map(), secrets: {}, netFetch: () => { throw new Error('unstubbed plugin network call') } }
   const patch = (target, values) => {
     for (const [key, value] of Object.entries(values)) {
       if (value === null) delete target[key]
@@ -137,6 +151,14 @@ export async function startHarness(name) {
     },
     'pluginservice.ListDocumentKinds': () => backend.registry.filter(p => p.enabled).flatMap(p => p.documentKinds ?? []),
     'writingservice.GetDocument': id => structuredClone(backend.documents.get(id)),
+    'pluginhostservice.GetSecret': (id, key) => backend.secrets[id]?.[key] ?? null,
+    'pluginhostservice.SetSecret': (id, key, value) => {
+      if (value) (backend.secrets[id] ??= {})[key] = value
+      else delete backend.secrets[id]?.[key]
+    },
+    'pluginhostservice.DeleteSecret': (id, key) => void delete backend.secrets[id]?.[key],
+    'pluginhostservice.HasSecret': (id, key) => key in (backend.secrets[id] ?? {}),
+    'pluginhostservice.ListSecretKeys': id => Object.keys(backend.secrets[id] ?? {}).sort(),
   })
   const host = hostBridge(backend.handlers)
   backend.sessions = host.sessions

@@ -1,12 +1,13 @@
 <script lang="ts">
   import {
-    BookOpen, Eye, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
+    BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick } from 'svelte'
   import { errorMessage } from '../api/errors'
   import {
-    inspectPlugin, pinPluginRef, pluginService, previewPluginUpdate, readPluginFile, setVaultPluginEnabled, SourceKind, writePluginFile,
+    inspectPlugin, pinPluginRef, pluginService, previewPluginUpdate, readPluginFile, revealPluginSecret, setVaultPluginEnabled, SourceKind,
+    writePluginFile,
     type PluginDetail, type PluginInfo, type SettingField, type SettingsScope, type UpdatePreview,
   } from '../api/plugins'
   import { t } from '../i18n.svelte'
@@ -16,6 +17,7 @@
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Modal from './Modal.svelte'
+  import PluginTrustModal, { type TrustAction } from './PluginTrustModal.svelte'
 
   type Tab = 'installed' | 'starters' | 'tools'
   let { onclose, onbuild }: { onclose: () => void; onbuild: () => void } = $props()
@@ -153,15 +155,76 @@
     if (restoreFocus) installTrigger?.focus()
   }
 
-  async function install(event: SubmitEvent) {
+  // ---- Consent before third-party code is installed, added or enabled ----
+
+  interface TrustRequest {
+    action: TrustAction
+    name?: string
+    source?: string
+    permissions?: string[]
+    /** Shown as "Review its files" when the plugin is already on disk. */
+    review?: () => void
+    proceed: () => void
+    /** Puts back a control that already shows the choice the user backed out of. */
+    cancel?: () => void
+  }
+  let trust = $state<TrustRequest | null>(null)
+  const trustedKey = 'edzet:trusted-plugins'
+
+  /** A plugin the user already agreed to, with the same permissions as then. */
+  const trustMark = (plugin: PluginInfo) => plugin.id + '|' + [...(plugin.permissions ?? [])].sort().join(',')
+
+  function trustedMarks(): string[] {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(trustedKey) ?? '[]')
+      return Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
+    } catch {
+      return []
+    }
+  }
+
+  function rememberTrust(plugin: PluginInfo) {
+    try {
+      const marks = trustedMarks().filter(mark => !mark.startsWith(plugin.id + '|'))
+      localStorage.setItem(trustedKey, JSON.stringify([...marks, trustMark(plugin)].slice(-200)))
+    } catch { /* The warning shows again next time. */ }
+  }
+
+  /**
+   * Enabling a third-party plugin asks first, unless the user already agreed
+   * to this plugin with these permissions. A plugin awaiting review always asks.
+   */
+  function enableWithConsent(plugin: PluginInfo, enable: () => void, review?: () => void) {
+    if (bundled(plugin) || (!plugin.pendingReview && trustedMarks().includes(trustMark(plugin)))) return enable()
+    trust = { action: 'enable', name: plugin.name, source: origin(plugin) || plugin.id, permissions: permissionsOf(plugin), review,
+      proceed: () => { rememberTrust(plugin); enable() } }
+  }
+
+  function confirmTrust() {
+    const request = trust
+    trust = null
+    request?.proceed()
+  }
+
+  function cancelTrust() {
+    const request = trust
+    trust = null
+    request?.cancel?.()
+  }
+
+  function install(event: SubmitEvent) {
     event.preventDefault()
-    if (!repo.trim()) return
-    const ok = await run('install', async () => {
-      await pluginService.InstallPluginFromGitHub(repo.trim(), ref.trim())
-      repo = ref = ''
-      tab = 'installed'
-    })
-    if (ok) closeInstall()
+    const from = repo.trim()
+    if (!from) return
+    const at = ref.trim()
+    trust = { action: 'install', source: at ? from + ' @ ' + at : from, proceed: () => void (async () => {
+      const ok = await run('install', async () => {
+        await pluginService.InstallPluginFromGitHub(from, at)
+        repo = ref = ''
+        tab = 'installed'
+      })
+      if (ok) closeInstall()
+    })() }
   }
 
   function popoverKey(event: KeyboardEvent) {
@@ -189,9 +252,9 @@
   }
 
   function addLocal() {
-    void run('local', async () => {
+    trust = { action: 'add', proceed: () => void run('local', async () => {
       if (await pluginService.AddLocalPlugin('')) tab = 'installed'
-    })
+    }) }
   }
 
   function remove(plugin: PluginInfo) {
@@ -273,7 +336,9 @@
   function toggle(plugin: PluginInfo) {
     // Plugins awaiting review open the inspector so permissions and files are seen first.
     if (!plugin.enabled && plugin.pendingReview) return openInspector(plugin, 'files')
-    void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, !plugin.enabled))
+    if (plugin.enabled) return void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, false))
+    enableWithConsent(plugin, () => void run(plugin.id, () => pluginService.SetPluginEnabled(plugin.id, true)),
+      () => { trust = null; void openInspector(plugin, 'files') })
   }
 
   // ---- Inspector ----
@@ -313,6 +378,7 @@
     filePath = fileText = fileOriginal = ''
     settingsScope = 'global'
     settingsValues = {}
+    forgetSecrets()
     resetArmed = false
     pinDraft = plugin.pinnedRef ?? ''
     void loadSettings()
@@ -328,6 +394,7 @@
   function closeInspector() {
     inspectingId = ''
     detail = null
+    forgetSecrets()
   }
 
   async function openFile(path: string) {
@@ -355,10 +422,69 @@
     if (ok) fileOriginal = fileText
   }
 
-  async function confirmEnable() {
+  function confirmEnable() {
+    const plugin = inspecting
+    if (!plugin) return
+    const id = plugin.id
+    enableWithConsent(plugin, () => void (async () => {
+      if (await run(id, () => pluginService.SetPluginEnabled(id, true)) && inspectingId === id) inspectTab = 'overview'
+    })())
+  }
+
+  // ---- Secret settings: kept in the system's secure storage, never shown unless asked ----
+
+  /** What is typed or revealed in each secret field, by setting key. */
+  let secretText = $state<Record<string, string>>({})
+  /** The value a reveal fetched, so hiding it again does not save it. */
+  let secretRevealed = $state<Record<string, string>>({})
+  let secretVisible = $state<Record<string, boolean>>({})
+  const secretSaved = (value: unknown) =>
+    typeof value === 'object' && value !== null && (value as Record<string, unknown>).__secretSet === true
+
+  function forgetSecrets() {
+    secretText = {}
+    secretRevealed = {}
+    secretVisible = {}
+  }
+
+  async function toggleSecret(field: SettingField, saved: boolean) {
     const id = inspectingId
-    if (!id) return
-    if (await run(id, () => pluginService.SetPluginEnabled(id, true))) inspectTab = 'overview'
+    const key = field.key
+    if (secretVisible[key]) {
+      if (secretText[key] === secretRevealed[key]) secretText[key] = ''
+      delete secretRevealed[key]
+      secretVisible[key] = false
+      return
+    }
+    if (saved && !secretText[key]) {
+      try {
+        const value = await revealPluginSecret(id, key)
+        if (id !== inspectingId) return
+        secretText[key] = secretRevealed[key] = value
+      } catch (cause) {
+        inspectError = errorMessage(cause)
+        return
+      }
+    }
+    secretVisible[key] = true
+  }
+
+  async function saveSecret(field: SettingField) {
+    const value = secretText[field.key] ?? ''
+    if (!value || value === secretRevealed[field.key]) return
+    await setting(field, value)
+    if (!inspectError) forgetSecret(field.key)
+  }
+
+  function forgetSecret(key: string) {
+    delete secretText[key]
+    delete secretRevealed[key]
+    secretVisible[key] = false
+  }
+
+  async function clearSecret(field: SettingField) {
+    await setting(field, null)
+    if (!inspectError) forgetSecret(field.key)
   }
 
   async function loadSettings() {
@@ -390,6 +516,7 @@
     const id = inspectingId
     try {
       await plugins.resetSettings(id, settingsScope)
+      forgetSecrets()
       await loadSettings()
     } catch (cause) {
       inspectError = errorMessage(cause)
@@ -400,8 +527,12 @@
     return plugin.vaultOverride === true ? 'on' : plugin.vaultOverride === false ? 'off' : 'inherit'
   }
 
-  function setVaultChoice(plugin: PluginInfo, choice: string) {
-    void run(plugin.id, () => setVaultPluginEnabled(plugin.id, choice === 'inherit' ? null : choice === 'on'))
+  function setVaultChoice(plugin: PluginInfo, choice: string, select?: HTMLSelectElement) {
+    const apply = () => void run(plugin.id, () => setVaultPluginEnabled(plugin.id, choice === 'inherit' ? null : choice === 'on'))
+    if (choice !== 'on') return apply()
+    // Turning it on for this vault is enabling it, so it asks like the switch does.
+    enableWithConsent(plugin, apply)
+    if (trust && select) trust.cancel = () => { select.value = vaultChoice(plugin) }
   }
 
   function pin(plugin: PluginInfo, ref: string) {
@@ -821,7 +952,6 @@
           <dt>Version</dt><dd dir="ltr">{plugin.version || '—'}</dd>
           <dt>API</dt><dd dir="ltr">v{plugin.apiVersion || 1}{plugin.minEdzetVersion ? ' · needs Edzet ' + plugin.minEdzetVersion : ''}</dd>
           <dt>Source</dt><dd dir="ltr">{origin(plugin) || t(sourceLabels[plugin.source])}</dd>
-          {#if plugin.isolation === 'sandbox'}<dt>Isolation</dt><dd>Sandboxed</dd>{/if}
           {#if inventory?.activationMs != null}<dt>Startup</dt><dd>{Math.round(inventory.activationMs)} ms</dd>{/if}
           <dt>Needs</dt><dd dir="ltr">{plugin.dependencies?.length ? plugin.dependencies.join(', ') : 'Nothing else'}</dd>
           <dt>Permissions</dt>
@@ -844,7 +974,7 @@
         {#if studio.folder && plugin.enabled !== undefined}
           <label class="inline-field" title="Turn this plugin on or off for the open vault only">
             <span>In this vault</span>
-            <select value={vaultChoice(plugin)} disabled={!!busy} onchange={event => setVaultChoice(plugin, event.currentTarget.value)}>
+            <select value={vaultChoice(plugin)} disabled={!!busy} onchange={event => setVaultChoice(plugin, event.currentTarget.value, event.currentTarget)}>
               <option value="inherit">Follow global</option>
               <option value="on">On</option>
               <option value="off">Off</option>
@@ -894,6 +1024,26 @@
                 </select>
               {:else if field.type === 'color'}
                 <input id={'setting-' + field.key} type="color" value={typeof value === 'string' ? value : '#000000'} onchange={event => void setting(field, event.currentTarget.value)} />
+              {:else if field.type === 'secret'}
+                {@const saved = secretSaved(value)}
+                {@const shown = !!secretVisible[field.key]}
+                <div class="secret">
+                  <input id={'setting-' + field.key} type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
+                    spellcheck="false" value={secretText[field.key] ?? ''}
+                    placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
+                    oninput={event => { secretText[field.key] = event.currentTarget.value }}
+                    onchange={() => void saveSecret(field)} />
+                  <button class="ghost sm" type="button" aria-pressed={shown} title={shown ? 'Hide the value' : 'Show the value'}
+                    aria-label={(shown ? 'Hide ' : 'Show ') + (field.label || field.key)}
+                    disabled={!saved && !secretText[field.key]} onclick={() => void toggleSecret(field, saved)}>
+                    {#if shown}<EyeOff size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
+                  </button>
+                  {#if saved}
+                    <button class="ghost sm" type="button" title="Delete this secret from secure storage" onclick={() => void clearSecret(field)}>Clear</button>
+                  {/if}
+                </div>
+                <p class="quiet">{saved ? 'Saved in your system’s secure storage, not in the settings file.'
+                  : 'Kept in your system’s secure storage, not in the settings file.'}</p>
               {:else if field.type === 'multiline'}
                 <textarea id={'setting-' + field.key} dir="auto" rows="4" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
                   onchange={event => void setting(field, event.currentTarget.value)}></textarea>
@@ -959,6 +1109,11 @@
       <button class="ghost" type="button" onclick={closeInspector}>Close</button>
     {/snippet}
   </Modal>
+{/if}
+
+{#if trust}
+  <PluginTrustModal action={trust.action} name={trust.name} source={trust.source} permissions={trust.permissions}
+    busy={!!busy} onreview={trust.review} onconfirm={confirmTrust} oncancel={cancelTrust} />
 {/if}
 
 {#if preview}
@@ -1336,6 +1491,8 @@
   .perm-list code { color: var(--ink); font-family: var(--mono-font); font-size: 12px; }
   .warnings { padding: 8px 11px; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-13); }
   .warnings ul { margin: 4px 0 0; padding-inline-start: 18px; color: var(--muted); }
+  .secret { display: flex; align-items: center; gap: 6px; min-inline-size: 0; }
+  .secret input { flex: 1; min-inline-size: 0; font-family: var(--mono-font); }
   .inline-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--muted); }
   .inline-field :is(select, input) { block-size: var(--h-control); }
   .sub { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }

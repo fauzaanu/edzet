@@ -241,3 +241,79 @@ func TestPluginHostRefusesRevokedSessionsAndUngatedCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHostSecretsAreScopedToTheSession(t *testing.T) {
+	f := newHost(t)
+	ctx := t.Context()
+	alpha, beta := f.token(t, "alpha"), f.token(t, "beta")
+
+	if err := f.host.SetSecret(ctx, alpha, "apiKey", "alpha-secret-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.host.SetSecret(ctx, beta, "apiKey", "beta-secret-value"); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := f.host.GetSecret(ctx, alpha, "apiKey"); err != nil || value == nil || *value != "alpha-secret-value" {
+		t.Fatalf("alpha's own secret: %v, %v", value, err)
+	}
+	if value, err := f.host.GetSecret(ctx, beta, "apiKey"); err != nil || value == nil || *value != "beta-secret-value" {
+		t.Fatalf("beta's own secret: %v, %v", value, err)
+	}
+	// A key cannot name another plugin's account, and beta cannot delete alpha's secret.
+	for _, crafted := range []string{"alpha:apiKey", "../alpha/apiKey", "alpha.apiKey"} {
+		if value, err := f.host.GetSecret(ctx, beta, crafted); value != nil {
+			t.Fatalf("beta read %q: %v, %v", crafted, *value, err)
+		}
+	}
+	if err := f.host.DeleteSecret(ctx, beta, "apiKey"); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := f.host.HasSecret(ctx, alpha, "apiKey"); err != nil || !has {
+		t.Fatalf("beta's delete reached alpha: %v, %v", has, err)
+	}
+	if keys, err := f.host.ListSecretKeys(ctx, beta); err != nil || len(keys) != 0 {
+		t.Fatalf("beta lists %v, %v", keys, err)
+	}
+	if value, err := f.host.GetSecret(ctx, alpha, "missing"); err != nil || value != nil {
+		t.Fatalf("an absent secret: %v, %v", value, err)
+	}
+
+	// No token, a forged token and a revoked session are all refused.
+	_, err := f.host.GetSecret(ctx, "alpha", "apiKey")
+	unauthorized(t, "a plugin id as token", err)
+	unauthorized(t, "a forged token", f.host.SetSecret(ctx, strings.Repeat("0", 64), "apiKey", "x"))
+	f.manager.Sessions().RevokePlugin("alpha")
+	_, err = f.host.GetSecret(ctx, alpha, "apiKey")
+	unauthorized(t, "a revoked session", err)
+}
+
+func TestHostOpenExternalAndOAuthNeedTheirGrants(t *testing.T) {
+	f := newHost(t)
+	ctx := t.Context()
+	alpha := f.token(t, "alpha")
+	var opened []string
+	f.manager.OAuth().SetBrowser(func(url string) error {
+		opened = append(opened, url)
+		return nil
+	})
+
+	for _, unsafe := range []string{"file:///etc/passwd", "javascript:alert(1)", "edzet://oauth/alpha", "data:text/html,x"} {
+		if err := f.host.OpenExternal(ctx, alpha, unsafe); !errors.Is(err, model.ErrValidation) {
+			t.Fatalf("%q: %v", unsafe, err)
+		}
+	}
+	if err := f.host.OpenExternal(ctx, alpha, "https://example.com/help"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(opened, []string{"https://example.com/help"}) {
+		t.Fatalf("opened: %v", opened)
+	}
+	unauthorized(t, "a forged token", f.host.OpenExternal(ctx, "nope", "https://example.com/"))
+
+	// Neither test plugin declares "network", so neither may start a sign-in.
+	_, err := f.host.OAuthAuthorize(ctx, alpha, plugins.OAuthRequest{AuthURL: "https://auth.example/a", ClientID: "c"})
+	unauthorized(t, "sign-in without the network permission", err)
+	if len(opened) != 1 {
+		t.Fatalf("a refused sign-in opened the browser: %v", opened)
+	}
+}

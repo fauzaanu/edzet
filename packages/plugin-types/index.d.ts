@@ -383,6 +383,134 @@ export interface DocumentKindDefinition {
   preferredView?: string
 }
 
+/** One field of a multipart/form-data body: a text value, or a file. */
+export interface NetMultipartPart {
+  name: string
+  value?: string
+  data?: Uint8Array | ArrayBuffer | Blob
+  filename?: string
+  contentType?: string
+}
+
+export interface NetRequestOptions {
+  url: string
+  /** GET by default. */
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS' | (string & {})
+  headers?: Record<string, string>
+  /** The request body. Give at most one of body, json and multipart. */
+  body?: string | Uint8Array | ArrayBuffer | Blob
+  /** Sent as JSON, with Content-Type: application/json unless you set one. */
+  json?: unknown
+  multipart?: NetMultipartPart[]
+  /** The whole request must finish within this many milliseconds. */
+  timeoutMs?: number
+  /** True by default. */
+  followRedirects?: boolean
+  /** "text" by default. "json" also parses the text; "bytes" returns a Uint8Array. */
+  responseType?: 'text' | 'json' | 'bytes'
+  signal?: AbortSignal
+}
+
+export interface NetResponse<T = unknown> {
+  status: number
+  statusText: string
+  /** True for a 2xx status. */
+  ok: boolean
+  /** The final URL, after redirects. */
+  url: string
+  /** Header names are lower case. */
+  headers: Record<string, string>
+  /** The body as text. Empty for responseType "bytes". */
+  text: string
+  /** The parsed body for responseType "json". */
+  json?: T
+  /** The body for responseType "bytes". */
+  bytes?: Uint8Array
+}
+
+export type NetStreamOptions = Omit<NetRequestOptions, 'responseType'>
+
+/** One event of a text/event-stream response. */
+export interface NetServerSentEvent { event: string; data: string; id: string }
+
+/** A response whose body arrives in pieces: iterate it for bytes, or its events() for Server-Sent Events. */
+export interface NetStreamHandle extends AsyncIterable<Uint8Array> {
+  status: number
+  ok: boolean
+  url: string
+  headers: Record<string, string>
+  events(): AsyncIterable<NetServerSentEvent>
+  abort(): void
+}
+
+export interface PluginWebSocket {
+  /** The subprotocol the server chose, or "". */
+  protocol: string
+  send(data: string | Uint8Array | ArrayBuffer): Promise<void>
+  close(code?: number, reason?: string): void
+  /** Text frames arrive as strings, binary frames as Uint8Array. */
+  onMessage(listener: (data: string | Uint8Array) => void): Dispose
+  onClose(listener: (event: { code: number; reason: string; error?: string }) => void): Dispose
+}
+
+export interface PluginNetAPI {
+  /** One outbound request, free of the webview's CORS rules. The response is buffered, up to 32 MiB. */
+  request<T = unknown>(options: NetRequestOptions): Promise<NetResponse<T>>
+  /** One outbound request whose response streams, for Server-Sent Events and large bodies. */
+  stream(options: NetStreamOptions): Promise<NetStreamHandle>
+  /** An outbound WebSocket that, unlike the browser's, can send request headers. */
+  connectWebSocket(options: { url: string; protocols?: string[]; headers?: Record<string, string>; signal?: AbortSignal }): Promise<PluginWebSocket>
+}
+
+/**
+ * The plugin's own secrets, kept in the operating system's secure storage
+ * (Keychain, Credential Manager, the desktop keyring). No other plugin can
+ * read them, and Edzet strips their values from logs, toasts and AI tool results.
+ */
+export interface PluginSecretsAPI {
+  get(key: string): Promise<string | null>
+  /** An empty value deletes the secret. */
+  set(key: string, value: string): Promise<void>
+  delete(key: string): Promise<void>
+  has(key: string): Promise<boolean>
+  keys(): Promise<string[]>
+}
+
+export interface OAuthOptions {
+  /** The provider's authorization endpoint. It must be https. */
+  authUrl: string
+  clientId: string
+  scopes?: string[]
+  /**
+   * Where the provider sends the user back. "loopback" (the default) uses
+   * http://127.0.0.1:<port>/oauth/callback on a port Edzet picks and closes
+   * after one answer; "edzet" uses edzet://oauth/<pluginId>.
+   */
+  redirect?: 'loopback' | 'edzet'
+  /** If set, Edzet exchanges the code here and returns the provider's token response. */
+  tokenUrl?: string
+  /** Extra query parameters for the authorization URL. */
+  extraParams?: Record<string, string>
+}
+
+export interface OAuthResult {
+  state: string
+  redirectUri: string
+  /** Without tokenUrl: exchange this yourself with codeVerifier and redirectUri. */
+  code?: string
+  codeVerifier?: string
+  /** With tokenUrl: the provider's token response. */
+  token?: Record<string, unknown>
+}
+
+export interface PluginOAuthAPI {
+  /**
+   * Opens the provider's sign-in page in the system browser (OAuth 2.0 with
+   * PKCE S256) and resolves when the user comes back, within five minutes.
+   */
+  authorize(options: OAuthOptions): Promise<OAuthResult>
+}
+
 export interface PluginFolder { id: string; name: string; parentId: string | null }
 export interface PluginMedia { path: string; [key: string]: unknown }
 
@@ -415,6 +543,8 @@ export interface EdzetPluginAPI {
     showQuickPick(items: QuickPickItem[], options?: QuickPickOptions): Promise<QuickPickItem | null>
     injectCSS(css: string): Dispose
     notify(message: string): void
+    /** Opens an http: or https: link in the system browser. No other scheme is accepted. */
+    openExternal(url: string): Promise<void>
   }
   ai: {
     /** Exposes a tool that AI chat and other MCP clients can call while the plugin is enabled. */
@@ -435,7 +565,17 @@ export interface EdzetPluginAPI {
     delete(key: string, options?: { scope?: SettingsScope }): Promise<void>
     reset(options?: { scope?: SettingsScope }): Promise<void>
   }
-  /** Values typed by the manifest's settingsSchema, with its defaults filled in. */
+  /** Outbound web requests. Needs the "network" permission. */
+  net: PluginNetAPI
+  /** Needs the "storage" permission. */
+  secrets: PluginSecretsAPI
+  /** Needs the "network" permission. */
+  oauth: PluginOAuthAPI
+  /**
+   * Values typed by the manifest's settingsSchema, with its defaults filled in.
+   * A field of type "secret" reads as { __secretSet: true } once saved: read
+   * its value with api.secrets.get(key).
+   */
   settings: {
     get<T = unknown>(key: string): Promise<T | undefined>
     getAll(): Promise<Record<string, unknown>>

@@ -111,6 +111,15 @@ export function ResolvePluginToolCall(callID: string, resultJSON: string, failur
 }
 
 /**
+ * RevealPluginSecret returns a secret setting for the reveal button in
+ * Plugins Studio. Only a key that the plugin's settingsSchema declares as a
+ * secret can be revealed.
+ */
+export function RevealPluginSecret(id: string, key: string): $CancellablePromise<string> {
+    return $Call.ByID(1046882306, id, key);
+}
+
+/**
  * RevokePluginSession ends the session of an instance that was unloaded.
  */
 export function RevokePluginSession(token: string): $CancellablePromise<void> {

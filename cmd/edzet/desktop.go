@@ -31,6 +31,7 @@ import (
 	"edzet/internal/vault"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 // appIcon is the 256 px Edzet logo used by the about box and Linux windows.
@@ -147,6 +148,13 @@ func runDesktop() error {
 			desktopApp.Event.Emit(plugins.ToolCall, call)
 		}
 	})
+	// Plugins open links and sign-in pages in the system browser, http and https only.
+	pluginManager.OAuth().SetBrowser(func(target string) error {
+		if desktopApp == nil {
+			return errors.New("the desktop app is not ready")
+		}
+		return desktopApp.Browser.OpenURL(target)
+	})
 	if safeMode {
 		pluginManager.SetSafeMode(true)
 	}
@@ -164,6 +172,8 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	// A plugin's outbound requests can never reach Edzet's own MCP server.
+	pluginManager.Net().BlockLoopbackURL(loopback.URL)
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)
 	assistant := app.NewAI(domain, runner)
 	// Inject currently enabled Level-1 skills into minimal AI prompts.
@@ -235,8 +245,9 @@ func runDesktop() error {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
 			Middleware: func(next http.Handler) http.Handler {
-				// The gate comes first, ahead of the Wails runtime transport.
-				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Middleware(next)))
+				// The gate comes first, ahead of the Wails runtime transport. Plugin
+				// network I/O is served under /edzet-plugin-io/, by session token.
+				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginManager.Net().Middleware(pluginManager.Middleware(next))))
 			},
 		},
 	}
@@ -250,6 +261,13 @@ func runDesktop() error {
 		MinHeight: 480,
 		URL:       "/",
 	}
+	// edzet:// links from the operating system. Only a sign-in that is waiting
+	// for its callback accepts one; anything else is dropped.
+	desktopApp.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(event *application.ApplicationEvent) {
+		if err := pluginManager.OAuth().HandleURL(event.Context().URL()); err != nil {
+			slog.Warn("an edzet:// link was not handled", "error", err)
+		}
+	})
 	configureWindow(&windowOptions)
 	// One native window may redeem the core capability, once.
 	coreGate.ArmWindow()

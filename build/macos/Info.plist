@@ -29,6 +29,17 @@
       <array><string>app.fusedocs.document</string></array>
     </dict>
   </array>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.edzet.app</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>edzet</string></array>
+    </dict>
+  </array>
   <key>UTImportedTypeDeclarations</key>
   <array>
     <dict>

@@ -35,6 +35,42 @@ export interface HeadlessToolSpec {
 }
 
 /**
+ * OAuthRequest is what a plugin passes to api.oauth.authorize.
+ */
+export interface OAuthRequest {
+    /**
+     * AuthURL is the provider's authorization endpoint. It must be https.
+     */
+    "authUrl": string;
+
+    /**
+     * TokenURL, if set, makes Go exchange the code for tokens.
+     */
+    "tokenUrl"?: string;
+    "clientId": string;
+    "scopes"?: string[] | null;
+
+    /**
+     * Redirect is "loopback" (the default) or "edzet".
+     */
+    "redirect"?: string;
+    "extraParams"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * OAuthResult is the outcome of a sign-in. Token holds the provider's token
+ * response when TokenURL was given; otherwise the plugin exchanges Code
+ * itself with CodeVerifier and RedirectURI.
+ */
+export interface OAuthResult {
+    "code"?: string;
+    "state": string;
+    "codeVerifier"?: string;
+    "redirectUri": string;
+    "token"?: { [_ in string]?: any } | null;
+}
+
+/**
  * Plugin describes one registered plugin. Manifest fields are refreshed from
  * disk whenever the registry is listed so a linked local folder stays current.
  */
@@ -159,7 +195,7 @@ export interface SettingField {
     "description"?: string;
 
     /**
-     * "string" | "boolean" | "number" | "select" | "color" | "multiline"
+     * "string" | "boolean" | "number" | "select" | "color" | "multiline" | "secret"
      */
     "type": string;
     "default"?: any;
