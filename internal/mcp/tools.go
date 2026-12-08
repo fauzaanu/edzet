@@ -11,6 +11,7 @@ import (
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
+	"edzet/internal/updater"
 	"edzet/internal/vault"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -68,6 +69,14 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		DefaultStyleID *string `json:"defaultStyleId,omitempty"`
 	}) (model.Project, error) {
 		return patch(ctx, req, in.VersionedID, w.GetProject, w.UpdateProject)
+	})
+
+	// updates: installing stays with the person at the desktop.
+	tool(cat, "updates", "get_update_status", "Get the running Edzet version, update state, auto-check preference and the last release check. Never downloads or installs.", func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (updater.Status, error) {
+		return w.GetUpdateStatus(ctx)
+	})
+	tool(cat, "updates", "check_updates", "Check Edzet's official GitHub releases for a newer version. Never downloads or installs; the person installs from Settings > Updates.", func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (updater.CheckResult, error) {
+		return w.CheckForUpdates(ctx), nil
 	})
 
 	// folders

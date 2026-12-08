@@ -109,3 +109,22 @@ jobs:
           name: Edzet-linux-${{ matrix.arch }}
           path: release/Edzet-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Edzet-*
+          path: release
+          merge-multiple: true
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh build/ci/jobs.sh release

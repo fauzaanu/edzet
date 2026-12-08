@@ -6,6 +6,8 @@
 #   frontend        npm ci, svelte-check, node tests, vite build
 #   macos           headless Go tests and the Apple Silicon app bundle
 #   linux           Go tests and the cgo GTK3 package for EDZET_LINUX_ARCHES
+#   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
+#                   the packages in release/
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -33,8 +35,21 @@ linux)
     go test ./internal/...
     EDZET_LINUX_BACKEND=cgo-gtk3 sh build/linux/package.sh
     ;;
+release)
+    tag=${GITHUB_REF_NAME:?release runs on a tag}
+    if [ "$tag" != "v$(cat internal/version/VERSION)" ]; then
+        echo "Tag $tag does not match internal/version/VERSION." >&2
+        exit 1
+    fi
+    # The in-app updater downloads these names and checks these sums.
+    (cd release && sha256sum Edzet-macos-arm64.zip Edzet-linux-amd64.tar.gz Edzet-linux-arm64.tar.gz >SHA256SUMS.txt)
+    # Drafted first, so the release is only public once every file is on it.
+    gh release create "$tag" --verify-tag --draft --title "Edzet ${tag#v}" --generate-notes \
+        release/Edzet-macos-arm64.zip release/Edzet-linux-amd64.tar.gz release/Edzet-linux-arm64.tar.gz release/SHA256SUMS.txt
+    gh release edit "$tag" --draft=false
+    ;;
 *)
-    echo "usage: $0 frontend|macos|linux" >&2
+    echo "usage: $0 frontend|macos|linux|release" >&2
     exit 2
     ;;
 esac

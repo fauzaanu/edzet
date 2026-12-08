@@ -10,6 +10,7 @@ const defaults = {
   [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingTheme]: 'light',
   [SettingKey.SettingDefaultHarness]: 'codex',
+  [SettingKey.SettingAutoCheckUpdates]: true,
 }
 export type Preferences = typeof defaults
 

@@ -14,6 +14,8 @@
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
+  import UpdateButton from '../updater/UpdateButton.svelte'
+  import { updates } from '../updater/updates.svelte'
   import SnapshotPreview from './SnapshotPreview.svelte'
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
@@ -195,6 +197,7 @@
   </nav>
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
+      <UpdateButton {updates} />
       {#if active && htmlDesign.enabled}
         <button class="ghost labelled" type="button" aria-pressed={htmlView}
           title={t('htmlDesignPreview')} aria-label={t('htmlDesignPreview')} disabled={studio.switching} onclick={ontogglehtml}>

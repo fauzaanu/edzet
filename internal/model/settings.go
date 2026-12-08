@@ -14,6 +14,8 @@ const (
 	SettingPhoneticTyping SettingKey = "phoneticTyping"
 	SettingTheme          SettingKey = "theme"
 	SettingDefaultHarness SettingKey = "defaultHarness"
+	// SettingAutoCheckUpdates checks for a new release shortly after start.
+	SettingAutoCheckUpdates SettingKey = "autoCheckUpdates"
 )
 
 type Setting struct {

@@ -32,8 +32,9 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
     export/                         # HTML, Markdown, DOCX, PDF (Markdown & designed), print
     plugins/                        # Plugins 2.0 registry, bundled starters (incl. default-on html-design), GitHub/local/AI-built plugins, tool bridge
     skills/                         # Agent Skills (SKILL.md / skills.md), 5 bundled defaults, user/vault discovery
-    desktop/                        # Wails v3 services (workspace, writing, library, exports, ai, plugins, skills)
-    mcp/                            # Streamable HTTP loopback, stdio transport, Search Mode + ?mode=full/--full 62-tool catalog
+    updater/                        # self-update from the official GitHub releases: SemVer, URL policy, checksums, safe unpack, swap and rollback
+    desktop/                        # Wails v3 services (workspace, writing, library, exports, ai, plugins, skills, updates)
+    mcp/                            # Streamable HTTP loopback, stdio transport, Search Mode + ?mode=full/--full 65-tool catalog
     ai/                             # runner, model discovery, codex, claude, antigravity ACP, openrouter, redaction, minimal prompts
   frontend/
     assets.go                       # embed the production dist directory
@@ -60,6 +61,7 @@ Use Go 1.26.2, Wails v3.1.0, modernc.org/sqlite, MCP Go SDK, Svelte 5.59.2, Vite
         ai/{presence,modelPicker,providers,quota}.ts   # AI presence targets from tool calls; grouped models and Thinking Levels
         plugins/{core.svelte.ts,runtime.svelte.ts,hooks.ts,editorBridge.ts,types.ts}
         htmlDesign/{HTMLDesign.svelte,feature.svelte.ts}   # HTML Design plugin UI, gated on the html-design plugin
+        updater/{UpdateSettings,UpdateModal,UpdateButton}.svelte  # plus store and rules; api/updates.ts binds it
   release/Edzet.app              # verified local macOS app bundle (gitignored)
 ```
 
@@ -84,7 +86,7 @@ Default workspace data location is `~/Library/Application Support/Edzet/`, with 
 | `style_profiles` | `id PK, project_id FK nullable, name, register CHECK(highest,formal,ordinary,literary), instructions, version, created_at, updated_at, deleted_at nullable`. Deleting a style safely clears active project/document assignments. |
 | `templates` | `id PK, project_id FK nullable, name, kind, content_json, version, created_at, updated_at, deleted_at nullable`. |
 | `revisions` | `id PK, document_id FK, version, label, source CHECK(user,ai,mcp,restore), snapshot_json, created_at`. Immutable ordered history; restore snapshots current content first. |
-| `settings` | `key PK, value_json, version, updated_at`. Allowlisted non-secret keys: `fontFamily`, `uiFontFamily`, `customFonts`, `fontSize`, `lineHeight`, `phoneticTyping` (read compatibility), `theme`, `defaultHarness`. |
+| `settings` | `key PK, value_json, version, updated_at`. Allowlisted non-secret keys: `fontFamily`, `uiFontFamily`, `customFonts`, `fontSize`, `lineHeight`, `phoneticTyping` (read compatibility), `theme`, `defaultHarness`, `autoCheckUpdates`. |
 | `ai_usage` | Local run log per harness, kept for compatibility. Not shown in the UI: quota left comes from the CLIs. |
 | `vault_entries` | Tracks vault file/folder paths, keys and content hashes for conflict-safe synchronization. |
 
@@ -94,7 +96,7 @@ Use optimistic versions on editable rows. Publish one `workspace:changed` event 
 
 ## Desktop bindings and exports
 
-Register the following 7 Wails services in `internal/desktop` using `application.NewService` (83 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
+Register the following 8 Wails services in `internal/desktop` using `application.NewService` (91 methods total). Use stable error codes for validation, not found, version conflict, authorization, busy and unavailable.
 
 | Service | Binding methods |
 | --- | --- |
@@ -105,6 +107,7 @@ Register the following 7 Wails services in `internal/desktop` using `application
 | `AIService` | `ListHarnesses, ListModels, HasOpenRouterKey, SetOpenRouterKey, GetUsage, PickChatAttachments, StageChatAttachmentBytes, StartChat, StartInlineAction, CancelRun, GetRun, ApplyInlineAction` |
 | `PluginService` | `ListPlugins, InstallPluginFromGitHub, AddLocalPlugin, SetPluginEnabled, UpdatePlugin, RemovePlugin, GetPluginSettings, SetPluginSettings, SyncPluginTools, ResolvePluginToolCall` |
 | `SkillsService` | `ListSkills, GetSkill, ToggleSkill, CreateSkill, UpdateSkill, DeleteSkill, ReloadSkills` |
+| `UpdateService` | `CheckForUpdates, GetUpdateStatus, DownloadAndInstallUpdate, CancelUpdateDownload, RestartToApplyUpdate` |
 
 Export from a consistent saved document snapshot. Escape HTML and apply `dir="auto"` / directional metadata as applicable. Support Markdown, HTML, DOCX, PDF and native print. While the `html-design` plugin is enabled, HTML exports use the saved publication CSS and the designed PDF format (`html_pdf`) is available. While it is off, `html_pdf`, `PreviewHTML` and the `design_html` inline action are refused and HTML exports ignore the saved design, which stays stored. Keep print dialogs in desktop only. MCP exports return bounded inline content or a relative artifact in an Edzet-owned export directory, rejecting traversal, symlinks and unsafe overwrites.
 
@@ -116,7 +119,7 @@ Use an exclusive workspace owner lease. When the desktop owns the DB, `edzet mcp
 
 All tool names begin with `edzet_`. Both loopback HTTP and `edzet mcp` stdio default to Cloudflare-style **MCP Tool Search Mode**, exposing only `edzet_search_tools` (category directory, keyword/category/exact-name lookup returning full JSON input schemas on demand, including live dynamic plugin tools) and `edzet_call_tool` (permission-checked, schema-validated execution emitting the resolved inner `edzet_*` tool name to chat activity). External clients can opt out to the flat catalog via `?mode=full` on HTTP or `edzet mcp --full` on stdio.
 
-The full catalog spans **63 static tools** across 13 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools), plus dynamic plugin tools and a run-scoped `edzet_read_attachment` tool when chat runs carry staged attachments.
+The full catalog spans **65 static tools** across 14 categories (the 2 HTML Design tools exist only while the `html-design` plugin is enabled) (read-only runs expose only `get_*`, `list_*`, `read_*` and `search_*` tools and `check_updates`), plus dynamic plugin tools and a run-scoped `edzet_read_attachment` tool when chat runs carry staged attachments.
 
 | Category | Count | Tool suffixes |
 | --- | --- | --- |
@@ -131,6 +134,7 @@ The full catalog spans **63 static tools** across 13 categories (the 2 HTML Desi
 | HTML Design (plugin-gated) | 2 | `get_document_design`, `update_document_design` (document tools no longer take `htmlCss`) |
 | Plugins 2.0 | 10 + dynamic | `list_plugins`, `get_plugin`, `read_plugin_file`, `create_plugin`, `update_plugin_file`, `enable_plugin`, `disable_plugin`, `reload_plugins`, `list_plugin_tools`, `call_plugin_tool` (plus live dynamic `edzet_plugin_<id>__<tool>` tools in Search Mode) |
 | Agent Skills | 7 | `list_skills`, `read_skill`, `read_skill_file`, `create_skill`, `update_skill`, `delete_skill`, `toggle_skill` |
+| Updates (read-only) | 2 | `get_update_status`, `check_updates` (never download or install) |
 | Run-scoped chat attachment | +1 dynamic | `read_attachment` (registered only on per-run HTTP MCP servers with attached files) |
 
 `edzet_batch` executes 1–64 ordered typed domain commands atomically (`update_project`, `create_folder`, `update_folder`, `delete_folder`, `move_folder`, `reorder_folders`, `create_document`, `update_document`, `delete_document`, `duplicate_document`, `move_document`, `reorder_documents`, `create_snapshot`, `restore_revision`, `create_template`, `update_template`, `delete_template`, `apply_template`, `create_style`, `update_style`, `delete_style`, `update_settings`) and rolls back all DB and vault file writes on failure.
@@ -150,6 +154,10 @@ The full catalog spans **63 static tools** across 13 categories (the 2 HTML Desi
 - **Agent Skills (`SKILL.md` / `skills.md`) & Minimal Prompts:** 3-tier progressive disclosure in `internal/skills/` with 5 bundled toggleable default skills (`writing-assistant`, `dhivehi-thaana`, `document-designer`, `plugin-builder`, `workspace-organizer`; `document-designer` is hidden while the `html-design` plugin is off), writable user skills (`<appData>/skills/`), and read-only vault skills (`<vaultRoot>/.edzet/skills/`), with `os.Root`-confined `references/` and `assets/`. Disabled states persist in `skills-state.json`. Hardcoded chat and inline prompts stay bare-bones, injecting only Level-1 `name: description` lines for enabled skills.
 - **Plugins 2.0:** Plugins Studio (`PluginsView.svelte`), 5 bundled starter plugins (HTML Design starts enabled; the rest start disabled), GitHub/local/AI-built plugins, lifecycle hooks (`hooks.ts`), editor/export/masthead/panel APIs (`runtime.svelte.ts`), and bidirectional MCP tool execution (`SyncPluginTools` / `ResolvePluginToolCall`).
 - **Frontend UI:** Persistent Svelte 5 shell with compact single-row masthead, dockable Files and Outline panels (Files shows each opened folder as a card in the order added, persisted in the `openVaults` setting; only the active card is the open vault and lists every file, with subfolder files slightly indented, while the others stay collapsed with a file count; clicking one switches the single active vault after saving edits, and removing a card never deletes files), live Markdown/Thaana editor (`ThaanaEditor.svelte`), HTML Design view (`htmlDesign/`, shown only while the `html-design` plugin is enabled), resizable full-height right Chat sidebar with the composer pinned at its foot (overlaying the workspace in narrow windows; persisting latest 50 messages and per-harness `SessionID`/model), inline actions through the margin-line slip (`editor/InlineSlip.svelte`: a margin mark per block that moves beside a selection, opened by the mark, `Cmd/Ctrl+K` or `/` on an empty line; ask line with filter, free instruction and Again; register dial; live Thinking with Stop; in-page diff with per-change keep or revert, or an editable preview; errors that keep the instruction and offer Retry or another AI; apply only on confirmation against the reviewed revision; no focus box around document text), revision preview modal (`SnapshotPreview.svelte`), style CRUD with safe delete fallback, template CRUD (save from document, edit, delete), and Settings modal (theme, synced `uiFontFamily`, editor typography, custom fonts, vault Media management, and Agent Skills toggle/editor UI).
+
+## Self-update
+
+`internal/updater` follows `fauzaanu/edzet` releases; design notes are in `agentdocs/updater/design.md`. A `v*` tag push builds the packages and `build/ci/jobs.sh release` publishes them with `SHA256SUMS.txt`. Asset names are `Edzet-macos-arm64.zip`, `Edzet-linux-{amd64,arm64}.tar.gz` and, when published by hand, `Edzet-windows-{amd64,arm64}.zip`. `DownloadAndInstallUpdate` returns once the download starts; `updater:progress` events (`stage`, `downloadedBytes`, `totalBytes`, `percent`) follow it.
 
 ## Verification gate (strictly headless)
 

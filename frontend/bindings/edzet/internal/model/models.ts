@@ -313,6 +313,11 @@ export enum SettingKey {
     SettingPhoneticTyping = "phoneticTyping",
     SettingTheme = "theme",
     SettingDefaultHarness = "defaultHarness",
+
+    /**
+     * SettingAutoCheckUpdates checks for a new release shortly after start.
+     */
+    SettingAutoCheckUpdates = "autoCheckUpdates",
 };
 
 export interface SettingUpdate {

@@ -290,7 +290,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	}
 
 	settings := must[[]model.Setting](t)(w.GetSettings(ctx))
-	if len(settings) != 8 {
+	if len(settings) != 9 {
 		t.Fatal(settings)
 	}
 	_, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingFontSize, Value: json.RawMessage(`22`)}, {Key: "token", Value: json.RawMessage(`"private"`)}})

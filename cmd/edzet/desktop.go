@@ -27,6 +27,7 @@ import (
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
 	"edzet/internal/store"
+	"edzet/internal/updater"
 	"edzet/internal/vault"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -43,6 +44,7 @@ func init() {
 	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
 	application.RegisterEvent[plugins.ToolCallEvent](plugins.ToolCall)
 	application.RegisterEvent[skills.ChangedEvent](skills.Changed)
+	application.RegisterEvent[updater.Progress](updater.ProgressEvent)
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -97,6 +99,13 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	updates := updater.New(updater.Options{Progress: func(progress updater.Progress) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(updater.ProgressEvent, progress)
+		}
+	}})
+	domain.SetUpdater(updates)
+	go updates.CleanUp()
 	exports := app.NewExports(domain, dir)
 	// Registry changes made over MCP reach the open webview through this event.
 	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
@@ -145,6 +154,7 @@ func runDesktop() error {
 	watchCtx, stopWatching := context.WithCancel(context.Background())
 	watchDone := make(chan struct{})
 	closeWorkspace := sync.OnceFunc(func() {
+		updates.Close()
 		stopWatching()
 		<-watchDone
 		runner.Close()
@@ -181,6 +191,7 @@ func runDesktop() error {
 					AttachToWindow(window).PromptForSingleSelection()
 			})),
 			application.NewService(desktop.NewSkillsService(skillsManager)),
+			application.NewService(desktop.NewUpdateService(domain, func() { desktopApp.Quit() })),
 			application.NewService(desktop.NewExportService(exports, func(filename string, format export.FormatInfo) (string, error) {
 				return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()

@@ -8,6 +8,7 @@ import (
 
 	"edzet/internal/model"
 	"edzet/internal/store"
+	"edzet/internal/updater"
 )
 
 const WorkspaceChanged = "workspace:changed"
@@ -40,6 +41,9 @@ type Workspace struct {
 	files          *fileChanges
 	// htmlDesign reports whether the HTML Design plugin is on. See design.go.
 	htmlDesign func() bool
+	// updater installs new releases. See updates.go.
+	updater     *updater.Updater
+	updaterOnce sync.Once
 	// snapshot is the vault as the last sync found it, guarded by vaultMu.
 	// changes counts published workspace changes, and vaultSyncs the sync
 	// transactions the background scan ran. See vault_scan.go.

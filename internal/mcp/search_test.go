@@ -86,7 +86,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{}`), &dirRes); err != nil {
 		t.Fatal(err)
 	}
-	if dirRes.Mode != "directory" || len(dirRes.Categories) != 13 || dirRes.TotalTools != len(fullCat) {
+	if dirRes.Mode != "directory" || len(dirRes.Categories) != 14 || dirRes.TotalTools != len(fullCat) {
 		t.Fatalf("directory result = %+v (full=%d)", dirRes, len(fullCat))
 	}
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import {
-    ChevronLeft, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
+    ChevronLeft, CircleArrowUp, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
     Sparkles, Sun, Trash2, Type, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -12,6 +12,8 @@
   import { encodeMediaPath } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import UpdateSettings from '../updater/UpdateSettings.svelte'
+  import { updates } from '../updater/updates.svelte'
   import { t, type Message } from '../i18n.svelte'
 
   const sections = [
@@ -20,6 +22,7 @@
     { id: 'fonts', label: 'Fonts', icon: Type },
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'skills', label: 'Skills', icon: Sparkles },
+    { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   ] as const
   type Section = (typeof sections)[number]['id']
 
@@ -599,6 +602,12 @@
           </ul>
         {/if}
         {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
+      </section>
+    {:else if section === 'updates'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Updates')}
+        <UpdateSettings {updates} autoCheck={settings.appearance.autoCheckUpdates} saving={settings.saving}
+          ontoggle={value => void settings.save({ autoCheckUpdates: value })} />
       </section>
     {:else}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>

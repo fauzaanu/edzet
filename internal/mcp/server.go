@@ -46,6 +46,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "batch", Description: "atomic multi-command transactions"},
 	{Name: "plugins", Description: "Plugins 2.0 and live plugin tools"},
 	{Name: "skills", Description: "Agent Skills (SKILL.md / skills.md) discovery and management"},
+	{Name: "updates", Description: "Edzet version and available releases (read-only)"},
 	{Name: "attachments", Description: "run-scoped chat attachments"},
 }
 
@@ -140,7 +141,8 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 }
 
 func readTool(name string) bool {
-	return strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
+	// check_updates only reads the official release list.
+	return name == "check_updates" || strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
 }
 
 func domainError(err error) error {

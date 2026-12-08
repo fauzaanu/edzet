@@ -32,6 +32,8 @@
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
+  import UpdateModal from './lib/updater/UpdateModal.svelte'
+  import { updates } from './lib/updater/updates.svelte'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let htmlView = $state(false)
@@ -145,7 +147,9 @@
     const disconnectAI = assistant.connect()
     void assistant.detect()
     const disconnectPlugins = plugins.start()
+    const disconnectUpdates = updates.start()
     return () => {
+      disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
       disconnectPlugins()
       disconnectAI()
@@ -426,6 +430,8 @@
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
 
   <ContextMenu />
+
+  {#if updates.modalOpen}<UpdateModal {updates} />{/if}
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
