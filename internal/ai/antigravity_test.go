@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -39,6 +40,9 @@ func tempHome(t *testing.T) string {
 
 func fakeACPBinary(t *testing.T, name, scenario string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake CLI")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

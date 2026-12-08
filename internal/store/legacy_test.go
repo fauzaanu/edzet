@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,7 +31,12 @@ func TestDefaultDirectoryKeepsEarlierWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.UpdateSetting(t.Context(), "vaultPath", []byte(`"/writing"`), 0); err != nil {
+	defer first.Close()
+	wantVault, err := json.Marshal(filepath.Join(home, "writing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.UpdateSetting(t.Context(), "vaultPath", wantVault, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Close(); err != nil {
@@ -50,7 +56,7 @@ func TestDefaultDirectoryKeepsEarlierWorkspace(t *testing.T) {
 	}
 	defer again.Close()
 	saved, err := again.GetSetting(t.Context(), "vaultPath")
-	if err != nil || string(saved.Value) != `"/writing"` {
+	if err != nil || string(saved.Value) != string(wantVault) {
 		t.Fatalf("saved setting = %s, %v", saved.Value, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "openrouter.key")); err != nil {

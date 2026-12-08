@@ -747,7 +747,7 @@ func TestDevelopmentBuildsAreNeverReplaced(t *testing.T) {
 			t.Errorf("%s %s would be replaced: %+v", c.goos, c.path, found)
 		}
 	}
-	if found, err := locate("/Applications/Edzet.app/Contents/MacOS/edzet", "darwin"); err != nil || found.path != "/Applications/Edzet.app" || !found.bundle {
+	if found, err := locate("/Applications/Edzet.app/Contents/MacOS/edzet", "darwin"); err != nil || filepath.ToSlash(found.path) != "/Applications/Edzet.app" || !found.bundle {
 		t.Fatal(found, err)
 	}
 	f := newFixture(t, "darwin", appZip(t, bundleID, "0.2.0", "new"))

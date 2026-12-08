@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -59,18 +60,20 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
 		t.Fatalf("max open connections = %d", got)
 	}
-	for path, mode := range map[string]os.FileMode{
-		dir:                                    0700,
-		filepath.Join(dir, "workspace.sqlite"): 0600,
-		filepath.Join(dir, "workspace.sqlite-wal"): 0600,
-		filepath.Join(dir, "workspace.sqlite-shm"): 0600,
-	} {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode().Perm(); got != mode {
-			t.Fatalf("%s mode = %o, want %o", path, got, mode)
+	if runtime.GOOS != "windows" {
+		for path, mode := range map[string]os.FileMode{
+			dir:                                    0700,
+			filepath.Join(dir, "workspace.sqlite"): 0600,
+			filepath.Join(dir, "workspace.sqlite-wal"): 0600,
+			filepath.Join(dir, "workspace.sqlite-shm"): 0600,
+		} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != mode {
+				t.Fatalf("%s mode = %o, want %o", path, got, mode)
+			}
 		}
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO folders (id, project_id, name, position, version, created_at, updated_at)

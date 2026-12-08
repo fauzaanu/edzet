@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -147,7 +148,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	stat, err := os.Stat(filepath.Join(dir, "workspace-owner.json"))
-	if err != nil || stat.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && stat.Mode().Perm() != 0600) {
 		t.Fatalf("unsafe descriptor permissions: %v", err)
 	}
 	if _, err := app.AcquireOwner(dir); !errors.Is(err, model.ErrBusy) {

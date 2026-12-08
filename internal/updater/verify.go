@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -92,7 +93,7 @@ func (u *Updater) checkExecutable(file string) error {
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return errors.New("the download has no Edzet executable")
 	}
-	if u.goos != "windows" && info.Mode()&0o111 == 0 {
+	if u.goos != "windows" && runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		return errors.New("the downloaded Edzet is not executable")
 	}
 	return u.binary(file)

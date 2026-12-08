@@ -96,7 +96,7 @@ func TestClaudeQuotaPersistsAcrossRestarts(t *testing.T) {
 	observed := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
 	r.saveClaudeQuota([]QuotaWindow{{Period: "5h", LeftPercent: 30, ResetAt: "2026-12-07T22:00:00Z"}, {Period: "7d", LeftPercent: 70, ResetAt: "2026-12-12T00:00:00Z"}}, observed)
 	info, err := os.Stat(filepath.Join(dir, claudeQuotaFile))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("quota file = %v, %v", info, err)
 	}
 	entry := HarnessUsage{}
@@ -125,6 +125,9 @@ func TestClaudePlanAllowlist(t *testing.T) {
 // fakeQuotaCLIs installs fake codex, claude and agy that log each invocation.
 func fakeQuotaCLIs(t *testing.T) (log string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake CLI")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("uses shell scripts")
 	}

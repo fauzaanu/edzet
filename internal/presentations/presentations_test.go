@@ -62,7 +62,7 @@ func TestGoldenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body != string(want) {
+	if body != strings.ReplaceAll(string(want), "\r\n", "\n") {
 		t.Fatalf("serialized deck differs from golden file:\n%s", body)
 	}
 	deck, err := Parse(body)

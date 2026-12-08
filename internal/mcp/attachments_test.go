@@ -27,7 +27,11 @@ func TestRunScopedReadAttachment(t *testing.T) {
 	}
 	defer loop.Close()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	fakeName, fakeScript := "codex", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		fakeName, fakeScript = "codex.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, fakeName), []byte(fakeScript), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)

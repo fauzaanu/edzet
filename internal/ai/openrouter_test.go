@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -56,7 +57,7 @@ func TestOpenRouterKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 || !runner.HasOpenRouterKey() || !available() {
+	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) || !runner.HasOpenRouterKey() || !available() {
 		t.Fatal("saved key missing or not owner-only")
 	}
 	if data, err := os.ReadFile(keyPath); err != nil || string(data) != openRouterTestKey {
@@ -65,11 +66,13 @@ func TestOpenRouterKey(t *testing.T) {
 	if err := runner.SetOpenRouterKey(openRouterTestKey + "\r\nextra"); err == nil || strings.Contains(err.Error(), openRouterTestKey) {
 		t.Fatal("unsafe key validation result")
 	}
-	if err := os.Chmod(keyPath, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if runner.HasOpenRouterKey() {
-		t.Fatal("accepted an insecure key file")
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(keyPath, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if runner.HasOpenRouterKey() {
+			t.Fatal("accepted an insecure key file")
+		}
 	}
 	if err := runner.SetOpenRouterKey(""); err != nil {
 		t.Fatal(err)

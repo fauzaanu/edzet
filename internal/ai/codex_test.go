@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,9 @@ import (
 // TestCodexAppServerProcess with the scenario. Prepend it to PATH.
 func fakeCodexDir(t *testing.T, scenario string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake CLI")
+	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

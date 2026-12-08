@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -161,7 +162,7 @@ func TestCreatedPluginsStayInsideTheManagedFolder(t *testing.T) {
 	if manifest, err := ReadManifest(folder); err != nil || manifest.ID != "word-goal" || manifest.Author != "AI chat" {
 		t.Fatalf("written manifest: %+v, %v", manifest, err)
 	}
-	if info, err := os.Stat(folder); err != nil || info.Mode().Perm() != 0700 {
+	if info, err := os.Stat(folder); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {
 		t.Fatalf("plugin folder permissions: %v, %v", info, err)
 	}
 	detail, err := manager.Inspect("word-goal")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestAttachmentPointerValidation(t *testing.T) {
 	if pointer.Path == source || pointer.Name != "report.txt" || pointer.Kind != "document" {
 		t.Fatalf("invalid staged pointer: %+v", pointer)
 	}
-	if info, err := os.Stat(pointer.Path); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(pointer.Path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("staged file permissions: %v, %v", info, err)
 	}
 	files, err := runner.resolveAttachments([]ChatAttachment{pointer})

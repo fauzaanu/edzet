@@ -29,7 +29,8 @@ type target struct {
 func locate(executable, goos string) (target, error) {
 	dev := errors.New("this is a development or unpackaged build, so Edzet will not replace it; download releases from " + ReleasesPage)
 	slashed := filepath.ToSlash(executable)
-	if executable == "" || !filepath.IsAbs(executable) || strings.Contains(slashed, "/go-build") ||
+	isAbs := filepath.IsAbs(executable) || (goos != "windows" && strings.HasPrefix(slashed, "/"))
+	if executable == "" || !isAbs || strings.Contains(slashed, "/go-build") ||
 		strings.Contains(slashed, "/build/bin/") {
 		return target{}, dev
 	}

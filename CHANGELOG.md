@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1
+
 **Upgrading:** this build upgrades the workspace database to schema 10. Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.
 
 - Presentations: a slide workspace with layouts, themes, speaker notes, a slide show, print and PDF, PowerPoint export and MCP tools. Printed slides use your chosen writing fonts.
@@ -9,7 +11,8 @@
 - Codex, Claude Code and Antigravity now run unrestricted: shell commands, file writes, network and your own MCP servers, plugins and skills, without approval prompts. Antigravity uses your own CLI profile, so earlier Antigravity chats may need a new chat.
 - Codex chat can generate images, which are saved into the vault.
 - Chat edits the open presentation or spreadsheet in place, locks it with an AI working · Stop control, glows the slide, sheet tab and canvas it touches, jumps to the slide or sheet it writes, and opens a deck, workbook or document it creates (or offers it when you have unsaved edits).
-- Edzet can update itself from its official GitHub releases: Settings > Updates, a quiet check at start (can be turned off), verified downloads and rollback. Tag builds publish a release with `SHA256SUMS.txt`.
+- Edzet can update itself from its official GitHub releases: Settings > Updates, a quiet check at start (can be turned off), verified downloads and rollback. Automated multi-platform releases publish macOS, Linux and Windows installers with `SHA256SUMS.txt`.
+- Fixed Windows CI test compatibility (line endings, path separators, SQLite cleanup, and POSIX permission/script guards).
 
 ## 0.1.0
 

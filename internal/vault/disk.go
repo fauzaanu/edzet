@@ -251,7 +251,7 @@ func (d *Disk) Scan() ([]Entry, error) {
 		}
 		var documents []Entry
 		for _, file := range files {
-			documents, err = d.scanDocument(documents, filepath.Join(name, file.Name()), file)
+			documents, err = d.scanDocument(documents, filepath.ToSlash(filepath.Join(name, file.Name())), file)
 			if err != nil {
 				return nil, err
 			}

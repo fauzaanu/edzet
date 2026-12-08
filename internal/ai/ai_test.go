@@ -7,6 +7,7 @@ import (
 
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestHarnessFullAccess(t *testing.T) {
 	}
 	path := filepath.Join(dir, "mcp.json")
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("unsafe MCP config permissions: %v", err)
 	}
 	data, err := os.ReadFile(path)

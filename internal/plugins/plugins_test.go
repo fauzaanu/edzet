@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -272,7 +273,7 @@ func TestRegistryAndSettingsPersist(t *testing.T) {
 		t.Fatalf("set settings of unknown plugin: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(manager.dir, registryName))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("registry permissions: %v, %v", info, err)
 	}
 
@@ -497,7 +498,7 @@ func TestGitHubInstallUpdateRemove(t *testing.T) {
 	if !reflect.DeepEqual(requested, []string{"acme/hello"}) {
 		t.Fatalf("clone source: %v", requested)
 	}
-	if got, err := os.ReadFile(filepath.Join(managed, "index.js")); err != nil || string(got) != "export const version = 1\n" {
+	if got, err := os.ReadFile(filepath.Join(managed, "index.js")); err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != "export const version = 1\n" {
 		t.Fatalf("cloned entry: %q, %v", got, err)
 	}
 	if shallow, err := os.Stat(filepath.Join(managed, ".git", "shallow")); err != nil || shallow.IsDir() {
@@ -519,7 +520,7 @@ func TestGitHubInstallUpdateRemove(t *testing.T) {
 	if updated.Version != "2.0.0" || updated.Commit != second || updated.Revision != plugin.Revision+1 || updated.Path != managed {
 		t.Fatalf("updated plugin: %+v", updated)
 	}
-	if got, _ := os.ReadFile(filepath.Join(managed, "index.js")); string(got) != "export const version = 2\n" {
+	if got, _ := os.ReadFile(filepath.Join(managed, "index.js")); strings.ReplaceAll(string(got), "\r\n", "\n") != "export const version = 2\n" {
 		t.Fatalf("updated entry: %q", got)
 	}
 
