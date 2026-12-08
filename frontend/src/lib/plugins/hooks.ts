@@ -32,7 +32,64 @@ export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
   'editor:drop', 'markdown:beforeRender', 'markdown:afterRender', 'html:css', 'export:before', 'export:after',
   'media:beforeImport', 'media:afterImport', 'theme:change', 'ai:prompt', 'ai:response', 'ai:runStart', 'ai:toolCall',
   'ai:chatResponse', 'ai:runEnd',
+  // Fired from the typed changes of workspace:changed, for any document of the open vault, open or not.
+  'document:update', 'document:rename', 'document:move', 'document:metaChange', 'folder:change', 'media:change',
+  'vault:change', 'mode:change',
 ])
+
+/** One typed change of the open vault, as Go reports it in workspace:changed. */
+export interface VaultDelta {
+  /**
+   * doc_create, doc_update, doc_delete, doc_rename, doc_move, doc_meta,
+   * folder_change, media_change, vault_open or vault_close.
+   */
+  kind: string
+  /** The document or folder id, the media path, or the project id for vault_open and vault_close. */
+  id: string
+  /** Folder ids are '' for the vault root. */
+  oldFolderId?: string
+  newFolderId?: string
+  /** Document titles, or folder names for folder_change. */
+  oldTitle?: string
+  newTitle?: string
+  /** The meta.<namespace> maps a doc_meta change touched. */
+  namespaces?: string[] | null
+}
+
+const deltaHooks: Record<string, string | undefined> = {
+  doc_update: 'document:update', doc_rename: 'document:rename', doc_move: 'document:move', doc_meta: 'document:metaChange',
+  folder_change: 'folder:change', media_change: 'media:change',
+}
+
+/**
+ * Fires the change hooks for one workspace:changed event: one hook per typed
+ * change, then vault:change with all of them. Documents need not be open:
+ * an edit by AI, MCP or another app on disk is announced the same way.
+ * document:create, document:delete, vault:open and vault:close stay with the
+ * workspace store, which fires them with the full document or vault.
+ */
+export function dispatchVaultDeltas(hooks: Hooks, event: { operation?: string; changes?: readonly VaultDelta[] | null }): Promise<void>[] {
+  const changes = (event.changes ?? []).filter(change => change && typeof change.kind === 'string')
+  if (!changes.length) return []
+  const fired: Promise<void>[] = []
+  for (const change of changes) {
+    const name = deltaHooks[change.kind]
+    if (!name || !hooks.hasAction(name)) continue
+    const folders = { oldFolderId: change.oldFolderId || null, newFolderId: change.newFolderId || null }
+    const titles = { oldTitle: change.oldTitle ?? '', newTitle: change.newTitle ?? '' }
+    const payload = change.kind === 'media_change' ? { path: change.id }
+      : change.kind === 'folder_change' ? { id: change.id, oldName: titles.oldTitle, newName: titles.newTitle,
+        change: !titles.oldTitle ? 'create' : !titles.newTitle ? 'delete' : 'rename' }
+      : change.kind === 'doc_meta' ? { id: change.id, title: titles.newTitle, folderId: folders.newFolderId, namespaces: [...(change.namespaces ?? [])] }
+      : change.kind === 'doc_update' ? { id: change.id, title: titles.newTitle, folderId: folders.newFolderId }
+      : { id: change.id, ...titles, ...folders }
+    fired.push(hooks.doAction(name, payload))
+  }
+  if (hooks.hasAction('vault:change')) {
+    fired.push(hooks.doAction('vault:change', { operation: event.operation ?? '', changes: changes.map(change => ({ ...change })) }))
+  }
+  return fired
+}
 
 export interface UnknownHook { owner: string; hook: string; kind: HookKind }
 

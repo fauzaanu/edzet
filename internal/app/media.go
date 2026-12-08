@@ -64,6 +64,7 @@ func (w *Workspace) importMedia(expectedVault string, copyFile func(*vault.Disk)
 		return "", invalid("could not import media. Check the file type, size and vault permissions.")
 	}
 	event := change("import_media")
+	event.media = path
 	event.project(project)
 	w.emit(event)
 	return path, nil
@@ -134,6 +135,7 @@ func (w *Workspace) DeleteMedia(ctx context.Context, path string, force bool) er
 		return invalid("could not delete media: %s", err.Error())
 	}
 	event := change("delete_media")
+	event.media = path
 	event.project(project)
 	w.emit(event)
 	return nil

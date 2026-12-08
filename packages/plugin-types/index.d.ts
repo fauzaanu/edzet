@@ -611,6 +611,137 @@ export interface PluginOAuthAPI {
 export interface PluginFolder { id: string; name: string; parentId: string | null }
 export interface PluginMedia { path: string; [key: string]: unknown }
 
+/** A [[target#heading|alias]] link in a document body. */
+export interface WikiLink {
+  target: string
+  heading?: string
+  alias?: string
+  /** True for ![[target]]. */
+  embed?: boolean
+  /** 1-based line of the body. */
+  line: number
+  /** Offset of the opening brackets in the body, as JavaScript strings index. */
+  offset: number
+  /** The linked document, absent while no document has that title. */
+  resolvedId?: string
+}
+
+export interface DocumentHeading { level: number; text: string; slug: string; line: number; offset: number }
+
+/** What the vault index knows about a document. It never carries the body. */
+export interface IndexedDocument {
+  id: string
+  folderId: string | null
+  kind: string
+  title: string
+  direction?: string
+  version: number
+  createdAt: string
+  updatedAt: string
+  /** Every meta.<namespace> map of the document's frontmatter. */
+  meta: Record<string, Record<string, unknown>>
+  /** Lowercased, without the leading #. */
+  tags: string[]
+  links: WikiLink[]
+  headings: DocumentHeading[]
+  openTasks: number
+  doneTasks: number
+}
+
+export interface Backlink { sourceId: string; sourceTitle: string; link: WikiLink }
+export interface UnresolvedLink { target: string; sourceIds: string[]; count: number }
+export interface GraphNode { id: string; title: string; kind: string; folderId: string | null }
+/** count is the number of links from source to target. */
+export interface GraphEdge { source: string; target: string; count: number }
+
+/** A Markdown task list item. offset is the position of its checkbox bracket. */
+export interface VaultTask {
+  documentId: string
+  documentTitle: string
+  folderId: string | null
+  line: number
+  offset: number
+  checked: boolean
+  text: string
+}
+
+export interface IndexFilter {
+  kind?: string | string[]
+  /** null lists documents in no folder. */
+  folderId?: string | null
+  tag?: string
+  /**
+   * "namespace.key" to the value it must equal, for example { "kanban.status": "doing" }.
+   * An array asks for any one of its values, null for the key to be absent, and a
+   * list in the document matches when it contains the value.
+   */
+  meta?: Record<string, unknown>
+  hasTask?: 'open' | 'done' | 'any'
+  /** Newest first for the dates. The default is updatedAt. */
+  sortBy?: 'updatedAt' | 'createdAt' | 'title'
+  limit?: number
+}
+
+/**
+ * The read-only index of the open vault, kept current as documents change in
+ * Edzet, through AI and MCP, and on disk. Needs "workspace:read".
+ */
+export interface PluginIndexAPI {
+  query(filter?: IndexFilter): Promise<IndexedDocument[]>
+  getDocument(id: string): Promise<IndexedDocument | null>
+  listFolders(): Promise<PluginFolder[]>
+  /** Needs "media:read". */
+  listMedia(): Promise<PluginMedia[]>
+}
+
+export interface PluginLinksAPI {
+  getOutgoing(documentId: string): Promise<WikiLink[]>
+  getBacklinks(documentId: string): Promise<Backlink[]>
+  getUnresolved(): Promise<UnresolvedLink[]>
+  getGraph(): Promise<{ nodes: GraphNode[]; edges: GraphEdge[] }>
+}
+
+export interface PluginTagsAPI {
+  list(): Promise<{ tag: string; count: number }[]>
+  documentsByTag(tag: string): Promise<IndexedDocument[]>
+}
+
+export interface PluginTasksAPI {
+  list(filter?: { documentId?: string; folderId?: string | null; completed?: boolean }): Promise<VaultTask[]>
+}
+
+export interface SearchProviderMatch {
+  /** Stable within the provider. Defaults to the match's position. */
+  id?: string
+  title: string
+  subtitle?: string
+  /** Opens this document when the match is picked, unless onSelect is given. */
+  documentId?: string
+  onSelect?(): void | Promise<void>
+}
+
+export interface SearchProvider {
+  id: string
+  /** Shown beside each of the provider's matches. */
+  label: string
+  icon?: string
+  /** signal aborts when the query changes or the palette closes. */
+  query(text: string, opts: { limit: number; signal: AbortSignal }): SearchProviderMatch[] | Promise<SearchProviderMatch[]>
+}
+
+export interface PluginSearchAPI {
+  /** Adds matches to the command palette. Needs "ui:chrome". */
+  registerProvider(provider: SearchProvider): Dispose
+}
+
+export interface SearchDocumentsOptions {
+  folderId?: string | null
+  kind?: string | string[]
+  /** Metadata predicates, as in IndexFilter.meta. */
+  meta?: Record<string, unknown>
+  limit?: number
+}
+
 export interface EdzetPluginAPI {
   plugin: { id: string; name: string; version: string; permissions: string[] }
   hooks: {
@@ -692,7 +823,8 @@ export interface EdzetPluginAPI {
     listFolders(): Promise<PluginFolder[]>
     createFolder(name: string): Promise<PluginFolder>
     renameFolder(id: string, name: string): Promise<PluginFolder>
-    searchDocuments(query: string, options?: { folderId?: string | null; limit?: number }): Promise<unknown[]>
+    /** With a kind or meta filter the query may be empty, listing what passes the filter. */
+    searchDocuments(query: string, options?: SearchDocumentsOptions): Promise<unknown[]>
     listRevisions(documentId: string): Promise<unknown[]>
     createRevision(documentId: string, label: string): Promise<unknown>
     listMedia(): Promise<PluginMedia[]>
@@ -704,6 +836,11 @@ export interface EdzetPluginAPI {
     listDocumentKinds(): Promise<DocumentKindDefinition[]>
     registerDocumentKind(kind: DocumentKindDefinition): Dispose
   }
+  index: PluginIndexAPI
+  links: PluginLinksAPI
+  tags: PluginTagsAPI
+  tasks: PluginTasksAPI
+  search: PluginSearchAPI
 }
 
 /** Every permission a plugin may declare. */

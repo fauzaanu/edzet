@@ -107,6 +107,14 @@ export function GetFolder(token: string, id: string): $CancellablePromise<model$
 }
 
 /**
+ * GetLinks answers one links question. what is "outgoing" or "backlinks" for
+ * one document, or "unresolved" or "graph" for the whole vault.
+ */
+export function GetLinks(token: string, what: string, documentID: string): $CancellablePromise<model$0.DocumentLinks> {
+    return $Call.ByID(358248475, token, what, documentID);
+}
+
+/**
  * GetSecret returns one secret of the calling plugin, or nil if it stored
  * none by that key. The plugin id comes from the session, so a plugin can
  * never name another plugin's secret.
@@ -121,6 +129,20 @@ export function GetSecret(token: string, key: string): $CancellablePromise<strin
  */
 export function GetSettings(token: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(318565527, token, scope);
+}
+
+/**
+ * GetTags lists every tag of the open vault with its document count.
+ */
+export function GetTags(token: string): $CancellablePromise<model$0.TagCount[] | null> {
+    return $Call.ByID(1387540411, token);
+}
+
+/**
+ * GetTasks lists the Markdown tasks of the open vault.
+ */
+export function GetTasks(token: string, query: model$0.TaskQuery): $CancellablePromise<model$0.VaultTask[] | null> {
+    return $Call.ByID(484123780, token, query);
 }
 
 export function HasSecret(token: string, key: string): $CancellablePromise<boolean> {
@@ -193,12 +215,23 @@ export function PatchSettings(token: string, patch: { [_ in string]?: any } | nu
     return $Call.ByID(4072145489, token, patch, scope);
 }
 
+/**
+ * QueryIndex lists the indexed documents of the open vault that pass a filter.
+ */
+export function QueryIndex(token: string, query: model$0.IndexQuery): $CancellablePromise<model$0.IndexedDocument[] | null> {
+    return $Call.ByID(634896014, token, query);
+}
+
 export function ResetSettings(token: string, scope: string): $CancellablePromise<void> {
     return $Call.ByID(2616377252, token, scope);
 }
 
-export function SearchDocuments(token: string, query: string, folderID: string | null, limit: number): $CancellablePromise<model$0.DocumentMatch[] | null> {
-    return $Call.ByID(3215723720, token, query, folderID, limit);
+/**
+ * SearchDocuments runs a full-text search of the open vault, narrowed by the
+ * filter's folder, document kinds and metadata predicates.
+ */
+export function SearchDocuments(token: string, query: string, filter: model$0.SearchFilter): $CancellablePromise<model$0.DocumentMatch[] | null> {
+    return $Call.ByID(3215723720, token, query, filter);
 }
 
 export function SetDocumentMeta(token: string, docID: string, data: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {

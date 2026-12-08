@@ -6,6 +6,15 @@
 import * as json$0 from "../../../encoding/json/models.js";
 
 /**
+ * Backlink is a link from another document to the one asked about.
+ */
+export interface Backlink {
+    "sourceId": string;
+    "sourceTitle": string;
+    "link": WikiLink;
+}
+
+/**
  * Command carries one typed mutation payload. Version is the expected version
  * for update operations whose payload has no version of its own. Delete and
  * duplicate operations name their row in Target.
@@ -56,6 +65,17 @@ export enum DocumentDirection {
     DirectionLTR = "ltr",
 };
 
+/**
+ * DocumentHeading is one ATX heading of a document body.
+ */
+export interface DocumentHeading {
+    "level": number;
+    "text": string;
+    "slug": string;
+    "line": number;
+    "offset": number;
+}
+
 export enum DocumentKind {
     /**
      * The Go zero value for the underlying type of the enum.
@@ -81,6 +101,16 @@ export enum DocumentKind {
      */
     DocumentSpreadsheet = "spreadsheet",
 };
+
+/**
+ * DocumentLinks answers one links question; only the asked part is filled.
+ */
+export interface DocumentLinks {
+    "outgoing": WikiLink[] | null;
+    "backlinks": Backlink[] | null;
+    "unresolved": UnresolvedLink[] | null;
+    "graph"?: LinkGraph | null;
+}
 
 /**
  * DocumentMatch is a compact search hit. Snippet holds body text around the
@@ -188,6 +218,64 @@ export interface FolderMove {
 }
 
 /**
+ * GraphEdge joins two documents. Count is how many links run from Source to
+ * Target.
+ */
+export interface GraphEdge {
+    "source": string;
+    "target": string;
+    "count": number;
+}
+
+export interface GraphNode {
+    "id": string;
+    "title": string;
+    "kind": string;
+    "folderId": string | null;
+}
+
+/**
+ * IndexQuery filters the vault index. Zero fields do not filter. FolderID
+ * limits to one folder and Root to documents in no folder. Meta maps
+ * "namespace.key" (or a deeper dotted path) to the value it must equal; a
+ * list value in the document matches when it contains the wanted value.
+ * HasTask is "open", "done" or "any". SortBy is "updatedAt" (the default,
+ * newest first), "createdAt" (newest first) or "title".
+ */
+export interface IndexQuery {
+    "ids"?: string[] | null;
+    "kinds"?: string[] | null;
+    "folderId"?: string | null;
+    "root"?: boolean;
+    "tag"?: string;
+    "meta"?: { [_ in string]?: any } | null;
+    "hasTask"?: string;
+    "sortBy"?: string;
+    "limit"?: number;
+}
+
+/**
+ * IndexedDocument is what the read-only vault index knows about a document.
+ * It never carries the body.
+ */
+export interface IndexedDocument {
+    "id": string;
+    "folderId": string | null;
+    "kind": string;
+    "title": string;
+    "direction"?: string;
+    "version": number;
+    "createdAt": string;
+    "updatedAt": string;
+    "meta": { [_ in string]?: { [_ in string]?: any } | null } | null;
+    "tags": string[] | null;
+    "links": WikiLink[] | null;
+    "headings": DocumentHeading[] | null;
+    "openTasks": number;
+    "doneTasks": number;
+}
+
+/**
  * LetterMetadata, StoryOutline and Section are legacy details kept inside
  * revisions, templates and fuse_details frontmatter so older files and
  * databases round-trip without data loss. They have no editing services.
@@ -211,6 +299,11 @@ export enum LetterVariant {
     LetterOfficial = "official",
     LetterPersonal = "personal",
 };
+
+export interface LinkGraph {
+    "nodes": GraphNode[] | null;
+    "edges": GraphEdge[] | null;
+}
 
 /**
  * MediaItem describes one file in the vault assets folder.
@@ -269,6 +362,16 @@ export enum RevisionSource {
     RevisionMCP = "mcp",
     RevisionRestore = "restore",
 };
+
+/**
+ * SearchFilter narrows a full-text document search with the vault index.
+ */
+export interface SearchFilter {
+    "folderId"?: string | null;
+    "kinds"?: string[] | null;
+    "meta"?: { [_ in string]?: any } | null;
+    "limit"?: number;
+}
 
 export interface Section {
     "id": string;
@@ -357,6 +460,21 @@ export interface SystemFont {
     "latin": boolean;
 }
 
+export interface TagCount {
+    "tag": string;
+    "count": number;
+}
+
+/**
+ * TaskQuery filters the vault's tasks. Zero fields do not filter.
+ */
+export interface TaskQuery {
+    "documentId"?: string;
+    "folderId"?: string | null;
+    "root"?: boolean;
+    "completed"?: boolean | null;
+}
+
 export interface Template {
     "id": string;
     "version": number;
@@ -378,11 +496,90 @@ export interface TemplateApplication {
 }
 
 /**
+ * UnresolvedLink is a link target that names no document in the vault.
+ */
+export interface UnresolvedLink {
+    "target": string;
+    "sourceIds": string[] | null;
+    "count": number;
+}
+
+/**
+ * VaultDelta is one typed change carried by a WorkspaceChangedEvent. ID is
+ * the document or folder id, the media path (empty when the file is not
+ * known), or the project id for vault_open and vault_close. Folder ids are
+ * empty for the vault root. Titles carry folder names for folder_change.
+ */
+export interface VaultDelta {
+    "kind": VaultDeltaKind;
+    "id": string;
+    "oldFolderId"?: string;
+    "newFolderId"?: string;
+    "oldTitle"?: string;
+    "newTitle"?: string;
+
+    /**
+     * Namespaces lists the meta.<namespace> maps a doc_meta change touched.
+     */
+    "namespaces"?: string[] | null;
+}
+
+/**
+ * VaultDeltaKind names one typed change to the open vault.
+ */
+export enum VaultDeltaKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    DeltaDocCreate = "doc_create",
+    DeltaDocUpdate = "doc_update",
+    DeltaDocDelete = "doc_delete",
+    DeltaDocRename = "doc_rename",
+    DeltaDocMove = "doc_move",
+    DeltaDocMeta = "doc_meta",
+    DeltaFolderChange = "folder_change",
+    DeltaMediaChange = "media_change",
+    DeltaVaultOpen = "vault_open",
+    DeltaVaultClose = "vault_close",
+};
+
+/**
+ * VaultTask is one Markdown task list item. Offset is the position of its
+ * checkbox bracket in UTF-16 code units. Line is 1-based.
+ */
+export interface VaultTask {
+    "documentId": string;
+    "documentTitle": string;
+    "folderId"?: string;
+    "line": number;
+    "offset": number;
+    "checked": boolean;
+    "text": string;
+}
+
+/**
  * VersionedID identifies an editable row and the version used to order it.
  */
 export interface VersionedID {
     "id": string;
     "version": number;
+}
+
+/**
+ * WikiLink is one [[target#heading|alias]] link in a document body. Offset is
+ * the position of the opening brackets in UTF-16 code units, as JavaScript
+ * strings index. ResolvedID is the linked document, empty when unresolved.
+ */
+export interface WikiLink {
+    "target": string;
+    "heading"?: string;
+    "alias"?: string;
+    "embed"?: boolean;
+    "line": number;
+    "offset": number;
+    "resolvedId"?: string;
 }
 
 export interface Workspace {
@@ -396,4 +593,9 @@ export interface WorkspaceChangedEvent {
     "documentIds": string[] | null;
     "entityIds": string[] | null;
     "versions": { [_ in string]?: number } | null;
+
+    /**
+     * Changes are the typed open-vault changes behind this event. See events.go.
+     */
+    "changes"?: VaultDelta[] | null;
 }

@@ -173,7 +173,7 @@ func TestPluginHostEnforcesManifestPermissions(t *testing.T) {
 	unauthorized(t, "UpdateDocument", err)
 	_, err = host.DeleteDocument(ctx, beta, document.ID, document.Version)
 	unauthorized(t, "DeleteDocument", err)
-	_, err = host.SearchDocuments(ctx, beta, "Notes", nil, 10)
+	_, err = host.SearchDocuments(ctx, beta, "Notes", model.SearchFilter{Limit: 10})
 	unauthorized(t, "SearchDocuments", err)
 	_, err = host.ListFolders(ctx, beta, fixture.projectID)
 	unauthorized(t, "ListFolders", err)
@@ -189,7 +189,7 @@ func TestPluginHostEnforcesManifestPermissions(t *testing.T) {
 	if found, err := host.GetDocument(ctx, alpha, document.ID); err != nil || found.Title != "Notes" {
 		t.Fatalf("a permitted read: %+v, %v", found, err)
 	}
-	if matches, err := host.SearchDocuments(ctx, alpha, "Notes", nil, 10); err != nil || len(matches) != 1 {
+	if matches, err := host.SearchDocuments(ctx, alpha, "Notes", model.SearchFilter{Limit: 10}); err != nil || len(matches) != 1 {
 		t.Fatalf("a permitted search: %+v, %v", matches, err)
 	}
 }
@@ -412,7 +412,7 @@ func TestHostDataIsConfinedToTheCallingPlugin(t *testing.T) {
 		unauthorized(t, "forged token on data", err)
 		unauthorized(t, "forged token on data remove", host.DataRemove(ctx, forged, plugins.ScopeGlobal, "cache", true))
 	}
-	fixture.manager.Sessions().RevokePlugin("alpha")
+	fixture.manager.Sessions().RevokeToken(alpha)
 	_, err := host.DataStat(ctx, alpha, plugins.ScopeGlobal, "cache/state.json")
 	unauthorized(t, "revoked session on data", err)
 	unauthorized(t, "revoked session on data usage", func() error { _, err := host.DataUsage(ctx, alpha, plugins.ScopeGlobal); return err }())
@@ -435,4 +435,86 @@ func TestVaultAssetsStillRefuseNonMedia(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(fixture.workspace.OpenVaultPath(), "assets")); len(entries) != 0 {
 		t.Fatalf("files reached assets: %v", entries)
 	}
+}
+
+func TestHostVaultIndexNeedsWorkspaceRead(t *testing.T) {
+	fixture := newHost(t)
+	host, ctx := fixture.host, t.Context()
+	alpha, beta := fixture.token(t, "alpha"), fixture.token(t, "beta")
+	target, err := host.CreateDocument(ctx, alpha, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "ބަޖެޓް", Body: "Numbers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := host.CreateDocument(ctx, alpha, model.Document{ProjectID: fixture.projectID, Kind: model.DocumentNote, Title: "Plan",
+		Body: "See [[ބަޖެޓް]] and [[Later]] #ދިވެހި\n- [ ] ask\n- [x] done\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.SetDocumentMeta(ctx, alpha, source.ID, map[string]any{"status": "doing"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// beta holds a live session without workspace:read; forged and revoked tokens hold nothing.
+	for name, token := range map[string]string{"beta": beta, "forged": strings.Repeat("a", 64), "empty": ""} {
+		_, err := host.QueryIndex(ctx, token, model.IndexQuery{})
+		unauthorized(t, name+" QueryIndex", err)
+		_, err = host.GetLinks(ctx, token, "graph", "")
+		unauthorized(t, name+" GetLinks", err)
+		_, err = host.GetTags(ctx, token)
+		unauthorized(t, name+" GetTags", err)
+		_, err = host.GetTasks(ctx, token, model.TaskQuery{})
+		unauthorized(t, name+" GetTasks", err)
+		_, err = host.SearchDocuments(ctx, token, "", model.SearchFilter{Kinds: []string{"note"}})
+		unauthorized(t, name+" SearchDocuments", err)
+	}
+	// A valid session is not enough without the core capability on the call.
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := NewPluginHostService(gate, fixture.manager, fixture.workspace)
+	_, err = strict.QueryIndex(context.Background(), alpha, model.IndexQuery{})
+	unauthorized(t, "QueryIndex without the core capability", err)
+	_, err = strict.GetTasks(context.Background(), alpha, model.TaskQuery{})
+	unauthorized(t, "GetTasks without the core capability", err)
+
+	docs, err := host.QueryIndex(ctx, alpha, model.IndexQuery{Meta: map[string]any{"alpha.status": "doing"}, HasTask: "open"})
+	if err != nil || len(docs) != 1 || docs[0].ID != source.ID || docs[0].Links[0].ResolvedID != target.ID || docs[0].OpenTasks != 1 {
+		t.Fatalf("QueryIndex = %+v, %v", docs, err)
+	}
+	links, err := host.GetLinks(ctx, alpha, "backlinks", target.ID)
+	if err != nil || len(links.Backlinks) != 1 || links.Backlinks[0].SourceID != source.ID {
+		t.Fatalf("backlinks = %+v, %v", links, err)
+	}
+	if links, err = host.GetLinks(ctx, alpha, "outgoing", source.ID); err != nil || len(links.Outgoing) != 2 {
+		t.Fatalf("outgoing = %+v, %v", links, err)
+	}
+	if links, err = host.GetLinks(ctx, alpha, "unresolved", ""); err != nil || len(links.Unresolved) != 1 || links.Unresolved[0].Target != "Later" {
+		t.Fatalf("unresolved = %+v, %v", links, err)
+	}
+	if links, err = host.GetLinks(ctx, alpha, "graph", ""); err != nil || links.Graph == nil || len(links.Graph.Nodes) != 2 || len(links.Graph.Edges) != 1 {
+		t.Fatalf("graph = %+v, %v", links, err)
+	}
+	if _, err := host.GetLinks(ctx, alpha, "sql", ""); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("unknown links request: %v", err)
+	}
+	if tags, err := host.GetTags(ctx, alpha); err != nil || !reflect.DeepEqual(tags, []model.TagCount{{Tag: "ދިވެހި", Count: 1}}) {
+		t.Fatalf("tags = %+v, %v", tags, err)
+	}
+	done := true
+	if tasks, err := host.GetTasks(ctx, alpha, model.TaskQuery{Completed: &done}); err != nil || len(tasks) != 1 || tasks[0].Text != "done" || tasks[0].DocumentID != source.ID {
+		t.Fatalf("tasks = %+v, %v", tasks, err)
+	}
+	matches, err := host.SearchDocuments(ctx, alpha, "ask", model.SearchFilter{Meta: map[string]any{"alpha.status": "doing"}})
+	if err != nil || len(matches) != 1 || matches[0].ID != source.ID {
+		t.Fatalf("meta search = %+v, %v", matches, err)
+	}
+	if matches, err = host.SearchDocuments(ctx, alpha, "ask", model.SearchFilter{Meta: map[string]any{"alpha.status": "done"}}); err != nil || len(matches) != 0 {
+		t.Fatalf("meta search mismatch = %+v, %v", matches, err)
+	}
+
+	// A revoked session loses the index with everything else.
+	fixture.manager.Sessions().RevokeToken(alpha)
+	_, err = host.QueryIndex(ctx, alpha, model.IndexQuery{})
+	unauthorized(t, "revoked QueryIndex", err)
 }

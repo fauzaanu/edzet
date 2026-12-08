@@ -2,7 +2,7 @@
   import { Keyboard, RotateCcw, TriangleAlert } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { chordFromEvent, keybindings } from '../plugins/keybindings'
-  import { plugins, type CommandEntry } from '../plugins/runtime.svelte'
+  import { plugins, type CommandEntry, type SearchResult } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
@@ -27,6 +27,26 @@
     .filter(entry => entry.score >= 0)
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .map(entry => entry.command))
+
+  /** Matches from plugin search providers for the typed text, listed after the commands. */
+  let results = $state.raw<SearchResult[]>([])
+  const count = $derived(shown.length + results.length)
+
+  $effect(() => {
+    const text = query.trim()
+    results = []
+    if (!open || !text || !plugins.searchProviders.length) return
+    // The abort reaches the providers when the text changes or the palette closes.
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      void plugins.searchWithProviders(text, { limit: 8, signal: controller.signal })
+        .then(found => { if (!controller.signal.aborted) results = found })
+    }, 150)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  })
 
   // Reading the revision keeps shortcuts and conflicts current after any rebind.
   const shortcuts = $derived.by(() => {
@@ -55,17 +75,24 @@
     plugins.runCommand(command.key)
   }
 
+  function pick(result: SearchResult) {
+    onclose()
+    plugins.pickSearchResult(result)
+  }
+
   function key(event: KeyboardEvent) {
     if (event.isComposing) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      if (!shown.length) return
-      active = (active + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length
+      if (!count) return
+      active = (Math.min(active, count - 1) + (event.key === 'ArrowDown' ? 1 : -1) + count) % count
       queueMicrotask(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
     } else if (event.key === 'Enter') {
       event.preventDefault()
       const command = shown[active]
+      const result = results[active - shown.length]
       if (command) run(command)
+      else if (result) pick(result)
     }
   }
 
@@ -95,9 +122,9 @@
     <div class="palette">
       <input bind:this={input} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
         placeholder="Search commands" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls={listId}
-        aria-activedescendant={shown[active] ? listId + '-' + active : undefined} onkeydown={key} />
+        aria-activedescendant={active < count ? listId + '-' + active : undefined} onkeydown={key} />
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
-      {#if shown.length}
+      {#if count}
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
           {#each shown as command, index (command.key)}
             {@const shortcut = shortcuts.get(command.key)}
@@ -130,9 +157,19 @@
               </span>
             </li>
           {/each}
+          {#each results as result, offset (result.key)}
+            {@const index = shown.length + offset}
+            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
+              <button class="run" type="button" tabindex="-1" title={result.subtitle || result.title} onclick={() => pick(result)}>
+                <span class="name" dir="auto">{result.title}</span>
+                {#if result.subtitle}<span class="group detail" dir="auto">{result.subtitle}</span>{/if}
+                <span class="group" dir="auto">{result.label}</span>
+              </button>
+            </li>
+          {/each}
         </ul>
       {:else}
-        <p class="none">{visible.length ? 'No matching commands' : 'No plugin commands yet'}</p>
+        <p class="none">{visible.length || plugins.searchProviders.length ? 'No matches' : 'No plugin commands yet'}</p>
       {/if}
     </div>
   </Modal>
@@ -159,6 +196,7 @@
   .run:hover:not(:disabled) { background: transparent; }
   .name { color: var(--ink); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .group { color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
+  .detail { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
   .keys { display: flex; flex: none; align-items: center; gap: 4px; }
   .keys .icon { color: var(--quiet); }
   .keys .icon:hover:not(:disabled) { color: var(--ink); }

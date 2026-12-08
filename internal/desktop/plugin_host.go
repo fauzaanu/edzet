@@ -194,11 +194,69 @@ func (s *PluginHostService) MoveDocument(ctx context.Context, token string, move
 	return s.workspace.MoveDocument(ctx, move)
 }
 
-func (s *PluginHostService) SearchDocuments(ctx context.Context, token, query string, folderID *string, limit int) ([]model.DocumentMatch, error) {
+// SearchDocuments runs a full-text search of the open vault, narrowed by the
+// filter's folder, document kinds and metadata predicates.
+func (s *PluginHostService) SearchDocuments(ctx context.Context, token, query string, filter model.SearchFilter) ([]model.DocumentMatch, error) {
 	if _, err := s.session(ctx, token, workspaceRead); err != nil {
 		return nil, err
 	}
-	return s.workspace.SearchDocuments(ctx, query, folderID, limit)
+	return s.workspace.SearchDocumentsFiltered(ctx, query, filter)
+}
+
+// ---- The read-only vault index ----
+//
+// The index covers the open vault only and is answered from memory: a plugin
+// never reaches SQLite or a file through it.
+
+// QueryIndex lists the indexed documents of the open vault that pass a filter.
+func (s *PluginHostService) QueryIndex(ctx context.Context, token string, query model.IndexQuery) ([]model.IndexedDocument, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.QueryIndex(query)
+}
+
+// GetLinks answers one links question. what is "outgoing" or "backlinks" for
+// one document, or "unresolved" or "graph" for the whole vault.
+func (s *PluginHostService) GetLinks(ctx context.Context, token, what, documentID string) (model.DocumentLinks, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return model.DocumentLinks{}, err
+	}
+	links := model.DocumentLinks{Outgoing: []model.WikiLink{}, Backlinks: []model.Backlink{}, Unresolved: []model.UnresolvedLink{}}
+	var err error
+	switch what {
+	case "outgoing":
+		links.Outgoing, err = s.workspace.OutgoingLinks(documentID)
+	case "backlinks":
+		links.Backlinks, err = s.workspace.Backlinks(documentID)
+	case "unresolved":
+		links.Unresolved = s.workspace.UnresolvedLinks()
+	case "graph":
+		graph := s.workspace.LinkGraph()
+		links.Graph = &graph
+	default:
+		err = &model.Error{Code: model.ErrValidation, Message: "links request must be outgoing, backlinks, unresolved or graph"}
+	}
+	if err != nil {
+		return model.DocumentLinks{}, err
+	}
+	return links, nil
+}
+
+// GetTags lists every tag of the open vault with its document count.
+func (s *PluginHostService) GetTags(ctx context.Context, token string) ([]model.TagCount, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.TagCounts(), nil
+}
+
+// GetTasks lists the Markdown tasks of the open vault.
+func (s *PluginHostService) GetTasks(ctx context.Context, token string, query model.TaskQuery) ([]model.VaultTask, error) {
+	if _, err := s.session(ctx, token, workspaceRead); err != nil {
+		return nil, err
+	}
+	return s.workspace.Tasks(query), nil
 }
 
 func (s *PluginHostService) ListRevisions(ctx context.Context, token, documentID string) ([]model.Revision, error) {

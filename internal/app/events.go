@@ -21,6 +21,8 @@ type changeSet struct {
 	// duplicateOf names the source document of a duplicate_document change so
 	// the vault copy keeps the source file's frontmatter.
 	duplicateOf string
+	// media is the vault path of the media file a media change touched.
+	media string
 }
 
 type EventBus interface {
@@ -56,6 +58,8 @@ type Workspace struct {
 	snapshot   *vaultSnapshot
 	changes    atomic.Uint64
 	vaultSyncs int
+	// index is the read-only vault index plugins query. See index.go.
+	index VaultIndex
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
@@ -75,15 +79,19 @@ func addID(ids *[]string, id string) {
 
 // emit publishes a change made through the app. The next background scan
 // then checks the vault against the database again.
-func (w *Workspace) emit(event changeSet) {
+func (w *Workspace) emit(event changeSet) []model.VaultDelta {
 	w.changes.Add(1)
-	w.publish(event)
+	return w.publish(event)
 }
 
-func (w *Workspace) publish(event changeSet) {
+// publish updates the vault index for a committed change, then announces the
+// change with the typed deltas the index found. No caller holds vaultMu.
+func (w *Workspace) publish(event changeSet) []model.VaultDelta {
+	event.Changes = w.syncIndex(&event)
 	if w.events != nil {
 		w.events.Publish(event.WorkspaceChangedEvent)
 	}
+	return event.Changes
 }
 
 func (w *Workspace) record(event changeSet) {
@@ -128,7 +136,7 @@ func (w *Workspace) mutateWithChange(ctx context.Context, operation string, fn f
 	}); err != nil {
 		return WorkspaceChangedEvent{}, err
 	}
-	w.emit(event)
+	event.Changes = w.emit(event)
 	return event.WorkspaceChangedEvent, nil
 }
 

@@ -3,6 +3,7 @@ import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
+import { dispatchVaultDeltas } from '../plugins/hooks'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
 import { editor } from './editor.svelte'
 import { presence } from './presence.svelte'
@@ -39,7 +40,12 @@ class Workspace {
   connect() {
     // A burst of events, or a mutation and its own event, becomes one refresh.
     const batcher = createChangeBatcher(batch => void this.applyChanges(batch))
-    const disconnect = onWorkspaceChanged(change => batcher.push(change))
+    const disconnect = onWorkspaceChanged(change => {
+      // Straight from the event, before batching: plugins hear of every typed
+      // change, also to documents that are not open or not listed yet.
+      dispatchVaultDeltas(hooks, change)
+      batcher.push(change)
+    })
     void this.refresh()
     void settings.load()
     return () => {

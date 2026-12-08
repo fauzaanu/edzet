@@ -29,13 +29,15 @@ import type {
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
   QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
-  VisibilityContext, When,
+  IndexedDocument, IndexFilter, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
 } from './types'
 
 export type PluginState = 'loading' | 'active' | 'failed'
 export interface PluginStatus { state: PluginState; error: string }
 
 interface Owned { key: string; pluginId: string }
+/** How long the command palette waits for one search provider. */
+const searchProviderTimeoutMs = 4000
 export interface SlashCommandEntry extends Owned { token: string; name: string; description: string; run: SlashCommand['run'] }
 export interface MastheadButtonEntry extends Owned {
   label: string; title: string; icon: string; when?: When; active?: () => boolean
@@ -46,6 +48,12 @@ export interface SelectionActionEntry extends Owned { label: string; title: stri
 export interface ExportFormatEntry extends Owned { label: string; ext: string; color: string; run: ExportFormatDefinition['run'] }
 export interface AIToolEntry extends Owned {
   name: string; description: string; inputSchema: Record<string, unknown>; execute: AIToolDefinition['execute']
+}
+export interface SearchProviderEntry extends Owned { id: string; label: string; icon: string; query: SearchProvider['query'] }
+/** One match of a search provider, ready for the command palette. */
+export interface SearchResult {
+  key: string; pluginId: string; label: string; icon: string; title: string; subtitle: string
+  documentId: string; onSelect?: SearchProviderMatch['onSelect']
 }
 export interface CommandEntry extends Owned {
   id: string; name: string; description: string; category: string; shortcut: string; when?: When; run: PluginCommand['run']
@@ -314,6 +322,17 @@ function requireId(value: unknown, what: string) {
   return value
 }
 
+/** A kind filter as the list Go takes. */
+function kindList(kind: unknown): string[] {
+  return (Array.isArray(kind) ? kind : kind == null ? [] : [kind]).filter(item => typeof item === 'string' && item) as string[]
+}
+
+/** Metadata predicates as plain JSON, or an empty map. */
+function metaFilter(meta: unknown): Record<string, any> {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return {}
+  return JSON.parse(JSON.stringify(meta)) as Record<string, any>
+}
+
 function requireText(value: unknown, what: string, limit: number) {
   const text = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
   if (!text || text.length > limit) throw new TypeError(what + ' must be 1 to ' + limit + ' characters.')
@@ -465,6 +484,8 @@ class PluginRuntime {
   importers = $state.raw<ImporterEntry[]>([])
   publishers = $state.raw<PublisherEntry[]>([])
   documentKinds = $state.raw<DocumentKindEntry[]>([])
+  /** Providers that add matches to the command palette. */
+  searchProviders = $state.raw<SearchProviderEntry[]>([])
   activeDocumentViewId = $state<string | null>(null)
   activeThemeId = $state<string | null>(null)
   activeModal = $state.raw<ActiveModal | null>(null)
@@ -802,6 +823,7 @@ class PluginRuntime {
     this.importers = others(this.importers)
     this.publishers = others(this.publishers)
     this.documentKinds = others(this.documentKinds)
+    this.searchProviders = others(this.searchProviders)
     instance.settingsListeners.clear()
     if (this.activeDocumentViewId?.startsWith(id + ':')) this.activeDocumentViewId = null
     if (this.activeModal?.pluginId === id) this.activeModal.close()
@@ -907,6 +929,7 @@ class PluginRuntime {
       logs: [...(this.logs[pluginId] ?? [])],
       hooks: hooks.listForPlugin(pluginId),
       commands: own(this.commands), slashCommands: own(this.slashCommands), mastheadButtons: own(this.mastheadButtons),
+      searchProviders: own(this.searchProviders),
       panels: own(this.panels), documentViews: own(this.documentViews), selectionActions: own(this.selectionActions),
       exportFormats: own(this.exportFormats), tools: own(this.aiTools), statusItems: own(this.statusItems),
       inlineActions: own(this.inlineActions), chatCommands: own(this.chatCommands),
@@ -947,6 +970,58 @@ class PluginRuntime {
 
   runMastheadButton(entry: MastheadButtonEntry) {
     this.invoke(entry.pluginId, entry.label, () => entry.onClick())
+  }
+
+  /**
+   * Asks every search provider for matches. A provider that throws, answers
+   * late or returns something else is reported and yields nothing, so one
+   * cannot hold back the others.
+   */
+  async searchWithProviders(text: string, options: { limit?: number; signal: AbortSignal }): Promise<SearchResult[]> {
+    const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 8)))
+    const { signal } = options
+    const asked = this.searchProviders.filter(entry => this.instances.get(entry.pluginId)?.active)
+    const answers = await Promise.all(asked.map(async entry => {
+      try {
+        const found = await Promise.race([
+          Promise.resolve().then(() => entry.query(text, { limit, signal })),
+          new Promise<null>(resolve => {
+            const timer = setTimeout(() => resolve(null), searchProviderTimeoutMs)
+            signal.addEventListener('abort', () => { clearTimeout(timer); resolve(null) }, { once: true })
+          }),
+        ])
+        if (signal.aborted || !Array.isArray(found)) return []
+        const results: SearchResult[] = []
+        for (const [index, match] of found.slice(0, limit).entries()) {
+          if (!match || typeof match.title !== 'string' || !match.title.trim()) continue
+          results.push({
+            key: entry.key + ':' + (typeof match.id === 'string' && match.id ? match.id : String(index)), pluginId: entry.pluginId,
+            label: entry.label, icon: entry.icon, title: match.title.slice(0, 200),
+            subtitle: typeof match.subtitle === 'string' ? match.subtitle.slice(0, 200) : '',
+            documentId: typeof match.documentId === 'string' ? match.documentId : '',
+            onSelect: typeof match.onSelect === 'function' ? match.onSelect : undefined,
+          })
+        }
+        // A provider that repeats an id keeps its first match.
+        return results.filter((result, index) => results.findIndex(other => other.key === result.key) === index)
+      } catch (cause) {
+        if (!signal.aborted) {
+          console.error('[plugin ' + entry.pluginId + '] search provider ' + entry.id + ' failed', cause)
+          this.note(entry.pluginId, 'Search ' + entry.label + ': ' + message(cause))
+        }
+        return []
+      }
+    }))
+    return signal.aborted ? [] : answers.flat()
+  }
+
+  /** Runs a picked search match: its own handler, or opening its document. */
+  pickSearchResult(result: SearchResult) {
+    if (!this.instances.get(result.pluginId)?.active) return false
+    if (result.onSelect) this.invoke(result.pluginId, result.label, () => result.onSelect!())
+    else if (result.documentId) void studio.selectDocument(result.documentId)
+    else return false
+    return true
   }
 
   runCommand(key: string) {
@@ -1430,6 +1505,15 @@ class PluginRuntime {
     const requireKey = (value: unknown) => requireText(value, 'A metadata key', 120)
 
     /** The saved version of a document, with pending editor changes written first. */
+    const queryIndex = async (filter?: IndexFilter, ids?: string[]): Promise<IndexedDocument[]> => {
+      const found = await pluginHost.QueryIndex(token, {
+        ids: ids ?? [], kinds: kindList(filter?.kind), folderId: filter?.folderId || null, root: filter?.folderId === null,
+        tag: typeof filter?.tag === 'string' ? filter.tag : '', meta: metaFilter(filter?.meta),
+        hasTask: filter?.hasTask ?? '', sortBy: filter?.sortBy ?? '', limit: Math.max(0, Math.floor(filter?.limit ?? 0)),
+      })
+      return (found ?? []).map(item => ({ ...item, folderId: item.folderId ?? null, meta: item.meta ?? {}, tags: item.tags ?? [],
+        links: item.links ?? [], headings: item.headings ?? [] })) as IndexedDocument[]
+    }
     const current = async (documentId: string) => {
       if (editor.draft?.document.id === documentId && !await editor.flush()) {
         throw new Error(editor.error || 'The document could not be saved.')
@@ -2272,8 +2356,9 @@ class PluginRuntime {
           live()
           return folderOf(await pluginHost.UpdateFolder(token, { ...found, name: requireText(name, 'A folder name', 120) }, found.version))
         },
-        searchDocuments: async (query: string, options?: { folderId?: string | null; limit?: number }) =>
-          (await pluginHost.SearchDocuments(token, String(query), options?.folderId ?? null, options?.limit ?? 50)) ?? [],
+        searchDocuments: async (query: string, options?: SearchDocumentsOptions) =>
+          (await pluginHost.SearchDocuments(token, String(query ?? ''), { folderId: options?.folderId || null,
+            kinds: kindList(options?.kind), meta: metaFilter(options?.meta), limit: options?.limit ?? 50 })) ?? [],
         listRevisions: async (documentId: string) => (await pluginHost.ListRevisions(token, documentId)) ?? [],
         createRevision: async (documentId: string, label: string) => {
           const found = await current(documentId)
@@ -2322,6 +2407,48 @@ class PluginRuntime {
           if (this.documentKinds.some(item => item.spec.id === kindId)) throw new Error('The document kind ' + kindId + ' already exists.')
           return add(() => this.documentKinds, next => { this.documentKinds = next }, {
             key: key('kind', kindId), pluginId: id, spec: { ...kind, id: kindId, label: requireText(kind.label, 'A document kind label', 80) } })
+        },
+      },
+      // The read-only vault index. Go answers from memory, for the open vault only.
+      index: {
+        query: (filter?: IndexFilter) => queryIndex(filter),
+        getDocument: async (documentId: string) => (await queryIndex(undefined, [String(documentId)]))[0] ?? null,
+        listFolders: async () => {
+          const projectId = studio.projectId
+          return ((projectId ? await pluginHost.ListFolders(token, projectId) : []) ?? []).map(folderOf)
+        },
+        listMedia: async () => ((await pluginHost.ListMedia(token)) ?? []) as unknown as { path: string }[],
+      },
+      links: {
+        getOutgoing: async (documentId: string) => (await pluginHost.GetLinks(token, 'outgoing', String(documentId))).outgoing ?? [],
+        getBacklinks: async (documentId: string) => (await pluginHost.GetLinks(token, 'backlinks', String(documentId))).backlinks ?? [],
+        getUnresolved: async () => ((await pluginHost.GetLinks(token, 'unresolved', '')).unresolved ?? [])
+          .map(item => ({ ...item, sourceIds: item.sourceIds ?? [] })),
+        getGraph: async () => {
+          const graph = (await pluginHost.GetLinks(token, 'graph', '')).graph
+          return { nodes: graph?.nodes ?? [], edges: graph?.edges ?? [] }
+        },
+      },
+      tags: {
+        list: async () => (await pluginHost.GetTags(token)) ?? [],
+        documentsByTag: (tag: string) => queryIndex({ tag: requireText(tag, 'A tag', 200) }),
+      },
+      tasks: {
+        list: async (filter?: { documentId?: string; folderId?: string | null; completed?: boolean }) =>
+          ((await pluginHost.GetTasks(token, {
+            documentId: filter?.documentId ? String(filter.documentId) : '',
+            folderId: filter?.folderId || null, root: filter?.folderId === null,
+            completed: typeof filter?.completed === 'boolean' ? filter.completed : null,
+          })) ?? []).map(task => ({ ...task, folderId: task.folderId || null })) as VaultTask[],
+      },
+      search: {
+        registerProvider: (provider: SearchProvider) => {
+          const providerId = requireText(provider?.id, 'A search provider id', 80)
+          if (typeof provider.query !== 'function') throw new TypeError('A search provider needs a query function.')
+          return add(() => this.searchProviders, next => { this.searchProviders = next }, {
+            key: key('search', providerId), pluginId: id, id: providerId,
+            label: requireText(provider.label, 'A search provider label', 60),
+            icon: typeof provider.icon === 'string' ? provider.icon : '', query: provider.query.bind(provider) })
         },
       },
     }

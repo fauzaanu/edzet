@@ -65,6 +65,9 @@ export function hostBridge(handlers) {
     // Plugin data keeps the plugin id too: it picks the folder.
     ...Object.fromEntries(['DataStat', 'DataList', 'DataMkdir', 'DataRemove', 'DataRename', 'DataUsage'].map(name =>
       [name, (id, ...rest) => ['pluginhostservice.' + name, id, ...rest]])),
+    // The vault index and filtered search exist only on the plugin host.
+    ...Object.fromEntries(['QueryIndex', 'GetLinks', 'GetTags', 'GetTasks', 'SearchDocuments'].map(name =>
+      [name, (id, ...rest) => ['pluginhostservice.' + name, id, ...rest]])),
     OAuthAuthorize: (id, request) => ['pluginhostservice.OAuthAuthorize', id, request],
     ApplyTemplate: (_id, ...rest) => ['libraryservice.ApplyTemplate', ...rest],
   }

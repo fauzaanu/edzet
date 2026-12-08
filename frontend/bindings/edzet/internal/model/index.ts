@@ -8,12 +8,16 @@ export {
     LetterVariant,
     RevisionSource,
     SectionKind,
-    SettingKey
+    SettingKey,
+    VaultDeltaKind
 } from "./models.js";
 
 export type {
+    Backlink,
     Command,
     Document,
+    DocumentHeading,
+    DocumentLinks,
     DocumentMatch,
     DocumentMove,
     DocumentSnapshot,
@@ -22,12 +26,18 @@ export type {
     Folder,
     FolderCard,
     FolderMove,
+    GraphEdge,
+    GraphNode,
+    IndexQuery,
+    IndexedDocument,
     LetterMetadata,
+    LinkGraph,
     MediaItem,
     OpenFolder,
     Project,
     RestoreRequest,
     Revision,
+    SearchFilter,
     Section,
     Setting,
     SettingUpdate,
@@ -35,9 +45,15 @@ export type {
     SnapshotRequest,
     StoryOutline,
     SystemFont,
+    TagCount,
+    TaskQuery,
     Template,
     TemplateApplication,
+    UnresolvedLink,
+    VaultDelta,
+    VaultTask,
     VersionedID,
+    WikiLink,
     Workspace,
     WorkspaceChangedEvent
 } from "./models.js";

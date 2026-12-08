@@ -2,6 +2,7 @@ import type { Component } from 'svelte'
 import { FileText, Presentation, Sheet } from '@lucide/svelte'
 
 import { kindInMode, modeForKind, type WorkspaceMode } from '../modeOpen'
+import { hooks } from '../plugins/core.svelte'
 
 export { kindInMode, modeForKind, type WorkspaceMode }
 
@@ -40,8 +41,10 @@ class Mode {
 
   set(mode: WorkspaceMode) {
     if (!workspaceModes.some(item => item.id === mode)) return
+    const previous = this.current
     this.current = mode
     try { localStorage.setItem(storageKey, mode) } catch { /* Keep the mode for this session. */ }
+    if (previous !== mode) void hooks.doAction('mode:change', { mode, previous })
   }
 }
 

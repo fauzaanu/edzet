@@ -41,7 +41,8 @@ test('a plugin with no permissions is refused every gated method, and the refusa
   assert.throws(() => api.hooks.addFilter('ai:prompt', () => {}), /"ai:hooks"/)
   api.hooks.addAction('document:open', () => {})()
   const logs = h.plugins.logs.probe
-  assert.ok(logs.some(entry => entry.source === 'permission' && entry.message.includes('api.editor.setContent')))
+  // The log keeps the latest 100 entries, so the earliest refusals have rolled off by now.
+  assert.ok(logs.some(entry => entry.source === 'permission' && entry.message.includes('api.search.registerProvider')))
   assert.ok(logs.length <= 100)
   assert.equal(h.plugins.inspect('probe').permissions.length, 0)
 })
