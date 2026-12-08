@@ -68,6 +68,8 @@ type stream struct {
 	stop func()
 	// quota holds the latest windows from Claude Code's rate_limit_event.
 	quota []QuotaWindow
+	// tools records native tool calls by provider call ID.
+	tools map[string]*nativeTool
 }
 
 func newStream(harness, token string, emit func(Event)) *stream {
@@ -202,6 +204,7 @@ func (s *stream) consumeClaude(kind, subtype, parent string, line []byte) {
 			s.problem = cmp.Or(text.String(), jsonText(e.Error), s.problem)
 			return
 		}
+		s.claudeTools(line)
 		if s.reply == "" && s.thinking == "" {
 			// Partial messages normally stream these blocks already.
 			var text strings.Builder
@@ -215,6 +218,8 @@ func (s *stream) consumeClaude(kind, subtype, parent string, line []byte) {
 			}
 			s.updateReply(text.String(), "")
 		}
+	case "user":
+		s.claudeTools(line)
 	case "result":
 		var text string
 		_ = json.Unmarshal(e.Result, &text)

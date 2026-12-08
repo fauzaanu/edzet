@@ -137,7 +137,13 @@ func (t *edzetTools) close() {
 func (t *edzetTools) call(ctx context.Context, call openRouterToolCall, redact func(string) string, emit func(Event)) string {
 	name := call.Function.Name
 	rejected := func(text string) string {
-		emit(Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: bounded(redact(name), 128), Status: "Failed", Arguments: "{}"})
+		// A name outside Edzet's catalog is a native tool the model tried to
+		// use, so it shows as tool activity rather than an Edzet MCP call.
+		kind := "mcp"
+		if !strings.HasPrefix(name, "edzet_") {
+			kind = toolEventKind
+		}
+		emit(Event{Kind: kind, CallID: uuid.NewString(), ToolName: bounded(redact(name), 128), Status: "Failed", Arguments: "{}"})
 		return text
 	}
 	if !t.names[name] {

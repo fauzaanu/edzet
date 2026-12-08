@@ -15,7 +15,7 @@
 {#if live || items.length}
   <div class="activity">
     {#each items as item, index}
-      {#if item.kind === 'mcp'}<MCPActivity call={item} />
+      {#if item.kind === 'mcp' || item.kind === 'tool'}<MCPActivity call={item} />
       {:else}<Thinking text={item.text} live={live && index === items.length - 1}
         duration={durations[index] ?? undefined} onmeasure={seconds => onmeasure?.(index, seconds)} />{/if}
     {/each}

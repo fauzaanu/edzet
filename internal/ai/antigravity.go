@@ -106,6 +106,9 @@ type acpClient struct {
 	prompting bool
 	image     *acpImageOutput
 	alive     func() // reports each ACP frame to the run's idle watchdog
+	// edzetCalls holds the IDs of calls to Edzet's own MCP server, whose
+	// activity the run-scoped server publishes.
+	edzetCalls map[string]bool
 }
 
 func startACP(ctx context.Context, path, dir string, stream *stream, imagine bool) (*acpClient, error) {
@@ -675,6 +678,9 @@ func (c *acpClient) handle(ctx context.Context, msg acpIncoming) error {
 		if c.image != nil && update.Update.Kind == "tool_call_update" {
 			c.image.addToolResult(update.Update.acpToolCall, update.Update.Content)
 		}
+		if c.image == nil {
+			c.nativeTool(update.Update.acpToolCall)
+		}
 	}
 	return nil
 }
@@ -685,6 +691,11 @@ type acpToolCall struct {
 	Locations []struct {
 		Path string `json:"path"`
 	} `json:"locations"`
+	ToolKind string          `json:"kind"`
+	Title    string          `json:"title"`
+	Name     string          `json:"name"`
+	RawInput json.RawMessage `json:"rawInput"`
+	Meta     json.RawMessage `json:"_meta"`
 }
 
 // permission approves every tool the agent asks about.

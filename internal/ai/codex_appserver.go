@@ -240,6 +240,7 @@ func (c *codexServer) handle(message codexMessage) {
 		case "commandExecution", "fileChange", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "mcpToolCall":
 			// Text before a tool call is narration.
 			c.stream.commentary()
+			c.nativeTool(message.Params, false)
 		case "reasoning":
 			c.stream.thinkingStarted()
 		case "agentMessage":
@@ -270,6 +271,8 @@ func (c *codexServer) handle(message codexMessage) {
 			if c.images != nil {
 				c.imageCompleted(message.Params)
 			}
+		case "commandExecution", "fileChange", "dynamicToolCall", "collabAgentToolCall", "webSearch", "imageView", "mcpToolCall":
+			c.nativeTool(message.Params, true)
 		case "agentMessage":
 			if item.Phase == "commentary" || c.phases[item.ID] == "commentary" {
 				switch {

@@ -1,8 +1,24 @@
 <script lang="ts">
-  import { Check, ChevronRight, LoaderCircle, Wrench, X } from '@lucide/svelte'
+  import {
+    Bot, Check, ChevronRight, FilePen, FileText, Globe, Image, ListChecks, LoaderCircle, Plug, Search, SquareTerminal,
+    Wrench, X,
+  } from '@lucide/svelte'
   import type { Activity } from '../stores/assistant.svelte'
+  import { describeTool, type ToolIcon } from './toolActivity'
 
-  let { call }: { call: Extract<Activity, { kind: 'mcp' }> } = $props()
+  /** An Edzet MCP call keeps its exact name; a native tool call gets a label and its query, URL or command. */
+  let { call }: { call: Extract<Activity, { kind: 'mcp' | 'tool' }> } = $props()
+
+  const icons: Record<ToolIcon, typeof Wrench> = {
+    web: Globe, fetch: Globe, search: Search, command: SquareTerminal, read: FileText, edit: FilePen, agent: Bot,
+    plan: ListChecks, mcp: Plug, image: Image, tool: Wrench,
+  }
+  const native = $derived(call.kind === 'tool' ? describeTool(call.toolName, call.arguments) : null)
+  const Icon = $derived(native ? icons[native.icon] : Wrench)
+  /** Labels that are tool names stay in code type. */
+  const codeLabel = $derived(!native || native.label === native.name || native.icon === 'mcp')
+  const label = $derived(native?.label ?? call.toolName)
+  const tooltip = $derived(native ? [native.name, native.detail].filter(Boolean).join(': ') : call.toolName)
 
   const id = $props.id()
   let open = $state(false)
@@ -42,10 +58,11 @@
 <div class="call" class:open>
   <button type="button" class="pill-row" aria-expanded={rows.length ? open : undefined}
     aria-controls={rows.length ? id : undefined} disabled={!rows.length}
-    title={rows.length ? (open ? 'Hide arguments' : 'Show arguments') : call.toolName}
+    title={rows.length ? tooltip + (open ? ' · Hide arguments' : ' · Show arguments') : tooltip}
     onclick={() => { if (rows.length) open = !open }}>
-    <Wrench size={14} strokeWidth={1.8} aria-hidden="true" />
-    <code dir="ltr">{call.toolName}</code>
+    <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
+    {#if codeLabel}<code dir="ltr">{label}</code>{:else}<span class="label">{label}</span>{/if}
+    {#if native?.detail}<span class="detail" dir="auto">{native.detail}</span>{/if}
     {#if call.status === 'Running'}
       <span class="status running"><LoaderCircle size={11} strokeWidth={2.4} class="spin" aria-hidden="true" />Running</span>
     {:else if call.status === 'Failed'}
@@ -95,6 +112,17 @@
     font-family: var(--mono-font);
     font-size: 12px;
     font-weight: 500;
+  }
+  .label { flex: none; color: var(--ink); font-size: 12px; font-weight: 500; }
+  .detail {
+    min-inline-size: 0;
+    max-inline-size: 22rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 12px;
+    unicode-bidi: plaintext;
   }
   .status {
     display: inline-flex;

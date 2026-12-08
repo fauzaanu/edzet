@@ -2,13 +2,22 @@ import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, typ
 import { errorMessage } from '../api/errors'
 import { callTarget } from '../ai/presence'
 import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
+import { settleTools } from '../ai/toolActivity'
 import { hooks } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
 import { presence } from './presence.svelte'
 import { studio } from './workspace.svelte'
 
+type CallStatus = 'Running' | 'Done' | 'Failed'
+/**
+ * `mcp` is a call to Edzet's own MCP server (or Codex's image tool). `tool` is
+ * the provider's own tool or another MCP server: web search, fetch, commands,
+ * file reads and edits. Only `mcp` calls touch document presence.
+ */
 export type Activity = { kind: 'thinking'; text: string } | {
-  kind: 'mcp'; callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed'
+  kind: 'mcp'; callId: string; toolName: string; arguments: string; status: CallStatus
+} | {
+  kind: 'tool'; callId: string; toolName: string; arguments: string; status: CallStatus
 }
 export const activeRun = (status: string) => status === 'queued' || status === 'running'
 
@@ -314,6 +323,18 @@ class Assistant {
         kind: 'mcp', callId: event.callId, toolName: event.toolName,
         arguments: event.arguments ?? '', status: event.status,
       })
+    } else if (event.kind === 'tool' && event.callId && event.toolName
+      && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
+      // Native tools never glow, lock or reload a document: Edzet's server
+      // reports every change they make to the workspace.
+      const previous = run.activity.find(item => item.kind === 'tool' && item.callId === event.callId)
+      if (previous?.kind === 'tool') {
+        if (previous.status === 'Running' || event.status !== 'Running') previous.status = event.status
+        if (event.arguments) previous.arguments = event.arguments
+      } else run.activity.push({
+        kind: 'tool', callId: event.callId, toolName: event.toolName,
+        arguments: event.arguments ?? '', status: event.status,
+      })
     }
   }
 
@@ -339,6 +360,8 @@ class Assistant {
   }
 
   private finish(run: LiveRun) {
+    // No native call keeps spinning once its run is over.
+    settleTools(run.activity, run.status === 'done' || run.status === 'completed')
     run.settled = true
     presence.end(run.id)
     const wrote = this.wroteRuns.delete(run.id)
