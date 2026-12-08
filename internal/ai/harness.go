@@ -126,7 +126,7 @@ func (b builtinDriver) ListModels(ctx context.Context) ([]Model, error) {
 
 func (b builtinDriver) Run(ctx context.Context, req Request, emit func(Event)) error {
 	if b.id == openRouterID {
-		if failure := b.r.openRouter.execute(ctx, req, b.r.openRouter.key(), emit); failure != "" {
+		if failure := b.r.openRouter.execute(ctx, req, b.r.openRouter.key(), Access{}, emit); failure != "" {
 			return &driverError{msg: failure}
 		}
 		return nil

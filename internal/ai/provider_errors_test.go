@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -312,13 +313,13 @@ func TestOpenRouterProviderSignals(t *testing.T) {
 		{"top error", `{"error":{"code":"server_error","message":"Bearer ` + openRouterTestKey + ` expired"}}`,
 			"OpenRouter stopped with an error: Bearer [redacted] expired"},
 	} {
-		got := streamOpenRouter(strings.NewReader("data: "+tc.stream+"\n\ndata: [DONE]\n\n"), openRouterTestKey, func(Event) {}, nil)
+		got := streamOpenRouterText(strings.NewReader("data: "+tc.stream+"\n\ndata: [DONE]\n\n"), openRouterTestKey, func(Event) {}, nil)
 		if got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
 		}
 	}
 	var thinking string
-	got := streamOpenRouter(strings.NewReader(
+	got := streamOpenRouterText(strings.NewReader(
 		`data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"Plan "},{"type":"reasoning.encrypted","data":"xyz"}]}}]}`+"\n\n"+
 			`data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"more"}],"content":"Done"},"finish_reason":"stop"}]}`+"\n\n"),
 		openRouterTestKey, func(event Event) {
@@ -346,7 +347,7 @@ func TestOpenRouterProviderSignals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := openRouterStatus(resp, openRouterTestKey); got != want {
+		if got := openRouterStatus(resp, openRouterTestKey, false); got != want {
 			t.Errorf("%d: %q", status, got)
 		}
 		resp.Body.Close()
@@ -357,4 +358,14 @@ func TestOpenRouterProviderSignals(t *testing.T) {
 			t.Fatal("fallback lists a retired OpenRouter model")
 		}
 	}
+}
+
+// streamOpenRouterText reads one streamed completion without tools.
+func streamOpenRouterText(body io.Reader, key string, emit func(Event), alive func()) string {
+	stream := newStream(openRouterID, key, emit)
+	turn := streamOpenRouter(body, stream, alive)
+	if turn.failure != "" {
+		return turn.failure
+	}
+	return finishOpenRouter(stream, turn, key)
 }

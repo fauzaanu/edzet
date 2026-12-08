@@ -88,7 +88,9 @@ Edzet does not ship a model. It uses a coding CLI you already have signed in to,
 | Codex | `codex app-server` | Yes |
 | Claude Code | `claude` | Yes |
 | Antigravity | `agy acp` | Yes |
-| OpenRouter | Direct API with your key | No |
+| OpenRouter | Direct API with your key, calling Edzet's tools itself | Yes, with models that support tool calling |
+
+OpenRouter runs call Edzet's workspace, plugin and skill tools through the same tool search, with the same live activity, page glow and edit lock as the CLIs, and inline actions stay read-only until you apply them. They have no shell or file access beyond those tools. A model without tool calling can still run inline actions; chat asks you to pick one that supports tools.
 
 ![The ModelPicker with the writer's picks Best Dhivehi, Cheapest good and Most quota left, every provider's models and quota, and the Thinking level](docs/screenshots/model-picker.png)
 

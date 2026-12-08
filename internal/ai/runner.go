@@ -239,7 +239,7 @@ func (r *Runner) Start(req Request) (string, error) {
 		defer idle.stop()
 		var failure string
 		if isOpenRouter {
-			failure = r.openRouter.execute(ctx, req, key, func(event Event) { r.emit(id, event) })
+			failure = r.executeOpenRouter(ctx, id, req, key)
 		} else if customDriver != nil {
 			emit := func(event Event) {
 				req.alive()
@@ -408,6 +408,25 @@ func (r *Runner) reserve(ctx context.Context, id string, req Request) error {
 		}
 	}
 	return ctx.Err()
+}
+
+// executeOpenRouter runs an OpenRouter request. Chat and inline runs get the
+// same Edzet MCP grant as the coding CLIs (read-only for inline runs), and
+// every event is redacted of the API key. The loopback server and the
+// stream redact the run's MCP token.
+func (r *Runner) executeOpenRouter(ctx context.Context, id string, req Request, key string) string {
+	var access Access
+	redact := TextRedactor(key)
+	emit := func(event Event) {
+		event.Text, event.ToolName, event.Arguments = redact(event.Text), redact(event.ToolName), redact(event.Arguments)
+		r.emit(id, event)
+	}
+	if req.SaveImage == nil && r.grant != nil {
+		var revoke func()
+		access, revoke = r.grant(ctx, req.ReadOnly, req.attachmentFiles, emit)
+		defer revoke()
+	}
+	return r.openRouter.execute(ctx, req, key, access, emit)
 }
 
 func (r *Runner) execute(ctx context.Context, path, id string, req Request) string {

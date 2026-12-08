@@ -44,6 +44,9 @@ type openRouter struct {
 	mu          sync.Mutex
 	models      []Model
 	modelsUntil time.Time
+	// noTools holds the catalog models whose supported_parameters lack
+	// "tools".
+	noTools map[string]bool
 }
 
 func newOpenRouter(dir string) *openRouter {
@@ -139,12 +142,12 @@ func (p *openRouter) listModels(ctx context.Context) []Model {
 	}
 	p.mu.Unlock()
 
-	fresh := p.fetchModels(ctx)
+	fresh, noTools := p.fetchModels(ctx)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
 	case len(fresh) > 1:
-		p.models, p.modelsUntil = fresh, time.Now().Add(15*time.Minute)
+		p.models, p.noTools, p.modelsUntil = fresh, noTools, time.Now().Add(15*time.Minute)
 	case !time.Now().Before(p.modelsUntil):
 		if p.models == nil {
 			p.models = openRouterFallback
@@ -191,13 +194,14 @@ func (p *openRouter) fetchCatalog(ctx context.Context, path string) (openRouterC
 	return catalog, json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&catalog) == nil
 }
 
-func (p *openRouter) fetchModels(ctx context.Context) []Model {
+func (p *openRouter) fetchModels(ctx context.Context) ([]Model, map[string]bool) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	catalog, ok := p.fetchCatalog(ctx, "/models")
 	if !ok {
-		return nil
+		return nil, nil
 	}
+	noTools := make(map[string]bool)
 	// Models served only by the Images API are missing from /models and
 	// must be called through POST /images.
 	images, _ := p.fetchCatalog(ctx, "/images/models")
@@ -224,13 +228,36 @@ func (p *openRouter) fetchModels(ctx context.Context) []Model {
 	}
 	for _, item := range catalog.Data {
 		add(item.ID, item.Name, item.Architecture.Output, false, slices.Contains(item.Parameters, "reasoning"))
+		if !slices.Contains(item.Parameters, "tools") && safeModel.MatchString(item.ID) {
+			noTools[item.ID] = true
+		}
 	}
 	for _, item := range images.Data {
 		if slices.Contains(item.Architecture.Output, "image") {
 			add(item.ID, item.Name, item.Architecture.Output, true, false)
 		}
 	}
-	return models
+	return models, noTools
+}
+
+// openRouterReasoningDetail is one streamed reasoning_details entry. raw is
+// kept to send it back with the assistant's tool calls.
+type openRouterReasoningDetail struct {
+	Type    string `json:"type"`
+	Text    string `json:"text"`
+	Summary string `json:"summary"`
+	raw     json.RawMessage
+}
+
+func (d *openRouterReasoningDetail) UnmarshalJSON(data []byte) error {
+	type plain openRouterReasoningDetail
+	var value plain
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = openRouterReasoningDetail(value)
+	d.raw = append(json.RawMessage(nil), data...)
+	return nil
 }
 
 // openRouterEfforts are the reasoning.effort values OpenRouter normalizes
@@ -240,8 +267,11 @@ var openRouterEfforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 type generatedImageWriter func(ctx context.Context, filename, encoded string) (string, error)
 
 type openRouterMessage struct {
-	Role    string `json:"role"`
-	Content any    `json:"content"`
+	Role             string               `json:"role"`
+	Content          any                  `json:"content"`
+	ToolCalls        []openRouterToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string               `json:"tool_call_id,omitempty"`
+	ReasoningDetails []map[string]any     `json:"reasoning_details,omitempty"`
 }
 
 type openRouterPart struct {
@@ -295,13 +325,10 @@ type openRouterCompletion struct {
 		Delta        struct {
 			Reasoning        string `json:"reasoning"`
 			ReasoningContent string `json:"reasoning_content"`
-			ReasoningDetails []struct {
-				Type    string `json:"type"`
-				Text    string `json:"text"`
-				Summary string `json:"summary"`
-			} `json:"reasoning_details"`
-			Content string `json:"content"`
-			Refusal string `json:"refusal"`
+			ReasoningDetails []openRouterReasoningDetail `json:"reasoning_details"`
+			Content          string                      `json:"content"`
+			Refusal          string                      `json:"refusal"`
+			ToolCalls        []openRouterToolDelta       `json:"tool_calls"`
 		} `json:"delta"`
 		Message struct {
 			Refusal string `json:"refusal"`
@@ -328,7 +355,7 @@ func openRouterError(prefix string, raw json.RawMessage, key string) string {
 // openRouterStatus maps a failed HTTP response to a clear failure, with the
 // error message from its body. 401 is a bad key; 403 is a moderation,
 // guardrail or permission block.
-func openRouterStatus(resp *http.Response, key string) string {
+func openRouterStatus(resp *http.Response, key string, tools bool) string {
 	var body struct {
 		Error json.RawMessage `json:"error"`
 	}
@@ -348,12 +375,17 @@ func openRouterStatus(resp *http.Response, key string) string {
 	case http.StatusBadGateway, http.StatusServiceUnavailable:
 		failure = "The selected OpenRouter model is unavailable right now."
 	}
+	if tools && openRouterToolRejection(resp.StatusCode, jsonText(body.Error)) {
+		failure = errOpenRouterNoTools
+	}
 	return openRouterError(failure, body.Error, key)
 }
 
 // execute has no overall deadline. The run's idle watchdog stops a request
-// that goes quiet, and OpenRouter's keep-alive comments reset it.
-func (p *openRouter) execute(ctx context.Context, req Request, key string, emit func(Event)) string {
+// that goes quiet, and OpenRouter's keep-alive comments reset it. With an
+// Edzet MCP grant, the run is a tool-calling loop over Edzet's run-scoped
+// loopback MCP server in tool search mode.
+func (p *openRouter) execute(ctx context.Context, req Request, key string, access Access, emit func(Event)) string {
 	emit(Event{Kind: "status", Status: "running"})
 	content, err := openRouterContent(ctx, req)
 	if err != nil {
@@ -364,13 +396,7 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 		messages = append(messages, openRouterMessage{Role: message.Role, Content: message.Text})
 	}
 	messages = append(messages, openRouterMessage{Role: "user", Content: content})
-	payload := struct {
-		Model      string               `json:"model"`
-		Messages   []openRouterMessage  `json:"messages"`
-		Stream     bool                 `json:"stream"`
-		Modalities []string             `json:"modalities,omitempty"`
-		Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
-	}{
+	payload := openRouterPayload{
 		Model: req.Model, Messages: messages,
 		Stream: req.SaveImage == nil,
 	}
@@ -396,40 +422,157 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, emit 
 			}
 			break
 		}
-	} else {
-		payload.Modalities = []string{"text"}
+		resp, failure := p.post(ctx, payload, key, false)
+		if failure != "" {
+			return failure
+		}
+		defer resp.Body.Close()
+		return receiveOpenRouterImage(ctx, resp.Body, req, key, emit)
 	}
+	payload.Modalities = []string{"text"}
+	redact := TextRedactor(key, access.Token)
+	var tools *edzetTools
+	if access.URL != "" {
+		if p.lacksTools(ctx, req.Model) {
+			if !req.ReadOnly {
+				return errOpenRouterNoTools
+			}
+			// Inline actions carry their source text, so they can run
+			// without Edzet's tools.
+		} else {
+			tools, err = connectEdzetTools(ctx, access)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ""
+				}
+				return "OpenRouter: " + err.Error()
+			}
+			defer tools.close()
+			payload.Tools = tools.tools
+		}
+	}
+	stream := newStream(openRouterID, key, emit)
+	stream.redact = redact
+	for round := 0; round < openRouterMaxRounds; round++ {
+		resp, failure := p.post(ctx, payload, key, len(payload.Tools) != 0)
+		if failure != "" {
+			return failure
+		}
+		turn := streamOpenRouter(resp.Body, stream, req.alive)
+		resp.Body.Close()
+		if turn.failure != "" {
+			return turn.failure
+		}
+		if len(turn.calls) == 0 {
+			return finishOpenRouter(stream, turn, key)
+		}
+		if tools == nil {
+			return "OpenRouter: the model asked for a tool, but Edzet's tools are not available for this run."
+		}
+		// Text before a tool call is narration, never the reply.
+		narration := stream.reply
+		stream.commentary()
+		payload.Messages = append(payload.Messages, openRouterMessage{Role: "assistant", Content: narration,
+			ToolCalls: turn.calls, ReasoningDetails: turn.reasoning})
+		for _, call := range turn.calls {
+			if ctx.Err() != nil {
+				return ""
+			}
+			result := tools.call(ctx, call, redact, emit)
+			req.alive()
+			payload.Messages = append(payload.Messages, openRouterMessage{Role: "tool", Content: result, ToolCallID: call.ID})
+		}
+		if ctx.Err() != nil {
+			return ""
+		}
+	}
+	return "OpenRouter: the model reached Edzet's limit of " + strconv.Itoa(openRouterMaxRounds) + " tool rounds, so the reply is incomplete."
+}
+
+type openRouterPayload struct {
+	Model      string               `json:"model"`
+	Messages   []openRouterMessage  `json:"messages"`
+	Stream     bool                 `json:"stream"`
+	Modalities []string             `json:"modalities,omitempty"`
+	Reasoning  *openRouterReasoning `json:"reasoning,omitempty"`
+	Tools      []openRouterTool     `json:"tools,omitempty"`
+}
+
+// post sends one chat completion request and returns its successful
+// response, or a bounded, redacted failure.
+func (p *openRouter) post(ctx context.Context, payload openRouterPayload, key string, tools bool) (*http.Response, string) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "Could not prepare the OpenRouter request"
+		return nil, "Could not prepare the OpenRouter request"
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		return "Could not prepare the OpenRouter request"
+		return nil, "Could not prepare the OpenRouter request"
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("Content-Type", "application/json")
 	resp, err := p.do(request)
 	if err != nil {
-		return "Could not connect to OpenRouter"
+		if ctx.Err() != nil {
+			return nil, "OpenRouter request was stopped."
+		}
+		return nil, "Could not connect to OpenRouter"
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return openRouterStatus(resp, key)
+		defer resp.Body.Close()
+		return nil, openRouterStatus(resp, key, tools)
 	}
-	if req.SaveImage != nil {
-		return receiveOpenRouterImage(ctx, resp.Body, req, key, emit)
-	}
-	return streamOpenRouter(resp.Body, key, emit, req.alive)
+	return resp, ""
 }
 
-func streamOpenRouter(body io.Reader, key string, emit func(Event), alive func()) string {
-	stream := newStream(openRouterID, key, emit)
+// lacksTools reports whether OpenRouter's catalog says the model takes no
+// tools. Unknown models and the Auto router are tried with tools, and a
+// rejection is explained when the request fails.
+func (p *openRouter) lacksTools(ctx context.Context, model string) bool {
+	if model == openRouterModel {
+		return false
+	}
+	p.listModels(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.noTools[model]
+}
+
+type openRouterTurn struct {
+	failure   string
+	stop      string
+	refusal   string
+	calls     []openRouterToolCall
+	reasoning []map[string]any
+}
+
+func finishOpenRouter(stream *stream, turn openRouterTurn, key string) string {
+	if turn.refusal != "" && strings.TrimSpace(stream.reply) == "" {
+		return openRouterError("The model declined this request.", json.RawMessage(strconv.Quote(turn.refusal)), key)
+	}
+	switch turn.stop {
+	case "content_filter":
+		return "OpenRouter's provider stopped the reply with its content filter."
+	case "length":
+		return "The model reached its output limit, so the reply is incomplete."
+	}
+	if strings.TrimSpace(stream.reply) == "" {
+		return "OpenRouter returned no complete text response."
+	}
+	stream.flush()
+	return ""
+}
+
+// streamOpenRouter reads one streamed completion into the run's stream and
+// returns its tool calls, if any.
+func streamOpenRouter(body io.Reader, stream *stream, alive func()) openRouterTurn {
+	var turn openRouterTurn
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 16<<10), responseLimit)
 	finished := false
-	stop := ""
 	var refusal strings.Builder
+	var calls toolCallBuffer
+	var reasoningDetails reasoningBuffer
 	for scanner.Scan() {
 		if alive != nil {
 			// Includes the ": OPENROUTER PROCESSING" keep-alive comments.
@@ -446,48 +589,58 @@ func streamOpenRouter(body io.Reader, key string, emit func(Event), alive func()
 		}
 		var chunk openRouterCompletion
 		if json.Unmarshal([]byte(data), &chunk) != nil {
-			return "OpenRouter returned an invalid stream."
+			turn.failure = "OpenRouter returned an invalid stream."
+			return turn
 		}
 		if hasOpenRouterError(chunk.Error) {
-			return openRouterError("OpenRouter stopped with an error.", chunk.Error, key)
+			turn.failure = openRouterError("OpenRouter stopped with an error.", chunk.Error, stream.token)
+			return turn
 		}
 		for _, choice := range chunk.Choices {
 			if hasOpenRouterError(choice.Error) || choice.FinishReason == "error" {
-				return openRouterError("OpenRouter stopped with an error.", choice.Error, key)
+				turn.failure = openRouterError("OpenRouter stopped with an error.", choice.Error, stream.token)
+				return turn
 			}
 			reasoning := cmp.Or(choice.Delta.Reasoning, choice.Delta.ReasoningContent)
-			if reasoning == "" {
-				for _, detail := range choice.Delta.ReasoningDetails {
-					switch detail.Type {
-					case "reasoning.text":
-						reasoning += detail.Text
-					case "reasoning.summary":
-						reasoning += detail.Summary
-					}
+			var raw []json.RawMessage
+			fromDetails := reasoning == ""
+			for _, detail := range choice.Delta.ReasoningDetails {
+				raw = append(raw, detail.raw)
+				if !fromDetails {
+					continue
+				}
+				switch detail.Type {
+				case "reasoning.text":
+					reasoning += detail.Text
+				case "reasoning.summary":
+					reasoning += detail.Summary
 				}
 			}
+			reasoningDetails.add(raw)
 			stream.updateThinking("", reasoning)
 			stream.updateReply("", choice.Delta.Content)
+			for _, delta := range choice.Delta.ToolCalls {
+				if !calls.add(delta) {
+					turn.failure = "OpenRouter: the model's tool call exceeded 4 MiB."
+					return turn
+				}
+			}
 			refusal.WriteString(cmp.Or(choice.Delta.Refusal, choice.Message.Refusal))
 			if choice.FinishReason != "" {
-				finished, stop = true, choice.FinishReason
+				finished, turn.stop = true, choice.FinishReason
 			}
 		}
 	}
-	if refusal.Len() > 0 && strings.TrimSpace(stream.reply) == "" {
-		return openRouterError("The model declined this request.", json.RawMessage(strconv.Quote(refusal.String())), key)
+	turn.refusal = refusal.String()
+	if turn.refusal == "" && turn.stop != "content_filter" && turn.stop != "length" && (scanner.Err() != nil || !finished) {
+		turn.failure = "OpenRouter returned no complete text response."
+		return turn
 	}
-	switch stop {
-	case "content_filter":
-		return "OpenRouter's provider stopped the reply with its content filter."
-	case "length":
-		return "The model reached its output limit, so the reply is incomplete."
+	turn.reasoning = reasoningDetails.details
+	if turn.stop != "length" && turn.stop != "content_filter" {
+		turn.calls = calls.result()
 	}
-	if scanner.Err() != nil || !finished || strings.TrimSpace(stream.reply) == "" {
-		return "OpenRouter returned no complete text response."
-	}
-	stream.flush()
-	return ""
+	return turn
 }
 
 // generateImage calls the Images API, which models served only there require.
@@ -534,7 +687,7 @@ func (p *openRouter) generateImage(ctx context.Context, req Request, key string,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return openRouterStatus(resp, key)
+		return openRouterStatus(resp, key, false)
 	}
 	var result struct {
 		Data []struct {
