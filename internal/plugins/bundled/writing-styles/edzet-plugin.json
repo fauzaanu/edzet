@@ -3,7 +3,7 @@
   "id": "writing-styles",
   "name": "Writing Styles",
   "version": "1.0.0",
-  "description": "Dhivehi registers (highest, formal, ordinary, literary) and English writing tones, kept consistent across drafts, edits and translations.",
+  "description": "Dhivehi registers (highest, formal, ordinary, literary) and writing tone.",
   "author": "Edzet",
   "icon": "PenLine",
   "entry": "index.js",

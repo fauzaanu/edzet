@@ -3,7 +3,7 @@
   "id": "workspace-organizer",
   "name": "Workspace Organizer",
   "version": "1.0.0",
-  "description": "Organize Edzet vaults with one-level folders, templates, vault media, full-text search, duplication, snapshots, and atomic batch edits.",
+  "description": "Organize Edzet vault folders, documents and media safely.",
   "author": "Edzet",
   "icon": "FolderKanban",
   "entry": "index.js",

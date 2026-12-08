@@ -3,7 +3,7 @@
   "id": "writing-assistant",
   "name": "Writing Assistant",
   "version": "1.0.0",
-  "description": "Draft, rewrite, polish, proofread, and structure documents while keeping the requested register and the author's voice.",
+  "description": "Edit Edzet documents safely, keeping their language and voice.",
   "author": "Edzet",
   "icon": "PenLine",
   "entry": "index.js",
