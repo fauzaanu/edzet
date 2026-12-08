@@ -1,0 +1,627 @@
+// Workbook editing operations. Each change returns a Patch that history.ts
+// can undo and redo. The model mirrors internal/spreadsheets (model.go).
+import type { Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
+import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
+
+export type { Sheet, Style, Workbook }
+
+export const MAX_SHEETS = 200
+export const MAX_SHEET_NAME = 100
+export const MAX_CELL_TEXT = 32767
+
+export interface CellChange { ref: string; before: string; after: string }
+export interface StyleChange { ref: string; before?: Style; after?: Style }
+
+/** One undoable change: cell and style edits on a sheet, or a whole-workbook swap. */
+export type Patch =
+  | { kind: 'cells'; sheet: number; cells: CellChange[]; styles: StyleChange[] }
+  | { kind: 'workbook'; before: Workbook; after: Workbook }
+
+export function newSheet(name: string, rtl = false): Sheet {
+  return { name, rtl, cells: {}, cols: {}, rows: {}, freeze: { rows: 0, cols: 0 }, styles: {}, validation: [], conditional: [], charts: [], print: { fitWidth: true, repeatRows: 0 } }
+}
+
+/** Fills missing maps so the grid can edit any workbook it receives. */
+export function normalizeWorkbook(wb: Workbook): Workbook {
+  const sheets = (wb.sheets ?? []).filter((s): s is Sheet => !!s)
+  if (!sheets.length) sheets.push(newSheet('Sheet1'))
+  for (const s of sheets) {
+    s.cells ??= {}
+    s.cols ??= {}
+    s.rows ??= {}
+    s.styles ??= {}
+    s.validation ??= []
+    s.conditional ??= []
+    s.charts ??= []
+    s.freeze ??= { rows: 0, cols: 0 }
+    s.print ??= { fitWidth: true, repeatRows: 0 }
+  }
+  wb.sheets = sheets
+  wb.active = Math.min(Math.max(0, wb.active || 0), sheets.length - 1)
+  return wb
+}
+
+/** Workbooks live in raw (unproxied) state, so a structured clone copies them. */
+export const cloneWorkbook = (wb: Workbook): Workbook => structuredClone(wb)
+
+export function sheetsOf(wb: Workbook): Sheet[] {
+  return (wb.sheets ?? []) as Sheet[]
+}
+
+export function nextSheetName(wb: Workbook): string {
+  const names = new Set(sheetsOf(wb).map(s => s.name.toLowerCase()))
+  for (let i = sheetsOf(wb).length + 1; ; i++) if (!names.has('sheet' + i)) return 'Sheet' + i
+}
+
+/** Checks a sheet name like ValidateSheetName in Go; returns a message or null. */
+export function sheetNameError(wb: Workbook, name: string, except = -1): string | null {
+  if (!name || name.trim() !== name) return 'Sheet name must not be empty or start or end with spaces'
+  if ([...name].length > MAX_SHEET_NAME) return `Sheet name is longer than ${MAX_SHEET_NAME} characters`
+  if (/[\r\n\t[\]*?/\\:]/.test(name)) return 'Sheet name cannot contain line breaks, tabs or any of [ ] * ? / \\ :'
+  if (name.startsWith("'") || name.endsWith("'")) return 'Sheet name cannot start or end with an apostrophe'
+  const lower = name.toLowerCase()
+  if (sheetsOf(wb).some((s, i) => i !== except && s.name.toLowerCase() === lower)) return `A sheet named "${name}" already exists`
+  return null
+}
+
+/** The used extent: rows and columns up to the last non-empty cell. */
+export function bounds(sheet: Sheet): { rows: number; cols: number } {
+  let rows = 0
+  let cols = 0
+  for (const [ref, raw] of Object.entries(sheet.cells ?? {})) {
+    if (!raw) continue
+    const cell = parseCell(ref)
+    if (!cell) continue
+    rows = Math.max(rows, cell.row + 1)
+    cols = Math.max(cols, cell.col + 1)
+  }
+  return { rows, cols }
+}
+
+// ------------------------------------------------------------------ patches
+
+function setRaw(sheet: Sheet, ref: string, raw: string) {
+  const cells = (sheet.cells ??= {})
+  if (raw) cells[ref] = raw
+  else delete cells[ref]
+}
+
+function setStyle(sheet: Sheet, ref: string, style: Style | undefined) {
+  const styles = (sheet.styles ??= {})
+  if (style && !isEmptyStyle(style)) styles[ref] = style
+  else delete styles[ref]
+}
+
+export function isEmptyStyle(style: Style | undefined): boolean {
+  if (!style) return true
+  return !Object.entries(style).some(([, value]) => value !== undefined && value !== null && value !== false && value !== '')
+}
+
+/** Applies a patch forwards (redo) or backwards (undo). Returns the workbook to use. */
+export function applyPatch(wb: Workbook, patch: Patch, forward: boolean): Workbook {
+  if (patch.kind === 'workbook') return structuredClone(forward ? patch.after : patch.before)
+  const sheet = sheetsOf(wb)[patch.sheet]
+  if (!sheet) return wb
+  for (const change of patch.cells) setRaw(sheet, change.ref, forward ? change.after : change.before)
+  for (const change of patch.styles) setStyle(sheet, change.ref, structuredClone(forward ? change.after : change.before))
+  return wb
+}
+
+/** Writes raw input to cells. Returns null when nothing changed. */
+export function setCells(wb: Workbook, sheetIndex: number, entries: [string, string][]): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const cells: CellChange[] = []
+  for (const [ref, input] of entries) {
+    const after = input.length > MAX_CELL_TEXT ? input.slice(0, MAX_CELL_TEXT) : input
+    const before = sheet.cells?.[ref] ?? ''
+    if (before === after) continue
+    setRaw(sheet, ref, after)
+    cells.push({ ref, before, after })
+  }
+  return cells.length ? { kind: 'cells', sheet: sheetIndex, cells, styles: [] } : null
+}
+
+/** Updates the style of every cell in the ranges. Returns null when nothing changed. */
+export function updateStyles(wb: Workbook, sheetIndex: number, ranges: Range[], update: (style: Style, cell: Cell, range: Range) => Style): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const styles: StyleChange[] = []
+  const seen = new Set<string>()
+  for (const range of ranges) {
+    const r = clampRange(sheet, range)
+    for (let row = r.start.row; row <= r.end.row; row++) {
+      for (let col = r.start.col; col <= r.end.col; col++) {
+        const ref = cellRef({ row, col })
+        if (seen.has(ref)) continue
+        seen.add(ref)
+        const before = sheet.styles?.[ref]
+        const after = update(structuredClone(before ?? {}), { row, col }, r)
+        if (JSON.stringify(before ?? {}) === JSON.stringify(isEmptyStyle(after) ? {} : after)) continue
+        setStyle(sheet, ref, after)
+        styles.push({ ref, before: before && structuredClone(before), after: isEmptyStyle(after) ? undefined : structuredClone(after) })
+      }
+    }
+  }
+  return styles.length ? { kind: 'cells', sheet: sheetIndex, cells: [], styles } : null
+}
+
+/**
+ * Limits a whole-row or whole-column selection to the used extent plus a
+ * margin, so formatting an entire column does not write a million styles.
+ */
+export function clampRange(sheet: Sheet, range: Range, margin = 0): Range {
+  const used = bounds(sheet)
+  const rows = Math.max(used.rows + margin, 1)
+  const cols = Math.max(used.cols + margin, 1)
+  const end = { ...range.end }
+  if (range.start.row === 0 && range.end.row === MAX_ROWS - 1) end.row = Math.max(range.start.row, rows - 1)
+  if (range.start.col === 0 && range.end.col === MAX_COLUMNS - 1) end.col = Math.max(range.start.col, cols - 1)
+  return { start: range.start, end }
+}
+
+/** Runs a structural change as one workbook patch. */
+export function structural(wb: Workbook, change: (wb: Workbook) => boolean | void): { wb: Workbook; patch: Patch } | null {
+  const before = structuredClone(wb)
+  const after = structuredClone(wb)
+  if (change(after) === false) return null
+  if (JSON.stringify(before) === JSON.stringify(after)) return null
+  return { wb: after, patch: { kind: 'workbook', before, after: structuredClone(after) } }
+}
+
+// -------------------------------------------------------- fill and clipboard
+
+/** Copies the first row of the range down (or first column right), shifting formulas. */
+export function fill(wb: Workbook, sheetIndex: number, range: Range, direction: 'down' | 'right'): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const r = clampRange(sheet, range)
+  const entries: [string, string][] = []
+  const styles: [string, Style | undefined][] = []
+  if (direction === 'down') {
+    for (let col = r.start.col; col <= r.end.col; col++) {
+      const source = cellRef({ row: r.start.row, col })
+      const raw = sheet.cells?.[source] ?? ''
+      for (let row = r.start.row + 1; row <= r.end.row; row++) {
+        entries.push([cellRef({ row, col }), shiftFormula(raw, row - r.start.row, 0)])
+        styles.push([cellRef({ row, col }), sheet.styles?.[source]])
+      }
+    }
+  } else {
+    for (let row = r.start.row; row <= r.end.row; row++) {
+      const source = cellRef({ row, col: r.start.col })
+      const raw = sheet.cells?.[source] ?? ''
+      for (let col = r.start.col + 1; col <= r.end.col; col++) {
+        entries.push([cellRef({ row, col }), shiftFormula(raw, 0, col - r.start.col)])
+        styles.push([cellRef({ row, col }), sheet.styles?.[source]])
+      }
+    }
+  }
+  return merge(sheetIndex, setCells(wb, sheetIndex, entries), copyStyles(wb, sheetIndex, styles))
+}
+
+/** Writes one input to every selected cell (Cmd+Enter), shifting a formula from the anchor. */
+export function fillSelection(wb: Workbook, sheetIndex: number, range: Range, anchor: Cell, raw: string): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const r = clampRange(sheet, range)
+  const entries: [string, string][] = []
+  for (let row = r.start.row; row <= r.end.row; row++) {
+    for (let col = r.start.col; col <= r.end.col; col++) {
+      entries.push([cellRef({ row, col }), shiftFormula(raw, row - anchor.row, col - anchor.col)])
+    }
+  }
+  return setCells(wb, sheetIndex, entries)
+}
+
+function copyStyles(wb: Workbook, sheetIndex: number, entries: [string, Style | undefined][]): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const styles: StyleChange[] = []
+  for (const [ref, style] of entries) {
+    const before = sheet.styles?.[ref]
+    if (JSON.stringify(before ?? {}) === JSON.stringify(style ?? {})) continue
+    setStyle(sheet, ref, structuredClone(style))
+    styles.push({ ref, before: before && structuredClone(before), after: style && structuredClone(style) })
+  }
+  return styles.length ? { kind: 'cells', sheet: sheetIndex, cells: [], styles } : null
+}
+
+/** Joins cell patches of one sheet. */
+export function merge(sheet: number, ...patches: (Patch | null)[]): Patch | null {
+  const cells: CellChange[] = []
+  const styles: StyleChange[] = []
+  for (const p of patches) {
+    if (!p || p.kind !== 'cells') continue
+    cells.push(...p.cells)
+    styles.push(...p.styles)
+  }
+  return cells.length || styles.length ? { kind: 'cells', sheet, cells, styles } : null
+}
+
+/** What a copy holds: raw input, display text and styles of a rectangle. */
+export interface Clip { origin: Cell; raw: string[][]; text: string[][]; styles: (Style | undefined)[][] }
+
+export function copyRange(sheet: Sheet, range: Range, display: (cell: Cell) => string): Clip {
+  const r = clampRange(sheet, range)
+  const clip: Clip = { origin: r.start, raw: [], text: [], styles: [] }
+  for (let row = r.start.row; row <= r.end.row; row++) {
+    const raw: string[] = []
+    const text: string[] = []
+    const styles: (Style | undefined)[] = []
+    for (let col = r.start.col; col <= r.end.col; col++) {
+      const ref = cellRef({ row, col })
+      raw.push(sheet.cells?.[ref] ?? '')
+      text.push(display({ row, col }))
+      styles.push(sheet.styles?.[ref])
+    }
+    clip.raw.push(raw)
+    clip.text.push(text)
+    clip.styles.push(styles)
+  }
+  return clip
+}
+
+/**
+ * Pastes rows at a cell. With a clip from this app, formulas shift by the
+ * move and styles come along; plain rows are pasted as typed input. A paste
+ * smaller than a selection repeats to fill it when it divides evenly.
+ */
+export function paste(wb: Workbook, sheetIndex: number, target: Range, rows: string[][], clip?: Clip | null): Patch | null {
+  if (!rows.length) return null
+  const height = rows.length
+  const width = Math.max(...rows.map(r => r.length))
+  const targetRows = target.end.row - target.start.row + 1
+  const targetCols = target.end.col - target.start.col + 1
+  const repeatRows = targetRows % height === 0 && targetRows <= MAX_ROWS ? targetRows / height : 1
+  const repeatCols = targetCols % width === 0 ? targetCols / width : 1
+  const entries: [string, string][] = []
+  const styles: [string, Style | undefined][] = []
+  for (let ry = 0; ry < repeatRows; ry++) {
+    for (let rx = 0; rx < repeatCols; rx++) {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const row = target.start.row + ry * height + y
+          const col = target.start.col + rx * width + x
+          if (row >= MAX_ROWS || col >= MAX_COLUMNS) continue
+          let raw = rows[y][x] ?? ''
+          if (clip) raw = shiftFormula(clip.raw[y]?.[x] ?? raw, row - (clip.origin.row + y), col - (clip.origin.col + x))
+          entries.push([cellRef({ row, col }), raw])
+          if (clip) styles.push([cellRef({ row, col }), clip.styles[y]?.[x]])
+        }
+      }
+    }
+  }
+  return merge(sheetIndex, setCells(wb, sheetIndex, entries), copyStyles(wb, sheetIndex, styles))
+}
+
+/** Reads tab-separated text with quoted fields, as spreadsheets put on the clipboard. */
+export function parseTSV(text: string): string[][] {
+  const source = text.replace(/\r\n?/g, '\n').replace(/\n$/, '')
+  if (!source) return [['']]
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let i = 0
+  let quoted = false
+  while (i < source.length) {
+    const c = source[i]
+    if (quoted) {
+      if (c === '"') {
+        if (source[i + 1] === '"') { field += '"'; i += 2; continue }
+        quoted = false
+        i++
+        continue
+      }
+      field += c
+      i++
+      continue
+    }
+    if (c === '"' && field === '') { quoted = true; i++; continue }
+    if (c === '\t') { row.push(field); field = ''; i++; continue }
+    if (c === '\n') { row.push(field); rows.push(row); row = []; field = ''; i++; continue }
+    field += c
+    i++
+  }
+  row.push(field)
+  rows.push(row)
+  return rows
+}
+
+/** Writes rows as tab-separated text, quoting fields that hold tabs, newlines or quotes. */
+export function toTSV(rows: string[][]): string {
+  return rows.map(row => row.map(field => /[\t\n\r"]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field).join('\t')).join('\n')
+}
+
+// --------------------------------------------- insert and delete rows/cols
+
+/**
+ * Inserts (count > 0) or deletes (count < 0) rows or columns at `at` of a
+ * sheet, moving cells, styles, sizes, rules and charts, and updating every
+ * formula in the workbook that refers to the sheet.
+ */
+export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col', at: number, count: number) {
+  const sheets = sheetsOf(wb)
+  const sheet = sheets[sheetIndex]
+  const move = (cell: Cell): Cell | null => {
+    const position = axis === 'row' ? cell.row : cell.col
+    if (position < at) return cell
+    if (count < 0 && position < at - count) return null
+    const next = position + count
+    if (next >= (axis === 'row' ? MAX_ROWS : MAX_COLUMNS)) return null
+    return axis === 'row' ? { row: next, col: cell.col } : { row: cell.row, col: next }
+  }
+  const remap = <T>(map: Record<string, T | undefined> | null | undefined) => {
+    const out: Record<string, T> = {}
+    for (const [ref, value] of Object.entries(map ?? {})) {
+      const cell = parseCell(ref)
+      if (!cell || value === undefined) continue
+      const moved = move(cell)
+      if (moved) out[cellRef(moved)] = value
+    }
+    return out
+  }
+  sheet.cells = remap(sheet.cells)
+  sheet.styles = remap(sheet.styles)
+  const sizes = axis === 'row' ? sheet.rows : sheet.cols
+  const shifted: Record<string, number> = {}
+  for (const [key, size] of Object.entries(sizes ?? {})) {
+    const index = axis === 'row' ? Number(key) - 1 : columnIndexOf(key)
+    if (index < 0 || size === undefined) continue
+    const moved = move(axis === 'row' ? { row: index, col: 0 } : { row: 0, col: index })
+    if (!moved) continue
+    shifted[axis === 'row' ? String(moved.row + 1) : cellRef({ row: 0, col: moved.col }).replace(/\d+$/, '')] = size
+  }
+  if (axis === 'row') sheet.rows = shifted
+  else sheet.cols = shifted
+  for (const s of sheets) {
+    for (const [ref, raw] of Object.entries(s.cells ?? {})) {
+      if (raw && isFormula(raw)) s.cells![ref] = adjustFormula(raw, s.name, sheet.name, axis, at, count)
+    }
+  }
+  const adjust = (text: string) => adjustRange(text, axis, at, count)
+  sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
+  sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
+  sheet.charts = (sheet.charts ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
+  const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
+  if (frozen > at) {
+    const next = count > 0 ? frozen + count : Math.max(at, frozen + count)
+    if (axis === 'row') sheet.freeze.rows = next
+    else sheet.freeze.cols = next
+  }
+}
+
+function columnIndexOf(letters: string): number {
+  const cell = parseCell(letters + '1')
+  return cell ? cell.col : -1
+}
+
+/** Moves an A1 range string for an insert or delete; null when it was deleted. */
+export function adjustRange(text: string, axis: 'row' | 'col', at: number, count: number): string | null {
+  const range = parseRange(text)
+  if (!range) return text
+  const whole = axis === 'row' ? range.start.row === 0 && range.end.row === MAX_ROWS - 1 : range.start.col === 0 && range.end.col === MAX_COLUMNS - 1
+  if (whole) return text
+  const start = axis === 'row' ? range.start.row : range.start.col
+  const end = axis === 'row' ? range.end.row : range.end.col
+  let a = start
+  let b = end
+  if (count > 0) {
+    if (start >= at) a += count
+    if (end >= at) b += count
+  } else {
+    const last = at - count - 1
+    if (start >= at && end <= last) return null
+    if (start > last) a += count
+    else if (start >= at) a = at
+    if (end > last) b += count
+    else if (end >= at) b = at - 1
+  }
+  const next: Range = axis === 'row'
+    ? { start: { row: a, col: range.start.col }, end: { row: b, col: range.end.col } }
+    : { start: { row: range.start.row, col: a }, end: { row: range.end.row, col: b } }
+  return rangeRef(normalizeRange(next.start, next.end))
+}
+
+// ------------------------------------------------------------------- sheets
+
+export function addSheet(wb: Workbook, name = nextSheetName(wb), rtl = false): number {
+  const sheets = sheetsOf(wb)
+  sheets.push(newSheet(name, rtl))
+  wb.active = sheets.length - 1
+  return wb.active
+}
+
+export function renameSheet(wb: Workbook, index: number, name: string) {
+  const sheets = sheetsOf(wb)
+  const from = sheets[index].name
+  sheets[index].name = name
+  for (const s of sheets) {
+    for (const [ref, raw] of Object.entries(s.cells ?? {})) {
+      if (raw && isFormula(raw)) s.cells![ref] = renameSheetInFormula(raw, from, name)
+    }
+  }
+}
+
+export function deleteSheet(wb: Workbook, index: number) {
+  const sheets = sheetsOf(wb)
+  if (sheets.length <= 1) return false
+  sheets.splice(index, 1)
+  if (wb.active >= sheets.length || wb.active > index) wb.active = Math.max(0, wb.active - 1)
+}
+
+export function moveSheet(wb: Workbook, from: number, to: number) {
+  const sheets = sheetsOf(wb)
+  if (from === to || to < 0 || to >= sheets.length) return false
+  const active = sheets[wb.active]
+  const [sheet] = sheets.splice(from, 1)
+  sheets.splice(to, 0, sheet)
+  wb.active = sheets.indexOf(active)
+}
+
+// ---------------------------------------------------------- sort and filter
+
+/**
+ * Sorts the rows of a range by one column, keeping each row's cells and
+ * styles together. Formulas move with their row, shifted like a cut and paste.
+ * Empty values sort last in both directions.
+ */
+export function sortRange(wb: Workbook, sheetIndex: number, range: Range, column: number, ascending: boolean, values: (cell: Cell) => Value, header = false) {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  const r = clampRange(sheet, range)
+  const first = r.start.row + (header ? 1 : 0)
+  const rows: { index: number; key: Value }[] = []
+  for (let row = first; row <= r.end.row; row++) rows.push({ index: row, key: values({ row, col: column }) })
+  rows.sort((a, b) => {
+    const ea = a.key.kind === 'empty'
+    const eb = b.key.kind === 'empty'
+    if (ea || eb) return ea === eb ? a.index - b.index : ea ? 1 : -1
+    if (a.key.kind === 'error' || b.key.kind === 'error') {
+      return a.key.kind === b.key.kind ? a.index - b.index : a.key.kind === 'error' ? 1 : -1
+    }
+    const order = compareValues(a.key, b.key)
+    return (ascending ? order : -order) || a.index - b.index
+  })
+  const cells = { ...(sheet.cells ?? {}) }
+  const styles = { ...(sheet.styles ?? {}) }
+  rows.forEach((source, offset) => {
+    const row = first + offset
+    for (let col = r.start.col; col <= r.end.col; col++) {
+      const from = cellRef({ row: source.index, col })
+      const to = cellRef({ row, col })
+      const raw = sheet.cells?.[from] ?? ''
+      if (raw) cells[to] = shiftFormula(raw, row - source.index, 0)
+      else delete cells[to]
+      const style = sheet.styles?.[from]
+      if (style) styles[to] = style
+      else delete styles[to]
+    }
+  })
+  sheet.cells = cells
+  sheet.styles = styles
+}
+
+/** A column filter: the display texts to show, or a text to contain. */
+export interface ColumnFilter { col: number; values?: string[]; contains?: string }
+
+/** The rows of a range hidden by filters (the header row always shows). */
+export function filteredRows(range: Range, filters: ColumnFilter[], display: (cell: Cell) => string): Set<number> {
+  const hidden = new Set<number>()
+  if (!filters.length) return hidden
+  for (let row = range.start.row + 1; row <= range.end.row; row++) {
+    for (const f of filters) {
+      const text = display({ row, col: f.col })
+      if (f.values && !f.values.includes(text)) { hidden.add(row); break }
+      if (f.contains && !text.toLowerCase().includes(f.contains.toLowerCase())) { hidden.add(row); break }
+    }
+  }
+  return hidden
+}
+
+/** The distinct display texts of a column, for a filter list. */
+export function columnValues(range: Range, col: number, display: (cell: Cell) => string, limit = 500): string[] {
+  const seen = new Set<string>()
+  for (let row = range.start.row + 1; row <= range.end.row && seen.size < limit; row++) seen.add(display({ row, col }))
+  return [...seen].sort((a, b) => a.localeCompare(b))
+}
+
+// ------------------------------------------------------------ find/replace
+
+export interface FindOptions { matchCase: boolean; wholeCell?: boolean; allSheets: boolean; sheet: number; formulas?: boolean }
+export interface Match { sheet: number; cell: Cell }
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function matcher(query: string, options: FindOptions): RegExp {
+  const body = escapeRegExp(query)
+  return new RegExp(options.wholeCell ? '^' + body + '$' : body, options.matchCase ? 'gu' : 'giu')
+}
+
+/** Finds cells whose display text (or raw input) contains the query, in row order. */
+export function findAll(wb: Workbook, query: string, options: FindOptions, display: (sheet: number, cell: Cell) => string): Match[] {
+  if (!query) return []
+  const pattern = matcher(query, options)
+  const matches: Match[] = []
+  sheetsOf(wb).forEach((sheet, index) => {
+    if (!options.allSheets && index !== options.sheet) return
+    const cells = Object.keys(sheet.cells ?? {}).map(parseCell).filter((c): c is Cell => !!c)
+    cells.sort((a, b) => a.row - b.row || a.col - b.col)
+    for (const cell of cells) {
+      const raw = sheet.cells?.[cellRef(cell)] ?? ''
+      const text = options.formulas || !isFormula(raw) ? raw : display(index, cell)
+      pattern.lastIndex = 0
+      if (pattern.test(text)) matches.push({ sheet: index, cell })
+    }
+  })
+  return matches
+}
+
+/** Replaces the query in the raw input of matched cells. Formulas are skipped unless asked. */
+export function replaceAll(wb: Workbook, query: string, replacement: string, options: FindOptions, matches: Match[]): Patch | null {
+  const pattern = matcher(query, options)
+  const bySheet = new Map<number, [string, string][]>()
+  for (const m of matches) {
+    const sheet = sheetsOf(wb)[m.sheet]
+    const ref = cellRef(m.cell)
+    const raw = sheet.cells?.[ref] ?? ''
+    if (isFormula(raw) && !options.formulas) continue
+    const next = raw.replace(pattern, () => replacement)
+    if (next !== raw) bySheet.set(m.sheet, [...(bySheet.get(m.sheet) ?? []), [ref, next]])
+  }
+  if (bySheet.size === 1) {
+    const [[sheet, entries]] = [...bySheet]
+    return setCells(wb, sheet, entries)
+  }
+  if (!bySheet.size) return null
+  const before = structuredClone(wb)
+  for (const [sheet, entries] of bySheet) setCells(wb, sheet, entries)
+  return { kind: 'workbook', before, after: structuredClone(wb) }
+}
+
+// ----------------------------------------------------------------- summary
+
+export interface Summary { sum: number; count: number; numbers: number; average: number | null }
+
+/** SUM, AVERAGE and COUNT of the selected values for the status bar. */
+export function summarize(values: Iterable<Value>): Summary {
+  let sum = 0
+  let numbers = 0
+  let count = 0
+  for (const v of values) {
+    if (v.kind === 'empty') continue
+    count++
+    if (v.kind === 'number') { sum += v.num; numbers++ }
+  }
+  return { sum, count, numbers, average: numbers ? sum / numbers : null }
+}
+
+export interface Group { key: string; count: number; sum: number; average: number | null }
+
+/** Groups rows by one column and totals another, for the summary dialog. */
+export function groupSummary(range: Range, by: number, of: number, display: (cell: Cell) => string, value: (cell: Cell) => Value, header = true): Group[] {
+  const groups = new Map<string, { count: number; sum: number; numbers: number }>()
+  for (let row = range.start.row + (header ? 1 : 0); row <= range.end.row; row++) {
+    const key = display({ row, col: by })
+    const v = value({ row, col: of })
+    const group = groups.get(key) ?? { count: 0, sum: 0, numbers: 0 }
+    group.count++
+    if (v.kind === 'number') { group.sum += v.num; group.numbers++ }
+    groups.set(key, group)
+  }
+  return [...groups].map(([key, g]) => ({ key, count: g.count, sum: g.sum, average: g.numbers ? g.sum / g.numbers : null }))
+    .sort((a, b) => a.key.localeCompare(b.key))
+}
+
+/** Evaluated values of the cells of a range that hold something. */
+export function* rangeValues(sheet: Sheet, sheetIndex: number, range: Range, evaluator: Evaluator): Generator<Value> {
+  const r = clampRange(sheet, range)
+  const area = (r.end.row - r.start.row + 1) * (r.end.col - r.start.col + 1)
+  if (area > 50000) {
+    for (const ref of Object.keys(sheet.cells ?? {})) {
+      const cell = parseCell(ref)
+      if (cell && cell.row >= r.start.row && cell.row <= r.end.row && cell.col >= r.start.col && cell.col <= r.end.col) yield evaluator.value(sheetIndex, cell)
+    }
+    return
+  }
+  for (let row = r.start.row; row <= r.end.row; row++) {
+    for (let col = r.start.col; col <= r.end.col; col++) {
+      if (sheet.cells?.[cellRef({ row, col })]) yield evaluator.value(sheetIndex, { row, col })
+    }
+  }
+}

@@ -179,6 +179,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	registerDesignTools(cat, w)
+	registerSpreadsheetTools(cat, w, e)
 
 	// templates
 	tool(cat, "templates", "get_template", "Get a template by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Template, error) {

@@ -84,7 +84,25 @@ class Editor {
     if (!this.conflict && !this.inlinePaused) this.timer = setTimeout(() => void this.flush(), 550)
   }
 
+  /**
+   * A view that edits the open document itself, such as the spreadsheet grid,
+   * attaches its own save here so every flush (chat, export, switching
+   * documents or vaults) saves its pending edits first. Returns a detach.
+   */
+  attach(save: () => Promise<boolean>) {
+    this.external = save
+    return () => { if (this.external === save) this.external = null }
+  }
+
+  private external: (() => Promise<boolean>) | null = null
+
   flush(): Promise<boolean> {
+    const external = this.external
+    if (external) return external().then(saved => saved && this.flushDraft())
+    return this.flushDraft()
+  }
+
+  private flushDraft(): Promise<boolean> {
     clearTimeout(this.timer)
     if (this.pending) return this.pending
     if (this.conflict) return Promise.resolve(false)

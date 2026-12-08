@@ -15,15 +15,18 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import SnapshotPreview from './SnapshotPreview.svelte'
+  import ModeSwitch from './ModeSwitch.svelte'
+  import type { StudioMode } from '../stores/mode.svelte'
   import ExportOptions from '../popovers/ExportOptions.svelte'
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onworkspace, onhome, onreview, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
+  let { onopen, onworkspace, onhome, onreview, onmode, active: documentOpen, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, htmlView, ontogglehtml, onexported }: {
     onopen: (panel: Panel) => void
     onworkspace: () => void
     onhome: () => void
+    onmode: (value: StudioMode) => void
     onreview: () => void
     active: boolean
     pluginsOpen: boolean
@@ -173,6 +176,7 @@
       aria-pressed={layout.visible('files')} onclick={() => layout.toggle('files')}>
       <PanelLeft size={16} strokeWidth={1.75} />
     </button>
+    <ModeSwitch onchoose={onmode} />
   </div>
   <nav class="breadcrumb" aria-label="Location">
     <button class="ghost crumb" onclick={onworkspace} title={t('showWorkspace')} aria-label={t('showWorkspace')}>

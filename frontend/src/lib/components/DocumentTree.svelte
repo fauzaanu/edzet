@@ -58,7 +58,8 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+  import { createSpreadsheet } from '../spreadsheets/api'
   import { errorMessage } from '../api/errors'
   import { exportDocument } from '../api/exports'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
@@ -205,6 +206,20 @@
     const item = result.item
     if (!item || studio.projectId !== projectId) return
     await beginRename(item)
+  }
+
+  /** Creates a spreadsheet in the active folder card's vault root and opens it in the grid. */
+  async function createSpreadsheetInTree() {
+    const projectId = studio.projectId
+    if (!projectId) return
+    query = ''
+    await run(async () => {
+      if (projectId !== studio.projectId) return false
+      const titles = studio.documents.filter(item => item.folderId === null).map(item => item.title)
+      const created = await createSpreadsheet({ title: uniqueName('Untitled spreadsheet', titles) })
+      await studio.refresh()
+      await studio.selectDocument(created.id)
+    })
   }
 
   async function beginRename(item: NonNullable<typeof renaming>) {
@@ -596,6 +611,9 @@
               <div class="ft-menu">
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                   <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                </button>
+                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, createSpreadsheetInTree) }}>
+                  <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
                 </button>
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
                   <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>

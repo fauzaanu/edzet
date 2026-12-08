@@ -36,6 +36,9 @@ const (
 	DocumentArticle    DocumentKind = "article"
 	DocumentNote       DocumentKind = "note"
 	DocumentKindCustom DocumentKind = "custom"
+	// DocumentSpreadsheet is a workbook: its body is a stored workbook (see
+	// internal/spreadsheets), not Markdown.
+	DocumentSpreadsheet DocumentKind = "spreadsheet"
 )
 
 type LetterVariant string

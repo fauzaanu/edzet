@@ -1,0 +1,515 @@
+package spreadsheets
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// Limits for reading untrusted XLSX files: the archive may claim any sizes,
+// so every part is read through a bounded reader.
+const (
+	maxXLSXPart  = 256 << 20
+	maxXLSXParts = 4096
+)
+
+// ReadXLSX reads the sheets, cell values, formulas and basic formatting of an
+// XLSX workbook: column widths, row heights, frozen panes, right-to-left
+// sheets, bold, italic, underline, colors, fills, alignment, wrap and number
+// formats. Shared formulas keep their cached values.
+func ReadXLSX(data []byte) (*Workbook, error) {
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("not an XLSX file: %w", err)
+	}
+	if len(archive.File) > maxXLSXParts {
+		return nil, fmt.Errorf("the XLSX file has too many parts")
+	}
+	files := map[string]*zip.File{}
+	for _, file := range archive.File {
+		files[strings.TrimPrefix(file.Name, "/")] = file
+	}
+	open := func(name string) (io.ReadCloser, error) {
+		file := files[name]
+		if file == nil {
+			return nil, fmt.Errorf("missing %s", name)
+		}
+		reader, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			io.Reader
+			io.Closer
+		}{io.LimitReader(reader, maxXLSXPart), reader}, nil
+	}
+	decode := func(name string, target any) error {
+		reader, err := open(name)
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+		return xml.NewDecoder(reader).Decode(target)
+	}
+
+	var book struct {
+		Views struct {
+			View []struct {
+				ActiveTab int `xml:"activeTab,attr"`
+			} `xml:"workbookView"`
+		} `xml:"bookViews"`
+		Sheets struct {
+			Sheet []struct {
+				Name string `xml:"name,attr"`
+				ID   string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+			} `xml:"sheet"`
+		} `xml:"sheets"`
+	}
+	if err := decode("xl/workbook.xml", &book); err != nil {
+		return nil, fmt.Errorf("workbook: %w", err)
+	}
+	var rels struct {
+		Items []struct {
+			ID     string `xml:"Id,attr"`
+			Target string `xml:"Target,attr"`
+		} `xml:"Relationship"`
+	}
+	if err := decode("xl/_rels/workbook.xml.rels", &rels); err != nil {
+		return nil, fmt.Errorf("workbook relationships: %w", err)
+	}
+	targets := map[string]string{}
+	for _, item := range rels.Items {
+		target := item.Target
+		if strings.HasPrefix(target, "/") {
+			target = strings.TrimPrefix(target, "/")
+		} else {
+			target = path.Join("xl", target)
+		}
+		targets[item.ID] = target
+	}
+	shared, err := readSharedStrings(files["xl/sharedStrings.xml"] != nil, func() (io.ReadCloser, error) { return open("xl/sharedStrings.xml") })
+	if err != nil {
+		return nil, err
+	}
+	styles := readStyles(files["xl/styles.xml"] != nil, func() (io.ReadCloser, error) { return open("xl/styles.xml") })
+
+	wb := &Workbook{}
+	names := map[string]bool{}
+	cells := 0
+	for i, entry := range book.Sheets.Sheet {
+		if i >= MaxSheets {
+			break
+		}
+		sheet := NewSheet(uniqueSheetName(entry.Name, names, i), false)
+		target := targets[entry.ID]
+		if target == "" {
+			return nil, fmt.Errorf("sheet %q has no part", entry.Name)
+		}
+		reader, err := open(target)
+		if err != nil {
+			return nil, err
+		}
+		err = readSheet(reader, sheet, shared, styles, &cells)
+		reader.Close()
+		if err != nil {
+			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
+		}
+		wb.Sheets = append(wb.Sheets, sheet)
+	}
+	if len(wb.Sheets) == 0 {
+		return nil, fmt.Errorf("the XLSX file has no sheets")
+	}
+	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
+		wb.Active = book.Views.View[0].ActiveTab
+	}
+	return wb, nil
+}
+
+func readSharedStrings(present bool, open func() (io.ReadCloser, error)) ([]string, error) {
+	if !present {
+		return nil, nil
+	}
+	reader, err := open()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	decoder := xml.NewDecoder(reader)
+	var result []string
+	var current strings.Builder
+	inItem, inText, inPhonetic := false, false, false
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return result, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("shared strings: %w", err)
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "si":
+				inItem = true
+				current.Reset()
+			case "t":
+				inText = inItem && !inPhonetic
+			case "rPh":
+				inPhonetic = true
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "si":
+				inItem = false
+				result = append(result, current.String())
+				if len(result) > MaxImportCells {
+					return nil, fmt.Errorf("too many shared strings")
+				}
+			case "t":
+				inText = false
+			case "rPh":
+				inPhonetic = false
+			}
+		case xml.CharData:
+			if inText {
+				current.Write(t)
+			}
+		}
+	}
+}
+
+// readStyles maps each cell format index to an Edzet style.
+func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
+	if !present {
+		return nil
+	}
+	reader, err := open()
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	type color struct {
+		RGB string `xml:"rgb,attr"`
+	}
+	var sheet struct {
+		NumFmts struct {
+			Items []struct {
+				ID   int    `xml:"numFmtId,attr"`
+				Code string `xml:"formatCode,attr"`
+			} `xml:"numFmt"`
+		} `xml:"numFmts"`
+		Fonts struct {
+			Items []struct {
+				B     *struct{} `xml:"b"`
+				I     *struct{} `xml:"i"`
+				U     *struct{} `xml:"u"`
+				Color *color    `xml:"color"`
+			} `xml:"font"`
+		} `xml:"fonts"`
+		Fills struct {
+			Items []struct {
+				Pattern struct {
+					Type string `xml:"patternType,attr"`
+					Fg   *color `xml:"fgColor"`
+				} `xml:"patternFill"`
+			} `xml:"fill"`
+		} `xml:"fills"`
+		Borders struct {
+			Items []struct {
+				Left   struct{ Style string `xml:"style,attr"` } `xml:"left"`
+				Right  struct{ Style string `xml:"style,attr"` } `xml:"right"`
+				Top    struct{ Style string `xml:"style,attr"` } `xml:"top"`
+				Bottom struct{ Style string `xml:"style,attr"` } `xml:"bottom"`
+			} `xml:"border"`
+		} `xml:"borders"`
+		CellXfs struct {
+			Items []struct {
+				NumFmtID  int `xml:"numFmtId,attr"`
+				FontID    int `xml:"fontId,attr"`
+				FillID    int `xml:"fillId,attr"`
+				BorderID  int `xml:"borderId,attr"`
+				Alignment *struct {
+					Horizontal string `xml:"horizontal,attr"`
+					Wrap       string `xml:"wrapText,attr"`
+				} `xml:"alignment"`
+			} `xml:"xf"`
+		} `xml:"cellXfs"`
+	}
+	if xml.NewDecoder(reader).Decode(&sheet) != nil {
+		return nil
+	}
+	codes := map[int]string{}
+	for _, item := range sheet.NumFmts.Items {
+		codes[item.ID] = item.Code
+	}
+	rgb := func(c *color) string {
+		if c == nil || len(c.RGB) != 8 {
+			return ""
+		}
+		return "#" + strings.ToLower(c.RGB[2:])
+	}
+	line := func(style string) string {
+		switch style {
+		case "thin", "hair":
+			return "thin"
+		case "medium", "thick", "double":
+			return "medium"
+		case "dashed", "dotted", "mediumDashed", "dashDot", "mediumDashDot", "dashDotDot":
+			return "dashed"
+		}
+		return ""
+	}
+	result := make([]Style, len(sheet.CellXfs.Items))
+	for i, xf := range sheet.CellXfs.Items {
+		var style Style
+		if xf.FontID > 0 && xf.FontID < len(sheet.Fonts.Items) {
+			font := sheet.Fonts.Items[xf.FontID]
+			style.Bold, style.Italic, style.Underline = font.B != nil, font.I != nil, font.U != nil
+			if c := rgb(font.Color); c != "#000000" {
+				style.Color = c
+			}
+		}
+		if xf.FillID > 1 && xf.FillID < len(sheet.Fills.Items) {
+			if fill := sheet.Fills.Items[xf.FillID]; fill.Pattern.Type == "solid" {
+				style.Fill = rgb(fill.Pattern.Fg)
+			}
+		}
+		if xf.BorderID > 0 && xf.BorderID < len(sheet.Borders.Items) {
+			b := sheet.Borders.Items[xf.BorderID]
+			border := Border{Top: line(b.Top.Style), Right: line(b.Right.Style), Bottom: line(b.Bottom.Style), Left: line(b.Left.Style)}
+			if border != (Border{}) {
+				style.Border = &border
+			}
+		}
+		if a := xf.Alignment; a != nil {
+			switch a.Horizontal {
+			case "left", "center", "right":
+				style.Align = a.Horizontal
+			}
+			style.Wrap = a.Wrap == "1" || a.Wrap == "true"
+		}
+		applyNumberFormat(&style, xf.NumFmtID, codes[xf.NumFmtID])
+		result[i] = style
+	}
+	return result
+}
+
+// applyNumberFormat maps an XLSX number format to the closest Edzet format.
+func applyNumberFormat(style *Style, id int, code string) {
+	decimals := func(code string) *int {
+		n := 0
+		if _, fraction, ok := strings.Cut(code, "."); ok {
+			for _, r := range fraction {
+				if r != '0' {
+					break
+				}
+				n++
+			}
+		}
+		return &n
+	}
+	switch {
+	case id >= 14 && id <= 22 || id >= 45 && id <= 47:
+		style.Format = "date"
+	case id == 9 || id == 10:
+		style.Format = "percent"
+		style.Decimals = decimals(map[int]string{9: "0%", 10: "0.00%"}[id])
+	case id >= 1 && id <= 4:
+		style.Format = "number"
+		style.Decimals = decimals(map[int]string{1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00"}[id])
+	case id >= 5 && id <= 8:
+		style.Format, style.Currency = "currency", "USD"
+		style.Decimals = decimals("0.00")
+	case code != "":
+		lower := strings.ToLower(code)
+		plain := strings.Split(lower, ";")[0]
+		switch {
+		case strings.Contains(plain, "%"):
+			style.Format, style.Decimals = "percent", decimals(plain)
+		case strings.Contains(plain, "yy") || strings.Contains(plain, "dd") || strings.Contains(plain, "mmm"):
+			style.Format = "date"
+		case strings.Contains(plain, "mvr") || strings.Contains(plain, "ރ"):
+			style.Format, style.Currency, style.Decimals = "currency", "MVR", decimals(plain)
+		case strings.Contains(plain, "$"):
+			style.Format, style.Currency, style.Decimals = "currency", "USD", decimals(plain)
+		case strings.ContainsAny(plain, "0#"):
+			style.Format, style.Decimals = "number", decimals(plain)
+		}
+	}
+}
+
+func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, total *int) error {
+	decoder := xml.NewDecoder(reader)
+	var (
+		ref, kind, formula, value string
+		style                     int
+		inCell, inValue, inF      bool
+		inInline                  bool
+		hasFormula                bool
+		inline                    strings.Builder
+		nextRow                   int
+		nextCol                   int
+	)
+	attr := func(t xml.StartElement, name string) string {
+		for _, a := range t.Attr {
+			if a.Name.Local == name {
+				return a.Value
+			}
+		}
+		return ""
+	}
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "sheetView":
+				if v := attr(t, "rightToLeft"); v == "1" || v == "true" {
+					sheet.RTL = true
+				}
+			case "pane":
+				if attr(t, "state") == "frozen" || attr(t, "state") == "frozenSplit" {
+					x, _ := strconv.ParseFloat(attr(t, "xSplit"), 64)
+					y, _ := strconv.ParseFloat(attr(t, "ySplit"), 64)
+					sheet.Freeze = Freeze{Rows: int(y), Cols: int(x)}
+				}
+			case "col":
+				lo, _ := strconv.Atoi(attr(t, "min"))
+				hi, _ := strconv.Atoi(attr(t, "max"))
+				width, err := strconv.ParseFloat(attr(t, "width"), 64)
+				if err == nil && lo >= 1 && hi >= lo && attr(t, "customWidth") != "0" && hi-lo < 256 {
+					if sheet.Cols == nil {
+						sheet.Cols = map[string]int{}
+					}
+					for c := lo; c <= hi && c <= MaxColumns; c++ {
+						sheet.Cols[ColumnName(c-1)] = int(math.Round(width * 7))
+					}
+				}
+			case "row":
+				if r, err := strconv.Atoi(attr(t, "r")); err == nil && r >= 1 {
+					nextRow = r - 1
+				}
+				nextCol = 0
+				if ht, err := strconv.ParseFloat(attr(t, "ht"), 64); err == nil && attr(t, "customHeight") == "1" {
+					if sheet.Rows == nil {
+						sheet.Rows = map[string]int{}
+					}
+					sheet.Rows[strconv.Itoa(nextRow+1)] = int(math.Round(ht / 0.75))
+				}
+			case "c":
+				inCell, hasFormula = true, false
+				ref, kind, formula, value = attr(t, "r"), attr(t, "t"), "", ""
+				if ref == "" {
+					ref = Cell{nextRow, nextCol}.String()
+				}
+				style, _ = strconv.Atoi(attr(t, "s"))
+				inline.Reset()
+			case "v":
+				inValue = inCell
+			case "f":
+				inF = inCell
+				hasFormula = inCell && attr(t, "t") != "shared" || attr(t, "ref") != ""
+			case "is":
+				inInline = inCell
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "v":
+				inValue = false
+			case "f":
+				inF = false
+			case "is":
+				inInline = false
+			case "c":
+				inCell = false
+				cell, err := ParseCell(ref)
+				if err != nil {
+					continue
+				}
+				nextRow, nextCol = cell.Row, cell.Col+1
+				raw := cellInput(kind, value, inline.String(), formula, hasFormula, shared)
+				if style > 0 && style < len(styles) && styles[style] != (Style{}) {
+					if sheet.Styles == nil {
+						sheet.Styles = map[string]Style{}
+					}
+					sheet.Styles[cell.String()] = styles[style]
+					if styles[style].Format == "date" && raw != "" && !IsFormula(raw) {
+						if n, err := strconv.ParseFloat(raw, 64); err == nil && n > 0 && n < 2958466 {
+							raw = SerialDate(n)
+						}
+					}
+				}
+				if raw == "" {
+					continue
+				}
+				if *total++; *total > MaxImportCells {
+					return fmt.Errorf("more than %d cells", MaxImportCells)
+				}
+				sheet.Cells[cell.String()] = raw
+			}
+		case xml.CharData:
+			switch {
+			case inF:
+				formula += string(t)
+			case inValue:
+				value += string(t)
+			case inInline:
+				inline.Write(t)
+			}
+		}
+	}
+}
+
+// cellInput turns an XLSX cell into raw Edzet input.
+func cellInput(kind, value, inline, formula string, hasFormula bool, shared []string) string {
+	if hasFormula && strings.TrimSpace(formula) != "" {
+		return "=" + strings.TrimPrefix(formula, "=")
+	}
+	var text string
+	switch kind {
+	case "s":
+		index, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || index < 0 || index >= len(shared) {
+			return ""
+		}
+		text = shared[index]
+	case "inlineStr":
+		text = inline
+	case "str":
+		text = value
+	case "b":
+		if strings.TrimSpace(value) == "1" {
+			return "TRUE"
+		}
+		return "FALSE"
+	case "e":
+		return strings.TrimSpace(value)
+	default:
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return ""
+		}
+		if n, err := strconv.ParseFloat(value, 64); err == nil {
+			return NumberText(n)
+		}
+		return value
+	}
+	// Text that would read as a number, boolean, formula or error stays text.
+	if text != "" && (ParseInput(text).Kind != KindText || strings.HasPrefix(text, "'") || strings.HasPrefix(text, "=")) {
+		return "'" + text
+	}
+	return text
+}

@@ -6,6 +6,7 @@ import * as ExportService from "./exportservice.js";
 import * as LibraryService from "./libraryservice.js";
 import * as PluginService from "./pluginservice.js";
 import * as SkillsService from "./skillsservice.js";
+import * as SpreadsheetService from "./spreadsheetservice.js";
 import * as WorkspaceService from "./workspaceservice.js";
 import * as WritingService from "./writingservice.js";
 export {
@@ -14,6 +15,11 @@ export {
     LibraryService,
     PluginService,
     SkillsService,
+    SpreadsheetService,
     WorkspaceService,
     WritingService
 };
+
+export type {
+    SpreadsheetExport
+} from "./models.js";

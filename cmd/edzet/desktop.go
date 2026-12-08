@@ -176,6 +176,7 @@ func runDesktop() error {
 			})),
 			application.NewService(desktop.NewWritingService(domain)),
 			application.NewService(desktop.NewLibraryService(domain)),
+			application.NewService(desktop.NewSpreadsheetService(domain)),
 			application.NewService(desktop.NewPluginService(pluginManager, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					AttachToWindow(window).PromptForSingleSelection()

@@ -42,8 +42,11 @@ var htmlDesignMigration string
 //go:embed migrations/007_document_direction.sql
 var documentDirectionMigration string
 
+//go:embed migrations/009_document_kinds.sql
+var documentKindsMigration string
+
 const (
-	schemaVersion = 9
+	schemaVersion = 10
 	databaseName  = "workspace.sqlite"
 )
 
@@ -272,6 +275,16 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		}
 		fallthrough
 	case 8:
+		if _, err := tx.ExecContext(ctx, documentSearchMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 9:
+		// Rebuilding documents drops the search triggers; 008 restores them
+		// and repopulates the index.
+		if _, err := tx.ExecContext(ctx, documentKindsMigration); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, documentSearchMigration); err != nil {
 			return err
 		}

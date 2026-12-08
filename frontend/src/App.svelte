@@ -30,6 +30,7 @@
   import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
+  import { mode, type StudioMode } from './lib/stores/mode.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
 
@@ -66,6 +67,12 @@
   const aiLocks = $derived(presence.locking(openDocument))
   const aiLocked = $derived(aiLocks.length > 0)
   const aiGlow = $derived(presence.glow(openDocument))
+  // A spreadsheet document opens in the grid instead of the writing canvas.
+  const isSpreadsheet = $derived((editor.draft?.document.kind as string | undefined) === 'spreadsheet')
+  $effect(() => {
+    const kind = editor.draft?.document.kind as string | undefined
+    if (kind) untrack(() => mode.follow(kind))
+  })
   const aiActivity = $derived(aiGlow.page === 'write' || [...aiGlow.blocks.values()].includes('write') ? 'write'
     : aiGlow.page || aiGlow.blocks.size ? 'read' : null)
 
@@ -88,6 +95,12 @@
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
+  const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
+  const spreadsheetHome = lazy(() => import('./lib/spreadsheets/SpreadsheetHome.svelte'))
+  $effect(() => {
+    if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
+    else if (!editor.draft && mode.current === 'spreadsheets') void spreadsheetHome.load().catch(loadFailed)
+  })
   const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
   const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
   $effect(() => {
@@ -288,6 +301,11 @@
     await chat?.prime(t('pluginBuildPrompt'))
   }
 
+  function chooseMode(value: StudioMode) {
+    pluginsOpen = false
+    void mode.choose(value, () => studio.selectDocument(null))
+  }
+
   function goHome() {
     pluginsOpen = false
     void studio.selectDocument(null)
@@ -318,7 +336,7 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {htmlView} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft} onhome={goHome}
+    ontogglehtml={() => void toggleHTML()} ontogglechat={toggleChat} active={!!editor.draft && !isSpreadsheet} onhome={goHome} onmode={chooseMode}
     onreview={() => { panel = 'conflict' }}
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
@@ -348,7 +366,7 @@
           {#if item.id === 'canvas'}
             <div class="canvas-column">
               <div class="canvas-stage" inert={pluginsOpen}>
-                <main class="writing-pane" bind:this={writingSurface} dir="ltr">
+                <main class="writing-pane" class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr">
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -361,7 +379,15 @@
                       <button class="ghost" onclick={() => { studio.importError = '' }}>{t('close')}</button>
                     </div>
                   {/if}
-                  {#if editor.draft}
+                  {#if editor.draft && isSpreadsheet}
+                    {@const document = editor.draft.document}
+                    {#key document.id}
+                      {#if spreadsheetView.component}
+                        <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
+                          locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
+                      {/if}
+                    {/key}
+                  {:else if editor.draft}
                     {@const document = editor.draft.document}
                     {#key document.id}
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
@@ -387,12 +413,16 @@
                         <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
                       {/if}
                     {/key}
+                  {:else if mode.current === 'spreadsheets'}
+                    {#if spreadsheetHome.component}
+                      <spreadsheetHome.component onopen={id => void studio.selectDocument(id)} />
+                    {/if}
                   {:else}
                     <StartScreen oncreated={() => void created()} onopenSetup={openSetup}
                       onimport={() => void importDocuments()} ontemplates={() => { panel = 'templates' }} />
                   {/if}
                 </main>
-                {#if editor.draft}<Status onreview={() => { panel = 'conflict' }} />{/if}
+                {#if editor.draft && !isSpreadsheet}<Status onreview={() => { panel = 'conflict' }} />{/if}
               </div>
             </div>
           {:else}
@@ -454,6 +484,7 @@
   .canvas-column { flex: 1 0 320px; min-inline-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-block-size: 0; display: flex; flex-direction: column; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
+  .writing-pane.grid-pane { overflow: hidden; }
 
   /* AI presence on the page. A run holding the document shows a calm emerald
      halo; a whole-document read or write (when no paragraph can be named)

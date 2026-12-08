@@ -4,6 +4,9 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as ai$0 from "../ai/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as spreadsheets$0 from "../spreadsheets/models.js";
 
 export interface ApplyInlineRequest {
     "runId": string;
@@ -24,6 +27,18 @@ export interface ChatRequest {
     "message": string;
     "attachments": ai$0.ChatAttachment[] | null;
     "history": ai$0.ChatMessage[] | null;
+}
+
+/**
+ * CreateSpreadsheetRequest creates an empty workbook in the vault root or a
+ * folder.
+ */
+export interface CreateSpreadsheetRequest {
+    "projectId"?: string;
+    "folderId"?: string | null;
+    "title": string;
+    "sheetName"?: string;
+    "rtl"?: boolean;
 }
 
 export interface InlineRequest {
@@ -47,4 +62,54 @@ export interface InlineTarget {
     "documentId": string;
     "version": number;
     "selection": InlineSelection | null;
+}
+
+/**
+ * RangeResult is a range read with the version it was read at.
+ */
+export interface RangeResult {
+    "sheet": string;
+    "range": string;
+    "rows": (string[] | null)[] | null;
+    "cells": spreadsheets$0.RangeCell[] | null;
+    "truncated": boolean;
+    "usedRange": string;
+    "id": string;
+    "version": number;
+}
+
+/**
+ * SpreadsheetSummary lists a spreadsheet without its cells.
+ */
+export interface SpreadsheetSummary {
+    "id": string;
+    "projectId": string;
+    "folderId": string | null;
+    "title": string;
+    "version": number;
+    "updatedAt": string;
+    "sheets": string[] | null;
+}
+
+/**
+ * WorkbookDocument is an open spreadsheet: document fields and its workbook.
+ */
+export interface WorkbookDocument {
+    "id": string;
+    "projectId": string;
+    "folderId": string | null;
+    "title": string;
+    "version": number;
+    "updatedAt": string;
+    "workbook": spreadsheets$0.Workbook | null;
+}
+
+/**
+ * WorkbookSaved is the result of a save: the new version only, so a large
+ * sheet never travels back.
+ */
+export interface WorkbookSaved {
+    "id": string;
+    "version": number;
+    "updatedAt": string;
 }

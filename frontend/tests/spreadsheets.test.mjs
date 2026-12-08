@@ -1,0 +1,348 @@
+// Headless checks for the spreadsheet engine and grid logic: the shared
+// formula fixture (also run by the Go engine), reference shifting, selection
+// and keyboard movement, fill, undo/redo, number formats, sort and filter,
+// conditional formatting and RTL layout. Run with: npm test
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { createServer } from 'vite'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const fixture = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/formulas.json', import.meta.url), 'utf8'))
+
+const stubWailsPlugin = {
+  name: 'stub-wails-runtime',
+  enforce: 'pre',
+  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  load(id) {
+    if (id === '\0wails-runtime') {
+      return `export const Call = { ByID: async () => [] }
+export const Create = new Proxy({}, { get: () => () => value => value })
+export class CancellablePromise extends Promise {}
+export const Events = { On: () => () => undefined }`
+    }
+  },
+}
+
+let server
+let F
+let W
+let S
+let Fmt
+let L
+let H
+let C
+let Ch
+
+before(async () => {
+  server = await createServer({
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-spreadsheets', import.meta.url)),
+    root,
+    configFile: false,
+    appType: 'custom',
+    logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    ssr: { noExternal: ['@wailsio/runtime'] },
+    plugins: [stubWailsPlugin, svelte()],
+  })
+  F = await server.ssrLoadModule('/src/lib/spreadsheets/formula.ts')
+  W = await server.ssrLoadModule('/src/lib/spreadsheets/workbook.ts')
+  S = await server.ssrLoadModule('/src/lib/spreadsheets/selection.ts')
+  Fmt = await server.ssrLoadModule('/src/lib/spreadsheets/format.ts')
+  L = await server.ssrLoadModule('/src/lib/spreadsheets/layout.ts')
+  H = await server.ssrLoadModule('/src/lib/spreadsheets/history.ts')
+  C = await server.ssrLoadModule('/src/lib/spreadsheets/controller.svelte.ts')
+  Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
+})
+
+after(async () => { await server?.close() })
+
+function expected(value) {
+  if (typeof value === 'number') return { kind: 'number', num: value }
+  if (typeof value === 'boolean') return { kind: 'bool', bool: value }
+  if (typeof value === 'string' && value.startsWith('#')) return { kind: 'error', text: value }
+  return { kind: 'text', text: value }
+}
+
+function check(c, order) {
+  const evaluator = new F.Evaluator(c.sheets)
+  const keys = Object.keys(c.expect)
+  for (const key of order === 'reverse' ? [...keys].reverse() : keys) {
+    const [sheetName, ref] = key.includes('!') ? key.split('!') : [c.sheets[0].name, key]
+    const sheet = c.sheets.findIndex(s => s.name === sheetName)
+    const m = /^([A-Z]+)(\d+)$/.exec(ref)
+    let col = 0
+    for (const ch of m[1]) col = col * 26 + ch.charCodeAt(0) - 64
+    const got = evaluator.value(sheet, { row: Number(m[2]) - 1, col: col - 1 })
+    const want = expected(c.expect[key])
+    if (want.kind === 'number' && got.kind === 'number') {
+      assert.ok(Math.abs(got.num - want.num) < 1e-9, `${c.name} ${key}: ${got.num} != ${want.num}`)
+    } else {
+      assert.deepEqual(got, want, `${c.name} ${key}`)
+    }
+  }
+}
+
+test('formula fixture shared with the Go engine', () => {
+  for (const c of fixture) {
+    check(c, 'forward')
+    check(c, 'reverse')
+  }
+})
+
+const cell = ref => {
+  const m = /^([A-Z]+)(\d+)$/.exec(ref)
+  let col = 0
+  for (const ch of m[1]) col = col * 26 + ch.charCodeAt(0) - 64
+  return { row: Number(m[2]) - 1, col: col - 1 }
+}
+const book = (cells, extra = {}) => W.normalizeWorkbook({ active: 0, sheets: [{ name: 'Sheet1', rtl: false, cells, freeze: { rows: 0, cols: 0 }, print: { fitWidth: true, repeatRows: 0 }, ...extra }] })
+
+test('formula references shift, adjust and rename', () => {
+  assert.equal(F.shiftFormula('=A1+$B$2+B$3+$C4', 2, 1), '=B3+$B$2+C$3+$C6')
+  assert.equal(F.shiftFormula('=SUM(A1:A3)', 1, 0), '=SUM(A2:A4)')
+  assert.equal(F.shiftFormula('=A1', -1, 0), '=#REF!')
+  assert.equal(F.shiftFormula('="A1"&A1', 1, 0), '="A1"&A2')
+  assert.equal(F.shiftFormula('=Data!B2*2', 1, 0), '=Data!B3*2')
+  // Inserting two rows at row 3 (index 2) moves references at or below it.
+  assert.equal(F.adjustFormula('=A2+A3+SUM(A1:A5)', 'Sheet1', 'Sheet1', 'row', 2, 2), '=A2+A5+SUM(A1:A7)')
+  // Deleting the referenced row gives #REF!; other sheets' references stay.
+  assert.equal(F.adjustFormula('=B4+Other!B4', 'Sheet1', 'Sheet1', 'row', 3, -1), '=#REF!+Other!B4')
+  assert.equal(F.adjustFormula('=Sheet1!C1', 'Other', 'Sheet1', 'col', 0, 1), '=Sheet1!D1')
+  assert.equal(F.renameSheetInFormula("=Sheet1!A1+'Sheet1'!B2", 'sheet1', 'ޝީޓް'), "='ޝީޓް'!A1+'ޝީޓް'!B2")
+  assert.deepEqual(F.formulaReferences('=SUM(A1:B2)+C3').map(r => [r.range.start, r.range.end]),
+    [[{ row: 0, col: 0 }, { row: 1, col: 1 }], [{ row: 2, col: 2 }, { row: 2, col: 2 }]])
+})
+
+test('selection and keyboard movement', () => {
+  const filledCells = new Set(['A1', 'A2', 'A3', 'A7'])
+  const ctx = rtl => ({ rtl, filled: c => filledCells.has(String.fromCharCode(65 + c.col) + (c.row + 1)), used: { rows: 7, cols: 3 } })
+  const start = S.at(cell('A1'))
+  const move = (sel, key, opts = {}, rtl = false) => S.moveSelection(sel, { key, shift: !!opts.shift, mod: !!opts.mod }, ctx(rtl))
+  assert.deepEqual(move(start, 'ArrowDown').active, cell('A2'))
+  assert.deepEqual(move(start, 'ArrowRight').active, cell('B1'))
+  // In an RTL sheet column A is on the right, so ArrowLeft moves to B.
+  assert.deepEqual(move(start, 'ArrowLeft', {}, true).active, cell('B1'))
+  assert.deepEqual(move(start, 'ArrowRight', {}, true).active, cell('A1'))
+  // Cmd+Down runs to the end of the block, then jumps to the next block.
+  const end = move(start, 'ArrowDown', { mod: true })
+  assert.deepEqual(end.active, cell('A3'))
+  assert.deepEqual(move(end, 'ArrowDown', { mod: true }).active, cell('A7'))
+  const extended = move(start, 'ArrowDown', { shift: true })
+  assert.deepEqual(S.selectionRange(extended), { start: cell('A1'), end: cell('A2') })
+  // Tab and Enter wrap inside a multi-cell selection.
+  const block = { anchor: cell('A1'), active: cell('B2') }
+  const inside = { anchor: cell('A1'), active: cell('A1') }
+  const sel = { anchor: block.anchor, active: block.active }
+  assert.deepEqual(move(sel, 'Tab').active, cell('A1'))
+  assert.deepEqual(move({ anchor: cell('B2'), active: cell('A1') }, 'Enter').active, cell('A2'))
+  assert.deepEqual(move(inside, 'Home').active, cell('A1'))
+  assert.deepEqual(move(inside, 'End', { mod: true }).active, cell('C7'))
+  const columns = S.selectColumns(S.at(cell('B3')))
+  assert.ok(S.isWholeColumns(S.selectionRange(columns)))
+  assert.equal(S.selectionRange(columns).start.col, 1)
+  const rows = S.selectRows(S.at(cell('B3')))
+  assert.ok(S.isWholeRows(S.selectionRange(rows)))
+  assert.equal(S.selectionRange(rows).start.row, 2)
+})
+
+test('fill down, fill right and fill selection shift formulas', () => {
+  const wb = book({ A1: '1', B1: '=A1*2', A2: '2', A3: '3' })
+  const patch = W.fill(wb, 0, { start: cell('B1'), end: cell('B3') }, 'down')
+  assert.equal(wb.sheets[0].cells.B2, '=A2*2')
+  assert.equal(wb.sheets[0].cells.B3, '=A3*2')
+  assert.equal(patch.cells.length, 2)
+  W.fill(wb, 0, { start: cell('B1'), end: cell('D1') }, 'right')
+  assert.equal(wb.sheets[0].cells.D1, '=C1*2')
+  W.fillSelection(wb, 0, { start: cell('E1'), end: cell('E2') }, cell('E1'), '=A1+1')
+  assert.equal(wb.sheets[0].cells.E2, '=A2+1')
+})
+
+test('undo and redo through the controller', () => {
+  let saves = 0
+  const ctl = new C.SheetController(() => { saves++ })
+  ctl.load(book({ A1: '5' }))
+  ctl.selection = S.at(cell('A2'))
+  ctl.startEdit('=A1*3', 'enter')
+  assert.equal(ctl.commitEdit(), true)
+  assert.deepEqual(ctl.value(cell('A2')), { kind: 'number', num: 15 })
+  ctl.selection = { anchor: cell('A1'), active: cell('A2') }
+  ctl.toggle('bold')
+  assert.equal(ctl.sheet.styles.A1.bold, true)
+  ctl.insert('row', false)
+  assert.equal(ctl.raw(cell('A4')), '=A3*3')
+  ctl.undo()
+  assert.equal(ctl.raw(cell('A2')), '=A1*3')
+  ctl.undo()
+  assert.equal(ctl.sheet.styles.A1, undefined)
+  ctl.undo()
+  assert.equal(ctl.raw(cell('A2')), '')
+  assert.equal(ctl.canUndo, false)
+  ctl.redo()
+  ctl.redo()
+  assert.equal(ctl.raw(cell('A2')), '=A1*3')
+  assert.equal(ctl.sheet.styles.A1.bold, true)
+  assert.ok(saves >= 8)
+  // A locked grid (the AI is writing) refuses edits.
+  ctl.locked = true
+  ctl.setInput(cell('C1'), 'x')
+  assert.equal(ctl.raw(cell('C1')), '')
+  const history = new H.History(2)
+  history.push({ kind: 'cells', sheet: 0, cells: [], styles: [] })
+  history.push({ kind: 'cells', sheet: 0, cells: [], styles: [] })
+  history.push({ kind: 'cells', sheet: 0, cells: [], styles: [] })
+  assert.ok(history.undo() && history.undo() && !history.undo())
+})
+
+test('clipboard round trip keeps tabs, quotes and relative formulas', () => {
+  const rows = W.parseTSV('a\t"b\tc"\n"say ""hi"""\t\n')
+  assert.deepEqual(rows, [['a', 'b\tc'], ['say "hi"', '']])
+  assert.equal(W.toTSV(rows), 'a\t"b\tc"\n"say ""hi"""\t')
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '2', B1: '=A1*10' }))
+  ctl.selection = S.at(cell('B1'))
+  const text = ctl.copy()
+  assert.equal(text, '20')
+  ctl.selection = S.at(cell('B3'))
+  ctl.paste(W.parseTSV(text), text)
+  assert.equal(ctl.raw(cell('B3')), '=A3*10')
+  ctl.selection = S.at(cell('D1'))
+  ctl.paste([['x', 'y']], 'x\ty')
+  assert.equal(ctl.raw(cell('E1')), 'y')
+})
+
+test('number formats', () => {
+  const n = v => ({ kind: 'number', num: v })
+  assert.equal(Fmt.formatValue(n(1234.5), { format: 'number' }), '1,234.50')
+  assert.equal(Fmt.formatValue(n(-1234.567), { format: 'number', decimals: 1 }), '-1,234.6')
+  assert.equal(Fmt.formatValue(n(0.125), { format: 'percent', decimals: 1 }), '12.5%')
+  assert.equal(Fmt.formatValue(n(1500), { format: 'currency' }), 'MVR 1,500.00')
+  assert.equal(Fmt.formatValue(n(-3.5), { format: 'currency', currency: 'USD' }), '-$3.50')
+  assert.equal(Fmt.formatValue(n(7), { format: 'currency', currency: '€', decimals: 0 }), '€ 7')
+  assert.equal(Fmt.formatValue(n(45366), { format: 'date' }), '2024-03-15')
+  assert.equal(Fmt.formatValue(n(0.1 + 0.2), {}), '0.3')
+  assert.equal(Fmt.formatValue({ kind: 'text', text: 'ބަތް' }, { format: 'number' }), 'ބަތް')
+  assert.equal(Fmt.defaultAlign(n(1)), 'end')
+})
+
+test('sort keeps rows together and filter hides rows', () => {
+  const wb = book({ A1: 'name', B1: 'score', A2: 'Ali', B2: '30', A3: 'ނާޒިމް', B3: '10', A4: 'Sara', B4: '', A5: 'Hawwa', B5: '20', C2: '=B2*2', C3: '=B3*2', C5: '=B5*2' })
+  const evaluator = new F.Evaluator(wb.sheets)
+  W.sortRange(wb, 0, { start: cell('A1'), end: cell('C5') }, 1, true, c => evaluator.value(0, c), true)
+  const cells = wb.sheets[0].cells
+  assert.deepEqual(['A2', 'A3', 'A4', 'A5'].map(r => cells[r]), ['ނާޒިމް', 'Hawwa', 'Ali', 'Sara'])
+  assert.equal(cells.C2, '=B2*2')
+  assert.equal(cells.C4, '=B4*2')
+  assert.equal(cells.A1, 'name')
+  const after = new F.Evaluator(wb.sheets)
+  W.sortRange(wb, 0, { start: cell('A2'), end: cell('C5') }, 1, false, c => after.value(0, c))
+  assert.deepEqual(['A2', 'A3', 'A4', 'A5'].map(r => wb.sheets[0].cells[r]), ['Ali', 'Hawwa', 'ނާޒިމް', 'Sara'])
+  const display = c => wb.sheets[0].cells[String.fromCharCode(65 + c.col) + (c.row + 1)] ?? ''
+  const range = { start: cell('A1'), end: cell('B5') }
+  assert.deepEqual([...W.filteredRows(range, [{ col: 0, values: ['Ali', 'Sara'] }], display)].sort(), [2, 3])
+  assert.deepEqual([...W.filteredRows(range, [{ col: 0, contains: 'aw' }], display)].sort(), [1, 3, 4])
+  assert.deepEqual(W.columnValues(range, 0, display), ['Ali', 'Hawwa', 'Sara', 'ނާޒިމް'])
+})
+
+test('conditional formatting and validation', () => {
+  const n = v => ({ kind: 'number', num: v })
+  assert.equal(Fmt.conditionMatches({ op: 'gt', value: '10' }, n(11)), true)
+  assert.equal(Fmt.conditionMatches({ op: 'gt', value: '10' }, n(10)), false)
+  assert.equal(Fmt.conditionMatches({ op: 'lt', value: '10' }, { kind: 'text', text: '5' }), false)
+  assert.equal(Fmt.conditionMatches({ op: 'between', value: '20', value2: '10' }, n(15)), true)
+  assert.equal(Fmt.conditionMatches({ op: 'eq', value: 'yes' }, { kind: 'text', text: 'YES' }), true)
+  assert.equal(Fmt.conditionMatches({ op: 'contains', value: 'ބަ' }, { kind: 'text', text: 'ބަތް' }), true)
+  assert.equal(Fmt.conditionMatches({ op: 'gt', value: '1' }, { kind: 'empty' }), false)
+  const sheet = book({ B2: '50' }, { styles: { B2: { bold: true } }, conditional: [{ range: 'B1:B9', op: 'gt', value: '40', style: { fill: '#ff0000' } }] }).sheets[0]
+  assert.deepEqual(Fmt.effectiveStyle(sheet, cell('B2'), 'B2', n(50)), { bold: true, fill: '#ff0000' })
+  assert.deepEqual(Fmt.effectiveStyle(sheet, cell('B2'), 'B2', n(5)), { bold: true })
+  assert.equal(Fmt.validateInput({ range: 'A1', type: 'list', values: ['Yes', 'No'] }, 'yes'), null)
+  assert.match(Fmt.validateInput({ range: 'A1', type: 'list', values: ['Yes', 'No'] }, 'Maybe'), /Choose one of/)
+  assert.match(Fmt.validateInput({ range: 'A1', type: 'number', min: '1', max: '5' }, '9'), /at most 5/)
+  assert.match(Fmt.validateInput({ range: 'A1', type: 'date', min: '2024-01-01' }, '2023-05-01'), /at least/)
+  assert.equal(Fmt.validateInput({ range: 'A1', type: 'date' }, '2024-02-29'), null)
+  assert.equal(Fmt.safeColor('red;background:url(x)'), false)
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({}, { validation: [{ range: 'A1:A5', type: 'number', min: '0' }] }))
+  ctl.setInput(cell('A1'), '-1')
+  assert.equal(ctl.raw(cell('A1')), '')
+  assert.match(ctl.notice, /at least 0/)
+})
+
+test('RTL layout mirrors offsets, borders and pointer positions', () => {
+  const cols = new L.Axis({ B: 50 }, 100, 26, false)
+  assert.equal(cols.offset(0), 0)
+  assert.equal(cols.offset(2), 150)
+  assert.equal(cols.indexAt(120), 1)
+  assert.equal(cols.indexAt(151), 2)
+  assert.deepEqual(cols.window(0, 160, 0), { start: 0, end: 2 })
+  const rows = new L.Axis({ 3: 0 }, 26, 100, true)
+  assert.equal(rows.size(2), 0)
+  assert.equal(rows.offset(4), 78)
+  // A pointer 30px from the right edge of an RTL grid is 30px along the inline axis.
+  assert.equal(L.inlineOffset(970, 0, 1000, true), 30)
+  assert.equal(L.inlineOffset(30, 0, 1000, false), 30)
+  // Left and right borders follow the sheet direction.
+  const css = Fmt.styleCss({ border: { left: 'thin', right: 'medium' } }, true)
+  assert.match(css, /border-right:1px solid/)
+  assert.match(css, /border-left:2px solid/)
+  assert.deepEqual(Fmt.presetBorder('outer', 'thin', cell('B2'), { start: cell('B2'), end: cell('C3') }), { top: 'thin', left: 'thin' })
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '1' }))
+  ctl.setRTL(true)
+  assert.equal(ctl.rtl, true)
+  ctl.undo()
+  assert.equal(ctl.rtl, false)
+})
+
+test('rows, columns and sheets keep formulas and rules consistent', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '1', A2: '2', A3: '=SUM(A1:A2)', B1: '=A3' }, { conditional: [{ range: 'A2:A3', op: 'gt', value: '1', style: { bold: true } }] }))
+  ctl.selection = S.at(cell('A1'))
+  ctl.remove('row')
+  assert.equal(ctl.raw(cell('A2')), '=SUM(#REF!:A1)')
+  assert.equal(ctl.sheet.conditional[0].range, 'A1:A2')
+  ctl.undo()
+  ctl.selection = S.at(cell('A1'))
+  ctl.insert('col', false)
+  assert.equal(ctl.raw(cell('C1')), '=B3')
+  ctl.addSheet()
+  assert.equal(ctl.sheets.length, 2)
+  ctl.selectSheet(1)
+  ctl.setInput(cell('A1'), '=Sheet1!B3*2')
+  assert.deepEqual(ctl.value(cell('A1')), { kind: 'number', num: 6 })
+  assert.equal(ctl.renameSheet(0, 'Sheet2'), 'A sheet named "Sheet2" already exists')
+  assert.equal(ctl.renameSheet(0, 'Data'), null)
+  assert.equal(ctl.raw(cell('A1')), '=Data!B3*2')
+  ctl.moveSheet(1, 0)
+  assert.equal(ctl.sheets[0].name, 'Sheet2')
+  ctl.deleteSheet(1)
+  assert.deepEqual(ctl.value(cell('A1')), { kind: 'error', text: '#REF!' })
+  ctl.undo()
+  assert.deepEqual(ctl.value(cell('A1')), { kind: 'number', num: 6 })
+})
+
+test('find and replace, summaries and charts', () => {
+  const wb = book({ A1: 'Male', A2: 'male', A3: '=A1&"x"', B1: '10', B2: '20', B3: '5' })
+  wb.sheets.push(W.newSheet('Other'))
+  wb.sheets[1].cells = { A1: 'male' }
+  const display = (sheet, c) => new F.Evaluator(wb.sheets).value(sheet, c).text ?? ''
+  assert.equal(W.findAll(wb, 'male', { matchCase: false, allSheets: false, sheet: 0 }, display).length, 3)
+  assert.equal(W.findAll(wb, 'male', { matchCase: true, allSheets: true, sheet: 0 }, display).length, 2)
+  const matches = W.findAll(wb, 'male', { matchCase: false, allSheets: true, sheet: 0 }, display)
+  const patch = W.replaceAll(wb, 'male', 'F', { matchCase: false, allSheets: true, sheet: 0 }, matches)
+  assert.equal(patch.kind, 'workbook')
+  assert.deepEqual([wb.sheets[0].cells.A1, wb.sheets[0].cells.A2, wb.sheets[0].cells.A3, wb.sheets[1].cells.A1], ['F', 'F', '=A1&"x"', 'F'])
+  const summary = W.summarize([{ kind: 'number', num: 2 }, { kind: 'text', text: 'x' }, { kind: 'number', num: 4 }, { kind: 'empty' }])
+  assert.deepEqual(summary, { sum: 6, count: 3, numbers: 2, average: 3 })
+  const groups = W.groupSummary({ start: cell('A1'), end: cell('B3') }, 0, 1,
+    c => ['F', 'F', 'M'][c.row] ?? '', c => ({ kind: 'number', num: [10, 20, 5][c.row] }), false)
+  assert.deepEqual(groups.map(g => [g.key, g.count, g.sum]), [['F', 2, 30], ['M', 1, 5]])
+  const data = Ch.chartData({ start: cell('A1'), end: cell('B3') }, (row, col) =>
+    [[{ kind: 'text', text: 'Month' }, { kind: 'text', text: 'Sales' }], [{ kind: 'text', text: 'Jan' }, { kind: 'number', num: 3 }], [{ kind: 'text', text: 'Feb' }, { kind: 'number', num: 1 }]][row][col])
+  assert.deepEqual(data, { labels: ['Jan', 'Feb'], series: [{ name: 'Sales', values: [3, 1] }] })
+  assert.equal(Ch.pieSlices(data, 50, 50, 40).length, 2)
+  assert.deepEqual(Ch.axis([0, 7]).ticks.at(-1) >= 7, true)
+})
