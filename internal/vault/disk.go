@@ -195,7 +195,7 @@ func (d *Disk) Available(parent, base, extension, current string) (string, error
 		}
 		if err != nil {
 			// An occupied symlink is never a destination.
-			if link, statErr := d.root.Lstat(path); statErr == nil && link.Mode()&fs.ModeSymlink != 0 {
+			if link, statErr := d.root.Lstat(filepath.FromSlash(path)); statErr == nil && link.Mode()&fs.ModeSymlink != 0 {
 				continue
 			}
 			return "", err
@@ -406,7 +406,7 @@ func (d *Disk) ScanMeta() ([]Meta, error) {
 			return nil, err
 		}
 		for _, file := range files {
-			if err := document(filepath.Join(name, file.Name()), file); err != nil {
+			if err := document(filepath.ToSlash(filepath.Join(name, file.Name())), file); err != nil {
 				return nil, err
 			}
 		}

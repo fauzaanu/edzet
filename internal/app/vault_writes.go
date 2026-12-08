@@ -179,9 +179,9 @@ func (f *fileChanges) syncFolder(ctx context.Context, tx *store.Store, disk *vau
 			return err
 		}
 		for _, child := range index {
-			prefix := old.Path + string(filepath.Separator)
+			prefix := old.Path + "/"
 			if strings.HasPrefix(child.Path, prefix) {
-				child.Path = filepath.ToSlash(filepath.Join(path, strings.TrimPrefix(child.Path, prefix)))
+				child.Path = path + "/" + strings.TrimPrefix(child.Path, prefix)
 				index[child.ID] = child
 				if err := tx.SetVaultEntry(ctx, child); err != nil {
 					return err
@@ -479,7 +479,7 @@ func (f *fileChanges) deleteEntries(ctx context.Context, tx *store.Store, roots 
 		return err
 	}
 	for _, row := range existing {
-		if row.ID == root.ID || (root.Directory && strings.HasPrefix(row.Path, root.Path+string(filepath.Separator))) {
+		if row.ID == root.ID || (root.Directory && strings.HasPrefix(row.Path, root.Path+"/")) {
 			if _, err := checkedBytes(disk, row); err != nil {
 				return err
 			}

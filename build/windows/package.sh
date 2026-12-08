@@ -10,6 +10,7 @@ set -eu
 
 cd "$(dirname "$0")/../.."
 version=${EDZET_VERSION:-$(cat internal/version/VERSION)}
+version=$(printf '%s' "$version" | tr -d '\r\n')
 arches=${EDZET_WINDOWS_ARCHES:-"amd64 arm64"}
 wails=${WAILS:-build/bin/wails3-v3.1.0}
 
@@ -36,7 +37,7 @@ cleanup() {
     for arch in amd64 arm64; do
         [ -f "cmd/edzet/rsrc_windows_$arch.syso" ] && rm -f "cmd/edzet/rsrc_windows_$arch.syso"
     done
-    find "$stage" -depth -delete
+    [ -n "$stage" ] && rm -rf "$stage"
 }
 trap cleanup EXIT
 
@@ -45,9 +46,12 @@ sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/info
 
 winpath() {
     if command -v cygpath >/dev/null 2>&1; then
-        cygpath -w "$1"
+        cygpath -wa "$1"
     else
-        printf '%s\n' "$1"
+        case "$1" in
+            /*) printf '%s\n' "$1" ;;
+            *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+        esac
     fi
 }
 
@@ -92,8 +96,8 @@ verify_zip() { # verify_zip <zip-path>
 
 for arch in $arches; do
     case "$arch" in
-        amd64) expect='PE32\+ executable \(GUI\) x86-64' ;;
-        arm64) expect='PE32\+ executable \(GUI\) (Aarch64|ARM64)' ;;
+        amd64) expect='PE32\+ executable.*\(GUI\).*(x86-64|AMD64)' ;;
+        arm64) expect='PE32\+ executable.*\(GUI\).*(Aarch64|ARM64)' ;;
         *)
             echo "Unsupported Windows architecture: $arch" >&2
             exit 1
@@ -112,7 +116,7 @@ for arch in $arches; do
     rm -f "$syso"
     description=$(file -b "$out/Edzet.exe")
     printf '%s: %s\n' "$name/Edzet.exe" "$description"
-    if ! printf '%s\n' "$description" | grep -Eq "$expect"; then
+    if ! printf '%s\n' "$description" | grep -Eqi "$expect"; then
         echo "$name/Edzet.exe is not a Windows GUI $arch executable." >&2
         exit 1
     fi
@@ -120,7 +124,7 @@ for arch in $arches; do
     archive "$name.zip" "$name"
     verify_zip "$stage/$name.zip"
     if [ -n "$makensis_bin" ]; then
-        "$makensis_bin" -V2 \
+        MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$makensis_bin" -V2 \
             -DVERSION="$version" \
             -DVERSION4="$version4" \
             -DARCH="$arch" \

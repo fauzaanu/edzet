@@ -67,7 +67,8 @@ resolve-version)
             base_patch=${base_version##*.}
             max_released=-1
             releases=$(gh release list --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)
-            for rel_tag in $releases; do
+            tags=$(git tag -l "v${major_minor}.*" 2>/dev/null || true)
+            for rel_tag in $releases $tags; do
                 case "$rel_tag" in
                     "v${major_minor}."*)
                         p=${rel_tag#"v${major_minor}."}
@@ -153,6 +154,13 @@ windows)
             mv build/bin/wails3 "$wails_bin"
         fi
     fi
+    if ! command -v makensis >/dev/null 2>&1 \
+        && [ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ] \
+        && [ ! -x "/c/Program Files/NSIS/makensis.exe" ]; then
+        if command -v choco >/dev/null 2>&1; then
+            choco install nsis -y --no-progress
+        fi
+    fi
     EDZET_WINDOWS_REQUIRE_INSTALLER=1 WAILS="$wails_bin" sh build/windows/package.sh
     for arch in ${EDZET_WINDOWS_ARCHES:-amd64 arm64}; do
         test -s "release/Edzet-windows-$arch.zip"
@@ -197,13 +205,17 @@ release)
     # A hyphenated tag is a prerelease, which stable builds must not be offered.
     prerelease=
     case "$tag" in *-*) prerelease=--prerelease ;; esac
+    repo_flag=
+    if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+        repo_flag="--repo=$GITHUB_REPOSITORY"
+    fi
     # Drafted first, so the release is only public once every file is on it.
     (
         cd release
-        gh release create "$tag" --verify-tag --draft ${prerelease:+"$prerelease"} \
+        gh release create "$tag" ${repo_flag:+"$repo_flag"} --verify-tag --draft ${prerelease:+"$prerelease"} \
             --title "Edzet ${tag#v}" --generate-notes "$@" SHA256SUMS.txt
     )
-    gh release edit "$tag" --draft=false
+    gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
 *)
     echo "usage: $0 resolve-version|stamp-version|frontend|macos|linux|windows|release" >&2
