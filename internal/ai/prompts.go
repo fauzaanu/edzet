@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"edzet/internal/model"
@@ -19,6 +20,19 @@ type WritingContext struct {
 	Skills []SkillSummary
 	// Kind is the scoped document's kind; spreadsheets get a tool pointer.
 	Kind model.DocumentKind
+	// Open describes the scoped presentation or spreadsheet so chat edits it in place.
+	Open *OpenItem
+}
+
+// OpenItem is the presentation or spreadsheet open in the chat's scope.
+type OpenItem struct {
+	ID    string
+	Title string
+	// Slides is a presentation's slide count; Blank marks a fresh one-slide deck.
+	Slides int
+	Blank  bool
+	// Sheets lists a spreadsheet's sheet names.
+	Sheets []string
 }
 
 var registers = map[model.Register]string{
@@ -32,9 +46,7 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, scope.DocumentID)
-	if c.Kind == model.DocumentSpreadsheet {
-		b.WriteString("The document is a spreadsheet: use the spreadsheets tools (edzet_list_sheets, edzet_read_range, edzet_write_range with its version).\n")
-	}
+	b.WriteString(openLine(c))
 	if style := styleLine(c.Style); style != "" {
 		b.WriteString(style)
 		b.WriteByte('\n')
@@ -47,6 +59,39 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 	b.WriteString("\nUser message:\n")
 	b.WriteString(message)
 	return b.String()
+}
+
+// openLine tells a chat run that the open presentation or spreadsheet is the
+// one to edit, so a request to build a deck or a table fills it in place
+// instead of creating a duplicate.
+func openLine(c WritingContext) string {
+	switch c.Kind {
+	case model.DocumentPresentation:
+		if c.Open == nil {
+			return ""
+		}
+		state := fmt.Sprintf("%d slides", c.Open.Slides)
+		if c.Open.Blank {
+			state = "blank, 1 untitled slide"
+		}
+		return fmt.Sprintf("Open presentation: id=%s title=%q (%s). Edit it in place with edzet_get_presentation, edzet_set_slide, edzet_add_slide, edzet_delete_slide, edzet_reorder_slides, edzet_set_slide_notes and edzet_update_presentation_theme; call edzet_create_presentation only when the user asks for a separate new deck.\n",
+			c.Open.ID, c.Open.Title, state)
+	case model.DocumentSpreadsheet:
+		if c.Open == nil {
+			return "The document is a spreadsheet: use the spreadsheets tools (edzet_list_sheets, edzet_read_range, edzet_write_range with its version).\n"
+		}
+		return fmt.Sprintf("Open spreadsheet: id=%s title=%q sheets=%s. Edit it in place with edzet_list_sheets, edzet_read_range, edzet_write_range, edzet_add_sheet, edzet_rename_sheet, edzet_delete_sheet and edzet_set_sheet_rtl; call edzet_create_spreadsheet only when the user asks for a separate new workbook.\n",
+			c.Open.ID, c.Open.Title, quotedList(c.Open.Sheets))
+	}
+	return ""
+}
+
+func quotedList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = strconv.Quote(item)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
 func InlinePrompt(c WritingContext, action, language, instruction, source string) string {

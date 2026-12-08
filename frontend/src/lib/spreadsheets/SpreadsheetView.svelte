@@ -5,6 +5,9 @@
   import { errorCode, errorMessage } from '../api/errors'
   import { exportCustom } from '../api/exports'
   import { editor } from '../stores/editor.svelte'
+  import { presence, type PresenceMode } from '../stores/presence.svelte'
+  import { sheetIndex } from '../ai/itemFocus'
+  import AIWorkBanner from '../ai/AIWorkBanner.svelte'
   import { exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
@@ -48,7 +51,36 @@
   let notice = $state('')
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
-  $effect(() => { ctl.locked = locked || !loaded || conflict })
+  $effect(() => { ctl.locked = locked || !loaded || conflict || aiRuns.length > 0 })
+
+  // AI presence: the grid and the touched sheet tab glow, and the view follows
+  // the sheet (and range) an AI run last wrote while the run is live.
+  const aiRuns = $derived(presence.locking(documentId))
+  const aiGlow = $derived(presence.glow(documentId))
+  const aiItems = $derived(presence.items(documentId))
+  const tabGlow = $derived.by(() => {
+    const names = ctl.sheets.map(sheet => sheet.name)
+    const map = new Map<number, PresenceMode>()
+    for (const { mode, item } of aiItems) {
+      const index = sheetIndex(item, names) ?? (item.range ? ctl.sheetIndex : null)
+      if (index !== null && map.get(index) !== 'write') map.set(index, mode)
+    }
+    return map
+  })
+  const gridGlow = $derived(tabGlow.get(ctl.sheetIndex) ?? (aiItems.length ? null : aiGlow.page))
+  const aiFocus = $derived(presence.focus(documentId))
+  let followedRange = ''
+  $effect(() => {
+    const focus = aiFocus
+    if (!focus || !loaded) return
+    const names = ctl.sheets.map(sheet => sheet.name)
+    const index = sheetIndex(focus.item, names)
+    untrack(() => {
+      const range = focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
+      if (range) followedRange = focus.key
+      if (index !== null || range) ctl.showSheet(index ?? ctl.sheetIndex, range)
+    })
+  })
 
   async function load() {
     try {
@@ -303,7 +335,7 @@
     {:else}
       <span class="save-status" role="status">{#if saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}{saveLabel}</span>
     {/if}
-    {#if locked}<span class="lock-note" role="status">The AI is working on this spreadsheet</span>{/if}
+    {#if aiRuns.length}<AIWorkBanner {documentId} noun="spreadsheet" />{/if}
     {#if notice}<span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" onclick={() => { notice = '' }}><X size={12} /></button></span>{/if}
   </div>
 
@@ -332,7 +364,7 @@
         title={isFormula(barValue) ? 'Formula' : 'Cell input'} />
     </div>
 
-    <div class="body">
+    <div class="body" class:ai-glow={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
       <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
       {#if charts.length && showCharts}
         <aside class="charts" aria-label="Charts">
@@ -352,7 +384,7 @@
     </div>
 
     <div class="status-row">
-      <SheetTabs {ctl} onselect={() => grid?.focus()} />
+      <SheetTabs {ctl} glow={tabGlow} onselect={() => grid?.focus()} />
       <div class="stats" role="status" aria-live="polite">
         {#if stats}
           {#if stats.numbers}<span>Sum <b dir="ltr">{statText(stats.sum)}</b></span>
@@ -411,7 +443,7 @@
   .spreadsheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; background: var(--frame); }
   .title-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; min-block-size: 32px; }
   h1 { margin: 0; font-size: var(--fs-15); font-weight: 600; font-family: var(--writing-font, var(--ui-font)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .save-status, .lock-note { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
+  .save-status { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); }
   .save-failed { display: inline-flex; align-items: center; gap: 4px; color: var(--danger); font-size: var(--fs-12); min-block-size: 22px; padding-inline: 6px; }
   .notice { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 2px 4px 2px 10px; border-radius: var(--r-control); background: var(--warning-tint); font-size: var(--fs-12); }
   .notice button { min-block-size: 20px; inline-size: 20px; }
@@ -422,6 +454,37 @@
   .fx { color: var(--muted); font-style: italic; font-family: var(--mono-font); font-size: var(--fs-12); }
   .formula { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-13); }
   .body { flex: 1; min-block-size: 0; display: flex; }
+
+  /* AI presence on the grid: a calm emerald halo while a run holds the
+     workbook, a soft sweep for reads and a gradient rim for writes. Never printed. */
+  .body.ai-glow { position: relative; }
+  .body.ai-glow::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgb(16 185 129 / 28%), inset 0 0 24px rgb(16 185 129 / 12%);
+    transition: box-shadow 240ms var(--ease);
+  }
+  .body.ai-glow[data-ai='read']::after {
+    box-shadow: inset 0 0 0 1px rgb(16 185 129 / 45%), inset 0 0 36px rgb(16 185 129 / 22%);
+    animation: grid-read 1.4s ease-in-out infinite alternate;
+  }
+  .body.ai-glow[data-ai='write']::after {
+    padding: 2px;
+    background: linear-gradient(120deg, #10b981, #2dd4bf 35%, #a3e635 65%, #10b981) 0 0 / 300% 300%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    box-shadow: none;
+    animation: grid-rim 2.2s linear infinite;
+  }
+  @keyframes grid-read { to { box-shadow: inset 0 0 0 1px rgb(16 185 129 / 60%), inset 0 0 48px rgb(16 185 129 / 30%); } }
+  @keyframes grid-rim { to { background-position: 300% 50%; } }
+  @media (prefers-reduced-motion: reduce) { .body.ai-glow::after { animation: none; transition: none; } }
+  @media print { .body.ai-glow::after { display: none; } }
   .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: grid; align-content: start; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
   .chart-card { padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }

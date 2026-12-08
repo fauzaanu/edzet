@@ -54,8 +54,16 @@
 
   $effect(() => { ontextarea?.(editing ? field ?? null : null) })
 
+  // Locking (an AI run, a switch) ends typing; every keystroke is already saved.
+  $effect(() => { if (disabled && editing) stopEditing() })
+
   function stopEditing() {
     editing = null
+  }
+
+  /** Ends typing in place; the text is already committed. */
+  export function finish() {
+    if (editing) stopEditing()
   }
 
   export async function edit(id: string) {

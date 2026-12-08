@@ -13,6 +13,7 @@
   import { assistant, type Activity } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
+  import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { providers, type HarnessId } from './providers'
   import RunActivity from './RunActivity.svelte'
@@ -65,17 +66,23 @@
   let now = $state(Date.now())
 
   let conversations = $state<Record<string, Conversation>>({})
-  const scope: Scope = $derived({
+  // While the app follows a chat run to an item it created or changed, chat
+  // stays on the run's own conversation until the user opens something else.
+  const pinned = $derived(presence.chatScope)
+  const scopeDocument = $derived(pinned
+    ? (pinned.documentId ? studio.documents.find(item => item.id === pinned.documentId) ?? { title: '' } : undefined)
+    : studio.document)
+  const scope: Scope = $derived(pinned ?? {
     projectId: studio.document?.projectId ?? studio.projectId ?? '',
     documentId: studio.document?.id ?? '',
   })
   const key = $derived('edzet.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
   const conversation = $derived(conversations[key])
   const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
-  const scopeLabel = $derived(studio.document
-    ? studio.document.title.trim() || 'Untitled'
+  const scopeLabel = $derived(scopeDocument
+    ? scopeDocument.title.trim() || 'Untitled'
     : studio.folder?.name || studio.project?.name || '')
-  const placeholder = $derived(studio.document ? 'Ask about this document…' : 'Ask about this vault…')
+  const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
   const busy = $derived(!!conversation?.runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0))
 
@@ -446,8 +453,8 @@
     <div class="heading">
       <h2>Chat</h2>
       {#if scopeLabel}
-        <span class="scope" title={(studio.document ? 'Document: ' : 'Vault: ') + scopeLabel}>
-          {#if studio.document}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
+        <span class="scope" title={(scopeDocument ? 'Document: ' : 'Vault: ') + scopeLabel}>
+          {#if scopeDocument}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
           {:else}<Folder size={12} strokeWidth={1.9} aria-hidden="true" />{/if}
           <bdi dir="auto">{scopeLabel}</bdi>
         </span>
@@ -470,7 +477,7 @@
       {#if !conversation?.messages.length && !(run && !run.settled)}
         <div class="empty">
           <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-          <p>{studio.document ? 'Ask about this document' : 'Ask about this vault'}</p>
+          <p>{scopeDocument ? 'Ask about this document' : 'Ask about this vault'}</p>
           <span>Draft, rewrite, translate or review with AI.</span>
         </div>
       {/if}

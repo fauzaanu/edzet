@@ -4,14 +4,14 @@
   import { Square } from '@lucide/svelte'
   import ProviderIcon from './lib/components/ProviderIcon.svelte'
   import type { HarnessId } from './lib/ai/providers'
-  import { presence } from './lib/stores/presence.svelte'
+  import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
+  import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
-  import ExportToast from './lib/components/ExportToast.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
@@ -84,6 +84,51 @@
     for (const run of aiLocks) void assistant.stop(run.id)
   }
 
+  // Follow a live chat run to an item it created or changed elsewhere: open it
+  // when nothing would be lost, otherwise offer it. The run keeps going.
+  let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; scope?: PresenceRun['scope'] } | null>(null)
+  let followedTo: string | null = null
+  $effect(() => {
+    const request = presence.request
+    if (request) untrack(() => void follow(request))
+  })
+
+  async function follow(request: FollowRequest) {
+    presence.settle(request.key)
+    const listed = studio.documents.find(item => item.id === request.documentId)
+    const scope = presence.runs[request.runId]?.scope
+    const action = followAction({ targetId: request.documentId, openId: editor.draft?.document.id, dirty: editor.dirty, lockedOpen: aiLocked })
+    if (action === 'none') return
+    if (action === 'offer' || studio.switching || pluginsOpen && !!editor.draft) {
+      followOffer = { documentId: request.documentId, title: listed?.title ?? '', kind: request.created ?? itemKind(listed?.kind),
+        created: !!request.created, scope }
+      return
+    }
+    await openFollowed(request.documentId, scope)
+  }
+
+  async function openFollowed(documentId: string, scope?: PresenceRun['scope']) {
+    followOffer = null
+    // Chat stays on the run's conversation while the view follows it.
+    if (scope && Object.values(presence.runs).some(run => run.scope === scope)) presence.chatScope = scope
+    followedTo = documentId
+    await studio.selectDocument(documentId)
+    if (editor.draft?.document.id !== documentId && followedTo === documentId) {
+      followedTo = null
+      presence.chatScope = null
+    }
+  }
+
+  // Opening anything else (or the run's own item) returns chat to the open item.
+  $effect(() => {
+    const id = openDocument
+    untrack(() => {
+      if (!presence.chatScope || id === followedTo) return
+      presence.chatScope = null
+      followedTo = null
+    })
+  })
+
   // Dialogs and full views load on first use, so the writing shell starts without them.
   const dialogs = {
     settings: lazy(() => import('./lib/modals/Settings.svelte')),
@@ -93,6 +138,15 @@
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
+  const followToast = lazy(() => import('./lib/ai/FollowToast.svelte'))
+  // Toasts load on first use, so the writing shell starts without them.
+  const exportToast = lazy(() => import('./lib/components/ExportToast.svelte'))
+  $effect(() => {
+    if (exported) void exportToast.load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (followOffer) void followToast.load().catch(loadFailed)
+  })
   const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
   const deckStart = lazy(() => import('./lib/presentations/PresentationStart.svelte'))
   $effect(() => {
@@ -363,12 +417,17 @@
     onworkspace={() => { pluginsOpen = false; void openWorkspace() }} onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
   <div class="workspace-region">
-    {#if exported}
+    {#if exported && exportToast.component}
       {#key exported}
-        <ExportToast file={exported} {platform} onclose={() => { exported = null }} />
+        <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />
       {/key}
     {/if}
     <PluginToasts />
+    {#if followOffer && followToast.component}
+      {@const offer = followOffer}
+      <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
+        onopen={() => void openFollowed(offer.documentId, offer.scope)} onclose={() => { followOffer = null }} />
+    {/if}
     {#if pluginsOpen}
       <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
       <div class="plugins-layer" style:inset-inline-end={(chatOpen ? chatInlineSize : 0) + 'px'}>

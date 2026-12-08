@@ -10,6 +10,8 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/export"
 	"edzet/internal/model"
+	"edzet/internal/presentations"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 	"edzet/internal/vault"
 )
@@ -319,6 +321,7 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 		}
 		styleID = doc.StyleID
 		c.Kind = doc.Kind
+		c.Open = openItem(doc)
 	}
 	if scope.ProjectID != "" {
 		project, err := a.workspace.GetProject(ctx, scope.ProjectID)
@@ -345,6 +348,44 @@ func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]s
 		}
 	}
 	return c, nil
+}
+
+// openItem summarizes a scoped presentation or spreadsheet for the chat prompt.
+func openItem(doc model.Document) *ai.OpenItem {
+	switch doc.Kind {
+	case model.DocumentPresentation:
+		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title}
+		if deck, err := presentations.Parse(doc.Body); err == nil {
+			item.Slides = len(deck.Slides)
+			item.Blank = blankDeck(deck)
+		}
+		return item
+	case model.DocumentSpreadsheet:
+		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title, Sheets: []string{}}
+		for _, sheet := range spreadsheets.FromStored(doc.Body).SheetInfos() {
+			item.Sheets = append(item.Sheets, sheet.Name)
+		}
+		return item
+	}
+	return nil
+}
+
+// blankDeck reports a fresh deck: at most one slide, with no text, media or notes.
+func blankDeck(deck presentations.Deck) bool {
+	if len(deck.Slides) > 1 {
+		return false
+	}
+	for _, slide := range deck.Slides {
+		if strings.TrimSpace(slide.Notes) != "" {
+			return false
+		}
+		for _, el := range slide.Elements {
+			if el.Type != presentations.ElementText || strings.TrimSpace(el.Text) != "" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func inlineSource(ctx context.Context, db *store.Store, target InlineTarget) (model.Document, string, error) {

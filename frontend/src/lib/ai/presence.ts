@@ -5,15 +5,56 @@
 
 export type PresenceMode = 'read' | 'write'
 
+export type ItemKind = 'presentation' | 'spreadsheet' | 'document'
+
+/** The slide or sheet a presentation or spreadsheet tool works on. */
+export interface ItemRef {
+  /** A slide by its ID. */
+  slideId?: string
+  /** A 1-based slide number, or the 1-based position of an added slide. */
+  number?: number
+  /** A sheet by its name. */
+  sheet?: string
+  /** The zero-based tab position of an added sheet. */
+  position?: number
+  /** An A1 range, without its sheet prefix. */
+  range?: string
+  /** The call adds a slide or sheet: without a position it lands last. */
+  added?: boolean
+}
+
 export interface CallTarget {
   mode: PresenceMode
   /** Documents the call names, with the new Markdown body when it sends one. */
   documents: { id: string; body?: string }[]
   /** A search_documents query, matched against the open document's blocks. */
   query?: string
+  /** The kind of item a presentation or spreadsheet tool works on. */
+  kind?: Exclude<ItemKind, 'document'>
+  /** The slide or sheet it touches; absent for whole-deck or whole-workbook calls. */
+  item?: ItemRef
+  /** A new item the call creates, with its title when the call names one. */
+  created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin)/
+const writeTool = /^edzet_(update|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
+const presentationTool = /^edzet_(get_presentation|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|export_presentation)$/
+const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
+const createTools: Record<string, ItemKind> = {
+  edzet_create_presentation: 'presentation',
+  edzet_create_spreadsheet: 'spreadsheet',
+  edzet_import_spreadsheet: 'spreadsheet',
+  edzet_create_document: 'document',
+  edzet_import_document: 'document',
+  edzet_duplicate_document: 'document',
+}
+/** Writes worth following to the item they change while a chat run works. */
+const followTool = /^edzet_(update_document|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
+
+/** Whether a chat run's call should bring the item it changes into view. */
+export function followsCall(toolName: string): boolean {
+  return followTool.test(toolName)
+}
 
 /** Reads or writes: any tool that can change the workspace counts as a write. */
 export function callMode(toolName: string): PresenceMode {
@@ -48,6 +89,19 @@ export function callTarget(toolName: string, args: string): CallTarget {
     if (!known) documents.push(item)
     else if (item.body !== undefined) known.body = item.body
   }
+  const created = createTools[toolName]
+  if (created) {
+    const title = toolName.startsWith('edzet_import_') ? text(parsed?.filename)?.replace(/\.[^.]+$/, '') : text(parsed?.title)
+    if (created === 'document' && toolName === 'edzet_duplicate_document') add(documentOf(parsed))
+    return { mode, documents, created: { kind: created, ...(title && { title }) } }
+  }
+  if (presentationTool.test(toolName) || spreadsheetTool.test(toolName)) {
+    const kind = presentationTool.test(toolName) ? 'presentation' : 'spreadsheet'
+    const id = text(parsed?.id) ?? text(parsed?.documentId)
+    if (id) documents.push({ id })
+    const item = kind === 'presentation' ? slideRef(toolName, parsed) : sheetRef(toolName, parsed)
+    return { mode, documents, kind, ...(item && { item }) }
+  }
   if (parsed) {
     if (Array.isArray(parsed.commands)) {
       // edzet_batch: each command names its document in target or document.
@@ -66,6 +120,76 @@ export function callTarget(toolName: string, args: string): CallTarget {
   }
   const query = toolName === 'edzet_search_documents' ? text(parsed?.query)?.trim() : undefined
   return { mode, documents, ...(query && { query }) }
+}
+
+const positive = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+
+function slideRef(toolName: string, args: Json | undefined): ItemRef | undefined {
+  if (toolName === 'edzet_add_slide') {
+    const number = positive(args?.position)
+    return { added: true, ...(number && { number }) }
+  }
+  if (!/_slide(_notes)?$/.test(toolName)) return undefined
+  const slideId = text(args?.slideId)
+  const number = positive(args?.number)
+  if (!slideId && !number) return undefined
+  return { ...(slideId && { slideId }), ...(!slideId && number && { number }) }
+}
+
+/** Splits a sheet prefix such as 'Sheet 2'!B:B or Data!A1 from an A1 range. */
+export function splitRange(ref: string): { sheet?: string; range: string } {
+  const value = ref.trim()
+  const quoted = /^'((?:[^']|'')+)'!(.*)$/.exec(value)
+  if (quoted) return { sheet: quoted[1].replace(/''/g, "'"), range: quoted[2] }
+  const bang = value.lastIndexOf('!')
+  if (bang > 0) return { sheet: value.slice(0, bang), range: value.slice(bang + 1) }
+  return { range: value }
+}
+
+function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined {
+  if (toolName === 'edzet_add_sheet') {
+    const name = text(args?.name)
+    const position = typeof args?.position === 'number' && Number.isInteger(args.position) && args.position >= 0 ? args.position : undefined
+    return { added: true, ...(name && { sheet: name }), ...(position !== undefined && { position }) }
+  }
+  // A renamed sheet is found by its new name once the workbook reloads.
+  if (toolName === 'edzet_rename_sheet') {
+    const sheet = text(args?.name) ?? text(args?.sheet)
+    return sheet ? { sheet } : undefined
+  }
+  const split = text(args?.range) ? splitRange(String(args?.range)) : undefined
+  const sheet = text(args?.sheet) ?? split?.sheet
+  const range = split?.range || undefined
+  if (!sheet && !range) return undefined
+  return { ...(sheet && { sheet }), ...(range && { range }) }
+}
+
+/**
+ * What to do when a chat run creates or changes an item other than the open
+ * one: open it when nothing would be lost (no document open, no unsaved
+ * edits, or the open one is held by the AI anyway), else offer it.
+ */
+export function followAction(state: { targetId: string; openId?: string; dirty: boolean; lockedOpen: boolean }): 'open' | 'offer' | 'none' {
+  if (!state.targetId || state.targetId === state.openId) return 'none'
+  if (!state.openId || !state.dirty || state.lockedOpen) return 'open'
+  return 'offer'
+}
+
+/** The kind of a listed document as the follow logic sees it. */
+export function itemKind(kind: string | undefined): ItemKind {
+  return kind === 'presentation' || kind === 'spreadsheet' ? kind : 'document'
+}
+
+/**
+ * The document a create call made, among those that appeared in the sidebar
+ * since: the newest of its kind, preferring one with the requested title.
+ */
+export function createdMatch<T extends { id: string; kind?: string; title: string }>(
+  created: { kind: ItemKind; title?: string }, appeared: readonly T[],
+): T | undefined {
+  const sameKind = appeared.filter(item => itemKind(item.kind) === created.kind)
+  const title = created.title?.trim().toLowerCase()
+  return (title && sameKind.find(item => item.title.trim().toLowerCase() === title)) || sameKind.at(-1)
 }
 
 /** Compares blocks by their visible text, ignoring surrounding whitespace. */

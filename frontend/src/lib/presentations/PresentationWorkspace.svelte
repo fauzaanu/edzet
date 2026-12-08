@@ -4,7 +4,7 @@
     Palette, Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
     Trash, Type, Undo2, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
   } from '@lucide/svelte'
-  import { onDestroy, tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import type { Document } from '../api/workspace'
   import { errorMessage } from '../api/errors'
   import { exportPPTX, importMediaFile, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
@@ -15,6 +15,9 @@
   import { encodeMediaPath, mediaKind, type MediaKind } from '../media'
   import { contextMenu } from '../stores/contextMenu.svelte'
   import { editor as documentEditor } from '../stores/editor.svelte'
+  import { presence, type PresenceMode } from '../stores/presence.svelte'
+  import { slideIndex } from '../ai/itemFocus'
+  import AIWorkBanner from '../ai/AIWorkBanner.svelte'
   import { settings } from '../stores/settings.svelte'
   import {
     LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, setSize, slideTitle, toggleList,
@@ -42,7 +45,37 @@
     untrack(() => deckEditor.load(id, body))
   })
   const deck = $derived(deckEditor.deck)
-  const locked = $derived(disabled || documentEditor.inlinePaused)
+  const aiRuns = $derived(presence.locking(doc.id))
+  const locked = $derived(disabled || documentEditor.inlinePaused || aiRuns.length > 0)
+
+  // Every slide edit goes through the document editor's autosave; a flush
+  // (before a chat turn, an export or a switch) also ends typing on the canvas.
+  onMount(() => documentEditor.attach(async () => {
+    canvas?.finish()
+    return true
+  }))
+
+  // AI presence: the slides an AI run reads or writes glow, and the view
+  // follows the slide it last wrote while the run is live.
+  const aiGlow = $derived(presence.glow(doc.id))
+  const aiItems = $derived(presence.items(doc.id))
+  const slideGlow = $derived.by(() => {
+    const map = new Map<number, PresenceMode>()
+    for (const { mode, item } of aiItems) {
+      const index = slideIndex(item, deck.slides)
+      if (index !== null && map.get(index) !== 'write') map.set(index, mode)
+    }
+    return map
+  })
+  const canvasGlow = $derived(slideGlow.get(deckEditor.current) ?? (aiItems.length ? null : aiGlow.page))
+  const aiFocus = $derived(presence.focus(doc.id))
+  $effect(() => {
+    const focus = aiFocus
+    const slides = deck.slides
+    if (!focus) return
+    const index = slideIndex(focus.item, slides)
+    untrack(() => { if (index !== null && (index !== deckEditor.current || deckEditor.master)) deckEditor.go(index) })
+  })
   const size = $derived(dimensions(deck.settings.size))
 
   let stageWidth = $state(0)
@@ -637,6 +670,7 @@
           onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
       {/each}
     </div>
+    {#if aiRuns.length}<AIWorkBanner documentId={doc.id} noun="presentation" />{/if}
     <div class="group">
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
         {#snippet trigger()}<Play size={14} /><span class="label">Present</span>{/snippet}
@@ -706,6 +740,7 @@
           {#each deck.slides as slide, index (slide.id)}
             <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
               class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+              class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
               draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
               ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
               onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
@@ -720,8 +755,10 @@
           ondragover={event => { if (event.dataTransfer?.types.includes('Files') && !locked) { event.preventDefault(); event.stopPropagation() } }}
           ondrop={dropOnCanvas}>
           {#if deckEditor.slide || deckEditor.master}
-            <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked}
-              ontextarea={field => { textField = field }} />
+            <div class="canvas-frame" class:ai-glow={aiRuns.length > 0 || !!canvasGlow} data-ai={canvasGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
+              <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked}
+                ontextarea={field => { textField = field }} />
+            </div>
           {/if}
         </div>
         {#if slip && documentEditor.draft}
@@ -742,6 +779,7 @@
       <ol class="sorter" role="listbox" aria-label="Slide sorter">
         {#each deck.slides as slide, index (slide.id)}
           <li role="option" aria-selected={index === deckEditor.current} class:hidden-slide={slide.hidden}
+            class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
             class:drop-target={dropAt === index && dragFrom !== index}
             draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
             ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
@@ -989,6 +1027,45 @@
   .hidden-slide :global(.slide-view) { opacity: .45; }
   .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -6px; block-size: 2px; background: var(--accent); }
   .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+
+  /* AI presence: a calm emerald halo while a run holds the deck, a soft sweep
+     for reads and a gradient rim for writes, on the canvas and the touched
+     thumbnails. Never printed or exported. */
+  .canvas-frame { position: relative; display: grid; place-items: center; }
+  .canvas-frame.ai-glow::after, li.ai-glow::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 6px;
+    pointer-events: none;
+    box-shadow: 0 0 0 1px rgb(16 185 129 / 22%), 0 0 28px 2px rgb(16 185 129 / 14%);
+    transition: box-shadow 240ms var(--ease);
+  }
+  li.ai-glow::after { inset-inline-start: 18px; }
+  .canvas-frame.ai-glow[data-ai='read']::after, li.ai-glow[data-ai='read']::after {
+    box-shadow: 0 0 0 1px rgb(16 185 129 / 40%), 0 0 40px 6px rgb(16 185 129 / 24%);
+    animation: ai-read 1.4s ease-in-out infinite alternate;
+  }
+  .canvas-frame.ai-glow[data-ai='write']::after, li.ai-glow[data-ai='write']::after {
+    padding: 2px;
+    background: linear-gradient(120deg, #10b981, #2dd4bf 35%, #a3e635 65%, #10b981) 0 0 / 300% 300%;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    box-shadow: none;
+    filter: drop-shadow(0 0 14px rgb(16 185 129 / 55%));
+    animation: ai-rim 2.2s linear infinite;
+  }
+  .sorter li.ai-glow::after { inset-inline-start: -3px; }
+  @keyframes ai-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 55%), 0 0 56px 12px rgb(16 185 129 / 32%); } }
+  @keyframes ai-rim { to { background-position: 300% 50%; } }
+  @media (prefers-reduced-motion: reduce) {
+    .canvas-frame.ai-glow::after, li.ai-glow::after { animation: none; transition: none; }
+  }
+  @media print {
+    .canvas-frame.ai-glow::after, li.ai-glow::after { display: none; }
+  }
   .stage { flex: 1; min-block-size: 220px; display: grid; place-items: center; overflow: hidden; padding: 12px 16px; }
   .notes { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); }
   .notes-label { font-size: var(--fs-12); color: var(--muted); font-weight: 600; }

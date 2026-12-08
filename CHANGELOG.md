@@ -8,6 +8,7 @@
 - Spreadsheets: workbooks with sheets (left-to-right or right-to-left), formulas, number formats, conditional formatting, data validation, charts, CSV, TSV and XLSX import and export, print and MCP tools.
 - Codex, Claude Code and Antigravity now run unrestricted: shell commands, file writes, network and your own MCP servers, plugins and skills, without approval prompts. Antigravity uses your own CLI profile, so earlier Antigravity chats may need a new chat.
 - Codex chat can generate images, which are saved into the vault.
+- Chat edits the open presentation or spreadsheet in place, locks it with an AI working · Stop control, glows the slide, sheet tab and canvas it touches, jumps to the slide or sheet it writes, and opens a deck, workbook or document it creates (or offers it when you have unsaved edits).
 - Edzet can update itself from its official GitHub releases: Settings > Updates, a quiet check at start (can be turned off), verified downloads and rollback. Tag builds publish a release with `SHA256SUMS.txt`.
 
 ## 0.1.0

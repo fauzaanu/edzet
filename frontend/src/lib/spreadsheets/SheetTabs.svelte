@@ -5,7 +5,7 @@
   import Popover from '../components/Popover.svelte'
   import type { SheetController } from './controller.svelte'
 
-  let { ctl, onselect }: { ctl: SheetController; onselect: () => void } = $props()
+  let { ctl, onselect, glow }: { ctl: SheetController; onselect: () => void; glow?: Map<number, 'read' | 'write'> } = $props()
 
   let renaming = $state<number | null>(null)
   let draft = $state('')
@@ -64,7 +64,7 @@
           onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); finishRename(true) } else if (event.key === 'Escape') { event.preventDefault(); finishRename(false) } }}
           onblur={() => finishRename(true)} />
       {:else}
-        <button type="button" class="tab" role="tab" data-tab={index} aria-selected={index === ctl.sheetIndex} tabindex={index === ctl.sheetIndex ? 0 : -1}
+        <button type="button" class="tab" class:ai-glow={glow?.has(index)} data-ai={glow?.get(index)} role="tab" data-tab={index} aria-selected={index === ctl.sheetIndex} tabindex={index === ctl.sheetIndex ? 0 : -1}
           draggable={!ctl.locked} title="Double-click to rename; Alt+arrow keys to move"
           onclick={() => { ctl.selectSheet(index); onselect() }} ondblclick={() => void startRename(index)} onkeydown={event => keydown(event, index)}
           ondragstart={event => { dragFrom = index; event.dataTransfer?.setData('text/plain', sheet.name) }}
@@ -129,6 +129,13 @@
     font-family: var(--writing-font, var(--ui-font));
     font-size: var(--fs-13);
   }
+  /* AI presence on the touched tab: a soft emerald sweep for reads, a gradient rim for writes. */
+  .tab.ai-glow { box-shadow: 0 0 0 1px rgb(16 185 129 / 45%), 0 0 14px rgb(16 185 129 / 30%); }
+  .tab.ai-glow[data-ai='read'] { animation: tab-read 1.4s ease-in-out infinite alternate; }
+  .tab.ai-glow[data-ai='write'] { box-shadow: 0 0 0 2px #10b981, 0 0 16px rgb(45 212 191 / 55%); }
+  @keyframes tab-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 60%), 0 0 20px rgb(16 185 129 / 42%); } }
+  @media (prefers-reduced-motion: reduce) { .tab.ai-glow { animation: none; } }
+  @media print { .tab.ai-glow { box-shadow: none; } }
   .tab bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
   .rename { inline-size: 10rem; min-block-size: var(--h-compact); font-size: var(--fs-13); }

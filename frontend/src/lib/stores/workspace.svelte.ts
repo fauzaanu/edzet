@@ -5,6 +5,7 @@ import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
 import { editor } from './editor.svelte'
+import { presence } from './presence.svelte'
 import { settings } from './settings.svelte'
 
 /** What a refresh was told changed: one event, or a burst merged into one. */
@@ -158,6 +159,9 @@ class Workspace {
       if (folder) void hooks.doAction('vault:open', { path: folder.path, name: folder.name, projectId: folder.workspace.id })
       return
     }
+    // A live chat run that created a document follows it into view.
+    const known = new Set(previous.map(item => item.id))
+    presence.listed(current.filter(item => !known.has(item.id)))
     if (!hooks.hasAction('document:create') && !hooks.hasAction('document:delete')) return
     const before = new Map(previous.map(item => [item.id, item]))
     for (const item of current) {

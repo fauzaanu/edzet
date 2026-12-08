@@ -336,6 +336,8 @@ export class SheetController {
   // --------------------------------------------------------------- sheets
 
   selectSheet(index: number) {
+    // While locked (an AI run holds the workbook), switching tabs saves nothing.
+    if (this.locked) return this.showSheet(index)
     if (index === this.wb.active || index < 0 || index >= this.sheets.length) return
     if (this.editing && !this.commitEdit()) return
     this.wb.active = index
@@ -343,6 +345,21 @@ export class SheetController {
     this.revision++
     // The active sheet is saved with the workbook, but switching is not an undo step.
     this.onchange()
+  }
+
+  /**
+   * Shows a sheet, and optionally selects a range on it, without saving the
+   * switch: used to follow an AI run's writes while it holds the workbook.
+   */
+  showSheet(index: number, range?: Range) {
+    if (index < 0 || index >= this.sheets.length) return
+    if (index !== this.wb.active) {
+      this.editing = null
+      this.wb.active = index
+      this.selection = at({ row: 0, col: 0 })
+      this.revision++
+    }
+    if (range) this.selection = { anchor: { ...range.start }, active: { ...range.end } }
   }
 
   addSheet() {
