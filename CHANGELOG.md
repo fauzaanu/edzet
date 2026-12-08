@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8
+
+- Internal and native LLM tool calls (web search, page fetch, commands, file operations, subagents, external MCP tools) now appear live and in saved chat history across Codex, Claude Code, Antigravity, and OpenRouter.
+- Consecutive bursts of multiple tool calls now collapse into a single expandable row by default in chat.
+- Every chat turn now includes the active folder name, working directory, project ID, and workspace rules; MCP create tools default to the open folder and reject folders outside the sidebar; `edzet_search_tools` falls back to partial matches and the full tool directory.
+- Hybrid MCP mode now exposes core everyday tools directly alongside `edzet_search_tools` and `edzet_call_tool`, and Chat Skills now default to Manual mode (injecting only checked skills directly and hiding skill-read tools) with an opt-in Auto mode.
+- Rebuilt the Plugins 2.0 runtime foundation (capability gate, outbound network proxy, secrets, OAuth, trust review, confined plugin storage, live vault index/events, headless WASM runner, tracked jobs, and MCP parity) and tightened bundled default skills for conciseness.
+
 ## 0.1.7
 
 - Removed the Home page and button. The workspace opens directly into Docs, Slides or Sheets, with the mode tabs at the left edge and the sidebar toggle inside the Files header (`Cmd/Ctrl+\`).
