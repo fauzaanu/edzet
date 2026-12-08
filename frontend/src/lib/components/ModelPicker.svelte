@@ -122,8 +122,8 @@
 
   function pickNote(pick: WriterPick): string {
     if (!pick.entry) return 'Needs ' + pick.needs.map(providerLabel).join(' or ')
-    if (pick.id === 'quota') return `${providerLabel(pick.entry.harness)} · ${pick.entry.label}`
-    return pick.entry.label + (pick.level ? ` · ${THINKING_LABELS[pick.level]}` : '')
+    const note = `${providerLabel(pick.entry.harness)} · ${pick.entry.label}`
+    return pick.id !== 'quota' && pick.level ? `${note} · ${THINKING_LABELS[pick.level]}` : note
   }
 
   function fitTip(entry: ModelEntry): string {
@@ -345,7 +345,7 @@
     <span class="head-name">Pinned</span>
   {:else}
     {@const ready = assistant.available(section.id)}
-    <span class="head-brand" class:dim={!ready}><ProviderIcon provider={section.id} size={14} colored={ready} /></span>
+    <span class="head-mark" class:dim={!ready}><ProviderIcon provider={section.id} size={14} /></span>
     <span class="head-name">{providerLabel(section.id)}</span>
     {#if ready}
       {@render quotaLeft(section.id, true)}
@@ -375,7 +375,7 @@
     <span class="trigger-icon">
       <ProviderIcon provider={active.provider.id} size={14} />
     </span>
-    <span class="trigger-model" dir="auto">{active.modelLabel}</span>
+    <span class="trigger-model" dir="auto">{active.entry?.isDefault ? `${active.provider.label} · ` : ''}{active.modelLabel}</span>
     {#if activeFit?.great}
       <span class="trigger-fit"><Languages size={12} strokeWidth={2} aria-hidden="true" /></span>
     {/if}
@@ -461,7 +461,7 @@
                 <button type="button" id={`${listId}-opt-${index}`} role="option" class="model-select"
                   aria-selected={current} onclick={() => activate(row)}>
                   {#if section.id === 'pinned' || !ready}
-                    <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} colored={ready} /></span>
+                    <span class="row-icon"><ProviderIcon provider={row.entry.harness} size={14} labelled /></span>
                   {/if}
                   <span class="row-label" dir="auto">{row.entry.label}</span>
                   {#if tip}
@@ -702,8 +702,8 @@
     font-weight: 600;
     letter-spacing: .02em;
   }
-  .head-brand { display: inline-grid; place-items: center; flex: none; }
-  .head-brand.dim { opacity: .45; }
+  .head-mark { display: inline-grid; place-items: center; flex: none; }
+  .head-mark.dim { opacity: .45; }
   .head-name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .head-state { flex: none; color: var(--quiet); font-weight: 500; letter-spacing: 0; }
   .head-setup {

@@ -64,10 +64,17 @@ func TestCodexAppServerProcess(t *testing.T) {
 		os.Exit(3)
 	}
 	joined := strings.Join(args, " ")
+	// The inline Image action gets no Edzet server, an ephemeral thread and
+	// the image_generation feature.
+	imagine := strings.HasPrefix(scenario, "imagine")
 	if len(args) < 3 || args[0] != "app-server" || args[1] != "--listen" || args[2] != "stdio://" {
 		fail("not an app-server invocation")
 	}
-	for _, want := range []string{`sandbox_mode="danger-full-access"`, `approval_policy="never"`, `bearer_token_env_var="EDZET_MCP_TOKEN"`} {
+	wanted := []string{`sandbox_mode="danger-full-access"`, `approval_policy="never"`, `bearer_token_env_var="EDZET_MCP_TOKEN"`}
+	if imagine {
+		wanted[2] = "--enable image_generation"
+	}
+	for _, want := range wanted {
 		if !strings.Contains(joined, want) {
 			fail("missing " + want)
 		}
@@ -76,7 +83,10 @@ func TestCodexAppServerProcess(t *testing.T) {
 		fail("Codex is restricted")
 	}
 	token := os.Getenv("EDZET_MCP_TOKEN")
-	if token == "" || strings.Contains(joined, token) {
+	if imagine && (token != "" || strings.Contains(joined, "mcp_servers")) {
+		fail("image run was granted Edzet tools")
+	}
+	if !imagine && (token == "" || strings.Contains(joined, token)) {
 		fail("bearer token not passed by environment")
 	}
 	url := ""
@@ -124,15 +134,18 @@ func TestCodexAppServerProcess(t *testing.T) {
 	if scenario == "clash" {
 		servers["edzet"] = map[string]any{"url": url, "command": "edzet"}
 	}
-	reply(expect("config/read"), map[string]any{"config": map[string]any{"mcp_servers": servers}})
+	if !imagine {
+		reply(expect("config/read"), map[string]any{"config": map[string]any{"mcp_servers": servers}})
+	}
 	setup := read()
 	var thread struct {
-		ThreadID string         `json:"threadId"`
-		Sandbox  string         `json:"sandbox"`
-		Approval string         `json:"approvalPolicy"`
-		Excluded bool           `json:"excludeTurns"`
-		Config   map[string]any `json:"config"`
-		CWD      string         `json:"cwd"`
+		ThreadID  string         `json:"threadId"`
+		Sandbox   string         `json:"sandbox"`
+		Approval  string         `json:"approvalPolicy"`
+		Excluded  bool           `json:"excludeTurns"`
+		Config    map[string]any `json:"config"`
+		CWD       string         `json:"cwd"`
+		Ephemeral bool           `json:"ephemeral"`
 	}
 	_ = json.Unmarshal(setup.Params, &thread)
 	if thread.Sandbox != "danger-full-access" || thread.Approval != "never" || len(thread.Config) != 0 {
@@ -140,6 +153,9 @@ func TestCodexAppServerProcess(t *testing.T) {
 	}
 	if wd, _ := os.Getwd(); thread.CWD == "" || filepath.Base(thread.CWD) != filepath.Base(wd) {
 		fail("wrong working directory")
+	}
+	if thread.Ephemeral != imagine {
+		fail("wrong thread persistence")
 	}
 	switch setup.Method {
 	case "thread/start":
@@ -202,6 +218,31 @@ func TestCodexAppServerProcess(t *testing.T) {
 		completed("completed", "")
 	}
 	switch scenario {
+	case "imagine", "imagine-limit", "imagine-none", "imagine-failed":
+		if !inOrder(prompt, codexImagePrompt, "A red square") || strings.Contains(prompt, codexImageHint) {
+			fail("wrong image prompt")
+		}
+		item("item/started", "agentMessage", "c1", map[string]any{"phase": "final_answer"})
+		delta("item/agentMessage/delta", "c1", "Generating it.")
+		switch scenario {
+		case "imagine":
+			delta("item/reasoning/summaryTextDelta", "r1", "Compose")
+			picture := map[string]any{"status": "completed", "result": fixtureImage(), "revisedPrompt": "A crimson square"}
+			// Only the first image is kept, and the turn is never steered.
+			for _, id := range []string{"ig1", "ig2"} {
+				item("item/started", "imageGeneration", id, map[string]any{"status": "inProgress", "result": ""})
+				item("item/completed", "imageGeneration", id, picture)
+			}
+			answer("Here is your image.")
+		case "imagine-limit":
+			item("item/started", "imageGeneration", "ig1", nil)
+			item("item/completed", "imageGeneration", "ig1", map[string]any{"result": "", "failure": map[string]string{"type": "usageLimitExceeded"}})
+			answer("I could not make it.")
+		case "imagine-none":
+			answer("I only wrote text.")
+		case "imagine-failed":
+			completed("failed", "The 'x' model is not supported")
+		}
 	case "image", "image-lost":
 		if !strings.Contains(prompt, codexImageHint) {
 			fail("missing image hint")
@@ -334,6 +375,47 @@ func TestCodexAppServerImages(t *testing.T) {
 				}
 			}
 			if !slices.Equal(activity, []string{"Running", "Done", "Running", "Done"}) {
+				t.Fatalf("activity %v", activity)
+			}
+		})
+	}
+}
+
+func TestCodexImagine(t *testing.T) {
+	for scenario, failure := range map[string]string{
+		"imagine":        "",
+		"imagine-limit":  "No image was saved: the Codex image generation limit is reached.",
+		"imagine-none":   "Codex returned no image.",
+		"imagine-failed": "Codex: The 'x' model is not supported",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			var saved []string
+			run, published := runCodexFixture(t, scenario, Request{Prompt: "A red square", ReadOnly: true,
+				SaveImage: func(_ context.Context, filename, _ string) (string, error) {
+					saved = append(saved, "assets/"+filename)
+					return "assets/" + filename, nil
+				}})
+			last := published[len(published)-1]
+			var activity []string
+			for _, event := range published {
+				switch {
+				case event.Kind == "session":
+					t.Fatal("kept a session for a one-shot image")
+				case event.Kind == "mcp" && event.ToolName == "image_generation":
+					activity = append(activity, event.Status)
+				}
+			}
+			if failure != "" {
+				if run.Status != "failed" || run.Text != "" || len(saved) != 0 || !strings.HasPrefix(last.Text, failure) {
+					t.Fatalf("%s %q %v %q", run.Status, run.Text, saved, last.Text)
+				}
+				return
+			}
+			if run.Status != "done" || len(saved) != 1 || !strings.HasPrefix(saved[0], "assets/ai-a-red-square-") ||
+				run.Text != "![A red square]("+saved[0]+")" {
+				t.Fatalf("%s %q %v %q", run.Status, run.Text, saved, last.Text)
+			}
+			if !slices.Equal(activity, []string{"Running", "Done"}) {
 				t.Fatalf("activity %v", activity)
 			}
 		})

@@ -1,54 +1,45 @@
 <script lang="ts">
-  import { Star } from '@lucide/svelte'
-  import antigravityColor from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
-  import antigravity from '@lobehub/icons-static-svg/icons/antigravity.svg'
-  import claudeColor from '@lobehub/icons-static-svg/icons/claude-color.svg'
-  import claude from '@lobehub/icons-static-svg/icons/claude.svg'
-  import openai from '@lobehub/icons-static-svg/icons/openai.svg'
-  import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg'
-  import type { HarnessId } from '../ai/providers'
+  // Neutral marks that only tell providers apart. Edzet ships no third-party
+  // logos: providers are named in plain text.
+  import { Feather, Rocket, Route, SquareTerminal, Star } from '@lucide/svelte'
+  import { providers, type HarnessId } from '../ai/providers'
 
   let {
     provider,
     size = 16,
     active = false,
-    colored = true,
+    labelled = false,
   }: {
     provider: HarnessId | 'favorites'
     size?: number
     active?: boolean
-    colored?: boolean
+    /** Names the mark, for places that show no provider name beside it. */
+    labelled?: boolean
   } = $props()
 
-  // Official brand marks. OpenAI and OpenRouter are monochrome, so they follow the text colour.
-  const logos: Record<HarnessId, { mono: string; color?: string }> = {
-    antigravity: { mono: antigravity, color: antigravityColor },
-    codex: { mono: openai },
-    claude: { mono: claude, color: claudeColor },
-    openrouter: { mono: openrouter },
+  const marks: Record<HarnessId, typeof Star> = {
+    antigravity: Rocket,
+    codex: SquareTerminal,
+    claude: Feather,
+    openrouter: Route,
   }
+  const Mark = $derived(provider === 'favorites' ? Star : marks[provider])
+  const name = $derived(providers.find(item => item.id === provider)?.label)
 </script>
 
 {#if provider === 'favorites'}
   <Star {size} strokeWidth={1.9} fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
-{:else if colored && logos[provider].color}
-  <img src={logos[provider].color} width={size} height={size} alt="" aria-hidden="true" />
 {:else}
-  <span class="mono" style:width="{size}px" style:height="{size}px"
-    style:mask-image={`url("${logos[provider].mono}")`} aria-hidden="true"></span>
+  <span class="mark" role={labelled ? 'img' : undefined} aria-label={labelled ? name : undefined}
+    title={labelled ? name : undefined} aria-hidden={labelled ? undefined : 'true'}>
+    <Mark {size} strokeWidth={1.9} aria-hidden="true" />
+  </span>
 {/if}
 
 <style>
-  img {
-    display: block;
+  .mark {
+    display: inline-grid;
+    place-items: center;
     flex: none;
-  }
-  .mono {
-    display: inline-block;
-    flex: none;
-    background: currentColor;
-    mask-position: center;
-    mask-repeat: no-repeat;
-    mask-size: contain;
   }
 </style>

@@ -728,12 +728,14 @@
 </section>
 
 {#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined)}
-  {@const label = model || (harness ? providers.find(item => item.id === harness)?.label : '') || 'Assistant'}
+  {@const name = harness ? providers.find(item => item.id === harness)?.label : undefined}
+  {@const label = model || name || 'Assistant'}
   <div class="identity">
     <span class="avatar" aria-hidden="true">
       {#if harness}<ProviderIcon provider={harness} size={16} />{:else}<Sparkles size={14} strokeWidth={1.9} />{/if}
     </span>
     <span class="model" dir="auto">{label}</span>
+    {#if name && label !== name}<span class="provider-label">{name}</span>{/if}
     {#if at}<time datetime={new Date(at).toISOString()} title={fullTime(at)}>{relative(at, now)}</time>{/if}
   </div>
 {/snippet}
@@ -899,6 +901,7 @@
     color: var(--muted);
   }
   .model { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .provider-label { flex: none; color: var(--quiet); }
   time { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
   time::before { content: '·'; margin-inline-end: 8px; color: var(--quiet); }
 

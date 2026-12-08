@@ -26,7 +26,7 @@
   let failed = $state(false)
   let now = $state(Date.now())
   const refreshLabel = $derived(t('refresh') + ' · ' + t('quotaTitle'))
-  const brands: Record<string, HarnessId> = { codex: 'codex', claude: 'claude', agy: 'antigravity', antigravity: 'antigravity', openrouter: 'openrouter' }
+  const markIds: Record<string, HarnessId> = { codex: 'codex', claude: 'claude', agy: 'antigravity', antigravity: 'antigravity', openrouter: 'openrouter' }
   const name = (entry: HarnessUsage) => providerNames[entry.harness] ?? entry.label
 
   async function refresh() {
@@ -68,15 +68,15 @@
   </span>
 {/snippet}
 
-{#snippet brand(entry: HarnessUsage, size: number)}
-  {#if brands[entry.harness]}<ProviderIcon provider={brands[entry.harness]} {size} />{/if}
+{#snippet mark(entry: HarnessUsage, size: number)}
+  {#if markIds[entry.harness]}<ProviderIcon provider={markIds[entry.harness]} {size} />{/if}
 {/snippet}
 
 {#snippet line(entry: HarnessUsage)}
   {@const window = bindingQuota(entry)}
   {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="line" data-tone={tone}>
-    <span class="brand">{@render brand(entry, 13)}</span>
+    <span class="mark">{@render mark(entry, 13)}</span>
     <span class="line-name">{name(entry)}</span>
     {@render bar(window, name(entry) + ' · ' + (window ? periodName(window.period) : t('quotaLeft')))}
     {#if window}
@@ -125,7 +125,7 @@
       {@const asOf = observed(entry)}
       <section class="provider" aria-label={name(entry)}>
         <div class="provider-head">
-          <span class="brand">{@render brand(entry, 15)}</span>
+          <span class="mark">{@render mark(entry, 15)}</span>
           <span class="provider-name" title={entry.label}>{name(entry)}</span>
           {#if plan}<span class="pill" class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
         </div>
@@ -223,7 +223,7 @@
   .line[data-tone="none"] .line-value { color: var(--quiet); }
   .line-unavailable { grid-column: span 2; font-size: var(--fs-11); }
 
-  .brand { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
+  .mark { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
 
   /* 4px solid meter, no hatch. */
   .bar {

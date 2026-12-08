@@ -44,7 +44,8 @@ type Request struct {
 	ReadOnly     bool
 	ReviewTarget any
 	SaveImage    generatedImageWriter
-	// ImageStore saves each image a Codex app-server turn generates.
+	// ImageStore saves each image a Codex chat or inline text turn generates.
+	// SaveImage instead makes the run an image generation.
 	ImageStore generatedImageWriter
 	// Dir is the open vault, used as the CLI's working directory. Without one
 	// the run gets a temporary directory.
@@ -461,23 +462,14 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if req.Harness == "antigravity" {
 		return executeAntigravity(ctx, path, dir, access, req, input, emit)
 	}
-	if req.Harness == "codex" && req.SaveImage == nil {
+	if req.Harness == "codex" {
 		return executeCodex(ctx, path, dir, access, req, input, emit)
 	}
 	var models []string
 	if req.Model != "" && req.Model != "Default" {
 		models = []string{"--model", req.Model}
 	}
-	var args []string
-	provider := "Claude Code"
-	switch req.Harness {
-	case "codex":
-		provider = "Codex"
-		args = codexImageCommand(models)
-		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Reply briefly when it completes.\n\n" + req.Prompt
-	case "claude":
-		args, err = claudeCommand(temp, access, req.SessionID, append(models, claudeEffort(req.Effort)...))
-	}
+	args, err := claudeCommand(temp, access, req.SessionID, append(models, claudeEffort(req.Effort)...))
 	if err != nil {
 		return "Could not prepare the AI configuration"
 	}
@@ -501,22 +493,11 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	emit(Event{Kind: "status", Status: "running"})
 	stream := newStream(req.Harness, access.Token, emit)
 	stream.stop = stopProcess
-	var generated codexImageOutput
-	if req.SaveImage != nil {
-		stream.emit = func(event Event) {
-			if event.Kind == "thinking" {
-				emit(event)
-			}
-		}
-	}
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 16<<10), lineLimit)
 	for scanner.Scan() {
 		req.alive()
 		stream.consume(scanner.Bytes())
-		if req.SaveImage != nil {
-			generated.consume(scanner.Bytes())
-		}
 	}
 	if scanner.Err() != nil && procCtx.Err() == nil {
 		_ = cmd.Cancel()
@@ -529,16 +510,12 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	if ctx.Err() != nil {
 		return ""
 	}
-	if waitErr != nil || scanner.Err() != nil || stream.failed ||
-		(req.SaveImage == nil && strings.TrimSpace(stream.reply) == "") {
+	if waitErr != nil || scanner.Err() != nil || stream.failed || strings.TrimSpace(stream.reply) == "" {
 		// Prefer the provider's own error, refusal or truncation notice.
-		if failure := stream.failure(provider); failure != "" {
+		if failure := stream.failure("Claude Code"); failure != "" {
 			return failure
 		}
-		return cliFailure(provider, stderr, stream.redact)
-	}
-	if req.SaveImage != nil {
-		return generated.save(ctx, req, emit)
+		return cliFailure("Claude Code", stderr, stream.redact)
 	}
 	stream.flush()
 	return ""

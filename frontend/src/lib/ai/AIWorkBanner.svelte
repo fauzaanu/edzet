@@ -1,12 +1,12 @@
 <script lang="ts">
   // The "AI working · Stop" control for a presentation or spreadsheet held by
-  // an AI chat run: provider logo, one or two words, and a Stop that unlocks.
+  // an AI chat run: provider mark and name, and a Stop that unlocks.
   import { Square } from '@lucide/svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import type { PresenceMode } from '../stores/presence.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import { presence } from '../stores/presence.svelte'
-  import type { HarnessId } from './providers'
+  import { providers, type HarnessId } from './providers'
 
   let { documentId, noun = 'item' }: { documentId: string; noun?: string } = $props()
 
@@ -26,7 +26,7 @@
   <div class="ai-work" role="status" lang="en" dir="ltr"
     title={'The AI is working on this ' + noun + '. Editing returns when it finishes or you stop it.'}>
     <ProviderIcon provider={runs[0].harness as HarnessId} size={14} />
-    <span>{activity === 'write' ? 'AI writing' : activity === 'read' ? 'AI reading' : 'AI working'}</span>
+    <span>{providers.find(item => item.id === runs[0].harness)?.label ?? 'AI'} {activity === 'write' ? 'writing' : activity === 'read' ? 'reading' : 'working'}</span>
     <button type="button" class="ghost sm" onclick={stop} aria-label="Stop the AI and edit again">
       <Square size={11} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />Stop
     </button>

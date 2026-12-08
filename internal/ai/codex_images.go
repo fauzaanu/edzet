@@ -11,12 +11,15 @@ import (
 	"edzet/internal/vault"
 )
 
-// Edzet saves each image Codex's native tool generates into the vault and
-// steers the turn with the asset path, so the model can place it.
+// Edzet saves each image Codex's native tool generates into the vault. A chat
+// or inline text turn is then steered with the asset path, so the model can
+// place it. The inline Image action keeps one image as its reply.
 
 const (
 	codexImageHint = "Images: you can use your built-in image generation tool. Edzet saves every image into the vault and then " +
 		"sends you its assets/ path. Link it with exactly that path instead of copying the file yourself."
+	codexImagePrompt = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. " +
+		"Reply briefly when it completes."
 	codexImageTool = "image_generation"
 )
 
@@ -26,6 +29,15 @@ type codexImages struct {
 	// pending holds the Markdown of saved images by the ID of the turn/steer
 	// request that has not yet been accepted.
 	pending map[string]string
+
+	// The fields below serve the inline Image action, marked by only. It
+	// captions the image with the user's prompt, keeps the first one saved and
+	// remembers why a generation failed.
+	only          bool
+	prompt        string
+	emit          func(Event)
+	saved         bool
+	failedBecause string
 }
 
 type codexImageItem struct {
@@ -46,7 +58,12 @@ func (c *codexServer) imageActivity(id, status string, details map[string]string
 	c.stream.emit(event)
 }
 
+func (c *codexServer) imageOnly() bool { return c.images != nil && c.images.only }
+
 func (c *codexServer) imageStarted(id string) {
+	if c.images.saved {
+		return
+	}
 	c.stream.commentary()
 	c.imageActivity(id, "Running", nil)
 }
@@ -60,6 +77,9 @@ func (c *codexServer) imageCompleted(params json.RawMessage) {
 		return
 	}
 	item := event.Item
+	if c.images.saved {
+		return
+	}
 	path, markdown, problem := c.saveImage(item)
 	note := "Edzet saved the generated image to the vault as " + path + ". Markdown to place it: " + markdown
 	if problem != "" {
@@ -67,6 +87,15 @@ func (c *codexServer) imageCompleted(params json.RawMessage) {
 		note = "Edzet did not save that image: " + problem + " Do not link it; tell the user."
 	} else {
 		c.imageActivity(item.ID, "Done", map[string]string{"path": path})
+	}
+	if c.images.only {
+		if problem != "" {
+			c.images.failedBecause = problem
+			return
+		}
+		c.images.saved = true
+		c.images.emit(Event{Kind: "response", Text: markdown})
+		return
 	}
 	c.sequence++
 	id := strconv.Itoa(c.sequence)
@@ -100,11 +129,33 @@ func (c *codexServer) saveImage(item codexImageItem) (string, string, string) {
 	if encoded == "" {
 		return "", "", "Codex returned an unsupported image."
 	}
-	path, markdown, err := storeImage(c.images.ctx, c.images.write, c.stream.redact(item.RevisedPrompt), encoded, ext)
+	caption := item.RevisedPrompt
+	if c.images.only {
+		caption = c.images.prompt
+	}
+	path, markdown, err := storeImage(c.images.ctx, c.images.write, c.stream.redact(caption), encoded, ext)
 	if err != nil {
 		return "", "", "it could not be saved to the active vault."
 	}
 	return path, markdown, ""
+}
+
+// imageResult explains an Image action that saved nothing. A saved image is a
+// success even if the turn ended badly afterwards.
+func (c *codexServer) imageResult() string {
+	if c.images.saved {
+		return ""
+	}
+	if failure := c.stream.failure("Codex"); failure != "" {
+		return failure
+	}
+	if c.images.failedBecause != "" {
+		return "No image was saved: " + c.images.failedBecause
+	}
+	if !c.completed {
+		return cliFailure("Codex", c.stderr, c.stream.redact)
+	}
+	return "Codex returned no image. Check Codex sign-in and image generation availability."
 }
 
 func (c *codexServer) acknowledge(message codexMessage) {

@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { Square, X } from '@lucide/svelte'
   import ProviderIcon from './lib/components/ProviderIcon.svelte'
-  import type { HarnessId } from './lib/ai/providers'
+  import { providers, type HarnessId } from './lib/ai/providers'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
@@ -584,7 +584,7 @@
                         {#if aiLocked}
                           <div class="ai-lock" role="status" title="The AI is working on this document. Editing returns when it finishes or you stop it.">
                             <ProviderIcon provider={aiLocks[0].harness as HarnessId} size={14} />
-                            <span>{aiActivity === 'write' ? 'AI writing' : aiActivity === 'read' ? 'AI reading' : 'AI working'}</span>
+                            <span>{providers.find(item => item.id === aiLocks[0].harness)?.label ?? 'AI'} {aiActivity === 'write' ? 'writing' : aiActivity === 'read' ? 'reading' : 'working'}</span>
                             <button type="button" class="ghost sm" onclick={stopAI} aria-label="Stop the AI and edit again">
                               <Square size={11} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />{t('stop')}
                             </button>
