@@ -222,7 +222,7 @@
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           <div>
             <h2 id="privacy-title">Private by design</h2>
-            <p>Edzet runs entirely on your computer. Your documents stay as files in your own folders, and no content, usage data or telemetry is sent to Edzet. When you use AI, your content goes only to the provider you choose, under the agreement you already have with them, so your organisation’s existing data and privacy terms with OpenAI, Anthropic, Google or OpenRouter continue to apply. This makes Edzet suitable for confidential and sensitive documents.</p>
+            <p>Edzet runs on your computer and sends nothing to us. Your documents stay in your folders. AI requests go only to the provider you choose, under your existing terms with them.</p>
           </div>
         </div>
       </div>
@@ -284,35 +284,35 @@
         <div class="faq-grid">
           <article class="card faq">
             <h3>Is it allowed to use my Antigravity subscription through Edzet?</h3>
-            <p>Yes. Google's Antigravity Additional Terms permit running the unmodified Antigravity harness through a third-party interface via agent client protocol and in headless mode, which is how Edzet runs it. Google may review session interactions unless you change that setting.</p>
+            <p>Yes. Google's Additional Terms permit wrapping the unmodified Antigravity CLI via Agent Client Protocol (ACP), which is how Edzet runs it (not headless/print mode). Google records and may review session interactions under its terms.</p>
             <p class="faq-src"><a href="https://antigravity.google/terms" rel="noopener">Antigravity Additional Terms</a></p>
           </article>
           <article class="card faq">
             <h3>Is it allowed to use my ChatGPT subscription for Codex through Edzet?</h3>
-            <p>Edzet uses Codex's documented app-server, which OpenAI describes for "deep integration inside your own product", signed in with your own ChatGPT account.</p>
+            <p>OpenAI documents Codex's app-server for integrating Codex into other products and ChatGPT sign-in for subscription access; Edzet runs your own Codex CLI with your login (app-server for chat and inline edits, <code>codex exec</code> for the one-shot Image action). OpenAI steers scripted CLI workflows toward API keys and does not explicitly rule on third-party consumer apps.</p>
             <p class="faq-src"><a href="https://developers.openai.com/codex/app-server" rel="noopener">Codex app-server</a> <a href="https://developers.openai.com/codex/auth" rel="noopener">Codex authentication</a></p>
           </article>
           <article class="card faq">
             <h3>Is it allowed to use my Claude subscription for Claude Code through Edzet?</h3>
-            <p>Yes. Edzet runs your own unmodified Claude Code in headless mode (<code>claude -p</code>) with your own sign-in, and never handles your login or pays for usage on your behalf. These are the conditions Anthropic sets for running Claude Code in other products.</p>
+            <p>Anthropic allows end users to sign in to the unmodified Claude Code binary (<code>claude -p</code>) with their own subscription when an app never handles credentials or pays for usage. Anthropic's terms also state that running Claude Code inside a product requires Commercial Terms unless mutually agreed otherwise, which has not been confirmed for a free open-source desktop app.</p>
             <p class="faq-src"><a href="https://code.claude.com/docs/en/legal-and-compliance" rel="noopener">Claude Code legal and compliance</a></p>
           </article>
           <article class="card faq">
             <h3>Is OpenRouter allowed?</h3>
-            <p>Yes. You use your own API key. OpenRouter's terms only prohibit reselling API access.</p>
+            <p>Yes—you use your own API key directly, and OpenRouter documents third-party apps. Each upstream model's own terms still apply, and OpenRouter prohibits reselling access or building a competing service.</p>
             <p class="faq-src"><a href="https://openrouter.ai/terms" rel="noopener">OpenRouter terms</a></p>
           </article>
           <article class="card faq">
             <h3>Does Edzet see my logins or API keys?</h3>
-            <p>Edzet never reads or stores your CLI logins. Each CLI signs in through its own official flow. Your OpenRouter key stays on your computer and is kept out of logs and activity.</p>
+            <p>No. Each CLI signs in through its own flow. Your OpenRouter key stays on your computer and out of logs.</p>
           </article>
           <article class="card faq">
             <h3>Does Edzet collect telemetry?</h3>
-            <p>No. Edzet has no telemetry, analytics or logging that reaches us, so we have no visibility into your documents or how you use the app. Edzet only connects to GitHub to check for updates and install plugins, and to OpenRouter if you add a key. Your content is sent only to the AI provider you choose, under your agreement with them; the coding CLIs you connect keep their own settings, including any telemetry they send to their providers.</p>
+            <p>No. Nothing reaches us; Edzet only contacts GitHub for updates and plugins, and OpenRouter if you add a key. Connected CLIs keep their own settings, including any telemetry they send to their providers.</p>
           </article>
           <article class="card faq">
             <h3>Can my organisation use Edzet for confidential documents?</h3>
-            <p>Yes. Edzet stores documents locally and sends nothing to us. The only party that receives your content is the AI provider your team already uses, so review that provider’s data terms, such as business or enterprise plans with no training on your data, as you would for any use of their service.</p>
+            <p>Yes. Edzet stores everything locally. Only your chosen AI provider receives content, so check their data terms (e.g. business plans with no training on your data).</p>
           </article>
           <article class="card faq">
             <h3>Is Edzet free?</h3>
@@ -328,7 +328,7 @@
 
   <footer>
     <div class="wrap">
-      <span class="mark"><img src="/img/edzet-icon.png" width="22" height="22" alt="" loading="lazy">Edzet 0.1.1 · Alpha</span>
+      <span class="mark"><img src="/img/edzet-icon.png" width="22" height="22" alt="" loading="lazy">Edzet · Alpha</span>
       <div class="links">
         <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
         <a href="https://github.com/fauzaanu/edzet">GitHub</a>
