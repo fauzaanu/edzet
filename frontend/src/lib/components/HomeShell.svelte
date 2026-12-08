@@ -99,10 +99,9 @@
   </div>
 {/snippet}
 
-{#snippet providerMark(id: HarnessId, label: string, tone: Readiness['tone'])}
+{#snippet providerMark(id: HarnessId, tone: Readiness['tone'])}
   <span class="provider-mark" class:off={tone === 'off'}>
-    <ProviderIcon provider={id} size={15} />
-    <span class="provider-name">{label}</span>
+    <ProviderIcon provider={id} size={15} colored={tone !== 'off'} />
   </span>
 {/snippet}
 
@@ -141,8 +140,8 @@
             {@const entry = usageEntry(item)}
             {#if assistant.available(item.id)}
               {@const isAPI = item.id === 'openrouter'}
-              <Popover label={tip} title={tip} triggerClass="provider ghost sm" width="17rem">
-                {#snippet trigger()}{@render providerMark(item.id, item.label, state.tone)}{/snippet}
+              <Popover label={tip} title={tip} triggerClass="provider ghost sm icon" width="17rem">
+                {#snippet trigger()}{@render providerMark(item.id, state.tone)}{/snippet}
                 {#snippet children(close)}
                   <div class="provider-details">
                     <strong>{item.label}</strong>
@@ -165,9 +164,9 @@
                 {/snippet}
               </Popover>
             {:else}
-              <button class="provider ghost sm" type="button" title={tip} aria-label={tip}
+              <button class="provider ghost sm icon" type="button" title={tip} aria-label={tip}
                 disabled={checking} onclick={() => onopenSetup(item.id)}>
-                {@render providerMark(item.id, item.label, state.tone)}
+                {@render providerMark(item.id, state.tone)}
               </button>
             {/if}
           {/each}
@@ -233,8 +232,8 @@
   .vault button:hover:not(:disabled) { color: var(--ink); }
   .providers { display: flex; align-items: center; flex: none; gap: 2px; margin-inline-end: -4px; }
   .providers :global(.provider) { color: var(--muted); }
-  /* Readiness reads from the mark and name: full strength when ready, dimmed when not. */
-  .provider-mark { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
+  /* Readiness reads from the logo itself: brand colour when ready, dimmed monochrome when not. */
+  .provider-mark { display: inline-grid; place-items: center; }
   .provider-mark.off { opacity: .45; }
   .providers :global(.provider:disabled .provider-mark) { opacity: .6; }
 
@@ -250,8 +249,5 @@
 
   @container (max-width: 520px) {
     .home-footer { flex-wrap: wrap; }
-  }
-  @container (max-width: 760px) {
-    .provider-name { display: none; }
   }
 </style>
