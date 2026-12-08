@@ -77,7 +77,7 @@
     <button type="button" class="ghost compact" title="More decimal places" aria-label="More decimal places" {disabled} onclick={() => decimals(1)}><span dir="ltr">.00</span></button>
   </div>
   <div class="group">
-    <button type="button" class="icon ghost" title="Bold (⌘B)" aria-label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={2} /></button>
+    <button type="button" class="icon ghost" title="Bold (⌘B)" aria-label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={1.75} /></button>
     <button type="button" class="icon ghost" title="Italic (⌘I)" aria-label="Italic" aria-pressed={!!current.italic} {disabled} onclick={() => ctl.toggle('italic')}><Italic size={15} strokeWidth={1.75} /></button>
     <button type="button" class="icon ghost" title="Underline (⌘U)" aria-label="Underline" aria-pressed={!!current.underline} {disabled} onclick={() => ctl.toggle('underline')}><Underline size={15} strokeWidth={1.75} /></button>
     <label class="color" title="Text colour">
@@ -177,17 +177,25 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
-    padding: 4px 8px;
+    gap: 4px 12px;
+    min-block-size: 40px;
+    padding: 5px 10px;
     border-block-end: 1px solid var(--line);
     background: var(--chrome);
   }
+  /* The Masthead's control grammar: compact 28px controls, muted until hovered
+     or pressed. Popover contents keep their own menu styling. */
+  .toolbar :global(button:not([popover] *)) { padding: 2px 8px; border-radius: var(--r-control); color: var(--muted); font-size: var(--fs-13); }
+  .toolbar :global(button.icon:not([popover] *)) { inline-size: var(--h-compact); padding: 0; }
+  .toolbar :global(button:not([popover] *, :disabled):hover) { background: var(--pill); color: var(--ink); }
+  .toolbar :global(button:not([popover] *):is([aria-pressed="true"], [aria-expanded="true"])) { background: var(--tree-active); color: var(--ink); }
+  .toolbar :global(button:not([popover] *):disabled) { color: var(--quiet); }
   .group { display: flex; align-items: center; gap: 2px; }
   .group.end { margin-inline-start: auto; }
   .toolbar :global(button), .toolbar select { min-block-size: var(--h-compact); }
   .toolbar select { padding-inline: 6px; font-size: var(--fs-13); }
-  .compact { padding-inline: 6px; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .labelled { display: inline-flex; align-items: center; gap: 5px; padding-inline: 8px; font-size: var(--fs-12); }
+  .toolbar .compact { padding-inline: 6px; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .toolbar .labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
   .color {
     position: relative;
     display: inline-flex;
@@ -196,15 +204,16 @@
     inline-size: var(--h-compact);
     block-size: var(--h-compact);
     border-radius: var(--r-control);
+    color: var(--muted);
     cursor: pointer;
   }
-  .color:hover { background: var(--hover); }
+  .color:hover { background: var(--pill); color: var(--ink); }
   .color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; inline-size: 100%; block-size: 100%; }
   .color:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
   .menu { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
   .menu button { justify-content: flex-start; display: flex; align-items: center; gap: 6px; text-align: start; padding-inline: 10px; }
   .menu hr { inline-size: 100%; border: 0; border-block-start: 1px solid var(--line); margin-block: 4px; }
-  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--hover); margin-block-end: 4px; }
+  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--pill); margin-block-end: 4px; }
   .segmented button { flex: 1; justify-content: center; font-size: var(--fs-12); }
   .segmented button[aria-checked="true"] { background: var(--paper); box-shadow: var(--raise-1); }
   @media print { .toolbar { display: none; } }

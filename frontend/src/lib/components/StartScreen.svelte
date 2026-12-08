@@ -19,7 +19,9 @@
     ontemplates?: () => void
   } = $props()
 
-  const sorted = $derived([...studio.documents].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
+  // Docs Home lists written documents only; decks and workbooks have their own Home.
+  const written = $derived(studio.documents.filter(item => item.kind !== 'presentation' && item.kind !== 'spreadsheet'))
+  const sorted = $derived([...written].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
   let templatesOpen = $state(false)
 
   const templates = lazy(() => import('../modals/Templates.svelte'))
@@ -36,7 +38,7 @@
   </Modal>
 {/if}
 
-<HomeShell count={studio.documents.length} noun={['document', 'documents']} {onopenSetup}>
+<HomeShell count={written.length} noun={['document', 'documents']} {onopenSetup}>
   {#snippet children({ columns, now })}
     {#if sorted.length}
       <HomeSection id="home-recent" title={t('continueWriting')}>

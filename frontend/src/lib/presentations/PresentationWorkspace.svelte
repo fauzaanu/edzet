@@ -554,32 +554,32 @@
   <div class="deck-toolbar" role="toolbar" aria-label="Presentation tools">
     <div class="group">
       <Popover label="New slide" title="New slide from a layout (⌘M)" triggerClass="ghost labelled" disabled={locked} width="14rem">
-        {#snippet trigger()}<Plus size={15} /><span class="label">New slide</span>{/snippet}
+        {#snippet trigger()}<Plus size={15} strokeWidth={1.75} /><span class="label">New slide</span>{/snippet}
         {#snippet children(close)}
           <div class="menu" role="menu">
             {#each deck.settings ? Object.keys(deck.settings.masters) : [] as layout (layout)}
               <button type="button" role="menuitem" class="ghost" onclick={() => { close(); deckEditor.addSlide(layout) }}>
-                <LayoutTemplate size={14} />{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
+                <LayoutTemplate size={14} strokeWidth={1.75} />{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}
               </button>
             {/each}
           </div>
         {/snippet}
       </Popover>
-      <button type="button" class="ghost icon" title="Duplicate slide (⌘D)" aria-label="Duplicate slide" disabled={locked} onclick={() => deckEditor.duplicate()}><Copy size={15} /></button>
-      <button type="button" class="ghost icon" title="Delete slide" aria-label="Delete slide" disabled={locked || deck.slides.length <= 1} onclick={() => deleteSlide()}><Trash size={15} /></button>
+      <button type="button" class="ghost icon" title="Duplicate slide (⌘D)" aria-label="Duplicate slide" disabled={locked} onclick={() => deckEditor.duplicate()}><Copy size={15} strokeWidth={1.75} /></button>
+      <button type="button" class="ghost icon" title="Delete slide" aria-label="Delete slide" disabled={locked || deck.slides.length <= 1} onclick={() => deleteSlide()}><Trash size={15} strokeWidth={1.75} /></button>
       <span class="divider" aria-hidden="true"></span>
-      <button type="button" class="ghost icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} /></button>
-      <button type="button" class="ghost icon" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={locked || !deckEditor.canRedo} onclick={() => deckEditor.redo()}><Redo2 size={15} /></button>
+      <button type="button" class="ghost icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} strokeWidth={1.75} /></button>
+      <button type="button" class="ghost icon" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={locked || !deckEditor.canRedo} onclick={() => deckEditor.redo()}><Redo2 size={15} strokeWidth={1.75} /></button>
     </div>
     {#if deckEditor.view === 'edit'}
       <div class="group" aria-label="Insert">
-        <button type="button" class="ghost icon" title="Text box" aria-label="Insert text box" disabled={locked} onclick={insertText}><Type size={15} /></button>
+        <button type="button" class="ghost icon" title="Text box" aria-label="Insert text box" disabled={locked} onclick={insertText}><Type size={15} strokeWidth={1.75} /></button>
         <Popover label="Insert image" title="Image from vault assets" triggerClass="ghost icon" disabled={locked} width="17rem">
-          {#snippet trigger()}<ImageIcon size={15} />{/snippet}
+          {#snippet trigger()}<ImageIcon size={15} strokeWidth={1.75} />{/snippet}
           {#snippet children(close)}{@render mediaMenu('image', close)}{/snippet}
         </Popover>
         <Popover label="Insert shape" title="Shape" triggerClass="ghost icon" disabled={locked} width="12rem">
-          {#snippet trigger()}<Shapes size={15} />{/snippet}
+          {#snippet trigger()}<Shapes size={15} strokeWidth={1.75} />{/snippet}
           {#snippet children(close)}
             <div class="menu" role="menu">
               <button type="button" role="menuitem" class="ghost" onclick={() => { close(); insertShape('rect') }}>Rectangle</button>
@@ -590,7 +590,7 @@
           {/snippet}
         </Popover>
         <Popover label="Insert table" title="Table" triggerClass="ghost icon" disabled={locked} width="13rem">
-          {#snippet trigger()}<Table size={15} />{/snippet}
+          {#snippet trigger()}<Table size={15} strokeWidth={1.75} />{/snippet}
           {#snippet children(close)}
             <form class="table-form" onsubmit={event => { event.preventDefault(); close(); insertTable() }}>
               <label>Rows <input type="number" min="1" max="30" bind:value={tableRows} /></label>
@@ -599,9 +599,9 @@
             </form>
           {/snippet}
         </Popover>
-        <button type="button" class="ghost icon" title="Chart" aria-label="Insert chart" disabled={locked} onclick={insertChart}><ChartColumn size={15} /></button>
+        <button type="button" class="ghost icon" title="Chart" aria-label="Insert chart" disabled={locked} onclick={insertChart}><ChartColumn size={15} strokeWidth={1.75} /></button>
         <Popover label="Insert audio or video" title="Audio or video" triggerClass="ghost icon" disabled={locked} width="17rem">
-          {#snippet trigger()}<Video size={15} />{/snippet}
+          {#snippet trigger()}<Video size={15} strokeWidth={1.75} />{/snippet}
           {#snippet children(close)}
             <div class="menu">
               <p class="menu-heading">Video</p>
@@ -615,10 +615,10 @@
     {/if}
     <div class="group">
       <button type="button" class="ghost labelled" title="Theme colours, fonts, slide size and default transition" disabled={locked} onclick={openTheme}>
-        <Palette size={15} /><span class="label">Theme</span>
+        <Palette size={15} strokeWidth={1.75} /><span class="label">Theme</span>
       </button>
       <Popover label="Masters" title="Edit a layout master: changes apply to every slide using it" triggerClass={deckEditor.master ? 'secondary labelled' : 'ghost labelled'} disabled={locked} width="15rem">
-        {#snippet trigger()}<Layers size={15} /><span class="label">Masters</span>{/snippet}
+        {#snippet trigger()}<Layers size={15} strokeWidth={1.75} /><span class="label">Masters</span>{/snippet}
         {#snippet children(close)}
           <div class="menu" role="menu">
             {#each Object.keys(deck.settings.masters) as layout (layout)}
@@ -633,7 +633,7 @@
       {#if deckEditor.slide && !deckEditor.master}
         {@const own = deckEditor.slide.transition}
         <Popover label="Transition" title="Transition and advance timing for this slide" triggerClass="ghost icon" disabled={locked} width="16rem">
-          {#snippet trigger()}<Timer size={15} />{/snippet}
+          {#snippet trigger()}<Timer size={15} strokeWidth={1.75} />{/snippet}
           {#snippet children()}
             <div class="form">
               <label>Layout
@@ -673,21 +673,21 @@
     {#if aiRuns.length}<AIWorkBanner documentId={doc.id} noun="presentation" />{/if}
     <div class="group">
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
-        {#snippet trigger()}<Play size={14} /><span class="label">Present</span>{/snippet}
+        {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="label">Present</span>{/snippet}
         {#snippet children(close)}
           <div class="menu" role="menu">
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', 0) }}><Presentation size={14} />From start</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', deckEditor.current) }}><Play size={14} />From this slide</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('presenter', deckEditor.current) }}><MonitorPlay size={14} />Presenter view</button>
-            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('rehearse', 0) }}><Timer size={14} />Rehearse</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', 0) }}><Presentation size={14} strokeWidth={1.75} />From start</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('show', deckEditor.current) }}><Play size={14} strokeWidth={1.75} />From this slide</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('presenter', deckEditor.current) }}><MonitorPlay size={14} strokeWidth={1.75} />Presenter view</button>
+            <button type="button" role="menuitem" class="ghost" onclick={() => { close(); present('rehearse', 0) }}><Timer size={14} strokeWidth={1.75} />Rehearse</button>
           </div>
         {/snippet}
       </Popover>
       <Popover label="Export" title="PowerPoint, PDF and print" triggerClass="secondary labelled" disabled={exporting} width="18rem">
-        {#snippet trigger()}<FileDown size={15} /><span class="label">Export</span>{/snippet}
+        {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="label">Export</span>{/snippet}
         {#snippet children(close)}
           <div class="form">
-            <button type="button" class="ghost wide" onclick={() => void exportDeck('pptx', close)}><FileDown size={14} />PowerPoint (.pptx)</button>
+            <button type="button" class="ghost wide" onclick={() => void exportDeck('pptx', close)}><FileDown size={14} strokeWidth={1.75} />PowerPoint (.pptx)</button>
             <hr />
             <label>Print layout
               <select bind:value={printMode}>
@@ -703,8 +703,8 @@
             {/if}
             <label class="check"><input type="checkbox" bind:checked={slideNumbers} />Slide numbers</label>
             <div class="row">
-              <button type="button" class="secondary" onclick={() => void exportDeck('pdf', close)}><FileDown size={14} />Save PDF</button>
-              <button type="button" class="secondary" onclick={() => void exportDeck('print', close)}><Printer size={14} />Print</button>
+              <button type="button" class="secondary" onclick={() => void exportDeck('pdf', close)}><FileDown size={14} strokeWidth={1.75} />Save PDF</button>
+              <button type="button" class="secondary" onclick={() => void exportDeck('print', close)}><Printer size={14} strokeWidth={1.75} />Print</button>
             </div>
           </div>
         {/snippet}
@@ -714,13 +714,13 @@
 
   {#if deckEditor.master}
     <div class="master-banner" role="status">
-      <Layers size={14} />
+      <Layers size={14} strokeWidth={1.75} />
       <span>Editing master <strong>{deck.settings.masters[deckEditor.master]?.name || deckEditor.master}</strong>. Changes apply to {masterUsers} {masterUsers === 1 ? 'slide' : 'slides'}.</span>
       <label class="inline">Background
         <input type="color" value={deck.settings.masters[deckEditor.master]?.background || deck.settings.theme.background}
           onchange={event => { const name = deckEditor.master!; const value = event.currentTarget.value; deckEditor.commit(d => { d.settings.masters[name].background = value }) }} />
       </label>
-      <button type="button" class="ghost sm" onclick={() => { deckEditor.master = null; deckEditor.selected = null }}><X size={13} />Done</button>
+      <button type="button" class="ghost sm" onclick={() => { deckEditor.master = null; deckEditor.selected = null }}><X size={13} strokeWidth={1.75} />Done</button>
     </div>
   {/if}
 
@@ -806,7 +806,7 @@
 
 {#snippet mediaMenu(kind: MediaKind, close: () => void)}
   <div class="media-menu">
-    <button type="button" class="ghost wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} />Import {kind}</button>
+    <button type="button" class="ghost wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} strokeWidth={1.75} />Import {kind}</button>
     <button type="button" class="ghost wide" onclick={() => void loadMedia(kind)}>Vault {kind === 'audio' ? 'audio' : kind + 's'}</button>
     {#if mediaLoading}<p class="muted" role="status">Loading</p>{/if}
     {#each mediaItems.filter(item => mediaKind(item.name) === kind) as item (item.path)}
@@ -830,14 +830,14 @@
         onchange={event => setStyle({ fontSize: Math.max(8, Math.min(200, Number(event.currentTarget.value) || 24)) })} />
       <button type="button" class="ghost icon glyph" aria-pressed={!!style.bold} title="Bold (or wrap the selected text)" aria-label="Bold" onclick={() => emphasis('bold')}><strong>B</strong></button>
       <button type="button" class="ghost icon glyph" aria-pressed={!!style.italic} title="Italic (or wrap the selected text)" aria-label="Italic" onclick={() => emphasis('italic')}><em>I</em></button>
-      <button type="button" class="ghost icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} /></button>
-      <button type="button" class="ghost icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} /></button>
-      <button type="button" class="ghost icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} /></button>
+      <button type="button" class="ghost icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} strokeWidth={1.75} /></button>
+      <button type="button" class="ghost icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} strokeWidth={1.75} /></button>
+      <button type="button" class="ghost icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} strokeWidth={1.75} /></button>
       {#if el.type !== 'table'}
-        <button type="button" class="ghost icon" title="Bulleted list" aria-label="Bulleted list" onclick={() => editLines(line => toggleList(line, 'bullet'))}><List size={15} /></button>
-        <button type="button" class="ghost icon" title="Numbered list" aria-label="Numbered list" onclick={() => editLines(line => toggleList(line, 'number'))}><ListOrdered size={15} /></button>
-        <button type="button" class="ghost icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} /></button>
-        <button type="button" class="ghost icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} /></button>
+        <button type="button" class="ghost icon" title="Bulleted list" aria-label="Bulleted list" onclick={() => editLines(line => toggleList(line, 'bullet'))}><List size={15} strokeWidth={1.75} /></button>
+        <button type="button" class="ghost icon" title="Numbered list" aria-label="Numbered list" onclick={() => editLines(line => toggleList(line, 'number'))}><ListOrdered size={15} strokeWidth={1.75} /></button>
+        <button type="button" class="ghost icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} strokeWidth={1.75} /></button>
+        <button type="button" class="ghost icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} strokeWidth={1.75} /></button>
       {/if}
       <label class="swatch" title="Text colour"><span class="sr-only">Text colour</span>
         <input type="color" value={style.color || deck.settings.theme.text} onchange={event => setStyle({ color: event.currentTarget.value })} /></label>
@@ -867,7 +867,7 @@
       <button type="button" class="ghost sm" onclick={() => void canvas?.edit(el.id)}>Edit cells</button>
     {/if}
     {#if el.type === 'chart'}
-      <button type="button" class="ghost sm" onclick={openChartEditor}><ChartColumn size={14} />Edit data</button>
+      <button type="button" class="ghost sm" onclick={openChartEditor}><ChartColumn size={14} strokeWidth={1.75} />Edit data</button>
     {/if}
     {#if el.type === 'image' || el.type === 'audio' || el.type === 'video'}
       <input class="alt" placeholder="Description" dir="auto" title="Alternative text" value={el.alt ?? ''}
@@ -875,11 +875,11 @@
     {/if}
     <span class="spacer"></span>
     {#if (el.type === 'text' || el.type === 'shape') && !deckEditor.master}
-      <button type="button" class="ghost labelled" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={14} /><span class="label">AI</span></button>
+      <button type="button" class="ghost labelled" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={15} strokeWidth={1.75} /><span class="label">AI</span></button>
     {/if}
-    <button type="button" class="ghost icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} /></button>
-    <button type="button" class="ghost icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} /></button>
-    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Minus size={15} /></button>
+    <button type="button" class="ghost icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
+    <button type="button" class="ghost icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
+    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Minus size={15} strokeWidth={1.75} /></button>
   </div>
 {/snippet}
 
@@ -974,20 +974,37 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
-    padding: 6px 12px;
+    gap: 4px 12px;
+    min-block-size: 40px;
+    padding: 5px 10px;
     border-block-end: 1px solid var(--line);
     background: var(--chrome);
   }
-  .format-bar { gap: 4px; padding-block: 4px; background: var(--paper); }
+  .format-bar { gap: 4px; background: var(--paper); }
+  /* The Masthead's control grammar: compact 28px controls, muted until hovered
+     or pressed. Popover contents keep their own menu styling. */
+  :is(.deck-toolbar, .format-bar) :global(button:not([popover] *)) {
+    min-block-size: var(--h-compact);
+    padding: 2px 8px;
+    border-radius: var(--r-control);
+    font-size: var(--fs-13);
+  }
+  :is(.deck-toolbar, .format-bar) :global(button.icon:not([popover] *)) { inline-size: var(--h-compact); padding: 0; }
+  :is(.deck-toolbar, .format-bar) :global(button.ghost:not([popover] *, .danger)) { color: var(--muted); }
+  :is(.deck-toolbar, .format-bar) :global(button.ghost:not([popover] *, :disabled):hover) { background: var(--pill); color: var(--ink); }
+  :is(.deck-toolbar, .format-bar) :global(button.ghost:not([popover] *):is([aria-pressed='true'], [aria-expanded='true'])) { background: var(--tree-active); color: var(--ink); }
+  :is(.deck-toolbar, .format-bar) :global(button.ghost:not([popover] *):disabled) { color: var(--quiet); }
+  .deck-toolbar :global(button.secondary:not([popover] *)) { background: var(--surface); color: var(--ink); }
+  .deck-toolbar :global(button.secondary:not([popover] *, :disabled):is(:hover, [aria-expanded='true'])) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
+  .format-bar :is(input, select) { min-block-size: var(--h-compact); font-size: var(--fs-13); }
   .group { display: inline-flex; align-items: center; gap: 2px; }
   .divider { inline-size: 1px; block-size: 18px; margin-inline: 4px; background: var(--line); }
   .spacer { flex: 1; }
-  .deck-toolbar :global(.labelled), .format-bar .labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px; }
+  .deck-toolbar :global(button.labelled:not([popover] *)), .format-bar button.labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
   .glyph { font-family: Georgia, serif; font-size: 15px; }
   .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
-  .segmented button { min-block-size: 26px; padding-inline: 10px; border-radius: 6px; font-size: var(--fs-13); color: var(--muted); }
-  .segmented button[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .deck-toolbar .segmented button { min-block-size: 24px; padding: 0 10px; border-radius: var(--r-chip); font-size: var(--fs-13); color: var(--muted); }
+  .deck-toolbar .segmented button[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .menu, .media-menu, .form { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
   .menu button, .wide { display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
   .menu-heading { margin: 6px 8px 2px; color: var(--muted); font-size: var(--fs-12); }
@@ -1012,8 +1029,9 @@
   .format-bar input.size { inline-size: 4.2rem; }
   .format-bar input.alt { inline-size: 14rem; }
   .format-bar select { inline-size: auto; }
-  .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-control); block-size: var(--h-control); border-radius: var(--r-control); }
-  .swatch input { inline-size: 22px; block-size: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-compact); block-size: var(--h-compact); border-radius: var(--r-control); }
+  .swatch:hover { background: var(--pill); }
+  .swatch input { inline-size: 20px; block-size: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .danger { color: var(--danger); }
   .deck-body { flex: 1; min-block-size: 0; display: flex; }

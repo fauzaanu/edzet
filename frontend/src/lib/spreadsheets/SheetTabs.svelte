@@ -54,7 +54,7 @@
 
 <div class="sheet-tabs" dir={ctl.rtl ? 'rtl' : 'ltr'}>
   <button type="button" class="icon ghost" title="Add sheet" aria-label="Add sheet" disabled={ctl.locked} onclick={() => { ctl.addSheet(); onselect() }}>
-    <Plus size={15} strokeWidth={1.75} />
+    <Plus size={14} strokeWidth={1.75} />
   </button>
   <div class="tabs" role="tablist" aria-label="Sheets">
     {#each ctl.sheets as sheet, index (index + '\u0000' + sheet.name)}
@@ -109,21 +109,27 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 8px;
-    border-block-start: 1px solid var(--line);
-    background: var(--chrome);
+    padding-inline: 8px;
     min-inline-size: 0;
+    color: var(--muted);
+    font-size: var(--fs-12);
   }
-  .tabs { display: flex; gap: 2px; overflow-x: auto; min-inline-size: 0; flex: 1; scrollbar-width: thin; }
+  /* Quiet controls sized for the 28px status strip, like Status.svelte's. */
+  .sheet-tabs > :global(button) { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
+  .sheet-tabs > :global(button.icon) { inline-size: 22px; padding: 0; }
+  .sheet-tabs > :global(button:not(:disabled):hover) { background: var(--pill); color: var(--ink); }
+  .sheet-tabs > :global(button[aria-expanded="true"]) { background: var(--tree-active); color: var(--ink); }
+  .sheet-tabs > :global(button:disabled) { color: var(--quiet); }
+  .tabs { display: flex; align-items: center; gap: 2px; padding: 3px 2px; overflow-x: auto; min-inline-size: 0; flex: 1; scrollbar-width: none; }
   .tab {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     flex: none;
     max-inline-size: 14rem;
-    min-block-size: var(--h-compact);
-    padding-inline: 12px;
-    border-radius: var(--r-control);
+    min-block-size: 22px;
+    padding: 0 10px;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--muted);
     font-family: var(--writing-font, var(--ui-font));
@@ -137,11 +143,11 @@
   @media (prefers-reduced-motion: reduce) { .tab.ai-glow { animation: none; } }
   @media print { .tab.ai-glow { box-shadow: none; } }
   .tab bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
-  .rename { inline-size: 10rem; min-block-size: var(--h-compact); font-size: var(--fs-13); }
+  .tab:hover:not([aria-selected="true"]) { background: var(--pill); color: var(--ink); }
+  .tab[aria-selected="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
+  .rename { inline-size: 10rem; min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
   .rename[aria-invalid="true"] { outline: 2px solid var(--danger); }
   .problem { margin: 0; color: var(--danger); font-size: var(--fs-12); }
-  .sheet-tabs :global(.sheet-menu) { font-size: var(--fs-12); padding-inline: 8px; min-block-size: var(--h-compact); }
   .menu { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
   .menu button { justify-content: flex-start; text-align: start; padding-inline: 10px; }
   @media print { .sheet-tabs { display: none; } }
