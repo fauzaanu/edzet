@@ -170,7 +170,7 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
 test('one square AI indicator with the provider logo lives in a glowing top bar', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
-  assert.match(masthead, /<AIIndicator documentId=\{studio\.document\?\.id\}/)
+  assert.match(masthead, /\{#if aiActive\}\s*<AIIndicator documentId=\{aiDocument\} projectId=\{studio\.projectId\}/)
   for (const path of ['../src/App.svelte', '../src/lib/presentations/PresentationWorkspace.svelte', '../src/lib/spreadsheets/SpreadsheetView.svelte']) {
     assert.doesNotMatch(read(path), /ai-lock|AIWorkBanner|AIIndicator/, path + ' draws no indicator of its own')
   }
@@ -182,15 +182,17 @@ test('one square AI indicator with the provider logo lives in a glowing top bar'
   assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
   assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
   // The whole top bar glows while a run holds the open item; never printed, still under reduced motion.
-  assert.match(masthead, /const aiActive = \$derived\(titleShown && presence\.locking\(studio\.document\?\.id\)\.length > 0\)/)
+  assert.match(masthead, /const aiActive = \$derived\(!pluginsOpen && presence\.working\(aiDocument, studio\.projectId\)\.length > 0\)/)
+  assert.match(indicator, /const runs = \$derived\(presence\.working\(documentId, projectId\)\)/)
   assert.match(masthead, /<header class="masthead" class:ai-active=\{aiActive\}>\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
   const css = read('../src/app.css')
   assert.match(css, /@media print \{\s*\.masthead-glow \{ display: none; \}/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.masthead-glow, \.masthead-glow::after \{ animation: none; \}/)
-  assert.equal(indicator.match(/border-radius: 0;/g).length, 2, 'the indicator and its Stop button are both square')
+  assert.equal(indicator.match(/border-radius: 0;/g).length, 1, 'the indicator is square')
   assert.doesNotMatch(indicator, /border-radius: (?!0;)/)
   assert.match(indicator, /@media print \{ \.ai-indicator \{ display: none; \} \}/)
-  assert.match(indicator, />\s*<Square[^>]*\/>Stop\s*<\/button>/)
+  // No Stop in the top bar: runs stop from the chat composer or the inline slip.
+  assert.doesNotMatch(indicator, /<button|ai-stop|Stop<|assistant\.stop|lucide/)
 })
 
 test('a finished publish dismisses itself and writing styles are gone from every surface', () => {

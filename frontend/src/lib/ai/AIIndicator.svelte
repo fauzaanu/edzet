@@ -3,16 +3,15 @@
   // spreadsheets alike: the working provider's logo in a square frame with an
   // emerald sweep orbiting it, a short live wave, and a Stop that unlocks the
   // item. No words beside the logo: the whole top bar glows while a run holds
-  // the item, and screen readers hear who is doing what. Square corners; never printed.
-  import { Square } from '@lucide/svelte'
+  // the item, and screen readers hear who is doing what. Sharp corners; never printed.
   import ProviderIcon from '../components/ProviderIcon.svelte'
-  import { assistant } from '../stores/assistant.svelte'
   import { presence } from '../stores/presence.svelte'
   import { providers, type HarnessId } from './providers'
 
-  let { documentId, noun = 'document' }: { documentId: string | undefined; noun?: string } = $props()
+  let { documentId, projectId, noun = 'document' }: { documentId: string | undefined; projectId?: string | null; noun?: string } = $props()
 
-  const runs = $derived(presence.locking(documentId))
+  // Lit for the whole run: while it holds the open item, works in the open folder or thinks between calls.
+  const runs = $derived(presence.working(documentId, projectId))
   const activity = $derived.by(() => {
     const glow = presence.glow(documentId)
     const modes = [glow.page, ...glow.blocks.values(), ...(documentId ? presence.items(documentId).map(item => item.mode) : [])]
@@ -21,24 +20,17 @@
   const harness = $derived(runs[0]?.harness as HarnessId | undefined)
   const providerName = $derived(providers.find(provider => provider.id === harness)?.label ?? 'The AI')
   const verb = $derived(activity === 'write' ? 'is writing' : activity === 'read' ? 'is reading' : 'is working on')
-  const spoken = $derived(providerName + ' ' + verb + ' this ' + noun)
-
-  function stop() {
-    for (const run of runs) void assistant.stop(run.id)
-  }
+  const spoken = $derived(providerName + ' ' + verb + (documentId ? ' this ' + noun : ' in this folder'))
 </script>
 
 {#if runs.length}
   <div class="ai-indicator" role="status" aria-label={spoken} lang="en" dir="ltr" data-activity={activity ?? 'work'}
-    title={spoken + '. Editing returns when it finishes or you stop it.'}>
+    title={spoken + '. Editing returns when it finishes or you stop it in the chat.'}>
     <span class="ai-logo" aria-hidden="true">
       <span class="ai-logo-mark"><ProviderIcon provider={runs[0].harness as HarnessId} size={13} /></span>
     </span>
     <span class="ai-wave" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="sr-only">{spoken}</span>
-    <button type="button" class="ai-stop" onclick={stop} title="Stop the AI" aria-label="Stop the AI and edit again">
-      <Square size={10} strokeWidth={2.4} fill="currentColor" aria-hidden="true" />Stop
-    </button>
   </div>
 {/if}
 
@@ -50,7 +42,7 @@
     align-items: center;
     gap: 7px;
     block-size: 26px;
-    padding-inline: 3px 2px;
+    padding-inline: 3px 7px;
     border: 1px solid rgb(16 185 129 / 55%);
     border-radius: 0;
     background: color-mix(in srgb, var(--paper) 88%, var(--ai-emerald));
@@ -102,21 +94,6 @@
   @keyframes ai-orbit { to { rotate: 360deg; } }
   @keyframes ai-wave { 0%, 100% { scale: 1 .3; opacity: .55; } 50% { scale: 1 1; opacity: 1; } }
   @keyframes ai-breathe { 0%, 100% { scale: 1; } 50% { scale: .9; } }
-  .ai-indicator .ai-stop {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-block-size: 20px;
-    block-size: 20px;
-    padding: 0 7px;
-    border: 1px solid currentColor;
-    border-radius: 0;
-    background: transparent;
-    color: inherit;
-    font-size: var(--fs-12);
-    font-weight: 600;
-  }
-  .ai-indicator .ai-stop:hover:not(:disabled) { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
   @media (prefers-reduced-motion: reduce) {
     .ai-logo::before { animation: none; background: conic-gradient(#34d399 0 100%); }
     .ai-logo-mark, .ai-wave i { animation: none; }

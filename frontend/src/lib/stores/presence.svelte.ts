@@ -103,6 +103,9 @@ class Presence {
       if (!match) continue
       this.creating = this.creating.filter(item => item !== pending)
       this.followed.add(pending.runId + ':' + match.id)
+      // The run made this item: it stays held (locked and glowing) until the run ends.
+      const written = this.runs[pending.runId].written
+      if (!written.includes(match.id)) written.push(match.id)
       this.request = { key: pending.key, runId: pending.runId, documentId: match.id, created: pending.created.kind }
       return
     }
@@ -199,6 +202,17 @@ class Presence {
     if (!documentId) return []
     return Object.values(this.runs).filter(run => run.live && run.kind === 'chat'
       && (run.scope.documentId === documentId || run.written.includes(documentId)))
+  }
+
+  /**
+   * Live runs the top bar shows: chat runs holding the open item, inline runs on
+   * it, and chat runs working in the open folder (a workspace chat, or one whose
+   * item the user left). Empty only once every such run has ended.
+   */
+  working(documentId: string | undefined, projectId: string | null | undefined): PresenceRun[] {
+    return Object.values(this.runs).filter(run => run.live && (
+      (!!documentId && (run.scope.documentId === documentId || run.written.includes(documentId)))
+      || (run.kind === 'chat' && !!projectId && run.scope.projectId === projectId)))
   }
 
   glow(documentId: string | undefined): Glow {

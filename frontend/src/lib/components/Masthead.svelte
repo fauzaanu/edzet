@@ -52,8 +52,10 @@
   const documentShown = $derived((textOpen || deck) && !pluginsOpen)
   // Every open item, in every mode, names itself in the middle of the bar.
   const titleShown = $derived((textOpen || deck || sheet) && !pluginsOpen && !!studio.document)
-  // While a run holds the open item the whole top bar glows emerald, beside the indicator's logo and Stop.
-  const aiActive = $derived(titleShown && presence.locking(studio.document?.id).length > 0)
+  // While a run holds the open item or works in the open folder the whole top bar glows emerald beside the indicator's logo,
+  // from start to done, failure, cancel, Stop or lost connection, even on a blank canvas or after following a created item.
+  const aiDocument = $derived(titleShown ? studio.document?.id : undefined)
+  const aiActive = $derived(!pluginsOpen && presence.working(aiDocument, studio.projectId).length > 0)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
   // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
   const save = $derived(sheet
@@ -242,7 +244,9 @@
         <span class="save-status" class:pending={save.saving || save.dirty} class:saving={save.saving} title={saveLabel}
           role="status">{#if save.saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !save.dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}<span class="save-text">{saveLabel}</span></span>
       {/if}
-      <AIIndicator documentId={studio.document?.id} noun={sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
+    {/if}
+    {#if aiActive}
+      <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
     {/if}
   </div>
   <nav class="masthead-actions" aria-label={t('studioTools')}>

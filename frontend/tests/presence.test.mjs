@@ -116,3 +116,36 @@ test('glows the written paragraph, keeps instant calls visible, and always unloc
   presence.end('inline')
   assert.deepEqual(presence.locking('doc'), [])
 })
+
+test('an item a chat run creates stays locked and the top bar stays lit until the run ends', () => {
+  editor.draft = { document: { id: 'sales', projectId: 'p', title: 'Sales', body, version: 1, direction: 'auto' } }
+  presence.start('live', 'chat', 'codex', { projectId: 'p', documentId: 'sales' })
+  presence.observe('live', { callId: 'c1', toolName: 'edzet_create_spreadsheet', arguments: args({ projectId: 'p', title: 'Debt sources' }), status: 'Running' })
+  presence.observe('live', { callId: 'c1', toolName: 'edzet_create_spreadsheet', arguments: '', status: 'Done' })
+  presence.listed([{ id: 'debt', kind: 'spreadsheet', title: 'Debt sources' }])
+  assert.equal(presence.request?.documentId, 'debt', 'the app follows the created item')
+  presence.settle(presence.request.key)
+  assert.ok(presence.runs.live.written.includes('debt'), 'the created item is recorded as written')
+  // Auto-followed, and still thinking between tool calls: locked and lit.
+  assert.deepEqual(presence.locking('debt').map(run => run.id), ['live'])
+  assert.deepEqual(presence.working('debt', 'p').map(run => run.id), ['live'])
+  assert.deepEqual(presence.working(undefined, 'p').map(run => run.id), ['live'], 'a blank canvas in the folder stays lit')
+  assert.deepEqual(presence.working('other', 'p').map(run => run.id), ['live'], 'another item in the folder stays lit')
+  assert.deepEqual(presence.working('other', 'q'), [], 'another folder is not lit')
+  presence.end('live')
+  assert.deepEqual(presence.locking('debt'), [])
+  assert.deepEqual(presence.working('debt', 'p'), [])
+})
+
+test('workspace and inline runs light the top bar for their whole run', () => {
+  presence.start('ws', 'chat', 'claude', { projectId: 'p', documentId: '' })
+  assert.deepEqual(presence.working(undefined, 'p').map(run => run.id), ['ws'])
+  presence.end('ws')
+  assert.deepEqual(presence.working(undefined, 'p'), [])
+  presence.start('slip', 'inline', 'codex', { projectId: 'p', documentId: 'doc' })
+  assert.deepEqual(presence.locking('doc'), [], 'inline runs never lock')
+  assert.deepEqual(presence.working('doc', 'p').map(run => run.id), ['slip'])
+  assert.deepEqual(presence.working('other', 'p'), [], 'an inline run lights only its own item')
+  presence.end('slip')
+  assert.deepEqual(presence.working('doc', 'p'), [])
+})
