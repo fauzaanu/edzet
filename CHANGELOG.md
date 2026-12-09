@@ -1,8 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+- Plugins 3.0 platform rebuild:
+  - Security: a Core Capability Gate, Safe Mode and a startup crash guard. The sandbox runtime is retired (`isolation: "sandbox"` is ignored with a warning).
+  - Network and credentials: an `api.net` HTTP, SSE and WebSocket proxy with SSRF protection and rate limits, `api.secrets` in the OS Keychain, and PKCE OAuth with an `edzet://` callback.
+  - Data and background work: `os.Root`-confined `api.data` with quotas and streaming I/O, a live vault index with change events, tracked `api.jobs` and a headless WASM runner for MCP.
+  - Interface: dynamic workspace tabs and settings tabs, a richer interactive editor surface, Slides and Sheets parity, and one export pipeline.
+- Plugins can add AI providers (`ai:provider` permission, `api.ai.registerProvider`). OpenRouter is now a bundled plugin, enabled by default; a saved OpenRouter key moves to your system's secure storage and its settings are in the plugin's own page.
+- New bundled Read Aloud plugin, off by default: reads English text with Kokoro-82M v1.0 running locally in WebAssembly, without starting any processes. The model and voices are downloaded on demand.
+- One full-height right sidebar with a far-right icon rail for Chat, Outline and plugin panels.
+- There is no schema change.
+
 ## 0.1.8
 
-- Plugins can add AI providers (`ai:provider` permission). OpenRouter is now a bundled plugin, enabled by default; a saved OpenRouter key moves to your system's secure storage and its settings are in the plugin's own page. There is no schema change.
 - Internal and native LLM tool calls (web search, page fetch, commands, file operations, subagents, external MCP tools) now appear live and in saved chat history across Codex, Claude Code, Antigravity, and OpenRouter.
 - Consecutive bursts of multiple tool calls now collapse into a single expandable row by default in chat.
 - Every chat turn now includes the active folder name, working directory, project ID, and workspace rules; MCP create tools default to the open folder and reject folders outside the sidebar; `edzet_search_tools` falls back to partial matches and the full tool directory.
