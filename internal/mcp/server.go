@@ -167,7 +167,7 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 					Description: "[plugin:" + tool.PluginID + "] " + desc,
 					InputSchema: schema,
 				}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-					return invokeDynamicPluginTool(ctx, cat.plugins, cat.workspace, tool, req.Params.Arguments), nil
+					return invokeDynamicPluginToolFor(ctx, req, cat.plugins, cat.workspace, tool, req.Params.Arguments), nil
 				})
 			}
 		}

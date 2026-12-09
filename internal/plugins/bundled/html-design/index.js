@@ -1,13 +1,15 @@
 // HTML Design: a built-in Edzet plugin, enabled by default.
-// It dogfoods the generic plugin API: the HTML view is a document view (its
-// masthead button, switching and auto-close come from registerDocumentView)
-// and Design in the inline slip is an inline action. Edzet mounts its own
-// designer (src/lib/htmlDesign/HTMLDesign.svelte) in this view: the sandboxed
-// publication preview with html:css filters and plugin Markdown rendering,
-// the CSS editor with save and reset, and Design with AI. Designed PDF export,
-// the saved design in HTML exports and the edzet_*_document_design MCP tools
-// follow this plugin's enabled state. Disabling it removes all of them and
-// keeps every saved design in the document, so enabling it restores them.
+// It uses only the generic plugin API. The HTML view is a document view: its
+// masthead button, switching, `when` and teardown come from
+// registerDocumentView. Design in the inline slip is an inline action.
+// Edzet host-mounts its own designer (src/lib/htmlDesign/HTMLDesign.svelte)
+// for the view key html-design:view:html, through the same host-view table
+// any other Edzet-drawn view would use: the sandboxed publication preview with
+// html:css filters and plugin Markdown rendering, the CSS editor with save and
+// reset, and Design with AI. Exports also run html:head. Designed PDF export, the saved
+// design in HTML exports and the edzet_*_document_design MCP tools follow this
+// plugin's enabled state. Disabling it removes all of them and keeps every
+// saved design (html_css) in the document, so enabling it restores them.
 
 export function activate(api) {
   const view = api.ui.registerDocumentView({
@@ -16,8 +18,8 @@ export function activate(api) {
     icon: 'Palette',
     mode: 'replace',
     when: ctx => !!ctx.document,
-    // Edzet renders its designer here. This placeholder shows only if a host
-    // cannot mount it, so the view never comes up blank.
+    // Edzet host-mounts its designer for this view. This fallback shows only
+    // where no host component is mounted, so the view never comes up blank.
     render(container, doc) {
       const note = document.createElement('p')
       note.dir = 'auto'

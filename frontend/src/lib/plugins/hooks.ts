@@ -35,6 +35,8 @@ export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
   // Fired from the typed changes of workspace:changed, for any document of the open vault, open or not.
   'document:update', 'document:rename', 'document:move', 'document:metaChange', 'folder:change', 'media:change',
   'vault:change', 'mode:change',
+  // Fired by the Slides and Sheets bridges for the open presentation or spreadsheet.
+  'slide:change', 'sheet:change',
 ])
 
 /** One typed change of the open vault, as Go reports it in workspace:changed. */

@@ -29,7 +29,7 @@ import type {
   BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,
   Keymap, KeymapContext, Suggester, SuggesterContext, SuggesterMatch, SuggestionItem,
   AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
-  ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
+  ContextMenuTarget, ContextProviderDefinition, CoreStatusSlot, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
@@ -72,6 +72,8 @@ export interface DocumentViewEntry extends Owned {
 export interface StatusItemEntry extends Owned {
   align: 'left' | 'right'; priority: number; text: string; tooltip: string; icon: string; when?: When; modes?: StudioMode[]
   onClick?: StatusItemDefinition['onClick']
+  /** The part of Edzet's own status strip this item stands in for while it shows. */
+  replacesCoreSlot?: CoreStatusSlot
 }
 export interface ContextMenuEntry extends Owned {
   target: ContextMenuTarget; label: string; icon: string; when?: ContextMenuItem['when']; run: ContextMenuItem['run']
@@ -114,8 +116,6 @@ export interface BlockMountParams {
   /** Writes a new fence source into the document. Absent where the block is not in an editable document. */
   updateSource?: (next: string) => void
 }
-/** Hooks the Slides and Sheets bridges fire, beside the ones hooks.ts lists. */
-export const BRIDGE_HOOKS: ReadonlySet<string> = new Set(['slide:change', 'sheet:change'])
 /** The most cells one sheets.readRange or sheets.setCellValues call covers. */
 export const maxSheetCells = 20000
 /** Chords that belong to Edzet: plugin keymaps never see them. */
@@ -614,6 +614,13 @@ function modeList(value: unknown): StudioMode[] | undefined {
   return all.filter(mode => value.includes(mode))
 }
 
+/** The core status slot a status item replaces, or undefined when it names none. */
+function coreSlot(value: unknown): CoreStatusSlot | undefined {
+  if (value === undefined) return undefined
+  if (value !== 'document-stats') throw new TypeError('replacesCoreSlot must be "document-stats".')
+  return value
+}
+
 function exportBlob(content: ExportContent) {
   if (content instanceof Blob) return content
   if (typeof content === 'string') return new Blob([content], { type: 'text/plain;charset=utf-8' })
@@ -713,7 +720,6 @@ class PluginRuntime {
       this.note(failure.owner, label + ': ' + message(failure.error))
     }))
     setUnknownHookSink(({ owner, hook }) => {
-      if (BRIDGE_HOOKS.has(hook)) return
       console.warn('[plugin ' + owner + '] "' + hook + '" is not a hook Edzet fires.')
       this.log(owner, 'warn', 'hooks', '"' + hook + '" is not a hook Edzet fires. Only other plugins can fire it.')
     })
@@ -2618,7 +2624,7 @@ class PluginRuntime {
             align: item.align === 'left' ? 'left' : 'right', priority: Number(item.priority) || 0,
             text: optionalText(item.text, 80), tooltip: optionalText(item.tooltip, 200), icon: optionalText(item.icon, 40),
             when: optional(item.when, 'when'), modes: modeList(item.modes),
-            onClick: optional(item.onClick, 'onClick') }
+            onClick: optional(item.onClick, 'onClick'), replacesCoreSlot: coreSlot(item.replacesCoreSlot) }
           if (this.statusItems.some(other => other.key === entry.key)) throw new Error(entry.key + ' is already registered.')
           const ordered = (items: StatusItemEntry[]) => items.sort((a, b) => b.priority - a.priority)
           this.statusItems = ordered([...this.statusItems, entry])

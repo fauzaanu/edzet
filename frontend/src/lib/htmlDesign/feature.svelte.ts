@@ -9,6 +9,20 @@ import { ExportFormat } from '../api/workspace'
 import { filterPublicationCSS } from '../plugins/core.svelte'
 import { plugins } from '../plugins/runtime.svelte'
 
+/**
+ * What Edzet passes a host-mounted document view: a component of Edzet's own
+ * that takes the page while a plugin's document view is open. The plugin still
+ * registers the view through api.ui.registerDocumentView, so its masthead
+ * button, switching, `when` and teardown are the generic ones.
+ */
+export interface HostViewProps {
+  documentId: string
+  /** Whether the view is the open document view. It stays mounted while hidden. */
+  visible: boolean
+  /** Opens AI setup. */
+  onsetup: () => void
+}
+
 export const HTML_DESIGN_PLUGIN = 'html-design'
 /** The registry key of the HTML view the plugin registers with api.ui.registerDocumentView. */
 export const HTML_DESIGN_VIEW = HTML_DESIGN_PLUGIN + ':view:html'

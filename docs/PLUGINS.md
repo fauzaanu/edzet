@@ -1,57 +1,76 @@
-# Edzet Plugins 2.0
+# Edzet Plugins 3.0
 
-An Edzet plugin is a folder with a manifest (`edzet-plugin.json`) and a JavaScript ES module (or CSS/pack assets). Edzet loads the module, calls `activate(api)`, and provides a permission-gated, lifecycle-enforced `EdzetPluginAPI` for hooks, editor commands, custom document views, dock panels, status bar items, inline AI actions, chat commands, context providers, importers, publishers, theme packs, and MCP AI tools.
+An Edzet plugin is a folder with a manifest (`edzet-plugin.json`) and a JavaScript ES module, plus optional CSS, WASM, templates and Agent Skills. Edzet loads the module, calls `activate(api)` and hands it one `EdzetPluginAPI`: hooks, editor and Slides/Sheets access, workspace tabs, panels, document views, settings pages, AI tools, outbound networking, its own files on disk, secrets, OAuth sign-in, the vault index and background jobs.
 
-> **Trust & review:** Host plugins (`isolation: "host"`) run inside the Edzet webview with access to the declared capabilities. Newly installed GitHub, AI-built, and vault-local (`.edzet/plugins/`) plugins start **disabled with pending review** so you can inspect their manifest, permissions, and source files before enabling them. See [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md) for the full security and isolation model.
+> **Trust on enable.** Edzet follows Obsidian's model: every plugin runs in one host runtime, inside the Edzet webview, and you decide whether to trust it when you enable it. Third-party, local and AI-built plugins start disabled, and enabling one shows what it can do and what Edzet blocks. Confinement is enforced in Go, not in the webview. See [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md).
 
 ---
 
-## Bundled Plugins (9)
+## Values Edzet does not breach
 
-Edzet ships **9 bundled plugins** inside the application. **5 are enabled by default** (owning the 5 default Agent Skills), and **4 are opt-in starters**. Bundled plugins cannot be deleted or edited in place, but their files can be read via Plugins Studio or `edzet_read_plugin_file`.
+Every plugin API keeps these. A plugin cannot opt out of any of them.
+
+1. **The Files sidebar is strictly Docs, Slides and Sheets.** Plugins never add other file types to it. A plugin's own artifacts (models, boards, datasets) live in `api.data` and show in the plugin's own tab, panel or view.
+2. **Wails Core Capability Gate.** The Wails bridge answers only Edzet's own frontend bundle. Plugin code cannot call bound Go services directly, so it cannot start chat or inline AI runs, install or enable plugins, or change core settings.
+3. **Safe Mode.** A crash guard starts Edzet with third-party plugins paused after two unhealthy starts, and you can ask for Safe Mode yourself. Every plugin also has an instant off toggle.
+4. **Outbound-only, rate-limited `api.net`.** Plugins make outbound HTTP, SSE and WebSocket requests through Go. They cannot listen on a port or accept inbound requests. Go enforces request rate, concurrency, response size and timeouts per plugin.
+5. **OS Keychain `api.secrets`.** Secrets live in the operating system's secure storage, per plugin, and are stripped from logs, toasts and AI tool results. They never go into `plugins.json` or vault files.
+6. **`os.Root`-confined `api.data`.** Each plugin has its own folders: `<appData>/plugins-data/<pluginId>/` (global) and `<vaultRoot>/.edzet/plugins/<pluginId>/` (per vault). Symlinks, `..` and host paths are refused in Go. No plugin can read another plugin's files or secrets.
+7. **PKCE `api.oauth`.** OAuth 2.0 sign-in opens in the system browser. Go owns the one-request loopback listener and the `edzet://` callback; the plugin never binds a port.
+8. **Read-only `api.index`.** Links, backlinks, tags, tasks and frontmatter come from Edzet's index. Plugins never run SQL or touch the SQLite files; every document change goes through Edzet's domain services.
+9. **Tracked `api.jobs`.** Schedules and long tasks are capped and stopped by Edzet when the plugin is disabled, reloaded or removed.
+10. **Additive UI only.** Dynamic workspace tabs sit after Docs, Slides and Sheets, never in place of them. `documentKinds` are Document subtypes: still portable `.edzet` Markdown files. Custom Settings pages, the interactive editor surface (suggesters, hover cards, margin marks, folds, inline widgets, keymaps, live blocks) and Slides/Sheets parity all yield to typing, IME composition and the AI edit lock, and all are removed completely on teardown.
+11. **No sandbox mode, no process execution, no AI control.** `isolation: "sandbox"` is retired: the field is ignored with a deprecation warning. Plugins cannot spawn OS processes or shell commands, and cannot auto-invoke Edzet Chat, inline AI runs or the AI CLIs. They can register tools, context providers and user-triggered actions, and call their own external APIs through `api.net`.
+
+---
+
+## Bundled plugins (10)
+
+Edzet ships **10 bundled plugins**. **6 are enabled by default** and own the 6 default Agent Skills; **4 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
-| HTML Design | `html-design` | Enabled | HTML view & CSS editor, masthead HTML toggle, Design with AI inline action, designed PDF export (`html_pdf`), saved design base for HTML exports, `edzet_get_document_design` / `edzet_update_document_design` MCP tools, and the `document-designer` skill. Disabling hides all of these while keeping saved `html_css` intact. |
-| Dhivehi & Thaana | `dhivehi-thaana` | Enabled | Bundled `dhivehi-thaana` Agent Skill for Dhivehi/Thaana writing guidance and registers. |
-| Plugin Builder | `plugin-builder` | Enabled | Bundled `plugin-builder` Agent Skill for authoring Plugins 2.0 extensions with AI. |
-| Workspace Organizer | `workspace-organizer` | Enabled | Bundled `workspace-organizer` Agent Skill for organizing folders, templates, and documents. |
-| Writing Assistant | `writing-assistant` | Enabled | Bundled `writing-assistant` Agent Skill for drafting, editing, and structural assistance. |
-| Reading Time & Stats | `reading-stats` | Opt-in | Status bar word/reading-time item (unifying with the built-in status bar), Stats dock panel, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
-| Callouts & Admonitions | `callouts` | Opt-in | Styled callout cards for `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]`, and `[!CAUTION]` blockquotes, plus `/callout`, `/tip`, and `/warning`. |
-| Table of Contents | `toc-generator` | Opt-in | `/toc` slash command and the `generate_toc` AI tool to list or insert a heading-based table of contents. |
-| Editorial Theme | `editorial-theme` | Opt-in | Theme pack (`kind: "theme"`) adding a serif reading style for the canvas and matching publication CSS (applied only when `html-design` is enabled). |
+| HTML Design | `html-design` | Enabled | The HTML view and CSS editor (a document view that Edzet host-mounts its designer into), the masthead HTML toggle, the Design inline action, designed PDF export, the saved design as the base of HTML exports, the `edzet_get_document_design` / `edzet_update_document_design` MCP tools and the `document-designer` skill. Turning it off hides all of these and keeps every saved `html_css`. |
+| Writing Styles | `writing-styles` | Enabled | The `writing-styles` Agent Skill: registers and tones. |
+| Dhivehi & Thaana | `dhivehi-thaana` | Enabled | The `dhivehi-thaana` Agent Skill. |
+| Plugin Builder | `plugin-builder` | Enabled | The `plugin-builder` Agent Skill for writing plugins with AI. |
+| Workspace Organizer | `workspace-organizer` | Enabled | The `workspace-organizer` Agent Skill. |
+| Writing Assistant | `writing-assistant` | Enabled | The `writing-assistant` Agent Skill. |
+| Reading Time & Stats | `reading-stats` | Opt-in | A status item that replaces Edzet's own counts (`replacesCoreSlot: 'document-stats'`), a Stats panel, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
+| Callouts & Admonitions | `callouts` | Opt-in | Callout cards for `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]` blockquotes on the canvas, in chat, in the HTML view and in HTML and PDF exports, plus `/callout`, `/tip` and `/warning`. |
+| Table of Contents | `toc-generator` | Opt-in | `/toc` and the `generate_toc` AI tool. |
+| Editorial Theme | `editorial-theme` | Opt-in | A theme pack: a serif reading style for the canvas and matching publication CSS at the theme priority (`html:css`, priority 5). |
 
 ---
 
-## Plugins Studio 2.0
+## Plugins Studio
 
-Press **Plugins** in the masthead to open Plugins Studio:
+**Plugins** in the top bar opens Plugins Studio:
 
-- **Installed / Built-in Starters / Plugin Tools** views, plus **Theme Pack** selector.
-- **Review-before-Enable**: newly installed GitHub, AI-authored, or vault-local plugins show a pending-review banner with permission badges and a file viewer before you confirm and enable them.
-- **Plugin Inspector**: displays active hooks, views, commands, panels, AI tools, permissions, activation duration, and a live per-plugin diagnostics log ring buffer (up to 100 entries).
-- **In-app File Viewer & Editor**: inspect any plugin's files; edit managed (`custom` / `local`) plugin files in-app with Save & Reload.
-- **Auto-generated Settings UI**: renders controls from `settingsSchema` (global or vault scope) with **Reset Plugin Data**.
-- **Interactive Tool & Command Test Runner**: pre-fills JSON arguments from `inputSchema`, runs the tool, and shows output, errors, and timing.
-- **Safe Update Preview & Ref Pinning**: preview incoming commits and changed files before applying a GitHub update, and pin/unpin a branch, tag, or commit SHA.
-- **Full Reload**: reloads backend manifests, packs, and frontend ES modules cleanly.
+- Installed, built-in and plugin-tool lists, and the theme pack selector.
+- A trust dialog before a third-party, local or AI-built plugin is enabled: what it can do (outbound network, open-vault access, its own storage), what Edzet blocks, its permissions and its files.
+- An inspector per plugin: hooks, views, tabs, commands, panels, AI tools, jobs, data usage, activation time and a diagnostics log.
+- A file viewer, and an editor for managed (`custom`, `local`) plugins with save and reload.
+- Settings generated from `settingsSchema`, plus any settings page the plugin draws itself.
+- A tool and command test runner.
+- Update preview and ref pinning for GitHub plugins.
+- Safe Mode status and exit.
 
 ---
 
-## Plugin Folder & Manifest (`edzet-plugin.json`)
+## Folder and manifest (`edzet-plugin.json`)
 
 ```text
 my-plugin/
   edzet-plugin.json
   index.js
-  styles.css          (optional)
+  styles.css               (optional)
+  *.wasm                   (optional)
   skills/<name>/SKILL.md   (optional)
   templates/*.json|*.md    (optional)
-  styles/*.json            (optional)
 ```
 
-Legacy manifests named `fusedocs-plugin.json` are still read when `edzet-plugin.json` is absent. Unknown top-level manifest keys are surfaced as non-fatal `warnings` in Plugins Studio rather than silently ignored.
+Assets are served from `/edzet-plugins/<id>/`. Manifests named `fusedocs-plugin.json` are still read when `edzet-plugin.json` is absent, and `/fusedocs-plugins/` still resolves. Unknown top-level keys show as warnings in Plugins Studio.
 
 ```json
 {
@@ -60,150 +79,179 @@ Legacy manifests named `fusedocs-plugin.json` are still read when `edzet-plugin.
   "id": "my-plugin",
   "name": "My Plugin",
   "version": "1.0.0",
-  "description": "Adds custom views, commands, and tools.",
+  "description": "Adds a tab, a command and a tool.",
   "author": "Your Name",
   "icon": "Sparkles",
   "kind": "extension",
-  "isolation": "host",
   "entry": "index.js",
   "styles": ["styles.css"],
   "permissions": ["editor:read", "ui:chrome", "storage"],
   "dependencies": [],
   "settingsSchema": [
-    {
-      "key": "greeting",
-      "label": "Greeting",
-      "type": "string",
-      "default": "Hello"
-    }
+    { "key": "greeting", "label": "Greeting", "type": "string", "default": "Hello" }
   ],
   "documentKinds": [],
-  "theme": null,
   "headlessTools": []
 }
 ```
 
-| Field | Required | Rules & Description |
+| Field | Required | Rules |
 | --- | --- | --- |
-| `apiVersion` | No | Defaults to `1` (currently supported: `1`). |
-| `minEdzetVersion` | No | Minimum SemVer of Edzet required to enable the plugin. |
-| `id` | Yes | Matches `^[a-z0-9][a-z0-9_-]{0,63}$`. |
-| `name` | Yes | 1–80 single-line characters. |
-| `version` | No | Defaults to `0.0.0`. |
-| `description` | No | Up to 500 characters. |
-| `author` | No | Up to 120 characters. |
-| `icon` | No | Curated `@lucide/svelte` icon name (e.g. `Palette`, `Gauge`, `Sparkles`). |
-| `kind` | No | `"extension"` (default) or `"theme"`. |
-| `isolation` | No | `"host"` (default) or `"sandbox"`. |
-| `entry` | No | Relative `.js` or `.mjs` file inside the plugin folder (defaults to `index.js` when present). |
-| `styles` | No | Up to 16 relative `.css` files loaded while enabled. |
-| `permissions` | No | Array of canonical capability strings (see below). Unknown permissions are rejected. |
-| `dependencies` | No | Array of required plugin IDs checked on enable. |
-| `settingsSchema` | No | Array of typed fields (`string`, `boolean`, `number`, `select`, `color`, `multiline`) rendered in Plugins Studio. |
-| `documentKinds` | No | Array of `{ id, label, icon?, defaultTemplate?, frontmatterDefaults?, preferredView? }` custom document kinds. |
-| `theme` | No | Theme pack spec: `{ label?, tokens?, lightTokens?, darkTokens?, fonts? }`. |
-| `headlessTools` | No | Declarative tools (`{ name, description, inputSchema?, handler, template? }`) runnable in standalone `edzet mcp` without a webview. |
+| `apiVersion` | No | `1`. Plugins 3.0 APIs are additive, so `apiVersion: 1` plugins keep working. |
+| `minEdzetVersion` | No | The lowest Edzet version that may enable the plugin. |
+| `id` | Yes | `^[a-z0-9][a-z0-9_-]{0,63}$`. |
+| `name` | Yes | 1 to 80 characters on one line. |
+| `version`, `description`, `author` | No | `version` defaults to `0.0.0`. |
+| `icon` | No | A `@lucide/svelte` icon name. |
+| `kind` | No | `extension` (default) or `theme`. |
+| `entry` | No | A `.js` or `.mjs` file in the plugin folder. Defaults to `index.js` when present. |
+| `styles` | No | Up to 16 `.css` files loaded while enabled. |
+| `permissions` | No | Capabilities from the table below. Unknown ones are rejected. |
+| `dependencies` | No | Plugin ids that must be enabled first. |
+| `settingsSchema` | No | Typed fields: `string`, `boolean`, `number`, `select`, `color`, `multiline`, `secret`. A `secret` field is stored with `api.secrets`. |
+| `documentKinds` | No | Document subtypes: `{ id, label, icon?, defaultTemplate?, frontmatterDefaults?, preferredView? }`. |
+| `theme` | No | `{ label?, tokens?, lightTokens?, darkTokens?, fonts? }`. |
+| `headlessTools` | No | Tools that also run in standalone `edzet mcp` with no window open, including `wasm` handlers. |
+| `isolation` | No | **Retired.** Ignored with a deprecation warning; every plugin runs in the host runtime. |
 
 ---
 
-## Permissions Taxonomy (12 Capabilities)
+## Permissions (12)
 
-Every API method enforces both **liveness** (throws after unload; during `deactivate()` only `storage` and `settings` remain available) and **permission** checks against the manifest's `permissions` array:
+Every call checks that the plugin is still loaded and that its manifest declares the permission. Go checks `storage`, `network` and `workspace:read` again on every request, by the plugin's session.
 
 | Permission | Grants |
 | --- | --- |
-| `editor:read` | `editor.getActiveDocument`, `getContent`, `getSelection`, `getSelections`, `getBlocks`, `getActiveBlock`, `getStats`, `document.getMeta`, `getAllMeta` |
-| `editor:write` | `editor.setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollToOffset`, `scrollToHeading`, `setDecorations`, `clearDecorations`, `registerInputRule`, `document.setMeta`, `deleteMeta` |
-| `workspace:read` | `workspace.listDocuments`, `getDocument`, `listFolders`, `searchDocuments`, `listRevisions`, `listStyles`, `listTemplates`, `listDocumentKinds` |
+| `editor:read` | `editor.getActiveDocument`, `getContent`, `getSelection(s)`, `getBlocks`, `getActiveBlock`, `getStats`; `document.getMeta`, `getAllMeta`; `slides.getActiveSlide`, `getSlides`; `sheets.getWorkbookSummary`, `getActiveSheet`, `getSelectionRange`, `readRange` |
+| `editor:write` | `editor.setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `clearDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`; `document.setMeta`, `deleteMeta`; `slides.insertSlide`, `updateSlide`; `sheets.setCellValues` |
+| `workspace:read` | `workspace.listDocuments`, `getDocument`, `listFolders`, `searchDocuments`, `listRevisions`, `listTemplates`, `listDocumentKinds`; `index.query`, `getDocument`, `listFolders`; `links.*`; `tags.*`; `tasks.list` |
 | `workspace:write` | `workspace.createDocument`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `createFolder`, `renameFolder`, `createRevision`, `applyTemplate`, `registerDocumentKind` |
-| `media:read` | `workspace.listMedia`, `mediaUrl` |
+| `media:read` | `workspace.listMedia`, `mediaUrl`; `index.listMedia` |
 | `media:write` | `workspace.importMedia`, `deleteMedia` |
 | `ai:tools` | `ai.registerTool`, `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction` |
-| `ai:hooks` | Registering `ai:prompt`, `ai:response`, `ai:runStart`, `ai:toolCall`, `ai:chatResponse`, `ai:runEnd` hooks |
+| `ai:hooks` | Registering any `ai:*` hook |
 | `ui:css` | `ui.injectCSS`, manifest `styles`, theme tokens |
-| `ui:chrome` | `ui.registerMastheadButton`, `registerPanel`, `registerDocumentView`, `registerSelectionAction`, `registerExportFormat`, `registerStatusItem`, `registerContextMenuItem`, `registerSidebarBadge`, `openModal`, `confirm`, `showQuickPick`, `notify`, `commands.*`, `editor.registerBlockRenderer`, `io.registerImporter`, `io.registerPublisher` |
-| `storage` | `storage.*`, `settings.*` |
-| `network` | Declared for external HTTP/publishing (e.g. `io.registerPublisher`); highlighted prominently during review |
+| `ui:chrome` | `ui.register*` (masthead buttons, panels, document views, workspace tabs, pages, settings tabs, selection actions, export formats, status items, context menu items, sidebar badges), `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.registerBlockRenderer`, `registerBlockProcessor`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`; `io.*`; `search.registerProvider` |
+| `storage` | `storage.*`, `settings.*`, `secrets.*`, `data.*` |
+| `network` | `net.request`, `net.stream`, `net.connectWebSocket`, `net.downloadToData` (also needs `storage`), `oauth.authorize` |
 
-Non-AI hooks require no extra permission. User-triggered `context.insert` (slash commands) and `context.replace` (selection actions) require no permission because the user explicitly invoked them.
-
----
-
-## `EdzetPluginAPI` Reference
-
-Install `@edzet/plugin-types` (`packages/plugin-types/`) for complete TypeScript / JSDoc autocomplete.
-
-- **`api.plugin`**: `{ id, name, version, permissions }`
-- **`api.document`**: `getMeta(key, opts?)`, `getAllMeta(opts?)`, `setMeta(key, value, opts?)`, `deleteMeta(key, opts?)` — reads/writes namespaced YAML frontmatter under `meta.<plugin-id>` without touching reserved core keys.
-- **`api.editor`**: `getContent()`, `setContent(text)`, `getSelection()`, `getSelections()`, `getBlocks()`, `getActiveBlock()`, `getStats()`, `replaceSelection(text)`, `insertAtCursor(text)`, `replaceRange(start, end, text)`, `getActiveDocument()`, `openDocument(id)`, `scrollToOffset(offset)`, `scrollToHeading(heading)`, `setDecorations(group, decorations)`, `clearDecorations(group?)`, `registerInputRule(rule)`, `registerBlockRenderer(renderer)` (HTML output is sanitized before display and export).
-- **`api.commands`**: `registerSlashCommand(cmd)`, `registerCommand(cmd)` (global Command Palette entry with optional `shortcut`, `category`, `when`, and user-customizable keybindings with conflict detection).
-- **`api.ui`**: `registerMastheadButton(btn)` (supports `icon`, `when`, `active`, `popover`), `registerPanel(panel)`, `registerDocumentView(view)` (`replace` or `split` mode with `onUpdate`), `registerSelectionAction(action)`, `registerExportFormat(format)`, `registerStatusItem(item)` (left/right aligned, priority-sorted, no colored dots), `registerContextMenuItem(item)` (`canvas`, `document`, `folder`, `more`), `registerSidebarBadge(badge)`, `openModal(modal)`, `confirm(options)`, `showQuickPick(items, options?)`, `injectCSS(css)`, `notify(message)`.
-- **`api.ai`**: `registerTool(tool)` (JSON Schema validated, exposed in MCP Search Mode and `--full` mode as `edzet_plugin_<id>__<name>`), `registerInlineAction(action)` (integrates into `InlineSlip` with register dial, Thinking, Stop, Review/Diff, Apply), `registerChatCommand(cmd)` (`/` commands in chat), `registerContextProvider(provider)` (`@context` providers in chat), `registerMessageAction(action)`.
-- **`api.io`**: `registerImporter(importer)` (creates documents with kind and frontmatter metadata), `registerPublisher(publisher)` (with `AbortSignal` and progress reporting).
-- **`api.storage`**: `get(opts?)`, `set(data, opts?)`, `patch(patch, opts?)`, `delete(key, opts?)`, `reset(opts?)` — supports `{ scope: 'global' | 'vault' }`.
-- **`api.settings`**: `get(key)`, `getAll()`, `set(key, value, opts?)`, `onChange(listener)` — merges `settingsSchema` defaults with global and vault-scoped overrides.
-- **`api.workspace`**: `listDocuments()`, `getDocument(id)`, `createDocument(input)`, `updateDocument(id, patch)`, `deleteDocument(id)`, `duplicateDocument(id)`, `moveDocument(id, folderId)`, `listFolders()`, `createFolder(name)`, `renameFolder(id, name)`, `searchDocuments(query, opts?)`, `listRevisions(docId)`, `createRevision(docId, label)`, `listMedia()`, `importMedia(filename, data)`, `mediaUrl(path)`, `deleteMedia(path, opts?)`, `listStyles()`, `listTemplates()`, `applyTemplate(templateId, opts?)`, `listDocumentKinds()`, `registerDocumentKind(kind)`.
-- **`api.hooks`**: `addAction(name, fn, priority?)`, `addFilter(name, fn, priority?)`, `doAction(name, ...args)`, `applyFilters(name, value, ...args)`, `applyFiltersSync(name, value, ...args)`.
+`api.jobs` and non-AI hooks need no permission. `context.insert` in a slash command and `context.replace` in a selection action need none either, since the user invoked them.
 
 ---
 
-## Complete Hooks Reference (28 Hooks)
+## `EdzetPluginAPI`
 
-Default priority is `10` (lower numbers run first; equal priorities run in registration order). Registering an unknown hook name logs a diagnostic warning.
+Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDoc autocomplete. It is generated from `frontend/src/lib/plugins/types.ts`, which is the exact reference.
 
-| Hook | Kind | Payload / Filtered Value |
+- **`api.plugin`**: `{ id, name, version, permissions }`.
+- **`api.hooks`**: `addAction`, `addFilter`, `doAction`, `applyFilters`, `applyFiltersSync`.
+- **`api.document`**: `getMeta`, `getAllMeta`, `setMeta`, `deleteMeta`: frontmatter under `meta.<plugin-id>`.
+- **`api.editor`**: reading and writing the open document (listed under Permissions), `setDecorations`, `registerInputRule`, and the interactive surface:
+  - `registerBlockProcessor(language, processor)` draws a fenced block as live DOM, with `renderStatic` for exports. `registerBlockRenderer` is deprecated.
+  - `registerSuggester`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`, `registerKeymap`.
+  - Writes return `false` while the document is locked by an AI run. Suggesters and keymaps stay out of IME composition, and Edzet's own chords (`Mod+S`, `Mod+K`, `Mod+P`, `Mod+\`) never reach a plugin keymap.
+- **`api.slides`**: `getActiveSlide`, `getSlides`, `insertSlide`, `updateSlide`.
+- **`api.sheets`**: `getWorkbookSummary`, `getActiveSheet`, `getSelectionRange`, `readRange`, `setCellValues` (up to 20,000 cells a call).
+- **`api.commands`**: `registerSlashCommand`, `registerCommand` (command palette, optional `shortcut`, `category`, `when`).
+- **`api.ui`**:
+  - `registerWorkspaceTab` (a tab after Docs, Slides and Sheets), `registerPage` (a full page without a tab), `activateTab`.
+  - `registerSettingsTab`: a settings page the plugin draws itself, with its settings and secrets in the context.
+  - `registerMastheadButton`, `registerPanel`, `registerDocumentView` (`replace` or `split`; `modes` offers it in Slides or Sheets), `registerSelectionAction`, `registerExportFormat`, `registerContextMenuItem`, `registerSidebarBadge`.
+  - `registerStatusItem`: left or right, sorted by priority, `modes` for Slides and Sheets. `replacesCoreSlot: 'document-stats'` stands in for Edzet's own word and reading-time counts while the item shows.
+  - `openModal`, `confirm`, `showQuickPick`, `notify`, `openExternal(url)` (http and https only).
+  - `injectCSS(css, { scope? })`: `scope: true` limits the rules to what the plugin renders, a selector limits them to that selector. CSS is cleaned, and a stylesheet that restyles Edzet's own chrome is dropped.
+- **`api.ai`**: `registerTool` (exposed through MCP as `edzet_plugin_<id>__<name>`, in hybrid and full mode, with progress), `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction`. All of these run only when the user or the model calls them. A plugin cannot start a chat or inline run.
+- **`api.io`**: `registerImporter`, `registerPublisher`.
+- **`api.storage`**: one JSON object per scope: `get`, `set`, `patch`, `delete`, `reset`, with `{ scope: 'global' | 'vault' }`.
+- **`api.settings`**: `get`, `getAll`, `set`, `onChange`: the `settingsSchema` values with defaults filled in.
+- **`api.data`**: the plugin's own files: `readText`, `readBytes` (with `offset` and `length`), `writeText`, `writeBytes`, `readStream`, `writeStream` (with `expectedSha256`), `stat`, `list`, `mkdir`, `delete`, `rename`, `usage`. Scope `global` (default, 4 GiB) or `vault` (512 MiB); 10,000 entries and 16 folder levels per scope.
+- **`api.secrets`**: `get`, `set`, `delete`, `has`, `keys`.
+- **`api.net`**: `request` (buffered, up to 32 MiB), `stream` (SSE and large bodies), `connectWebSocket` (with headers), `downloadToData` (straight to disk, with `expectedSha256` and progress). Defaults per plugin: 120 requests a minute with a burst of 30, 6 at a time, 4 WebSockets.
+- **`api.oauth`**: `authorize({ authUrl, clientId, scopes?, redirect?, tokenUrl?, extraParams? })`: PKCE S256, five minutes to finish.
+- **`api.workspace`**: documents, folders, revisions, templates, media and document kinds of the open vault.
+- **`api.index`**, **`api.links`**, **`api.tags`**, **`api.tasks`**: the read-only vault index: `index.query`, `getDocument`, `listFolders`, `listMedia`; `links.getOutgoing`, `getBacklinks`, `getUnresolved`, `getGraph`; `tags.list`, `documentsByTag`; `tasks.list`.
+- **`api.search`**: `registerProvider` adds matches to the command palette.
+- **`api.jobs`**: `every(intervalMs, fn)` (5 seconds at least, 8 schedules), `once(at, fn)`, `run(task, opts)` (3 at a time, 30 minutes each, with progress). Use these in place of `setInterval` and `setTimeout`.
+
+---
+
+## Hooks (39)
+
+Lower priority runs first; the default is `10`, and equal priorities run in registration order. A name Edzet does not fire logs a warning and still works between plugins.
+
+| Hook | Kind | Value or payload |
 | --- | --- | --- |
-| `app:ready` | Action | Fired once when the app shell finishes starting. |
-| `vault:open` | Action | Fired when a vault folder is opened. |
-| `vault:close` | Action | Fired before switching away from or closing a vault. |
+| `app:ready` | Action | Once, when the shell has started. |
+| `vault:open`, `vault:close` | Action | The vault being opened or left. |
+| `vault:change` | Action | Every typed change of one `workspace:changed` event. |
+| `mode:change` | Action | The top-bar tab that opened. |
 | `document:beforeOpen` | Filter | `{ id, ... }` before a document opens. |
-| `document:open` | Action | `PluginDocument` when a document becomes active. |
-| `document:change` | Action | `PluginDocument` when the open document body changes. |
-| `document:close` | Action | `PluginDocument` when leaving a document. |
-| `document:create` | Action | `PluginDocument` after a document is created. |
-| `document:delete` | Action | `{ id }` after a document is deleted. |
-| `document:beforeSave` | Filter | `{ title, body }` before saving to disk/SQLite. |
-| `document:afterSave` | Action | `PluginDocument` after a save completes. |
-| `selection:change` | Action | `EditorSelection \| null` when the editor caret/selection moves. |
-| `editor:paste` | Filter | Pasted text/payload before insertion. |
-| `editor:drop` | Filter | Dropped payload before insertion. |
-| `markdown:beforeRender` | Sync Filter | Markdown string before rendering to HTML. |
-| `markdown:afterRender` | Sync Filter | Rendered HTML string (sanitized via `sanitizePluginHTML` before display/export). |
-| `html:css` | Filter | Publication CSS string + `{ documentId, purpose, format? }`. |
-| `export:before` | Filter | `{ documentId, format, ext }` before running an export. |
-| `export:after` | Action | `{ documentId, format, path }` after export completes. Built-in formats use `markdown`, `html`, `docx`, `pdf`, `html_pdf`; plugin formats use the composite key `<pluginId>:export:<formatId>`. |
-| `media:beforeImport` | Filter | `{ filename, data }` before saving a media asset. |
-| `media:afterImport` | Action | `{ filename, path }` after saving a media asset. |
-| `theme:change` | Action | `{ mode, themeId }` when light/dark appearance or active theme pack changes. |
-| `ai:prompt` | Filter | Prompt text before sending to an AI harness (requires `ai:hooks`). |
-| `ai:response` | Filter | Final AI response text (requires `ai:hooks`). |
-| `ai:runStart` | Action | Run start metadata (requires `ai:hooks`). |
-| `ai:toolCall` | Action | Tool call metadata (requires `ai:hooks`). |
-| `ai:chatResponse` | Action | Chat response event (requires `ai:hooks`). |
-| `ai:runEnd` | Action | Run completion metadata (requires `ai:hooks`). |
+| `document:open`, `document:change`, `document:close` | Action | The open `PluginDocument`. |
+| `document:create`, `document:delete` | Action | The document, or `{ id }`. |
+| `document:beforeSave` | Filter | `{ title, body }`. |
+| `document:afterSave` | Action | The saved document. |
+| `document:update`, `document:rename`, `document:move`, `document:metaChange` | Action | A change to any document of the open vault, open or not (AI, MCP and on-disk edits included). |
+| `folder:change`, `media:change` | Action | A folder or media change. |
+| `slide:change`, `sheet:change` | Action | The open presentation or spreadsheet changed. |
+| `selection:change` | Action | The selection, or `null`. |
+| `editor:paste`, `editor:drop` | Filter | The payload before it is inserted. |
+| `markdown:beforeRender` | Sync filter | Markdown before rendering. |
+| `markdown:afterRender` | Sync filter | Rendered HTML, sanitized before display and export. |
+| `html:css` | Filter | Publication CSS, with `{ documentId, purpose, format? }`. |
+| `html:head` | Filter | Extra `<head>` tags for HTML and PDF exports. Scripts and event handlers are stripped; `<meta>` and canonical `<link>` are kept. |
+| `export:before` | Filter | `{ documentId, format, title, content, htmlCss }`. `false` or `{ cancel: true }` cancels. |
+| `export:after` | Action | `{ documentId, format, path, filename }`. |
+| `media:beforeImport` | Filter | `{ filename, data }`. |
+| `media:afterImport` | Action | `{ filename, path }`. |
+| `theme:change` | Action | `{ mode, themeId }`. |
+| `ai:prompt`, `ai:response` | Filter | Need `ai:hooks`. |
+| `ai:runStart`, `ai:toolCall`, `ai:chatResponse`, `ai:runEnd` | Action | Need `ai:hooks`. |
+
+### `html:css` priority bands
+
+Each filter puts its CSS in front of what it receives, so a lower priority ends up deeper in the cascade and the document's saved design always comes last.
+
+| Priority | Use |
+| --- | --- |
+| `0`–`4` | Base resets |
+| `5` | Theme packs (`editorial-theme`) |
+| `10` | The default: ordinary plugin styles (`callouts`) |
+| `20`+ | Final overrides |
+
+`html:css` applies to the HTML view and to HTML and PDF exports while HTML Design is enabled. `html:head` applies to every HTML and PDF export.
 
 ---
 
-## Binary Exports & Export Rendering Parity
+## Exports
 
-- **Binary exports**: `registerExportFormat` handlers may return `string | Uint8Array | ArrayBuffer | Blob` (or `{ content, filename? }`). Binary outputs are saved via `SaveCustomExportBytes` through the native file dialog (up to 16 MiB, with safe extension validation).
-- **Unified HTML/PDF rendering parity**: When exporting to HTML or PDF, Edzet passes sanitized pre-rendered HTML from the frontend Markdown + plugin block renderer pipeline (`RenderedHTML`) to the Go exporter, which sanitizes it again via `export.SanitizeHTML`. Custom block renderers and `markdown:*` filters render identically in the editor, HTML view, and exported HTML/PDF.
-
----
-
-## Theme Packs, Content Packs, Vault Plugins & Headless Tools
-
-- **Theme packs (`kind: "theme"`)**: Declare `theme` tokens (`tokens`, `lightTokens`, `darkTokens`, `fonts`) and/or `styles`. Only one theme pack is active at a time; inactive theme stylesheets are disabled (`media="not all"`) and their `html:css` filters are skipped.
-- **Bundled content packs**: Any enabled plugin can ship `templates/*.json` (or `.md`), `styles/*.json`, and `skills/<name>/SKILL.md` alongside its code.
-- **Per-vault plugins & scoped storage**: Place vault-specific plugins in `<vaultRoot>/.edzet/plugins/`. They start disabled with `PendingReview: true`. Any plugin can also have a per-vault enable/disable override (`SetVaultPluginEnabled`) and vault-scoped storage (`{ scope: 'vault' }`).
-- **Headless tools**: Plugins declaring `headlessTools` in `edzet-plugin.json` can execute those tools even in standalone `edzet mcp` stdio mode when no desktop webview is running.
+- `registerExportFormat` handlers return a string, `Uint8Array`, `ArrayBuffer`, `Blob` or `{ content, filename? }`. Binary output is saved through the native file dialog, up to 16 MiB.
+- HTML and PDF exports from the masthead and from the sidebar run one pipeline: `markdown:beforeRender`, block processors (`renderStatic`), `markdown:afterRender`, sanitize, `html:css`, `html:head`. The Go exporter sanitizes the rendered HTML again with `export.SanitizeHTML` (`internal/export/sanitize.go`). What a plugin renders looks the same on the canvas, in the HTML view and in the exported file.
+- Markdown and DOCX exports run `markdown:beforeRender` only.
 
 ---
 
-## TypeScript & Starter Kit (`@edzet/plugin-types`)
+## Theme packs, content packs, vault plugins and headless tools
 
-Use `packages/plugin-types/` for standalone TypeScript definitions (`index.d.ts`) and a zero-build starter plugin (`starter/`). Keep `index.d.ts` in sync with `frontend/src/lib/plugins/types.ts` via:
+- **Theme packs** (`kind: "theme"`) declare `theme` tokens and `styles`. One is active at a time; the others' stylesheets and `html:css` filters are off.
+- **Content packs**: any enabled plugin can ship `templates/` and `skills/<name>/SKILL.md`.
+- **Vault plugins** live in `<vaultRoot>/.edzet/plugins/` and start disabled. Any plugin can have a per-vault on/off override and vault-scoped storage.
+- **Headless tools** declared in the manifest run in standalone `edzet mcp` with no window: `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, the index handlers (`index_query`, `link_graph`, `task_list`), `data_read` and `wasm` (a WebAssembly module from the plugin folder, run in Go with memory and time caps and no host imports beyond Edzet's own).
+
+---
+
+## Compatibility
+
+- `.edzet`, `.fuse` and `.dives` documents, `html_css`, `style_id` and `meta.<pluginId>` keys are never rewritten by the plugin system.
+- `fusedocs-plugin.json`, `/fusedocs-plugins/` and `<vault>/.fusedocs/skills/` keep working.
+- Existing `apiVersion: 1` plugins load unchanged.
+
+---
+
+## TypeScript and the starter kit (`@edzet/plugin-types`)
+
+`packages/plugin-types/` holds the standalone definitions (`index.d.ts`) and a zero-build starter plugin (`starter/`). Regenerate after changing `frontend/src/lib/plugins/types.ts`:
 
 ```bash
+npm run generate --prefix packages/plugin-types
 node packages/plugin-types/scripts/sync.mjs --check
 ```

@@ -425,6 +425,15 @@ test('views, buttons and status items follow the mode of the open item', async (
   const docsView = api.ui.registerDocumentView({ id: 'reader', label: 'Reader', render: () => {} })
   const dispose = api.ui.registerMastheadButton({ id: 'slides-tool', label: 'Slides tool', modes: ['presentations'], onClick: () => {} })
   assert.throws(() => api.ui.registerStatusItem({ id: 'bad', text: 'x', modes: ['plugins'] }), /modes must list/)
+  // A status item may stand in for Edzet's own counts, by slot and not by plugin id.
+  const counts = api.ui.registerStatusItem({ id: 'counts', text: '3 words', replacesCoreSlot: 'document-stats' })
+  assert.equal(h.plugins.statusItems.find(item => item.key.endsWith(':counts')).replacesCoreSlot, 'document-stats')
+  assert.equal(h.plugins.statusItems.find(item => item.key.endsWith(':docs-only')).replacesCoreSlot, undefined)
+  counts.update({ text: '4 words' })
+  assert.equal(h.plugins.statusItems.find(item => item.key.endsWith(':counts')).replacesCoreSlot, 'document-stats')
+  counts.dispose()
+  assert.equal(h.plugins.statusItems.some(item => item.replacesCoreSlot), false)
+  assert.throws(() => api.ui.registerStatusItem({ id: 'bad-slot', text: 'x', replacesCoreSlot: 'direction' }), /replacesCoreSlot/)
   assert.throws(() => api.ui.registerDocumentView({ id: 'bad', label: 'Bad', modes: [], render: () => {} }), /modes must list/)
 
   const find = (list, name) => list.find(entry => entry.key.endsWith(':' + name))

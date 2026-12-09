@@ -1,72 +1,110 @@
 ---
 name: plugin-builder
-description: Build and run Edzet Plugins 2.0 extensions and AI tools.
+description: Build and run Edzet Plugins 3.0 extensions and AI tools.
 ---
 
 ## MCP workflow
 - Inspect: `edzet_list_plugins`, `edzet_get_plugin` (state, load error), `edzet_read_plugin_file` (live examples).
 - Author: `edzet_create_plugin` (`id`, `name`, `entryCode` → `index.js`; optional `description`, `version`, `stylesCss` → `styles.css`, `permissions`, `enable` defaulting true), then `edzet_update_plugin_file` (other manifest fields, fixes), `edzet_reload_plugins`.
 - Run: `edzet_list_plugin_tools`, `edzet_call_plugin_tool`.
-- Unconfirmed AI-created plugins start disabled with `pendingReview: true` until the user enables them in Plugins Studio.
+- Trust on enable: an AI-created plugin the user has not confirmed starts disabled with `pendingReview: true`. Tell the user what it does and to review and enable it in Plugins Studio.
+
+## Examples: the 10 bundled plugins
+Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the public API.
+- `html-design`: document view (`registerDocumentView`), inline action, `document-designer` skill.
+- `reading-stats`: status item with `replacesCoreSlot`, panel, slash commands, AI tool, settings.
+- `callouts`: `markdown:afterRender`, scoped `injectCSS`, `html:css` for exports.
+- `editorial-theme`: theme pack, `html:css` at priority 5.
+- `toc-generator`: slash command and AI tool.
+- Skill-only: `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
+
+## Never possible
+- Other file types in the Files sidebar: it lists Docs, Slides and Sheets only. Keep a plugin's own files in `api.data` and show them in its own tab, panel or view.
+- Host file paths, symlinks, `..`, another plugin's data or secrets, raw SQL.
+- Listening on a port or accepting inbound requests. Network is outbound only and rate limited.
+- Spawning processes or shell commands.
+- Starting Edzet Chat or inline AI runs, or steering the AI CLIs. Register tools and user-triggered actions instead.
+- Hiding or restyling Edzet's own chrome. `isolation: "sandbox"` is retired and ignored.
 
 ## `edzet-plugin.json`
 - `apiVersion: 1`, `minEdzetVersion`, `id`, `name`, `version`, `description`, `author`, `icon` (Lucide), `entry`, `styles[]`, `permissions[]`, `dependencies[]` (plugin ids)
-- `kind`: `extension` | `theme`; `isolation`: `host` | `sandbox`
-- `settingsSchema[]`: `{key,label,type,description,default,min,max,placeholder,options:[{label,value}]}`; types `string|boolean|number|select|color|multiline`
-- `documentKinds[]`: `{id,label,icon,defaultTemplate,frontmatterDefaults,preferredView}`
+- `kind`: `extension` | `theme`
+- `settingsSchema[]`: `{key,label,type,description,default,min,max,placeholder,options:[{label,value}]}`; types `string|boolean|number|select|color|multiline|secret` (`secret` is stored with `api.secrets`)
+- `documentKinds[]` (Document subtypes, still `.edzet` Markdown): `{id,label,icon,defaultTemplate,frontmatterDefaults,preferredView}`
 - `theme`: `{label,tokens,lightTokens,darkTokens,fonts}`
-- `headlessTools[]` (work in `edzet mcp` without the app): `{name,description,handler,inputSchema}`; handlers `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`
+- `headlessTools[]` (work in `edzet mcp` without the app): `{name,description,handler,inputSchema}`; handlers `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, `wasm` (with `wasmModule`)
 
 ## Permissions (calls without them throw)
-- `editor:read`: `editor.get*`, `document.getMeta/getAllMeta`
-- `editor:write`: `setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `registerInputRule`, `document.setMeta/deleteMeta`
-- `workspace:read`: `list*` (except media), `getDocument`, `searchDocuments`
+- `editor:read`: `editor.get*`, `document.getMeta/getAllMeta`, `slides.get*`, `sheets.get*/readRange`
+- `editor:write`: `setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`, `document.setMeta/deleteMeta`, `slides.insertSlide/updateSlide`, `sheets.setCellValues`
+- `workspace:read`: `workspace.list*` (except media), `getDocument`, `searchDocuments`, `index.*`, `links.*`, `tags.*`, `tasks.*`
 - `workspace:write`: `create*`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `renameFolder`, `applyTemplate`, `registerDocumentKind`
-- `media:read` / `media:write`: `listMedia`, `mediaUrl` / `importMedia`, `deleteMedia`
+- `media:read` / `media:write`: `listMedia`, `mediaUrl`, `index.listMedia` / `importMedia`, `deleteMedia`
 - `ai:tools`: `ai.register*`
 - `ai:hooks`: `ai:*` hooks
 - `ui:css`: `ui.injectCSS`, `styles`, theme tokens
-- `ui:chrome`: `ui.register*`, modals, `notify`, `commands.*`, `registerBlockRenderer`, `io.*`
-- `storage`: `storage.*`, `settings.*`
-- `network`: external HTTP
+- `ui:chrome`: `ui.register*`, `activateTab`, modals, `notify`, `commands.*`, `registerBlockProcessor`, hover, gutter, fold and inline-widget providers, `io.*`, `search.registerProvider`
+- `storage`: `storage.*`, `settings.*`, `secrets.*`, `data.*`
+- `network`: `net.*`, `oauth.authorize` (`net.downloadToData` also needs `storage`)
 
-Non-AI hooks, `ctx.insert` and `ctx.replace` need none. `deactivate()` may use only `storage`/`settings`.
+`jobs.*`, non-AI hooks, `ctx.insert` and `ctx.replace` need none. `deactivate()` may use only `storage`/`settings`.
 
 ## Module
-One ES module, no build or npm imports: `export function activate(api)`, optional `export function deactivate()`. `sandbox`: single file, async API, no DOM APIs (panels, views, modals, status items, badges, block renderers) or `markdown:*` hooks.
+One ES module, no build or npm imports: `export function activate(api)`, optional `export function deactivate()`. WASM and workers load from the plugin's own folder (`/edzet-plugins/<id>/`).
 
 ## `api`
 - `plugin`: `{id,name,version,permissions}`
 - `document` (frontmatter `meta.<plugin id>`): `getMeta(key,{documentId?})`, `getAllMeta()`, `setMeta(key,value)`, `deleteMeta(key)`
-- `editor`: `getContent()`, `setContent(text)`, `getSelection()`→`{start,end,text}`, `getSelections()`, `getBlocks()`/`getActiveBlock()`→`{index,type,start,end,text}`, `getStats()`→`{words,characters,charactersNoSpaces,paragraphs,sentences,readingMinutes}`, `replaceSelection(text)`, `insertAtCursor(text)`, `replaceRange(start,end,text)`, `getActiveDocument()`, `openDocument(id)`, `scrollToOffset(n)`, `scrollToHeading(text)`, `setDecorations(group,[{start,end,className,message,severity,fixes}])`, `clearDecorations(group?)`, `registerInputRule({id,match:RegExp,replace(match)})`, `registerBlockRenderer({id,language,render(source,ctx)})`→sanitized HTML
+- `editor`: `getContent()`, `setContent(text)`, `getSelection()`→`{start,end,text}`, `getSelections()`, `getBlocks()`/`getActiveBlock()`→`{index,type,start,end,text}`, `getStats(text?)`→`{words,characters,charactersNoSpaces,paragraphs,sentences,readingMinutes}`, `replaceSelection(text)`, `insertAtCursor(text)`, `replaceRange(start,end,text)`, `getActiveDocument()`, `openDocument(id)`, `scrollToOffset(n)`, `scrollToHeading(text)`, `setDecorations(group,[{start,end,className,message,severity,fixes}])`, `clearDecorations(group?)`, `registerInputRule({id,match:RegExp,replace(match)})`
+  - Writes return `false` while an AI run locks the document.
+  - Surface: `registerBlockProcessor(language,{render(source,el,ctx),renderStatic(source,ctx)})` (live fenced blocks; `renderStatic` is the export HTML), `registerSuggester`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`, `registerKeymap`. `registerBlockRenderer` is deprecated.
+- `slides`: `getActiveSlide()`, `getSlides()`, `insertSlide({layout,title,body,notes},position?)`, `updateSlide(indexOrId,{title,body,notes,hidden,text})`
+- `sheets`: `getWorkbookSummary()`, `getActiveSheet()`, `getSelectionRange()`, `readRange('A1:C9',{sheet,values})`, `setCellValues('A1',rows,{sheet})`
 - `commands`: `registerSlashCommand({id,name,description,run(ctx)})` (`ctx.insert/editor/document`), `registerCommand({id,name,description,category,shortcut:'Mod+Shift+K',when,run})`
-- `ui` (`when({document,kind,selection})`):
+- `ui` (`when({document,kind,selection})`; `modes:['documents','presentations','spreadsheets']` where offered):
+  - `registerWorkspaceTab({id,label,title,icon,openOnLoad,render(el,{vaultName,signal})})`→`{activate,dispose}`: a tab after Docs, Slides and Sheets
+  - `registerPage({id,title,icon,render})`→`{open,close,dispose}`, `activateTab(id)`
+  - `registerSettingsTab({id,title,icon,render(el,{getSettings,setSetting,getSecret,setSecret,deleteSecret,signal})})`
   - `registerMastheadButton({id,label,title,icon,when,active,popover:[{label,icon,run}]|fn,onClick})`
   - `registerPanel({id,title,defaultSide,defaultVisible,render(el)})`→`{show,hide,toggle,dispose}`
-  - `registerDocumentView({id,label,icon,mode:'replace'|'split',when,render(el,doc),onUpdate(doc)})`→`{open,close,dispose}`
+  - `registerDocumentView({id,label,icon,mode:'replace'|'split',modes,when,render(el,doc),onUpdate(doc)})`→`{open,close,dispose}`
   - `registerSelectionAction({id,label,title,run(selection,ctx)})`
   - `registerExportFormat({id,label,ext,color,run(doc)})`: return string, `Uint8Array`, `ArrayBuffer`, `Blob` or `{content,filename}` (binary ≤16 MiB); nothing cancels
-  - `registerStatusItem({id,align:'left'|'right',priority,text,tooltip,icon,when,onClick})`→`{update({text,tooltip,icon}),dispose}`
+  - `registerStatusItem({id,align:'left'|'right',priority,text,tooltip,icon,modes,when,onClick,replacesCoreSlot:'document-stats'})`→`{update({text,tooltip,icon}),dispose}`
   - `registerContextMenuItem({id,target:'canvas'|'document'|'folder'|'more',label,icon,when,run(ctx)})`
   - `registerSidebarBadge({id,forDocument(doc),forFolder(folder)})`→`{text?,icon?,title?}`
-  - `openModal({title,size,render(el,close)})`, `confirm({title,message,confirmLabel,danger})`, `showQuickPick(items,{title,placeholder})`, `injectCSS(css)`, `notify(message)`
+  - `openModal({title,size,render(el,close)})`, `confirm({title,message,confirmLabel,danger})`, `showQuickPick(items,{title,placeholder})`, `notify(message)`, `openExternal(httpsUrl)`
+  - `injectCSS(css,{scope})`: `scope:true` for what the plugin renders, or a selector
 - `ai`:
-  - `registerTool({name,description,inputSchema,execute(args)})`: snake_case name, JSON result
+  - `registerTool({name,description,inputSchema,execute(args,{progress,signal})})`: snake_case name, JSON result; call `progress` in long runs
   - `registerInlineAction({id,label,hint,icon,scope:'selection'|'line'|'both',supportsRegister,prompt,systemHint,run(ctx),onApply(result,ctx),when})`: `prompt` (AI) or `run` (local; null skips review)
   - `registerChatCommand({id,name,description,run(args,{document})})`
   - `registerContextProvider({id,label,description,provide({document,query})})`
   - `registerMessageAction({id,label,icon,when,run({role,text})})`
 - `io`: `registerImporter({id,label,extensions:['.ext'],import({name,data,text})})`→`{title,body,kind,meta}`; `registerPublisher({id,label,icon,publish(doc,{signal,progress(message,fraction)})})`→`{url?,message?}`
+- `net` (outbound only; 120 requests/min, 6 at a time):
+  - `request({url,method,headers,body|json|multipart,timeoutMs,responseType:'text'|'json'|'bytes',signal})`→`{status,ok,headers,text,json?,bytes?}` (≤32 MiB)
+  - `stream(opts)`: async iterable of bytes, for SSE and large bodies
+  - `connectWebSocket({url,protocols,headers,signal})`
+  - `downloadToData({url,path,scope,expectedSha256,onProgress,signal})`: straight to disk
+- `data` (the plugin's own folder; `{scope:'global'|'vault'}`, global by default, 4 GiB / 512 MiB): `readText`, `readBytes(path,{offset,length})`, `writeText`, `writeBytes`, `readStream`, `writeStream(path,{expectedSha256})`, `stat`, `list(dir,{recursive})`, `mkdir`, `delete(path,{recursive})`, `rename`, `usage`
+- `secrets` (OS secure storage, per plugin): `get`, `set`, `delete`, `has`, `keys`
+- `oauth`: `authorize({authUrl,clientId,scopes,redirect:'loopback'|'edzet',tokenUrl,extraParams})`→`{code,codeVerifier,redirectUri}` or `{token}`: PKCE in the system browser
 - `storage` (one JSON object): `get()`, `set(obj)`, `patch(obj)`, `delete(key)`, `reset()`; option `{scope:'global'|'vault'}`
 - `settings`: `get(key)` (async), `getAll()`, `set(key,value,{scope})`, `onChange(fn)`
-- `workspace`: `listDocuments`, `getDocument`, `createDocument({title,body,folderId,kind})`, `updateDocument(id,{title,body})`, `deleteDocument`, `duplicateDocument`, `moveDocument(id,folderId)`, `listFolders`, `createFolder(name)`, `renameFolder`, `searchDocuments(query,{folderId,limit})`, `listRevisions`, `createRevision(id,label)`, `listMedia`, `importMedia(filename,bytes|Blob)`, `mediaUrl(path)`, `deleteMedia(path,{force})`, `listTemplates`, `applyTemplate(id,{folderId,title})`, `listDocumentKinds`, `registerDocumentKind(spec)`
+- `workspace`: `listDocuments`, `getDocument`, `createDocument({title,body,folderId,kind})`, `updateDocument(id,{title,body})`, `deleteDocument`, `duplicateDocument`, `moveDocument(id,folderId)`, `listFolders`, `createFolder(name)`, `renameFolder`, `searchDocuments(query,{folderId,kind,meta,limit})`, `listRevisions`, `createRevision(id,label)`, `listMedia`, `importMedia(filename,bytes|Blob)`, `mediaUrl(path)`, `deleteMedia(path,{force})`, `listTemplates`, `applyTemplate(id,{folderId,title})`, `listDocumentKinds`, `registerDocumentKind(spec)`
+- `index` (read-only): `query(filter)`, `getDocument(id)`, `listFolders()`, `listMedia()`; `links`: `getOutgoing(id)`, `getBacklinks(id)`, `getUnresolved()`, `getGraph()`; `tags`: `list()`, `documentsByTag(tag)`; `tasks`: `list({documentId,folderId,completed})`
+- `search`: `registerProvider({id,label,icon,query(text,{limit,signal})})`
+- `jobs` (stopped with the plugin; use in place of `setInterval`/`setTimeout`): `every(ms≥5000,fn({signal}),{id,immediate})`, `once(at,fn)`, `run(task({signal,progress}),{label,signal,maxDurationMs})` (3 at a time, ≤30 min)
 - `hooks`: `addAction(name,fn,priority?)`, `addFilter(name,fn,priority?)`, `doAction`, `applyFilters`, `applyFiltersSync`
 
 ## Hooks (lower `priority` first, default 10)
-- App: `app:ready`, `vault:open`, `vault:close`, `theme:change`
+- App: `app:ready`, `vault:open`, `vault:close`, `vault:change`, `mode:change`, `theme:change`
 - Document: `document:beforeOpen`, `document:open`, `document:change`, `document:close`, `document:create`, `document:delete`, `document:beforeSave` (filter `{title,body}`), `document:afterSave`
+- Vault changes, for any document, open or not: `document:update`, `document:rename`, `document:move`, `document:metaChange`, `folder:change`, `media:change`
+- Slides and Sheets: `slide:change`, `sheet:change`
 - Editor: `selection:change`, `editor:paste`, `editor:drop` (filters; `handled: true` takes over)
-- Render: `markdown:beforeRender`, `markdown:afterRender` (sync filters), `html:css` (needs `html-design` on)
+- Render: `markdown:beforeRender`, `markdown:afterRender` (sync filters), `html:css` (needs `html-design` on; put your CSS in front of the value; priority `5` theme packs, `10` default, `20+` final overrides), `html:head` (export `<head>` tags, sanitized)
 - Export: `export:before` (filter `{documentId,format,title,content,htmlCss}`; `false`/`{cancel:true}` cancels), `export:after` (`{documentId,format,path,filename}`; plugin format = `<plugin id>:export:<format id>`)
 - Media: `media:beforeImport` (filter `{filename,data}`; `false`/`null`/`{reject:true}` skips), `media:afterImport` (`{filename,path}`)
 - AI: `ai:prompt`, `ai:response`, `ai:runStart`, `ai:toolCall`, `ai:chatResponse`, `ai:runEnd`
@@ -78,4 +116,5 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
 - `createElement`/`textContent`, never untrusted `innerHTML`.
 - CSS vars: `--ink`, `--muted`, `--accent`, `--bezel`, `--surface`, `--pill`, `--line`.
 - `render` returns cleanup.
+- API keys go in `api.secrets` (or a `secret` settings field), never in `storage`, documents or logs.
 - Declare only needed permissions; tell the user what was added and to review/enable it in Plugins Studio.

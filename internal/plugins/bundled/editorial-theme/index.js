@@ -31,6 +31,14 @@ figure { margin-inline: 0; }
 }
 `
 
+// html:css priority bands (lower runs first, so its CSS ends up deeper in the cascade):
+//   0-4   base resets
+//   5     theme packs (this plugin)
+//   10    the default: ordinary plugin styles
+//   20+   final overrides
+// Each filter puts its CSS in front of what it receives, so the document's saved design always comes last and wins.
+const THEME_PRIORITY = 5
+
 export function activate(api) {
-  api.hooks.addFilter('html:css', css => PUBLICATION_CSS + '\n' + (typeof css === 'string' ? css : ''), 5)
+  api.hooks.addFilter('html:css', css => PUBLICATION_CSS + '\n' + (typeof css === 'string' ? css : ''), THEME_PRIORITY)
 }

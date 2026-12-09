@@ -29,8 +29,8 @@
   const items = $derived(plugins.statusItems.filter(item => plugins.offeredIn(item, mode) && plugins.isVisible(item)))
   const leftItems = $derived(items.filter(item => item.align === 'left'))
   const rightItems = $derived(items.filter(item => item.align !== 'left'))
-  // Reading Stats shows the counts itself while it is on, so they never appear twice.
-  const pluginCounts = $derived(items.some(item => item.pluginId === 'reading-stats'))
+  // A plugin item that replaces the document-stats slot shows the counts itself, so they never appear twice.
+  const pluginCounts = $derived(items.some(item => item.replacesCoreSlot === 'document-stats'))
 
   const options: readonly { id: DocumentDirection; labelKey: 'directionAuto' | 'directionRTL' | 'directionLTR' }[] = [
     { id: 'auto', labelKey: 'directionAuto' },

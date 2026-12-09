@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, tick, untrack, type Component } from 'svelte'
   import { ShieldAlert, X } from '@lucide/svelte'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
@@ -17,7 +17,7 @@
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
-  import { htmlDesign } from './lib/htmlDesign/feature.svelte'
+  import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
@@ -29,7 +29,7 @@
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
-  import { lazy, warm } from './lib/lazy.svelte'
+  import { lazy, warm, type Lazy } from './lib/lazy.svelte'
   import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
   import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
@@ -92,8 +92,18 @@
   // In Slides and Sheets a view shows only when it names that mode; one that names none belongs to Docs.
   const itemView = $derived(activePluginView && (isPresentation || isSpreadsheet) &&
     plugins.offeredIn(activePluginView, isPresentation ? 'presentations' : 'spreadsheets') ? activePluginView : undefined)
-  // The html-design plugin's document view hosts Edzet's own designer.
-  const htmlView = $derived(htmlDesign.open && !!activePluginView)
+  /**
+   * Host-mounted document views, by view key: Edzet components that take the
+   * page while a plugin's view of that key is open. Each receives
+   * HostViewProps and stays mounted (hidden) while the plugin is loaded, so
+   * unsaved work in it survives switching back to the editor.
+   */
+  const hostViews: Record<string, Lazy<Component<HostViewProps>>> = {
+    [HTML_DESIGN_VIEW]: lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte')),
+  }
+  // A host-mounted view shows in place of the plugin's own render.
+  const hostEntries = $derived(plugins.documentViews.filter(view => view.key in hostViews))
+  const hostView = $derived(activePluginView && activePluginView.key in hostViews ? activePluginView : undefined)
 
   // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
   $effect(() => {
@@ -308,7 +318,6 @@
     triedOpen = ''
     if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(modeTarget(mode))
   }
-  const designView = lazy(() => import('./lib/htmlDesign/HTMLDesign.svelte'))
   const updateModal = lazy(() => import('./lib/updater/UpdateModal.svelte'))
   const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
   $effect(() => {
@@ -321,11 +330,11 @@
     if (pluginsOpen) void pluginsView.load().catch(loadFailed)
   })
   $effect(() => {
-    if (htmlView && htmlDesign.enabled) void designView.load().catch(loadFailed)
+    if (hostView) void hostViews[hostView.key].load().catch(loadFailed)
   })
   onMount(() => warm([...Object.values(dialogs), pluginsView]))
   $effect(() => {
-    if (htmlDesign.enabled) return warm([designView])
+    if (hostEntries.length) return warm(hostEntries.map(view => hostViews[view.key]))
   })
 
   const titles = $derived({
@@ -334,7 +343,7 @@
   })
 
   function savePosition() {
-    if (!visibleDocument || !writingSurface || htmlView) return
+    if (!visibleDocument || !writingSurface || hostView) return
     positions.delete(visibleDocument)
     positions.set(visibleDocument, writingSurface.scrollTop)
     try { localStorage.setItem(positionKey, JSON.stringify([...positions].slice(-40))) } catch { /* Keep session positions. */ }
@@ -345,7 +354,7 @@
     if (id === visibleDocument) return
     savePosition()
     visibleDocument = id
-    if (untrack(() => htmlDesign.open)) untrack(() => plugins.openDocumentView(null))
+    if (untrack(() => hostView)) untrack(() => plugins.openDocumentView(null))
     void tick().then(() => {
       if (id === visibleDocument && writingSurface) writingSurface.scrollTop = id ? positions.get(id) ?? 0 : 0
     })
@@ -408,13 +417,13 @@
   }
   const updateOutline = (value: OutlineHeading[]) => { headings = value }
 
-  // Opening the HTML view (its masthead button or Design in the slip) saves
+  // Opening a host-mounted view (its masthead button or an inline action) saves
   // the reading position and pending edits; closing it restores the position.
-  let wasHTML = false
+  let wasHostView = false
   $effect.pre(() => {
-    const open = htmlView
-    if (open === wasHTML) return
-    wasHTML = open
+    const open = !!hostView
+    if (open === wasHostView) return
+    wasHostView = open
     if (open) {
       // Runs before the sheet hides, so its scroll position is still there.
       untrack(() => {
@@ -430,7 +439,7 @@
   })
 
   async function jumpToHeading(start: number) {
-    if (htmlView) plugins.openDocumentView(null)
+    if (hostView) plugins.openDocumentView(null)
     await tick()
     await livePreview?.focusBlock(start)
   }
@@ -581,7 +590,7 @@
 </script>
 
 {#snippet pluginViewSection(back: string)}
-  {#if activePluginView && pluginDoc && !htmlView}
+  {#if activePluginView && pluginDoc && !hostView}
     <section class="plugin-view" class:replace={replacing} aria-label={activePluginView.label}>
       <div class="plugin-view-bar">
         <span class="plugin-view-title" dir="auto">{activePluginView.label}</span>
@@ -730,7 +739,7 @@
                     {#key document.id}
                       <div class="doc-stage" class:split={activePluginView?.mode === 'split'}>
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
-                        hidden={htmlView || replacing} aria-busy={aiLocked}>
+                        hidden={!!hostView || replacing} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
@@ -740,9 +749,10 @@
                       </article>
                       {@render pluginViewSection('Editor')}
                       </div>
-                      {#if htmlDesign.view && designView.component}
-                        <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
-                      {/if}
+                      {#each hostEntries as entry (entry.key)}
+                        {@const HostView = hostViews[entry.key].component}
+                        {#if HostView}<HostView documentId={document.id} visible={hostView === entry} onsetup={openSetup} />{/if}
+                      {/each}
                     {/key}
                   {:else if !studio.loading && !studio.switching && !pendingOpen}
                     <!-- A mode with nothing in it yet: the same shell, one action. -->

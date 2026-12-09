@@ -1,7 +1,7 @@
 {
   "name": "@edzet/plugin-types",
-  "version": "0.1.0",
-  "description": "TypeScript type definitions and starter kit for Edzet Plugins 2.0",
+  "version": "0.2.0",
+  "description": "TypeScript type definitions and starter kit for Edzet Plugins 3.0",
   "license": "AGPL-3.0-or-later",
   "types": "index.d.ts",
   "files": [

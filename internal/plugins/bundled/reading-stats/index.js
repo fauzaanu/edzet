@@ -74,6 +74,7 @@ export function activate(api) {
     text: summary(current()),
     tooltip: 'Reading time at your reading speed. Click for Reading Stats.',
     icon: 'Gauge',
+    replacesCoreSlot: 'document-stats',
     when: ctx => !!ctx.document,
     onClick() { panel.toggle() },
   })

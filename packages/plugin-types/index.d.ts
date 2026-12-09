@@ -588,6 +588,9 @@ export interface ExportFormatDefinition {
   run(document: PluginDocument): ExportOutput | Promise<ExportOutput>
 }
 
+/** A part of Edzet's own status strip that a plugin's status item can stand in for. */
+export type CoreStatusSlot = 'document-stats'
+
 export interface StatusItemDefinition {
   id: string
   align?: 'left' | 'right'
@@ -600,6 +603,12 @@ export interface StatusItemDefinition {
   modes?: StudioMode[]
   when?: When
   onClick?(): unknown
+  /**
+   * Stands in for a part of Edzet's own status strip while the item shows.
+   * `document-stats` replaces the word and reading-time counts, so they never
+   * show twice. Edzet's counts come back when the item hides or the plugin stops.
+   */
+  replacesCoreSlot?: CoreStatusSlot
 }
 
 export interface StatusItemHandle {

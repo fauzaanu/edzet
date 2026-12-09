@@ -1,6 +1,6 @@
 # `@edzet/plugin-types`
 
-Standalone TypeScript definitions and a minimal starter template for **Edzet Plugins 2.0**.
+Standalone TypeScript definitions and a minimal starter template for **Edzet Plugins 3.0**.
 
 ## Installation
 
@@ -64,7 +64,6 @@ Every plugin declares its metadata, permissions, and optional schema in `edzet-p
   "description": "Adds a helpful command and status item.",
   "icon": "Sparkles",
   "entry": "index.js",
-  "isolation": "host",
   "permissions": ["ui:chrome", "storage"],
   "settingsSchema": [
     {
@@ -77,9 +76,22 @@ Every plugin declares its metadata, permissions, and optional schema in `edzet-p
 }
 ```
 
-## Isolation: `host` vs `sandbox`
+## One runtime, trust on enable
 
-- **`isolation: "host"` (default):** Runs as an ES module in the Edzet webview. Supports all APIs including DOM-based panels, custom document views, modals, block renderers, sidebar badges, and synchronous `markdown:*` hooks.
-- **`isolation: "sandbox"`:** Runs inside an opaque-origin `<iframe sandbox="allow-scripts">` with `connect-src 'none'` and communicates over a `MessageChannel` JSON-RPC bridge. Entry must be a single self-contained file; all API calls are async; DOM-based UI registration and synchronous `markdown:*` hooks are unavailable.
+Every plugin runs as an ES module in the Edzet webview and is trusted from the moment the user enables it. `isolation: "sandbox"` is retired: the field is ignored with a deprecation warning. Confinement is enforced in Go:
+
+- `api.data`: the plugin's own folders only, opened through `os.Root`.
+- `api.secrets`: the operating system's secure storage, per plugin.
+- `api.net`: outbound only, rate limited. `api.oauth`: PKCE in the system browser.
+- No process execution, no listening ports, no starting Edzet Chat or inline AI runs.
+- The Files sidebar lists Docs, Slides and Sheets only. Keep a plugin's own files in `api.data`.
+
+## Regenerating
+
+`index.d.ts` is generated from `frontend/src/lib/plugins/types.ts`:
+
+```bash
+npm run generate --prefix packages/plugin-types
+```
 
 See `docs/PLUGINS.md` and `docs/PLUGIN_SECURITY.md` in the Edzet repository for the full API reference and security model.
