@@ -211,6 +211,45 @@ export interface PluginFile {
 }
 
 /**
+ * Provider is one AI provider an enabled plugin registers.
+ */
+export interface Provider {
+    "pluginId": string;
+    "id": string;
+
+    /**
+     * HarnessID is set by the Manager: the provider id for a reserved built-in
+     * provider, otherwise "p.<plugin>.<provider>".
+     */
+    "harnessId": string;
+    "name": string;
+    "description": string;
+    "icon": string;
+    "iconSvg": string;
+    "settingsTab": string;
+    "defaultModel": string;
+    "monochrome": boolean;
+
+    /**
+     * Image reports that the provider has generateImage.
+     */
+    "image": boolean;
+
+    /**
+     * Quota reports that the provider has quota.
+     */
+    "quota": boolean;
+}
+
+/**
+ * ProviderToolResult is what ProviderCallTool returns to the webview.
+ */
+export interface ProviderToolResult {
+    "ok": boolean;
+    "text": string;
+}
+
+/**
  * SettingCondition shows a settings field depending on another field's value.
  * Exactly one of Equals, NotEquals and Truthy is set.
  */

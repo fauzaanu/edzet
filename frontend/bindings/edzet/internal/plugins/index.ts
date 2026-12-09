@@ -16,6 +16,8 @@ export type {
     Plugin,
     PluginDetail,
     PluginFile,
+    Provider,
+    ProviderToolResult,
     SettingCondition,
     SettingField,
     SettingOption,

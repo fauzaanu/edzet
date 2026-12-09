@@ -5,17 +5,15 @@
    * `inline`: the full detail view (every window, plans, resets, refresh) laid out in place.
    */
   export type UsageMode = 'sidebar' | 'compact' | 'inline'
-
-  export const providerNames: Record<string, string> = { codex: 'Codex', claude: 'Claude', agy: 'Antigravity', antigravity: 'Antigravity', openrouter: 'OpenRouter' }
 </script>
 
 <script lang="ts">
   import { RefreshCw, RotateCw } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { ai, type HarnessUsage, type QuotaWindow } from '../api/ai'
-  import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset } from '../ai/quota'
+  import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageHarness, usageName } from '../ai/quota'
   import { t, uiLanguage } from '../i18n.svelte'
-  import type { HarnessId } from '../ai/providers'
+  import { providers } from '../ai/providers'
   import Popover from './Popover.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
@@ -26,8 +24,8 @@
   let failed = $state(false)
   let now = $state(Date.now())
   const refreshLabel = $derived(t('refresh') + ' · ' + t('quotaTitle'))
-  const brands: Record<string, HarnessId> = { codex: 'codex', claude: 'claude', agy: 'antigravity', antigravity: 'antigravity', openrouter: 'openrouter' }
-  const name = (entry: HarnessUsage) => providerNames[entry.harness] ?? entry.label
+  // Names and marks come from the provider list, so plugin providers show theirs.
+  const name = (entry: HarnessUsage) => usageName(entry, providers)
 
   async function refresh() {
     loading = true
@@ -69,7 +67,8 @@
 {/snippet}
 
 {#snippet brand(entry: HarnessUsage, size: number)}
-  {#if brands[entry.harness]}<ProviderIcon provider={brands[entry.harness]} {size} />{/if}
+  {@const harness = usageHarness(entry, providers)}
+  {#if harness}<ProviderIcon provider={harness} {size} />{/if}
 {/snippet}
 
 {#snippet line(entry: HarnessUsage)}

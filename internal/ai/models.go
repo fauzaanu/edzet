@@ -22,6 +22,20 @@ type Harness struct {
 	Label     string `json:"label"`
 	Available bool   `json:"available"`
 	Image     bool   `json:"image,omitempty"`
+	// Source is "builtin" or "plugin".
+	Source      string `json:"source,omitempty"`
+	PluginID    string `json:"pluginId,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	IconSVG     string `json:"iconSvg,omitempty"`
+	Monochrome  bool   `json:"monochrome,omitempty"`
+	SettingsTab string `json:"settingsTab,omitempty"`
+	// Status is what a plugin provider says about its setup.
+	Status string `json:"status,omitempty"`
+	// History reports that the provider keeps no session, so chat sends it the
+	// earlier messages.
+	History bool `json:"history,omitempty"`
 }
 
 type Model struct {

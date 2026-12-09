@@ -24,11 +24,17 @@ import { applyExportBefore, setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { JobScheduler, type RunningJob } from './jobs'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
+import {
+  maxProvidersPerPlugin, PROVIDER_CALL_EVENT, PROVIDER_CANCEL_EVENT, ProviderCalls, registeredProvider,
+  type ProviderCallEvent, type RegisteredProvider,
+} from './providerBridge'
+import { notifyProvidersSynced } from '../ai/providers'
+import { Events } from '@wailsio/runtime'
 import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
 import type {
   BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,
   Keymap, KeymapContext, Suggester, SuggesterContext, SuggesterMatch, SuggestionItem,
-  AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
+  AIProviderDefinition, AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
   ContextMenuTarget, ContextProviderDefinition, CoreStatusSlot, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
@@ -661,6 +667,17 @@ class PluginRuntime {
   exportFormats = $state.raw<ExportFormatEntry[]>([])
   /** Tools that plugins expose to AI chat through MCP. */
   aiTools = $state.raw<AIToolEntry[]>([])
+  /** A request to show one plugin's settings (and one of its tabs), for Setup's deep link. */
+  settingsRequest = $state.raw<{ pluginId: string; tab: string; at: number } | null>(null)
+
+  /** Opens Settings on a plugin's page, and on its `tab` when it registered one with that id. */
+  openPluginSettings(pluginId: string, tab = '') {
+    if (typeof pluginId !== 'string' || !pluginId) return
+    this.settingsRequest = { pluginId, tab: typeof tab === 'string' ? tab : '', at: Date.now() }
+  }
+
+  /** AI providers the loaded plugins registered, in registration order. */
+  aiProviders = $state.raw<RegisteredProvider[]>([])
   toasts = $state.raw<PluginToast[]>([])
   commands = $state.raw<CommandEntry[]>([])
   documentViews = $state.raw<DocumentViewEntry[]>([])
@@ -711,6 +728,14 @@ class PluginRuntime {
   /** Whether the backend's tool catalog is behind aiTools. True at startup so a stale catalog is replaced. */
   private toolsDirty = true
   private toolPushScheduled = false
+  /** Whether Go's provider list is behind aiProviders. */
+  private providersDirty = true
+  private providerPushScheduled = false
+  private readonly providerCalls = new ProviderCalls({
+    stream: (callId, kind, text) => pluginService.ProviderStream(callId, kind, text),
+    callTool: (callId, name, argsJSON) => pluginService.ProviderCallTool(callId, name, argsJSON),
+    resolve: (callId, resultJSON, failure) => pluginService.ResolveProviderCall(callId, resultJSON, failure),
+  })
 
   /** Loads enabled plugins, follows registry changes, and fires app:ready. */
   start() {
@@ -747,8 +772,14 @@ class PluginRuntime {
       })
     })
     const disconnectCalls = onPluginToolCall(call => void this.runToolCall(call))
+    const disconnectProviderCalls = Events.On(PROVIDER_CALL_EVENT, event => void this.runProviderCall(event?.data as ProviderCallEvent))
+    const disconnectProviderCancels = Events.On(PROVIDER_CANCEL_EVENT, event =>
+      this.providerCalls.cancel((event?.data as { callId?: unknown } | undefined)?.callId))
     let healthy: ReturnType<typeof setTimeout> | undefined
-    const disconnect = () => { clearTimeout(healthy); disconnectChanges(); disconnectCalls(); unsubscribeKeys(); stopWatching() }
+    const disconnect = () => {
+      clearTimeout(healthy); disconnectChanges(); disconnectCalls(); disconnectProviderCalls(); disconnectProviderCancels()
+      unsubscribeKeys(); stopWatching()
+    }
     void this.refreshSafeMode()
     void this.sync().then(async () => {
       // A boot that gets this far and stays up resets the startup crash guard.
@@ -790,6 +821,7 @@ class PluginRuntime {
       }
       this.refreshTheme()
       await this.pushTools()
+      await this.pushProviders()
     })
   }
 
@@ -803,6 +835,7 @@ class PluginRuntime {
       for (const plugin of wanted.values()) await this.load(plugin)
       this.refreshTheme()
       await this.pushTools()
+      await this.pushProviders()
     })
   }
 
@@ -830,6 +863,7 @@ class PluginRuntime {
       if (plugin && !this.instances.has(id)) await this.load(plugin)
       this.refreshTheme()
       await this.pushTools()
+      await this.pushProviders()
     })
   }
 
@@ -844,6 +878,47 @@ class PluginRuntime {
       this.toolsDirty = true
       console.error('[plugins] could not share plugin tools with AI chat', cause)
     }
+  }
+
+  /**
+   * Sends the full provider list to Go. Never a partial list: a provider left
+   * out is one Go drops, failing its runs. Then the harnesses are
+   * listed again so the picker, Setup and quota follow at once.
+   */
+  private async pushProviders() {
+    if (!this.providersDirty) return
+    this.providersDirty = false
+    try {
+      await pluginService.SyncProviders(this.aiProviders.map(provider => ({ ...provider.sync })))
+    } catch (cause) {
+      this.providersDirty = true
+      console.error('[plugins] could not share AI providers', cause)
+      return
+    }
+    notifyProvidersSynced()
+  }
+
+  /** Marks the provider list as changed and sends it once the current load or unload has finished. */
+  private providersChanged() {
+    this.providersDirty = true
+    if (this.providerPushScheduled) return
+    this.providerPushScheduled = true
+    queueMicrotask(() => {
+      this.providerPushScheduled = false
+      void this.enqueue(() => this.pushProviders())
+    })
+  }
+
+  /** Answers one of Go's provider calls with the plugin's own functions. */
+  private runProviderCall(call: ProviderCallEvent) {
+    if (!call || typeof call.callId !== 'string') return Promise.resolve()
+    const provider = this.aiProviders.find(item => item.pluginId === call.pluginId && item.id === call.providerId)
+    return this.providerCalls.handle(call, provider)
+  }
+
+  /** Provider calls in flight, for one plugin or all. */
+  providerCallCount(pluginId?: string) {
+    return this.providerCalls.active(pluginId)
   }
 
   /** Marks the catalog as changed and sends it once the current load or unload has finished. */
@@ -1107,6 +1182,12 @@ class PluginRuntime {
     if (this.aiTools.some(tool => tool.pluginId === id)) {
       this.aiTools = this.aiTools.filter(tool => tool.pluginId !== id)
       this.toolsChanged()
+    }
+    // A run of a plugin that stops ends here; Go fails it with its own message.
+    this.providerCalls.abortPlugin(id)
+    if (this.aiProviders.some(provider => provider.pluginId === id)) {
+      this.aiProviders = this.aiProviders.filter(provider => provider.pluginId !== id)
+      this.providersChanged()
     }
     this.toasts = this.toasts.filter(toast => toast.pluginId !== id)
     for (const key of [...this.reported]) if (key.startsWith(id + ' ')) this.reported.delete(key)
@@ -2753,6 +2834,19 @@ class PluginRuntime {
           return this.track(instance, () => {
             this.aiTools = this.aiTools.filter(item => item !== entry)
             this.toolsChanged()
+          })
+        },
+        registerProvider: (definition: AIProviderDefinition) => {
+          const entry = registeredProvider(id, definition, sanitizePluginHTML)
+          if (this.aiProviders.some(item => item.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          if (this.aiProviders.filter(item => item.pluginId === id).length >= maxProvidersPerPlugin) {
+            throw new Error('A plugin can register at most ' + maxProvidersPerPlugin + ' AI providers.')
+          }
+          this.aiProviders = [...this.aiProviders, entry]
+          this.providersChanged()
+          return this.track(instance, () => {
+            this.aiProviders = this.aiProviders.filter(item => item !== entry)
+            this.providersChanged()
           })
         },
         registerInlineAction: (action: InlineActionDefinition) => {

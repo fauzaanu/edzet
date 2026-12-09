@@ -49,7 +49,7 @@ class ModelPickerStore {
 
   /** The window that limits a provider right now, when its CLI reports one. */
   quotaFor(harness: HarnessId): { usage: HarnessUsage; window: QuotaWindow; left: number } | undefined {
-    const usage = this.usage.find(entry => usageHarness(entry) === harness)
+    const usage = this.usage.find(entry => usageHarness(entry, providers) === harness)
     const window = usage && bindingQuota(usage)
     if (!usage || !window || window.paused) return undefined
     return { usage, window, left: clampPercent(window.leftPercent) }

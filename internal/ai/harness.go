@@ -7,8 +7,8 @@ import (
 )
 
 // HarnessDriver is the pluggable interface for an AI provider harness.
-// Built-in harnesses (codex, claude, antigravity, openrouter) and custom
-// harnesses register against a HarnessRegistry.
+// Built-in harnesses (codex, claude, antigravity, openrouter), plugin
+// providers and custom harnesses register against a HarnessRegistry.
 type HarnessDriver interface {
 	ID() string
 	Label() string

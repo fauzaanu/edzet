@@ -16,7 +16,7 @@
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { providers, type HarnessId } from './providers'
+  import { providerById, providers, type HarnessId } from './providers'
   import RunActivity from './RunActivity.svelte'
   import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
@@ -521,7 +521,7 @@
           : normalizeSkillMode(thread.skillMode) === 'auto'
             ? { skillMode: 'auto', skillNames: null }
             : { skillMode: 'manual', skillNames: Array.isArray(thread.skills) ? thread.skills : [] }),
-        history: harness === 'openrouter' ? history(thread.messages) : [],
+        history: providerById(harness)?.history ? history(thread.messages) : [],
       })
       thread.harness = harness
       thread.model = modelName(harness)

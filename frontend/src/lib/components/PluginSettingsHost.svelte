@@ -21,7 +21,7 @@
   // manifest declares, in their sections and groups and shown only while
   // their `when` holds, and the settings pages the plugin draws itself with
   // api.ui.registerSettingsTab.
-  import type { Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import { Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import type { PluginInfo, SettingsScope } from '../api/plugins'
@@ -56,6 +56,16 @@
     ...customTabs.map(tab => ({ id: tab.key, title: tab.title })),
   ])
   let page = $state('')
+  // Setup's deep link names one of this plugin's tabs.
+  $effect(() => {
+    const request = plugins.settingsRequest
+    if (!request || request.pluginId !== plugin.id) return
+    const tab = request.tab ? customTabs.find(item => item.id === request.tab) : undefined
+    untrack(() => {
+      if (tab) page = tab.key
+      plugins.settingsRequest = null
+    })
+  })
   const shown = $derived(pages.some(item => item.id === page) ? page : pages[0].id)
   const activeTab = $derived(customTabs.find(tab => tab.key === shown))
 

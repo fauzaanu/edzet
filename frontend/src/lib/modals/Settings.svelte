@@ -73,6 +73,14 @@
     if (focus) tabButtons[next]?.focus()
   }
 
+  // A deep link from Setup opens one plugin's page; its host then shows the tab it names.
+  $effect(() => {
+    const request = plugins.settingsRequest
+    if (!request || !pluginsWithSettings.some(plugin => plugin.id === request.pluginId)) return
+    pluginChoice = request.pluginId
+    section = 'plugins'
+  })
+
   // The last plugin with settings being turned off leaves the Plugins section.
   $effect(() => {
     if (section === 'plugins' && !pluginsWithSettings.length) section = 'appearance'

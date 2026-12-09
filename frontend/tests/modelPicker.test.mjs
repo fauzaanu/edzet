@@ -282,7 +282,10 @@ test('the picker sheet matches the chat sidebar and stays compact in the slip', 
   const source = readFileSync(new URL('../src/lib/components/ModelPicker.svelte', import.meta.url), 'utf8')
   // Chips: the four concepts, then the four providers under their logos.
   assert.match(source, /<div class="filters" role="toolbar" aria-label="Filter models">\s*\{#each PICKER_CONCEPT_FILTERS as item/)
-  assert.match(source, /const chipOrder: readonly HarnessId\[\] = \['claude', 'codex', 'antigravity', 'openrouter'\]/)
+  // The CLIs in fixed order, then every other provider from the live provider list; no provider is named.
+  assert.match(source, /const cliOrder = \['claude', 'codex', 'antigravity'\]/)
+  assert.match(source, /const chipOrder = \$derived\(\[\s*\.\.\.cliOrder\.filter\(id => providers\.some\(item => item\.id === id\)\),\s*\.\.\.providers\.map\(item => item\.id\)\.filter\(id => !cliOrder\.includes\(id\)\),\s*\]\)/)
+  assert.doesNotMatch(source, /'openrouter'/)
   assert.match(source, /class="filter-chip provider"[^>]*aria-pressed=\{filter === harness\}\s*aria-label=[^]*?onclick=\{\(\) => setFilter\(harness\)\}>\s*<ProviderIcon provider=\{harness\}/)
   assert.match(source, /pickerSections\(entriesByHarness, \{\s*query,\s*filter,/)
   // In chat the sheet takes the sidebar's width and stays inside it; the slip panel is about 310px.

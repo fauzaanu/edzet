@@ -15,8 +15,8 @@ import (
 
 func TestCanonicalPermissionsAndManifestHardening(t *testing.T) {
 	perms := CanonicalPermissions()
-	if len(perms) != 12 {
-		t.Fatalf("expected 12 canonical permissions, got %d", len(perms))
+	if len(perms) != 13 {
+		t.Fatalf("expected 13 canonical permissions, got %d", len(perms))
 	}
 	if !HasPermission(perms, "editor:read") || HasPermission(perms, "bogus:perm") {
 		t.Fatalf("HasPermission check failed")

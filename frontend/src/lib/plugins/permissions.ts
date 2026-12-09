@@ -3,7 +3,7 @@
 
 export const CANONICAL_PERMISSIONS = [
   'editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',
-  'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network',
+  'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network', 'ai:provider',
 ] as const
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
@@ -32,6 +32,8 @@ const grants: Record<string, string[]> = {
   'media:write': ['workspace.importMedia', 'workspace.deleteMedia'],
   'ai:tools': ['ai.registerTool', 'ai.registerInlineAction', 'ai.registerChatCommand', 'ai.registerContextProvider',
     'ai.registerMessageAction'],
+  // Receives the prompts, rules and attachments of runs the writer starts with it.
+  'ai:provider': ['ai.registerProvider'],
   'ui:css': ['ui.injectCSS'],
   'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
     'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
@@ -75,3 +77,7 @@ export function permissionError(pluginId: string, permission: PluginPermission, 
   return new Error('Plugin ' + pluginId + ' needs the "' + permission + '" permission to use ' + what +
     '. Add it to "permissions" in edzet-plugin.json.')
 }
+
+/** The trust dialog's line for a plugin that declares "ai:provider". */
+export const AI_PROVIDER_TRUST = 'Acts as an AI provider. Receives your chat and inline prompts, the open folder’s rules, '
+  + 'attachments you send, and can use Edzet’s tools only inside runs you start.'

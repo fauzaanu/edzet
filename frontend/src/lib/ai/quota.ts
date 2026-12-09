@@ -1,13 +1,19 @@
 // Quota left per AI CLI, as each CLI reports it. Edzet never counts its
 // own runs here: the CLIs own the quota.
 import type { HarnessUsage, QuotaWindow } from '../api/ai'
-import type { HarnessId } from './providers'
+// Pure: the provider list is passed in, so this stays loadable without Svelte.
+type KnownProvider = { id: string; label: string }
 
-/** The provider a CLI's quota report belongs to (`agy` reports for Antigravity). */
-export function usageHarness(entry: Pick<HarnessUsage, 'harness'>): HarnessId | undefined {
+/** The provider a quota report belongs to (`agy` reports for Antigravity), when it is in `providers`. */
+export function usageHarness(entry: Pick<HarnessUsage, 'harness'>, providers: readonly KnownProvider[]): string | undefined {
   if (entry.harness === 'agy' || entry.harness === 'antigravity') return 'antigravity'
-  if (entry.harness === 'codex' || entry.harness === 'claude' || entry.harness === 'openrouter') return entry.harness
-  return undefined
+  return providers.find(item => item.id === entry.harness)?.id
+}
+
+/** The name a quota row shows: the CLI's short name, else the provider's own, else the report's label. */
+export function usageName(entry: Pick<HarnessUsage, 'harness' | 'label'>, providers: readonly KnownProvider[]): string {
+  const short: Record<string, string> = { codex: 'Codex', claude: 'Claude', agy: 'Antigravity', antigravity: 'Antigravity' }
+  return short[entry.harness] ?? providers.find(item => item.id === entry.harness)?.label ?? (entry.label || entry.harness)
 }
 
 export type QuotaTone = 'ok' | 'warning' | 'danger' | 'none'

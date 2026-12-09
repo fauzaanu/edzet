@@ -44,8 +44,17 @@ func init() {
 	application.RegisterEvent[ai.Event](ai.RunEvent)
 	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
 	application.RegisterEvent[plugins.ToolCallEvent](plugins.ToolCall)
+	application.RegisterEvent[plugins.ProviderCallEvent](plugins.ProviderCall)
+	application.RegisterEvent[plugins.ProviderCancelEvent](plugins.ProviderCancel)
 	application.RegisterEvent[skills.ChangedEvent](skills.Changed)
 	application.RegisterEvent[updater.Progress](updater.ProgressEvent)
+}
+
+// providerHost lets the AI runner call the plugin providers in the webview.
+type providerHost struct{ plugins *plugins.Manager }
+
+func (h providerHost) Call(ctx context.Context, pluginID, providerID, op string, payload any, sink ai.ProviderSink) (json.RawMessage, error) {
+	return h.plugins.CallProvider(ctx, pluginID, providerID, op, payload, plugins.ProviderSink(sink))
 }
 
 func marshalWorkspaceError(err error) []byte {
@@ -175,6 +184,25 @@ func runDesktop() error {
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
 	pluginManager.Net().BlockLoopbackURL(loopback.URL)
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)
+	// Plugin AI providers run in the webview. Go keeps the run, its tool grant
+	// and the redaction of the plugin's secrets.
+	pluginManager.SetProviderDispatcher(func(call plugins.ProviderCallEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(plugins.ProviderCall, call)
+		}
+	}, func(cancel plugins.ProviderCancelEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(plugins.ProviderCancel, cancel)
+		}
+	})
+	runner.SetProviderHost(providerHost{pluginManager}, pluginManager.ProviderSecrets)
+	pluginManager.OnProvidersChanged(func(list []plugins.Provider) {
+		providers := make([]ai.ProviderInfo, len(list))
+		for i, provider := range list {
+			providers[i] = ai.ProviderInfo(provider)
+		}
+		runner.SyncPluginProviders(providers)
+	})
 	assistant := app.NewAI(domain, runner)
 	// Inject currently enabled Level-1 skills into minimal AI prompts.
 	assistant.SetSkills(func() []ai.SkillSummary {

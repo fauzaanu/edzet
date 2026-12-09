@@ -165,6 +165,9 @@ type Manager struct {
 	toolTimeout  time.Duration
 	toolsRev     atomic.Int64
 
+	// providers is the catalog and the calls of plugin AI providers. See providers.go.
+	providers providerState
+
 	// sessions holds the per-plugin session tokens of loaded plugin instances.
 	sessions *SessionManager
 	// net relays the outbound web requests of plugins. See net.go.
@@ -475,6 +478,7 @@ func (m *Manager) notify(operation, id string) {
 			m.sessions.RevokePlugin(id)
 		}
 	}
+	m.providersChanged(operation, id)
 	if m.onChange != nil {
 		m.onChange(ChangedEvent{Operation: operation, PluginID: id})
 	}

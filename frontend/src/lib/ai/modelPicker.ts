@@ -1,5 +1,5 @@
 import type { Model } from '../api/ai'
-import { providers, type HarnessId } from './providers'
+import { apiProviders, isLocalProvider, providers, type HarnessId } from './providers'
 
 export type ThinkingLevel = 'low' | 'medium' | 'high' | 'extra' | 'max'
 /** A model's level variants, plus `default` for its bare ID without a level suffix. */
@@ -100,7 +100,11 @@ export function parseVariantId(
 export function shortModelName(label: string, baseId = ''): string {
   const clean = (label || baseId || 'Default').trim()
   if (!baseId && clean.toLowerCase() === 'default') return 'Default'
-  if (clean === 'OpenRouter Auto') return 'Auto'
+  // A provider's own name leads some of its labels ("Acme Auto"): drop it.
+  for (const provider of providers) {
+    const prefix = provider.label + ' '
+    if (clean.length > prefix.length && clean.toLowerCase().startsWith(prefix.toLowerCase())) return clean.slice(prefix.length).trim()
+  }
   const withoutVendor = clean.replace(/^(?:Gemini|Claude|OpenAI|Google|Anthropic)\s+/i, '').trim()
   if (withoutVendor) return withoutVendor
   if (clean.includes('/')) {
@@ -361,9 +365,14 @@ export const WRITER_PICK_TITLES: Record<WriterPickId, string> = {
 /** A provider with this little quota left is passed over when another offers the same pick. */
 const NEARLY_OUT = 5
 
-const PICK_SOURCES: Record<'best' | 'cheapest', readonly HarnessId[]> = {
-  best: ['antigravity', 'openrouter'],
-  cheapest: ['claude', 'openrouter'],
+/**
+ * Providers that could offer a pick: the CLI that ships the model family
+ * (Antigravity for Gemini, Claude Code for Claude), then every API provider in
+ * list order, since those serve models from any vendor.
+ */
+function pickSources(id: 'best' | 'cheapest'): HarnessId[] {
+  const cli = id === 'best' ? 'antigravity' : 'claude'
+  return [cli, ...apiProviders().map(item => item.id).filter(harness => !isLocalProvider(harness))]
 }
 
 /**
@@ -392,7 +401,7 @@ export function writerPicks(entriesByHarness: EntriesByHarness, options: WriterP
       })
       continue
     }
-    const needs = PICK_SOURCES[id].filter(harness => !options.availableHarnesses.has(harness))
+    const needs = pickSources(id).filter(harness => !options.availableHarnesses.has(harness))
     if (needs.length) picks.push({ id, title: WRITER_PICK_TITLES[id], needs })
   }
 
@@ -418,9 +427,10 @@ export interface PickerSection {
 }
 
 /** The filter chips under the search: a concept, or one provider. */
-export type PickerFilter = 'all' | 'picks' | 'dhivehi' | 'pinned' | HarnessId
+export type PickerConceptFilter = 'all' | 'picks' | 'dhivehi' | 'pinned'
+export type PickerFilter = PickerConceptFilter | HarnessId
 
-export const PICKER_CONCEPT_FILTERS: readonly { id: Exclude<PickerFilter, HarnessId>; label: string; title: string }[] = [
+export const PICKER_CONCEPT_FILTERS: readonly { id: PickerConceptFilter; label: string; title: string }[] = [
   { id: 'all', label: 'All', title: 'Picks, pinned models and every provider' },
   { id: 'picks', label: 'Picks', title: 'Best Dhivehi, Cheapest good and Most quota left' },
   { id: 'dhivehi', label: 'Dhivehi', title: 'Every model that is great at Dhivehi' },

@@ -430,6 +430,10 @@
     panel = null
     setupFocusHarness = undefined
   }
+  // Setup's "Set up" on a plugin provider opens that plugin's settings.
+  $effect(() => {
+    if (plugins.settingsRequest) untrack(() => { panel = 'settings' })
+  })
   function openSetup(harnessId?: string) {
     setupFocusHarness = harnessId
     panel = 'setup'

@@ -32,6 +32,29 @@ export interface Harness {
     "label": string;
     "available": boolean;
     "image"?: boolean;
+
+    /**
+     * Source is "builtin" or "plugin".
+     */
+    "source"?: string;
+    "pluginId"?: string;
+    "name"?: string;
+    "description"?: string;
+    "icon"?: string;
+    "iconSvg"?: string;
+    "monochrome"?: boolean;
+    "settingsTab"?: string;
+
+    /**
+     * Status is what a plugin provider says about its setup.
+     */
+    "status"?: string;
+
+    /**
+     * History reports that the provider keeps no session, so chat sends it the
+     * earlier messages.
+     */
+    "history"?: boolean;
 }
 
 export interface HarnessUsage {

@@ -634,6 +634,114 @@ export interface AIToolDefinition {
   execute(args: Record<string, unknown>, ctx: AIToolContext): unknown
 }
 
+/** A model an AI provider offers. */
+export interface AIProviderModel {
+  /** Sent back as request.model: letters, digits and . _ : / @ + -, up to 200 characters. */
+  id: string
+  label: string
+  description?: string
+  /** The reasoning efforts the model really accepts. Omitted: no Thinking Level row. */
+  efforts?: AIEffort[]
+  /** Usable by the inline Image action. */
+  image?: boolean
+  imageOnly?: boolean
+  /** false: the model cannot call Edzet's tools, so chat refuses it and inline runs send no tools. */
+  tools?: boolean
+}
+export type AIEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+/** Whether the provider is ready. message (up to 200 characters) shows under the provider. */
+export interface AIProviderStatus { configured: boolean; message?: string }
+export interface AIProviderQuota {
+  /** For example "API". */
+  plan?: string
+  windows?: { label: string; percentLeft: number; resetsAt?: string }[]
+  /** Why there is no quota, shown as "Unavailable — <reason>". */
+  unavailable?: string
+}
+
+/** An Edzet tool the run may call through ctx.callTool. */
+export interface AIProviderTool { name: string; description: string; inputSchema: Record<string, unknown> }
+export interface AIProviderAttachment {
+  name: string
+  mime: string
+  kind: 'image' | 'text'
+  /** Base64, images only. */
+  data?: string
+  text?: string
+}
+
+/** One chat, inline or image run the writer started with this provider. */
+export interface AIProviderRunRequest {
+  /** Opaque, for logging only. */
+  runId: string
+  mode: 'chat' | 'inline' | 'image'
+  /** The model to use; Default is already resolved to the provider's defaultModel. */
+  model: string
+  /** Absent when the model has no levels. */
+  effort?: AIEffort
+  /** Built by Edzet: identity, folder, working directory, project id, open document, workspace rules and skills. */
+  system: string
+  /** The writer's turn (inline: the action prompt with its source text). */
+  prompt: string
+  /** Earlier messages of the chat, oldest first. */
+  history: { role: 'user' | 'assistant'; text: string }[]
+  attachments: AIProviderAttachment[]
+  /** Exactly the tools the run may call. Read-only for inline runs. */
+  tools: AIProviderTool[]
+  /** True for inline runs: write tools are refused. */
+  readOnly: boolean
+}
+
+/** What a run receives beside its request. */
+export interface AIProviderRunContext {
+  /** Aborts on Stop, silence, the plugin being turned off and app quit. */
+  signal: AbortSignal
+  emitText(delta: string): void
+  emitThinking(delta: string): void
+  /** Calls an Edzet tool inside this run, under the run's own grant. */
+  callTool(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }>
+  /** Keeps the silence watchdog alive during a long upstream wait. */
+  heartbeat(): void
+}
+
+export interface AIProviderImageResult {
+  mime: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** Base64. */
+  data: string
+  text?: string
+}
+
+/**
+ * An AI provider Edzet chat, inline actions and image generation can run.
+ * Needs the "ai:provider" permission, and "network" to reach a remote service.
+ * Up to 4 per plugin.
+ */
+export interface AIProviderDefinition {
+  /** A lowercase letter, then lowercase letters, digits or hyphens, up to 32 characters. */
+  id: string
+  /** Up to 40 characters. */
+  name: string
+  /** Up to 200 characters. */
+  description?: string
+  /** A Lucide icon name. */
+  icon?: string
+  /** A brand mark. Scripts, foreign objects, links and style URLs are removed. */
+  iconSvg?: string
+  /** iconSvg follows the text colour. */
+  monochrome?: boolean
+  /** The id of a tab from ui.registerSettingsTab, opened by Setup. */
+  settingsTab?: string
+  defaultModel: string
+  status(): Promise<AIProviderStatus>
+  /** Up to 2000 models. */
+  listModels(): Promise<AIProviderModel[]>
+  quota?(): Promise<AIProviderQuota>
+  /** Resolve when done; throw an Error to fail the run with its message. */
+  run(request: AIProviderRunRequest, ctx: AIProviderRunContext): Promise<void>
+  generateImage?(request: AIProviderRunRequest, ctx: AIProviderRunContext): Promise<AIProviderImageResult>
+}
+
 /** What a running AI tool receives beside its arguments. */
 export interface AIToolContext {
   /** Keeps a long call alive and tells the AI client how far it is. fraction is 0 to 1. */
@@ -1184,6 +1292,8 @@ export interface EdzetPluginAPI {
     registerChatCommand(command: ChatCommandDefinition): Dispose
     registerContextProvider(provider: ContextProviderDefinition): Dispose
     registerMessageAction(action: MessageActionDefinition): Dispose
+    /** Adds an AI provider to the model picker. Needs the "ai:provider" permission. */
+    registerProvider(provider: AIProviderDefinition): Dispose
   }
   io: {
     registerImporter(importer: ImporterDefinition): Dispose

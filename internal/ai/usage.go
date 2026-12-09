@@ -93,7 +93,11 @@ func (r *Runner) usageHarnesses() []Harness {
 		_, err := executable(list[i].ID)
 		list[i].Available = err == nil
 	}
-	return append(list, Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
+	list = append(list, Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
+	for _, d := range r.pluginDrivers() {
+		list = append(list, Harness{ID: d.ID(), Label: d.Label(), Source: "plugin"})
+	}
+	return list
 }
 
 // Usage reports quota left per CLI from each CLI's supported source: the
@@ -108,6 +112,7 @@ func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 		return usage, nil
 	}
 	flight := r.usageFlight
+	generation := r.usageGeneration
 	if flight == nil {
 		flight = &usageFlight{done: make(chan struct{})}
 		r.usageFlight = flight
@@ -120,7 +125,8 @@ func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 		go func() {
 			flight.result = r.readUsage(probeCtx)
 			r.usageMu.Lock()
-			if probeCtx.Err() == nil {
+			// A reading that missed a provider change is not reused.
+			if probeCtx.Err() == nil && generation == r.usageGeneration {
 				r.usageCached, r.usageAt = flight.result, time.Now()
 			}
 			r.usageFlight = nil
@@ -149,6 +155,9 @@ func (r *Runner) readUsage(ctx context.Context) []HarnessUsage {
 		switch {
 		case harness.ID == openRouterID:
 			entry.Plan, entry.Unavailable = "API", quotaUnavailableOpenRouter
+			continue
+		case harness.Source == "plugin":
+			probes.Go(func() { r.pluginUsage(ctx, harness.ID, entry) })
 			continue
 		case !harness.Available:
 			continue

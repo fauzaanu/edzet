@@ -27,6 +27,7 @@ export declare const CANONICAL_PERMISSIONS: readonly [
   'ui:chrome',
   'storage',
   'network',
+  'ai:provider',
 ]
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]

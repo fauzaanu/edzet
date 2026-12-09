@@ -1,19 +1,16 @@
-export const localProviders = [
-  { id: 'antigravity', token: 'agy', label: 'Antigravity',
-    install: 'https://antigravity.google/docs/cli-getting-started', login: null },
-  { id: 'codex', token: 'codex', label: 'Codex',
-    install: 'https://developers.openai.com/codex/cli', login: 'codex login' },
-  { id: 'claude', token: 'claude', label: 'Claude Code',
-    install: 'https://code.claude.com/docs/en/setup', login: 'claude auth login' },
-] as const
+// Re-exports the reactive provider list so existing imports keep working.
+export {
+  apiProviders, imageProviderList, isLocalProvider, localProviders, providerById, providerLabel, providerList,
+  notifyProvidersSynced, onProvidersSynced, providers, setProviderList,
+  type AIChoice, type HarnessId, type ProviderInfo,
+} from './providers.svelte'
+import { imageProviderList } from './providers.svelte'
 
-export const providers = [
-  ...localProviders,
-  { id: 'openrouter', token: 'openrouter', label: 'OpenRouter' },
-] as const
-
-export type HarnessId = typeof providers[number]['id']
-export type AIChoice = { harness: HarnessId; model: string }
-
-const imageProviderOrder = ['codex', 'antigravity', 'openrouter'] as const
-export const imageProviders = imageProviderOrder.flatMap(id => providers.filter(provider => provider.id === id))
+/** Image providers, read live: iterate or call array methods as before. */
+export const imageProviders = new Proxy([] as ReturnType<typeof imageProviderList>, {
+  get(_target, key) {
+    const list = imageProviderList()
+    const value = Reflect.get(list, key)
+    return typeof value === 'function' ? value.bind(list) : value
+  },
+})

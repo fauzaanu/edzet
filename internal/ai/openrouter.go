@@ -448,7 +448,7 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, acces
 				return "OpenRouter: " + err.Error()
 			}
 			defer tools.close()
-			payload.Tools = tools.tools
+			payload.Tools = openRouterCatalogTools(tools.tools)
 		}
 	}
 	stream := newStream(openRouterID, key, emit)
@@ -478,7 +478,7 @@ func (p *openRouter) execute(ctx context.Context, req Request, key string, acces
 			if ctx.Err() != nil {
 				return ""
 			}
-			result := tools.call(ctx, call, redact, emit)
+			_, result := tools.call(ctx, call.Function.Name, call.Function.Arguments, redact, emit)
 			req.alive()
 			payload.Messages = append(payload.Messages, openRouterMessage{Role: "tool", Content: result, ToolCallID: call.ID})
 		}

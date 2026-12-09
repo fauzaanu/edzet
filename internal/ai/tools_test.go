@@ -282,9 +282,7 @@ func TestOpenRouterUnknownNativeToolIsToolActivity(t *testing.T) {
 	tools := &edzetTools{names: map[string]bool{"edzet_search_tools": true}}
 	redact := TextRedactor("key")
 	for _, name := range []string{"web_search", "edzet_missing"} {
-		var call openRouterToolCall
-		call.Function.Name, call.Function.Arguments = name, "{}"
-		tools.call(context.Background(), call, redact, r.emit)
+		tools.call(context.Background(), name, "{}", redact, r.emit)
 	}
 	sameRows(t, r.tools(), "tool web_search Failed", "mcp edzet_missing Failed")
 }

@@ -86,6 +86,21 @@ export function PreviewPluginUpdate(id: string): $CancellablePromise<plugins$0.U
     return $Call.ByID(758590894, id);
 }
 
+/**
+ * ProviderCallTool runs an Edzet tool through the run's own grant.
+ */
+export function ProviderCallTool(callID: string, name: string, argsJSON: string): $CancellablePromise<plugins$0.ProviderToolResult> {
+    return $Call.ByID(3977556155, callID, name, argsJSON);
+}
+
+/**
+ * ProviderStream passes on a text or thinking delta, or a heartbeat, of a
+ * running provider call.
+ */
+export function ProviderStream(callID: string, kind: string, text: string): $CancellablePromise<void> {
+    return $Call.ByID(1800232005, callID, kind, text);
+}
+
 export function ReadPluginFile(id: string, relPath: string): $CancellablePromise<string> {
     return $Call.ByID(2778181025, id, relPath);
 }
@@ -117,6 +132,14 @@ export function ResetPluginSettings(id: string, scope: string): $CancellableProm
  */
 export function ResolvePluginToolCall(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
     return $Call.ByID(843686453, callID, resultJSON, failure);
+}
+
+/**
+ * ResolveProviderCall answers a plugins:provider_call event. resultJSON is the
+ * operation's JSON result and failure its error message, if it failed.
+ */
+export function ResolveProviderCall(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
+    return $Call.ByID(316411253, callID, resultJSON, failure);
 }
 
 /**
@@ -160,6 +183,14 @@ export function SetVaultPluginEnabled(id: string, enabled: boolean | null): $Can
  */
 export function SyncPluginTools(tools: plugins$0.Tool[] | null): $CancellablePromise<void> {
     return $Call.ByID(2197677491, tools);
+}
+
+/**
+ * SyncProviders receives the AI providers that loaded plugins registered with
+ * api.ai.registerProvider.
+ */
+export function SyncProviders(providers: plugins$0.Provider[] | null): $CancellablePromise<void> {
+    return $Call.ByID(1299002739, providers);
 }
 
 export function UpdatePlugin(id: string): $CancellablePromise<plugins$0.Plugin> {

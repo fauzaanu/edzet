@@ -4,6 +4,7 @@
   import { onMount, tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { localProviders, providers, type HarnessId } from '../ai/providers'
+  import { plugins } from '../plugins/runtime.svelte'
   import { ai, type HarnessUsage } from '../api/ai'
   import { bindingQuota, clampPercent, periodName, quotaSummary, untilReset } from '../ai/quota'
   import ProviderIcon from '../components/ProviderIcon.svelte'
@@ -124,6 +125,13 @@
     } catch {
       copyError = true
     }
+  }
+
+  /** Providers that plugins add, with what each says about its setup. */
+  const pluginProviders = $derived(providers.filter(provider => provider.source === 'plugin'))
+  function pluginStatus(id: HarnessId, status?: string) {
+    if (!assistant.harnesses) return t(checking ? 'checking' : 'unknown')
+    return status || (assistant.available(id) ? 'Ready' : 'Not set up')
   }
 
   function usageFor(id: HarnessId) {
@@ -302,6 +310,33 @@
       </div>
     </section>
 
+    <section class="group" aria-labelledby="setup-plugin-providers">
+      <h3 id="setup-plugin-providers" class="section-title">Plugin providers</h3>
+      {#if pluginProviders.length}
+        <ul class="providers">
+          {#each pluginProviders as provider (provider.id)}
+            <li class="provider-row">
+              <span class="provider-open plugin-provider">
+                <span class="provider-icon"><ProviderIcon provider={provider.id} size={24} /></span>
+                <span class="provider-text">
+                  <span class="provider-name" dir="auto">{provider.label}</span>
+                  <span class="plugin-status" dir="auto" title={provider.description}>{pluginStatus(provider.id, provider.status)}</span>
+                </span>
+              </span>
+              <span class="provider-status">
+                {#if provider.pluginId}
+                  <button type="button" class="sm" title={'Open ' + provider.label + ' settings'}
+                    onclick={() => plugins.openPluginSettings(provider.pluginId!, provider.settingsTab)}>Set up</button>
+                {/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="helper">Add a provider plugin in Plugins to run other AI services.</p>
+      {/if}
+    </section>
+
     <section class="group" aria-labelledby="setup-openrouter">
       <div class="section-head">
         <h3 id="setup-openrouter" class="section-title with-icon">
@@ -342,6 +377,9 @@
   .field-label { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
 
   .providers { display: grid; margin: 0; padding: 0; list-style: none; }
+  .plugin-provider { cursor: default; }
+  .plugin-provider:hover { background: transparent; }
+  .plugin-status { color: var(--muted); font-size: var(--fs-12); }
   .provider-row { display: flex; align-items: center; gap: 12px; min-block-size: 56px; }
   .provider-row + .provider-row { border-block-start: 1px solid var(--line); }
   .provider-open {

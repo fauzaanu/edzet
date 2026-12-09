@@ -68,7 +68,9 @@ func (r Request) alive() {
 
 type runState struct {
 	Run
-	cancel   context.CancelFunc
+	cancel context.CancelFunc
+	// remove stops the run because its plugin provider went away.
+	remove   func(name string)
 	idle     *idleWatchdog
 	sequence int
 	target   any
@@ -97,6 +99,12 @@ type Runner struct {
 	root          context.Context
 	stop          context.CancelFunc
 	wg            sync.WaitGroup
+	// providerHost reaches plugin AI providers and providerSecrets lists the
+	// values to redact. See plugin_provider.go.
+	providerHost    ProviderHost
+	providerSecrets func(pluginID string) []string
+	providerSync    sync.Mutex
+	usageGeneration int
 }
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -126,9 +134,19 @@ func (r *Runner) HasOpenRouterKey() bool { return r.openRouter.key() != "" }
 
 func (r *Runner) ListHarnesses() []Harness {
 	configured := r.HasOpenRouterKey()
-	list := append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured})
+	list := append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured, History: true})
+	for i := range list {
+		list[i].Source, list[i].Name = "builtin", list[i].Label
+	}
+	plugged := r.pluginHarnesses(r.root)
 	for _, d := range r.registry.List() {
 		if isBuiltinHarness(d.ID()) {
+			continue
+		}
+		if p, ok := d.(*pluginDriver); ok {
+			if harness, found := plugged[p.ID()]; found {
+				list = append(list, harness)
+			}
 			continue
 		}
 		avail := d.Available(r.root)
@@ -169,10 +187,14 @@ func (r *Runner) Start(req Request) (string, error) {
 		}
 	}
 	_, customImage := customDriver.(ImageHarnessDriver)
+	plugged, isPlugin := customDriver.(*pluginDriver)
+	if isPlugin {
+		customImage = plugged.info.Image
+	}
 	if (!cli && !isOpenRouter && customDriver == nil) ||
 		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity" && !customImage) ||
 		(req.ImageStore != nil && (req.Harness != "codex" || req.SaveImage != nil)) ||
-		(req.Model != "" && req.Model != "Default" && !safeModel.MatchString(req.Model)) ||
+		(req.Model != "" && req.Model != "Default" && !validModel(req.Model, isPlugin)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
 	}
@@ -200,6 +222,10 @@ func (r *Runner) Start(req Request) (string, error) {
 		}
 		if strings.Contains(req.Model, key) {
 			return "", &model.Error{Code: model.ErrValidation, Message: "invalid OpenRouter model"}
+		}
+	} else if isPlugin {
+		if err := plugged.prepare(r.root, &req); err != nil {
+			return "", err
 		}
 	} else if customDriver != nil {
 		if !customDriver.Available(r.root) {
@@ -234,7 +260,8 @@ func (r *Runner) Start(req Request) (string, error) {
 	cancel := func() { cancelCause(errRunCancelled) }
 	idle := newIdleWatchdog(idleTimeout, func() { cancelCause(errRunIdle) })
 	req.touch = idle.touch
-	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, idle: idle, target: req.ReviewTarget, done: make(chan struct{})}
+	remove := func(name string) { cancelCause(&providerRemoved{name: name}) }
+	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, remove: remove, idle: idle, target: req.ReviewTarget, done: make(chan struct{})}
 	r.runs[id] = state
 	r.wg.Add(1)
 	go func() {
@@ -263,7 +290,10 @@ func (r *Runner) Start(req Request) (string, error) {
 		}
 		idle.stop()
 		terminal := Event{Kind: "status", Status: "done"}
-		if errors.Is(context.Cause(ctx), errRunIdle) {
+		var removed *providerRemoved
+		if errors.As(context.Cause(ctx), &removed) {
+			terminal.Status, terminal.Text = "failed", removed.Error()
+		} else if errors.Is(context.Cause(ctx), errRunIdle) {
 			// A stalled provider is a failure, not a user cancellation.
 			terminal.Status, terminal.Text = "failed", idleFailure()
 		} else if ctx.Err() != nil {

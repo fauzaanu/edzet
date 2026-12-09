@@ -1,7 +1,7 @@
 import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
 import { errorMessage } from '../api/errors'
 import { callTarget } from '../ai/presence'
-import { imageProviders, providers, type AIChoice, type HarnessId } from '../ai/providers'
+import { imageProviders, onProvidersSynced, providerList, providerById, setProviderList, type AIChoice, type HarnessId } from '../ai/providers'
 import { settleTools } from '../ai/toolActivity'
 import { hooks } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
@@ -43,18 +43,28 @@ type Preference = {
 }
 const storageKey = 'edzet.ai-defaults.v1'
 
+// Any harness id may be saved: a plugin provider's choice is kept while the
+// plugin is off and applies again once it is back.
+const harnessKey = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9._-]{1,120}$/.test(value)
+
+function savedChoices(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => harnessKey(entry[0]) && typeof entry[1] === 'string'))
+}
+
 function readPreference(): Preference {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
     return {
-      provider: providers.find(item => item.id === saved?.provider)?.id ?? '',
-      models: Object.fromEntries(providers.flatMap(({ id }) => typeof saved?.models?.[id] === 'string'
-        ? [[id, saved.models[id]]] : [])),
-      imageProvider: imageProviders.find(item => item.id === saved?.imageProvider)?.id ?? '',
+      provider: harnessKey(saved?.provider) ? saved.provider : '',
+      models: savedChoices(saved?.models),
+      imageProvider: harnessKey(saved?.imageProvider) ? saved.imageProvider : '',
       imageModels: {
+        // The single image model saved before image models were kept per provider.
         openrouter: typeof saved?.imageModel === 'string' ? saved.imageModel : '',
-        ...Object.fromEntries(imageProviders.flatMap(({ id }) => typeof saved?.imageModels?.[id] === 'string'
-          ? [[id, saved.imageModels[id]]] : [])),
+        ...savedChoices(saved?.imageModels),
       },
     }
   } catch {
@@ -80,7 +90,7 @@ class Assistant {
   private detection?: Promise<void>
   defaultProvider = $derived(
     (this.preference.provider && this.available(this.preference.provider) ? this.preference.provider : undefined)
-    ?? providers.find(item => this.available(item.id))?.id
+    ?? providerList.find(item => this.available(item.id))?.id
   )
 
   defaultImageProvider = $derived(
@@ -127,11 +137,34 @@ class Assistant {
     return () => { unsubscribe(); clearInterval(timer) }
   }
 
+  constructor() {
+    // A plugin provider that registers, changes or goes away shows up at once.
+    onProvidersSynced(() => void this.refreshHarnesses())
+  }
+
+  private pendingRefresh = false
+
+  /** Lists the harnesses again, after any detection already running. */
+  refreshHarnesses() {
+    if (this.detection) {
+      this.pendingRefresh = true
+      return this.detection.then(() => {
+        if (!this.pendingRefresh) return
+        this.pendingRefresh = false
+        return this.detect()
+      })
+    }
+    return this.detect()
+  }
+
   detect() {
     if (this.detection) return this.detection
     this.detectionError = ''
     this.detection = Promise.resolve().then(() => ai.ListHarnesses()).then(list => {
       this.harnesses = list ?? []
+      setProviderList(this.harnesses)
+      // Models of a provider whose list may have changed are asked for again.
+      for (const harness of this.harnesses) if (harness.source === 'plugin') delete this.models[harness.id]
     }).catch(error => {
       this.detectionError = errorMessage(error)
     }).finally(() => { this.detection = undefined })
@@ -166,7 +199,9 @@ class Assistant {
   }
 
   imageModelChoices(harness: HarnessId) {
-    const models = harness === 'openrouter' ? (this.models.openrouter ?? []).filter(model => model.image) : this.modelChoices(harness)
+    // A provider that lists image models offers only those; the CLIs offer their chat models.
+    const listed = this.models[harness] ?? []
+    const models = listed.some(model => model.image) ? listed.filter(model => model.image) : this.modelChoices(harness)
     const saved = this.selectedImageModel(harness)
     return saved && !models.some(model => model.id === saved) ? [...models, { id: saved, label: saved }] : models
   }
@@ -214,7 +249,7 @@ class Assistant {
       }
       return id
     }
-    const provider = providers.find(item => item.id === request.harness)
+    const provider = providerById(request.harness)
     if (provider) this.rememberChoice({ harness: provider.id, model: request.model })
     return id
   }

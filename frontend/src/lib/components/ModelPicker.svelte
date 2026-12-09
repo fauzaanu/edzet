@@ -17,7 +17,7 @@
     type ThinkingLevel,
     type WriterPick,
   } from '../ai/modelPicker'
-  import { providers, type HarnessId } from '../ai/providers'
+  import { isLocalProvider, providerById, providers, type HarnessId } from '../ai/providers'
   import { quotaSummary, quotaTone } from '../ai/quota'
   import { assistant } from '../stores/assistant.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
@@ -93,8 +93,14 @@
   const thinkingLevel = $derived(thinkingEntry ? modelPicker.effectiveThinkingLevel(thinkingEntry) : 'low')
 
   /** Short chip names; the tooltip and accessible name carry the provider's full label. */
-  const providerChips: Record<HarnessId, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', openrouter: 'OpenRouter' }
-  const chipOrder: readonly HarnessId[] = ['claude', 'codex', 'antigravity', 'openrouter']
+  const cliChips: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
+  const cliOrder = ['claude', 'codex', 'antigravity']
+  /** The CLIs first, then every other provider in list order. */
+  const chipOrder = $derived([
+    ...cliOrder.filter(id => providers.some(item => item.id === id)),
+    ...providers.map(item => item.id).filter(id => !cliOrder.includes(id)),
+  ])
+  const chipLabel = (id: HarnessId) => cliChips[id] ?? providerLabel(id)
 
   function setFilter(next: PickerFilter) {
     filter = filter === next && next !== 'all' ? 'all' : next
@@ -122,7 +128,8 @@
   function providerState(id: HarnessId): string {
     if (!assistant.harnesses) return 'Checking…'
     if (assistant.available(id)) return 'Ready'
-    return id === 'openrouter' ? 'API key needed' : 'Not installed'
+    if (isLocalProvider(id)) return 'Not installed'
+    return providerById(id)?.status || 'Set up'
   }
 
   function isActiveEntry(entry: ModelEntry | undefined): boolean {
@@ -461,7 +468,7 @@
         <button type="button" class="filter-chip provider" class:dim={!ready} aria-pressed={filter === harness}
           aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
           onclick={() => setFilter(harness)}>
-          <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{providerChips[harness]}</span>
+          <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{chipLabel(harness)}</span>
         </button>
       {/each}
     </div>

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 
 	"edzet/internal/model"
@@ -311,4 +312,40 @@ func (s *PluginService) ReportPluginToolProgress(ctx context.Context, callID, me
 		return err
 	}
 	return s.plugins.ReportToolProgress(callID, message, fraction)
+}
+
+// SyncProviders receives the AI providers that loaded plugins registered with
+// api.ai.registerProvider.
+func (s *PluginService) SyncProviders(ctx context.Context, providers []plugins.Provider) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.plugins.SyncProviders(providers)
+}
+
+// ResolveProviderCall answers a plugins:provider_call event. resultJSON is the
+// operation's JSON result and failure its error message, if it failed.
+func (s *PluginService) ResolveProviderCall(ctx context.Context, callID, resultJSON, failure string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.plugins.ResolveProviderCall(callID, resultJSON, failure)
+}
+
+// ProviderStream passes on a text or thinking delta, or a heartbeat, of a
+// running provider call.
+func (s *PluginService) ProviderStream(ctx context.Context, callID, kind, text string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.plugins.ProviderStream(callID, kind, text)
+}
+
+// ProviderCallTool runs an Edzet tool through the run's own grant.
+func (s *PluginService) ProviderCallTool(ctx context.Context, callID, name, argsJSON string) (plugins.ProviderToolResult, error) {
+	if err := s.check(ctx); err != nil {
+		return plugins.ProviderToolResult{}, err
+	}
+	ok, text, err := s.plugins.ProviderCallTool(ctx, callID, name, json.RawMessage(argsJSON))
+	return plugins.ProviderToolResult{OK: ok, Text: text}, err
 }
