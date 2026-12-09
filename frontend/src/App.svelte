@@ -19,6 +19,7 @@
   import Status from './lib/components/Status.svelte'
   import { htmlDesign } from './lib/htmlDesign/feature.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
+  import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
@@ -35,7 +36,7 @@
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
-  import { kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
+  import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
@@ -59,7 +60,9 @@
   let visibleDocument: string | undefined
   let dragging = $state<PanelId | null>(null)
   let drop = $state<Drop | null>(null)
-  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || (editor.draft && !isSpreadsheet))))
+  // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
+  const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
+  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0))
   // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
@@ -221,7 +224,42 @@
   const openKind = $derived(editor.draft?.document.kind)
   $effect(() => {
     const kind = openKind
+    // Opening another item from the Files sidebar also leaves a plugin tab for that item's mode.
+    void openDocument
     if (kind) untrack(() => { if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind)) })
+  })
+  // A plugin tab opened by the plugin itself comes forward like one the user clicked.
+  $effect(() => {
+    if (isPluginMode(workspaceMode.current)) untrack(() => { pluginsOpen = false })
+  })
+
+  // A document of a plugin's kind opens in that kind's preferred view, until
+  // the writer returns to the editor for that document.
+  const preferredView = $derived(editor.draft ? plugins.preferredViewFor(editor.draft.document.kind) : null)
+  const keptInEditor = new Set<string>()
+  let autoView: { id: string; key: string } | null = null
+  $effect(() => {
+    const id = openDocument
+    const view = preferredView
+    untrack(() => {
+      if (!id) return
+      if (!view) {
+        // A view opened for the last document's kind does not follow into another kind.
+        if (autoView && autoView.id !== id) {
+          if (plugins.activeDocumentViewId === autoView.key) plugins.openDocumentView(null)
+          autoView = null
+        }
+        return
+      }
+      if (autoView?.id === id || keptInEditor.has(id) || !plugins.isVisible(view)) return
+      autoView = { id, key: view.key }
+      plugins.openDocumentView(view.key)
+    })
+  })
+  $effect(() => {
+    const id = openDocument
+    const key = plugins.activeDocumentViewId
+    untrack(() => { if (id && !key && autoView?.id === id) keptInEditor.add(id) })
   })
 
   // Every mode opens straight onto its canvas: the item last opened in it for
@@ -262,6 +300,8 @@
     if (mode === workspaceMode.current) return
     workspaceMode.set(mode)
     pluginsOpen = false
+    // A plugin tab shows its own page and leaves the open item as it is.
+    if (isPluginMode(mode)) return
     triedOpen = ''
     if (editor.draft && !kindInMode(editor.draft.document.kind, mode)) void studio.selectDocument(modeTarget(mode))
   }
@@ -548,8 +588,8 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet}
-    deck={isPresentation} sheet={isSpreadsheet} onmode={changeMode}
+    ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
+    deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
     onreview={() => { panel = 'conflict' }}
     onopen={value => { panel = value }} onexported={file => { exported = file }} />
 
@@ -613,7 +653,10 @@
           {#if item.id === 'canvas'}
             <div class="canvas-column">
               <div class="canvas-stage" inert={pluginsOpen}>
-                <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr">
+                {#if pluginTab}<PluginWorkspacePage tab={pluginTab} />{/if}
+                <!-- The open item stays mounted under a plugin page, so it keeps its state and unsaved edits. -->
+                <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr"
+                  hidden={!!pluginTab} inert={!!pluginTab}>
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -685,10 +728,10 @@
                     {/key}
                   {:else if !studio.loading && !studio.switching && !pendingOpen}
                     <!-- A mode with nothing in it yet: the same shell, one action. -->
-                    <EmptyCanvas mode={workspaceMode.current} oncreated={() => void created()} />
+                    <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
                   {/if}
                 </main>
-                {#if editor.draft && !isPresentation && !isSpreadsheet}<Status />{/if}
+                {#if editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}<Status />{/if}
               </div>
             </div>
           {:else}

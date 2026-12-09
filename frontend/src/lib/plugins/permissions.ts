@@ -31,7 +31,9 @@ const grants: Record<string, string[]> = {
     'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
     'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
     'commands.registerCommand', 'editor.registerBlockRenderer', 'io.registerImporter', 'io.registerPublisher',
-    'search.registerProvider'],
+    'search.registerProvider',
+    // Tabs and pages sit beside Docs, Slides and Sheets, never in place of them.
+    'ui.registerWorkspaceTab', 'ui.registerPage', 'ui.activateTab', 'ui.registerSettingsTab'],
   storage: ['storage.get', 'storage.set', 'storage.patch', 'storage.delete', 'storage.reset',
     'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange',
     'secrets.get', 'secrets.set', 'secrets.delete', 'secrets.has', 'secrets.keys',

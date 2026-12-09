@@ -16,6 +16,7 @@ export type {
     Plugin,
     PluginDetail,
     PluginFile,
+    SettingCondition,
     SettingField,
     SettingOption,
     ThemeSpec,

@@ -139,6 +139,31 @@ type SettingField struct {
 	Min         *float64        `json:"min,omitempty"`
 	Max         *float64        `json:"max,omitempty"`
 	Placeholder string          `json:"placeholder,omitempty"`
+	// Section puts the field under a heading and Group in a fieldset inside it.
+	Section string `json:"section,omitempty"`
+	Group   string `json:"group,omitempty"`
+	// When shows the field only while another field of the schema has a value.
+	When *SettingCondition `json:"when,omitempty"`
+}
+
+// SettingCondition shows a settings field depending on another field's value.
+// Exactly one of Equals, NotEquals and Truthy is set.
+type SettingCondition struct {
+	Key       string `json:"key"`
+	Equals    any    `json:"equals,omitempty"`
+	NotEquals any    `json:"notEquals,omitempty"`
+	Truthy    *bool  `json:"truthy,omitempty"`
+}
+
+// settingScalar reports whether a condition value is a string, number or boolean.
+func settingScalar(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return plainText(v, 200)
+	case bool, float64, int, int64, json.Number:
+		return true
+	}
+	return false
 }
 
 // DocumentKindSpec declares a custom document kind contributed by a plugin.
@@ -493,6 +518,48 @@ func (m *Manifest) validateSettingsSchema() error {
 		}
 		if f.Min != nil && f.Max != nil && *f.Min > *f.Max {
 			return invalid("settingsSchema field %q has min greater than max", f.Key)
+		}
+		f.Section = strings.TrimSpace(f.Section)
+		f.Group = strings.TrimSpace(f.Group)
+		for _, heading := range []string{f.Section, f.Group} {
+			if !plainText(heading, 60) || strings.ContainsAny(heading, "\n\t") {
+				return invalid("settingsSchema field %q section and group must be one line up to 60 characters", f.Key)
+			}
+		}
+	}
+	// A condition names another field of this schema, which may be declared later.
+	for i := range m.SettingsSchema {
+		f := &m.SettingsSchema[i]
+		if f.When == nil {
+			continue
+		}
+		f.When.Key = strings.TrimSpace(f.When.Key)
+		if !seen[f.When.Key] {
+			return invalid("settingsSchema field %q has a when condition on unknown key %q", f.Key, f.When.Key)
+		}
+		if f.When.Key == f.Key {
+			return invalid("settingsSchema field %q cannot depend on itself", f.Key)
+		}
+		for _, other := range m.SettingsSchema {
+			if other.Key == f.When.Key && other.Type == "secret" {
+				return invalid("settingsSchema field %q cannot depend on the secret %q", f.Key, other.Key)
+			}
+		}
+		set := 0
+		for _, value := range []any{f.When.Equals, f.When.NotEquals} {
+			if value == nil {
+				continue
+			}
+			set++
+			if !settingScalar(value) {
+				return invalid("settingsSchema field %q when values must be a string, number or boolean", f.Key)
+			}
+		}
+		if f.When.Truthy != nil {
+			set++
+		}
+		if set != 1 {
+			return invalid("settingsSchema field %q when needs exactly one of equals, notEquals and truthy", f.Key)
 		}
 	}
 	return nil

@@ -41,13 +41,31 @@ func (s *ExportService) ExportDocumentStyled(ctx context.Context, request model.
 	return s.remember(s.exports.ExportStyledWithDialog(ctx, request, s.choose, css))
 }
 
-// ExportDocumentRendered exports with optional publication CSS and pre-rendered
-// HTML supplied by the webview (e.g. from plugin block renderers / markdown hooks).
-func (s *ExportService) ExportDocumentRendered(ctx context.Context, request model.ExportRequest, css *string, renderedHTML string) (model.ExportResult, error) {
+// ExportDocumentRendered exports with optional publication CSS, pre-rendered
+// HTML supplied by the webview (e.g. from plugin block renderers / markdown
+// hooks) and head tags plugins added through the html:head filter. Go
+// sanitizes all three again, so the webview's own sanitizing is not trusted.
+// A non-nil title stands in for the saved one, as the export:before filter set it.
+func (s *ExportService) ExportDocumentRendered(ctx context.Context, request model.ExportRequest, css *string, renderedHTML string, headHTML string, title *string) (model.ExportResult, error) {
 	if err := s.check(ctx); err != nil {
 		return model.ExportResult{}, err
 	}
-	return s.remember(s.exports.ExportRenderedWithDialog(ctx, request, s.choose, css, renderedHTML))
+	return s.remember(s.exports.ExportPreparedWithDialog(ctx, request, s.choose,
+		app.ExportOverrides{CSS: css, RenderedHTML: renderedHTML, HeadHTML: headHTML, Title: title}))
+}
+
+// ExportDocumentMarkdown exports Markdown or DOCX from a Markdown body the
+// webview supplies after plugins filtered it (export:before and
+// markdown:beforeRender). A non-nil title stands in for the saved one. The
+// saved document is not changed.
+func (s *ExportService) ExportDocumentMarkdown(ctx context.Context, request model.ExportRequest, body string, title *string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
+	if request.Format != model.ExportMarkdown && request.Format != model.ExportDOCX {
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "a filtered body applies to Markdown and DOCX exports only"}
+	}
+	return s.remember(s.exports.ExportPreparedWithDialog(ctx, request, s.choose, app.ExportOverrides{Body: &body, Title: title}))
 }
 
 // SaveCustomExport saves base64 content from a plugin export format to the

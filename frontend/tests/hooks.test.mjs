@@ -1,7 +1,7 @@
 // Headless checks for the plugin hook engine. Run with: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Hooks, KNOWN_HOOKS, setUnknownHookSink } from '../src/lib/plugins/hooks.ts'
+import { applyExportBefore, Hooks, KNOWN_HOOKS, setUnknownHookSink } from '../src/lib/plugins/hooks.ts'
 
 const later = (value, ms = 5) => new Promise(resolve => setTimeout(() => resolve(value), ms))
 
@@ -214,7 +214,8 @@ test('registration validates its arguments', () => {
 })
 
 test('Edzet hooks are listed, unknown names warn and still work between plugins', async () => {
-  assert.equal(KNOWN_HOOKS.size, 36)
+  assert.equal(KNOWN_HOOKS.size, 37)
+  assert.ok(KNOWN_HOOKS.has('html:head'))
   const warned = []
   setUnknownHookSink(info => warned.push(info.hook))
   const { hooks } = tracked()
@@ -229,4 +230,30 @@ test('Edzet hooks are listed, unknown names warn and still work between plugins'
   assert.deepEqual(hooks.listForPlugin('alpha'), [
     { name: 'document:opened', kind: 'action', priority: 10 }, { name: 'document:open', kind: 'action', priority: 5 },
     { name: 'html:css', kind: 'filter', priority: 10 }])
+})
+
+test('export:before is a filter that can change or cancel, and still tells action listeners', async () => {
+  const { hooks } = tracked()
+  const initial = { documentId: 'd', format: 'html', title: 'Draft', content: 'Body' }
+  assert.deepEqual(await applyExportBefore(hooks, initial), initial, 'nothing registered leaves the payload as it was')
+
+  const told = []
+  hooks.addAction('export:before', info => { told.push(info.title); info.title = 'changed by an action' }, 10, 'legacy')
+  const stop = hooks.addFilter('export:before', info => ({ ...info, title: info.title + ' (final)', content: info.content + '!' }), 10, 'shaper')
+  const prepared = await applyExportBefore(hooks, initial)
+  assert.deepEqual(prepared, { ...initial, title: 'Draft (final)', content: 'Body!' })
+  assert.deepEqual(told, ['Draft (final)'], 'an action sees the filtered payload and cannot change it')
+  assert.deepEqual(initial, { documentId: 'd', format: 'html', title: 'Draft', content: 'Body' }, 'the caller\'s payload is not mutated')
+
+  for (const cancel of [() => false, () => null, info => ({ ...info, cancel: true }), () => 'nonsense']) {
+    told.length = 0
+    const remove = hooks.addFilter('export:before', cancel, 20, 'guard')
+    assert.equal(await applyExportBefore(hooks, initial), null)
+    assert.deepEqual(told, [], 'a cancelled export is not announced')
+    remove()
+  }
+  stop()
+  // A filter that throws is skipped, so one faulty plugin cannot block exports.
+  hooks.addFilter('export:before', () => { throw new Error('boom') }, 10, 'faulty')
+  assert.deepEqual(await applyExportBefore(hooks, initial), initial)
 })

@@ -136,6 +136,45 @@ func TestStyledAndCustomExports(t *testing.T) {
 		t.Fatalf("override CSS was persisted: %v, %v", saved.HTMLCSS, err)
 	}
 
+	// Rendered HTML and html:head tags from the export pipeline are sanitized again in Go.
+	chosen = filepath.Join(dir, "rendered.html")
+	result, err = service.ExportDocumentRendered(ctx, model.ExportRequest{DocumentID: document.ID, Format: model.ExportHTML}, nil,
+		`<p class="from-plugin">Rendered</p><script>alert(1)</script>`,
+		`<meta name="description" content="Summary"><link rel="canonical" href="https://edzet.com/a"><script>alert(2)</script><meta http-equiv="refresh" content="0">`, nil)
+	if err != nil || result.Path != chosen {
+		t.Fatalf("rendered export: %+v, %v", result, err)
+	}
+	markup, err := os.ReadFile(chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []string{`<p class="from-plugin">Rendered</p>`, `<meta name="description" content="Summary"/>`, `<link rel="canonical" href="https://edzet.com/a"/>`} {
+		if !strings.Contains(string(markup), kept) {
+			t.Fatalf("rendered export lacks %s:\n%s", kept, markup)
+		}
+	}
+	if strings.Contains(string(markup), "alert(") || strings.Contains(string(markup), "refresh") {
+		t.Fatalf("rendered export kept active content:\n%s", markup)
+	}
+
+	// A filtered Markdown body stands in for the saved one, for Markdown and DOCX only.
+	chosen = filepath.Join(dir, "filtered.md")
+	retitled := "  Renamed by\na filter "
+	result, err = service.ExportDocumentMarkdown(ctx, model.ExportRequest{DocumentID: document.ID, Format: model.ExportMarkdown}, "Filtered **body**", &retitled)
+	if err != nil || result.Path != chosen || offered != "Renamed by a filter.md|.md" {
+		t.Fatalf("filtered markdown export: %+v, %v", result, err)
+	}
+	if data, err := os.ReadFile(chosen); err != nil || !strings.Contains(string(data), "Filtered **body**") || strings.Contains(string(data), "Styled") ||
+		!strings.HasPrefix(string(data), "# Renamed by a filter\n") {
+		t.Fatalf("filtered markdown export content: %q, %v", data, err)
+	}
+	if saved, err := workspace.GetDocument(ctx, document.ID); err != nil || saved.Body != "Styled" || saved.Title != "" {
+		t.Fatalf("the filtered body was persisted: %+v, %v", saved, err)
+	}
+	if _, err := service.ExportDocumentMarkdown(ctx, model.ExportRequest{DocumentID: document.ID, Format: model.ExportHTML}, "x", nil); err == nil {
+		t.Fatal("a filtered body must be refused for HTML exports")
+	}
+
 	// A plugin export format saves its own bytes through the native dialog.
 	chosen = filepath.Join(dir, "Report.txt")
 	result, err = service.SaveCustomExport(t.Context(), "Re/port: draft.TXT", base64.StdEncoding.EncodeToString([]byte("ހެލޯ plugin")))

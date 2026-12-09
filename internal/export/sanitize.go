@@ -161,3 +161,123 @@ func isSafeURL(raw string) bool {
 	}
 	return true
 }
+
+// headLinkRels are the link relations a plugin may add to an exported page.
+// None of them loads a stylesheet, a script or a module.
+var headLinkRels = map[string]bool{"canonical": true, "icon": true, "alternate": true, "author": true, "license": true}
+
+// headMetaAttrs and headLinkAttrs are the only attributes kept on each tag.
+var headMetaAttrs = map[string]bool{"name": true, "property": true, "content": true, "charset": true}
+var headLinkAttrs = map[string]bool{"rel": true, "href": true, "hreflang": true, "type": true, "title": true, "sizes": true}
+
+const maxHeadHTML = 16 << 10
+const maxHeadTags = 64
+
+// SanitizeHeadHTML keeps only inert <meta> and <link> tags from markup a
+// plugin adds to an exported page's head through the html:head filter. It is a
+// strict allowlist: scripts, styles, frames, event handlers, http-equiv (which
+// could replace the page's Content-Security-Policy or redirect), <base>, and
+// links that load code or styles are all dropped. Each kept tag is written
+// out again from its parsed attributes, one per line.
+func SanitizeHeadHTML(raw string) string {
+	if strings.TrimSpace(raw) == "" || len(raw) > maxHeadHTML {
+		return ""
+	}
+	headCtx := &html.Node{Type: html.ElementNode, DataAtom: atom.Head, Data: "head"}
+	nodes, err := html.ParseFragment(strings.NewReader(raw), headCtx)
+	if err != nil {
+		return ""
+	}
+	var out bytes.Buffer
+	kept := 0
+	// Only top-level tags count: anything nested inside another element is dropped with it.
+	for _, node := range nodes {
+		if node.Type != html.ElementNode || kept >= maxHeadTags {
+			continue
+		}
+		var clean *html.Node
+		switch node.DataAtom {
+		case atom.Meta:
+			clean = headMeta(node)
+		case atom.Link:
+			clean = headLink(node)
+		}
+		if clean == nil {
+			continue
+		}
+		_ = html.Render(&out, clean)
+		out.WriteByte('\n')
+		kept++
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+func headAttrs(node *html.Node, allowed map[string]bool) (map[string]string, []html.Attribute) {
+	values := map[string]string{}
+	var attrs []html.Attribute
+	for _, a := range node.Attr {
+		key := strings.ToLower(strings.TrimSpace(a.Key))
+		if a.Namespace != "" || !allowed[key] {
+			continue
+		}
+		if _, dup := values[key]; dup || len(a.Val) > 2048 {
+			continue
+		}
+		values[key] = a.Val
+		attrs = append(attrs, html.Attribute{Key: key, Val: a.Val})
+	}
+	return values, attrs
+}
+
+func headMeta(node *html.Node) *html.Node {
+	values, attrs := headAttrs(node, headMetaAttrs)
+	if charset, ok := values["charset"]; ok {
+		// The page is always UTF-8; a different charset could change how it parses.
+		if len(attrs) != 1 || !strings.EqualFold(strings.TrimSpace(charset), "utf-8") {
+			return nil
+		}
+	} else {
+		_, named := values["name"]
+		_, property := values["property"]
+		if _, content := values["content"]; !content || (!named && !property) {
+			return nil
+		}
+		// These names act like http-equiv in some browsers, or override the page's own tags.
+		switch strings.ToLower(strings.TrimSpace(values["name"])) {
+		case "viewport", "referrer", "content-security-policy":
+			return nil
+		}
+	}
+	return &html.Node{Type: html.ElementNode, DataAtom: atom.Meta, Data: "meta", Attr: attrs}
+}
+
+func headLink(node *html.Node) *html.Node {
+	values, attrs := headAttrs(node, headLinkAttrs)
+	rels := strings.Fields(strings.ToLower(values["rel"]))
+	if len(rels) == 0 {
+		return nil
+	}
+	for _, rel := range rels {
+		if !headLinkRels[rel] {
+			return nil
+		}
+	}
+	if !headURL(values["href"]) {
+		return nil
+	}
+	return &html.Node{Type: html.ElementNode, DataAtom: atom.Link, Data: "link", Attr: attrs}
+}
+
+// headURL accepts http, https and mailto links only. Relative URLs are
+// refused too: an exported file has no site to resolve them against.
+func headURL(raw string) bool {
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			continue
+		}
+		b.WriteRune(unicode.ToLower(r))
+	}
+	url := b.String()
+	return strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:")
+}

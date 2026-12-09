@@ -113,7 +113,7 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.match(app, /pickForMode\(modeDocuments, mode, vaultPath \? lastOpened\(vaultPath, mode\) : null\)/)
   assert.match(app, /rememberOpened\(vaultPath, modeForKind\(kind\), id\)/)
   assert.match(app, /void studio\.selectDocument\(modeTarget\(mode\)\)/)
-  assert.match(app, /\{:else if !studio\.loading && !studio\.switching && !pendingOpen\}\s*<!--[^>]*-->\s*<EmptyCanvas mode=\{workspaceMode\.current\}/)
+  assert.match(app, /\{:else if !studio\.loading && !studio\.switching && !pendingOpen\}\s*<!--[^>]*-->\s*<EmptyCanvas mode=\{workspaceMode\.core\}/)
   // The blank canvas has one primary action per state and creates only on a click.
   const empty = read('../src/lib/components/EmptyCanvas.svelte')
   assert.equal(empty.match(/<button /g).length, 2)

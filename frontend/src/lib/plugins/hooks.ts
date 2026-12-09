@@ -29,7 +29,7 @@ export interface HooksOptions {
 export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
   'app:ready', 'vault:open', 'vault:close', 'document:beforeOpen', 'document:open', 'document:change', 'document:close',
   'document:create', 'document:delete', 'document:beforeSave', 'document:afterSave', 'selection:change', 'editor:paste',
-  'editor:drop', 'markdown:beforeRender', 'markdown:afterRender', 'html:css', 'export:before', 'export:after',
+  'editor:drop', 'markdown:beforeRender', 'markdown:afterRender', 'html:css', 'html:head', 'export:before', 'export:after',
   'media:beforeImport', 'media:afterImport', 'theme:change', 'ai:prompt', 'ai:response', 'ai:runStart', 'ai:toolCall',
   'ai:chatResponse', 'ai:runEnd',
   // Fired from the typed changes of workspace:changed, for any document of the open vault, open or not.
@@ -290,4 +290,18 @@ export class Hooks {
       // An error handler must not break the dispatch either.
     }
   }
+}
+
+/**
+ * Runs export:before for one export. It is a filter: a callback may return
+ * the payload changed, or false, null or { cancel: true } to stop the export.
+ * Callbacks added with addAction are told too, as they were before
+ * export:before became a filter; they cannot change or stop anything.
+ * Resolves to null when the export was cancelled.
+ */
+export async function applyExportBefore<T extends object>(hooks: Hooks, initial: T): Promise<(T & { cancel?: boolean }) | null> {
+  const filtered = await hooks.applyFilters<(T & { cancel?: boolean }) | false | null>('export:before', { ...initial })
+  if (!filtered || typeof filtered !== 'object' || filtered.cancel) return null
+  if (hooks.hasAction('export:before')) await hooks.doAction('export:before', { ...filtered })
+  return filtered
 }

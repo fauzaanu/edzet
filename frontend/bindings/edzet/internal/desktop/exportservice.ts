@@ -14,11 +14,24 @@ export function ExportDocument(request: model$0.ExportRequest): $CancellableProm
 }
 
 /**
- * ExportDocumentRendered exports with optional publication CSS and pre-rendered
- * HTML supplied by the webview (e.g. from plugin block renderers / markdown hooks).
+ * ExportDocumentMarkdown exports Markdown or DOCX from a Markdown body the
+ * webview supplies after plugins filtered it (export:before and
+ * markdown:beforeRender). A non-nil title stands in for the saved one. The
+ * saved document is not changed.
  */
-export function ExportDocumentRendered(request: model$0.ExportRequest, css: string | null, renderedHTML: string): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(2188750239, request, css, renderedHTML);
+export function ExportDocumentMarkdown(request: model$0.ExportRequest, body: string, title: string | null): $CancellablePromise<model$0.ExportResult> {
+    return $Call.ByID(898103231, request, body, title);
+}
+
+/**
+ * ExportDocumentRendered exports with optional publication CSS, pre-rendered
+ * HTML supplied by the webview (e.g. from plugin block renderers / markdown
+ * hooks) and head tags plugins added through the html:head filter. Go
+ * sanitizes all three again, so the webview's own sanitizing is not trusted.
+ * A non-nil title stands in for the saved one, as the export:before filter set it.
+ */
+export function ExportDocumentRendered(request: model$0.ExportRequest, css: string | null, renderedHTML: string, headHTML: string, title: string | null): $CancellablePromise<model$0.ExportResult> {
+    return $Call.ByID(2188750239, request, css, renderedHTML, headHTML, title);
 }
 
 /**

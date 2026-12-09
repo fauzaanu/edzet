@@ -3,12 +3,12 @@
     BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick, type Snippet } from 'svelte'
   import { errorMessage } from '../api/errors'
   import {
     inspectPlugin, pinPluginRef, pluginService, previewPluginUpdate, readPluginFile, revealPluginSecret, setVaultPluginEnabled, SourceKind,
     writePluginFile,
-    type PluginDetail, type PluginInfo, type SettingField, type SettingsScope, type UpdatePreview,
+    type PluginDetail, type PluginInfo, type SettingField, type UpdatePreview,
   } from '../api/plugins'
   import { t } from '../i18n.svelte'
   import { hooks, hookState } from '../plugins/core.svelte'
@@ -17,6 +17,7 @@
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Modal from './Modal.svelte'
+  import PluginSettingsHost, { secretSaved, type SettingControl } from './PluginSettingsHost.svelte'
   import PluginTrustModal, { type TrustAction } from './PluginTrustModal.svelte'
 
   type Tab = 'installed' | 'starters' | 'tools'
@@ -352,9 +353,8 @@
   let fileText = $state('')
   let fileOriginal = $state('')
   let fileLoading = $state(false)
-  let settingsScope = $state<SettingsScope>('global')
-  let settingsValues = $state<Record<string, unknown>>({})
-  let resetArmed = $state(false)
+  /** Whether the plugin has saved settings, which earn it a Settings tab even without a schema. */
+  let storedSettings = $state(false)
   let pinDraft = $state('')
   const inspecting = $derived(plugins.list.find(plugin => plugin.id === inspectingId) ?? null)
   const inventory = $derived.by(() => {
@@ -365,7 +365,8 @@
     (inspecting.source === SourceKind.SourceCustom || inspecting.source === SourceKind.SourceLocal) && !inspecting.vaultScope)
   const inspectTabs = $derived([
     { id: 'overview', label: 'Overview' },
-    ...(inspecting?.settingsSchema?.length || Object.keys(settingsValues).length ? [{ id: 'settings', label: 'Settings' }] : []),
+    ...(inspecting?.settingsSchema?.length || storedSettings || plugins.settingsTabs.some(tab => tab.pluginId === inspecting?.id)
+      ? [{ id: 'settings', label: 'Settings' }] : []),
     { id: 'files', label: 'Files' },
     { id: 'logs', label: 'Logs' },
   ] as { id: InspectTab; label: string }[])
@@ -376,10 +377,8 @@
     inspectError = ''
     detail = null
     filePath = fileText = fileOriginal = ''
-    settingsScope = 'global'
-    settingsValues = {}
+    storedSettings = false
     forgetSecrets()
-    resetArmed = false
     pinDraft = plugin.pinnedRef ?? ''
     void loadSettings()
     try {
@@ -438,9 +437,6 @@
   /** The value a reveal fetched, so hiding it again does not save it. */
   let secretRevealed = $state<Record<string, string>>({})
   let secretVisible = $state<Record<string, boolean>>({})
-  const secretSaved = (value: unknown) =>
-    typeof value === 'object' && value !== null && (value as Record<string, unknown>).__secretSet === true
-
   function forgetSecrets() {
     secretText = {}
     secretRevealed = {}
@@ -469,11 +465,11 @@
     secretVisible[key] = true
   }
 
-  async function saveSecret(field: SettingField) {
-    const value = secretText[field.key] ?? ''
-    if (!value || value === secretRevealed[field.key]) return
-    await setting(field, value)
-    if (!inspectError) forgetSecret(field.key)
+  async function saveSecret(item: SettingControl) {
+    const key = item.field.key
+    const value = secretText[key] ?? ''
+    if (!value || value === secretRevealed[key]) return
+    if (await item.save(value)) forgetSecret(key)
   }
 
   function forgetSecret(key: string) {
@@ -482,9 +478,8 @@
     secretVisible[key] = false
   }
 
-  async function clearSecret(field: SettingField) {
-    await setting(field, null)
-    if (!inspectError) forgetSecret(field.key)
+  async function clearSecret(item: SettingControl) {
+    if (await item.save(null)) forgetSecret(item.field.key)
   }
 
   async function loadSettings() {
@@ -492,32 +487,7 @@
     if (!id) return
     try {
       const values = await plugins.getSettings(id)
-      if (id === inspectingId) settingsValues = values
-    } catch (cause) {
-      inspectError = errorMessage(cause)
-    }
-  }
-
-  async function setting(field: SettingField, value: unknown) {
-    const id = inspectingId
-    if (!id) return
-    inspectError = ''
-    try {
-      await plugins.updateSettings(id, { [field.key]: value }, settingsScope)
-      await loadSettings()
-    } catch (cause) {
-      inspectError = errorMessage(cause)
-    }
-  }
-
-  async function resetSettings() {
-    if (!resetArmed) { resetArmed = true; return }
-    resetArmed = false
-    const id = inspectingId
-    try {
-      await plugins.resetSettings(id, settingsScope)
-      forgetSecrets()
-      await loadSettings()
+      if (id === inspectingId) storedSettings = Object.keys(values).length > 0
     } catch (cause) {
       inspectError = errorMessage(cause)
     }
@@ -999,71 +969,36 @@
         {/if}
 
       {:else if inspectTab === 'settings'}
-        <div class="settings">
-          {#if studio.folder}
-            <label class="inline-field">
-              <span>Save to</span>
-              <select bind:value={settingsScope} onchange={() => void loadSettings()}>
-                <option value="global">All vaults</option>
-                <option value="vault">This vault</option>
-              </select>
-            </label>
-          {/if}
-          {#each plugin.settingsSchema ?? [] as field (field.key)}
-            {@const value = settingsValues[field.key]}
-            <div class="setting">
-              <label for={'setting-' + field.key}>{field.label || field.key}</label>
-              {#if field.type === 'boolean'}
-                <input id={'setting-' + field.key} type="checkbox" checked={value === true} onchange={event => void setting(field, event.currentTarget.checked)} />
-              {:else if field.type === 'number'}
-                <input id={'setting-' + field.key} type="number" value={typeof value === 'number' ? value : ''} min={field.min ?? undefined} max={field.max ?? undefined}
-                  onchange={event => { const n = event.currentTarget.valueAsNumber; void setting(field, Number.isFinite(n) ? n : null) }} />
-              {:else if field.type === 'select'}
-                <select id={'setting-' + field.key} value={typeof value === 'string' ? value : ''} onchange={event => void setting(field, event.currentTarget.value)}>
-                  {#each field.options ?? [] as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
-                </select>
-              {:else if field.type === 'color'}
-                <input id={'setting-' + field.key} type="color" value={typeof value === 'string' ? value : '#000000'} onchange={event => void setting(field, event.currentTarget.value)} />
-              {:else if field.type === 'secret'}
-                {@const saved = secretSaved(value)}
-                {@const shown = !!secretVisible[field.key]}
-                <div class="secret">
-                  <input id={'setting-' + field.key} type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
-                    spellcheck="false" value={secretText[field.key] ?? ''}
-                    placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
-                    oninput={event => { secretText[field.key] = event.currentTarget.value }}
-                    onchange={() => void saveSecret(field)} />
-                  <button class="ghost sm" type="button" aria-pressed={shown} title={shown ? 'Hide the value' : 'Show the value'}
-                    aria-label={(shown ? 'Hide ' : 'Show ') + (field.label || field.key)}
-                    disabled={!saved && !secretText[field.key]} onclick={() => void toggleSecret(field, saved)}>
-                    {#if shown}<EyeOff size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
-                  </button>
-                  {#if saved}
-                    <button class="ghost sm" type="button" title="Delete this secret from secure storage" onclick={() => void clearSecret(field)}>Clear</button>
-                  {/if}
-                </div>
-                <p class="quiet">{saved ? 'Saved in your system’s secure storage, not in the settings file.'
-                  : 'Kept in your system’s secure storage, not in the settings file.'}</p>
-              {:else if field.type === 'multiline'}
-                <textarea id={'setting-' + field.key} dir="auto" rows="4" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
-                  onchange={event => void setting(field, event.currentTarget.value)}></textarea>
-              {:else}
-                <input id={'setting-' + field.key} type="text" dir="auto" value={typeof value === 'string' ? value : ''} placeholder={field.placeholder}
-                  onchange={event => void setting(field, event.currentTarget.value)} />
+        <!-- The host lays out sections, groups and conditions; a saved secret can be shown only here, in Plugins. -->
+        {#snippet settingControl(item: SettingControl, builtin: Snippet<[SettingControl]>)}
+          {@const field = item.field}
+          {#if field.type === 'secret'}
+            {@const saved = secretSaved(item.value)}
+            {@const shown = !!secretVisible[field.key]}
+            <div class="secret">
+              <input id={item.id} type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
+                spellcheck="false" value={secretText[field.key] ?? ''}
+                placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
+                oninput={event => { secretText[field.key] = event.currentTarget.value }}
+                onchange={() => void saveSecret(item)} />
+              <button class="ghost sm" type="button" aria-pressed={shown} title={shown ? 'Hide the value' : 'Show the value'}
+                aria-label={(shown ? 'Hide ' : 'Show ') + (field.label || field.key)}
+                disabled={!saved && !secretText[field.key]} onclick={() => void toggleSecret(field, saved)}>
+                {#if shown}<EyeOff size={14} strokeWidth={1.75} />{:else}<Eye size={14} strokeWidth={1.75} />{/if}
+              </button>
+              {#if saved}
+                <button class="ghost sm" type="button" title="Delete this secret from secure storage" onclick={() => void clearSecret(item)}>Clear</button>
               {/if}
-              {#if field.description}<p class="quiet" dir="auto">{field.description}</p>{/if}
             </div>
-          {/each}
-          {#if !plugin.settingsSchema?.length}
-            <pre class="code" dir="ltr">{JSON.stringify(settingsValues, null, 2)}</pre>
+            <p class="quiet">{saved ? 'Saved in your system’s secure storage, not in the settings file.'
+              : 'Kept in your system’s secure storage, not in the settings file.'}</p>
+          {:else}
+            {@render builtin(item)}
           {/if}
-          <div>
-            <button class="ghost sm danger" class:confirm={resetArmed} type="button" title="Clear the plugin's saved settings for this scope"
-              onclick={() => void resetSettings()}>
-              <Trash2 size={13} strokeWidth={1.75} />{resetArmed ? 'Confirm reset' : 'Reset Data'}
-            </button>
-          </div>
-        </div>
+        {/snippet}
+        {#key plugin.id}
+          <PluginSettingsHost {plugin} control={settingControl} onerror={message => { inspectError = message }} />
+        {/key}
 
       {:else if inspectTab === 'files'}
         <div class="files">
@@ -1497,11 +1432,6 @@
   .inline-field :is(select, input) { block-size: var(--h-control); }
   .sub { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
   .quiet { color: var(--quiet); font-size: var(--fs-13); }
-  .settings { display: grid; gap: 12px; }
-  .setting { display: grid; gap: 4px; font-size: var(--fs-13); }
-  .setting label { color: var(--muted); font-weight: 500; }
-  .settings .danger { color: var(--danger); }
-  .settings .confirm { background: var(--danger-tint); }
   .files { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; min-block-size: 280px; }
   .file-list { margin: 0; padding: 0; list-style: none; overflow: auto; max-block-size: 380px; }
   .file-list button { inline-size: 100%; justify-content: flex-start; font-family: var(--mono-font); font-size: 12px; color: var(--muted); }

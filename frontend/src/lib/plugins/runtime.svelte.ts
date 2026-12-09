@@ -5,19 +5,21 @@ import { errorMessage } from '../api/errors'
 import {
   base64ToBytes, bytesToBase64, getSafeMode, markBootHealthy, netCancel, netRequest, netSocketClose, netSocketOpen, netSocketSend,
   netStream, onPluginsChanged, onPluginToolCall, pluginHost, PluginNetError, pluginService, setSafeMode,
-  type NetWireRequest, type PluginInfo, type PluginToolCall, type SafeModeStatus,
+  type NetWireRequest, type PluginInfo, type PluginToolCall, type SafeModeStatus, type SettingField,
 } from '../api/plugins'
-import { DocumentKind, record, RevisionSource, workspace } from '../api/workspace'
+import { DocumentKind, library, record, RevisionSource, workspace, type Document } from '../api/workspace'
+import { writing } from '../api/writing'
 import { commands as builtinSlashCommands } from '../editor/commands'
 import { measureDocument } from '../editor/stats'
 import { encodeMediaPath } from '../media'
 import { editor } from '../stores/editor.svelte'
 import { layout, type PluginPanelId } from '../stores/layout.svelte'
+import { modeForKind, workspaceMode, type PluginWorkspaceMode } from '../stores/mode.svelte'
 import { settings as appSettings } from '../stores/settings.svelte'
 import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
 import { editorBridge, type EditorBlock, type EditorSelection } from './editorBridge'
-import { setUnknownHookSink } from './hooks'
+import { applyExportBefore, setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { JobScheduler, type RunningJob } from './jobs'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
@@ -31,6 +33,7 @@ import type {
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
   QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
+  SettingsTabContext, SettingsTabDefinition, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
 } from './types'
 
 export type PluginState = 'loading' | 'active' | 'failed'
@@ -86,6 +89,90 @@ export interface MessageActionEntry extends Owned {
 export interface ImporterEntry extends Owned { label: string; extensions: string[]; import: ImporterDefinition['import'] }
 export interface PublisherEntry extends Owned { label: string; icon: string; publish: PublisherDefinition['publish'] }
 export interface DocumentKindEntry extends Owned { spec: DocumentKindDefinition }
+/** A Document subtype and the plugin it belongs to, whether declared in a manifest or registered. */
+export interface DocumentKindInfo { pluginId: string; spec: DocumentKindDefinition }
+/** A workspace tab (slot) or page (no slot). Its key is the workspace mode it shows in. */
+export interface WorkspaceTabEntry extends Owned {
+  mode: PluginWorkspaceMode; id: string; label: string; title: string; icon: string; slot: boolean
+  render: WorkspaceTabDefinition['render']
+}
+export interface SettingsTabEntry extends Owned { id: string; title: string; icon: string; render: SettingsTabDefinition['render'] }
+
+export interface SettingsGroup { title: string; fields: SettingField[] }
+export interface SettingsSection { title: string; groups: SettingsGroup[] }
+
+const present = (value: unknown) => value !== undefined && value !== null
+
+/**
+ * Whether a settings field shows for these values. A field with a `when`
+ * shows while the field it names has the wanted value, and only while that
+ * field shows too.
+ */
+export function settingVisible(field: SettingField, values: Record<string, unknown>, schema: readonly SettingField[] = [],
+  depth = 0): boolean {
+  const when = field.when
+  if (!when?.key) return true
+  const value = values[when.key]
+  const holds = present(when.truthy) ? !!value === when.truthy
+    : present(when.equals) ? value === when.equals
+    : present(when.notEquals) ? value !== when.notEquals : true
+  if (!holds) return false
+  const controller = schema.find(item => item.key === when.key)
+  // A chain of conditions is followed a few steps; a loop simply ends it.
+  return !controller || depth > 8 || settingVisible(controller, values, schema, depth + 1)
+}
+
+/**
+ * A settings schema as sections of groups, keeping the declared order and
+ * leaving out the fields whose `when` hides them. Fields without a section
+ * or a group come under an empty title.
+ */
+export function settingsLayout(schema: readonly SettingField[] | null | undefined, values: Record<string, unknown>): SettingsSection[] {
+  const sections: SettingsSection[] = []
+  for (const field of schema ?? []) {
+    if (!settingVisible(field, values, schema ?? [])) continue
+    const title = field.section ?? ''
+    let section = sections.find(item => item.title === title)
+    if (!section) sections.push(section = { title, groups: [] })
+    const name = field.group ?? ''
+    let group = section.groups.find(item => item.title === name)
+    if (!group) section.groups.push(group = { title: name, fields: [] })
+    group.fields.push(field)
+  }
+  return sections
+}
+
+/** Frontmatter keys Edzet owns, which a kind's frontmatterDefaults never set. */
+const reservedFrontmatter = new Set(['edzet', 'fuse', 'dives', 'id', 'title', 'kind', 'direction', 'version', 'created', 'updated',
+  'createdat', 'updatedat', 'meta', 'html_css', 'htmlcss', 'style_id', 'styleid', 'position', 'folder', 'project'])
+const builtinKinds = new Set<string>([...Object.values(DocumentKind), 'presentation', 'spreadsheet'])
+
+/** What a kind's frontmatterDefaults add to a new document: its meta map and an optional direction. */
+export function kindFrontmatter(defaults: Record<string, unknown> | null | undefined) {
+  const meta: Record<string, unknown> = {}
+  let direction: 'rtl' | 'ltr' | 'auto' | undefined
+  for (const [key, value] of Object.entries(defaults ?? {})) {
+    if (key === 'direction' && (value === 'rtl' || value === 'ltr' || value === 'auto')) direction = value
+    if (reservedFrontmatter.has(key.toLowerCase()) || value === undefined || value === null) continue
+    meta[key] = value
+  }
+  return { meta, direction }
+}
+
+interface TemplateLike { id: string; name: string; content: unknown }
+
+/** The body of the template a kind names: by id, as one of the plugin's own templates, or by name. */
+export function kindTemplateBody(templates: readonly TemplateLike[], pluginId: string, name: string | undefined): string {
+  if (!name) return ''
+  const found = templates.find(item => item.id === name) ?? templates.find(item => item.id === 'plugin:' + pluginId + ':' + name) ??
+    templates.find(item => item.name === name)
+  let content: unknown = found?.content
+  if (typeof content === 'string') {
+    try { content = JSON.parse(content) } catch { return '' }
+  }
+  const body = (content as { body?: unknown } | null | undefined)?.body
+  return typeof body === 'string' ? body : ''
+}
 
 export interface ActiveModal {
   pluginId: string; title: string; size: 'small' | 'medium' | 'large'; render: ModalDefinition['render']; close: () => void
@@ -494,6 +581,8 @@ class PluginRuntime {
   importers = $state.raw<ImporterEntry[]>([])
   publishers = $state.raw<PublisherEntry[]>([])
   documentKinds = $state.raw<DocumentKindEntry[]>([])
+  workspaceTabs = $state.raw<WorkspaceTabEntry[]>([])
+  settingsTabs = $state.raw<SettingsTabEntry[]>([])
   /** Providers that add matches to the command palette. */
   searchProviders = $state.raw<SearchProviderEntry[]>([])
   activeDocumentViewId = $state<string | null>(null)
@@ -893,6 +982,10 @@ class PluginRuntime {
     this.importers = others(this.importers)
     this.publishers = others(this.publishers)
     this.documentKinds = others(this.documentKinds)
+    this.workspaceTabs = others(this.workspaceTabs)
+    this.settingsTabs = others(this.settingsTabs)
+    // A tab in view gives way to Docs here, even if the plugin's own disposer failed.
+    workspaceMode.removePlugin(id)
     this.searchProviders = others(this.searchProviders)
     instance.settingsListeners.clear()
     if (this.activeDocumentViewId?.startsWith(id + ':')) this.activeDocumentViewId = null
@@ -1007,6 +1100,7 @@ class PluginRuntime {
       contextMenuItems: own(this.contextMenuItems), sidebarBadges: own(this.sidebarBadges),
       blockRenderers: own(this.blockRenderers), inputRules: own(this.inputRules), importers: own(this.importers),
       publishers: own(this.publishers), documentKinds: own(this.documentKinds),
+      workspaceTabs: own(this.workspaceTabs), settingsTabs: own(this.settingsTabs),
     }
   }
 
@@ -1263,6 +1357,117 @@ class PluginRuntime {
     this.activeDocumentViewId = key && this.documentViews.some(view => view.key === key) ? key : null
   }
 
+  // ---- Workspace tabs, pages and settings pages. ----
+
+  /**
+   * Fills a plugin page and returns the function that empties it again. The
+   * plugin's cleanup runs, its signal aborts and the container is emptied
+   * when that function is called, or at once when the plugin stops.
+   */
+  private mountPage(pluginId: string, label: string, container: HTMLElement,
+    run: (signal: AbortSignal) => unknown, onError?: (cause: unknown) => void): () => void {
+    const instance = this.instances.get(pluginId)
+    if (!instance?.active) return () => undefined
+    const abort = new AbortController()
+    let cleanup: RenderCleanup | undefined
+    try {
+      cleanup = this.render(pluginId, label, () => run(abort.signal))
+      cleanup?.ready?.catch(cause => onError?.(cause))
+    } catch (cause) {
+      onError?.(cause)
+    }
+    return this.track(instance, () => {
+      abort.abort()
+      try {
+        cleanup?.()
+      } catch (cause) {
+        console.error('[plugin ' + pluginId + '] ' + label + ' cleanup failed', cause)
+        this.log(pluginId, 'error', label, message(cause))
+      }
+      container.replaceChildren()
+    })
+  }
+
+  /** Mounts a workspace tab or page. It needs no open document. */
+  mountWorkspacePage(entry: WorkspaceTabEntry, container: HTMLElement, onError?: (cause: unknown) => void) {
+    return this.mountPage(entry.pluginId, (entry.slot ? 'tab ' : 'page ') + entry.label, container,
+      signal => entry.render(container, { vaultName: studio.folder?.name ?? '', signal }), onError)
+  }
+
+  /** Mounts a plugin's own settings page, which reads and saves through the plugin's own permissions. */
+  mountSettingsTab(entry: SettingsTabEntry, container: HTMLElement, onError?: (cause: unknown) => void) {
+    const api = this.apis.get(entry.pluginId)
+    if (!api) return () => undefined
+    return this.mountPage(entry.pluginId, 'settings ' + entry.title, container, signal => {
+      const context: SettingsTabContext = {
+        getSettings: () => api.settings.getAll(),
+        setSetting: (key, value, scope) => api.settings.set(key, value, scope ? { scope } : undefined),
+        getSecret: key => api.secrets.get(key),
+        setSecret: (key, value) => api.secrets.set(key, value),
+        deleteSecret: key => api.secrets.delete(key),
+        signal,
+      }
+      return entry.render(container, context)
+    }, onError)
+  }
+
+  // ---- Document subtypes. ----
+
+  /**
+   * Every Document subtype of the enabled plugins: registered at runtime, then
+   * declared in a manifest. A subtype is still a Markdown document in Docs, so
+   * ids of Edzet's own kinds, presentations and spreadsheets are left out.
+   */
+  get documentKindList(): DocumentKindInfo[] {
+    const found: DocumentKindInfo[] = this.documentKinds.map(entry => ({ pluginId: entry.pluginId, spec: entry.spec }))
+    for (const plugin of this.list) {
+      if (!plugin.enabled || plugin.error) continue
+      for (const spec of plugin.documentKinds ?? []) found.push({ pluginId: plugin.id, spec: { ...spec } as DocumentKindDefinition })
+    }
+    return found.filter((info, index) => !builtinKinds.has(info.spec.id) && modeForKind(info.spec.id) === 'documents' &&
+      found.findIndex(other => other.spec.id === info.spec.id) === index)
+  }
+
+  documentKindFor(kind: string | undefined): DocumentKindInfo | null {
+    return kind ? this.documentKindList.find(info => info.spec.id === kind) ?? null : null
+  }
+
+  /** The document view a kind asks to open with, while it is registered. */
+  preferredViewFor(kind: string | undefined): DocumentViewEntry | null {
+    const info = this.documentKindFor(kind)
+    const wanted = info?.spec.preferredView
+    if (!info || !wanted) return null
+    return this.documentViews.find(view => view.key === info.pluginId + ':view:' + wanted) ??
+      this.documentViews.find(view => view.key === wanted) ?? null
+  }
+
+  /**
+   * Creates a document of a plugin's kind from the Files sidebar: an ordinary
+   * Markdown document that starts from the kind's default template and
+   * carries its frontmatter defaults under meta.<plugin id>.
+   */
+  async createDocumentOfKind(kindId: string, input: { projectId: string; folderId: string | null; title: string; position: number }): Promise<Document> {
+    const info = this.documentKindFor(kindId)
+    if (!info) throw new Error('The document kind ' + kindId + ' is not available.')
+    let body = ''
+    if (info.spec.defaultTemplate) {
+      try {
+        body = kindTemplateBody((await library.ListTemplates(input.projectId)) ?? [], info.pluginId, info.spec.defaultTemplate)
+      } catch (cause) {
+        this.log(info.pluginId, 'warn', 'kind ' + kindId, 'The default template could not be read: ' + message(cause))
+      }
+    }
+    const { meta, direction } = kindFrontmatter(info.spec.frontmatterDefaults)
+    let created = await writing.CreateDocument({ ...record(), projectId: input.projectId, folderId: input.folderId, title: input.title,
+      body, position: input.position, kind: kindId as DocumentKind, customTypeId: null, styleId: null,
+      ...(direction && { direction: direction as Document['direction'] }) })
+    if (Object.keys(meta).length) {
+      await writing.SetDocumentMeta(created.id, info.pluginId, meta)
+      created = await writing.GetDocument(created.id)
+    }
+    return created
+  }
+
   async testTool(pluginId: string, toolName: string, args: Record<string, unknown> = {}): Promise<ToolTestResult> {
     const started = performance.now()
     const done = (ok: boolean, output: string, error: string) =>
@@ -1477,13 +1682,17 @@ class PluginRuntime {
    * The caller fires export:after.
    */
   async runExportFormat(entry: ExportFormatEntry) {
-    const document = activeDocument()
+    let document = activeDocument()
     if (!document) return null
     let output: ExportOutput
     try {
-      if (hooks.hasAction('export:before')) {
-        await hooks.doAction('export:before', { documentId: document.id, format: entry.key, ext: entry.ext })
-      }
+      // export:before is a filter, as it is for the built-in formats: it may
+      // change the title or the content this format receives, or cancel.
+      const initial = { documentId: document.id, format: entry.key, ext: entry.ext, title: document.title, content: document.body }
+      const prepared = await applyExportBefore(hooks, initial)
+      if (!prepared) return null
+      if (typeof prepared.title === 'string') document = { ...document, title: prepared.title }
+      if (typeof prepared.content === 'string') document = { ...document, body: prepared.content }
       output = await entry.run(document)
     } catch (cause) {
       this.note(entry.pluginId, entry.label + ': ' + message(cause))
@@ -1557,6 +1766,24 @@ class PluginRuntime {
     const key = (kind: string, name: string) => id + ':' + kind + ':' + name
     const add = <T extends Owned>(read: () => T[], write: (next: T[]) => void, entry: T) => this.register(instance, read, write, entry)
     const optional = <T>(value: T | undefined, what: string) => value === undefined ? undefined : requireFunction(value, what)
+    const tabMode = (localId: string, slot: boolean): PluginWorkspaceMode => `plugin:${id}:${slot ? 'tab' : 'page'}:${localId}`
+    /** Registers a workspace tab (slot) or page with the runtime and the top bar. */
+    const addPage = (def: WorkspaceTabDefinition | WorkspacePageDefinition, label: string, slot: boolean) => {
+      const localId = requireId(def?.id, slot ? 'A workspace tab' : 'A page')
+      const mode = tabMode(localId, slot)
+      const entry: WorkspaceTabEntry = { key: mode, pluginId: id, mode, id: localId, label, slot,
+        title: optionalText(def.title, 120) || label, icon: optionalText(def.icon, 40), render: requireFunction(def.render, 'render') }
+      const remove = this.register(instance, () => this.workspaceTabs, next => { this.workspaceTabs = next }, entry)
+      let unregister: () => void
+      try {
+        unregister = workspaceMode.registerTab({ id: mode, pluginId: id, label, title: entry.title, icon: entry.icon, slot,
+          openOnLoad: slot && (def as WorkspaceTabDefinition).openOnLoad === true })
+      } catch (cause) {
+        remove()
+        throw cause
+      }
+      return { entry, dispose: this.track(instance, () => { unregister(); remove() }) }
+    }
     instance.jobs?.dispose()
     const scheduler = instance.jobs = new JobScheduler({
       warn: text => {
@@ -1871,6 +2098,27 @@ class PluginRuntime {
             dispose: () => { close(); remove() },
           }
         },
+        registerWorkspaceTab: (tab: WorkspaceTabDefinition): WorkspaceTabHandle => {
+          const { entry, dispose } = addPage(tab, requireLabel(tab?.label, 'A workspace tab label'), true)
+          return { activate: () => { if (instance.active && this.workspaceTabs.includes(entry)) workspaceMode.set(entry.mode) }, dispose }
+        },
+        registerPage: (page: WorkspacePageDefinition): WorkspacePageHandle => {
+          const { entry, dispose } = addPage(page, requireText(page?.title, 'A page title', 60), false)
+          return {
+            open: () => { if (instance.active && this.workspaceTabs.includes(entry)) workspaceMode.set(entry.mode) },
+            close: () => workspaceMode.closePage(entry.mode),
+            dispose,
+          }
+        },
+        activateTab: (tabId: string) => {
+          const mode = tabMode(requireId(tabId, 'A workspace tab'), true)
+          if (!this.workspaceTabs.some(entry => entry.key === mode)) throw new Error('The workspace tab ' + tabId + ' is not registered.')
+          workspaceMode.set(mode)
+        },
+        registerSettingsTab: (tab: SettingsTabDefinition) => add(() => this.settingsTabs, next => { this.settingsTabs = next }, {
+          key: key('settings', requireId(tab?.id, 'A settings tab')), pluginId: id, id: tab.id,
+          title: requireText(tab.title, 'A settings tab title', 40), icon: optionalText(tab.icon, 40),
+          render: requireFunction(tab.render, 'render') }),
         registerSelectionAction: (action: SelectionAction) => {
           const entry: SelectionActionEntry = { key: key('selection', requireId(action?.id, 'A selection action')), pluginId: id,
             label: requireLabel(action.label, 'A selection action label'), title: optionalText(action.title, 120),
@@ -2385,10 +2633,25 @@ class PluginRuntime {
         createDocument: async (input: { title: string; body?: string; folderId?: string | null; kind?: string }) => {
           const projectId = requireProject()
           const folderId = typeof input?.folderId === 'string' && input.folderId ? input.folderId : null
-          const created = await pluginHost.CreateDocument(token, { ...record(), projectId, folderId,
-            title: requireText(input?.title, 'A document title', 300), body: typeof input.body === 'string' ? input.body : '',
+          const title = requireText(input?.title, 'A document title', 300)
+          let body = typeof input.body === 'string' ? input.body : ''
+          // A document of a plugin's kind starts from that kind's defaults.
+          const kind = this.documentKindFor(input.kind)
+          const defaults = kindFrontmatter(kind?.spec.frontmatterDefaults)
+          if (kind?.spec.defaultTemplate && !body) {
+            try {
+              body = kindTemplateBody((await pluginHost.ListTemplates(token, projectId)) ?? [], kind.pluginId, kind.spec.defaultTemplate)
+            } catch { /* The document starts empty. */ }
+            live()
+          }
+          const created = await pluginHost.CreateDocument(token, { ...record(), projectId, folderId, title, body,
             position: position(folderId), kind: (input.kind || DocumentKind.DocumentNote) as DocumentKind,
-            customTypeId: null, styleId: null })
+            customTypeId: null, styleId: null,
+            ...(defaults.direction && { direction: defaults.direction as Document['direction'] }) })
+          // Go keeps a plugin to its own meta namespace, so another plugin's kind gets its template only.
+          if (kind?.pluginId === id && Object.keys(defaults.meta).length) {
+            await pluginHost.SetDocumentMeta(token, created.id, defaults.meta)
+          }
           return pluginDocument(created)
         },
         updateDocument: async (documentId: string, patch: { title?: string; body?: string }) => {

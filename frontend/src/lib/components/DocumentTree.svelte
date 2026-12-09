@@ -60,13 +60,13 @@
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
-  import { exportDocument } from '../api/exports'
+  import { exportDocumentUnified } from '../export/pipeline'
   import { workspaceMode } from '../stores/mode.svelte'
   import { kindBadge, kindName, newItemLabels } from '../modeOpen'
   import { createItem, type ItemType } from '../api/createItem'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
-  import { plugins, type ContextMenuEntry, type ImporterEntry } from '../plugins/runtime.svelte'
+  import { plugins, type ContextMenuEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
   import { writing } from '../api/writing'
@@ -159,9 +159,16 @@
   }
 
   // Context menus and the per-folder plus offer the current mode's item; the card plus names every kind.
-  const newLabel = $derived(newItemLabels[workspaceMode.current])
-  const modeItem = $derived<ItemType>(workspaceMode.current === 'presentations' ? 'presentation'
-    : workspaceMode.current === 'spreadsheets' ? 'spreadsheet' : 'document')
+  // A plugin tab holds no files, so under one the sidebar still offers the core mode beneath it.
+  const newLabel = $derived(newItemLabels[workspaceMode.core])
+  const modeItem = $derived<ItemType>(workspaceMode.core === 'presentations' ? 'presentation'
+    : workspaceMode.core === 'spreadsheets' ? 'spreadsheet' : 'document')
+  // Document subtypes that plugins add. Each is still a Markdown document: it lists as `doc` and opens in Docs.
+  const subtypes = $derived(plugins.documentKindList)
+  const kindTitle = (document: Document) => {
+    const subtype = kindBadge(document.kind) === 'doc' ? subtypes.find(info => info.spec.id === document.kind) : undefined
+    return subtype ? kindName(document.kind) + ' (' + subtype.spec.label + ')' : kindName(document.kind)
+  }
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -215,6 +222,27 @@
     if (!item || studio.projectId !== projectId) return
     await beginRename(item)
   }
+
+  /** Creates a document of a plugin's subtype, with that kind's template and frontmatter defaults. */
+  async function createOfKind(info: DocumentKindInfo, parent: string | null = null) {
+    const projectId = studio.projectId
+    if (!projectId) return
+    query = ''
+    const result: { row?: Document } = {}
+    await run(async () => {
+      if (projectId !== studio.projectId) return false
+      const siblings = studio.documents.filter(item => item.folderId === parent)
+      result.row = await plugins.createDocumentOfKind(info.spec.id, { projectId, folderId: parent,
+        title: uniqueName(t('untitled'), siblings.map(item => item.title)), position: atEnd(siblings) })
+      await studio.selectDocument(result.row.id)
+    })
+    if (result.row && studio.projectId === projectId) await beginRename({ type: 'document', row: result.row })
+  }
+
+  /** Context menu rows for the subtypes, offered where a new document is. */
+  const subtypeRows = (parent: string | null = null, ready = !busy): MenuItem[] => modeItem !== 'document' ? []
+    : subtypes.map(info => ({ label: 'New ' + info.spec.label, icon: resolvePluginIcon(info.spec.icon, 'FileText') as MenuAction['icon'],
+      disabled: !ready, run: () => createOfKind(info, parent) }))
 
   async function beginRename(item: NonNullable<typeof renaming>) {
     if (busy) return
@@ -390,18 +418,13 @@
     items[Math.max(0, Math.min(next, items.length - 1))]?.focus()
   }
 
+  /** Exports a row through the pipeline the top bar's Export menu uses, so plugins shape both alike. */
   async function exportFrom(document: Document, format: ExportFormat) {
     error = ''
     try {
-      if (editor.draft?.document.id === document.id && !await editor.flush()) {
-        error = editor.error || t('resolveBeforeExport')
-        return
-      }
-      const result = await exportDocument(document.id, format)
-      if (result.cancelled || !result.path) return
-      const file = { path: result.path, filename: result.filename }
-      onexported?.(file)
-      void hooks.doAction('export:after', { documentId: document.id, format, ...file })
+      const outcome = await exportDocumentUnified(document, format)
+      if (outcome.status === 'unsaved') error = editor.error || t('resolveBeforeExport')
+      else if (outcome.status === 'saved') onexported?.({ path: outcome.path, filename: outcome.filename })
     } catch (cause) {
       error = errorMessage(cause)
     }
@@ -492,6 +515,7 @@
     const item: Target = { type: 'folder', row: folder }
     openMenu(event, folder.id, [
       { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree(modeItem, folder.id) },
+      ...subtypeRows(folder.id),
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       ...importerRows(folder.id),
@@ -506,6 +530,7 @@
     const ready = !!studio.project && !busy && !studio.switching
     contextMenu.open(event, [
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
+      ...subtypeRows(null, ready),
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       ...importerRows(),
@@ -552,6 +577,7 @@
     const ready = !!studio.project && !busy && !studio.switching
     openMenu(event, 'card:' + card.path, [
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
+      ...subtypeRows(null, ready),
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
@@ -593,7 +619,7 @@
 
 <!-- The kind of a file, as a text micro-badge in a fixed trailing column. The row's title already names it. -->
 {#snippet kind(document: Document)}
-  <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindName(document.kind)} aria-hidden="true">{kindBadge(document.kind)}</span>
+  <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindTitle(document)} aria-hidden="true">{kindBadge(document.kind)}</span>
 {/snippet}
 
 {#snippet documents(parent: string | null, depth: number)}
@@ -605,7 +631,7 @@
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-        <button class="ft-item" type="button" data-document={document.id} title={title + ' · ' + kindName(document.kind)}
+        <button class="ft-item" type="button" data-document={document.id} title={title + ' · ' + kindTitle(document)}
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
@@ -680,6 +706,14 @@
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                   <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
                 </button>
+                <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
+                {#each subtypes as subtype (subtype.spec.id)}
+                  {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
+                  <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
+                    onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
+                    <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
+                  </button>
+                {/each}
                 <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
                   <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
                 </button>
@@ -721,7 +755,7 @@
   {@const active = editor.draft?.document.id === document.id}
   <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
-    <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindName(document.kind)}
+    <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
       aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
       <span class="result-text">
         <span class="result-head">
@@ -912,6 +946,7 @@
     font-weight: 400;
   }
   .ft-menu-row :global(svg) { color: var(--muted); }
+  .ft-menu-row.subtype { padding-inline-start: 26px; color: var(--muted); }
   .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
 
   /* The tree keeps at least 160px; the usage footer yields first. */

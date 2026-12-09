@@ -30,12 +30,18 @@ func Format(format model.ExportFormat) (FormatInfo, error) {
 }
 
 func Render(ctx context.Context, d Document, format model.ExportFormat) ([]byte, error) {
+	return RenderWithHead(ctx, d, format, "")
+}
+
+// RenderWithHead renders like Render. headHTML is added, sanitized, to the
+// head of HTML and PDF output; the other formats have no head and ignore it.
+func RenderWithHead(ctx context.Context, d Document, format model.ExportFormat, headHTML string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	switch format {
 	case model.ExportHTML:
-		return HTML(d)
+		return HTMLWithHead(d, headHTML)
 	case model.ExportMarkdown:
 		return Markdown(d), nil
 	case model.ExportDOCX:
@@ -44,7 +50,7 @@ func Render(ctx context.Context, d Document, format model.ExportFormat) ([]byte,
 		if format == model.ExportPDF {
 			d.HTMLCSS = nil
 		}
-		markup, err := HTML(d)
+		markup, err := HTMLWithHead(d, headHTML)
 		if err != nil {
 			return nil, err
 		}

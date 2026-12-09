@@ -92,15 +92,21 @@ class FakeElement {
     if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this)
     this.parent = null
   }
+  replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes) }
+  focus() {}
   getAttribute(name) { return name === 'data-plugin-id' ? this.dataset.pluginId ?? null : null }
 }
 
-export async function startHarness(name) {
+/** A detached element for a plugin to render into, as the page and settings hosts hand one over. */
+export const container = (tag = 'div') => new FakeElement(tag)
+
+/** `storage` seeds localStorage before any store loads, such as the workspace mode Edzet closed on. */
+export async function startHarness(name, { storage = {} } = {}) {
   const head = new FakeElement('head')
   globalThis.document = { head, createElement: tag => new FakeElement(tag),
     querySelectorAll: selector => head.children.filter(node =>
       node.dataset[selector === '[data-theme-plugin]' ? 'themePlugin' : 'pluginId'] !== undefined) }
-  const stored = new Map()
+  const stored = new Map(Object.entries(storage))
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: key => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, String(value)),
     removeItem: key => void stored.delete(key) } })
@@ -316,7 +322,7 @@ export async function startHarness(name) {
   const { editor } = await load('/src/lib/stores/editor.svelte.ts')
   const flush = async (turns = 8) => { for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve)) }
   const use = async (...entries) => { backend.registry = entries; await plugins.sync(); await flush() }
-  return { backend, sources, head, server, load, plugins, hooks, editor, flush, use }
+  return { backend, sources, head, server, load, plugins, hooks, editor, flush, use, stored }
 }
 
 export function documentRecord(id, overrides = {}) {

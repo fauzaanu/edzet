@@ -8,14 +8,12 @@
   import { sheetStatus } from '../stores/sheetStatus.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
-  import { exportDocument, exportRendered, exportStyled, printDocument } from '../api/exports'
-  import { renderMarkdown } from '../markdown'
+  import { printDocument } from '../api/exports'
+  import { exportDocumentUnified } from '../export/pipeline'
   import { resolvePluginIcon } from '../plugins/icons'
-  import { sanitizePluginHTML } from '../plugins/sanitize'
   import { ExportFormat, type Revision } from '../api/workspace'
   import { writing } from '../api/writing'
   import { hooks } from '../plugins/core.svelte'
-  import { exportCSS } from '../htmlDesign/feature.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import ModeSwitch from './ModeSwitch.svelte'
@@ -29,7 +27,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onreview, active: textOpen, deck = false, sheet = false, onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
+  let { onopen, onreview, active: textOpen, deck = false, sheet = false, page = '', onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
     /** A text document is open: export, print and HTML design apply to it. */
@@ -38,6 +36,8 @@
     deck?: boolean
     /** A spreadsheet is open: the grid saves itself and reports its state here. */
     sheet?: boolean
+    /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
+    page?: string
     onmode: (mode: WorkspaceMode) => void
     pluginsOpen: boolean
     ontoggleplugins: () => void
@@ -185,58 +185,12 @@
     }
   }
 
-  type ExportBefore = { documentId: string; format: string; title: string; content: string; htmlCss: string; cancel?: boolean }
-  const renderedFormats: readonly string[] = [ExportFormat.ExportHTML, ExportFormat.ExportPDF, ExportFormat.ExportHTMLPDF]
-
-  /** Whether plugins change how Markdown renders, so exports must use the webview's rendering. */
-  const pluginRendering = () => plugins.blockRenderers.length > 0 ||
-    hooks.hasFilter('markdown:beforeRender') || hooks.hasFilter('markdown:afterRender')
-
-  /** Renders Markdown through the plugin pipeline: filters, block renderers and sanitizing. */
-  function renderForExport(source: string, direction: 'rtl' | 'ltr' | 'auto') {
-    const context = { direction, document: true, purpose: 'export' }
-    const filtered: unknown = hooks.applyFiltersSync('markdown:beforeRender', source, context)
-    const text = typeof filtered === 'string' ? filtered : source
-    let html = renderMarkdown(text, direction, true)
-    if (plugins.blockRenderers.length && typeof DOMParser !== 'undefined') {
-      const parsed = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html')
-      for (const code of parsed.querySelectorAll('pre > code[class*="language-"]')) {
-        const language = /language-(\S+)/.exec(code.className)?.[1]
-        const block = language ? plugins.renderBlock(language, code.textContent ?? '') : null
-        if (block === null) continue
-        const holder = parsed.createElement('div')
-        holder.className = 'plugin-block'
-        holder.innerHTML = block
-        code.parentElement!.replaceWith(holder)
-      }
-      html = parsed.body.innerHTML
-    }
-    const output: unknown = hooks.applyFiltersSync('markdown:afterRender', html, { ...context, source: text })
-    return sanitizePluginHTML(typeof output === 'string' ? output : html)
-  }
-
-  /** Runs a built-in export after the export:before filter, which may change content and CSS or cancel. */
+  /** Runs a built-in export through the pipeline the Files sidebar shares. */
   async function runBuiltinExport(id: string, format: ExportFormat) {
-    const document = editor.draft?.document
-    if (!document) return
-    const initial: ExportBefore = { documentId: id, format, title: document.title, content: document.body,
-      htmlCss: document.htmlCss ?? '' }
-    const prepared = await hooks.applyFilters<ExportBefore | false | null>('export:before', initial)
-    if (!prepared || prepared.cancel) {
-      report('Export cancelled')
-      return
-    }
-    const content = typeof prepared.content === 'string' ? prepared.content : initial.content
-    const htmlCss = typeof prepared.htmlCss === 'string' ? prepared.htmlCss : initial.htmlCss
-    const css = await exportCSS(format, { id, htmlCss })
-    let result
-    if (renderedFormats.includes(format) && (pluginRendering() || content !== initial.content)) {
-      const direction = document.direction === 'rtl' || document.direction === 'ltr' ? document.direction : 'auto'
-      result = await exportRendered(id, format, css, renderForExport(content, direction))
-    } else {
-      result = css === null ? await exportDocument(id, format) : await exportStyled(id, format, css)
-    }
-    if (!result.cancelled && result.path) exported(id, format, { path: result.path, filename: result.filename })
+    const outcome = await exportDocumentUnified({ id }, format)
+    if (outcome.status === 'unsaved') report(editor.error || t('resolveBeforeExport'), true)
+    else if (outcome.status === 'cancelled') report('Export cancelled')
+    else if (outcome.status === 'saved') onexported({ path: outcome.path, filename: outcome.filename })
   }
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
@@ -268,6 +222,8 @@
   <div class="masthead-title" role="group" aria-label="Open file">
     {#if pluginsOpen}
       <bdi class="file-title">{t('plugins')}</bdi>
+    {:else if page}
+      <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
     {:else if titleShown}
       <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
       {#if saveFailed}

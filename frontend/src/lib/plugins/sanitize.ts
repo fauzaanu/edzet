@@ -163,3 +163,85 @@ export function sanitizePluginHTML(raw: string): string {
   }
   return output
 }
+
+const headMetaAttributes = new Set(['name', 'property', 'content', 'charset'])
+const headLinkAttributes = new Set(['rel', 'href', 'hreflang', 'type', 'title', 'sizes'])
+/** Link relations that load no script, stylesheet or module. */
+const headLinkRels = new Set(['canonical', 'icon', 'alternate', 'author', 'license'])
+/** Meta names that act on the page instead of describing it. */
+const headMetaBlocked = new Set(['viewport', 'referrer', 'content-security-policy'])
+const maxHeadLength = 16 * 1024
+const maxHeadTags = 64
+
+/** http, https and mailto only. An exported file has no site to resolve a relative link against. */
+function headURL(raw: string) {
+  const url = decode(raw).replace(/[\u0000- \u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, '').toLowerCase()
+  return /^(https?:\/\/|mailto:)/.test(url)
+}
+
+/**
+ * The head tags a plugin may add to an exported page through the html:head
+ * filter: a strict allowlist of inert <meta> and <link> tags, written out
+ * again one per line. Scripts, styles, frames, <base>, event handlers,
+ * http-equiv (which could replace the page's Content-Security-Policy or
+ * redirect) and links that load code or styles are dropped, as is anything
+ * nested inside another element. Go applies the same rules again when it
+ * writes the file (internal/export/sanitize.go).
+ */
+export function sanitizeHeadHTML(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > maxHeadLength) return ''
+  const input = raw.replace(/\u0000/g, '')
+  const lower = input.toLowerCase()
+  const kept: string[] = []
+  let index = 0
+  /** How many unclosed elements the scan is inside; only top-level tags are kept. */
+  let depth = 0
+  while (index < input.length && kept.length < maxHeadTags) {
+    const open = input.indexOf('<', index)
+    if (open < 0) break
+    if (input.startsWith('<!--', open)) {
+      const end = input.indexOf('-->', open + 4)
+      index = end < 0 ? input.length : end + 3
+      continue
+    }
+    const match = tagPattern.exec(input.slice(open))
+    if (!match) { index = open + 1; continue }
+    const tag = match[2].toLowerCase()
+    index = open + match[0].length
+    if (match[1] === '/') { if (depth > 0 && !voids.has(tag) && tag !== 'meta' && tag !== 'link') depth--; continue }
+    if (rawText.has(tag)) {
+      const end = lower.indexOf('</' + tag, index)
+      const close = end < 0 ? -1 : input.indexOf('>', end)
+      index = close < 0 ? input.length : close + 1
+      continue
+    }
+    if (tag !== 'meta' && tag !== 'link') {
+      if (!voids.has(tag) && !match[0].endsWith('/>')) depth++
+      continue
+    }
+    if (depth > 0) continue
+    const allowedNames = tag === 'meta' ? headMetaAttributes : headLinkAttributes
+    const values = new Map<string, string>()
+    let oversized = false
+    for (const attribute of match[3].matchAll(attributePattern)) {
+      const name = attribute[1].toLowerCase()
+      if (values.has(name) || !allowedNames.has(name)) continue
+      const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? ''
+      if (value.length > 2048) { oversized = true; continue }
+      values.set(name, value)
+    }
+    if (oversized) continue
+    if (tag === 'meta') {
+      if (values.has('charset')) {
+        // The page is always UTF-8.
+        if (values.size !== 1 || values.get('charset')!.trim().toLowerCase() !== 'utf-8') continue
+      } else if (!values.has('content') || (!values.has('name') && !values.has('property')) ||
+          headMetaBlocked.has(decode(values.get('name') ?? '').trim().toLowerCase())) continue
+    } else {
+      const rels = decode(values.get('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+      if (!rels.length || rels.some(rel => !headLinkRels.has(rel)) || !headURL(values.get('href') ?? '')) continue
+    }
+    kept.push('<' + tag + [...values].map(([name, value]) => ' ' + name + '="' + escapeAttribute(value) + '"').join('') + '>')
+  }
+  return kept.join('\n')
+}

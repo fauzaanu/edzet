@@ -211,6 +211,17 @@ export interface PluginFile {
 }
 
 /**
+ * SettingCondition shows a settings field depending on another field's value.
+ * Exactly one of Equals, NotEquals and Truthy is set.
+ */
+export interface SettingCondition {
+    "key": string;
+    "equals"?: any;
+    "notEquals"?: any;
+    "truthy"?: boolean | null;
+}
+
+/**
  * SettingField declares one typed setting in a plugin's settingsSchema.
  */
 export interface SettingField {
@@ -227,6 +238,17 @@ export interface SettingField {
     "min"?: number | null;
     "max"?: number | null;
     "placeholder"?: string;
+
+    /**
+     * Section puts the field under a heading and Group in a fieldset inside it.
+     */
+    "section"?: string;
+    "group"?: string;
+
+    /**
+     * When shows the field only while another field of the schema has a value.
+     */
+    "when"?: SettingCondition | null;
 }
 
 /**

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import {
-    ChevronLeft, CircleArrowUp, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, RefreshCw,
+    ChevronLeft, CircleArrowUp, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
     Sparkles, Sun, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -9,22 +9,35 @@
   import { workspace, type MediaItem } from '../api/workspace'
   import { useModal } from '../components/Modal.svelte'
   import FontPicker from '../components/FontPicker.svelte'
+  import PluginSettingsHost from '../components/PluginSettingsHost.svelte'
   import { encodeMediaPath } from '../media'
   import { hooks } from '../plugins/core.svelte'
+  import { plugins } from '../plugins/runtime.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
   import { t } from '../i18n.svelte'
 
-  const sections = [
+  const coreSections = [
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'editor', label: 'Editor', icon: PenLine },
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'skills', label: 'Skills', icon: Sparkles },
     { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   ] as const
-  type Section = (typeof sections)[number]['id']
+  type Section = (typeof coreSections)[number]['id'] | 'plugins'
+
+  // Enabled plugins with settings of their own: declared fields, or pages they draw themselves.
+  const pluginsWithSettings = $derived(plugins.list.filter(plugin => plugin.enabled && !plugin.error &&
+    (!!plugin.settingsSchema?.length || plugins.settingsTabs.some(tab => tab.pluginId === plugin.id))))
+  // Edzet's own sections always come first; Plugins shows only while a plugin has settings.
+  const sections = $derived<readonly { id: Section; label: string; icon: typeof Palette }[]>([
+    ...coreSections,
+    ...(pluginsWithSettings.length ? [{ id: 'plugins' as const, label: 'Plugins', icon: Puzzle }] : []),
+  ])
+  let pluginChoice = $state('')
+  const settingsPlugin = $derived(pluginsWithSettings.find(plugin => plugin.id === pluginChoice) ?? pluginsWithSettings[0])
 
   const themes = [
     { id: 'light', icon: Sun },
@@ -59,6 +72,11 @@
     }
     if (focus) tabButtons[next]?.focus()
   }
+
+  // The last plugin with settings being turned off leaves the Plugins section.
+  $effect(() => {
+    if (section === 'plugins' && !pluginsWithSettings.length) section = 'appearance'
+  })
 
   function navKey(event: KeyboardEvent) {
     const index = sections.findIndex(item => item.id === section)
@@ -588,6 +606,26 @@
         {/if}
         {#if mediaError}<p class="error" role="alert">{mediaError}</p>{/if}
       </section>
+    {:else if section === 'plugins'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Plugins')}
+        <p class="helper">Settings of the plugins you have enabled. Turn plugins on or off, and review them, in Plugins.</p>
+        {#if settingsPlugin}
+          {#if pluginsWithSettings.length > 1}
+            <div class="setting-row">
+              <label class="setting-label" for={tabsId + '-plugin'}>Plugin</label>
+              <select id={tabsId + '-plugin'} value={settingsPlugin.id} onchange={event => { pluginChoice = event.currentTarget.value }}>
+                {#each pluginsWithSettings as plugin (plugin.id)}<option value={plugin.id}>{plugin.name}</option>{/each}
+              </select>
+            </div>
+          {:else}
+            <h4 class="group-title" dir="auto">{settingsPlugin.name}</h4>
+          {/if}
+          {#key settingsPlugin.id}
+            <div class="plugin-settings-slot"><PluginSettingsHost plugin={settingsPlugin} /></div>
+          {/key}
+        {/if}
+      </section>
     {:else if section === 'updates'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
         {@render paneHead('Updates')}
@@ -776,6 +814,7 @@
   }
   .settings-pane:focus-visible { outline: none; }
   .pane-section { display: grid; align-content: start; gap: 0; }
+  .plugin-settings-slot { padding-block-start: 12px; }
   .pane-head {
     display: flex;
     align-items: center;

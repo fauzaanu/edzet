@@ -53,8 +53,43 @@ func (s *Exports) ExportStyledWithDialog(ctx context.Context, request model.Expo
 // forwarding pre-rendered HTML (from plugin block renderers / markdown hooks)
 // into export.Document.RenderedHTML.
 func (s *Exports) ExportRenderedWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string, renderedHTML string) (model.ExportResult, error) {
+	return s.ExportPreparedWithDialog(ctx, request, choose, ExportOverrides{CSS: overrideCSS, RenderedHTML: renderedHTML})
+}
+
+// MaxExportBody bounds a Markdown body the webview supplies for one export.
+const MaxExportBody = 16 << 20
+
+// ExportOverrides holds what the desktop's export pipeline changed for one
+// export, after plugins ran their filters. The saved document is never
+// touched. Every field passes the same checks and sanitizers as saved content.
+type ExportOverrides struct {
+	// CSS replaces the publication CSS when not nil.
+	CSS *string
+	// RenderedHTML replaces the rendered body of HTML and PDF output.
+	RenderedHTML string
+	// HeadHTML adds head tags to HTML and PDF output. Only inert meta and link tags survive.
+	HeadHTML string
+	// Body replaces the Markdown body when not nil, which Markdown and DOCX output read.
+	Body *string
+	// Title replaces the document title when not nil, in the output and its suggested filename.
+	Title *string
+}
+
+// ExportPreparedWithDialog exports the saved document with the overrides of
+// the desktop's export pipeline applied.
+func (s *Exports) ExportPreparedWithDialog(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrides ExportOverrides) (model.ExportResult, error) {
+	if overrides.Body != nil && len(*overrides.Body) > MaxExportBody {
+		return model.ExportResult{}, invalid("export body exceeds 16 MiB")
+	}
+	if overrides.Title != nil {
+		title := strings.Join(strings.Fields(*overrides.Title), " ")
+		if len(title) > 300 {
+			return model.ExportResult{}, invalid("export title exceeds 300 characters")
+		}
+		overrides.Title = &title
+	}
 	if request.Destination == "" {
-		return s.exportWithHTML(ctx, request, choose, overrideCSS, renderedHTML)
+		return s.exportWith(ctx, request, choose, overrides)
 	}
 	dir, err := filepath.Abs(s.workspaceDir)
 	if err != nil {
@@ -64,7 +99,7 @@ func (s *Exports) ExportRenderedWithDialog(ctx context.Context, request model.Ex
 	if err != nil {
 		return model.ExportResult{}, err
 	}
-	result, err := s.exportWithHTML(ctx, request, choose, overrideCSS, renderedHTML)
+	result, err := s.exportWith(ctx, request, choose, overrides)
 	if err == nil {
 		result.Path = filepath.Join(dir, "exports", filepath.FromSlash(request.Destination))
 	}
@@ -137,10 +172,10 @@ func (s *Exports) SaveCustomBytes(defaultName, ext, base64Data string, choose Sa
 }
 
 func (s *Exports) export(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string) (model.ExportResult, error) {
-	return s.exportWithHTML(ctx, request, choose, overrideCSS, "")
+	return s.exportWith(ctx, request, choose, ExportOverrides{CSS: overrideCSS})
 }
 
-func (s *Exports) exportWithHTML(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrideCSS *string, renderedHTML string) (model.ExportResult, error) {
+func (s *Exports) exportWith(ctx context.Context, request model.ExportRequest, choose SaveDialog, overrides ExportOverrides) (model.ExportResult, error) {
 	format, err := export.Format(request.Format)
 	if err != nil {
 		return model.ExportResult{}, err
@@ -155,17 +190,17 @@ func (s *Exports) exportWithHTML(ctx context.Context, request model.ExportReques
 			return model.ExportResult{}, err
 		}
 	}
-	document, err := s.savedExport(ctx, request.DocumentID)
+	document, err := s.savedExportWith(ctx, request.DocumentID, overrides.Body, overrides.Title)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
 	if document.Media != nil {
 		defer document.Media.Close()
 	}
-	if strings.TrimSpace(renderedHTML) != "" {
-		document.RenderedHTML = renderedHTML
+	if strings.TrimSpace(overrides.RenderedHTML) != "" {
+		document.RenderedHTML = overrides.RenderedHTML
 	}
-	s.applyDesign(&document, overrideCSS)
+	s.applyDesign(&document, overrides.CSS)
 	result := model.ExportResult{Format: request.Format, Filename: suggestedName(document.Title) + format.Extension, MediaType: format.MediaType}
 	selected := destination == "" && choose != nil
 	if selected {
@@ -181,7 +216,7 @@ func (s *Exports) exportWithHTML(ctx context.Context, request model.ExportReques
 			return model.ExportResult{}, invalid("selected filename must use extension %s", format.Extension)
 		}
 	}
-	data, err := export.Render(ctx, document, request.Format)
+	data, err := export.RenderWithHead(ctx, document, request.Format, overrides.HeadHTML)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
@@ -246,12 +281,24 @@ func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
 }
 
 func (s *Exports) savedExport(ctx context.Context, id string) (export.Document, error) {
+	return s.savedExportWith(ctx, id, nil, nil)
+}
+
+// savedExportWith reads the saved snapshot. A non-nil body or title stands in
+// for the saved one in this export only.
+func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *string) (export.Document, error) {
 	w := s.workspace
 	w.vaultMu.Lock()
 	defer w.vaultMu.Unlock()
 	snapshot, err := w.store.SavedSnapshot(ctx, id)
 	if err != nil {
 		return export.Document{}, err
+	}
+	if body != nil {
+		snapshot.Body = *body
+	}
+	if title != nil {
+		snapshot.Title = *title
 	}
 	document := export.FromSnapshot(snapshot)
 	document.Typography = export.Typography{

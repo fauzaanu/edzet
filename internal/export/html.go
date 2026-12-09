@@ -13,7 +13,8 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<style>
+{{if .HeadTags}}{{.HeadTags}}
+{{end}}<style>
   :root { --writing-font: {{.WritingFont}}; }
   @page { size: A4; }
   body { font-family: var(--writing-font); font-size: 12pt; line-height: 1.8; margin: 0 auto; max-width: 44rem; }
@@ -57,6 +58,13 @@ var page = template.Must(template.New("document").Parse(`<!doctype html>
 `))
 
 func HTML(d Document) ([]byte, error) {
+	return HTMLWithHead(d, "")
+}
+
+// HTMLWithHead renders like HTML and adds head tags that plugins supplied
+// through the html:head filter. Only inert meta and link tags survive
+// SanitizeHeadHTML, so the page's Content-Security-Policy stays in force.
+func HTMLWithHead(d Document, headHTML string) ([]byte, error) {
 	var css string
 	if d.HTMLCSS != nil {
 		var err error
@@ -77,6 +85,7 @@ func HTML(d Document) ([]byte, error) {
 		Document
 		Blocks          []htmlBlock
 		PreRenderedHTML template.HTML
+		HeadTags        template.HTML
 		CustomCSS       template.CSS
 		WritingFont     template.CSS
 	}{
@@ -84,6 +93,7 @@ func HTML(d Document) ([]byte, error) {
 		Blocks:      make([]htmlBlock, 0, len(d.Blocks)),
 		CustomCSS:   template.CSS(css),
 		WritingFont: template.CSS(d.Typography.Stack()),
+		HeadTags:    template.HTML(SanitizeHeadHTML(headHTML)),
 	}
 	if strings.TrimSpace(d.RenderedHTML) != "" {
 		data.PreRenderedHTML = template.HTML(SanitizeHTML(d.RenderedHTML))

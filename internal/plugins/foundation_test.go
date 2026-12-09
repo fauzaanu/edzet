@@ -520,3 +520,65 @@ func TestSafeModePausesThirdPartyPlugins(t *testing.T) {
 		t.Fatalf("after Safe Mode: %+v, %v", restored, err)
 	}
 }
+
+func TestSettingsSchemaSectionsGroupsAndConditions(t *testing.T) {
+	m, err := parseManifest([]byte(`{"id":"p1","name":"P1","settingsSchema":[
+		{"key":"sync","label":"Sync","type":"boolean","section":" Sync ","group":"Account"},
+		{"key":"provider","label":"Provider","type":"select","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}],"section":"Sync"},
+		{"key":"host","label":"Host","type":"string","section":"Sync","group":"Account","when":{"key":" sync ","truthy":true}},
+		{"key":"region","label":"Region","type":"string","when":{"key":"provider","equals":"a"}},
+		{"key":"limit","label":"Limit","type":"number","when":{"key":"later","notEquals":3}},
+		{"key":"later","label":"Later","type":"number"},
+		{"key":"token","label":"Token","type":"secret","when":{"key":"sync","truthy":false}}
+	]}`))
+	if err != nil {
+		t.Fatalf("nested settings schema failed: %v", err)
+	}
+	fields := m.SettingsSchema
+	if fields[0].Section != "Sync" || fields[0].Group != "Account" || fields[0].When != nil {
+		t.Fatalf("section and group were not kept trimmed: %+v", fields[0])
+	}
+	if when := fields[2].When; when == nil || when.Key != "sync" || when.Truthy == nil || !*when.Truthy {
+		t.Fatalf("truthy condition = %+v", fields[2].When)
+	}
+	if when := fields[3].When; when == nil || when.Equals != "a" || when.NotEquals != nil {
+		t.Fatalf("equals condition = %+v", fields[3].When)
+	}
+	if when := fields[4].When; when == nil || when.Key != "later" || when.NotEquals != float64(3) {
+		t.Fatalf("a condition may name a field declared later: %+v", fields[4].When)
+	}
+	if when := fields[6].When; when == nil || when.Truthy == nil || *when.Truthy {
+		t.Fatalf("truthy false must survive: %+v", fields[6].When)
+	}
+	// The fields reach the registry entry and its JSON unchanged.
+	raw, err := json.Marshal(fields[2])
+	if err != nil || !strings.Contains(string(raw), `"section":"Sync"`) || !strings.Contains(string(raw), `"when":{"key":"sync","truthy":true}`) {
+		t.Fatalf("field JSON = %s, %v", raw, err)
+	}
+	if raw, _ := json.Marshal(fields[5]); strings.Contains(string(raw), "section") || strings.Contains(string(raw), "when") {
+		t.Fatalf("a plain field must not gain keys: %s", raw)
+	}
+
+	base := `{"key":"sync","label":"Sync","type":"boolean"},{"key":"secret","label":"Secret","type":"secret"},`
+	for name, field := range map[string]string{
+		"unknown key":        `{"key":"a","label":"A","type":"string","when":{"key":"missing","truthy":true}}`,
+		"empty key":          `{"key":"a","label":"A","type":"string","when":{"truthy":true}}`,
+		"itself":             `{"key":"a","label":"A","type":"string","when":{"key":"a","truthy":true}}`,
+		"a secret":           `{"key":"a","label":"A","type":"string","when":{"key":"secret","truthy":true}}`,
+		"no operator":        `{"key":"a","label":"A","type":"string","when":{"key":"sync"}}`,
+		"two operators":      `{"key":"a","label":"A","type":"string","when":{"key":"sync","equals":true,"truthy":true}}`,
+		"equals and not":     `{"key":"a","label":"A","type":"string","when":{"key":"sync","equals":true,"notEquals":false}}`,
+		"object value":       `{"key":"a","label":"A","type":"string","when":{"key":"sync","equals":{"x":1}}}`,
+		"array value":        `{"key":"a","label":"A","type":"string","when":{"key":"sync","notEquals":[1]}}`,
+		"long value":         `{"key":"a","label":"A","type":"string","when":{"key":"sync","equals":"` + strings.Repeat("x", 201) + `"}}`,
+		"long section":       `{"key":"a","label":"A","type":"string","section":"` + strings.Repeat("s", 61) + `"}`,
+		"multi-line group":   `{"key":"a","label":"A","type":"string","group":"one\ntwo"}`,
+		"control in section": `{"key":"a","label":"A","type":"string","section":"a\u0000b"}`,
+	} {
+		if _, err := parseManifest([]byte(`{"id":"p1","name":"P1","settingsSchema":[` + base + field + `]}`)); err == nil {
+			t.Errorf("a when or heading with %s must be rejected", name)
+		} else {
+			wantCode(t, err, model.ErrValidation)
+		}
+	}
+}

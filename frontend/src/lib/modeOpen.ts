@@ -2,13 +2,29 @@
  * Which item a workspace mode opens, and how an item's kind is named. Pure, so
  * the shell, the Files sidebar and the tests share one rule.
  */
-export type WorkspaceMode = 'documents' | 'presentations' | 'spreadsheets'
+export const CORE_MODES = ['documents', 'presentations', 'spreadsheets'] as const
+/** Docs, Slides and Sheets: the modes Edzet owns. Files live only in these. */
+export type CoreWorkspaceMode = (typeof CORE_MODES)[number]
+/** A plugin's workspace tab or page: plugin:<plugin id>:<tab or page>:<id>. It holds no files. */
+export type PluginWorkspaceMode = `plugin:${string}:${string}`
+export type WorkspaceMode = CoreWorkspaceMode | PluginWorkspaceMode
+
+export function isCoreMode(mode: unknown): mode is CoreWorkspaceMode {
+  return (CORE_MODES as readonly unknown[]).includes(mode)
+}
+
+export function isPluginMode(mode: unknown): mode is PluginWorkspaceMode {
+  return typeof mode === 'string' && /^plugin:[^:]+:.+$/.test(mode)
+}
 
 /** The document kind each mode owns; Documents takes every other kind. */
-const modeKinds: Readonly<Record<string, WorkspaceMode>> = { presentation: 'presentations', spreadsheet: 'spreadsheets' }
+const modeKinds: Readonly<Record<string, CoreWorkspaceMode>> = { presentation: 'presentations', spreadsheet: 'spreadsheets' }
 
-/** The mode a document of this kind opens in. */
-export function modeForKind(kind: string | undefined): WorkspaceMode {
+/**
+ * The mode a document of this kind opens in. Always Docs, Slides or Sheets:
+ * a plugin's document kind is a Document subtype and opens in Docs.
+ */
+export function modeForKind(kind: string | undefined): CoreWorkspaceMode {
   return (kind && modeKinds[kind]) || 'documents'
 }
 
@@ -29,7 +45,7 @@ export function kindName(kind: string | undefined) {
   return kind === 'presentation' ? 'Presentation' : kind === 'spreadsheet' ? 'Spreadsheet' : 'Document'
 }
 
-/** The one primary action of a mode with nothing in it yet. */
+/** The one primary action of a mode with nothing in it yet. Plugin tabs hold no items. */
 export const newItemLabels: Readonly<Record<WorkspaceMode, string>> = {
   documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet',
 }
@@ -40,8 +56,10 @@ type Listed = { id: string; kind?: string; updatedAt?: string }
  * The item a mode opens: the one last opened in it when it still exists,
  * otherwise the most recently updated item of that mode. Null when the mode
  * has nothing, which shows the blank canvas. Nothing is ever created here.
+ * A plugin tab opens no item.
  */
 export function pickForMode(documents: readonly Listed[], mode: WorkspaceMode, lastId?: string | null): string | null {
+  if (!isCoreMode(mode)) return null
   const own = documents.filter(item => kindInMode(item.kind, mode))
   if (lastId && own.some(item => item.id === lastId)) return lastId
   let newest: Listed | undefined

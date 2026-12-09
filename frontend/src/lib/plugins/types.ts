@@ -165,6 +165,69 @@ export interface DocumentViewDefinition {
 
 export interface DocumentViewHandle { open(): void; close(): void; dispose(): void }
 
+/** What a workspace tab or page receives beside its container. */
+export interface WorkspacePageContext {
+  /** The name of the open folder, or "" when none is open. */
+  vaultName: string
+  /** Aborts when the page is left, or the plugin is disabled, reloaded or removed. */
+  signal: AbortSignal
+}
+
+/**
+ * A tab in the top bar, after Docs, Slides and Sheets. Its page fills the
+ * workspace and needs no open document. Edzet's own tabs, the Files sidebar
+ * and the rest of the top bar stay as they are, and the sidebar keeps listing
+ * documents, presentations and spreadsheets only: keep a tab's own files in
+ * api.data.
+ */
+export interface WorkspaceTabDefinition {
+  id: string
+  /** At most three words. */
+  label: string
+  /** The tooltip. Defaults to the label. */
+  title?: string
+  /** A Lucide icon name. */
+  icon?: string
+  /** Opens this tab at startup, but only while the user has never picked a tab. */
+  openOnLoad?: boolean
+  /** Fills the page. May return a cleanup function, or a promise of one. */
+  render(container: HTMLElement, context: WorkspacePageContext): void | Dispose | Promise<void | Dispose>
+}
+
+export interface WorkspaceTabHandle { activate(): void; dispose(): void }
+
+/** A full page like a workspace tab, without a tab in the top bar. Open it from a command or a button. */
+export type WorkspacePageDefinition = Omit<WorkspaceTabDefinition, 'openOnLoad' | 'label'> & {
+  /** Shown in the middle of the top bar while the page is open. */
+  title: string
+}
+
+export interface WorkspacePageHandle { open(): void; close(): void; dispose(): void }
+
+/** What a settings page receives: the plugin's own settings and secrets. */
+export interface SettingsTabContext {
+  getSettings(): Promise<Record<string, unknown>>
+  setSetting(key: string, value: unknown, scope?: SettingsScope): Promise<void>
+  getSecret(key: string): Promise<string | null>
+  setSecret(key: string, value: string): Promise<void>
+  deleteSecret(key: string): Promise<void>
+  /** Aborts when the page closes, or the plugin is disabled, reloaded or removed. */
+  signal: AbortSignal
+}
+
+/**
+ * A settings page the plugin draws itself, shown with its settings in
+ * Plugins and in Settings. Reading and saving through the context needs the
+ * "storage" permission.
+ */
+export interface SettingsTabDefinition {
+  id: string
+  title: string
+  /** A Lucide icon name. */
+  icon?: string
+  render(container: HTMLElement, context: SettingsTabContext): void | Dispose | Promise<void | Dispose>
+}
+
 export interface SelectionContext {
   editor: PluginEditorAPI
   document: PluginDocument | null
@@ -344,12 +407,25 @@ export interface PublisherDefinition {
     { url?: string; message?: string } | void | Promise<{ url?: string; message?: string } | void>
 }
 
+/**
+ * A Document subtype. Its documents are ordinary .edzet Markdown documents:
+ * they live in Docs and show as `doc` in the Files sidebar.
+ */
 export interface DocumentKindDefinition {
   id: string
   label: string
   icon?: string
+  /**
+   * The template a new document of this kind starts from: the name of one of
+   * the plugin's templates/<name>.md files, or the id or name of a template.
+   */
   defaultTemplate?: string
+  /**
+   * Saved under meta.<plugin id> of a new document of this kind. A `direction`
+   * of "rtl", "ltr" or "auto" sets the document's direction instead.
+   */
   frontmatterDefaults?: Record<string, unknown>
+  /** The id of a document view of the same plugin, opened whenever a document of this kind opens. */
   preferredView?: string
 }
 
@@ -763,6 +839,14 @@ export interface EdzetPluginAPI {
     registerMastheadButton(button: MastheadButton): Dispose
     registerPanel(panel: PanelDefinition): PanelHandle
     registerDocumentView(view: DocumentViewDefinition): DocumentViewHandle
+    /** Adds a tab to the top bar, after Docs, Slides and Sheets. */
+    registerWorkspaceTab(tab: WorkspaceTabDefinition): WorkspaceTabHandle
+    /** Adds a full page without a tab in the top bar. */
+    registerPage(page: WorkspacePageDefinition): WorkspacePageHandle
+    /** Opens one of the plugin's own workspace tabs by its id. */
+    activateTab(tabId: string): void
+    /** Adds a settings page the plugin draws itself. */
+    registerSettingsTab(tab: SettingsTabDefinition): Dispose
     registerSelectionAction(action: SelectionAction): Dispose
     registerExportFormat(format: ExportFormatDefinition): Dispose
     registerStatusItem(item: StatusItemDefinition): StatusItemHandle
