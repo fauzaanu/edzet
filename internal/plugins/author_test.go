@@ -16,7 +16,7 @@ import (
 	"edzet/internal/model"
 )
 
-var starterPlugins = []string{"callouts", "dhivehi-thaana", "editorial-theme", "html-design", "plugin-builder", "read-aloud", "reading-stats", "toc-generator", "workspace-organizer", "writing-assistant", "writing-styles"}
+var starterPlugins = []string{"callouts", "dhivehi-thaana", "editorial-theme", "html-design", "openrouter", "plugin-builder", "read-aloud", "reading-stats", "toc-generator", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())

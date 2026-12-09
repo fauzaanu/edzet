@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronLeft, Copy, KeyRound, RefreshCw } from '@lucide/svelte'
+  import { Check, ChevronLeft, Copy, RefreshCw } from '@lucide/svelte'
   import { Clipboard } from '@wailsio/runtime'
   import { onMount, tick } from 'svelte'
   import { t } from '../i18n.svelte'
@@ -10,7 +10,7 @@
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { assistant } from '../stores/assistant.svelte'
 
-  let { focusHarness }: { focusHarness?: string } = $props()
+  let { focusHarness, onopenplugins }: { focusHarness?: string; onopenplugins?: () => void } = $props()
 
   const installCommands = {
     antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
@@ -20,18 +20,11 @@
 
   let selected = $derived(focusHarness)
   let cli = $derived(localProviders.find(provider => provider.id === selected))
-  let overview = $derived(!cli && selected !== 'openrouter')
+  let overview = $derived(!cli)
   let heading = $state<HTMLHeadingElement>()
   let copied = $state('')
   let copyError = $state(false)
   let checking = $state(false)
-  let key = $state('')
-  let configured = $state<boolean | null>(null)
-  let savingKey = $state(false)
-  let keyError = $state('')
-  let replacing = $state(false)
-  let confirmingRemove = $state(false)
-  let keyInput = $state<HTMLInputElement>()
   let usage = $state<HarnessUsage[]>([])
   let now = $state(Date.now())
 
@@ -39,20 +32,10 @@
   let models = $derived(modelProvider ? assistant.modelChoices(modelProvider) : [])
   let model = $derived(modelProvider ? assistant.selectedModel(modelProvider) : '')
   let autoProvider = $derived(providers.find(provider => provider.id === assistant.defaultProvider))
-  let showKeyForm = $derived(configured !== true || replacing)
 
   $effect(() => {
     if (overview && modelProvider && assistant.available(modelProvider)) void assistant.discover(modelProvider)
   })
-
-  async function loadKeyStatus() {
-    try {
-      configured = await ai.HasOpenRouterKey()
-    } catch {
-      configured = null
-      keyError = t('openRouterKeyError')
-    }
-  }
 
   async function loadUsage() {
     try {
@@ -64,48 +47,16 @@
   }
 
   async function check(refreshModels = false) {
-    if (checking || savingKey) return
+    if (checking) return
     checking = true
-    keyError = ''
     try {
-      await Promise.all([loadKeyStatus(), assistant.detect(), loadUsage()])
+      await Promise.all([assistant.detect(), loadUsage()])
       if (refreshModels && overview && modelProvider && assistant.available(modelProvider)) {
         await assistant.discover(modelProvider, true)
       }
     } finally {
       checking = false
     }
-  }
-
-  async function saveKey(clear = false) {
-    if (checking || savingKey || (!clear && !key.trim())) return
-    savingKey = true
-    keyError = ''
-    try {
-      await ai.SetOpenRouterKey(clear ? '' : key)
-      key = ''
-      replacing = false
-      confirmingRemove = false
-      await Promise.all([loadKeyStatus(), assistant.detect()])
-    } catch {
-      keyError = t('openRouterKeyError')
-    } finally {
-      savingKey = false
-    }
-  }
-
-  async function startReplace() {
-    replacing = true
-    confirmingRemove = false
-    key = ''
-    await tick()
-    keyInput?.focus()
-  }
-
-  function cancelReplace() {
-    replacing = false
-    key = ''
-    keyError = ''
   }
 
   async function showProvider(provider?: HarnessId) {
@@ -183,45 +134,6 @@
   </div>
 {/snippet}
 
-{#snippet keyStatus()}
-  <span role="status">
-    {#if configured === true}<span class="pill success"><Check size={12} strokeWidth={2.25} aria-hidden="true" />{t('configured')}</span>
-    {:else if configured === false}<span class="pill">{t('notConfigured')}</span>
-    {:else}<span class="pill">{t(checking ? 'checking' : 'unknown')}</span>{/if}
-  </span>
-{/snippet}
-
-{#snippet keyPanel()}
-  {#if showKeyForm}
-    <form class="key-form" onsubmit={event => { event.preventDefault(); void saveKey() }}>
-      <label class="key-field">{replacing ? 'New API key' : t('apiKey')}
-        <input bind:this={keyInput} type="password" dir="ltr" autocomplete="new-password" spellcheck="false"
-          maxlength="4096" placeholder="sk-or-…" bind:value={key} disabled={savingKey} />
-      </label>
-      <div class="key-actions">
-        {#if replacing}<button type="button" disabled={savingKey} onclick={cancelReplace}>{t('cancel')}</button>{/if}
-        <button type="submit" class="primary" disabled={checking || savingKey || !key.trim()}>{t('save')}</button>
-      </div>
-    </form>
-    <p class="helper">Stored by Edzet on this Mac. The key is never shown again.</p>
-  {:else}
-    <div class="key-row">
-      <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
-      <span class="key-mask" aria-label="API key configured"><span aria-hidden="true">•••• ••••</span> configured</span>
-      {#if confirmingRemove}
-        <span class="remove-prompt">Remove key?</span>
-        <button type="button" class="sm" disabled={savingKey} onclick={() => { confirmingRemove = false }}>{t('cancel')}</button>
-        <button type="button" class="sm danger" disabled={savingKey || checking} onclick={() => void saveKey(true)}>Remove</button>
-      {:else}
-        <button type="button" class="sm" disabled={savingKey || checking} onclick={() => void startReplace()}>Replace</button>
-        <button type="button" class="sm ghost danger" disabled={savingKey || checking}
-          onclick={() => { confirmingRemove = true }}>Remove</button>
-      {/if}
-    </div>
-  {/if}
-  {#if keyError}<p class="error" role="alert">{keyError}</p>{/if}
-{/snippet}
-
 <div class="setup">
   {#if !overview}
     <button type="button" class="ghost sm back" onclick={() => void showProvider()}>
@@ -237,7 +149,7 @@
         <code dir="ltr">{cli.token}</code>
       </span>
       <span role="status">{@render statusPill(cli.id)}</span>
-      <button type="button" class="ghost icon sm" disabled={checking || savingKey} aria-label={t('refresh')} title={t('refresh')}
+      <button type="button" class="ghost icon sm" disabled={checking} aria-label={t('refresh')} title={t('refresh')}
         onclick={() => void check(true)}><RefreshCw size={14} strokeWidth={1.75} /></button>
     </div>
     <div class="command-card">
@@ -254,7 +166,7 @@
     <section class="group" aria-labelledby="setup-clis">
       <div class="section-head">
         <h3 id="setup-clis" class="section-title" tabindex="-1" bind:this={heading}>{t('localCLIs')}</h3>
-        <button type="button" class="ghost sm" disabled={checking || savingKey} onclick={() => void check(true)}>
+        <button type="button" class="ghost sm" disabled={checking} onclick={() => void check(true)}>
           <RefreshCw size={13} strokeWidth={1.75} />{t('refresh')}
         </button>
       </div>
@@ -333,32 +245,13 @@
           {/each}
         </ul>
       {:else}
-        <p class="helper">Add a provider plugin in Plugins to run other AI services.</p>
+        <p class="helper">Add a provider plugin to run other AI services.</p>
+        <button type="button" class="sm open-plugins" title="Open Plugins Studio" onclick={() => onopenplugins?.()}>Open Plugins</button>
       {/if}
     </section>
-
-    <section class="group" aria-labelledby="setup-openrouter">
-      <div class="section-head">
-        <h3 id="setup-openrouter" class="section-title with-icon">
-          <ProviderIcon provider="openrouter" size={16} />OpenRouter
-        </h3>
-        {@render keyStatus()}
-      </div>
-      {@render keyPanel()}
-    </section>
-  {:else}
-    <div class="detail-head">
-      <span class="provider-icon"><ProviderIcon provider="openrouter" size={24} /></span>
-      <span class="provider-text">
-        <h3 tabindex="-1" bind:this={heading}>OpenRouter</h3>
-        <code dir="ltr">API key</code>
-      </span>
-      {@render keyStatus()}
-    </div>
-    {@render keyPanel()}
   {/if}
 
-  {#if (cli || overview) && assistant.detectionError}
+  {#if assistant.detectionError}
     <p class="error" role="alert">{assistant.detectionError}</p>
   {/if}
 </div>
@@ -372,10 +265,10 @@
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 32px; margin-block: 12px 4px; }
   .section-title { color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
   .group > .section-title { margin-block: 16px 8px; }
-  .with-icon { display: inline-flex; align-items: center; gap: 8px; }
   .helper { margin-block: 6px 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
   .field-label { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
 
+  .open-plugins { justify-self: start; margin-block-start: 8px; }
   .providers { display: grid; margin: 0; padding: 0; list-style: none; }
   .plugin-provider { cursor: default; }
   .plugin-provider:hover { background: transparent; }
@@ -430,24 +323,6 @@
   .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
   .setting-label { color: var(--ink); font-size: var(--fs-control); font-weight: 400; }
   .setting-row select { inline-size: 100%; }
-
-  .key-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-block-size: 44px;
-    padding: 6px 6px 6px 12px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-    color: var(--muted);
-  }
-  .key-mask { flex: 1; min-inline-size: 0; color: var(--ink); font-size: var(--fs-control); }
-  .key-mask span { margin-inline-end: 4px; color: var(--muted); letter-spacing: .08em; }
-  .remove-prompt { color: var(--danger); font-size: var(--fs-13); }
-  .key-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
-  .key-field { flex: 1 1 14rem; }
-  .key-field input { inline-size: 100%; }
-  .key-actions { display: flex; gap: 8px; }
 
   .back { justify-self: start; margin: -2px 0 6px -8px; padding-inline: 4px 10px; color: var(--muted); }
   .back:hover:not(:disabled) { color: var(--ink); }

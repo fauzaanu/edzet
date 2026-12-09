@@ -52,7 +52,6 @@ const (
 	quotaUnavailableCodex       = "Codex did not report rate limits. Sign in with a ChatGPT plan to see them."
 	quotaUnavailableClaude      = "Claude Code reports quota only during a run. It appears after your next Claude run with a Claude subscription."
 	quotaUnavailableAntigravity = "agy usage reported no quota. It reads the agy CLI's own sign-in, not Edzet's Antigravity profile, so sign in with agy in a terminal to see it."
-	quotaUnavailableOpenRouter  = "OpenRouter bills per request and has no quota window."
 	claudeQuotaFile             = "claude-quota.json"
 )
 
@@ -93,7 +92,6 @@ func (r *Runner) usageHarnesses() []Harness {
 		_, err := executable(list[i].ID)
 		list[i].Available = err == nil
 	}
-	list = append(list, Harness{ID: openRouterID, Label: "OpenRouter", Available: r.HasOpenRouterKey()})
 	for _, d := range r.pluginDrivers() {
 		list = append(list, Harness{ID: d.ID(), Label: d.Label(), Source: "plugin"})
 	}
@@ -153,9 +151,6 @@ func (r *Runner) readUsage(ctx context.Context) []HarnessUsage {
 		*entry = HarnessUsage{Harness: usageHarness(harness.ID), Label: harness.Label, Available: harness.Available,
 			Quota: []QuotaWindow{}, CheckedAt: now.Format(time.RFC3339)}
 		switch {
-		case harness.ID == openRouterID:
-			entry.Plan, entry.Unavailable = "API", quotaUnavailableOpenRouter
-			continue
 		case harness.Source == "plugin":
 			probes.Go(func() { r.pluginUsage(ctx, harness.ID, entry) })
 			continue

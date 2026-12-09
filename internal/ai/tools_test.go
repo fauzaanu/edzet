@@ -277,7 +277,7 @@ func TestNativeToolRowsAreBounded(t *testing.T) {
 	}
 }
 
-func TestOpenRouterUnknownNativeToolIsToolActivity(t *testing.T) {
+func TestUnknownNativeToolIsToolActivity(t *testing.T) {
 	var r recorder
 	tools := &edzetTools{names: map[string]bool{"edzet_search_tools": true}}
 	redact := TextRedactor("key")

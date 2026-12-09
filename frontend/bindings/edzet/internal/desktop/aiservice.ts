@@ -31,10 +31,6 @@ export function GetUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
     return $Call.ByID(3014882562);
 }
 
-export function HasOpenRouterKey(): $CancellablePromise<boolean> {
-    return $Call.ByID(1125125061);
-}
-
 export function ListHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
     return $Call.ByID(3411715395);
 }
@@ -45,10 +41,6 @@ export function ListModels(harness: string): $CancellablePromise<ai$0.Model[] | 
 
 export function PickChatAttachments(): $CancellablePromise<ai$0.ChatAttachment[] | null> {
     return $Call.ByID(1207200084);
-}
-
-export function SetOpenRouterKey(key: string): $CancellablePromise<void> {
-    return $Call.ByID(3998338901, key);
 }
 
 export function StageChatAttachmentBytes(filename: string, dataBase64: string): $CancellablePromise<ai$0.ChatAttachment> {

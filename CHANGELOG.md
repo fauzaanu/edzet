@@ -2,6 +2,7 @@
 
 ## 0.1.8
 
+- Plugins can add AI providers (`ai:provider` permission). OpenRouter is now a bundled plugin, enabled by default; a saved OpenRouter key moves to your system's secure storage and its settings are in the plugin's own page. There is no schema change.
 - Internal and native LLM tool calls (web search, page fetch, commands, file operations, subagents, external MCP tools) now appear live and in saved chat history across Codex, Claude Code, Antigravity, and OpenRouter.
 - Consecutive bursts of multiple tool calls now collapse into a single expandable row by default in chat.
 - Every chat turn now includes the active folder name, working directory, project ID, and workspace rules; MCP create tools default to the open folder and reject folders outside the sidebar; `edzet_search_tools` falls back to partial matches and the full tool directory.

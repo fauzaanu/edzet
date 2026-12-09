@@ -167,6 +167,9 @@ func runDesktop() error {
 	if safeMode {
 		pluginManager.SetSafeMode(true)
 	}
+	// The OpenRouter key of earlier versions moves to the plugin's secrets
+	// before any plugin loads.
+	pluginManager.MigrateOpenRouterKey()
 	skillsManager := skills.NewManager(dir, domain.OpenVaultPath, func(event skills.ChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(skills.Changed, event)
@@ -243,7 +246,7 @@ func runDesktop() error {
 		Name:        "Edzet",
 		Description: "Dhivehi Writing Studio",
 		Icon:        appIcon,
-		// Wails debug logs include binding arguments such as the OpenRouter key.
+		// Wails debug logs include binding arguments such as plugin secrets.
 		LogLevel:     slog.LevelInfo,
 		MarshalError: marshalWorkspaceError,
 		ErrorHandler: reportDesktopError,

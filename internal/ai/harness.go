@@ -7,7 +7,7 @@ import (
 )
 
 // HarnessDriver is the pluggable interface for an AI provider harness.
-// Built-in harnesses (codex, claude, antigravity, openrouter), plugin
+// Built-in harnesses (codex, claude, antigravity), plugin
 // providers and custom harnesses register against a HarnessRegistry.
 type HarnessDriver interface {
 	ID() string
@@ -110,27 +110,15 @@ func (b builtinDriver) ID() string    { return b.id }
 func (b builtinDriver) Label() string { return b.label }
 
 func (b builtinDriver) Available(_ context.Context) bool {
-	if b.id == openRouterID {
-		return b.r.HasOpenRouterKey()
-	}
 	_, err := executable(b.id)
 	return err == nil
 }
 
 func (b builtinDriver) ListModels(ctx context.Context) ([]Model, error) {
-	if b.id == openRouterID {
-		return b.r.openRouter.listModels(ctx), nil
-	}
 	return listModels(ctx, b.id, b.r.dir), nil
 }
 
 func (b builtinDriver) Run(ctx context.Context, req Request, emit func(Event)) error {
-	if b.id == openRouterID {
-		if failure := b.r.openRouter.execute(ctx, req, b.r.openRouter.key(), Access{}, emit); failure != "" {
-			return &driverError{msg: failure}
-		}
-		return nil
-	}
 	path, err := executable(b.id)
 	if err != nil {
 		return err
@@ -146,9 +134,6 @@ type driverError struct{ msg string }
 func (e *driverError) Error() string { return e.msg }
 
 func isBuiltinHarness(id string) bool {
-	if id == openRouterID {
-		return true
-	}
 	_, ok := executables[id]
 	return ok
 }
@@ -157,5 +142,4 @@ func registerBuiltinHarnesses(reg *HarnessRegistry, r *Runner) {
 	reg.Register(builtinDriver{id: "codex", label: "Codex", r: r})
 	reg.Register(builtinDriver{id: "claude", label: "Claude Code", r: r})
 	reg.Register(builtinDriver{id: "antigravity", label: "Antigravity", r: r})
-	reg.Register(builtinDriver{id: openRouterID, label: "OpenRouter", r: r})
 }

@@ -158,7 +158,6 @@ const messages = {
   notConfigured: "Not configured",
   apiKey: "API key",
   clearKey: "Clear key",
-  openRouterKeyError: "Could not update the OpenRouter key",
   installed: "Installed",
   missing: "Missing",
   unknown: "Unknown",

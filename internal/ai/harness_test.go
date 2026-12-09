@@ -34,7 +34,7 @@ func TestHarnessRegistryAndRunnerDispatch(t *testing.T) {
 
 	// Built-in harnesses are registered by default.
 	ids := runner.Registry().IDs()
-	for _, want := range []string{"codex", "claude", "antigravity", "openrouter"} {
+	for _, want := range []string{"codex", "claude", "antigravity"} {
 		if !slices.Contains(ids, want) {
 			t.Fatalf("Registry().IDs() missing %q: %v", want, ids)
 		}

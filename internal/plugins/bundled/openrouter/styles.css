@@ -1,0 +1,10 @@
+/* The OpenRouter settings page. Colors come from the Edzet theme. */
+.openrouter-settings { display: grid; gap: 10px; font-size: var(--fs-13, .8125rem); }
+.openrouter-settings [hidden] { display: none; }
+.openrouter-settings p { margin: 0; }
+.openrouter-field { display: grid; gap: 4px; }
+.openrouter-field > span { color: var(--muted); font-weight: 500; }
+.openrouter-field input { min-inline-size: 0; inline-size: 100%; }
+.openrouter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.openrouter-state, .openrouter-status { color: var(--muted); }
+.openrouter-state { margin-inline-end: auto; }

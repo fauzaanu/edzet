@@ -540,7 +540,7 @@ func (d *pluginDriver) RunImage(ctx context.Context, req Request, emit func(Even
 	}
 	var encoded, ext string
 	if json.Unmarshal(data, &image) == nil {
-		encoded, ext = openRouterImageData("data:" + image.MIME + ";base64," + image.Data)
+		encoded, ext = imageDataURL("data:" + image.MIME + ";base64," + image.Data)
 	}
 	if ext == "" {
 		return &driverError{msg: d.info.Name + " returned no supported image within 16 MiB."}

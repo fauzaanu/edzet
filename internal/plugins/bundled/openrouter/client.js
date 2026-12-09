@@ -1,0 +1,442 @@
+// The OpenRouter API through api.net: the model catalog, streamed chat
+// completions with Edzet's tools, images and the key's credit. Everything
+// shown to the user is bounded and has the key taken out.
+
+export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1'
+export const DEFAULT_MODEL = 'openrouter/auto'
+export const IMAGE_MODEL = 'google/gemini-2.5-flash-image'
+
+const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh']
+const MAX_ROUNDS = 128
+const MAX_TOOL_ARGS = 4 * 1024 * 1024
+const MAX_LINE = 2 * 1024 * 1024
+const MAX_ERROR = 300
+const MAX_KEY = 4096
+const DELTA = 32 * 1024
+const CATALOG_TTL = 10 * 60 * 1000
+const RETRY_TTL = 30 * 1000
+// Edzet stops a run that goes quiet, so a request may stay open for as long
+// as the network proxy allows.
+const REQUEST_TIMEOUT = 30 * 60 * 1000
+
+const NO_KEY = 'Add an OpenRouter API key in OpenRouter settings.'
+const BAD_KEY = 'OpenRouter rejected the API key. Check it in OpenRouter settings.'
+const NO_TOOLS = 'The selected OpenRouter model does not support tool calling, so it cannot read or edit your workspace. Choose a model that supports tools.'
+const NO_TEXT = 'OpenRouter returned no complete text response.'
+const NO_CONNECTION = 'Could not connect to OpenRouter'
+const NO_IMAGE = 'OpenRouter returned no supported image within 16 MiB.'
+
+/** Shown when the live catalog cannot be fetched. */
+export const FALLBACK_MODELS = [
+  { id: DEFAULT_MODEL, label: 'OpenRouter Auto' },
+  { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
+  { id: IMAGE_MODEL, label: 'Gemini 2.5 Flash Image', image: true },
+  { id: 'google/gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', image: true },
+  { id: 'openai/gpt-5-image', label: 'GPT-5 Image', image: true },
+]
+
+export const validKey = key => typeof key === 'string' && key.length > 0 && key.length <= MAX_KEY && /^[!-~]+$/.test(key)
+
+/** The base URL to use, or an error. Only https, so the key is never sent in the clear. */
+export function baseUrl(value) {
+  const raw = typeof value === 'string' && value.trim() ? value.trim() : DEFAULT_BASE_URL
+  let url
+  try { url = new URL(raw) } catch { url = null }
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('The OpenRouter base URL must be a plain https:// address.')
+  }
+  return url.href.replace(/\/+$/, '')
+}
+
+const header = (value, fallback) =>
+  (typeof value === 'string' ? value.replace(/[^ -~]/g, '').trim().slice(0, 256) : '') || fallback
+
+function scrub(text, key) {
+  let clean = String(text ?? '')
+  if (key) clean = clean.split(key).join('[redacted]')
+  return clean.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR)
+}
+
+/** The words of an OpenRouter error object. */
+function errorText(error) {
+  if (typeof error === 'string') return error
+  return typeof error?.message === 'string' ? error.message : ''
+}
+
+function explain(prefix, detail, key) {
+  const message = scrub(detail, key)
+  return message ? prefix.replace(/\.$/, '') + ': ' + message : prefix
+}
+
+function statusError(status, body, key, tools) {
+  let detail = ''
+  try { detail = errorText(JSON.parse(body)?.error) } catch { /* Not JSON. */ }
+  if (tools && (status === 400 || status === 404) && /tool/i.test(detail)) return new Error(explain(NO_TOOLS, detail, key))
+  if (status === 401) return new Error(BAD_KEY)
+  const failure = {
+    402: 'OpenRouter credits are required for this request.',
+    403: 'OpenRouter blocked this request.',
+    408: 'OpenRouter timed out.',
+    429: 'OpenRouter rate limit reached.',
+    502: 'The selected OpenRouter model is unavailable right now.',
+    503: 'The selected OpenRouter model is unavailable right now.',
+  }[status] ?? 'OpenRouter could not complete the request. Check the selected model and try again.'
+  return new Error(explain(failure, detail, key))
+}
+
+/** The lines of a streamed body, across chunk borders. */
+async function* lines(chunks) {
+  const decoder = new TextDecoder()
+  let pending = ''
+  for await (const chunk of chunks) {
+    pending += decoder.decode(chunk, { stream: true })
+    for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
+      yield pending.slice(0, end).replace(/\r$/, '')
+      pending = pending.slice(end + 1)
+    }
+    if (pending.length > MAX_LINE) throw new Error('OpenRouter returned an invalid stream.')
+  }
+  pending += decoder.decode()
+  if (pending) yield pending
+}
+
+async function body(handle) {
+  const decoder = new TextDecoder()
+  let text = ''
+  try {
+    for await (const chunk of handle) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.length > 64 * 1024) break
+    }
+  } catch { /* The status already says what failed. */ }
+  return text
+}
+
+function emit(send, text) {
+  for (let at = 0; at < text.length; at += DELTA) send(text.slice(at, at + DELTA))
+}
+
+/** Joins the streamed fragments of one reasoning detail, to send them back with the tool calls. */
+function addDetail(details, detail) {
+  if (!detail || typeof detail !== 'object') return
+  const last = details.at(-1)
+  if (last && last.type === detail.type && last.index === detail.index && last.id === detail.id) {
+    let merged = false
+    for (const field of ['text', 'summary']) {
+      if (typeof detail[field] !== 'string') continue
+      last[field] = (typeof last[field] === 'string' ? last[field] : '') + detail[field]
+      merged = true
+    }
+    if (merged) {
+      for (const [name, value] of Object.entries(detail)) {
+        if (name !== 'text' && name !== 'summary' && value !== null) last[name] = value
+      }
+      return
+    }
+  }
+  details.push({ ...detail })
+}
+
+/** Reads one streamed completion: emits its text and thinking, and returns the rest. */
+async function readTurn(handle, ctx, key) {
+  const turn = { text: '', refusal: '', stop: '', calls: [], reasoning: [] }
+  const byIndex = new Map()
+  let size = 0
+  let finished = false
+  try {
+    for await (const line of lines(handle)) {
+      if (!line) continue
+      if (!line.startsWith('data:')) {
+        // Includes the ": OPENROUTER PROCESSING" keep-alive comments.
+        ctx.heartbeat()
+        continue
+      }
+      const data = line.slice(5).trim()
+      if (data === '[DONE]') { finished = true; break }
+      let chunk
+      try { chunk = JSON.parse(data) } catch { throw new Error('OpenRouter returned an invalid stream.') }
+      if (chunk.error) throw new Error(explain('OpenRouter stopped with an error.', errorText(chunk.error), key))
+      let shown = false
+      for (const choice of chunk.choices ?? []) {
+        if (choice.error || choice.finish_reason === 'error') {
+          throw new Error(explain('OpenRouter stopped with an error.', errorText(choice.error), key))
+        }
+        const delta = choice.delta ?? {}
+        let thinking = delta.reasoning || delta.reasoning_content || ''
+        const fromDetails = !thinking
+        for (const detail of delta.reasoning_details ?? []) {
+          addDetail(turn.reasoning, detail)
+          if (!fromDetails) continue
+          if (detail?.type === 'reasoning.text') thinking += detail.text ?? ''
+          else if (detail?.type === 'reasoning.summary') thinking += detail.summary ?? ''
+        }
+        if (thinking) { emit(ctx.emitThinking, thinking); shown = true }
+        if (delta.content) {
+          turn.text += delta.content
+          emit(ctx.emitText, delta.content)
+          shown = true
+        }
+        for (const part of delta.tool_calls ?? []) {
+          let call = byIndex.get(part.index ?? 0)
+          if (!call) {
+            call = { id: '', type: 'function', function: { name: '', arguments: '' } }
+            byIndex.set(part.index ?? 0, call)
+            turn.calls.push(call)
+          }
+          if (part.id) call.id = part.id
+          if (part.type) call.type = part.type
+          call.function.name += part.function?.name ?? ''
+          call.function.arguments += part.function?.arguments ?? ''
+          size += (part.function?.name?.length ?? 0) + (part.function?.arguments?.length ?? 0)
+          if (size > MAX_TOOL_ARGS) throw new Error("OpenRouter: the model's tool call exceeded 4 MiB.")
+        }
+        turn.refusal += delta.refusal || choice.message?.refusal || ''
+        if (choice.finish_reason) { finished = true; turn.stop = choice.finish_reason }
+      }
+      if (!shown) ctx.heartbeat()
+    }
+  } catch (cause) {
+    if (ctx.signal.aborted || cause?.name !== 'PluginNetError') throw cause
+    // A cut connection is a failure unless the reply had already finished.
+  }
+  const cut = turn.stop === 'content_filter' || turn.stop === 'length'
+  if (!turn.refusal && !cut && !finished) throw new Error(NO_TEXT)
+  turn.calls = cut ? [] : turn.calls.map((call, index) => ({ ...call, id: call.id || 'call_' + index + '_' + Date.now().toString(36) }))
+  return turn
+}
+
+function finish(turn, key) {
+  if (turn.refusal && !turn.text.trim()) throw new Error(explain('The model declined this request.', turn.refusal, key))
+  if (turn.stop === 'content_filter') throw new Error("OpenRouter's provider stopped the reply with its content filter.")
+  if (turn.stop === 'length') throw new Error('The model reached its output limit, so the reply is incomplete.')
+  if (!turn.text.trim()) throw new Error(NO_TEXT)
+}
+
+const dataUrl = file => 'data:' + file.mime + ';base64,' + file.data
+
+function userContent(request) {
+  if (!request.attachments.length) return request.prompt
+  const parts = [{ type: 'text', text: request.prompt }]
+  for (const file of request.attachments) {
+    if (file.kind === 'image') {
+      parts.push({ type: 'text', text: 'Attached image: ' + file.name }, { type: 'image_url', image_url: { url: dataUrl(file) } })
+    } else {
+      parts.push({ type: 'text', text: 'Attached document (source material): ' + file.name + '\n\n' + file.text })
+    }
+  }
+  return parts
+}
+
+/** A PNG, JPEG or WebP data URL as `{ mime, data }`, or null. */
+function imageResult(url) {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url ?? '')
+  return match ? { mime: match[1], data: match[2] } : null
+}
+
+export function createClient(api) {
+  let catalog = null
+  let generation = 0
+
+  /** Read from this computer's settings only: a folder you open can never redirect your key. */
+  async function config() {
+    const saved = await api.storage.get({ scope: 'global' })
+    return {
+      base: baseUrl(saved.baseUrl),
+      headers: { 'HTTP-Referer': header(saved.siteUrl, 'https://edzet.com'), 'X-Title': header(saved.appTitle, 'Edzet') },
+    }
+  }
+
+  async function secret() {
+    const key = ((await api.secrets.get('apiKey')) ?? '').trim()
+    if (!validKey(key)) throw new Error(NO_KEY)
+    return key
+  }
+
+  async function send(path, { key, json, signal, timeoutMs = 15_000, method = json ? 'POST' : 'GET' } = {}) {
+    const { base, headers } = await config()
+    try {
+      return await api.net.request({
+        url: base + path, method, json, signal, timeoutMs, followRedirects: false,
+        headers: key ? { ...headers, Authorization: 'Bearer ' + key } : headers,
+      })
+    } catch (cause) {
+      if (signal?.aborted) throw cause
+      throw new Error(NO_CONNECTION)
+    }
+  }
+
+  async function stream(payload, key, signal) {
+    const { base, headers } = await config()
+    let handle
+    try {
+      handle = await api.net.stream({
+        url: base + '/chat/completions', method: 'POST', json: payload, signal, timeoutMs: REQUEST_TIMEOUT,
+        followRedirects: false, headers: { ...headers, Authorization: 'Bearer ' + key },
+      })
+    } catch (cause) {
+      if (signal.aborted) throw cause
+      throw new Error(NO_CONNECTION)
+    }
+    if (handle.status !== 200) throw statusError(handle.status, await body(handle), key, !!payload.tools)
+    return handle
+  }
+
+  // The public catalogs need no key.
+  async function entries(path) {
+    const response = await send(path, { timeoutMs: 4000 })
+    if (response.status !== 200) throw new Error(NO_CONNECTION)
+    return JSON.parse(response.text).data ?? []
+  }
+
+  async function fetchCatalog() {
+    const [listed, images] = await Promise.all([entries('/models'), entries('/images/models').catch(() => [])])
+    const models = []
+    const imagesAPI = new Set()
+    const seen = new Set()
+    const add = (item, output, reasoning, tools) => {
+      const id = item?.id
+      if (typeof id !== 'string' || !/^[A-Za-z0-9._:/@+-]{1,200}$/.test(id) || seen.has(id)) return false
+      const image = output.includes('image')
+      if (!image && output.length && !output.includes('text')) return false
+      seen.add(id)
+      const model = { id, label: String(item.name || id).slice(0, 100) }
+      // The Auto router picks a text model, so it is never offered for images.
+      if (image && id !== DEFAULT_MODEL) {
+        model.image = true
+        if (!output.includes('text')) model.imageOnly = true
+      }
+      if (reasoning) model.efforts = [...EFFORTS]
+      if (!tools && id !== DEFAULT_MODEL) model.tools = false
+      models.push(model)
+      return true
+    }
+    for (const item of listed) {
+      const parameters = item?.supported_parameters ?? []
+      add(item, item?.architecture?.output_modalities ?? [], parameters.includes('reasoning'), parameters.includes('tools'))
+    }
+    // Models served only by the Images API are missing from /models.
+    for (const item of images) {
+      const output = item?.architecture?.output_modalities ?? []
+      if (output.includes('image') && add(item, output, false, true)) imagesAPI.add(item.id)
+    }
+    if (!models.length) throw new Error(NO_CONNECTION)
+    // A Default image run takes the first image model, so the preferred one leads.
+    const preferred = models.findIndex(model => model.id === IMAGE_MODEL)
+    const first = models.findIndex(model => model.image)
+    if (preferred > first) models.splice(first, 0, ...models.splice(preferred, 1))
+    return { models, imagesAPI }
+  }
+
+  async function loadCatalog() {
+    if (catalog && Date.now() < catalog.until) return catalog
+    const started = generation
+    let next
+    try {
+      next = { ...(await fetchCatalog()), until: Date.now() + CATALOG_TTL }
+    } catch {
+      next = catalog
+        ? { ...catalog, until: Date.now() + RETRY_TTL }
+        : { models: FALLBACK_MODELS, imagesAPI: new Set(), until: Date.now() + RETRY_TTL }
+    }
+    if (started === generation) catalog = next
+    return next
+  }
+
+  async function run(request, ctx) {
+    const key = await secret()
+    const messages = []
+    if (request.system) messages.push({ role: 'system', content: request.system })
+    for (const message of request.history) messages.push({ role: message.role, content: message.text })
+    messages.push({ role: 'user', content: userContent(request) })
+    const payload = { model: request.model, messages, stream: true, modalities: ['text'] }
+    if (request.effort) payload.reasoning = { effort: request.effort === 'max' ? 'xhigh' : request.effort }
+    if (request.tools.length) {
+      payload.tools = request.tools.map(tool => ({ type: 'function',
+        function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }))
+    }
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const turn = await readTurn(await stream(payload, key, ctx.signal), ctx, key)
+      ctx.signal.throwIfAborted()
+      if (!turn.calls.length) return finish(turn, key)
+      if (!payload.tools) throw new Error("OpenRouter: the model asked for a tool, but Edzet's tools are not available for this run.")
+      const assistant = { role: 'assistant', content: turn.text, tool_calls: turn.calls }
+      if (turn.reasoning.length) assistant.reasoning_details = turn.reasoning
+      messages.push(assistant)
+      for (const call of turn.calls) {
+        ctx.signal.throwIfAborted()
+        messages.push({ role: 'tool', tool_call_id: call.id, content: await callTool(ctx, call.function) })
+      }
+    }
+    throw new Error("OpenRouter: the model reached Edzet's limit of " + MAX_ROUNDS + ' tool rounds, so the reply is incomplete.')
+  }
+
+  /** One tool call. Mistakes go back to the model so it can correct itself. */
+  async function callTool(ctx, { name, arguments: raw }) {
+    let args
+    try { args = JSON.parse(raw.trim() || '{}') } catch { args = null }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Error: tool arguments must be one JSON object.'
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(name)) return 'Error: unknown tool.'
+    return (await ctx.callTool(name, args)).text
+  }
+
+  async function generateImage(request, ctx) {
+    const key = await secret()
+    const { models, imagesAPI } = await loadCatalog()
+    const signal = ctx.signal
+    const viaImages = imagesAPI.has(request.model)
+    let payload
+    if (viaImages) {
+      const references = request.attachments.filter(file => file.kind === 'image')
+        .map(file => ({ type: 'image_url', image_url: { url: dataUrl(file) } }))
+      payload = { model: request.model, prompt: request.prompt, n: 1, response_format: 'b64_json' }
+      if (references.length) payload.input_references = references
+    } else {
+      const imageOnly = models.find(model => model.id === request.model)?.imageOnly
+      payload = { model: request.model, messages: [{ role: 'user', content: userContent(request) }], stream: false,
+        modalities: imageOnly ? ['image'] : ['image', 'text'] }
+    }
+    const response = await send(viaImages ? '/images' : '/chat/completions',
+      { key, json: payload, signal, timeoutMs: REQUEST_TIMEOUT })
+    if (response.status !== 200) throw statusError(response.status, response.text, key, false)
+    let result
+    try { result = JSON.parse(response.text) } catch { throw new Error('OpenRouter did not return a usable image response.') }
+    const failed = result.error ?? result.choices?.find(choice => choice.error)?.error
+    if (failed) throw new Error(explain('OpenRouter could not generate the image.', errorText(failed), key))
+    const urls = viaImages
+      ? (result.data ?? []).map(item => 'data:' + item.media_type + ';base64,' + item.b64_json)
+      : (result.choices ?? []).flatMap(choice => (choice.message?.images ?? []).map(item => item.image_url?.url))
+    for (const url of urls) {
+      const image = imageResult(url)
+      if (image) return image
+    }
+    throw new Error(NO_IMAGE)
+  }
+
+  /** The key's own limits from GET /key. */
+  async function keyInfo() {
+    const key = await secret()
+    const response = await send('/key', { key })
+    if (response.status !== 200) throw statusError(response.status, response.text, key, false)
+    try { return JSON.parse(response.text).data ?? {} } catch { throw new Error(NO_CONNECTION) }
+  }
+
+  async function quota() {
+    const info = await keyInfo()
+    if (typeof info.limit === 'number' && info.limit > 0) {
+      const left = typeof info.limit_remaining === 'number' ? info.limit_remaining : info.limit - (Number(info.usage) || 0)
+      return { plan: 'API', windows: [{ label: 'Credit', percentLeft: Math.max(0, Math.min(100, 100 * left / info.limit)) }] }
+    }
+    return { plan: 'API', unavailable: 'OpenRouter bills per request and has no quota window.' }
+  }
+
+  return {
+    run,
+    generateImage,
+    quota,
+    keyInfo,
+    listModels: async () => (await loadCatalog()).models,
+    /** Forgets the catalog, so the next listing asks again. */
+    forget() { generation++; catalog = null },
+  }
+}

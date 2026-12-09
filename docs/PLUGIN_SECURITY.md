@@ -37,7 +37,7 @@ Because plugins share the webview with Edzet's own frontend, the permission chec
 ## 3. Controls
 
 1. **Sessions (`internal/plugins/session.go`).** An enabled plugin gets a random session token bound to its id, permissions and the open vault. Every plugin-facing Go call (`data`, `net`, secrets, OAuth, index, settings) resolves the token in Go and checks the permission again there. Disabling, reloading or removing the plugin revokes the token and cancels its requests, downloads and sockets in flight.
-2. **Permissions (`internal/plugins/manifest.go`, `frontend/src/lib/plugins/permissions.ts`).** Twelve capabilities: `editor:read`, `editor:write`, `workspace:read`, `workspace:write`, `media:read`, `media:write`, `ai:tools`, `ai:hooks`, `ui:css`, `ui:chrome`, `storage`, `network`. Unknown ones are rejected at load. `network` and `storage` are enforced in Go as well as in the API object.
+2. **Permissions (`internal/plugins/manifest.go`, `frontend/src/lib/plugins/permissions.ts`).** Thirteen capabilities: `editor:read`, `editor:write`, `workspace:read`, `workspace:write`, `media:read`, `media:write`, `ai:tools`, `ai:hooks`, `ai:provider`, `ui:css`, `ui:chrome`, `storage`, `network`. Unknown ones are rejected at load. `network` and `storage` are enforced in Go as well as in the API object.
 3. **Liveness.** Each plugin has its own API instance. After unload every call throws; during `deactivate()` only `storage` and `settings` work.
 4. **Downloads.** `api.net.downloadToData` streams from Go straight to a temporary file in the plugin's folder, checks the optional SHA-256 and renames it into place only when it matches. A failed, aborted or revoked download leaves nothing.
 5. **Assets (`internal/plugins/assets.go`, `author.go`).** Plugin files are read and served through `os.Root` with symlink, traversal and hidden-file rejection and an extension allow-list. Responses set `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
@@ -46,6 +46,8 @@ Because plugins share the webview with Edzet's own frontend, the permission chec
 8. **Content Security Policy (`frontend/index.html`).** `connect-src` allows `https:` and `wss:` for outbound requests; `script-src` allows `'wasm-unsafe-eval'` for local WASM and no remote scripts; `worker-src` allows `'self'` and `blob:`; `frame-src` keeps external embeds out; `object-src 'none'`.
 9. **Headless WASM tools (`internal/plugins/wasm_runner.go`).** A `wasm` headless tool runs in Go's WebAssembly runtime with a memory cap, a time limit and no imports beyond Edzet's own host module: no files, network or processes.
 10. **MCP tools.** A plugin tool obeys the same confinement as the plugin: a tool call cannot reach host paths or another plugin's data.
+11. **AI providers (`internal/plugins/providers.go`, `internal/ai/plugin_provider.go`).** Go calls a provider only for a run the writer started, or for its status, models and quota. Go owns the run's tool grant (read-only for inline runs), refuses tools outside it, ends silent runs, bounds the answer and redacts the plugin's secrets from errors and activity. Providers are dropped when the plugin is turned off and under Safe Mode (third-party), and the `openrouter` id belongs only to the bundled plugin.
+12. **OpenRouter key.** A key saved by an earlier version in `<appData>/openrouter.key` moves to the bundled plugin's secure storage at start. The file is read only if it is a private regular file, and deleted only after the stored key reads back identical. The plugin sends the key over `https` only, never follows redirects with it, and reads its base URL from global settings only, so a vault cannot redirect it.
 
 ---
 
@@ -56,6 +58,7 @@ Because plugins share the webview with Edzet's own frontend, the permission chec
 | Shared webview | An enabled plugin runs in the same JavaScript realm as Edzet. It can read the DOM, including the open document, and call anything the page can call that is not behind the Core Capability Gate or a Go session check. Enable only plugins you trust. |
 | Webview networking | The CSP lets page scripts make `https:` and `wss:` requests directly. `api.net`'s rate limits apply to requests made through `api.net`. |
 | Logical edits | A plugin with `editor:write` or `workspace:write` can make unwanted edits to documents in the open vault. SQLite integrity and revision history are kept. |
+| AI providers | A provider plugin receives everything a run sends it: the system prompt, the conversation, attachments and whatever its tool calls read. Enable only providers you trust. |
 | Model steering | Text a plugin writes into a document can steer an AI run that later reads it. This is the same trust the owner accepted for document text generally. |
 | `@scope` | Scoped stylesheets need a webview with CSS `@scope` (WebKit 17.4 and later). On an older webview a scoped stylesheet does not apply. |
 

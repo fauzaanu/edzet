@@ -40,6 +40,7 @@ const HTMLDesign = "html-design"
 var enabledByDefault = map[string]bool{
 	HTMLDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
 	"workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
+	"openrouter": true,
 }
 
 const (

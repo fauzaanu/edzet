@@ -24,9 +24,9 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (11)
+## Bundled plugins (12)
 
-Edzet ships **11 bundled plugins**. **6 are enabled by default** and own the 6 default Agent Skills; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **12 bundled plugins**. **7 are enabled by default**: 6 own the 6 default Agent Skills and one adds the OpenRouter AI provider; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ Edzet ships **11 bundled plugins**. **6 are enabled by default** and own the 6 d
 | Plugin Builder | `plugin-builder` | Enabled | The `plugin-builder` Agent Skill for writing plugins with AI. |
 | Workspace Organizer | `workspace-organizer` | Enabled | The `workspace-organizer` Agent Skill. |
 | Writing Assistant | `writing-assistant` | Enabled | The `writing-assistant` Agent Skill. |
+| OpenRouter | `openrouter` | Enabled | The OpenRouter AI provider for chat, inline actions and images, with its model list, quota and settings page (API key in secure storage, base URL, optional site URL and app title, Test and Refresh models). Turning it off removes the provider and keeps the saved key. |
 | Reading Time & Stats | `reading-stats` | Opt-in | A status item that replaces Edzet's own counts (`replacesCoreSlot: 'document-stats'`), a Stats panel, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
 | Callouts & Admonitions | `callouts` | Opt-in | Callout cards for `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]` blockquotes on the canvas, in chat, in the HTML view and in HTML and PDF exports, plus `/callout`, `/tip` and `/warning`. |
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and the `generate_toc` AI tool. |
@@ -121,7 +122,7 @@ Assets are served from `/edzet-plugins/<id>/`. Manifests named `fusedocs-plugin.
 
 ---
 
-## Permissions (12)
+## Permissions (13)
 
 Every call checks that the plugin is still loaded and that its manifest declares the permission. Go checks `storage`, `network` and `workspace:read` again on every request, by the plugin's session.
 
@@ -135,6 +136,7 @@ Every call checks that the plugin is still loaded and that its manifest declares
 | `media:write` | `workspace.importMedia`, `deleteMedia` |
 | `ai:tools` | `ai.registerTool`, `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction` |
 | `ai:hooks` | Registering any `ai:*` hook |
+| `ai:provider` | `ai.registerProvider`: an AI provider in the model picker, which receives the prompts, documents and attachments of every run the writer starts with it |
 | `ui:css` | `ui.injectCSS`, manifest `styles`, theme tokens |
 | `ui:chrome` | `ui.register*` (masthead buttons, panels, document views, workspace tabs, pages, settings tabs, selection actions, export formats, status items, context menu items, sidebar badges), `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.registerBlockRenderer`, `registerBlockProcessor`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`; `io.*`; `search.registerProvider` |
 | `storage` | `storage.*`, `settings.*`, `secrets.*`, `data.*` |
@@ -166,6 +168,7 @@ Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDo
   - `openModal`, `confirm`, `showQuickPick`, `notify`, `openExternal(url)` (http and https only).
   - `injectCSS(css, { scope? })`: `scope: true` limits the rules to what the plugin renders, a selector limits them to that selector. CSS is cleaned, and a stylesheet that restyles Edzet's own chrome is dropped.
 - **`api.ai`**: `registerTool` (exposed through MCP as `edzet_plugin_<id>__<name>`, in hybrid and full mode, with progress), `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction`. All of these run only when the user or the model calls them. A plugin cannot start a chat or inline run.
+  - `registerProvider(definition)` (`ai:provider`, plus `network` for a remote service; 4 per plugin) adds an AI provider: `id`, `name`, `description`, `icon` or `iconSvg` (`monochrome`), `settingsTab`, `defaultModel`, `status()`, `listModels()`, optional `quota()`, `run(request, ctx)` and optional `generateImage(request, ctx)`. Edzet builds the request (system prompt, prompt, history, attachments, the run's tools) and the plugin streams the answer with `ctx.emitText` and `ctx.emitThinking`, calls Edzet tools with `ctx.callTool` under the run's own grant, calls `ctx.heartbeat()` during long waits and stops on `ctx.signal`. Its harness id is `p.<plugin-id>.<provider-id>`; `openrouter` is reserved for the bundled plugin, which is a working example.
 - **`api.io`**: `registerImporter`, `registerPublisher`.
 - **`api.storage`**: one JSON object per scope: `get`, `set`, `patch`, `delete`, `reset`, with `{ scope: 'global' | 'vault' }`.
 - **`api.settings`**: `get`, `getAll`, `set`, `onChange`: the `settingsSchema` values with defaults filled in.

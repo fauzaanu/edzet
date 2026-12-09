@@ -70,6 +70,9 @@ before(async () => {
   ThinkingComponent = (await server.ssrLoadModule('/src/lib/ai/Thinking.svelte')).default
   MCPActivityComponent = (await server.ssrLoadModule('/src/lib/ai/MCPActivity.svelte')).default
 
+  // A plugin provider, as Go lists the bundled OpenRouter plugin.
+  const providersMod = await server.ssrLoadModule('/src/lib/ai/providers.svelte.ts')
+  providersMod.setProviderList([{ id: 'openrouter', name: 'OpenRouter', source: 'plugin', pluginId: 'openrouter', image: true, history: true }])
   modelPickerStore = storeMod.modelPicker
   assistantStore = assistantMod.assistant
   ModelPickerComponent = componentMod.default

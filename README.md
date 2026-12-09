@@ -17,7 +17,7 @@
 > [!WARNING]
 > **Edzet is alpha software.** Expect bugs, and expect features to change. Keep backups of anything important.
 
-Edzet is an AI-first desktop studio for documents, presentations and spreadsheets, built with Wails v3, Go, SQLite and Svelte 5, with documents stored as Markdown `.edzet` files. It focuses on Dhivehi (Thaana) with English support, and runs AI through locally installed CLIs or an optional OpenRouter API key. It is extensible with plugins and Agent Skills, and licensed under AGPL-3.0.
+Edzet is an AI-first desktop studio for documents, presentations and spreadsheets, built with Wails v3, Go, SQLite and Svelte 5, with documents stored as Markdown `.edzet` files. It focuses on Dhivehi (Thaana) with English support, and runs AI through locally installed CLIs or AI provider plugins such as the bundled OpenRouter one (your own API key). It is extensible with plugins and Agent Skills, and licensed under AGPL-3.0.
 
 ## AI providers
 
@@ -26,7 +26,7 @@ Edzet is an AI-first desktop studio for documents, presentations and spreadsheet
 | Codex | `codex app-server` (`codex exec` for inline images) | Yes |
 | Claude Code | `claude` | Yes |
 | Antigravity | `agy acp` or `antigravity-acp` | Yes |
-| OpenRouter | Direct API with your key | Yes, with models that support tool calling |
+| OpenRouter (bundled plugin) | OpenRouter API with your key | Yes, with models that support tool calling |
 
 > [!CAUTION]
 > **Coding CLIs run unrestricted.** During a run, a CLI can run commands, read and write any file your account can access, use the network, and use its own MCP servers, plugins and skills, all without asking. Text in a document, including an imported one, can steer the model into doing so. Only use these CLIs with material you trust.

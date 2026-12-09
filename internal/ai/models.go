@@ -47,8 +47,6 @@ type Model struct {
 	// model, such as low, medium, high, xhigh and max. Empty means the
 	// model has no selectable effort.
 	Efforts []string `json:"efforts,omitempty"`
-	// imagesAPI marks an OpenRouter model served only by POST /images.
-	imagesAPI bool
 }
 
 var executables = map[string]string{"codex": "codex", "claude": "claude", "antigravity": "agy"}

@@ -43,20 +43,6 @@ func (s *AIService) ListHarnesses(ctx context.Context) []ai.Harness {
 	return s.service.ListHarnesses()
 }
 
-func (s *AIService) HasOpenRouterKey(ctx context.Context) bool {
-	if err := s.check(ctx); err != nil {
-		return false
-	}
-	return s.service.HasOpenRouterKey()
-}
-
-func (s *AIService) SetOpenRouterKey(ctx context.Context, key string) error {
-	if err := s.check(ctx); err != nil {
-		return err
-	}
-	return s.service.SetOpenRouterKey(key)
-}
-
 func (s *AIService) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	if err := s.check(ctx); err != nil {
 		return nil, err

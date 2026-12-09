@@ -1,12 +1,11 @@
-// Which mark a provider shows: a built-in brand logo for the local CLIs (and
-// OpenRouter until it moves into its plugin), else the plugin's sanitized
-// iconSvg, else its Lucide icon, else Bot. Pure, so the Node tests check it.
+// Which mark a provider shows: a built-in brand logo for the local CLIs, else
+// the plugin's sanitized iconSvg, else its Lucide icon, else Bot. Pure, so the Node tests check it.
 import { sanitizeIconSvg } from '../plugins/providerBridge'
 import { sanitizePluginHTML } from '../plugins/sanitize'
 import { PLUGIN_ICON_NAMES } from '../plugins/icons'
 import type { ProviderInfo } from './providers.svelte'
 
-export const BRAND_PROVIDERS = ['antigravity', 'codex', 'claude', 'openrouter'] as const
+export const BRAND_PROVIDERS = ['antigravity', 'codex', 'claude'] as const
 export type BrandProvider = (typeof BRAND_PROVIDERS)[number]
 
 export type ProviderMark =

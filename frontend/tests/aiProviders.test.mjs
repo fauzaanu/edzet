@@ -271,9 +271,8 @@ test('dhivehiFit reads the model name on any provider, including a plugin model'
 
 test('ProviderIcon falls back from brand to iconSvg to Lucide icon to Bot', () => {
   assert.deepEqual(icons.providerMark('codex'), { kind: 'brand', brand: 'codex' })
-  assert.deepEqual(icons.providerMark('openrouter', { source: 'builtin' }), { kind: 'brand', brand: 'openrouter' })
   // A plugin cannot borrow a built-in brand by id.
-  assert.equal(icons.providerMark('openrouter', { source: 'plugin' }).kind, 'bot')
+  assert.equal(icons.providerMark('codex', { source: 'plugin' }).kind, 'bot')
   const svg = icons.providerMark('p.a.b', { source: 'plugin', monochrome: true,
     iconSvg: '<svg viewBox="0 0 1 1"><use href="#x"/><path fill="#123" stroke="none" d="M0 0" style="fill:url(http://x)"/></svg>' })
   assert.equal(svg.kind, 'svg')

@@ -213,8 +213,8 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 		if len(agy.Quota) != 1 || agy.Quota[0].LeftPercent != 50 {
 			t.Fatalf("agy = %+v", agy)
 		}
-		if openRouter := usageOf(t, usage, openRouterID); openRouter.Available || openRouter.Unavailable != quotaUnavailableOpenRouter {
-			t.Fatalf("openrouter = %+v", openRouter)
+		if len(usage) != 3 {
+			t.Fatalf("usage without plugin providers = %+v", usage)
 		}
 	}
 

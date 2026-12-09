@@ -96,9 +96,7 @@ func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	return &AI{workspace: workspace, runner: runner}
 }
 
-func (a *AI) SetOpenRouterKey(key string) error { return a.runner.SetOpenRouterKey(key) }
-func (a *AI) HasOpenRouterKey() bool            { return a.runner.HasOpenRouterKey() }
-func (a *AI) ListHarnesses() []ai.Harness       { return a.runner.ListHarnesses() }
+func (a *AI) ListHarnesses() []ai.Harness { return a.runner.ListHarnesses() }
 func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
 	return a.runner.ListModels(ctx, harness)
 }

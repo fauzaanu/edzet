@@ -79,7 +79,6 @@ type runState struct {
 
 type Runner struct {
 	dir           string
-	openRouter    *openRouter
 	registry      *HarnessRegistry
 	grant         Grant
 	publish       func(Event)
@@ -111,7 +110,7 @@ var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &Runner{dir: dir, openRouter: newOpenRouter(dir), registry: NewHarnessRegistry(), grant: grant, publish: publish, runs: make(map[string]*runState),
+	r := &Runner{dir: dir, registry: NewHarnessRegistry(), grant: grant, publish: publish, runs: make(map[string]*runState),
 		sessions: make(map[string]Scope), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 	registerBuiltinHarnesses(r.registry, r)
 	return r
@@ -123,18 +122,8 @@ func (r *Runner) Registry() *HarnessRegistry { return r.registry }
 // RegisterHarness registers a custom AI harness driver on the runner.
 func (r *Runner) RegisterHarness(d HarnessDriver) { r.registry.Register(d) }
 
-func (r *Runner) SetOpenRouterKey(key string) error {
-	err := r.openRouter.setKey(key)
-	r.usageMu.Lock()
-	r.usageCached = nil
-	r.usageMu.Unlock()
-	return err
-}
-func (r *Runner) HasOpenRouterKey() bool { return r.openRouter.key() != "" }
-
 func (r *Runner) ListHarnesses() []Harness {
-	configured := r.HasOpenRouterKey()
-	list := append(ListHarnesses(), Harness{ID: openRouterID, Label: "OpenRouter", Available: configured, Image: configured, History: true})
+	list := ListHarnesses()
 	for i := range list {
 		list[i].Source, list[i].Name = "builtin", list[i].Label
 	}
@@ -162,9 +151,6 @@ func (r *Runner) ListHarnesses() []Harness {
 }
 
 func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
-	if harness == openRouterID {
-		return r.openRouter.listModels(ctx)
-	}
 	if !isBuiltinHarness(harness) {
 		if d, ok := r.registry.Get(harness); ok {
 			models, err := d.ListModels(ctx)
@@ -179,9 +165,8 @@ func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
 
 func (r *Runner) Start(req Request) (string, error) {
 	_, cli := executables[req.Harness]
-	isOpenRouter := req.Harness == openRouterID
 	var customDriver HarnessDriver
-	if !cli && !isOpenRouter {
+	if !cli {
 		if d, ok := r.registry.Get(req.Harness); ok {
 			customDriver = d
 		}
@@ -191,8 +176,8 @@ func (r *Runner) Start(req Request) (string, error) {
 	if isPlugin {
 		customImage = plugged.info.Image
 	}
-	if (!cli && !isOpenRouter && customDriver == nil) ||
-		(req.SaveImage != nil && !isOpenRouter && req.Harness != "codex" && req.Harness != "antigravity" && !customImage) ||
+	if (!cli && customDriver == nil) ||
+		(req.SaveImage != nil && req.Harness != "codex" && req.Harness != "antigravity" && !customImage) ||
 		(req.ImageStore != nil && (req.Harness != "codex" || req.SaveImage != nil)) ||
 		(req.Model != "" && req.Model != "Default" && !validModel(req.Model, isPlugin)) ||
 		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
@@ -208,22 +193,8 @@ func (r *Runner) Start(req Request) (string, error) {
 			return "", attachmentError("invalid chat history")
 		}
 	}
-	var path, key string
-	if isOpenRouter {
-		key = r.openRouter.key()
-		if key == "" {
-			return "", &model.Error{Code: model.ErrUnavailable, Message: "configure an OpenRouter API key in AI Setup"}
-		}
-		if req.Model == "" || req.Model == "Default" {
-			req.Model = openRouterModel
-			if req.SaveImage != nil {
-				req.Model = openRouterImageModel
-			}
-		}
-		if strings.Contains(req.Model, key) {
-			return "", &model.Error{Code: model.ErrValidation, Message: "invalid OpenRouter model"}
-		}
-	} else if isPlugin {
+	var path string
+	if isPlugin {
 		if err := plugged.prepare(r.root, &req); err != nil {
 			return "", err
 		}
@@ -269,9 +240,7 @@ func (r *Runner) Start(req Request) (string, error) {
 		defer cancel()
 		defer idle.stop()
 		var failure string
-		if isOpenRouter {
-			failure = r.executeOpenRouter(ctx, id, req, key)
-		} else if customDriver != nil {
+		if customDriver != nil {
 			emit := func(event Event) {
 				req.alive()
 				r.emit(id, event)
@@ -352,7 +321,6 @@ func (r *Runner) Close() {
 	if r.attachmentDir != "" {
 		_ = os.RemoveAll(r.attachmentDir)
 	}
-	r.openRouter.client.CloseIdleConnections()
 }
 
 func (r *Runner) emit(id string, event Event) {
@@ -442,25 +410,6 @@ func (r *Runner) reserve(ctx context.Context, id string, req Request) error {
 		}
 	}
 	return ctx.Err()
-}
-
-// executeOpenRouter runs an OpenRouter request. Chat and inline runs get the
-// same Edzet MCP grant as the coding CLIs (read-only for inline runs), and
-// every event is redacted of the API key. The loopback server and the
-// stream redact the run's MCP token.
-func (r *Runner) executeOpenRouter(ctx context.Context, id string, req Request, key string) string {
-	var access Access
-	redact := TextRedactor(key)
-	emit := func(event Event) {
-		event.Text, event.ToolName, event.Arguments = redact(event.Text), redact(event.ToolName), redact(event.Arguments)
-		r.emit(id, event)
-	}
-	if req.SaveImage == nil && r.grant != nil {
-		var revoke func()
-		access, revoke = r.grant(req.grantContext(ctx), req.ReadOnly, req.attachmentFiles, emit)
-		defer revoke()
-	}
-	return r.openRouter.execute(ctx, req, key, access, emit)
 }
 
 func (r *Runner) execute(ctx context.Context, path, id string, req Request) string {

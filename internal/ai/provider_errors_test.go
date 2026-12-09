@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -296,76 +293,4 @@ func TestACPPromptImages(t *testing.T) {
 	if text := must(acpPrompt("Look", files, false)); len(text) != 1 {
 		t.Fatal("image blocks sent to an agent without image support")
 	}
-}
-
-// #23: OpenRouter errors, refusals and reasoning details.
-func TestOpenRouterProviderSignals(t *testing.T) {
-	for _, tc := range []struct{ name, stream, want string }{
-		{"choice error", `{"choices":[{"delta":{"content":"Hi"},"error":{"code":502,"message":"Provider crashed"}}]}`,
-			"OpenRouter stopped with an error: Provider crashed"},
-		{"finish error", `{"choices":[{"delta":{},"finish_reason":"error"}]}`, "OpenRouter stopped with an error."},
-		{"refusal", `{"choices":[{"delta":{"refusal":"I can't help with that."},"finish_reason":"content_filter"}]}`,
-			"The model declined this request: I can't help with that."},
-		{"filter", `{"choices":[{"delta":{"content":"Part"},"finish_reason":"content_filter"}]}`,
-			"OpenRouter's provider stopped the reply with its content filter."},
-		{"length", `{"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}`,
-			"The model reached its output limit, so the reply is incomplete."},
-		{"top error", `{"error":{"code":"server_error","message":"Bearer ` + openRouterTestKey + ` expired"}}`,
-			"OpenRouter stopped with an error: Bearer [redacted] expired"},
-	} {
-		got := streamOpenRouterText(strings.NewReader("data: "+tc.stream+"\n\ndata: [DONE]\n\n"), openRouterTestKey, func(Event) {}, nil)
-		if got != tc.want {
-			t.Errorf("%s: %q", tc.name, got)
-		}
-	}
-	var thinking string
-	got := streamOpenRouterText(strings.NewReader(
-		`data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"Plan "},{"type":"reasoning.encrypted","data":"xyz"}]}}]}`+"\n\n"+
-			`data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"more"}],"content":"Done"},"finish_reason":"stop"}]}`+"\n\n"),
-		openRouterTestKey, func(event Event) {
-			if event.Kind == "thinking" {
-				thinking = event.Text
-			}
-		}, nil)
-	if got != "" || thinking != "Plan more" {
-		t.Fatalf("reasoning_details: %q %q", got, thinking)
-	}
-	for status, want := range map[int]string{
-		http.StatusUnauthorized: "OpenRouter rejected the API key. Check it in AI Setup: Invalid key",
-		http.StatusForbidden:    "OpenRouter blocked this request: Flagged by moderation",
-		http.StatusBadGateway:   "The selected OpenRouter model is unavailable right now: Invalid key",
-	} {
-		message := "Invalid key"
-		if status == http.StatusForbidden {
-			message = "Flagged by moderation"
-		}
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(status)
-			fmt.Fprintf(w, `{"error":{"code":%d,"message":%q}}`, status, message)
-		}))
-		resp, err := http.Get(server.URL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := openRouterStatus(resp, openRouterTestKey, false); got != want {
-			t.Errorf("%d: %q", status, got)
-		}
-		resp.Body.Close()
-		server.Close()
-	}
-	for _, model := range openRouterFallback {
-		if model.ID == "google/gemini-2.5-flash" || model.ID == "openai/gpt-5-image-mini" {
-			t.Fatal("fallback lists a retired OpenRouter model")
-		}
-	}
-}
-
-// streamOpenRouterText reads one streamed completion without tools.
-func streamOpenRouterText(body io.Reader, key string, emit func(Event), alive func()) string {
-	stream := newStream(openRouterID, key, emit)
-	turn := streamOpenRouter(body, stream, alive)
-	if turn.failure != "" {
-		return turn.failure
-	}
-	return finishOpenRouter(stream, turn, key)
 }

@@ -1,0 +1,46 @@
+{
+  "apiVersion": 1,
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "version": "1.0.0",
+  "description": "Chat, inline actions and images through OpenRouter's pay-as-you-go models, with your own API key kept in the system's secure storage.",
+  "author": "Edzet",
+  "icon": "Globe",
+  "entry": "index.js",
+  "styles": [
+    "styles.css"
+  ],
+  "permissions": [
+    "ai:provider",
+    "network",
+    "storage",
+    "ui:chrome"
+  ],
+  "settingsSchema": [
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "placeholder": "sk-or-…"
+    },
+    {
+      "key": "baseUrl",
+      "label": "Base URL",
+      "type": "string",
+      "default": "https://openrouter.ai/api/v1",
+      "description": "An https address of an OpenRouter-compatible API."
+    },
+    {
+      "key": "siteUrl",
+      "label": "Site URL",
+      "type": "string",
+      "description": "Sent as HTTP-Referer. Leave empty to send https://edzet.com."
+    },
+    {
+      "key": "appTitle",
+      "label": "App title",
+      "type": "string",
+      "description": "Sent as X-Title. Leave empty to send Edzet."
+    }
+  ]
+}

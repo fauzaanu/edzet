@@ -5,8 +5,6 @@
   import claudeColor from '@lobehub/icons-static-svg/icons/claude-color.svg'
   import claude from '@lobehub/icons-static-svg/icons/claude.svg'
   import openai from '@lobehub/icons-static-svg/icons/openai.svg'
-  // OpenRouter's mark stays here only until it moves into the openrouter plugin as its iconSvg.
-  import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg'
   import { providerMark, type BrandProvider } from '../ai/providerIcon'
   import { providerById, type HarnessId } from '../ai/providers'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -23,12 +21,11 @@
     colored?: boolean
   } = $props()
 
-  // Official brand marks. OpenAI and OpenRouter are monochrome, so they follow the text colour.
+  // Official brand marks. OpenAI is monochrome, so it follows the text colour.
   const logos: Record<BrandProvider, { mono: string; color?: string }> = {
     antigravity: { mono: antigravity, color: antigravityColor },
     codex: { mono: openai },
     claude: { mono: claude, color: claudeColor },
-    openrouter: { mono: openrouter },
   }
 
   const mark = $derived(provider === 'favorites' ? undefined : providerMark(provider, providerById(provider)))

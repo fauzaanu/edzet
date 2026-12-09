@@ -75,7 +75,7 @@ func (output codexImageOutput) png(home string) string {
 		if err != nil || len(data) > vault.MaxMediaBytes {
 			continue
 		}
-		encoded, _ := openRouterImageData("data:image/png;base64," + base64.StdEncoding.EncodeToString(data))
+		encoded, _ := imageDataURL("data:image/png;base64," + base64.StdEncoding.EncodeToString(data))
 		if encoded != "" {
 			return encoded
 		}

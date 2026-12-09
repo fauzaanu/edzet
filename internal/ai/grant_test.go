@@ -2,10 +2,10 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestChatPromptSkillModes(t *testing.T) {
@@ -28,8 +28,9 @@ func TestChatPromptSkillModes(t *testing.T) {
 	}
 }
 
-// OpenRouter lists its tools from the grant, so the grant must carry the mode.
-func TestOpenRouterGrantCarriesSkillMode(t *testing.T) {
+// Plugin providers list their tools from the grant, so the grant must carry
+// the mode.
+func TestPluginProviderGrantCarriesSkillMode(t *testing.T) {
 	var got GrantOptions
 	var present bool
 	runner := NewRunner(t.TempDir(), func(ctx context.Context, _ bool, _ []AttachedFile, _ func(Event)) (Access, func()) {
@@ -37,17 +38,22 @@ func TestOpenRouterGrantCarriesSkillMode(t *testing.T) {
 		return Access{}, func() {}
 	}, nil, nil)
 	defer runner.Close()
-	idle := newIdleWatchdog(time.Hour, func() {})
-	defer idle.stop()
-	runner.runs["run"] = &runState{idle: idle}
+	runner.SetProviderHost(idleHost{}, nil)
+	driver := &pluginDriver{info: ProviderInfo{PluginID: "acme", ID: "local", HarnessID: "p.acme.local", Name: "Acme"}, r: runner}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	runner.executeOpenRouter(ctx, "run", Request{SkillMode: SkillModeAuto, AllowedSkills: []string{"a"}}, "key")
+	_ = driver.Run(ctx, Request{SkillMode: SkillModeAuto, AllowedSkills: []string{"a"}}, func(Event) {})
 	if !present || got.SkillMode != SkillModeAuto || !got.FilterSkills || !slices.Equal(got.AllowedSkills, []string{"a"}) {
 		t.Fatalf("grant options = %+v, %v", got, present)
 	}
-	runner.executeOpenRouter(ctx, "run", Request{}, "key")
+	_ = driver.Run(ctx, Request{}, func(Event) {})
 	if present {
 		t.Fatal("a run without a skills mode was restricted")
 	}
+}
+
+type idleHost struct{}
+
+func (idleHost) Call(context.Context, string, string, string, any, ProviderSink) (json.RawMessage, error) {
+	return nil, nil
 }

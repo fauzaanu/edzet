@@ -451,3 +451,51 @@ func TestPluginNetworkCannotReachTheLoopbackServer(t *testing.T) {
 		}
 	}
 }
+
+// Turning the openrouter plugin off removes its harness and quota row;
+// turning it on again finds the stored key.
+func TestTurningOpenRouterOffAndOn(t *testing.T) {
+	rig := newPlugRig(t)
+	if err := rig.manager.Secrets().Set("openrouter", "apiKey", "sk-or-v1-edzet-test-only"); err != nil {
+		t.Fatal(err)
+	}
+	register := func() {
+		t.Helper()
+		if err := rig.manager.SyncProviders([]plugins.Provider{{PluginID: "openrouter", ID: "openrouter", Name: "OpenRouter",
+			DefaultModel: "openrouter/auto", Image: true, Quota: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func() (harness, row bool) {
+		t.Helper()
+		harness = slices.ContainsFunc(rig.runner.ListHarnesses(), func(h ai.Harness) bool { return h.ID == "openrouter" })
+		usage, err := rig.runner.Usage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return harness, slices.ContainsFunc(usage, func(u ai.HarnessUsage) bool { return u.Harness == "openrouter" })
+	}
+	register()
+	if harness, row := listed(); !harness || !row {
+		t.Fatalf("enabled openrouter: harness %v, usage %v", harness, row)
+	}
+	if _, err := rig.manager.SetEnabled("openrouter", false); err != nil {
+		t.Fatal(err)
+	}
+	if harness, row := listed(); harness || row {
+		t.Fatalf("disabled openrouter: harness %v, usage %v", harness, row)
+	}
+	if _, err := rig.runner.Start(ai.Request{Harness: "openrouter", Prompt: "Hi"}); err == nil {
+		t.Fatal("ran a provider that is turned off")
+	}
+	if _, err := rig.manager.SetEnabled("openrouter", true); err != nil {
+		t.Fatal(err)
+	}
+	register()
+	if harness, row := listed(); !harness || !row {
+		t.Fatalf("enabled again: harness %v, usage %v", harness, row)
+	}
+	if value, found, err := rig.manager.Secrets().Get("openrouter", "apiKey"); err != nil || !found || value != "sk-or-v1-edzet-test-only" {
+		t.Fatal("the stored key did not survive")
+	}
+}

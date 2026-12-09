@@ -75,7 +75,7 @@ func TestAttachmentPointerValidation(t *testing.T) {
 	}
 }
 
-func TestOpenRouterAttachmentParts(t *testing.T) {
+func TestPluginProviderAttachmentParts(t *testing.T) {
 	const pixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLNsAAAAASUVORK5CYII="
 	runner := NewRunner(t.TempDir(), nil, nil, nil)
 	defer runner.Close()
@@ -91,15 +91,14 @@ func TestOpenRouterAttachmentParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content, err := openRouterContent(context.Background(), Request{Prompt: "Read the files", attachmentFiles: files})
+	attachments, err := providerAttachments(context.Background(), files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parts, ok := content.([]openRouterPart)
-	if !ok || len(parts) != 4 || parts[0].Text != "Read the files" || parts[2].Type != "image_url" ||
-		parts[2].ImageURL.URL != "data:image/png;base64,"+pixelPNG || !strings.Contains(parts[3].Text, "# Attachment heading") ||
-		strings.Contains(parts[3].Text, doc.Path) {
-		t.Fatalf("unexpected multimodal payload: %+v", content)
+	if len(attachments) != 2 || attachments[0].Kind != "image" || attachments[0].MIME != "image/png" || attachments[0].Data != pixelPNG ||
+		attachments[1].Kind != "text" || !strings.Contains(attachments[1].Text, "# Attachment heading") ||
+		strings.Contains(attachments[1].Text, doc.Path) {
+		t.Fatalf("unexpected provider attachments: %+v", attachments)
 	}
 	inputs := codexInputs("Read the files", files)
 	if len(inputs) != 2 || inputs[1]["type"] != "localImage" || inputs[1]["path"] != image.Path {

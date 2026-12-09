@@ -858,7 +858,8 @@
     <Modal title={titles[panel]} onclose={close}>
       {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
-      {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness} />{/if}
+      {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
+          onopenplugins={() => { close(); pluginsOpen = true }} />{/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}

@@ -96,7 +96,7 @@ func (c *codexServer) saveImage(item codexImageItem) (string, string, string) {
 	if err != nil {
 		return "", "", "Codex returned invalid image data."
 	}
-	encoded, ext := openRouterImageData("data:" + http.DetectContentType(data) + ";base64," + item.Result)
+	encoded, ext := imageDataURL("data:" + http.DetectContentType(data) + ";base64," + item.Result)
 	if encoded == "" {
 		return "", "", "Codex returned an unsupported image."
 	}

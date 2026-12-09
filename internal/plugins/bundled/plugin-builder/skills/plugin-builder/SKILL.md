@@ -9,13 +9,14 @@ description: Build and run Edzet Plugins 3.0 extensions and AI tools.
 - Run: `edzet_list_plugin_tools`, `edzet_call_plugin_tool`.
 - Trust on enable: an AI-created plugin the user has not confirmed starts disabled with `pendingReview: true`. Tell the user what it does and to review and enable it in Plugins Studio.
 
-## Examples: the 11 bundled plugins
+## Examples: the 12 bundled plugins
 Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the public API.
 - `html-design`: document view (`registerDocumentView`), inline action, `document-designer` skill.
 - `reading-stats`: status item with `replacesCoreSlot`, panel, slash commands, AI tool, settings.
 - `callouts`: `markdown:afterRender`, scoped `injectCSS`, `html:css` for exports.
 - `editorial-theme`: theme pack, `html:css` at priority 5.
 - `toc-generator`: slash command and AI tool.
+- `openrouter`: AI provider (`ai.registerProvider`), `api.net.stream` SSE, `api.secrets`, settings page.
 - `read-aloud`: `api.net.downloadToData` inside `api.jobs.run`, web worker, panel, commands, settings page.
 - Skill-only: `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
@@ -41,8 +42,9 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `workspace:read`: `workspace.list*` (except media), `getDocument`, `searchDocuments`, `index.*`, `links.*`, `tags.*`, `tasks.*`
 - `workspace:write`: `create*`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `renameFolder`, `applyTemplate`, `registerDocumentKind`
 - `media:read` / `media:write`: `listMedia`, `mediaUrl`, `index.listMedia` / `importMedia`, `deleteMedia`
-- `ai:tools`: `ai.register*`
+- `ai:tools`: `ai.register*` except `registerProvider`
 - `ai:hooks`: `ai:*` hooks
+- `ai:provider`: `ai.registerProvider`
 - `ui:css`: `ui.injectCSS`, `styles`, theme tokens
 - `ui:chrome`: `ui.register*`, `activateTab`, modals, `notify`, `commands.*`, `registerBlockProcessor`, hover, gutter, fold and inline-widget providers, `io.*`, `search.registerProvider`
 - `storage`: `storage.*`, `settings.*`, `secrets.*`, `data.*`
@@ -82,6 +84,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
   - `registerChatCommand({id,name,description,run(args,{document})})`
   - `registerContextProvider({id,label,description,provide({document,query})})`
   - `registerMessageAction({id,label,icon,when,run({role,text})})`
+  - `registerProvider({id,name,description,icon,iconSvg,monochrome,settingsTab,defaultModel,status(),listModels(),quota?(),run(request,ctx),generateImage?(request,ctx)})`: an AI provider (add `network` for a remote service; 4 per plugin). `request`: `{mode:'chat'|'inline'|'image',model,effort,system,prompt,history,attachments,tools,readOnly}`; `ctx`: `{signal,emitText,emitThinking,callTool(name,args),heartbeat()}`; throw an `Error` to fail the run; `generateImage` returns `{mime,data}` (base64)
 - `io`: `registerImporter({id,label,extensions:['.ext'],import({name,data,text})})`→`{title,body,kind,meta}`; `registerPublisher({id,label,icon,publish(doc,{signal,progress(message,fraction)})})`→`{url?,message?}`
 - `net` (outbound only; 120 requests/min, 6 at a time):
   - `request({url,method,headers,body|json|multipart,timeoutMs,responseType:'text'|'json'|'bytes',signal})`→`{status,ok,headers,text,json?,bytes?}` (≤32 MiB)

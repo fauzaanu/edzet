@@ -1,6 +1,5 @@
-// The AI providers Edzet can run: the three local CLIs, then every other
-// harness Go lists (the built-in OpenRouter until it moves into its plugin,
-// and plugin providers in registration order). `providerList` is reactive and
+// The AI providers Edzet can run: the three local CLIs, then every provider
+// plugins add, in registration order. `providerList` is reactive and
 // refreshed from `ListHarnesses`, so a provider a plugin registers shows up
 // live in the picker, Setup and the quota footer.
 import type { Harness } from '../api/ai'
@@ -38,14 +37,10 @@ export interface ProviderInfo {
 const localIds: ReadonlySet<string> = new Set(localProviders.map(item => item.id))
 export const isLocalProvider = (id: string) => localIds.has(id)
 
-// Shown before Go answers: the CLIs and the built-in OpenRouter, so saved
-// choices stay valid while the list loads.
-const initial: ProviderInfo[] = [
-  ...localProviders.map(({ id, label }) => ({ id, label, source: 'builtin' as const })),
-  { id: 'openrouter', label: 'OpenRouter', source: 'builtin', history: true, image: true },
-]
-
-export const providerList = $state<ProviderInfo[]>(initial.map(item => ({ ...item })))
+// The CLIs are shown before Go answers. Saved choices of other providers are
+// kept and apply again once they are listed.
+export const providerList = $state<ProviderInfo[]>(
+  localProviders.map(({ id, label }) => ({ id, label, source: 'builtin' as const })))
 /** The same list, under its older name. */
 export const providers = providerList
 
