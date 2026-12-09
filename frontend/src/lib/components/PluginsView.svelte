@@ -1084,12 +1084,12 @@
 {/if}
 
 <style>
-  /* Full-screen studio on the app frame: no outer card, the page fills the window. */
+  /* A studio view on the app frame: no outer card, the page fills the main content area and scrolls inside it. */
   .plugins-view {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
+    flex: 1;
     min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
     container-type: inline-size;
     container-name: plugins;
     overflow: auto;

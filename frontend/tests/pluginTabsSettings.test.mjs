@@ -244,8 +244,8 @@ test('disabling the plugin of the open tab returns to Docs and leaves nothing be
   // The shell falls back with it: the page host shows only while the tab is registered.
   const app = read('../src/App.svelte')
   assert.match(app, /const pluginTab = \$derived\(workspaceMode\.pluginTab \? plugins\.workspaceTabs\.find\(tab => tab\.key === workspaceMode\.current\) : undefined\)/)
-  assert.match(app, /\{#if pluginTab\}<PluginWorkspacePage tab=\{pluginTab\} \/>\{\/if\}/)
-  assert.match(app, /<main class="writing-pane"[^>]*\s+hidden=\{!!pluginTab\} inert=\{!!pluginTab\}>/, 'the open item stays mounted beneath')
+  assert.match(app, /\{#if pluginTab\}<div class=\"tab-slot\" hidden=\{!!studioView\} inert=\{!!studioView\}><PluginWorkspacePage tab=\{pluginTab\} \/><\/div>\{\/if\}/)
+  assert.match(app, /<main class="writing-pane"[^>]*\s+hidden=\{!!pluginTab \|\| !!studioView\} inert=\{!!pluginTab \|\| !!studioView\}>/, 'the open item stays mounted beneath')
   assert.match(app, /if \(isPluginMode\(mode\)\) return/, 'switching to a plugin tab does not close the open item')
   const page = read('../src/lib/components/PluginWorkspacePage.svelte')
   assert.match(page, /plugins\.mountWorkspacePage\(entry, node,/)

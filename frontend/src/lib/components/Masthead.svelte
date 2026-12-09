@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, History, LoaderCircle, MessageSquare, PanelLeftOpen, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -18,6 +18,7 @@
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import ModeSwitch from './ModeSwitch.svelte'
+  import type { StudioViewId } from '../studioView'
   import type { WorkspaceMode } from '../stores/mode.svelte'
   import Popover from './Popover.svelte'
   import UpdateButton from '../updater/UpdateButton.svelte'
@@ -28,7 +29,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel
-  let { onopen, onreview, active: textOpen, deck = false, sheet = false, page = '', onmode, pluginsOpen, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
+  let { onopen, onreview, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
     /** A text document is open: export, print and HTML design apply to it. */
@@ -40,22 +41,25 @@
     /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
     page?: string
     onmode: (mode: WorkspaceMode) => void
-    pluginsOpen: boolean
+    /** The studio view (Plugins, Benchmark) filling the canvas, and the title it shows here in place of the file name. */
+    studioView: StudioViewId | null
+    studioViewTitle: string
     ontoggleplugins: () => void
     chatOpen: boolean
     ontogglechat: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
-  // Document tools step aside while the Plugins view covers the canvas.
-  const active = $derived(textOpen && !pluginsOpen)
+  // Document tools step aside while a studio view fills the canvas.
+  const studioOpen = $derived(!!studioView)
+  const active = $derived(textOpen && !studioOpen)
   // A deck has history and an outline too; a spreadsheet keeps its own tools.
-  const documentShown = $derived((textOpen || deck) && !pluginsOpen)
+  const documentShown = $derived((textOpen || deck) && !studioOpen)
   // Every open item, in every mode, names itself in the middle of the bar.
-  const titleShown = $derived((textOpen || deck || sheet) && !pluginsOpen && !!studio.document)
+  const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
   // While a run holds the open item or works in the open folder the whole top bar glows emerald beside the indicator's logo,
   // from start to done, failure, cancel, Stop or lost connection, even on a blank canvas or after following a created item.
   const aiDocument = $derived(titleShown ? studio.document?.id : undefined)
-  const aiActive = $derived(!pluginsOpen && presence.working(aiDocument, studio.projectId).length > 0)
+  const aiActive = $derived(!studioOpen && presence.working(aiDocument, studio.projectId).length > 0)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
   // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
   const save = $derived(sheet
@@ -200,7 +204,7 @@
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
   // A view is offered for the open item, in the modes it names (Docs unless it says otherwise).
-  const itemOpen = $derived((textOpen || deck || sheet) && !pluginsOpen)
+  const itemOpen = $derived((textOpen || deck || sheet) && !studioOpen)
   const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : 'documents' as const)
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
@@ -227,12 +231,12 @@
         aria-expanded="false" onclick={() => void showFiles()}>
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </button>
-      <ModeSwitch onchange={onmode} compact />
+      <ModeSwitch onchange={onmode} compact inactive={studioOpen} />
     {/if}
   </div>
   <div class="masthead-title" role="group" aria-label="Open file">
-    {#if pluginsOpen}
-      <bdi class="file-title">{t('plugins')}</bdi>
+    {#if studioOpen}
+      <bdi class="file-title">{studioViewTitle}</bdi>
     {:else if page}
       <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
     {:else if titleShown}
@@ -284,7 +288,7 @@
           </button>
         {/if}
       {/each}
-      <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={pluginsOpen}
+      <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
         <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
       </button>
@@ -295,6 +299,14 @@
     </div>
     <!-- Document tools appear only while a document is open. -->
     {#if active}
+      <button type="button" class="ghost labelled" aria-label="Page setup" title="Page and styles" aria-haspopup="dialog"
+        disabled={studio.switching || editor.locked} onclick={() => { editor.pageSetup = 'page' }}>
+        <FileCog size={15} strokeWidth={1.75} /><span class="action-label">Page</span>
+      </button>
+      <button type="button" class="ghost labelled" aria-label="Page preview" title="Show exact printed pages" aria-pressed={editor.pagesView}
+        disabled={studio.switching} onclick={() => { editor.pagesView = !editor.pagesView }}>
+        <Files size={15} strokeWidth={1.75} /><span class="action-label">Pages</span>
+      </button>
       <Popover label={t('export')} title={t('exportFormats')} triggerClass="secondary labelled export-trigger" disabled={studio.switching} width="16rem">
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
         {#snippet children(close)}

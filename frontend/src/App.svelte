@@ -29,6 +29,8 @@
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
   import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
+  import PagePreview from './lib/editor/PagePreview.svelte'
+  import PageStyles from './lib/modals/PageStyles.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
   import { lazy, warm, type Lazy } from './lib/lazy.svelte'
@@ -40,6 +42,7 @@
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
+  import { leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
 
   const RAIL_WIDTH = 40
   /** The rail and sidebar header label for a right-side panel. */
@@ -55,7 +58,9 @@
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
   const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
-  let pluginsOpen = $state(false)
+  // One full-canvas utility view (Plugins, Benchmark) at a time, shown in the main content area.
+  let studioView = $state<StudioViewId | null>(null)
+  const toggleStudio = (id: StudioViewId) => { studioView = toggleStudioView(studioView, id) }
   let paletteOpen = $state(false)
   let viewError = $state('')
   let chat = $state<ReturnType<typeof BottomChat>>()
@@ -185,6 +190,7 @@
   // when nothing would be lost, otherwise offer it. The run keeps going.
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; scope?: PresenceRun['scope'] } | null>(null)
   let followedTo: string | null = null
+  let lastOpenId: string | undefined
   $effect(() => {
     const request = presence.request
     if (request) untrack(() => void follow(request))
@@ -196,7 +202,7 @@
     const scope = presence.runs[request.runId]?.scope
     const action = followAction({ targetId: request.documentId, openId: editor.draft?.document.id, dirty: editor.dirty, lockedOpen: aiLocked })
     if (action === 'none') return
-    if (action === 'offer' || studio.switching || pluginsOpen && !!editor.draft) {
+    if (action === 'offer' || studio.switching || !!studioView && !!editor.draft) {
       followOffer = { documentId: request.documentId, title: listed?.title ?? '', kind: request.created ?? itemKind(listed?.kind),
         created: !!request.created, scope }
       return
@@ -206,6 +212,7 @@
 
   async function openFollowed(documentId: string, scope?: PresenceRun['scope']) {
     followOffer = null
+    studioView = null
     // Chat stays on the run's conversation while the view follows it.
     if (scope && Object.values(presence.runs).some(run => run.scope === scope)) presence.chatScope = scope
     followedTo = documentId
@@ -216,10 +223,12 @@
     }
   }
 
-  // Opening anything else (or the run's own item) returns chat to the open item.
+  // Opening anything else (or the run's own item) returns chat to the open item, and leaves a studio view.
   $effect(() => {
     const id = openDocument
     untrack(() => {
+      if (leavesStudioView(lastOpenId, id)) studioView = null
+      if (id) lastOpenId = id
       if (!presence.chatScope || id === followedTo) return
       presence.chatScope = null
       followedTo = null
@@ -234,6 +243,8 @@
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
+  const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
+  const studioComponents = { plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
   const followToast = lazy(() => import('./lib/ai/FollowToast.svelte'))
   // Toasts load on first use, so the writing shell starts without them.
   const exportToast = lazy(() => import('./lib/components/ExportToast.svelte'))
@@ -262,7 +273,7 @@
   })
   // A plugin tab opened by the plugin itself comes forward like one the user clicked.
   $effect(() => {
-    if (isPluginMode(workspaceMode.current)) untrack(() => { pluginsOpen = false })
+    if (isPluginMode(workspaceMode.current)) untrack(() => { studioView = null })
   })
 
   // A document of a plugin's kind opens in that kind's preferred view, until
@@ -329,9 +340,11 @@
 
   /** Switching mode opens that mode's item in place of the open one, saving it first. */
   function changeMode(mode: WorkspaceMode) {
-    if (mode === workspaceMode.current) return
+    // Any mode tab leaves a studio view, the mode already underneath it included.
+    const change = modeChange(workspaceMode.current, mode)
+    studioView = change.view
+    if (!change.switchMode) return
     workspaceMode.set(mode)
-    pluginsOpen = false
     // A plugin tab shows its own page and leaves the open item as it is.
     if (isPluginMode(mode)) return
     triedOpen = ''
@@ -346,12 +359,12 @@
     if (updates.modalOpen) void updateModal.load().catch(loadFailed)
   })
   $effect(() => {
-    if (pluginsOpen) void pluginsView.load().catch(loadFailed)
+    if (studioView) void studioComponents[studioView].load().catch(loadFailed)
   })
   $effect(() => {
     if (hostView) void hostViews[hostView.key].load().catch(loadFailed)
   })
-  onMount(() => warm([...Object.values(dialogs), pluginsView]))
+  onMount(() => warm([...Object.values(dialogs), pluginsView, benchmarkView]))
   $effect(() => {
     if (hostEntries.length) return warm(hostEntries.map(view => hostViews[view.key]))
   })
@@ -587,6 +600,11 @@
       if (!event.repeat) paletteOpen = !paletteOpen
       return
     }
+    if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'b' || event.code === 'KeyB')) {
+      event.preventDefault()
+      if (!event.repeat) toggleStudio('benchmark')
+      return
+    }
     if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
         !event.altKey && !event.isComposing && !panel) {
       event.preventDefault()
@@ -660,7 +678,7 @@
         <span class="safe-mode-text">
           {plugins.safeMode.reason === 'crash_guard' ? 'Edzet did not start cleanly twice. Added plugins are paused.' : 'Added plugins are paused.'}
         </span>
-        <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { pluginsOpen = true }}>Open Plugins</button>
+        <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { studioView = 'plugins' }}>Open Plugins</button>
         <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
       </div>
     {/if}
@@ -688,16 +706,7 @@
         {/if}
       </div>
     {/if}
-    {#if pluginsOpen}
-      <!-- Plugins cover the workspace under the top row but stop beside the chat sidebar, so chat stays usable. -->
-      <div class="plugins-layer" style:inset-inline-end={(layout.rightOpen && !chatOverlay ? chatInlineSize : 0) + railWidth + 'px'}>
-        {#if pluginsView.component}
-          <pluginsView.component onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
-        {/if}
-      </div>
-    {/if}
-
-    <!-- The workspace stays mounted under the Plugins view, so the editor keeps its state. -->
+    <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
         ondragleave={event => {
@@ -707,16 +716,28 @@
           {#if item.id === 'canvas'}
             <!-- The top bar spans only the centre column; the sidebars on either side run to the window top. -->
             <div class="canvas-column">
-              <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
+              <Masthead {chatOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
                 ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
                 deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
                 onreview={() => { panel = 'conflict' }}
                 onopen={value => { panel = value }} onexported={file => { exported = file }} />
-              <div class="canvas-stage" inert={pluginsOpen}>
-                {#if pluginTab}<PluginWorkspacePage tab={pluginTab} />{/if}
-                <!-- The open item stays mounted under a plugin page, so it keeps its state and unsaved edits. -->
+              <div class="canvas-stage">
+                <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
+                {#if studioView}
+                  <div class="studio-stage">
+                    {#if studioView === 'plugins'}
+                      {#if pluginsView.component}
+                        <pluginsView.component onclose={() => { studioView = null }} onbuild={() => void buildPlugin()} />
+                      {/if}
+                    {:else if studioView === 'benchmark'}
+                      {#if benchmarkView.component}<benchmarkView.component onclose={() => { studioView = null }} />{/if}
+                    {/if}
+                  </div>
+                {/if}
+                {#if pluginTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
+                <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr"
-                  hidden={!!pluginTab} inert={!!pluginTab}>
+                  hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -762,14 +783,21 @@
                     {#key document.id}
                       <div class="doc-stage" class:split={activePluginView?.mode === 'split'}>
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
-                        hidden={!!hostView || replacing} aria-busy={aiLocked}>
+                        hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                            layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
                             oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                         </fieldset>
                       </article>
+                      {#if editor.pagesView && !hostView && !replacing}
+                        <PagePreview body={document.body} layout={document.layout} title={document.title}
+                          direction={normalizeDocumentDirection(document.direction)} htmlCss={document.htmlCss ?? ''}
+                          baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }}
+                          onpick={offset => { editor.pagesView = false; void tick().then(() => livePreview?.focusBlock(offset, true)) }} />
+                      {/if}
                       {@render pluginViewSection('Editor')}
                       </div>
                       {#each hostEntries as entry (entry.key)}
@@ -783,18 +811,19 @@
                   {/if}
                 </main>
                 <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
-                {#if editor.draft && !pluginTab}
+                {#if editor.draft && !pluginTab && !studioView}
                   <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'} />
                 {/if}
               </div>
             </div>
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
-            <div class="dock-slot" inert={pluginsOpen}>
+            <div class="dock-slot">
               <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
                 heading={item.id === 'files' ? vaultHeading : undefined} lead={item.id === 'files' ? modeLead : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
-                  <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
+                  <DocumentTree viewActive={!!studioView} benchmarkOpen={studioView === 'benchmark'} onselectitem={() => { studioView = null }}
+                    onopenbenchmark={() => toggleStudio('benchmark')} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
                 {:else if item.id === 'outline'}
                   <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
                 {:else if pluginPanel}
@@ -812,7 +841,7 @@
     <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
-      bind:offsetWidth={chatInlineSize} inert={pluginsOpen && !chatOpen}>
+      bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
         onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
@@ -845,12 +874,18 @@
   {/snippet}
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
   <!-- Docs, Slides, Sheets and plugin tabs lead the Files sidebar; the top bar shows them only while Files is collapsed. -->
-  {#snippet modeLead()}<ModeSwitch onchange={changeMode} fill />{/snippet}
+  {#snippet modeLead()}<ModeSwitch onchange={changeMode} fill inactive={!!studioView} />{/snippet}
 
   <ContextMenu />
 
   <PluginModalHost />
-  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} />
+  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} onopenbenchmark={() => toggleStudio('benchmark')} />
+
+  {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
+    <PageStyles open initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
+      onPatchLayout={patch => { editor.patchLayout(patch) }} onApplyPreset={name => { editor.applyPreset(name) }}
+      onClose={() => { editor.pageSetup = null }} />
+  {/if}
 
   {#if updates.modalOpen && updateModal.component}<updateModal.component {updates} />{/if}
 
@@ -859,7 +894,7 @@
       {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
-          onopenplugins={() => { close(); pluginsOpen = true }} />{/if}
+          onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}
@@ -888,13 +923,15 @@
   .rail-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
   @media print { .right-rail { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
-  /* Below the 44px top row: the mode switch and the top bar stay reachable, so Plugins closes from where it opened. */
-  .plugins-layer { position: absolute; z-index: 3; inset: 44px 0 0; background: var(--frame); border-block-start: 1px solid var(--line); }
 
   /* The canvas column holds the desk and the status strip. */
   .canvas-column { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
     container-type: inline-size; container-name: canvas; }
+  /* Plugins, Benchmark and any later studio view: the main content area under the top bar, between the sidebars. */
+  .studio-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
+  .tab-slot { display: contents; }
+  .tab-slot[hidden] { display: none; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }

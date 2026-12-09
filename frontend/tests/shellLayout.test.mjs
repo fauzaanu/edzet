@@ -19,12 +19,12 @@ test('sidebars run full height and the top bar spans only the centre column', ()
   assert.match(css, /\.masthead \{[^}]*block-size: 44px;/)
   // The masthead is rendered once, inside the canvas column, before the canvas stage.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<div class="canvas-column">\s*<Masthead [^]*?\/>\s*<div class="canvas-stage" inert=\{pluginsOpen\}>/)
+  assert.match(app, /<div class="canvas-column">\s*<Masthead [^]*?\/>\s*<div class="canvas-stage">/)
   assert.ok(app.indexOf('<Masthead ') > app.indexOf('<div class="workspace-region">'), 'the top bar lives inside the workspace row')
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
-  // Plugins cover everything under the 44px top row and stop beside chat.
-  assert.match(app, /\.plugins-layer \{ position: absolute; z-index: 3; inset: 44px 0 0;/)
-  assert.match(app, /style:inset-inline-end=\{\(layout\.rightOpen && !chatOverlay \? chatInlineSize : 0\) \+ railWidth \+ 'px'\}/)
+  // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
+  assert.doesNotMatch(app, /plugins-layer/)
+  assert.match(app, /<div class="canvas-stage">\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
   // Sidebar tops line up with the top bar: the Files lead row and the chat header are 44px.
   assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-lead \{[^}]*min-block-size: 44px;/)
   assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: 44px minmax\(0, 1fr\) auto;/)

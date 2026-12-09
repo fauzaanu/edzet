@@ -128,16 +128,16 @@ test('the mode switch leads the Files sidebar and the top bar centres the file n
   const css = read('../src/app.css')
   const modes = read('../src/lib/components/ModeSwitch.svelte') + read('../src/lib/stores/mode.svelte.ts')
   // The Files sidebar leads with the mode switch; the top bar shows the reopen button and a compact switch only while Files is collapsed.
-  assert.match(masthead, /<div class="masthead-lead">\s*\{#if !layout\.visible\('files'\)\}[^]*?id="files-toggle"[^]*?<ModeSwitch onchange=\{onmode\} compact \/>\s*\{\/if\}\s*<\/div>/)
+  assert.match(masthead, /<div class="masthead-lead">\s*\{#if !layout\.visible\('files'\)\}[^]*?id="files-toggle"[^]*?<ModeSwitch onchange=\{onmode\} compact inactive=\{studioOpen\} \/>\s*\{\/if\}\s*<\/div>/)
   assert.equal(masthead.match(/<ModeSwitch /g).length, 1, 'no full mode bar in the top bar')
-  assert.match(read('../src/App.svelte'), /\{#snippet modeLead\(\)\}<ModeSwitch onchange=\{changeMode\} fill \/>\{\/snippet\}/)
+  assert.match(read('../src/App.svelte'), /\{#snippet modeLead\(\)\}<ModeSwitch onchange=\{changeMode\} fill inactive=\{!!studioView\} \/>\{\/snippet\}/)
   assert.match(read('../src/App.svelte'), /lead=\{item\.id === 'files' \? modeLead : undefined\}/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
   assert.match(modes, /label: 'Docs'[^]*label: 'Slides'[^]*label: 'Sheets'/)
   assert.match(modes, /title=\{mode\.name\} aria-label=\{mode\.name\}/)
   // Three balanced columns, the title for documents, presentations and spreadsheets, and no folder name.
   assert.match(css, /grid-template-columns: minmax\(max-content, 1fr\) minmax\(72px, auto\) minmax\(min-content, 1fr\);/)
-  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet\) && !pluginsOpen/)
+  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet\) && !studioOpen/)
   assert.match(masthead, /<bdi class="file-title" dir="auto" title=\{fileTitle\}>\{fileTitle\}<\/bdi>/)
   assert.doesNotMatch(masthead, /studio\.folder|breadcrumb|crumb/)
   // The name truncates and is never hidden on a narrow bar.
@@ -182,7 +182,7 @@ test('one square AI indicator with the provider logo lives in a glowing top bar'
   assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
   assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
   // The whole top bar glows while a run holds the open item; never printed, still under reduced motion.
-  assert.match(masthead, /const aiActive = \$derived\(!pluginsOpen && presence\.working\(aiDocument, studio\.projectId\)\.length > 0\)/)
+  assert.match(masthead, /const aiActive = \$derived\(!studioOpen && presence\.working\(aiDocument, studio\.projectId\)\.length > 0\)/)
   assert.match(indicator, /const runs = \$derived\(presence\.working\(documentId, projectId\)\)/)
   assert.match(masthead, /<header class="masthead" class:ai-active=\{aiActive\}>\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
   const css = read('../src/app.css')

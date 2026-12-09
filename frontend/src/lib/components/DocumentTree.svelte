@@ -58,7 +58,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { exportDocumentUnified } from '../export/pipeline'
   import { workspaceMode } from '../stores/mode.svelte'
@@ -77,9 +77,17 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
+  import { itemCurrent } from '../studioView'
 
-  let { onimport, onexported }: {
+  let { onimport, onexported, onopenbenchmark, onselectitem, viewActive = false, benchmarkOpen = false }: {
     onimport: () => void
+    /** Toggles the Benchmark studio view. */
+    onopenbenchmark?: () => void
+    /** A row was picked, the open item's own row included: the studio view steps aside for it. */
+    onselectitem?: () => void
+    /** A studio view fills the canvas: no row is the current one. */
+    viewActive?: boolean
+    benchmarkOpen?: boolean
     onexported?: (file: { path: string; filename: string }) => void
   } = $props()
 
@@ -272,6 +280,7 @@
 
   async function select(id: string) {
     if (studio.switching) return
+    onselectitem?.()
     await studio.selectDocument(id)
   }
 
@@ -625,7 +634,7 @@
 {#snippet documents(parent: string | null, depth: number)}
   {#each childDocuments(parent) as document (document.id)}
     {@const title = titleOf(document)}
-    {@const active = editor.draft?.document.id === document.id}
+    {@const active = itemCurrent(viewActive, editor.draft?.document.id, document.id)}
     <li class="ft-row" class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
@@ -755,7 +764,7 @@
 {#snippet result(document: Document, snippet: string | undefined)}
   {@const title = titleOf(document)}
   {@const folder = folderName(document.folderId)}
-  {@const active = editor.draft?.document.id === document.id}
+  {@const active = itemCurrent(viewActive, editor.draft?.document.id, document.id)}
   <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
     <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
@@ -820,6 +829,11 @@
     {/if}
     {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
+  {#if onopenbenchmark}
+    <button id="benchmark-toggle" type="button" class="ghost sm ft-bench" aria-pressed={benchmarkOpen} title={t('benchmarkOpenTitle')} onclick={() => onopenbenchmark?.()}>
+      <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />{t('benchmark')}
+    </button>
+  {/if}
   <SidebarUsage />
 </div>
 
@@ -952,6 +966,10 @@
   .ft-menu-row.subtype { padding-inline-start: 26px; color: var(--muted); }
   .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
 
+  .ft-bench { flex: none; justify-content: flex-start; gap: 6px; margin: 0 8px 4px; color: var(--muted); }
+  .ft-bench:hover:not(:disabled) { color: var(--ink); }
+  /* Open: the same selected look as the current file row, in words and icon only. */
+  .ft-bench[aria-pressed='true'] { background: var(--row-selected, var(--selection)); color: var(--accent); font-weight: 500; }
   /* The tree keeps at least 160px; the usage footer yields first. */
   .tree-scroll {
     flex: 1 1 auto;

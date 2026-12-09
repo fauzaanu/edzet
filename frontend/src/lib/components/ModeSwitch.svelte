@@ -2,14 +2,17 @@
   import { Ellipsis } from '@lucide/svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { inlinePluginTabs, workspaceMode, workspaceModes, type WorkspaceMode } from '../stores/mode.svelte'
+  import { modeSelected } from '../studioView'
   import Popover from './Popover.svelte'
 
-  let { onchange, fill = false, compact = false }: {
+  let { onchange, fill = false, compact = false, inactive = false }: {
     onchange: (mode: WorkspaceMode) => void
     /** Stretches across the top of the Files sidebar, tabs sharing its width. */
     fill?: boolean
     /** Icons only: the top bar's minimal switch while the Files sidebar is collapsed. */
     compact?: boolean
+    /** A studio view (Plugins, Benchmark) fills the canvas: no tab is selected, and any tab leaves it. */
+    inactive?: boolean
   } = $props()
 
   // Docs, Slides and Sheets always lead. Plugin tabs follow; past three, the rest wait in one menu.
@@ -35,14 +38,14 @@
 <!-- One segmented control. Edzet's modes come from stores/mode.svelte.ts; plugins add tabs with api.ui.registerWorkspaceTab. -->
 <div class="mode-switch" class:fill class:compact role="radiogroup" aria-label="Workspace mode" tabindex="-1" onkeydown={keys}>
   {#each workspaceModes as mode (mode.id)}
-    {@const selected = workspaceMode.current === mode.id}
+    {@const selected = modeSelected(inactive, workspaceMode.current, mode.id)}
     <button type="button" class="ghost" role="radio" aria-checked={selected} data-mode={mode.id}
       tabindex={focusStop === mode.id ? 0 : -1} title={mode.name} aria-label={mode.name} onclick={() => onchange(mode.id)}>
       <mode.icon size={14} strokeWidth={1.9} /><span class="mode-label">{mode.label}</span>
     </button>
   {/each}
   {#each shownTabs as tab (tab.id)}
-    {@const selected = workspaceMode.current === tab.id}
+    {@const selected = modeSelected(inactive, workspaceMode.current, tab.id)}
     {@const TabIcon = resolvePluginIcon(tab.icon)}
     <button type="button" class="ghost plugin-tab" role="radio" aria-checked={selected} data-mode={tab.id}
       tabindex={focusStop === tab.id ? 0 : -1} title={tab.title} aria-label={tab.title} onclick={() => onchange(tab.id)}>
@@ -50,14 +53,14 @@
     </button>
   {/each}
   {#if moreTabs.length}
-    {@const inMenu = moreTabs.some(tab => tab.id === workspaceMode.current)}
+    {@const inMenu = moreTabs.some(tab => modeSelected(inactive, workspaceMode.current, tab.id))}
     <Popover label="More tabs" title="More plugin tabs" triggerClass={'ghost more-tabs' + (inMenu ? ' current' : '')} width="13rem">
       {#snippet trigger()}<Ellipsis size={14} strokeWidth={1.9} aria-hidden="true" />{/snippet}
       {#snippet children(close)}
         <div class="tab-menu">
           {#each moreTabs as tab (tab.id)}
             {@const TabIcon = resolvePluginIcon(tab.icon)}
-            <button type="button" class="ghost tab-menu-row" aria-current={workspaceMode.current === tab.id ? 'page' : undefined}
+            <button type="button" class="ghost tab-menu-row" aria-current={modeSelected(inactive, workspaceMode.current, tab.id) ? 'page' : undefined}
               title={tab.title} onclick={() => { close(); onchange(tab.id) }}>
               <TabIcon size={15} strokeWidth={1.75} /><span dir="auto">{tab.label}</span>
             </button>
