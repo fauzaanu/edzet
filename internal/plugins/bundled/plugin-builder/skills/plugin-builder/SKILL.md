@@ -9,13 +9,14 @@ description: Build and run Edzet Plugins 3.0 extensions and AI tools.
 - Run: `edzet_list_plugin_tools`, `edzet_call_plugin_tool`.
 - Trust on enable: an AI-created plugin the user has not confirmed starts disabled with `pendingReview: true`. Tell the user what it does and to review and enable it in Plugins Studio.
 
-## Examples: the 10 bundled plugins
+## Examples: the 11 bundled plugins
 Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the public API.
 - `html-design`: document view (`registerDocumentView`), inline action, `document-designer` skill.
 - `reading-stats`: status item with `replacesCoreSlot`, panel, slash commands, AI tool, settings.
 - `callouts`: `markdown:afterRender`, scoped `injectCSS`, `html:css` for exports.
 - `editorial-theme`: theme pack, `html:css` at priority 5.
 - `toc-generator`: slash command and AI tool.
+- `read-aloud`: `api.net.downloadToData` inside `api.jobs.run`, web worker, panel, commands, settings page.
 - Skill-only: `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
 ## Never possible

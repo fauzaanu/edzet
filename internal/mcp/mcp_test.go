@@ -506,7 +506,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: HTML Design and the skill
 	// plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 10 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 11 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -525,8 +525,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 11 ||
-		listed.Items[10].ID != "word-count" || listed.Items[10].Source != plugins.SourceLocal || !listed.Items[10].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 12 ||
+		listed.Items[11].ID != "word-count" || listed.Items[11].Source != plugins.SourceLocal || !listed.Items[11].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

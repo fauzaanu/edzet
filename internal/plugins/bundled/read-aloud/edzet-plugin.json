@@ -1,0 +1,21 @@
+{
+  "apiVersion": 1,
+  "id": "read-aloud",
+  "name": "Read Aloud",
+  "version": "1.0.0",
+  "description": "Reads the open document or the selection aloud with Kokoro-82M v1.0, running on this computer in WebAssembly. Downloads its voice model once (about 104 MB), then works offline. Reads English text.",
+  "author": "Edzet",
+  "icon": "Volume2",
+  "entry": "index.js",
+  "styles": [
+    "styles.css"
+  ],
+  "permissions": [
+    "editor:read",
+    "editor:write",
+    "ui:css",
+    "ui:chrome",
+    "storage",
+    "network"
+  ]
+}

@@ -1,0 +1,19 @@
+/* Read Aloud: the player panel and the settings page. Colors come from the Edzet theme. */
+.read-aloud { display: grid; gap: 12px; padding: 4px 8px 12px; font-size: var(--fs-13, .8125rem); }
+.read-aloud [hidden] { display: none; }
+.read-aloud p { margin: 0; }
+.read-aloud-now { color: var(--ink); line-height: 1.45; text-align: start; overflow-wrap: anywhere; }
+.read-aloud-now.read-aloud-quiet, .read-aloud-note { color: var(--muted); }
+.read-aloud-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.read-aloud-transport { display: flex; flex-wrap: wrap; gap: 6px; }
+.read-aloud-transport button { flex: 1 1 auto; }
+.read-aloud-field { display: grid; grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); align-items: center; gap: 8px; }
+.read-aloud-field > span { color: var(--muted); }
+.read-aloud-field select { min-inline-size: 0; inline-size: 100%; }
+.read-aloud-check { display: flex; align-items: center; gap: 8px; }
+.read-aloud-download { display: grid; gap: 6px; }
+.read-aloud-download progress { inline-size: 100%; accent-color: var(--accent); }
+.read-aloud-download-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); }
+.read-aloud-storage { display: grid; gap: 8px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.read-aloud-storage h3 { margin: 0; color: var(--ink); font-size: inherit; font-weight: 600; }
+.read-aloud-actions { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -24,9 +24,9 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (10)
+## Bundled plugins (11)
 
-Edzet ships **10 bundled plugins**. **6 are enabled by default** and own the 6 default Agent Skills; **4 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **11 bundled plugins**. **6 are enabled by default** and own the 6 default Agent Skills; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
@@ -40,6 +40,11 @@ Edzet ships **10 bundled plugins**. **6 are enabled by default** and own the 6 d
 | Callouts & Admonitions | `callouts` | Opt-in | Callout cards for `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]` blockquotes on the canvas, in chat, in the HTML view and in HTML and PDF exports, plus `/callout`, `/tip` and `/warning`. |
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and the `generate_toc` AI tool. |
 | Editorial Theme | `editorial-theme` | Opt-in | A theme pack: a serif reading style for the canvas and matching publication CSS at the theme priority (`html:css`, priority 5). |
+| Read Aloud | `read-aloud` | Opt-in | Reads the open document or the selection aloud with Kokoro-82M v1.0, running on this computer in WebAssembly: a status item, a player panel (voice, speed, play, pause, stop, previous and next sentence), the `Read Document`, `Read Selection`, `Pause / Resume` and `Stop Read Aloud` commands, a mark on the sentence being read and its own settings page. Kokoro v1.0 reads English; Dhivehi (Thaana) is skipped with a notice. |
+
+### Read Aloud downloads its engine
+
+Read Aloud ships no model. The first read asks, then downloads the 8-bit Kokoro-82M v1.0 ONNX model, ONNX Runtime Web (one thread, so no `SharedArrayBuffer`), an English phonemizer and the chosen voice, about 104 MB, with `api.net.downloadToData` inside `api.jobs.run`. Every file is pinned to an exact upstream version by SHA-256, lands in `<appData>/plugins-data/read-aloud/` (`api.data`, global scope) and is checked again before it is used. After that, reading works offline. The settings page shows what is installed and can download, verify or delete it. Synthesis runs in a web worker of the Edzet webview, not an OS process, and playback uses the Web Audio API.
 
 ---
 
