@@ -33,3 +33,8 @@
 
 # Generated Windows resource objects (build/windows/package.sh)
 *.syso
+
+# Local maintainer rules and private underscore-prefixed agent docs (never pushed)
+/FACTORY.md
+/agentdocs/_*
+/agentdocs/**/_*

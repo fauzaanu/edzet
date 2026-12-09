@@ -1,6 +1,7 @@
 #!/bin/sh
 # Edzet pre-push check (enabled by: git config core.hooksPath .githooks).
-# Rejects pushed commits that carry AI attribution. Tests run in GitHub Actions.
+# Rejects pushed commits that carry AI attribution or local-only files.
+# Tests run in GitHub Actions.
 set -eu
 
 remote=$1
@@ -12,7 +13,9 @@ printf '%s\n' "$updates" | while read -r local_ref local_sha remote_ref remote_s
     [ "$local_sha" = "$zero" ] && continue # branch deletion
     if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
         sh build/ci/check-attribution.sh "$local_sha" "^$remote_sha"
+        sh build/ci/check-private-paths.sh "$local_sha" "^$remote_sha"
     else
         sh build/ci/check-attribution.sh "$local_sha" --not --remotes="$remote"
+        sh build/ci/check-private-paths.sh "$local_sha" --not --remotes="$remote"
     fi
 done
