@@ -161,7 +161,7 @@ Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDo
 - **`api.ui`**:
   - `registerWorkspaceTab` (a tab after Docs, Slides and Sheets), `registerPage` (a full page without a tab), `activateTab`.
   - `registerSettingsTab`: a settings page the plugin draws itself, with its settings and secrets in the context.
-  - `registerMastheadButton`, `registerPanel`, `registerDocumentView` (`replace` or `split`; `modes` offers it in Slides or Sheets), `registerSelectionAction`, `registerExportFormat`, `registerContextMenuItem`, `registerSidebarBadge`.
+  - `registerMastheadButton`, `registerPanel` (a right-side panel shares the one full-height right sidebar with Chat: its `icon`, or the plugin's manifest icon, sits on the far-right rail, `show()` switches the sidebar to it, `hide()` closes it while it shows, and `defaultVisible` never takes the sidebar from Chat; left panels dock beside Files), `registerDocumentView` (`replace` or `split`; `modes` offers it in Slides or Sheets), `registerSelectionAction`, `registerExportFormat`, `registerContextMenuItem`, `registerSidebarBadge`.
   - `registerStatusItem`: left or right, sorted by priority, `modes` for Slides and Sheets. `replacesCoreSlot: 'document-stats'` stands in for Edzet's own word and reading-time counts while the item shows.
   - `openModal`, `confirm`, `showQuickPick`, `notify`, `openExternal(url)` (http and https only).
   - `injectCSS(css, { scope? })`: `scope: true` limits the rules to what the plugin renders, a selector limits them to that selector. CSS is cleaned, and a stylesheet that restyles Edzet's own chrome is dropped.

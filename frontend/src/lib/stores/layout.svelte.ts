@@ -50,9 +50,16 @@ function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
   }
 }
 
+/** What the one right sidebar shows: Chat or a right-docked panel. */
+export type RightView = 'chat' | PanelId
+
 class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
+  /** Whether the one full-height right sidebar is open. */
+  rightOpen = $state(true)
+  /** What the right sidebar shows. Right-docked panels replace Chat there instead of sitting beside it. */
+  rightActive = $state<RightView>('chat')
   /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
   comfortable = $state(savedComfortable())
 
@@ -79,8 +86,35 @@ class WorkspaceLayout {
     }
   }
 
+  /** A right-docked panel shares the right sidebar with Chat. */
+  isRight(id: PanelId) {
+    return this.panels.some(panel => panel.id === id && panel.side === 'right')
+  }
+
+  /** Right-side panels with an icon on the rail: every plugin panel, and Outline while it is open. */
+  get railPanels() {
+    return this.panels.filter(panel => panel.side === 'right' && (panel.id !== 'outline' || panel.visible))
+  }
+
+  /** A right-side panel is visible only while it is the open right sidebar view. */
   visible(id: PanelId) {
+    if (this.isRight(id)) return this.rightOpen && this.rightActive === id
     return this.panels.some(panel => panel.id === id && panel.visible)
+  }
+
+  /** Rail behaviour: an inactive view opens and switches; the active one collapses the sidebar. */
+  selectRight(view: RightView) {
+    if (view !== 'chat' && !this.isRight(view)) return
+    if (this.rightOpen && this.rightActive === view) { this.rightOpen = false; return }
+    if (view === 'outline') this.panels = this.panels.map(panel => panel.id === 'outline' ? { ...panel, visible: true } : panel)
+    this.rightActive = view
+    this.rightOpen = true
+    if (view !== 'chat') this.persist()
+  }
+
+  /** Opens Chat in the right sidebar, or closes the sidebar while Chat already shows there. */
+  toggleChat() {
+    this.selectRight('chat')
   }
 
   /** Docks a plugin panel, restoring the side, width and visibility it had last time. */
@@ -97,9 +131,22 @@ class WorkspaceLayout {
     if (!dock) return
     this.parked.set(id, dock)
     this.panels = this.panels.filter(panel => panel.id !== id)
+    // The sidebar falls back to Chat instead of showing an empty view.
+    if (this.rightActive === id) this.rightActive = 'chat'
   }
 
   show(id: PanelId, visible: boolean) {
+    if (this.isRight(id)) {
+      if (visible) {
+        if (!(this.rightOpen && this.rightActive === id)) this.selectRight(id)
+        return
+      }
+      if (this.rightActive === id) { this.rightActive = 'chat'; this.rightOpen = false }
+      // Closing Outline also takes it off the rail; plugin panels stay there while their plugin runs.
+      if (id === 'outline') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
+      this.persist()
+      return
+    }
     this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible } : panel)
     this.persist()
   }
@@ -129,6 +176,7 @@ class WorkspaceLayout {
     const index = target ? next.findIndex(panel => panel.id === target && panel.side === side) : -1
     next.splice(index < 0 ? (side === 'left' ? 0 : next.length) : index + Number(after), 0, { ...panel, side })
     this.panels = next
+    if (side === 'left' && this.rightActive === id) this.rightActive = 'chat'
     this.persist()
   }
 

@@ -24,7 +24,7 @@ test('sidebars run full height and the top bar spans only the centre column', ()
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Plugins cover everything under the 44px top row and stop beside chat.
   assert.match(app, /\.plugins-layer \{ position: absolute; z-index: 3; inset: 44px 0 0;/)
-  assert.match(app, /style:inset-inline-end=\{\(chatOpen && !chatOverlay \? chatInlineSize : 0\) \+ 'px'\}/)
+  assert.match(app, /style:inset-inline-end=\{\(layout\.rightOpen && !chatOverlay \? chatInlineSize : 0\) \+ railWidth \+ 'px'\}/)
   // Sidebar tops line up with the top bar: the Files lead row and the chat header are 44px.
   assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-lead \{[^}]*min-block-size: 44px;/)
   assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: 44px minmax\(0, 1fr\) auto;/)
@@ -47,7 +47,7 @@ test('the mode switch fills the top of the Files sidebar without clipping', () =
 
 test('chat opens by default beside the workspace on desktop widths', () => {
   const app = read('../src/App.svelte')
-  assert.match(app, /let chatOpen = \$state\(!shouldOverlayChat\(window\.innerWidth,/)
+  assert.match(app, /layout\.rightOpen = !shouldOverlayChat\(window\.innerWidth,/)
   // Files (244px) open with chat docked leaves a comfortable canvas on common desktop widths.
   for (const width of [1080, 1280, 1366, 1440, 1680]) assert.equal(shouldOverlayChat(width, 244), false, `${width} opens chat`)
   // Narrow windows start with chat closed instead of covering the canvas.

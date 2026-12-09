@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowUp, AtSign, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
@@ -18,7 +18,7 @@
   import { studio } from '../stores/workspace.svelte'
   import { providers, type HarnessId } from './providers'
   import RunActivity from './RunActivity.svelte'
-  import { resolvePluginIcon } from '../plugins/icons'
+  import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
 
   type ContextChip = { id: number; label: string; text: string }
@@ -58,10 +58,16 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, reservedWidth = 0, overlay = false }: {
+  let { open, onclose, onsetup, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, onpanelclose }: {
+    /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
     /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
     reservedWidth?: number; overlay?: boolean
+    /** Whether the shared right sidebar is open, showing Chat or a panel. */
+    sidebarOpen?: boolean
+    /** A right-side panel shown in place of Chat at the same width; Chat stays mounted underneath. */
+    panel?: Snippet; panelTitle?: string; panelIcon?: PluginIconComponent
+    onpanelclose?: () => void
   } = $props()
   const widthKey = 'edzet.chat.width'
   const fileLimit = 8
@@ -598,12 +604,31 @@
 
 <svelte:window bind:innerWidth={viewportWidth} onkeydown={windowKeydown} />
 
-<section id="bottom-chat" class="bottom-chat" class:resizing aria-label="AI Chat" hidden={!open} style:--chat-width={width + 'px'}>
+<section id="bottom-chat" class="bottom-chat" class:resizing aria-label={open ? 'AI Chat' : panelTitle || 'Sidebar'} hidden={!sidebarOpen}
+  style:--chat-width={width + 'px'}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (A movable ARIA separator takes focus and arrow keys.) -->
-  <div class="resize" role="separator" tabindex="0" aria-label="Chat width" aria-orientation="vertical"
-    title="Drag to resize chat"
+  <div class="resize" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical"
+    title="Drag to resize sidebar"
     aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize} onlostpointercapture={endResize}></div>
+  {#if panel && !open}
+    <div class="panel-view" data-right-panel>
+      <header class="chat-header">
+        <div class="heading">
+          {#if panelIcon}{@const Icon = panelIcon}<Icon size={14} strokeWidth={1.9} />{/if}
+          <h2 dir="auto">{panelTitle}</h2>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="ghost sm icon" title="Close sidebar" aria-label="Close sidebar" onclick={onpanelclose}>
+            <X size={16} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+      <div class="panel-body">{@render panel()}</div>
+    </div>
+  {/if}
+  <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
+  <div class="chat-view" hidden={!open} inert={!open}>
   <header class="chat-header">
     <div class="heading">
       <h2>Chat</h2>
@@ -758,6 +783,7 @@
       </div>
     </form>
   {/if}
+  </div>
 </section>
 
 {#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined)}
@@ -821,6 +847,12 @@
     border-inline-start: 1px solid var(--line);
   }
   .bottom-chat[hidden] { display: none; }
+  .chat-view { display: contents; }
+  .chat-view[hidden] { display: none; }
+  /* A right-side panel fills the sidebar under the same 44px header. */
+  .panel-view { grid-row: 1 / -1; display: grid; grid-template-rows: 44px minmax(0, 1fr); min-block-size: 0; margin-block-end: -12px; }
+  .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
+  .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
 
   /* Resize grip: a quiet 36x4 handle on a 12px hit area. */
   .resize {

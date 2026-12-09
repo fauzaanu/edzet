@@ -50,7 +50,12 @@ export interface MastheadButtonEntry extends Owned {
   label: string; title: string; icon: string; when?: When; modes?: StudioMode[]; active?: () => boolean
   popover?: MastheadButton['popover']; onClick: () => unknown
 }
-export interface PanelEntry extends Owned { dockId: PluginPanelId; title: string; render: PanelDefinition['render'] }
+export interface PanelEntry extends Owned {
+  dockId: PluginPanelId; title: string
+  /** A Lucide icon name for the right sidebar rail: the panel's own, else the plugin's manifest icon. */
+  icon: string
+  render: PanelDefinition['render']
+}
 export interface SelectionActionEntry extends Owned { label: string; title: string; run: SelectionAction['run'] }
 export interface ExportFormatEntry extends Owned { label: string; ext: string; color: string; run: ExportFormatDefinition['run'] }
 export interface AIToolEntry extends Owned {
@@ -2557,6 +2562,7 @@ class PluginRuntime {
         registerPanel: (panel: PanelDefinition) => {
           const dockId: PluginPanelId = `plugin:${id}:${requireId(panel?.id, 'A panel')}`
           const entry: PanelEntry = { key: dockId, pluginId: id, dockId, title: requireText(panel.title, 'A panel title', 40),
+            icon: optionalText(panel.icon, 40) || optionalText(this.list.find(plugin => plugin.id === id)?.icon, 40),
             render: requireFunction(panel.render, 'render') }
           const remove = this.register(instance, () => this.panels, next => { this.panels = next }, entry)
           layout.register(dockId, panel.defaultSide === 'left' ? 'left' : 'right', panel.defaultVisible !== false)

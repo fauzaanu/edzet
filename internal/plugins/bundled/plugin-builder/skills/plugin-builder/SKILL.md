@@ -67,7 +67,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
   - `registerPage({id,title,icon,render})`→`{open,close,dispose}`, `activateTab(id)`
   - `registerSettingsTab({id,title,icon,render(el,{getSettings,setSetting,getSecret,setSecret,deleteSecret,signal})})`
   - `registerMastheadButton({id,label,title,icon,when,active,popover:[{label,icon,run}]|fn,onClick})`
-  - `registerPanel({id,title,defaultSide,defaultVisible,render(el)})`→`{show,hide,toggle,dispose}`
+  - `registerPanel({id,title,icon,defaultSide,defaultVisible,render(el)})`→`{show,hide,toggle,dispose}` (right panels replace Chat in the one right sidebar, picked from the far-right rail; `show()` switches the sidebar to the panel; `icon` defaults to the manifest icon)
   - `registerDocumentView({id,label,icon,mode:'replace'|'split',modes,when,render(el,doc),onUpdate(doc)})`→`{open,close,dispose}`
   - `registerSelectionAction({id,label,title,run(selection,ctx)})`
   - `registerExportFormat({id,label,ext,color,run(doc)})`: return string, `Uint8Array`, `ArrayBuffer`, `Blob` or `{content,filename}` (binary ≤16 MiB); nothing cancels

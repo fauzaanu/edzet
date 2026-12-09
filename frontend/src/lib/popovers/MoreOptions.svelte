@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, PanelRight, Settings, Terminal } from '@lucide/svelte'
+  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, Settings, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -50,9 +50,10 @@
       </button>
     {/if}
     {#each plugins.panels as panel (panel.key)}
+      {@const Icon = resolvePluginIcon(panel.icon, 'PanelRight')}
       <button class="ghost popover-row" type="button" aria-pressed={layout.visible(panel.dockId)}
         onclick={() => layout.toggle(panel.dockId)}>
-        <PanelRight size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{panel.title}</span>
+        <Icon size={15} strokeWidth={1.75} /><span class="panel-title" dir="auto">{panel.title}</span>
       </button>
     {/each}
   </div>

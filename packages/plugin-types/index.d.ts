@@ -466,7 +466,16 @@ export interface PanelDefinition {
   id: string
   title: string
   defaultSide?: DockSide
-  /** Whether the panel shows the first time it is registered. Defaults to true. */
+  /**
+   * A Lucide icon name for the panel's button on the right sidebar rail.
+   * Defaults to the plugin's manifest icon.
+   */
+  icon?: string
+  /**
+   * Whether the panel shows the first time it is registered. Defaults to true.
+   * A right-side panel shares the one right sidebar with Chat: it always has a
+   * button on the rail, and registering never takes the sidebar from Chat.
+   */
   defaultVisible?: boolean
   /** Fills the panel. May return a cleanup function, or a promise of one. */
   render(container: HTMLElement): void | (() => void) | Promise<void | (() => void)>

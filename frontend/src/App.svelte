@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { ShieldAlert, X } from '@lucide/svelte'
+  import { ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
+  import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
@@ -40,10 +41,20 @@
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
 
+  const RAIL_WIDTH = 40
+  /** The rail and sidebar header label for a right-side panel. */
+  function railLabel(id: PanelId) {
+    return id === 'outline' ? t('outlinePanel') : plugins.panels.find(panel => panel.dockId === id)?.title ?? id
+  }
+  function railIcon(id: PanelId) {
+    return id === 'outline' ? ListTree : resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
+  }
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
-  let chatOpen = $state(!shouldOverlayChat(window.innerWidth,
-    layout.active.filter(item => item.visible && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0)))
+  layout.rightOpen = !shouldOverlayChat(window.innerWidth,
+    layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0))
+  // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
+  const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
   let pluginsOpen = $state(false)
   let paletteOpen = $state(false)
   let viewError = $state('')
@@ -65,18 +76,23 @@
   let drop = $state<Drop | null>(null)
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
-  const docks = $derived(layout.active.filter(item => item.visible && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
+  // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
+  const docks = $derived(layout.active.filter(item => item.visible && item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
-  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0))
+  // The far-right rail shows only when a right-side panel besides Chat is there to switch to.
+  const railPanels = $derived(layout.railPanels)
+  const railWidth = $derived(railPanels.length ? RAIL_WIDTH : 0)
+  const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
+  const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
+  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0) + railWidth)
   // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
   const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
   const workspaceMinWidth = $derived(dockWidth + canvasMinWidth)
   const workspaceItems = $derived([
-    ...docks.filter(item => item.side === 'left'),
+    ...docks,
     { id: 'canvas' as const },
-    ...docks.filter(item => item.side === 'right'),
   ])
   // AI presence on the open document: the runs holding it read-only and its glow.
   const openDocument = $derived(editor.draft?.document.id)
@@ -522,12 +538,12 @@
 
   function toggleChat() {
     if (chatOpen) {
-      chatOpen = false
+      layout.rightOpen = false
       const target = chatReturnFocus?.isConnected ? chatReturnFocus : document.getElementById('chat-toggle')
       target?.focus({ preventScroll: true })
     } else {
       chatReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      chatOpen = true
+      layout.selectRight('chat')
       void chat?.focusComposer()
     }
   }
@@ -536,7 +552,7 @@
   async function buildPlugin() {
     if (!chatOpen) {
       chatReturnFocus = document.getElementById('plugins-toggle')
-      chatOpen = true
+      layout.selectRight('chat')
     }
     await chat?.prime(t('pluginBuildPrompt'))
   }
@@ -670,7 +686,7 @@
     {/if}
     {#if pluginsOpen}
       <!-- Plugins cover the workspace under the top row but stop beside the chat sidebar, so chat stays usable. -->
-      <div class="plugins-layer" style:inset-inline-end={(chatOpen && !chatOverlay ? chatInlineSize : 0) + 'px'}>
+      <div class="plugins-layer" style:inset-inline-end={(layout.rightOpen && !chatOverlay ? chatInlineSize : 0) + railWidth + 'px'}>
         {#if pluginsView.component}
           <pluginsView.component onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
         {/if}
@@ -746,7 +762,7 @@
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
                           <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
                             direction={normalizeDocumentDirection(document.direction)}
-                            disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') ? updateOutline : undefined}
+                            disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
                             oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                         </fieldset>
                       </article>
@@ -789,14 +805,40 @@
       </div>
     </div>
 
-    <!-- Chat is a full-height right sidebar outside the docks, so right-docked panels sit beside it.
-         It stays mounted while collapsed, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" class:open={chatOpen} class:overlay={chatOverlay} bind:offsetWidth={chatInlineSize}>
-      <BottomChat bind:this={chat} open={chatOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
-        onclose={toggleChat} onsetup={openSetup} />
+    <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
+         Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
+    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
+      bind:offsetWidth={chatInlineSize} inert={pluginsOpen && !chatOpen}>
+      <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
+        onclose={toggleChat} onsetup={openSetup}
+        panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
+        panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
+        onpanelclose={() => { if (rightPanel) layout.selectRight(rightPanel.id) }} />
     </div>
+    {#if railPanels.length}
+      <nav class="right-rail" aria-label="Right sidebar">
+        <button type="button" class="rail-button" title="Chat" aria-label="Chat" aria-pressed={chatOpen}
+          onclick={() => { if (chatOpen) toggleChat(); else { layout.selectRight('chat'); void chat?.focusComposer() } }}>
+          <MessageSquare size={17} strokeWidth={1.75} />
+        </button>
+        {#each railPanels as item (item.id)}
+          {@const Icon = railIcon(item.id)}
+          <button type="button" class="rail-button" title={railLabel(item.id)} aria-label={railLabel(item.id)}
+            aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
+            <Icon size={17} strokeWidth={1.75} />
+          </button>
+        {/each}
+      </nav>
+    {/if}
   </div>
 
+  {#snippet rightView()}
+    {#if rightPanel?.id === 'outline'}
+      <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+    {:else if rightPluginPanel}
+      {#key rightPluginPanel}<PluginPanel panel={rightPluginPanel} />{/key}
+    {/if}
+  {/snippet}
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
   <!-- Docs, Slides, Sheets and plugin tabs lead the Files sidebar; the top bar shows them only while Files is collapsed. -->
   {#snippet modeLead()}<ModeSwitch onchange={changeMode} fill />{/snippet}
@@ -825,10 +867,21 @@
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
   /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
-  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-popover); }
+  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); box-shadow: var(--raise-popover); }
   @media (max-width: 900px) {
-    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-popover); }
+    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); box-shadow: var(--raise-popover); }
   }
+  /* The far-right rail switches the right sidebar between Chat and right-side panels. */
+  .right-rail { flex: none; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    inline-size: 40px; block-size: 100%; padding-block: 6px; background: var(--chrome); border-inline-start: 1px solid var(--line); }
+  .rail-button { position: relative; display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0;
+    border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
+  .rail-button:hover { background: var(--hover, var(--selection)); color: var(--text, inherit); }
+  .rail-button[aria-pressed='true'] { background: var(--selection); color: var(--accent); }
+  .rail-button[aria-pressed='true']::before { content: ''; position: absolute; inset-block: 6px; inset-inline-start: -4px;
+    inline-size: 2px; border-radius: 1px; background: var(--accent); }
+  .rail-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  @media print { .right-rail { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
   /* Below the 44px top row: the mode switch and the top bar stay reachable, so Plugins closes from where it opened. */
   .plugins-layer { position: absolute; z-index: 3; inset: 44px 0 0; background: var(--frame); border-block-start: 1px solid var(--line); }
