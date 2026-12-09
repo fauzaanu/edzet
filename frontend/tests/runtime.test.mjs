@@ -518,6 +518,34 @@ test('a plugin created over MCP loads live and announces itself', async () => {
   assert.deepEqual(backend.toolSyncs.at(-1), [])
 })
 
+test('a rejected tool sync is shown on the plugin and not retried forever', async () => {
+  sources.noisy = { 'index.js': `export function activate(api) { api.ai.registerTool({ name: 'ping', description: 'Replies pong', execute: () => 'pong' }) }` }
+  const original = handlers['pluginservice.SyncPluginTools']
+  let attempts = 0
+  handlers['pluginservice.SyncPluginTools'] = () => { attempts++; throw new Error('plugin tools rejected, the other 0 registered: noisy/ping: nope') }
+  const quiet = console.error
+  console.error = () => undefined
+  try {
+    backend.registry = [manifest('noisy')]
+    backend.listeners.get('plugins:changed')({ data: { operation: 'create', pluginId: 'noisy' } })
+    await plugins.sync()
+    await flush()
+    assert.ok(attempts >= 1)
+    assert.ok(plugins.logs.noisy.some(entry => entry.level === 'error' && /Sharing tools with AI chat failed.*rejected/.test(entry.message)))
+    assert.match(plugins.status.noisy.error, /Sharing tools with AI chat failed/)
+    const seen = attempts
+    await plugins.sync()
+    await flush()
+    assert.equal(attempts, seen, 'a validation rejection is not retried until the tools change')
+  } finally {
+    console.error = quiet
+    handlers['pluginservice.SyncPluginTools'] = original
+    backend.registry = []
+    await changed()
+    await flush()
+  }
+})
+
 test('the built-in starter plugins work against the real plugin API', async () => {
   const bundled = new URL('../../internal/plugins/bundled/', import.meta.url)
   const ids = ['callouts', 'editorial-theme', 'html-design', 'reading-stats', 'toc-generator']

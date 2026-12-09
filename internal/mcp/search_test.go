@@ -398,3 +398,57 @@ func TestReadOnlyGrantCannotMutateThroughCallTool(t *testing.T) {
 		t.Fatalf("read-only run changed the workspace: %+v", <-changes)
 	}
 }
+
+func TestManyPluginToolsAreDiscoverableAndListed(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	w, exports, _ := testWorkspace(t, dir)
+	if err := w.InitVault(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	sm := skills.NewManager(dir, w.OpenVaultPath, nil)
+	loop, err := StartLoopback(w, exports, pm, sm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+	if _, err := pm.Create(plugins.CreateInput{ID: "lessonfuse", Name: "LessonFuse", EntryCode: "export function activate() {}\n", Enabled: true, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	const count = 150
+	list := make([]plugins.Tool, 0, count)
+	for i := range count {
+		desc := "Generic bridge tool"
+		if i == 7 {
+			desc = "Generate a lesson plan for a class"
+		}
+		list = append(list, plugins.Tool{PluginID: "lessonfuse", Name: "bridge_" + strings.Repeat("x", 3) + string(rune('a'+i/26)) + string(rune('a'+i%26)), Description: desc})
+	}
+	if err := pm.SyncTools(list); err != nil {
+		t.Fatal(err)
+	}
+	session := overHTTP(t, loop.URL, loop.Token)
+
+	var listed struct {
+		Items []plugins.Tool `json:"items"`
+	}
+	if err := json.Unmarshal(successful(t, session, "call_tool", `{"name":"edzet_list_plugin_tools"}`), &listed); err != nil || len(listed.Items) != count {
+		t.Fatalf("list_plugin_tools: %v, %d items", err, len(listed.Items))
+	}
+	// A search by plugin id finds the plugin's tools and names the ones past the size budget.
+	var byPlugin searchToolsResult
+	if err := json.Unmarshal(successful(t, session, "search_tools", `{"query":"lessonfuse"}`), &byPlugin); err != nil {
+		t.Fatal(err)
+	}
+	if byPlugin.TotalTools != count || len(byPlugin.Tools)+len(byPlugin.Omitted) != count || len(byPlugin.Tools) == 0 {
+		t.Fatalf("search by plugin id: total %d, shown %d, omitted %d", byPlugin.TotalTools, len(byPlugin.Tools), len(byPlugin.Omitted))
+	}
+	var byKeyword searchToolsResult
+	if err := json.Unmarshal(successful(t, session, "search_tools", `{"query":"lesson plan"}`), &byKeyword); err != nil {
+		t.Fatal(err)
+	}
+	if len(byKeyword.Tools) == 0 || !strings.Contains(byKeyword.Tools[0].Description, "lesson plan") {
+		t.Fatalf("search by keyword: %+v", byKeyword.Tools)
+	}
+}

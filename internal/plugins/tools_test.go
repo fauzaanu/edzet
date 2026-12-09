@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -28,26 +29,26 @@ func TestPluginToolsBridgeToTheWebview(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := manager.Tools()
+	good := []Tool{{PluginID: "beta", Name: "shout", Description: " Uppercases text ", InputSchema: schema}, {PluginID: "alpha", Name: "count_words", Description: "Counts words"}}
 	if len(tools) != 2 || tools[0].PluginID != "alpha" || tools[1].Description != "Uppercases text" ||
 		!reflect.DeepEqual(tools[0].InputSchema, map[string]any{"type": "object"}) {
 		t.Fatalf("catalog: %+v", tools)
 	}
 
-	// Invalid catalogs are refused whole and leave the previous one in place.
+	// Invalid tools are rejected with an error and named; the valid ones still register.
 	for name, catalog := range map[string][]Tool{
 		"bad plugin id":   {{PluginID: "../x", Name: "a", Description: "x"}},
 		"camel case name": {{PluginID: "alpha", Name: "countWords", Description: "x"}},
 		"no description":  {{PluginID: "alpha", Name: "a", Description: "  "}},
 		"duplicate":       {{PluginID: "alpha", Name: "a", Description: "x"}, {PluginID: "alpha", Name: "a", Description: "y"}},
 		"huge schema":     {{PluginID: "alpha", Name: "a", Description: "x", InputSchema: map[string]any{"pad": strings.Repeat("p", maxSchemaBytes)}}},
-		"too many":        make([]Tool, maxTools+1),
 	} {
 		if err := manager.SyncTools(catalog); !errors.Is(err, model.ErrValidation) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(manager.Tools()) != 2 {
-		t.Fatalf("a refused catalog replaced the tools: %+v", manager.Tools())
+	if err := manager.SyncTools(good); err != nil {
+		t.Fatal(err)
 	}
 
 	// Without the desktop app no call can run.
@@ -249,5 +250,34 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 	heartbeats.Range(func(_, _ any) bool { left++; return true })
 	if pending != 0 || left != 0 {
 		t.Fatalf("%d calls pending, %d heartbeat channels left", pending, left)
+	}
+}
+
+func TestSyncToolsKeepsValidToolsOnRejection(t *testing.T) {
+	manager, _ := newManager(t)
+	if _, err := manager.AddLocal(writePlugin(t, `{"id":"lessonfuse","name":"LessonFuse"}`, nil)); err != nil {
+		t.Fatal(err)
+	}
+	many := make([]Tool, 0, 150)
+	for i := range 150 {
+		many = append(many, Tool{PluginID: "lessonfuse", Name: fmt.Sprintf("tool_%03d", i), Description: "Lesson plan tool"})
+	}
+	if err := manager.SyncTools(many); err != nil || len(manager.Tools()) != 150 {
+		t.Fatalf("150 tools: %v, %d registered", err, len(manager.Tools()))
+	}
+
+	mixed := append([]Tool{{PluginID: "lessonfuse", Name: "BadName", Description: "x"}}, many[:3]...)
+	err := manager.SyncTools(mixed)
+	if !errors.Is(err, model.ErrValidation) || !strings.Contains(err.Error(), "lessonfuse/BadName") || len(manager.Tools()) != 3 {
+		t.Fatalf("mixed: %v, %d registered", err, len(manager.Tools()))
+	}
+
+	over := make([]Tool, 0, maxTools+5)
+	for i := range maxTools + 5 {
+		over = append(over, Tool{PluginID: "lessonfuse", Name: fmt.Sprintf("tool_%04d", i), Description: "x"})
+	}
+	err = manager.SyncTools(over)
+	if !errors.Is(err, model.ErrValidation) || !strings.Contains(err.Error(), "tool_1024") || len(manager.Tools()) != maxTools {
+		t.Fatalf("over the cap: %v, %d registered", err, len(manager.Tools()))
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -26,7 +27,7 @@ const (
 	// toolCallTimeout is how long a call may stay silent. Each progress
 	// heartbeat of the tool starts the wait again.
 	toolCallTimeout    = 15 * time.Second
-	maxTools           = 128
+	maxTools           = 1024
 	maxSchemaBytes     = 16 << 10
 	maxResultBytes     = 512 << 10
 	maxProgressMessage = 500
@@ -96,27 +97,38 @@ func (m *Manager) SetToolDispatcher(dispatch func(ToolCallEvent)) {
 }
 
 // SyncTools replaces the catalog with the tools the webview has registered.
+// A tool that breaks the rules, and any tool past maxTools, is rejected and
+// named in the error; every other tool still registers, so one bad tool never
+// empties the MCP catalog.
 func (m *Manager) SyncTools(tools []Tool) error {
-	if len(tools) > maxTools {
-		return invalid("plugins can expose at most %d tools", maxTools)
-	}
-	catalog := make([]Tool, 0, len(tools))
+	var rejected []string
+	reject := func(name, why string) { rejected = append(rejected, name+": "+why) }
+	catalog := make([]Tool, 0, min(len(tools), maxTools))
 	for _, tool := range tools {
+		label := tool.PluginID + "/" + tool.Name
 		tool.Description = strings.TrimSpace(tool.Description)
-		if !ValidID(tool.PluginID) || !toolNamePattern.MatchString(tool.Name) {
-			return invalid("a plugin tool needs a plugin id and a snake_case name")
-		}
-		if tool.Description == "" || !plainText(tool.Description, 500) {
-			return invalid("plugin tool %s needs a description of up to 500 characters", tool.Name)
+		switch {
+		case !ValidID(tool.PluginID) || !toolNamePattern.MatchString(tool.Name):
+			reject(label, "needs a plugin id and a snake_case name")
+			continue
+		case tool.Description == "" || !plainText(tool.Description, 500):
+			reject(label, "needs a description of up to 500 characters")
+			continue
 		}
 		if tool.InputSchema == nil {
 			tool.InputSchema = map[string]any{"type": "object"}
 		}
 		if schema, err := json.Marshal(tool.InputSchema); err != nil || len(schema) > maxSchemaBytes {
-			return invalid("the input schema of plugin tool %s exceeds 16 KiB", tool.Name)
+			reject(label, "input schema exceeds 16 KiB")
+			continue
 		}
 		if slices.ContainsFunc(catalog, func(other Tool) bool { return other.PluginID == tool.PluginID && other.Name == tool.Name }) {
-			return invalid("plugin tool %s is registered twice", tool.Name)
+			reject(label, "registered twice")
+			continue
+		}
+		if len(catalog) >= maxTools {
+			reject(label, fmt.Sprintf("over the limit of %d tools", maxTools))
+			continue
 		}
 		catalog = append(catalog, tool)
 	}
@@ -127,7 +139,18 @@ func (m *Manager) SyncTools(tools []Tool) error {
 	m.tools = catalog
 	m.toolMu.Unlock()
 	m.toolsRev.Add(1)
-	return nil
+	if len(rejected) == 0 {
+		return nil
+	}
+	shown := rejected
+	if len(shown) > 10 {
+		shown = shown[:10]
+	}
+	more := ""
+	if len(rejected) > len(shown) {
+		more = fmt.Sprintf(" (and %d more)", len(rejected)-len(shown))
+	}
+	return invalid("plugin tools rejected, the other %d registered: %s%s", len(catalog), strings.Join(shown, "; "), more)
 }
 
 // Tools returns the tools of plugins that are enabled right now.

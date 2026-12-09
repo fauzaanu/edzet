@@ -871,12 +871,17 @@ class PluginRuntime {
   private async pushTools() {
     if (!this.toolsDirty) return
     this.toolsDirty = false
+    const tools = this.aiTools.map(({ pluginId, name, description, inputSchema }) => ({ pluginId, name, description, inputSchema }))
     try {
-      await pluginService.SyncPluginTools(this.aiTools.map(({ pluginId, name, description, inputSchema }) =>
-        ({ pluginId, name, description, inputSchema })))
+      await pluginService.SyncPluginTools(tools)
     } catch (cause) {
-      this.toolsDirty = true
+      const text = cause instanceof Error ? cause.message : String(cause)
+      // Go rejected some tools but kept the valid ones: syncing again changes nothing.
+      // Anything else is a transient failure that the next push retries.
+      if (!/plugin tools rejected/i.test(text)) this.toolsDirty = true
       console.error('[plugins] could not share plugin tools with AI chat', cause)
+      const owners = new Set(tools.map(tool => tool.pluginId))
+      for (const pluginId of owners) this.note(pluginId, 'Sharing tools with AI chat failed: ' + text)
     }
   }
 
