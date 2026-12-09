@@ -102,5 +102,9 @@
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Edzet plugins use the microphone for voice input and audio recording when you start recording.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Edzet plugins use the camera when you capture photos or video.</string>
 </dict>
 </plist>

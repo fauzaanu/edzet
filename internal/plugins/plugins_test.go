@@ -319,6 +319,8 @@ func TestAssetRoute(t *testing.T) {
 		"index.js": "export function activate() {}\n", "lib/util.mjs": "export const util = 1\n",
 		"theme.css": "body { color: red }", "data/words.json": `{"a":1}`, "img/icon.png": "png", "img/photo.JPG": "jpg",
 		"page.html": "<script>alert(1)</script>", "icon.svg": "<svg/>", "notes.txt": "text", "README.md": "# hi",
+		"model/decoder.wasm": "\x00asm", "fonts/body.woff2": "woff2", "fonts/body.ttf": "ttf", "fonts/body.OTF": "otf",
+		"data/words.csv": "a,b\n", "run.sh": "#!/bin/sh\n", "notes.xml": "<a/>", "page.htm": "<p>",
 		".env": "TOKEN=1", ".git/config.json": "{}", "lib/.hidden.js": "hidden",
 	})
 	if err := os.Symlink(filepath.Join(outside, "secret.js"), filepath.Join(source, "leak.js")); err != nil {
@@ -347,13 +349,32 @@ func TestAssetRoute(t *testing.T) {
 		"index.js": "text/javascript; charset=utf-8", "lib/util.mjs": "text/javascript; charset=utf-8",
 		"theme.css": "text/css; charset=utf-8", "data/words.json": "application/json; charset=utf-8",
 		"img/icon.png": "image/png", "img/photo.JPG": "image/jpeg",
+		"model/decoder.wasm": "application/wasm", "fonts/body.woff2": "font/woff2", "fonts/body.ttf": "font/ttf",
+		"fonts/body.OTF": "font/otf", "notes.txt": "text/plain; charset=utf-8", "data/words.csv": "text/csv; charset=utf-8",
+		"page.html": "text/html; charset=utf-8", "icon.svg": "image/svg+xml",
 	}
+	// SVG and HTML can carry script, so they are served with a policy that runs none.
+	const policy = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 	for name, mime := range served {
 		response := request(http.MethodGet, AssetPrefix+"hello-world/"+name)
 		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != mime ||
 			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: status %d, headers %v", name, response.Code, response.Header())
 		}
+		want := ""
+		if name == "page.html" || name == "icon.svg" {
+			want = policy
+		}
+		if got := response.Header().Get("Content-Security-Policy"); got != want {
+			t.Errorf("%s: Content-Security-Policy %q, want %q", name, got, want)
+		}
+	}
+	if body := request(http.MethodGet, AssetPrefix+"hello-world/page.html").Body.String(); body != "<script>alert(1)</script>" {
+		t.Fatalf("html body: %q", body)
+	}
+	if response := request(http.MethodHead, AssetPrefix+"hello-world/icon.svg"); response.Code != http.StatusOK ||
+		response.Header().Get("Content-Security-Policy") != policy {
+		t.Fatalf("HEAD svg: %d, headers %v", response.Code, response.Header())
 	}
 	if body := request(http.MethodGet, AssetPrefix+"hello-world/index.js").Body.String(); body != "export function activate() {}\n" {
 		t.Fatalf("entry body: %q", body)
@@ -366,7 +387,7 @@ func TestAssetRoute(t *testing.T) {
 	}
 
 	blocked := []string{
-		"hello-world/page.html", "hello-world/icon.svg", "hello-world/notes.txt", "hello-world/README.md",
+		"hello-world/README.md", "hello-world/run.sh", "hello-world/notes.xml", "hello-world/page.htm",
 		"hello-world/" + ManifestName + "x", "hello-world/.env", "hello-world/.git/config.json", "hello-world/lib/.hidden.js",
 		"hello-world/leak.js", "hello-world/linked/secret.js",
 		"hello-world/../secret.js", "hello-world/lib/../../secret.js", "hello-world/lib/../index.js", "hello-world//index.js",

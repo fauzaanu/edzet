@@ -10,6 +10,7 @@ import {
 import { DocumentKind, library, record, RevisionSource, workspace, type Document } from '../api/workspace'
 import { writing } from '../api/writing'
 import { commands as builtinSlashCommands } from '../editor/commands'
+import { remapRanges, type TextEdit } from '../editor/decorations'
 import { measureDocument } from '../editor/stats'
 import { encodeMediaPath } from '../media'
 import { editor } from '../stores/editor.svelte'
@@ -18,13 +19,15 @@ import { modeForKind, workspaceMode, type PluginWorkspaceMode } from '../stores/
 import { settings as appSettings } from '../stores/settings.svelte'
 import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
-import { editorBridge, type EditorBlock, type EditorSelection } from './editorBridge'
+import { editorBridge, type EditorBlock, type EditorSelection, type SlideInput, type SlidePatch, type StudioMode } from './editorBridge'
 import { applyExportBefore, setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { JobScheduler, type RunningJob } from './jobs'
 import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
-import { cleanStylesheet, sanitizePluginHTML } from './sanitize'
+import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
 import type {
+  BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,
+  Keymap, KeymapContext, Suggester, SuggesterContext, SuggesterMatch, SuggestionItem,
   AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
   ContextMenuTarget, ContextProviderDefinition, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
@@ -44,7 +47,7 @@ interface Owned { key: string; pluginId: string }
 const searchProviderTimeoutMs = 4000
 export interface SlashCommandEntry extends Owned { token: string; name: string; description: string; run: SlashCommand['run'] }
 export interface MastheadButtonEntry extends Owned {
-  label: string; title: string; icon: string; when?: When; active?: () => boolean
+  label: string; title: string; icon: string; when?: When; modes?: StudioMode[]; active?: () => boolean
   popover?: MastheadButton['popover']; onClick: () => unknown
 }
 export interface PanelEntry extends Owned { dockId: PluginPanelId; title: string; render: PanelDefinition['render'] }
@@ -63,18 +66,69 @@ export interface CommandEntry extends Owned {
   id: string; name: string; description: string; category: string; shortcut: string; when?: When; run: PluginCommand['run']
 }
 export interface DocumentViewEntry extends Owned {
-  label: string; icon: string; mode: 'replace' | 'split'; when?: When
+  label: string; icon: string; mode: 'replace' | 'split'; when?: When; modes?: StudioMode[]
   render: DocumentViewDefinition['render']; onUpdate?: DocumentViewDefinition['onUpdate']
 }
 export interface StatusItemEntry extends Owned {
-  align: 'left' | 'right'; priority: number; text: string; tooltip: string; icon: string; when?: When
+  align: 'left' | 'right'; priority: number; text: string; tooltip: string; icon: string; when?: When; modes?: StudioMode[]
   onClick?: StatusItemDefinition['onClick']
 }
 export interface ContextMenuEntry extends Owned {
   target: ContextMenuTarget; label: string; icon: string; when?: ContextMenuItem['when']; run: ContextMenuItem['run']
 }
 export interface SidebarBadgeEntry extends Owned { forDocument?: SidebarBadge['forDocument']; forFolder?: SidebarBadge['forFolder'] }
-export interface BlockRendererEntry extends Owned { language: string; render: BlockRenderer['render'] }
+/**
+ * What renders one fence language. `renderStatic` returns HTML, for exported
+ * files and for renderers without live DOM; `mount` draws live DOM.
+ */
+export interface BlockRendererEntry extends Owned {
+  language: string
+  renderStatic?: (source: string, context: { documentId: string; direction: BlockDirection }) => string
+  mount?: BlockProcessor['render']
+}
+export interface SuggesterEntry extends Owned {
+  trigger: string | RegExp; onTrigger?: Suggester['onTrigger']; getSuggestions: Suggester['getSuggestions']
+  onSelect?: Suggester['onSelect']
+}
+export interface HoverProviderEntry extends Owned { provideHover: HoverProvider['provideHover'] }
+export interface GutterProviderEntry extends Owned { provideMarkers: GutterProvider['provideMarkers'] }
+export interface FoldProviderEntry extends Owned { provideFoldRanges: FoldProvider['provideFoldRanges'] }
+export interface InlineWidgetEntry extends Owned { match: RegExp; render: InlineWidget['render'] }
+export interface KeymapEntry extends Owned { priority: number; handleKeydown: Keymap['handleKeydown'] }
+/** A margin mark of a gutter provider, placed on its block. */
+export interface PlacedGutterMarker {
+  key: string; pluginId: string; blockStart: number; icon: string; text: string; title: string; onClick?: () => unknown
+}
+/** A fold range of a fold provider, snapped to the blocks it covers. */
+export interface PlacedFold { key: string; pluginId: string; headStart: number; end: number; label: string }
+/** A hover card ready to show: its HTML is already sanitized. */
+export interface PlacedHoverCard { pluginId: string; title: string; text: string; html: string }
+/** What a live block is mounted with. */
+export interface BlockMountParams {
+  language: string
+  source: string
+  documentId?: string
+  blockStart?: number
+  blockEnd?: number
+  direction?: BlockDirection
+  /** Writes a new fence source into the document. Absent where the block is not in an editable document. */
+  updateSource?: (next: string) => void
+}
+/** Hooks the Slides and Sheets bridges fire, beside the ones hooks.ts lists. */
+export const BRIDGE_HOOKS: ReadonlySet<string> = new Set(['slide:change', 'sheet:change'])
+/** The most cells one sheets.readRange or sheets.setCellValues call covers. */
+export const maxSheetCells = 20000
+/** Chords that belong to Edzet: plugin keymaps never see them. */
+export function reservedChord(event: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }) {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return false
+  return ['\\', 's', 'k', 'p'].includes(String(event.key).toLowerCase())
+}
+const placeholderEscapes: Record<string, string> = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }
+/** The placeholder a live block is mounted into once the Markdown around it is in the page. */
+export function liveBlockPlaceholder(language: string, source: string) {
+  return '<div class="plugin-block-live" data-block-language="' + language.replace(/[^a-z0-9_+#.-]/g, '') +
+    '" data-block-source="' + source.replace(/[&"<>]/g, char => placeholderEscapes[char]) + '"></div>'
+}
 export interface InputRuleEntry extends Owned { match: RegExp; replace: InputRule['replace'] }
 export interface DecorationEntry extends Owned { group: string; documentId: string; decorations: Decoration[] }
 export interface InlineActionEntry extends Owned {
@@ -447,6 +501,10 @@ function optionalText(value: unknown, limit: number) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : ''
 }
 
+function isRegExp(value: unknown): value is RegExp {
+  return value instanceof RegExp || Object.prototype.toString.call(value) === '[object RegExp]'
+}
+
 function requireFunction<T>(value: T, what: string) {
   if (typeof value !== 'function') throw new TypeError(what + ' must be a function.')
   return value
@@ -525,9 +583,35 @@ function mediaURL(path: string) {
   return '/edzet-media/' + encodeMediaPath(path.replace(/^\/+/, ''))
 }
 
+/** Docs, Slides or Sheets: the mode of the open item, or the mode in view when nothing is open. */
+function studioMode(): StudioMode {
+  const kind = editor.draft?.document.kind
+  return kind ? modeForKind(kind) : workspaceMode.core
+}
+
 function visibility(): VisibilityContext {
   const document = activeDocument()
-  return { document, kind: document?.kind ?? '', selection: selection() }
+  return { document, kind: document?.kind ?? '', selection: selection(), mode: studioMode() }
+}
+
+/** The deck or workbook of the open document, or null. */
+function slidesBridge() {
+  const bridge = editorBridge.slides
+  return bridge && bridge.documentId === editor.draft?.document.id ? bridge : null
+}
+function sheetsBridge() {
+  const bridge = editorBridge.sheets
+  return bridge && bridge.documentId === editor.draft?.document.id ? bridge : null
+}
+
+/** The modes a `modes` option names, or undefined for the default. */
+function modeList(value: unknown): StudioMode[] | undefined {
+  if (value === undefined) return undefined
+  const all: StudioMode[] = ['documents', 'presentations', 'spreadsheets']
+  if (!Array.isArray(value) || !value.length || value.some(mode => !all.includes(mode))) {
+    throw new TypeError('modes must list documents, presentations or spreadsheets.')
+  }
+  return all.filter(mode => value.includes(mode))
 }
 
 function exportBlob(content: ExportContent) {
@@ -572,6 +656,12 @@ class PluginRuntime {
   contextMenuItems = $state.raw<ContextMenuEntry[]>([])
   sidebarBadges = $state.raw<SidebarBadgeEntry[]>([])
   blockRenderers = $state.raw<BlockRendererEntry[]>([])
+  suggesters = $state.raw<SuggesterEntry[]>([])
+  hoverProviders = $state.raw<HoverProviderEntry[]>([])
+  gutterProviders = $state.raw<GutterProviderEntry[]>([])
+  foldProviders = $state.raw<FoldProviderEntry[]>([])
+  inlineWidgets = $state.raw<InlineWidgetEntry[]>([])
+  keymaps = $state.raw<KeymapEntry[]>([])
   inputRules = $state.raw<InputRuleEntry[]>([])
   decorations = $state.raw<DecorationEntry[]>([])
   inlineActions = $state.raw<InlineActionEntry[]>([])
@@ -623,6 +713,7 @@ class PluginRuntime {
       this.note(failure.owner, label + ': ' + message(failure.error))
     }))
     setUnknownHookSink(({ owner, hook }) => {
+      if (BRIDGE_HOOKS.has(hook)) return
       console.warn('[plugin ' + owner + '] "' + hook + '" is not a hook Edzet fires.')
       this.log(owner, 'warn', 'hooks', '"' + hook + '" is not a hook Edzet fires. Only other plugins can fire it.')
     })
@@ -973,6 +1064,12 @@ class PluginRuntime {
     this.contextMenuItems = others(this.contextMenuItems)
     this.sidebarBadges = others(this.sidebarBadges)
     this.blockRenderers = others(this.blockRenderers)
+    this.suggesters = others(this.suggesters)
+    this.hoverProviders = others(this.hoverProviders)
+    this.gutterProviders = others(this.gutterProviders)
+    this.foldProviders = others(this.foldProviders)
+    this.inlineWidgets = others(this.inlineWidgets)
+    this.keymaps = others(this.keymaps)
     this.inputRules = others(this.inputRules)
     this.decorations = others(this.decorations)
     this.inlineActions = others(this.inlineActions)
@@ -1099,13 +1196,16 @@ class PluginRuntime {
       contextProviders: own(this.contextProviders), messageActions: own(this.messageActions),
       contextMenuItems: own(this.contextMenuItems), sidebarBadges: own(this.sidebarBadges),
       blockRenderers: own(this.blockRenderers), inputRules: own(this.inputRules), importers: own(this.importers),
+      suggesters: own(this.suggesters), hoverProviders: own(this.hoverProviders), gutterProviders: own(this.gutterProviders),
+      foldProviders: own(this.foldProviders), inlineWidgets: own(this.inlineWidgets), keymaps: own(this.keymaps),
       publishers: own(this.publishers), documentKinds: own(this.documentKinds),
       workspaceTabs: own(this.workspaceTabs), settingsTabs: own(this.settingsTabs),
     }
   }
 
   /** Whether an entry's `when` allows it now. A predicate that throws hides it. */
-  isVisible(entry: { pluginId: string; when?: When }, context: VisibilityContext = visibility()) {
+  isVisible(entry: { pluginId: string; when?: When; modes?: StudioMode[] }, context: VisibilityContext = visibility()) {
+    if (entry.modes && !entry.modes.includes(context.mode)) return false
     if (!entry.when) return true
     try {
       return !!entry.when(context)
@@ -1113,6 +1213,14 @@ class PluginRuntime {
       this.log(entry.pluginId, 'error', 'when', message(cause))
       return false
     }
+  }
+
+  /**
+   * Whether a document view or a status item belongs in a mode. One that
+   * names no modes belongs to Docs, as before Slides and Sheets had any.
+   */
+  offeredIn(entry: { modes?: StudioMode[] }, mode: StudioMode) {
+    return entry.modes ? entry.modes.includes(mode) : mode === 'documents'
   }
 
   isActive(entry: MastheadButtonEntry) {
@@ -1232,18 +1340,306 @@ class PluginRuntime {
     })
   }
 
-  /** Sanitized HTML for a code fence a plugin renders, or null. */
-  renderBlock(language: string, source: string): string | null {
+  /**
+   * What a code fence a plugin renders shows as: sanitized HTML, or with
+   * `live` the placeholder its live DOM is mounted into. Null leaves the
+   * fence an ordinary code block, as an export does for a block that is only live.
+   */
+  renderBlock(language: string, source: string, options: { live?: boolean; direction?: BlockDirection } = {}): string | null {
     const entry = this.blockRenderers.find(item => item.language === language.trim().toLowerCase())
     if (!entry) return null
+    if (options.live && entry.mount) return liveBlockPlaceholder(entry.language, source)
+    if (!entry.renderStatic) return null
     try {
-      const html = entry.render(source, { document: activeDocument(), language: entry.language })
+      const html = entry.renderStatic(source, { documentId: editor.draft?.document.id ?? '', direction: options.direction ?? 'auto' })
       return typeof html === 'string' ? sanitizePluginHTML(html) : null
     } catch (cause) {
       console.error('[plugin ' + entry.pluginId + '] block renderer failed', cause)
       this.log(entry.pluginId, 'error', 'block ' + entry.language, message(cause))
       return null
     }
+  }
+
+  /**
+   * Mounts a plugin's live block into its container, as a Svelte action
+   * does: `update` remounts it when its source or place changes and `destroy`
+   * unmounts it. The plugin's cleanup always runs, once: on unmount, on a
+   * source change, and when the plugin is disabled, reloaded or removed.
+   */
+  mountBlockProcessor(container: HTMLElement, initial: BlockMountParams) {
+    let params = initial
+    let unmount: (() => void) | null = null
+    const mount = () => {
+      const entry = this.blockRenderers.find(item => item.language === params.language.trim().toLowerCase())
+      const instance = entry && this.instances.get(entry.pluginId)
+      if (!entry?.mount || !instance?.active) return
+      const { pluginId } = entry
+      const current = { get documentId() { return params.documentId }, get blockStart() { return params.blockStart },
+        get blockEnd() { return params.blockEnd }, get updateSource() { return params.updateSource },
+        source: params.source, direction: params.direction }
+      const controller = new AbortController()
+      let cleanup: RenderCleanup | undefined
+      let done = false
+      const end = () => {
+        if (done) return
+        done = true
+        controller.abort()
+        try { cleanup?.() } catch (cause) { this.log(pluginId, 'error', 'block ' + entry.language, message(cause)) }
+        container.replaceChildren()
+        delete container.dataset.pluginId
+      }
+      const untrack = this.track(instance, end)
+      unmount = untrack
+      container.dataset.pluginId = pluginId
+      const granted = this.list.find(plugin => plugin.id === pluginId)?.permissions ?? []
+      // The place is read when asked for: a block moves as the text before it is edited.
+      const context = {
+        get documentId() { return current.documentId ?? '' },
+        get blockStart() { return current.blockStart ?? 0 },
+        get blockEnd() { return current.blockEnd ?? 0 },
+        direction: current.direction ?? 'auto', signal: controller.signal,
+        updateSource: (next: string) => {
+          if (done || typeof next !== 'string' || !current.updateSource || !instance.active) return
+          if (!granted.includes('editor:write')) {
+            this.log(pluginId, 'error', 'permission', permissionError(pluginId, 'editor:write', 'updateSource').message)
+            return
+          }
+          if (!canEdit() || editor.draft?.document.id !== current.documentId) return
+          current.updateSource(next)
+        },
+      }
+      try {
+        cleanup = this.render(pluginId, 'block ' + entry.language, () => entry.mount!(current.source, container, context))
+      } catch {
+        // render() has logged it. The block stays empty.
+      }
+      if (done) {
+        // The plugin stopped itself while it was rendering.
+        try { cleanup?.() } catch { /* Already unloading. */ }
+      }
+    }
+    mount()
+    return {
+      update: (next: BlockMountParams) => {
+        const same = next.language === params.language && next.source === params.source && next.documentId === params.documentId
+        params = next
+        if (same && unmount) return
+        unmount?.()
+        unmount = null
+        mount()
+      },
+      destroy: () => { unmount?.(); unmount = null },
+    }
+  }
+
+  /** Whether editing is paused: an AI run holds the document, a conflict is open, or the vault is switching. */
+  get editingPaused() { return !canEdit() }
+
+  /**
+   * The suggester whose trigger the text before the caret matches. Nothing
+   * matches while an input method is composing or editing is paused.
+   */
+  matchSuggester(context: SuggesterContext, state: { isComposing?: boolean } = {}): { entry: SuggesterEntry; match: SuggesterMatch } | null {
+    if (state.isComposing || !this.suggesters.length || !canEdit()) return null
+    const { before, blockStart } = context
+    for (const entry of this.suggesters) {
+      try {
+        let match: SuggesterMatch | null = null
+        if (typeof entry.trigger === 'string') {
+          const line = before.slice(before.lastIndexOf('\n') + 1)
+          const at = line.lastIndexOf(entry.trigger)
+          if (at < 0) continue
+          const query = line.slice(at + entry.trigger.length)
+          // A closed link or a long stretch of prose is no longer a query.
+          if (query.length > 64 || /^\s/.test(query) || query.includes(']]')) continue
+          const start = blockStart + before.length - line.length + at
+          match = { start, end: context.offset, query }
+        } else {
+          entry.trigger.lastIndex = 0
+          const found = entry.trigger.exec(before)
+          if (!found || found.index + found[0].length !== before.length) continue
+          match = { start: blockStart + found.index, end: context.offset, query: found[1] ?? found[0] }
+        }
+        if (entry.onTrigger) {
+          const narrowed = entry.onTrigger({ ...context, match })
+          if (!narrowed) continue
+          if (!Number.isInteger(narrowed.start) || narrowed.start < blockStart || narrowed.start > context.offset) continue
+          match = { start: narrowed.start, end: context.offset, query: String(narrowed.query ?? '') }
+        }
+        return { entry, match }
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'suggester', message(cause))
+      }
+    }
+    return null
+  }
+
+  /** A suggester's items for a query: at most 50, with their text trimmed. A failure gives none. */
+  async suggestions(entry: SuggesterEntry, query: string, context: SuggesterContext): Promise<SuggestionItem[]> {
+    if (!this.instances.get(entry.pluginId)?.active) return []
+    try {
+      const items = await withTimeout(entry.getSuggestions(query, context), 4000, 'The suggester')
+      if (!Array.isArray(items)) return []
+      return items.filter(item => item && typeof item.label === 'string' && item.label.trim()).slice(0, 50).map(item => ({
+        ...item, label: item.label.slice(0, 120), detail: optionalText(item.detail, 160), icon: optionalText(item.icon, 40),
+      }))
+    } catch (cause) {
+      this.log(entry.pluginId, 'error', 'suggester', message(cause))
+      return []
+    }
+  }
+
+  /**
+   * Applies a picked suggestion: the suggester's onSelect, or the item's text
+   * in place of the trigger and query. Nothing happens while editing is paused.
+   */
+  selectSuggestion(entry: SuggesterEntry, item: SuggestionItem, context: SuggesterContext, match: SuggesterMatch,
+    replace: (text: string) => boolean, state: { isComposing?: boolean } = {}) {
+    if (state.isComposing || !canEdit() || !this.instances.get(entry.pluginId)?.active) return false
+    const guarded = (text: string) => typeof text === 'string' && canEdit() && replace(text)
+    if (!entry.onSelect) return guarded(typeof item.insertText === 'string' ? item.insertText : item.label)
+    this.invoke(entry.pluginId, 'suggester', () => entry.onSelect!(item, { ...context, match, replace: guarded }))
+    return true
+  }
+
+  /**
+   * Offers a key press in the block being typed to plugin keymaps, highest
+   * priority first. True when one took it. No keymap is called while an input
+   * method is composing, while editing is paused, or for Edzet's own chords.
+   */
+  runKeymaps(event: KeyboardEvent, context: KeymapContext, state: { isComposing?: boolean } = {}) {
+    if (!this.keymaps.length || event.isComposing || state.isComposing || !canEdit() || reservedChord(event)) return false
+    for (const entry of this.keymaps) {
+      if (!this.instances.get(entry.pluginId)?.active) continue
+      try {
+        if (entry.handleKeydown(event, context) === true) return true
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'keymap', message(cause))
+      }
+    }
+    return false
+  }
+
+  /** The first hover card a provider gives for a place in the page, with its HTML sanitized. */
+  async provideHover(context: HoverContext): Promise<PlacedHoverCard | null> {
+    for (const entry of this.hoverProviders) {
+      if (!this.instances.get(entry.pluginId)?.active) continue
+      try {
+        const card = await withTimeout(entry.provideHover(context), 3000, 'The hover provider')
+        if (!card || typeof card !== 'object') continue
+        const placed = { pluginId: entry.pluginId, title: optionalText(card.title, 120), text: optionalText(card.text, 2000),
+          html: typeof card.html === 'string' ? sanitizePluginHTML(card.html.slice(0, 20000)) : '' }
+        if (placed.title || placed.text || placed.html) return placed
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'hover', message(cause))
+      }
+    }
+    return null
+  }
+
+  /** Every provider's margin marks, each on the block its offset is in. At most 4 per block and provider. */
+  gutterMarkers(documentId: string, blocks: EditorBlock[]): PlacedGutterMarker[] {
+    const placed: PlacedGutterMarker[] = []
+    for (const entry of this.gutterProviders) {
+      try {
+        const markers = entry.provideMarkers({ documentId, blocks })
+        if (!Array.isArray(markers)) continue
+        const perBlock = new Map<number, number>()
+        markers.slice(0, 2000).forEach((marker, index) => {
+          if (!marker || !Number.isInteger(marker.offset)) return
+          const block = blocks.find(item => marker.offset >= item.start && marker.offset <= item.end)
+          if (!block) return
+          const count = perBlock.get(block.start) ?? 0
+          if (count >= 4) return
+          perBlock.set(block.start, count + 1)
+          const onClick = typeof marker.onClick === 'function' ? marker.onClick : undefined
+          placed.push({ key: entry.key + ':' + index, pluginId: entry.pluginId, blockStart: block.start,
+            icon: optionalText(marker.icon, 40), text: [...optionalText(marker.text, 16)].slice(0, 4).join(''),
+            title: optionalText(marker.title, 200),
+            onClick: onClick && (() => this.invoke(entry.pluginId, 'gutter', () => onClick())) })
+        })
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'gutter', message(cause))
+      }
+    }
+    return placed
+  }
+
+  /** Every provider's fold ranges that cover a block and at least one block after it. */
+  foldRanges(documentId: string, blocks: EditorBlock[]): PlacedFold[] {
+    const placed: PlacedFold[] = []
+    const heads = new Set<number>()
+    for (const entry of this.foldProviders) {
+      try {
+        const ranges = entry.provideFoldRanges({ documentId, blocks })
+        if (!Array.isArray(ranges)) continue
+        for (const range of ranges.slice(0, 2000)) {
+          if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.end) || range.end <= range.start) continue
+          const head = blocks.find(item => range.start >= item.start && range.start <= item.end)
+          // One fold per block: the first provider to claim it keeps it.
+          if (!head || heads.has(head.start) || !blocks.some(item => item.start > head.start && item.end <= range.end)) continue
+          heads.add(head.start)
+          placed.push({ key: entry.key + ':' + head.start, pluginId: entry.pluginId, headStart: head.start, end: range.end,
+            label: optionalText(range.label, 60) })
+        }
+      } catch (cause) {
+        this.log(entry.pluginId, 'error', 'fold', message(cause))
+      }
+    }
+    return placed
+  }
+
+  /**
+   * Fills an inline widget's container. The returned function runs the
+   * widget's cleanup, once, and the plugin stopping runs it too.
+   */
+  renderInlineWidget(entry: InlineWidgetEntry, match: { text: string; groups: string[] }, container: HTMLElement,
+    context: Omit<InlineWidgetContext, 'signal'>): () => void {
+    const instance = this.instances.get(entry.pluginId)
+    if (!instance?.active) return () => undefined
+    const controller = new AbortController()
+    let cleanup: unknown
+    let done = false
+    const end = this.track(instance, () => {
+      if (done) return
+      done = true
+      controller.abort()
+      try { if (typeof cleanup === 'function') cleanup() } catch (cause) { this.log(entry.pluginId, 'error', 'widget', message(cause)) }
+    })
+    container.dataset.pluginId = entry.pluginId
+    try {
+      cleanup = entry.render(match, container, {
+        get documentId() { return context.documentId },
+        get blockStart() { return context.blockStart },
+        get blockEnd() { return context.blockEnd },
+        signal: controller.signal,
+      })
+    } catch (cause) {
+      this.log(entry.pluginId, 'error', 'widget', message(cause))
+    }
+    return end
+  }
+
+  /** Takes away the decorations on exactly one range, as a quick fix does for the words it replaced. */
+  removeDecorations(documentId: string, start: number, end: number) {
+    const hit = (item: Decoration) => item.start === start && item.end === end
+    if (!this.decorations.some(entry => entry.documentId === documentId && entry.decorations.some(hit))) return
+    this.decorations = this.decorations.map(entry => entry.documentId !== documentId ? entry
+      : { ...entry, decorations: entry.decorations.filter(item => !hit(item)) })
+  }
+
+  /** Moves the decorations of a document across one edit, until their plugins recompute them. */
+  remapDecorations(documentId: string, edit: TextEdit | null) {
+    if (!edit || !this.decorations.some(entry => entry.documentId === documentId)) return
+    let changed = false
+    const next = this.decorations.map(entry => {
+      if (entry.documentId !== documentId) return entry
+      const moved = remapRanges(entry.decorations, edit)
+      if (moved === entry.decorations) return entry
+      changed = true
+      return { ...entry, decorations: moved }
+    })
+    if (changed) this.decorations = next
   }
 
   /** The replacement the first matching input rule makes to the text before the caret. */
@@ -1766,6 +2162,13 @@ class PluginRuntime {
     const key = (kind: string, name: string) => id + ':' + kind + ':' + name
     const add = <T extends Owned>(read: () => T[], write: (next: T[]) => void, entry: T) => this.register(instance, read, write, entry)
     const optional = <T>(value: T | undefined, what: string) => value === undefined ? undefined : requireFunction(value, what)
+    /** A fence language no other plugin renders yet. */
+    const blockLanguage = (value: unknown) => {
+      const language = requireText(value, 'A block language', 32).toLowerCase()
+      if (!/^[a-z0-9_+#.-]+$/.test(language)) throw new TypeError('A block language is letters, digits and + # . _ - only.')
+      if (this.blockRenderers.some(item => item.language === language)) throw new Error(language + ' blocks already have a renderer.')
+      return language
+    }
     const tabMode = (localId: string, slot: boolean): PluginWorkspaceMode => `plugin:${id}:${slot ? 'tab' : 'page'}:${localId}`
     /** Registers a workspace tab (slot) or page with the runtime and the top bar. */
     const addPage = (def: WorkspaceTabDefinition | WorkspacePageDefinition, label: string, slot: boolean) => {
@@ -2026,12 +2429,87 @@ class PluginRuntime {
           return add(() => this.inputRules, next => { this.inputRules = next }, { key: key('input', requireId(rule.id, 'An input rule')),
             pluginId: id, match: rule.match, replace: requireFunction(rule.replace, 'replace') })
         },
+        // Kept for plugins written before block processors: a processor with static HTML only.
         registerBlockRenderer: (renderer: BlockRenderer) => {
-          const language = requireText(renderer?.language, 'A block renderer language', 32).toLowerCase()
-          if (this.blockRenderers.some(item => item.language === language)) throw new Error(language + ' blocks already have a renderer.')
+          const render = requireFunction(renderer?.render, 'render')
+          const language = blockLanguage(renderer?.language)
           return add(() => this.blockRenderers, next => { this.blockRenderers = next }, {
             key: key('block', requireId(renderer.id, 'A block renderer')), pluginId: id, language,
-            render: requireFunction(renderer.render, 'render') })
+            renderStatic: source => render(source, { document: activeDocument(), language }) })
+        },
+        registerBlockProcessor: (name: string, processor: BlockProcessor | BlockProcessor['render']) => {
+          const language = blockLanguage(name)
+          const handler = typeof processor === 'function' ? { render: processor } : processor
+          const mount = requireFunction(handler?.render, 'render')
+          const renderStatic = optional(handler.renderStatic, 'renderStatic')
+          return add(() => this.blockRenderers, next => { this.blockRenderers = next }, {
+            key: key('block', language.replace(/[^a-z0-9_-]/g, '-')), pluginId: id, language,
+            mount: (source, container, context) => mount.call(handler, source, container, context),
+            renderStatic: renderStatic && ((source, context) => renderStatic.call(handler, source, context)) })
+        },
+        registerSuggester: (suggester: Suggester) => {
+          const trigger = suggester?.trigger
+          if (!(typeof trigger === 'string' && trigger && trigger.length <= 8 && !/\s/.test(trigger)) && !isRegExp(trigger)) {
+            throw new TypeError('A suggester needs a trigger: a short string without spaces, or a RegExp.')
+          }
+          return add(() => this.suggesters, next => { this.suggesters = next }, {
+            key: key('suggest', requireId(suggester.id, 'A suggester')), pluginId: id, trigger,
+            onTrigger: optional(suggester.onTrigger, 'onTrigger')?.bind(suggester),
+            getSuggestions: requireFunction(suggester.getSuggestions, 'getSuggestions').bind(suggester),
+            onSelect: optional(suggester.onSelect, 'onSelect')?.bind(suggester) })
+        },
+        registerHoverProvider: (provider: HoverProvider) =>
+          add(() => this.hoverProviders, next => { this.hoverProviders = next }, {
+            key: key('hover', requireId(provider?.id, 'A hover provider')), pluginId: id,
+            provideHover: requireFunction(provider.provideHover, 'provideHover').bind(provider) }),
+        registerGutterProvider: (provider: GutterProvider) =>
+          add(() => this.gutterProviders, next => { this.gutterProviders = next }, {
+            key: key('gutter', requireId(provider?.id, 'A gutter provider')), pluginId: id,
+            provideMarkers: requireFunction(provider.provideMarkers, 'provideMarkers').bind(provider) }),
+        registerFoldProvider: (provider: FoldProvider) =>
+          add(() => this.foldProviders, next => { this.foldProviders = next }, {
+            key: key('fold', requireId(provider?.id, 'A fold provider')), pluginId: id,
+            provideFoldRanges: requireFunction(provider.provideFoldRanges, 'provideFoldRanges').bind(provider) }),
+        registerInlineWidget: (widget: InlineWidget) => {
+          if (!isRegExp(widget?.match)) throw new TypeError('An inline widget needs a RegExp match.')
+          return add(() => this.inlineWidgets, next => { this.inlineWidgets = next }, {
+            key: key('widget', requireId(widget.id, 'An inline widget')), pluginId: id,
+            // Every match in a block is wanted, whatever flags the plugin gave.
+            match: new RegExp(widget.match.source, [...new Set(widget.match.flags.replace(/[gy]/g, '') + 'g')].join('')),
+            render: requireFunction(widget.render, 'render').bind(widget) })
+        },
+        registerKeymap: (keymap: Keymap) => {
+          const entry: KeymapEntry = { key: key('keymap', requireId(keymap?.id, 'A keymap')), pluginId: id,
+            priority: Number(keymap.priority) || 0, handleKeydown: requireFunction(keymap.handleKeydown, 'handleKeydown').bind(keymap) }
+          if (this.keymaps.some(other => other.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          this.keymaps = [...this.keymaps, entry].sort((a, b) => b.priority - a.priority)
+          return this.track(instance, () => { this.keymaps = this.keymaps.filter(other => other !== entry) })
+        },
+      },
+      slides: {
+        getActiveSlide: () => slidesBridge()?.getActiveSlide() ?? null,
+        getSlides: () => slidesBridge()?.getSlides() ?? [],
+        insertSlide: (slide?: SlideInput, position?: number) => {
+          if (!canEdit()) return null
+          const input = slide && typeof slide === 'object' ? slide : {}
+          return slidesBridge()?.insertSlide(input, Number.isInteger(position) ? position : undefined) ?? null
+        },
+        updateSlide: (slide: number | string, patch: SlidePatch) => {
+          if (!canEdit() || !patch || typeof patch !== 'object') return false
+          if (typeof slide !== 'string' && !Number.isInteger(slide)) return false
+          return slidesBridge()?.updateSlide(slide, patch) ?? false
+        },
+      },
+      sheets: {
+        getWorkbookSummary: () => sheetsBridge()?.getWorkbookSummary() ?? null,
+        getActiveSheet: () => sheetsBridge()?.getActiveSheet() ?? null,
+        getSelectionRange: () => sheetsBridge()?.getSelectionRange() ?? null,
+        readRange: (range: string, options?: { sheet?: number | string; values?: 'display' | 'raw' }) =>
+          typeof range === 'string' ? sheetsBridge()?.readRange(range, options) ?? [] : [],
+        setCellValues: (start: string, rows: (string | number | boolean | null)[][], options?: { sheet?: number | string }) => {
+          if (!canEdit() || typeof start !== 'string' || !Array.isArray(rows) || !rows.every(Array.isArray)) return false
+          if (rows.reduce((count, row) => count + row.length, 0) > maxSheetCells) return false
+          return sheetsBridge()?.setCellValues(start, rows, options) ?? false
         },
       },
       commands: {
@@ -2066,7 +2544,8 @@ class PluginRuntime {
           return add(() => this.mastheadButtons, next => { this.mastheadButtons = next }, {
             key: key('button', requireId(button?.id, 'A masthead button')), pluginId: id,
             label: requireLabel(button.label, 'A masthead button label'), title: optionalText(button.title, 120),
-            icon: optionalText(button.icon, 40), when: optional(button.when, 'when'), active: optional(button.active, 'active'),
+            icon: optionalText(button.icon, 40), when: optional(button.when, 'when'), modes: modeList(button.modes),
+            active: optional(button.active, 'active'),
             popover, onClick: popover && !button.onClick ? () => undefined : requireFunction(button.onClick!, 'onClick') })
         },
         registerPanel: (panel: PanelDefinition) => {
@@ -2089,6 +2568,7 @@ class PluginRuntime {
           const entry: DocumentViewEntry = { key: key('view', requireId(view?.id, 'A document view')), pluginId: id,
             label: requireLabel(view.label, 'A document view label'), icon: optionalText(view.icon, 40),
             mode: view.mode === 'split' ? 'split' : 'replace', when: optional(view.when, 'when'),
+            modes: modeList(view.modes),
             render: requireFunction(view.render, 'render'), onUpdate: optional(view.onUpdate, 'onUpdate') }
           const remove = add(() => this.documentViews, next => { this.documentViews = next }, entry)
           const close = () => { if (this.activeDocumentViewId === entry.key) this.activeDocumentViewId = null }
@@ -2137,7 +2617,8 @@ class PluginRuntime {
           let entry: StatusItemEntry = { key: key('status', requireId(item?.id, 'A status item')), pluginId: id,
             align: item.align === 'left' ? 'left' : 'right', priority: Number(item.priority) || 0,
             text: optionalText(item.text, 80), tooltip: optionalText(item.tooltip, 200), icon: optionalText(item.icon, 40),
-            when: optional(item.when, 'when'), onClick: optional(item.onClick, 'onClick') }
+            when: optional(item.when, 'when'), modes: modeList(item.modes),
+            onClick: optional(item.onClick, 'onClick') }
           if (this.statusItems.some(other => other.key === entry.key)) throw new Error(entry.key + ' is already registered.')
           const ordered = (items: StatusItemEntry[]) => items.sort((a, b) => b.priority - a.priority)
           this.statusItems = ordered([...this.statusItems, entry])
@@ -2196,13 +2677,26 @@ class PluginRuntime {
             this.activeQuickPick = entry
           })
         },
-        injectCSS: (css: string) => {
+        injectCSS: (css: string, options?: { scope?: boolean | string }) => {
           if (typeof css !== 'string') throw new TypeError('injectCSS needs a string of CSS.')
+          const scope = options?.scope
+          if (scope !== undefined && typeof scope !== 'boolean' && !validScope(scope)) {
+            throw new TypeError('An injectCSS scope must be true or one selector without braces.')
+          }
           // The same cleaning as a style element in plugin HTML: no @import, script URLs or expressions.
-          const safe = cleanStylesheet(css)
+          let safe = cleanStylesheet(css)
           if (safe !== css) {
             this.log(id, 'warn', 'styles', safe.trim() ? 'injectCSS removed CSS that is not allowed.'
               : 'injectCSS dropped a stylesheet that is not allowed (@import, script URLs or expressions).')
+          }
+          if (targetsCoreChrome(safe) || (typeof scope === 'string' && targetsCoreChrome(scope))) {
+            this.log(id, 'warn', 'styles', 'injectCSS dropped a stylesheet that restyles Edzet\'s own chrome.')
+            safe = ''
+          } else if (scope) {
+            // Scoped to what the plugin itself renders, or to the selector it gave.
+            const scoped = scopeStylesheet(safe, scope === true ? '[data-plugin-id="' + id + '"]' : scope)
+            if (!scoped && safe.trim()) this.log(id, 'warn', 'styles', 'injectCSS dropped a scoped stylesheet with unbalanced braces.')
+            safe = scoped
           }
           const style = document.createElement('style')
           style.dataset.pluginId = id

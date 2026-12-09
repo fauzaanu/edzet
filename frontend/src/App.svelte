@@ -89,6 +89,9 @@
   const activePluginView = $derived(plugins.documentViews.find(view => view.key === plugins.activeDocumentViewId))
   const pluginDoc = $derived(editor.draft ? pluginDocument(editor.draft.document) : null)
   const replacing = $derived(!!activePluginView && activePluginView.mode === 'replace')
+  // In Slides and Sheets a view shows only when it names that mode; one that names none belongs to Docs.
+  const itemView = $derived(activePluginView && (isPresentation || isSpreadsheet) &&
+    plugins.offeredIn(activePluginView, isPresentation ? 'presentations' : 'spreadsheets') ? activePluginView : undefined)
   // The html-design plugin's document view hosts Edzet's own designer.
   const htmlView = $derived(htmlDesign.open && !!activePluginView)
 
@@ -577,6 +580,31 @@
   }
 </script>
 
+{#snippet pluginViewSection(back: string)}
+  {#if activePluginView && pluginDoc && !htmlView}
+    <section class="plugin-view" class:replace={replacing} aria-label={activePluginView.label}>
+      <div class="plugin-view-bar">
+        <span class="plugin-view-title" dir="auto">{activePluginView.label}</span>
+        <button type="button" class="ghost sm" title={'Return to the ' + back.toLowerCase() + ' (Esc)'} onclick={() => void closePluginView()}>
+          {back}
+        </button>
+      </div>
+      {#if viewError}<p class="plugin-view-error" role="alert" dir="auto">{viewError}</p>{/if}
+      {#key activePluginView.key}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape inside the view returns to the open item.) -->
+        <div class="plugin-view-host" tabindex="-1" role="region" aria-label={activePluginView.label}
+          use:mountView={{ entry: activePluginView, doc: pluginDoc }}
+          onkeydown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented && replacing) {
+              event.preventDefault()
+              void closePluginView()
+            }
+          }}></div>
+      {/key}
+    </section>
+  {/if}
+{/snippet}
+
 <svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} oncontextmenu={event => {
   // Text fields keep the native editing menu; other surfaces offer their own menus.
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
@@ -672,19 +700,30 @@
                   {#if editor.draft && isPresentation}
                     {@const document = editor.draft.document}
                     {#key document.id}
-                      {#if deckView.component}
-                        <deckView.component {document} disabled={editor.locked || studio.switching || aiLocked}
-                          onreview={() => { panel = 'conflict' }} mediaVersion={studio.mediaRevision}
-                          onsetup={openSetup} onexported={(file: { path: string; filename: string }) => { exported = file }} />
-                      {/if}
+                      <!-- A plugin view may sit beside the deck or in its place; without one the wrappers take no part in the layout. -->
+                      <div class="item-stage" class:split={itemView?.mode === 'split'}>
+                        <div class="item-host" hidden={itemView?.mode === 'replace'}>
+                          {#if deckView.component}
+                            <deckView.component {document} disabled={editor.locked || studio.switching || aiLocked}
+                              onreview={() => { panel = 'conflict' }} mediaVersion={studio.mediaRevision}
+                              onsetup={openSetup} onexported={(file: { path: string; filename: string }) => { exported = file }} />
+                          {/if}
+                        </div>
+                        {#if itemView}{@render pluginViewSection('Slides')}{/if}
+                      </div>
                     {/key}
                   {:else if editor.draft && isSpreadsheet}
                     {@const document = editor.draft.document}
                     {#key document.id}
-                      {#if spreadsheetView.component}
-                        <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
-                          locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
-                      {/if}
+                      <div class="item-stage" class:split={itemView?.mode === 'split'}>
+                        <div class="item-host" hidden={itemView?.mode === 'replace'}>
+                          {#if spreadsheetView.component}
+                            <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
+                              locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
+                          {/if}
+                        </div>
+                        {#if itemView}{@render pluginViewSection('Sheets')}{/if}
+                      </div>
                     {/key}
                   {:else if editor.draft}
                     {@const document = editor.draft.document}
@@ -699,28 +738,7 @@
                             oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
                         </fieldset>
                       </article>
-                      {#if activePluginView && pluginDoc && !htmlView}
-                        <section class="plugin-view" class:replace={replacing} aria-label={activePluginView.label}>
-                          <div class="plugin-view-bar">
-                            <span class="plugin-view-title" dir="auto">{activePluginView.label}</span>
-                            <button type="button" class="ghost sm" title="Return to the editor (Esc)" onclick={() => void closePluginView()}>
-                              Editor
-                            </button>
-                          </div>
-                          {#if viewError}<p class="plugin-view-error" role="alert" dir="auto">{viewError}</p>{/if}
-                          {#key activePluginView.key}
-                            <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape inside the view returns to the editor.) -->
-                            <div class="plugin-view-host" tabindex="-1" role="region" aria-label={activePluginView.label}
-                              use:mountView={{ entry: activePluginView, doc: pluginDoc }}
-                              onkeydown={event => {
-                                if (event.key === 'Escape' && !event.defaultPrevented && replacing) {
-                                  event.preventDefault()
-                                  void closePluginView()
-                                }
-                              }}></div>
-                          {/key}
-                        </section>
-                      {/if}
+                      {@render pluginViewSection('Editor')}
                       </div>
                       {#if htmlDesign.view && designView.component}
                         <designView.component documentId={document.id} visible={htmlView} onsetup={openSetup} />
@@ -731,7 +749,10 @@
                     <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
                   {/if}
                 </main>
-                {#if editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}<Status />{/if}
+                <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
+                {#if editor.draft && !pluginTab}
+                  <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'} />
+                {/if}
               </div>
             </div>
           {:else}
@@ -843,6 +864,17 @@
 
   /* Plugin document views, in place of the editor or beside it. */
   .doc-stage { display: contents; }
+  /* The deck and the grid lay themselves out in the pane. Their wrappers only
+     matter while a plugin view is open beside them or in their place. */
+  .item-stage, .item-host { display: contents; }
+  .item-host[hidden] { display: none; }
+  .item-stage.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-block-size: 0; block-size: 100%; }
+  .item-stage.split > .item-host { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; overflow: hidden; }
+  .item-stage > .plugin-view { flex: 1; min-block-size: 0; }
+  .item-stage.split > .plugin-view { max-block-size: calc(100% - 32px); overflow: hidden; }
+  @media (max-width: 900px) {
+    .item-stage.split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  }
   .doc-stage.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
   @media (max-width: 900px) { .doc-stage.split { grid-template-columns: minmax(0, 1fr); } }
   .plugin-view { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 240px; margin: 16px;

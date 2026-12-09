@@ -15,19 +15,34 @@ import (
 // /edzet-plugins/<id>/<relative path>.
 const AssetPrefix = "/edzet-plugins/"
 
-// Only code, data and raster images are served. SVG is left out because it can
-// carry script.
+// Code, data, images, fonts, WebAssembly and plain text are served.
 var assetTypes = map[string]string{
-	".js":   "text/javascript; charset=utf-8",
-	".mjs":  "text/javascript; charset=utf-8",
-	".css":  "text/css; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif":  "image/gif",
-	".webp": "image/webp",
+	".js":    "text/javascript; charset=utf-8",
+	".mjs":   "text/javascript; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".json":  "application/json; charset=utf-8",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".jpeg":  "image/jpeg",
+	".gif":   "image/gif",
+	".webp":  "image/webp",
+	".wasm":  "application/wasm",
+	".woff2": "font/woff2",
+	".ttf":   "font/ttf",
+	".otf":   "font/otf",
+	".txt":   "text/plain; charset=utf-8",
+	".csv":   "text/csv; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".svg":   "image/svg+xml",
 }
+
+// activeAssetPolicy is sent with SVG and HTML files, which can carry script.
+// Opened directly, such a file runs no script, loads nothing from the network
+// and embeds no frame: a plugin's code runs only through the plugin loader.
+const activeAssetPolicy = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+
+// activeAssets are the file types that get activeAssetPolicy.
+var activeAssets = map[string]bool{".svg": true, ".html": true}
 
 // Middleware serves files of enabled plugins and passes every other request on.
 // Each file is opened through an os.Root for its plugin folder, so neither a
@@ -49,7 +64,8 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		id, name, _ := strings.Cut(rest, "/")
-		mime, typed := assetTypes[strings.ToLower(path.Ext(name))]
+		ext := strings.ToLower(path.Ext(name))
+		mime, typed := assetTypes[ext]
 		if !ValidID(id) || !typed || !validAssetPath(name) || skillAsset(name) {
 			http.NotFound(w, r)
 			return
@@ -62,6 +78,9 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// A reload must always see the file that is on disk now.
 		w.Header().Set("Cache-Control", "no-store")
+		if activeAssets[ext] {
+			w.Header().Set("Content-Security-Policy", activeAssetPolicy)
+		}
 		if plugin.Source == SourceBundled {
 			data, err := m.bundled.read(id, name)
 			if err != nil {

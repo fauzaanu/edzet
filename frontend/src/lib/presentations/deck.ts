@@ -182,6 +182,41 @@ export function setPlaceholder(slide: Slide, name: string, text: string) {
   else slide.elements.push({ id: name, type: 'text', placeholder: name, text })
 }
 
+// ---- plugin view of a slide ----
+
+/** A slide as plugins see it: its text, never its geometry or styling. */
+export function describeSlide(slide: Slide, index: number) {
+  return {
+    id: slide.id, index, layout: slide.layout, title: slideTitle(slide), notes: slide.notes ?? '', hidden: !!slide.hidden,
+    elements: slide.elements.map(el => ({ id: el.id, type: String(el.type),
+      ...(el.placeholder ? { placeholder: el.placeholder } : {}), ...(typeof el.text === 'string' ? { text: el.text } : {}) })),
+  }
+}
+
+/** Applies a plugin's text changes to a slide. Unknown placeholders and non-text elements are left alone. */
+export function patchSlide(slide: Slide, patch: { title?: unknown; body?: unknown; notes?: unknown; hidden?: unknown; text?: unknown }) {
+  const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').slice(0, 100_000) : null)
+  const title = text(patch.title)
+  if (title !== null) setPlaceholder(slide, 'title', title)
+  const body = text(patch.body)
+  if (body !== null) {
+    // The body goes to the layout's main text placeholder, or to a new one.
+    const target = ['body', 'left', 'subtitle'].find(name => slide.elements.some(el => el.placeholder === name)) ?? 'body'
+    setPlaceholder(slide, target, body)
+  }
+  const notes = text(patch.notes)
+  if (notes !== null) slide.notes = notes
+  if (typeof patch.hidden === 'boolean') slide.hidden = patch.hidden || undefined
+  if (patch.text && typeof patch.text === 'object' && !Array.isArray(patch.text)) {
+    for (const [name, value] of Object.entries(patch.text as Record<string, unknown>)) {
+      const next = text(value)
+      if (next === null) continue
+      const el = slide.elements.find(item => item.placeholder === name) ?? slide.elements.find(item => item.id === name)
+      if (el && (el.type === 'text' || el.placeholder)) el.text = trimNewlines(next)
+    }
+  }
+}
+
 // ---- operations ----
 
 export function insertSlide(deck: Deck, slide: Slide, position = -1) {

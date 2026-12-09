@@ -194,7 +194,11 @@
   }
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
-  const visibleViews = $derived(active ? plugins.documentViews.filter(view => plugins.isVisible(view)) : [])
+  // A view is offered for the open item, in the modes it names (Docs unless it says otherwise).
+  const itemOpen = $derived((textOpen || deck || sheet) && !pluginsOpen)
+  const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : 'documents' as const)
+  const visibleViews = $derived(itemOpen
+    ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {

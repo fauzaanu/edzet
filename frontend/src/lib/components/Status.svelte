@@ -7,6 +7,11 @@
   import { studio } from '../stores/workspace.svelte'
   import { plugins, type StatusItemEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
+  import type { StudioMode } from '../plugins/editorBridge'
+
+  /** Docs shows the counts and the direction. Slides and Sheets show plugin items only, and nothing without any. */
+  let { mode = 'documents' }: { mode?: StudioMode } = $props()
+  const docs = $derived(mode === 'documents')
 
   const number = new Intl.NumberFormat('en')
   let text = $derived(editor.draft?.document.body ?? '')
@@ -21,7 +26,7 @@
     t('readingTimeTitle').replace('{n}', String(stats.readingMinutes)),
   ].join(' · '))
 
-  const items = $derived(plugins.statusItems.filter(item => plugins.isVisible(item)))
+  const items = $derived(plugins.statusItems.filter(item => plugins.offeredIn(item, mode) && plugins.isVisible(item)))
   const leftItems = $derived(items.filter(item => item.align === 'left'))
   const rightItems = $derived(items.filter(item => item.align !== 'left'))
   // Reading Stats shows the counts itself while it is on, so they never appear twice.
@@ -58,8 +63,9 @@
   {/if}
 {/snippet}
 
+{#if docs || items.length}
 <footer class="studio-status">
-  {#if !pluginCounts}
+  {#if docs && !pluginCounts}
   <span class="counts" title={countsTitle}>
     <span>{number.format(stats.words)} {t(stats.words === 1 ? 'word' : 'words')}</span>
     <span class="sep" aria-hidden="true">·</span>
@@ -77,6 +83,7 @@
     {#if rightItems.length}
       <span class="status-slot right">{#each rightItems as item (item.key)}{@render statusItem(item)}{/each}</span>
     {/if}
+    {#if docs}
     <div class="direction-pill" role="group" aria-label={t('documentDirection')} title={t('documentDirection')}>
       {#each options as option (option.id)}
         {@const description = optionTitle(option.id)}
@@ -87,5 +94,7 @@
         </button>
       {/each}
     </div>
+    {/if}
   </div>
 </footer>
+{/if}

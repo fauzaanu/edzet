@@ -10,10 +10,16 @@ export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
 
 const grants: Record<string, string[]> = {
   'editor:read': ['editor.getActiveDocument', 'editor.getContent', 'editor.getSelection', 'editor.getSelections',
-    'editor.getBlocks', 'editor.getActiveBlock', 'editor.getStats', 'document.getMeta', 'document.getAllMeta'],
+    'editor.getBlocks', 'editor.getActiveBlock', 'editor.getStats', 'document.getMeta', 'document.getAllMeta',
+    // The open presentation and spreadsheet.
+    'slides.getActiveSlide', 'slides.getSlides', 'sheets.getWorkbookSummary', 'sheets.getActiveSheet',
+    'sheets.getSelectionRange', 'sheets.readRange'],
   'editor:write': ['editor.setContent', 'editor.replaceSelection', 'editor.insertAtCursor', 'editor.replaceRange',
     'editor.openDocument', 'editor.scrollToOffset', 'editor.scrollToHeading', 'editor.setDecorations',
-    'editor.clearDecorations', 'editor.registerInputRule', 'document.setMeta', 'document.deleteMeta'],
+    'editor.clearDecorations', 'editor.registerInputRule', 'document.setMeta', 'document.deleteMeta',
+    // Suggesters and keymaps act on what the writer types.
+    'editor.registerSuggester', 'editor.registerKeymap',
+    'slides.insertSlide', 'slides.updateSlide', 'sheets.setCellValues'],
   'workspace:read': ['workspace.listDocuments', 'workspace.getDocument', 'workspace.listFolders', 'workspace.searchDocuments',
     'workspace.listRevisions', 'workspace.listTemplates', 'workspace.listDocumentKinds',
     // The read-only vault index. Go checks "workspace:read" again on every call, by the plugin's session.
@@ -30,7 +36,10 @@ const grants: Record<string, string[]> = {
   'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
     'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
     'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
-    'commands.registerCommand', 'editor.registerBlockRenderer', 'io.registerImporter', 'io.registerPublisher',
+    'commands.registerCommand', 'editor.registerBlockRenderer',
+    // What a plugin draws in the page: live blocks, hover cards, margin marks, folds and inline widgets.
+    'editor.registerBlockProcessor', 'editor.registerHoverProvider', 'editor.registerGutterProvider',
+    'editor.registerFoldProvider', 'editor.registerInlineWidget', 'io.registerImporter', 'io.registerPublisher',
     'search.registerProvider',
     // Tabs and pages sit beside Docs, Slides and Sheets, never in place of them.
     'ui.registerWorkspaceTab', 'ui.registerPage', 'ui.activateTab', 'ui.registerSettingsTab'],

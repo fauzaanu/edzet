@@ -1,8 +1,9 @@
 import { History } from './history'
 import {
-  deleteSlide, duplicateSlide, insertSlide, moveSlide, newSlide, normalize, parse, resolved, serialize,
+  deleteSlide, describeSlide, duplicateSlide, insertSlide, moveSlide, newSlide, normalize, parse, patchSlide, resolved, serialize,
   type Deck, type ResolvedElement, type Slide, type SlideElement,
 } from './deck'
+import type { PluginSlide, SlideInput, SlidePatch, SlidesBridge } from '../plugins/editorBridge'
 
 export type DeckView = 'edit' | 'sorter' | 'source'
 
@@ -108,6 +109,44 @@ export class DeckEditor {
   private sync() {
     this.canUndo = this.history.canUndo
     this.canRedo = this.history.canRedo
+  }
+
+  /**
+   * What plugins read and change of the open deck. Changes are ordinary
+   * edits: one undo step each, saved through the same autosave, and refused
+   * while `locked` says the deck is held (an AI run, a conflict, a switch).
+   */
+  bridge(locked: () => boolean): SlidesBridge {
+    const editor = this
+    const describe = (index: number): PluginSlide | null => {
+      const slide = editor.deck.slides[index]
+      return slide ? describeSlide(slide, index) : null
+    }
+    const find = (ref: number | string) => typeof ref === 'number' ? (editor.deck.slides[ref] ? ref : -1)
+      : editor.deck.slides.findIndex(slide => slide.id === ref)
+    return {
+      get documentId() { return editor.documentId ?? '' },
+      getActiveSlide: () => describe(editor.current),
+      getSlides: () => editor.deck.slides.map((slide, index) => describeSlide(slide, index)),
+      insertSlide(input: SlideInput, position?: number) {
+        if (locked() || !editor.documentId) return null
+        let index = -1
+        const done = editor.commit(deck => {
+          const slide = newSlide(deck, typeof input.layout === 'string' ? input.layout : 'title-content')
+          patchSlide(slide, { title: input.title, body: input.body, notes: input.notes })
+          index = insertSlide(deck, slide, position === undefined ? editor.current + 1 : position)
+        })
+        if (!done) return null
+        editor.go(index)
+        return describe(index)
+      },
+      updateSlide(ref: number | string, patch: SlidePatch) {
+        if (locked() || !editor.documentId) return false
+        const index = find(ref)
+        if (index < 0) return false
+        return editor.commit(deck => patchSlide(deck.slides[index], patch))
+      },
+    }
   }
 
   go(index: number) {

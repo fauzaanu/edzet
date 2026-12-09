@@ -69,6 +69,41 @@ export function cleanStylesheet(css: string) {
   return unsafeCSS(withoutImports) ? '' : withoutImports
 }
 
+/** Whether CSS names Edzet's own chrome, which no plugin stylesheet may restyle or hide. */
+export function targetsCoreChrome(css: string) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex) => String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)))
+    .replace(/\\(.)/g, '$1').toLowerCase().includes('data-edzet-core-chrome')
+}
+
+/** A selector that can stand inside `@scope (...)`: one line with no braces, rule separators or at-rules. */
+export function validScope(selector: unknown): selector is string {
+  return typeof selector === 'string' && !!selector.trim() && selector.length <= 200 && !/[{}<>;@\\\n\r]|\/\*/.test(selector) &&
+    balanced(selector, '(', ')') && balanced(selector, '[', ']')
+}
+
+function balanced(text: string, open: string, close: string) {
+  let depth = 0
+  for (const char of text) {
+    if (char === open) depth++
+    else if (char === close && --depth < 0) return false
+  }
+  return depth === 0
+}
+
+/**
+ * Cleaned CSS wrapped so that it applies only inside `selector`. Empty when
+ * the selector is not valid or the CSS could close the wrapper early.
+ */
+export function scopeStylesheet(css: string, selector: string) {
+  const safe = cleanStylesheet(css)
+  if (!safe.trim() || !validScope(selector)) return ''
+  // Braces inside strings and comments are not counted, so a rule cannot hide one that ends the scope.
+  const bare = safe.replace(/\/\*[\s\S]*?\*\//g, '').replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '')
+  if (/["']/.test(bare) || bare.includes('/*') || !balanced(bare, '{', '}')) return ''
+  return '@scope (' + selector.trim() + ') {\n' + safe + '\n}'
+}
+
 const escapeText = (text: string) => text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttribute = (text: string) => text.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 

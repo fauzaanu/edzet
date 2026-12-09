@@ -1,5 +1,10 @@
-// The live writing canvas registers itself here so the plugin API can read
-// the selection and edit text without knowing how the canvas is built.
+// The open item registers itself here so the plugin API can read and edit it
+// without knowing how its canvas is built. There is one bridge per mode:
+// the writing canvas (Docs), the deck (Slides) and the workbook (Sheets).
+
+import type { PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary } from './types'
+
+export type { PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary }
 
 export interface EditorSelection {
   /** Offsets into the document body. */
@@ -32,12 +37,47 @@ export interface EditorBridge {
   scrollToHeading?(heading: string): boolean
 }
 
-let current: EditorBridge | null = null
+export interface SlidesBridge {
+  documentId: string
+  getActiveSlide(): PluginSlide | null
+  getSlides(): PluginSlide[]
+  /** Returns the new slide, or null while the deck cannot be edited. */
+  insertSlide(slide: SlideInput, position?: number): PluginSlide | null
+  updateSlide(slide: number | string, patch: SlidePatch): boolean
+}
+
+export interface SheetsBridge {
+  documentId: string
+  getWorkbookSummary(): WorkbookSummary
+  getActiveSheet(): PluginSheet | null
+  getSelectionRange(): SheetSelection | null
+  readRange(range: string, options?: { sheet?: number | string; values?: 'display' | 'raw' }): string[][]
+  /** Returns false while the workbook cannot be edited or the range is not valid. */
+  setCellValues(start: string, rows: (string | number | boolean | null)[][], options?: { sheet?: number | string }): boolean
+}
+
+interface Bridges { documents: EditorBridge; presentations: SlidesBridge; spreadsheets: SheetsBridge }
+
+const attached: { [Mode in StudioMode]: Bridges[Mode] | null } = { documents: null, presentations: null, spreadsheets: null }
+
+function attach<Mode extends StudioMode>(mode: Mode, bridge: Bridges[Mode]) {
+  attached[mode] = bridge
+  return () => { if (attached[mode] === bridge) attached[mode] = null }
+}
 
 export const editorBridge = {
-  get current() { return current },
-  attach(bridge: EditorBridge) {
-    current = bridge
-    return () => { if (current === bridge) current = null }
+  /** The writing canvas of the open document, or null. */
+  get current() { return attached.documents },
+  /** The open deck, or null. */
+  get slides() { return attached.presentations },
+  /** The open workbook, or null. */
+  get sheets() { return attached.spreadsheets },
+  /** The modes that have an item open with a bridge attached. */
+  get modes(): StudioMode[] {
+    return (Object.keys(attached) as StudioMode[]).filter(mode => attached[mode] !== null)
   },
+  /** Attaches the writing canvas. The returned function detaches it. */
+  attach(bridge: EditorBridge) { return attach('documents', bridge) },
+  attachSlides(bridge: SlidesBridge) { return attach('presentations', bridge) },
+  attachSheets(bridge: SheetsBridge) { return attach('spreadsheets', bridge) },
 }

@@ -15,6 +15,8 @@
   import { encodeMediaPath, mediaKind, type MediaKind } from '../media'
   import { contextMenu } from '../stores/contextMenu.svelte'
   import { editor as documentEditor } from '../stores/editor.svelte'
+  import { hooks } from '../plugins/core.svelte'
+  import { editorBridge } from '../plugins/editorBridge'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { slideIndex } from '../ai/itemFocus'
   import { settings } from '../stores/settings.svelte'
@@ -57,6 +59,30 @@
     canvas?.finish()
     return true
   }))
+
+  // Plugins read and change the open deck through this bridge (api.slides).
+  // It honours the same lock as the toolbar, so an AI run keeps the deck.
+  onMount(() => editorBridge.attachSlides(deckEditor.bridge(() => locked)))
+
+  // slide:change and selection:change, for plugins that follow the slide in view.
+  let announced = ''
+  $effect(() => {
+    const index = deckEditor.current
+    const slide = deckEditor.slide
+    const element = deckEditor.selected
+    if (!slide) return
+    untrack(() => {
+      const key = doc.id + ':' + slide.id + ':' + index
+      if (key !== announced && hooks.hasAction('slide:change')) {
+        void hooks.doAction('slide:change', { documentId: doc.id, index, slideId: slide.id })
+      }
+      announced = key
+      if (hooks.hasAction('selection:change')) {
+        void hooks.doAction('selection:change', { documentId: doc.id, mode: 'presentations', selection: null,
+          slide: { index, id: slide.id }, elementId: element })
+      }
+    })
+  })
 
   // AI presence: the slides an AI run reads or writes glow, and the view
   // follows the slide it last wrote while the run is live.

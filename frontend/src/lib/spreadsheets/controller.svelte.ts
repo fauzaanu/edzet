@@ -5,7 +5,8 @@ import { Evaluator, EMPTY, isFormula, parseFormula, type Value } from './formula
 import { formatValue, effectiveStyle, validateInput, validationFor } from './format'
 import { History } from './history'
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, MIN_SIZE, columnKey, rowKey } from './layout'
-import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, type Cell, type Range } from './refs'
+import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
+import type { PluginSheet, SheetsBridge } from '../plugins/editorBridge'
 import { at, selectionRange, type Selection } from './selection'
 import {
   addSheet, applyPatch, bounds, clampRange, copyRange, deleteSheet, fill, fillSelection, filteredRows, merge, moveSheet,
@@ -397,5 +398,67 @@ export class SheetController {
 
   merge(...patches: (Patch | null)[]) {
     return merge(this.sheetIndex, ...patches)
+  }
+
+  /**
+   * What plugins read and change of the open workbook. A write is one undo
+   * step, saved like any other edit, and refused while the workbook is
+   * locked (an AI run holds it, a conflict is open, it is still loading).
+   */
+  bridge(documentId: () => string, maxCells = 20000): SheetsBridge {
+    const ctl = this
+    const describe = (sheet: Sheet, index: number): PluginSheet => {
+      const used = bounds(sheet)
+      return { index, name: sheet.name, rows: used.rows, cols: used.cols, rtl: !!sheet.rtl }
+    }
+    /** A sheet by index or name; the sheet in view without one. */
+    const pick = (ref: number | string | undefined) => {
+      if (ref === undefined) return ctl.sheetIndex
+      if (typeof ref === 'number') return Number.isInteger(ref) && ref >= 0 && ref < ctl.sheets.length ? ref : -1
+      return ctl.sheets.findIndex(sheet => sheet.name.toLowerCase() === String(ref).toLowerCase())
+    }
+    return {
+      get documentId() { return documentId() },
+      getWorkbookSummary: () => ({ active: ctl.sheetIndex, sheets: ctl.sheets.map(describe) }),
+      getActiveSheet: () => ctl.sheet ? describe(ctl.sheet, ctl.sheetIndex) : null,
+      getSelectionRange: () => ctl.sheet
+        ? { sheet: ctl.sheetIndex, range: rangeRef(ctl.range), active: cellRef(ctl.selection.active) } : null,
+      readRange(ref, options) {
+        const sheet = pick(options?.sheet)
+        const range = typeof ref === 'string' ? parseRange(ref) : null
+        if (sheet < 0 || !range) return []
+        // Whole rows and columns stop at the used area.
+        const area = clampRange(ctl.sheets[sheet], range)
+        const rows: string[][] = []
+        const columns = area.end.col - area.start.col + 1
+        if (columns <= 0 || area.end.row < area.start.row) return []
+        for (let row = area.start.row; row <= area.end.row && (rows.length + 1) * columns <= maxCells; row++) {
+          const line: string[] = []
+          for (let col = area.start.col; col <= area.end.col; col++) {
+            line.push(options?.values === 'raw' ? ctl.raw({ row, col }, sheet) : ctl.display({ row, col }, sheet))
+          }
+          rows.push(line)
+        }
+        return rows
+      },
+      setCellValues(start, rows, options) {
+        const sheet = pick(options?.sheet)
+        const origin = typeof start === 'string' ? parseCell(start.trim()) : null
+        if (ctl.locked || sheet < 0 || !origin || !Array.isArray(rows)) return false
+        const entries: [string, string][] = []
+        for (const [r, line] of rows.entries()) {
+          if (!Array.isArray(line)) return false
+          for (const [c, value] of line.entries()) {
+            const cell = { row: origin.row + r, col: origin.col + c }
+            if (cell.row >= MAX_ROWS || cell.col >= MAX_COLUMNS || entries.length >= maxCells) return false
+            const input = value === null || value === undefined ? '' : typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : String(value)
+            entries.push([cellRef(cell), input])
+          }
+        }
+        if (!entries.length) return false
+        ctl.commit(setCells(ctl.wb, sheet, entries))
+        return true
+      },
+    }
   }
 }

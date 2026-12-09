@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Bold, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
+  import { Bold, ChevronsDownUp, ChevronsUpDown, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
@@ -17,11 +17,14 @@
   import { blockCommands } from './commands'
   import { isActionsShortcut, locateSelection, slashOpensActions, trimScope, type ScopeKind } from './inlineActions'
   import { showInTopLayer, type CaretAnchor } from './slash'
+  import { alignSourceToText, diffEdit, locateInNodes, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
+  import PluginSuggester from './PluginSuggester.svelte'
+  import PluginHoverCard from './PluginHoverCard.svelte'
   import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
   import { hooks } from '../plugins/core.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
-  import type { Decoration } from '../plugins/types'
-  import { plugins, type SelectionActionEntry } from '../plugins/runtime.svelte'
+  import type { Decoration, SuggesterContext, SuggesterMatch, SuggestionItem } from '../plugins/types'
+  import { plugins, type PlacedFold, type PlacedGutterMarker, type PlacedHoverCard, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
   import { blockKey as aiBlockKey } from '../ai/presence'
 
@@ -165,6 +168,7 @@
     untrack(() => {
       if (next === documentText) return
       presence.reloaded(documentId, documentText, next)
+      moveDecorations(documentText, next)
       documentText = next
       endEdit()
       // Offsets from before an outside change no longer point at the same text.
@@ -190,6 +194,7 @@
 
   export async function focusBlock(start: number, smooth = false) {
     if (!composing && !importingMedia) endEdit()
+    unfoldAround(start)
     await tick()
     const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
       ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
@@ -205,8 +210,22 @@
   }
 
   function updateDocument(text: string) {
+    moveDecorations(documentText, text)
     documentText = text
     oninput(text)
+  }
+
+  // Plugin decorations keep to their words across every edit, until the
+  // plugin that made them computes them again.
+  function moveDecorations(before: string, after: string) {
+    if (!plugins.decorations.length) return
+    plugins.remapDecorations(documentId, diffEdit(before.replace(/\r\n?/g, '\n'), after.replace(/\r\n?/g, '\n')))
+  }
+
+  /** Writes a new source into the fenced block a plugin draws. */
+  function updateFence(block: BlockRange, next: string) {
+    const replaced = replaceFenceSource(body.slice(block.start, block.end), next)
+    if (replaced !== null) pluginReplace(block.start, block.end, replaced)
   }
 
   function acceptInput(text: string) {
@@ -233,6 +252,9 @@
       if (slipBusy) return
       dropSlip()
     }
+    closeSuggester()
+    dismissHover()
+    unfoldAround(block.start)
     anchor = null
     undo = null
     movingFocus = true
@@ -357,6 +379,7 @@
   function endEdit() {
     const selection = liveSelection()
     if (selection) lastSelection = { start: selection.start, end: selection.end, body }
+    closeSuggester()
     anchor = null
     selectionTop = null
     editing = null
@@ -450,7 +473,83 @@
     acceptInput(canvas.value)
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     else if (inputType?.startsWith('insert')) applyInputRule()
+    refreshSuggester()
     queuePosition()
+  }
+
+  // Plugin suggesters: a list under the caret while the writer types after a
+  // trigger such as [[ or @. It never opens while an IME is composing or
+  // while editing is paused, and it takes only the keys that steer the list.
+  type OpenSuggester = {
+    entry: SuggesterEntry; match: SuggesterMatch; context: SuggesterContext
+    items: SuggestionItem[]; active: number; anchor: CaretAnchor; session: number
+  }
+  let suggester = $state.raw<OpenSuggester | null>(null)
+  let suggesterRequest = 0
+  const suggesterId = 'plugin-suggester-' + Math.random().toString(36).slice(2, 8)
+
+  function closeSuggester() {
+    suggesterRequest++
+    if (suggester) suggester = null
+  }
+
+  function refreshSuggester() {
+    if (!plugins.suggesters.length) return closeSuggester()
+    if (composing || disabled || slip || !editing || !canvas?.isConnected || canvas.matches(':disabled')) return closeSuggester()
+    const { selectionStart: caret, selectionEnd: end } = canvas
+    if (caret !== end) return closeSuggester()
+    const context: SuggesterContext = { documentId, offset: editing.start + caret, before: canvas.value.slice(0, caret),
+      blockStart: editing.start }
+    const found = plugins.matchSuggester(context, { isComposing: composing })
+    if (!found) return closeSuggester()
+    const request = ++suggesterRequest
+    const session = editSession
+    void plugins.suggestions(found.entry, found.match.query, context).then(async items => {
+      // The caret is measured against the text as it shows after this input.
+      await tick()
+      if (request !== suggesterRequest || composing || session !== editSession || !canvas?.isConnected) return
+      const rect = items.length ? caretRect(canvas.selectionEnd) : null
+      suggester = rect ? { ...found, context, items, session, anchor: { x: rect.left, top: rect.top, bottom: rect.bottom },
+        active: Math.min(suggester?.entry === found.entry ? suggester.active : 0, items.length - 1) } : null
+    })
+  }
+
+  function pickSuggestion(index: number) {
+    const open = suggester
+    const item = open?.items[index]
+    closeSuggester()
+    if (!open || !item || disabled || composing) return
+    const { session, match } = open
+    plugins.selectSuggestion(open.entry, item, open.context, match, text => {
+      // The block being typed must still be the one the list opened in.
+      if (disabled || composing || session !== editSession || !editing || !canvas?.isConnected || canvas.matches(':disabled')) return false
+      const start = match.start - editing.start
+      const end = canvas.selectionEnd
+      if (start < 0 || start > end) return false
+      replaceText({ start, end, text, from: text.length, to: text.length })
+      return true
+    }, { isComposing: composing })
+  }
+
+  /** Steers the open list. True when the key was the list's. */
+  function suggesterKey(event: KeyboardEvent) {
+    const open = suggester
+    if (!open || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      suggester = { ...open, active: (open.active + step + open.items.length) % open.items.length }
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      if (event.shiftKey) return false
+      pickSuggestion(open.active)
+    } else if (event.key === 'Escape') {
+      closeSuggester()
+    } else {
+      // Moving the caret away leaves the list behind.
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) closeSuggester()
+      return false
+    }
+    event.preventDefault()
+    return true
   }
 
   // Plugin input rules expand the text before the caret as it is typed. They
@@ -503,6 +602,18 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.isComposing || composing) return
+    if (suggesterKey(event)) return
+    dismissHover()
+    // Plugin keymaps come before Edzet's block keys, never during IME
+    // composition or while editing is paused, and never for Edzet's own chords.
+    if (plugins.keymaps.length && !disabled && plugins.runKeymaps(event, {
+      documentId,
+      get selection() { return liveSelection() },
+      get block() { return pluginActiveBlock() },
+    }, { isComposing: composing })) {
+      event.preventDefault()
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       void exitBlock()
@@ -1113,7 +1224,7 @@
       const key = documentId + ':' + (selection ? selection.start + ':' + selection.end : '')
       if (key === emittedSelection) return
       emittedSelection = key
-      void hooks.doAction('selection:change', { documentId, selection })
+      void hooks.doAction('selection:change', { documentId, mode: 'documents', selection })
     }, 120)
   }
 
@@ -1130,16 +1241,140 @@
       scrollToOffset,
       scrollToHeading,
     })
-    window.addEventListener('scroll', queuePosition, true)
+    const scrolled = () => { queuePosition(); dismissHover(); closeSuggester() }
+    window.addEventListener('scroll', scrolled, true)
     return () => {
-      window.removeEventListener('scroll', queuePosition, true)
+      window.removeEventListener('scroll', scrolled, true)
       observer.disconnect()
       detachBridge()
       cancelAnimationFrame(frame)
       clearTimeout(selectionTimer)
+      clearTimeout(hoverTimer)
       clearHighlights()
     }
   })
+
+  // Plugin hover cards: the pointer rests on rendered text for a moment and
+  // the first provider with something to say shows a card. Scrolling, typing,
+  // Escape and moving on all dismiss it.
+  let hover = $state.raw<{ card: PlacedHoverCard; x: number; y: number } | null>(null)
+  let hoverTimer = 0
+  let hoverRequest = 0
+  let hoverAt: { x: number; y: number } | null = null
+  const hoverId = 'plugin-hover-' + Math.random().toString(36).slice(2, 8)
+
+  function dismissHover() {
+    clearTimeout(hoverTimer)
+    hoverRequest++
+    hoverAt = null
+    if (hover) hover = null
+  }
+
+  /** The text nodes a block shows, without what plugins drew into it. */
+  function renderedText(element: HTMLElement) {
+    const content = element.querySelector('.markdown-content') ?? element
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.parentElement?.closest('.plugin-block, .plugin-inline-widget')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    })
+    const nodes: Text[] = []
+    let text = ''
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      nodes.push(node as Text)
+      text += (node as Text).data
+    }
+    return { nodes, text }
+  }
+
+  function pointerMoved(event: PointerEvent) {
+    if (!plugins.hoverProviders.length) return
+    const { clientX: x, clientY: y } = event
+    // A small tremor of the hand is still resting.
+    if (hoverAt && Math.abs(hoverAt.x - x) < 4 && Math.abs(hoverAt.y - y) < 4) return
+    dismissHover()
+    const element = event.target instanceof Element ? event.target.closest<HTMLElement>('.writing-preview[data-block-start]') : null
+    if (!element || event.buttons || slip || composing || element.closest('.writing-target') ||
+        (event.target as Element).closest('.margin-mark, .margin-note, .plugin-gutter, .diagnostic, .plugin-block')) return
+    hoverAt = { x, y }
+    const link = (event.target as Element).closest('a')?.getAttribute('href') ?? undefined
+    hoverTimer = window.setTimeout(() => void showHover(element, x, y, link), 300)
+  }
+
+  async function showHover(element: HTMLElement, x: number, y: number, linkTarget?: string) {
+    const block = blocks.find(item => item?.start === Number(element.dataset.blockStart))
+    if (!block || !element.isConnected) return
+    let offset = block.start
+    let word = ''
+    const caret = document.caretRangeFromPoint(x, y)
+    const node = caret?.startContainer
+    if (node instanceof Text && element.contains(node)) {
+      const { nodes, text } = renderedText(element)
+      const index = nodes.indexOf(node)
+      if (index >= 0) {
+        const at = nodes.slice(0, index).reduce((sum, item) => sum + item.data.length, 0) + caret!.startOffset
+        offset = block.start + Math.min(sourceOffset(alignSourceToText(block.raw, text), at), block.raw.length)
+      }
+      const letter = /[\p{L}\p{M}\p{N}_'’-]/u
+      let from = caret!.startOffset
+      let to = from
+      while (from > 0 && letter.test(node.data[from - 1])) from--
+      while (to < node.data.length && letter.test(node.data[to])) to++
+      word = node.data.slice(from, to)
+    }
+    const request = ++hoverRequest
+    const card = await plugins.provideHover({ documentId, offset, word, linkTarget, coords: { x, y } })
+    if (request === hoverRequest && card && !composing && !slip) hover = { card, x, y }
+  }
+
+  // Plugin margin marks and folds. They are asked for a moment after the text
+  // settles, so a provider never runs on every key.
+  let margin = $state.raw<{ markers: PlacedGutterMarker[]; folds: PlacedFold[] }>({ markers: [], folds: [] })
+  $effect(() => {
+    const providers = plugins.gutterProviders.length + plugins.foldProviders.length
+    void [body, plugins.gutterProviders, plugins.foldProviders]
+    if (!providers) {
+      untrack(() => { if (margin.markers.length || margin.folds.length) margin = { markers: [], folds: [] } })
+      return
+    }
+    const timer = setTimeout(() => {
+      const list = pluginBlocks()
+      margin = { markers: plugins.gutterMarkers(documentId, list), folds: plugins.foldRanges(documentId, list) }
+    }, 150)
+    return () => clearTimeout(timer)
+  })
+
+  // A fold is remembered by the text of the block it folds under, so it
+  // holds while the writer edits elsewhere. Folding hides text on screen only.
+  let folded = $state.raw<ReadonlySet<string>>(new Set())
+  const foldId = (fold: PlacedFold) => fold.pluginId + '\n' + (blocks.find(item => item?.start === fold.headStart)?.raw ?? '')
+  let closedFolds = $derived(folded.size ? margin.folds.filter(fold => folded.has(foldId(fold))) : [])
+  /** Block starts hidden by a closed fold. */
+  let foldedBlocks = $derived.by(() => {
+    const hidden = new Set<number>()
+    for (const fold of closedFolds) {
+      for (const block of blocks) if (block && block.start > fold.headStart && block.end <= fold.end) hidden.add(block.start)
+    }
+    return hidden
+  })
+
+  function toggleFold(fold: PlacedFold) {
+    const id = foldId(fold)
+    const next = new Set(folded)
+    if (!next.delete(id)) next.add(id)
+    folded = next
+  }
+
+  /** Opens every fold that hides the block at an offset. */
+  function unfoldAround(start: number) {
+    if (!folded.size) return
+    const covering = closedFolds.filter(fold => start > fold.headStart && start < fold.end)
+    if (!covering.length) return
+    const next = new Set(folded)
+    for (const fold of covering) next.delete(foldId(fold))
+    folded = next
+  }
+
+  const foldCount = (fold: PlacedFold) => blocks.filter(item => item && item.start > fold.headStart && item.end <= fold.end).length
 
   // Plugin decorations on the open document: a subtle underline on the
   // decorated words (CSS highlights, so the rendered HTML is never changed)
@@ -1169,7 +1404,9 @@
   function applyFix(item: PlacedDecoration, fix: { label: string; text: string }) {
     diagnostic = null
     if (typeof fix?.text !== 'string' || item.end > body.length) return
-    pluginReplace(item.start, item.end, fix.text)
+    const { start, end } = item
+    // The fixed words lose their note at once; the plugin decides the rest when it checks again.
+    if (pluginReplace(start, end, fix.text)) plugins.removeDecorations(documentId, start, start + fix.text.length)
   }
 
   function closeDiagnostic(event: Event) {
@@ -1192,44 +1429,37 @@
     for (const name of highlightNames) CSS.highlights.delete(name)
   }
 
-  // Finds a decorated stretch in the rendered text of its block.
+  // Finds a decorated stretch in the rendered text of its block: by aligning
+  // the Markdown source with the text it rendered to, or, where that does not
+  // hold, by looking for the same words.
   function renderedRange(element: HTMLElement, raw: string, from: number, to: number) {
-    const needle = raw.slice(from, to).replace(/[*_~=`]/g, '').trim()
-    if (!needle) return null
-    const content = element.querySelector('.markdown-content') ?? element
-    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
-    const nodes: Text[] = []
-    let text = ''
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      nodes.push(node as Text)
-      text += (node as Text).data
+    const { nodes, text } = renderedText(element)
+    const exact = renderedOffsets(alignSourceToText(raw, text), raw, text, from, to)
+    let index = exact?.start ?? -1
+    let length = exact ? exact.end - exact.start : 0
+    if (!exact) {
+      const needle = raw.slice(from, to).replace(/[*_~=`]/g, '').trim()
+      if (!needle) return null
+      // Prefer the same occurrence as in the source.
+      let seen = 0
+      for (let at = raw.indexOf(needle); at >= 0 && at < from; at = raw.indexOf(needle, at + 1)) seen++
+      index = text.indexOf(needle)
+      for (let n = 0; n < seen && index >= 0; n++) {
+        const next = text.indexOf(needle, index + 1)
+        if (next < 0) break
+        index = next
+      }
+      length = needle.length
     }
-    // Prefer the same occurrence as in the source.
-    let seen = 0
-    for (let at = raw.indexOf(needle); at >= 0 && at < from; at = raw.indexOf(needle, at + 1)) seen++
-    let index = text.indexOf(needle)
-    for (let n = 0; n < seen && index >= 0; n++) {
-      const next = text.indexOf(needle, index + 1)
-      if (next < 0) break
-      index = next
-    }
-    if (index < 0) return null
+    if (index < 0 || !length) return null
+    const lengths = nodes.map(node => node.data.length)
+    const start = locateInNodes(lengths, index)
+    const end = locateInNodes(lengths, index + length, true)
+    if (!start || !end) return null
     const range = document.createRange()
-    let offset = 0
-    let started = false
-    for (const node of nodes) {
-      const end = offset + node.data.length
-      if (!started && index < end) {
-        range.setStart(node, index - offset)
-        started = true
-      }
-      if (started && index + needle.length <= end) {
-        range.setEnd(node, index + needle.length - offset)
-        return range
-      }
-      offset = end
-    }
-    return null
+    range.setStart(nodes[start.node], start.offset)
+    range.setEnd(nodes[end.node], end.offset)
+    return range
   }
 
   function paintHighlights() {
@@ -1264,8 +1494,8 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event) }}
-  onpointerdown={closeDiagnostic} />
+<svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event); dismissHover() }}
+  onpointerdown={event => { closeDiagnostic(event); dismissHover() }} />
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={actionsShortcut} />
 
 
@@ -1316,6 +1546,46 @@
   {/if}
 {/snippet}
 
+{#snippet gutter(block: BlockRange)}
+  {@const fold = margin.folds.find(item => item.headStart === block.start)}
+  {@const markers = margin.markers.filter(item => item.blockStart === block.start)}
+  {#if fold || markers.length}
+    {@const closed = !!fold && folded.has(foldId(fold))}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Clicks are only stopped from reaching the block; the buttons inside are the controls.) -->
+    <span class="plugin-gutter" dir="ltr" lang="en" onclick={event => event.stopPropagation()}>
+      {#if fold}
+        {@const count = foldCount(fold)}
+        {@const what = (fold.label || 'section') + ' · ' + count + (count === 1 ? ' block' : ' blocks')}
+        <button type="button" class="gutter-item" aria-expanded={!closed} aria-label={(closed ? 'Unfold ' : 'Fold ') + what}
+          title={(closed ? 'Unfold ' : 'Fold ') + what} onpointerdown={event => event.preventDefault()}
+          onkeydown={event => event.stopPropagation()} onclick={() => toggleFold(fold)}>
+          {#if closed}<ChevronsUpDown size={13} strokeWidth={2} />{:else}<ChevronsDownUp size={13} strokeWidth={2} />{/if}
+        </button>
+      {/if}
+      {#each markers as marker (marker.key)}
+        {@const MarkerIcon = marker.icon ? resolvePluginIcon(marker.icon) : null}
+        {#if marker.onClick}
+          <button type="button" class="gutter-item" title={marker.title || undefined} aria-label={marker.title || marker.text || 'Margin mark'}
+            onpointerdown={event => event.preventDefault()} onkeydown={event => event.stopPropagation()} onclick={marker.onClick}>
+            {#if MarkerIcon}<MarkerIcon size={13} strokeWidth={2} />{:else}<span dir="auto">{marker.text}</span>{/if}
+          </button>
+        {:else}
+          <span class="gutter-item" title={marker.title || undefined}>
+            {#if MarkerIcon}<MarkerIcon size={13} strokeWidth={2} aria-hidden="true" />{:else}<span dir="auto">{marker.text}</span>{/if}
+          </span>
+        {/if}
+      {/each}
+    </span>
+    {#if fold && closed}
+      {@const count = foldCount(fold)}
+      <button type="button" class="fold-note" dir="ltr" lang="en" title="Unfold" onpointerdown={event => event.preventDefault()}
+        onkeydown={event => event.stopPropagation()} onclick={event => { event.stopPropagation(); toggleFold(fold) }}>
+        {count} {count === 1 ? 'block' : 'blocks'} folded
+      </button>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet activeBlock()}
   <div class="grow-text writing-input" data-block={activeKind} dir={activeBlockDirection}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
@@ -1324,6 +1594,8 @@
       bind:this={canvas}
       class="thaana-canvas"
       aria-label={label ?? t('writingCanvas')}
+      aria-controls={suggester ? suggesterId : undefined}
+      aria-activedescendant={suggester ? suggesterId + '-' + suggester.active : undefined}
       dir={activeBlockDirection}
       lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
@@ -1340,7 +1612,7 @@
       onblur={checkBlur}
       onpointerup={queuePosition}
       oncontextmenu={canvasMenu}
-      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null }}
+      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null; closeSuggester() }}
       oncompositionend={() => {
         composing = false
         acceptInput(canvas.value)
@@ -1348,6 +1620,11 @@
       }}
     ></textarea>
     {@render mark(selectionTop !== null, selectionTop, !displayed.trim(), () => openFromCanvas())}
+    {#if suggester}
+      <PluginSuggester id={suggesterId} items={suggester.items} active={suggester.active} anchor={suggester.anchor}
+        rtl={activeBlockDirection === 'rtl'} onpick={pickSuggestion}
+        onactive={index => { if (suggester) suggester = { ...suggester, active: index } }} />
+    {/if}
     {#if anchor}
       <div class="format-bubble" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
@@ -1385,7 +1662,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
 <div class="writing-body" bind:this={writingBody} dir={resolvedDocumentDirection}
-  lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}>
+  lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
+  onpointermove={pointerMoved} onpointerleave={dismissHover}>
   {#each blocks as block, index (block ? index : 'active-' + editSession)}
     {#if index === slipIndex}{@render slipSurface()}{/if}
     {#if block}
@@ -1407,14 +1685,16 @@
                 }
               }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, block.end)}</div>
           {:else}
-            <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
+            <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia
+              place={{ documentId, start: block.start, end: block.end }} />
           {/if}
         </div>
       {:else}
         {@const selected = pageSelection?.block === block.start ? pageSelection : null}
         {@const aiMode = glow.blocks.get(aiBlockKey(block.raw))}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-        <div class="writing-preview" class:ai-glow={!!aiMode} data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
+        <div class="writing-preview" class:ai-glow={!!aiMode} class:folded={foldedBlocks.has(block.start)}
+          data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
           data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
           aria-label={t('editBlock')} onpointerdown={event => {
             if (editing && !interactive(event.target)) event.preventDefault()
@@ -1425,9 +1705,11 @@
               void editBlock(block, block.raw.length)
             }
           }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-          <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia />
+          <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia
+            place={{ documentId, start: block.start, end: block.end, updateSource: next => updateFence(block, next) }} />
           {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
           {#if decorations.length}{@render notes(block, blockDecorations(block))}{/if}
+          {#if margin.markers.length || margin.folds.length}{@render gutter(block)}{/if}
         </div>
       {/if}
     {:else}
@@ -1439,6 +1721,8 @@
     disabled={disabled || slipBusy} onclick={() => void startEmptyBlock()}
     ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>
 </div>
+
+{#if hover}<PluginHoverCard id={hoverId} card={hover.card} x={hover.x} y={hover.y} />{/if}
 
 {#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
 
@@ -1652,6 +1936,76 @@
   :global(::highlight(edzet-info)) { text-decoration: underline dotted; text-decoration-color: var(--muted); text-underline-offset: 4px; }
   :global(::highlight(edzet-warning)) { text-decoration: underline wavy; text-decoration-color: var(--warning, #c8891a); text-underline-offset: 4px; }
   :global(::highlight(edzet-error)) { text-decoration: underline wavy; text-decoration-color: var(--danger); text-underline-offset: 4px; }
+
+  /* Plugin margin marks and fold controls: a quiet row in the start margin,
+     outside the margin mark, so the two never share a place. */
+  .plugin-gutter {
+    position: absolute;
+    top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
+    right: calc(100% + 22px);
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 2px;
+    block-size: 22px;
+    font-family: var(--ui-font, inherit);
+    font-size: 11px;
+    line-height: 1;
+    color: var(--muted);
+  }
+  .writing-body[dir='rtl'] .plugin-gutter { right: auto; left: calc(100% + 22px); flex-direction: row; }
+  .gutter-item {
+    display: grid;
+    place-items: center;
+    min-inline-size: 18px;
+    block-size: 20px;
+    min-block-size: 0;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    opacity: .55;
+  }
+  button.gutter-item { cursor: pointer; }
+  :is(.writing-preview:hover, .writing-preview:focus-within) > .plugin-gutter .gutter-item,
+  .gutter-item[aria-expanded='false'] { opacity: 1; }
+  button.gutter-item:hover { background: var(--hover); color: var(--ink); }
+  button.gutter-item:is(:focus, :focus-visible) { outline: none; }
+  button.gutter-item:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  .ai-glow > .plugin-gutter { visibility: hidden; }
+  /* On a narrow desk the margin holds one column, so the row drops under the margin mark. */
+  @container desk (max-width: 520px) {
+    .plugin-gutter { top: calc(26px + var(--mark-gap, 0em)); right: 100%; flex-direction: column; block-size: auto; }
+    .writing-body[dir='rtl'] .plugin-gutter { right: auto; left: 100%; flex-direction: column; }
+  }
+  /* A closed fold hides its blocks and says so under the block it folds under. */
+  .writing-preview.folded { display: none; }
+  .fold-note {
+    display: block;
+    min-block-size: 0;
+    margin: 2px 0 6px;
+    padding: 1px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--hover);
+    box-shadow: none;
+    color: var(--muted);
+    font-family: var(--ui-font, inherit);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    cursor: pointer;
+  }
+  .fold-note:hover { color: var(--ink); }
+  .fold-note:is(:focus, :focus-visible) { outline: none; }
+  .fold-note:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  /* Folds and margin marks are for the screen: paper gets the whole text and none of the controls. */
+  @media print {
+    .plugin-gutter, .fold-note { display: none; }
+    .writing-preview.folded { display: block; }
+  }
 
   /* Marks and AI glows belong to the editor and never reach paper. */
   @media print { .margin-mark, .ai-glow::before, .ai-glow::after { display: none; } }

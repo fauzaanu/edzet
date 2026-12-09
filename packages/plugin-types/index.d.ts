@@ -54,12 +54,16 @@ export interface EditorBlock {
 export type Dispose = () => void
 export type DockSide = 'left' | 'right'
 export type SettingsScope = 'global' | 'vault'
+/** Edzet's own modes: Docs, Slides and Sheets. */
+export type StudioMode = 'documents' | 'presentations' | 'spreadsheets'
 
 /** What a `when` predicate receives to decide whether something shows. */
 export interface VisibilityContext {
   document: PluginDocument | null
   kind: string
   selection: EditorSelection | null
+  /** Docs, Slides or Sheets: the mode of the open item, or the mode in view when nothing is open. */
+  mode: StudioMode
 }
 export type When = (context: VisibilityContext) => boolean
 
@@ -99,6 +103,179 @@ export interface BlockRenderer {
   render(source: string, context: BlockRenderContext): string
 }
 
+export type BlockDirection = 'rtl' | 'ltr' | 'auto'
+
+/** What a live block receives beside its source and its container. */
+export interface BlockProcessorContext {
+  /** The open document, or "" where the block is not in one (a chat reply, a preview). */
+  documentId: string
+  /** Where the fenced block sits in the document body. Both are 0 outside a document. */
+  blockStart: number
+  blockEnd: number
+  direction: BlockDirection
+  /** Aborts when the block is unmounted, its source changes or the plugin stops. */
+  signal: AbortSignal
+  /**
+   * Replaces the source inside the fence. It does nothing while editing is
+   * paused (an AI run holds the document, a conflict is open), outside a
+   * document, or without the "editor:write" permission.
+   */
+  updateSource(nextSource: string): void
+}
+
+/**
+ * Draws a fenced code block of one language as live DOM, such as a chart or
+ * a diagram, in the editor and wherever Markdown is shown.
+ */
+export interface BlockProcessor {
+  /**
+   * Fills the container. May return a cleanup function, or a promise of one.
+   * Edzet calls it when the block goes away, its source changes or the plugin stops.
+   */
+  render(source: string, container: HTMLElement, context: BlockProcessorContext): void | Dispose | Promise<void | Dispose>
+  /**
+   * HTML for exported files (HTML and PDF), where nothing is live. It is
+   * sanitized. Without it the block exports as an ordinary code block.
+   */
+  renderStatic?(source: string, context: { documentId: string; direction: BlockDirection }): string
+}
+
+/** Where a suggester works: the text before the caret in the block being typed. */
+export interface SuggesterContext {
+  documentId: string
+  /** The caret, in document offsets. */
+  offset: number
+  /** The text of the block being typed, up to the caret. */
+  before: string
+  /** Where that block starts, in document offsets. */
+  blockStart: number
+}
+
+/** The text a suggester acts on, in document offsets. */
+export interface SuggesterMatch { start: number; end: number; query: string }
+
+export interface SuggestionItem {
+  id?: string
+  label: string
+  detail?: string
+  /** A Lucide icon name. */
+  icon?: string
+  /** Typed in place of the trigger and query. Defaults to the label. */
+  insertText?: string
+}
+
+export interface SuggesterSelectContext extends SuggesterContext {
+  match: SuggesterMatch
+  /** Replaces the trigger and the query typed after it. */
+  replace(text: string): boolean
+}
+
+/**
+ * A list of suggestions that opens under the caret while the writer types,
+ * such as documents after `[[`, people after `@` or emoji after `:`. It never
+ * opens while an input method is composing or while editing is paused.
+ */
+export interface Suggester {
+  id: string
+  /**
+   * What opens the list: a string such as `[[` or `@`, with the text typed
+   * after it as the query, or a RegExp matched against the text before the
+   * caret (anchor it with $; its first group, or the whole match, is the query).
+   */
+  trigger: string | RegExp
+  /** Narrows or changes the match. Return null to stay closed. */
+  onTrigger?(context: SuggesterContext & { match: SuggesterMatch }): SuggesterMatch | null | undefined
+  getSuggestions(query: string, context: SuggesterContext): SuggestionItem[] | Promise<SuggestionItem[]>
+  /** Runs when an item is picked. Without it, the item's text replaces the trigger and query. */
+  onSelect?(item: SuggestionItem, context: SuggesterSelectContext): unknown
+}
+
+export interface HoverContext {
+  documentId: string
+  /** The document offset under the pointer, as near as the rendered text allows. */
+  offset: number
+  /** The word under the pointer, or "". */
+  word: string
+  /** The address of the link under the pointer, if any. */
+  linkTarget?: string
+  coords: { x: number; y: number }
+}
+
+/** What a hover shows. HTML is sanitized. Give html, or a title and text. */
+export interface HoverCard { title?: string; text?: string; html?: string }
+
+/** Shows a card when the pointer rests on rendered text for a moment. */
+export interface HoverProvider {
+  id: string
+  provideHover(context: HoverContext): HoverCard | null | undefined | Promise<HoverCard | null | undefined>
+}
+
+export interface GutterMarker {
+  /** A document offset inside the block the marker belongs to. */
+  offset: number
+  /** A Lucide icon name. */
+  icon?: string
+  /** Up to four characters, shown when there is no icon. */
+  text?: string
+  title?: string
+  onClick?(): unknown
+}
+
+/** Small marks in the page margin, one row per block. They never print or export. */
+export interface GutterProvider {
+  id: string
+  provideMarkers(context: { documentId: string; blocks: EditorBlock[] }): GutterMarker[]
+}
+
+/** A stretch of blocks that folds under the block `start` is in. Offsets are document offsets. */
+export interface FoldRange { start: number; end: number; label?: string }
+
+/** Lets the writer fold stretches of the page, such as a heading's section. Folding hides text on screen only. */
+export interface FoldProvider {
+  id: string
+  provideFoldRanges(context: { documentId: string; blocks: EditorBlock[] }): FoldRange[]
+}
+
+export interface InlineWidgetContext {
+  documentId: string
+  /** Where the block holding the widget sits in the document body. */
+  blockStart: number
+  blockEnd: number
+  /** Aborts when the block is edited or unmounted, or the plugin stops. */
+  signal: AbortSignal
+}
+
+/**
+ * Replaces matching text in rendered blocks with a live inline element, such
+ * as a badge or inline math. The Markdown itself is not changed, and the
+ * block being typed always shows its plain text.
+ */
+export interface InlineWidget {
+  id: string
+  /** Matched against the rendered text of a block, outside code. */
+  match: RegExp
+  /** Fills the inline container. May return a cleanup function. */
+  render(match: { text: string; groups: string[] }, container: HTMLElement, context: InlineWidgetContext): void | Dispose
+}
+
+export interface KeymapContext {
+  documentId: string
+  selection: EditorSelection | null
+  block: EditorBlock | null
+}
+
+/**
+ * A key handler for the block being typed. It is not called while an input
+ * method is composing, while editing is paused, or for Edzet's own chords
+ * (Mod+\, Mod+S, Mod+K, Mod+P). Return true to take the key.
+ */
+export interface Keymap {
+  id: string
+  /** Higher runs first. */
+  priority?: number
+  handleKeydown(event: KeyboardEvent, context: KeymapContext): boolean
+}
+
 export interface PluginEditorAPI {
   /** The body of the open document, or an empty string. */
   getContent(): string
@@ -122,7 +299,114 @@ export interface PluginEditorAPI {
   setDecorations(group: string, decorations: Decoration[]): Dispose
   clearDecorations(group?: string): void
   registerInputRule(rule: InputRule): Dispose
+  /** @deprecated Use registerBlockProcessor with renderStatic. */
   registerBlockRenderer(renderer: BlockRenderer): Dispose
+  /** Draws fenced code blocks of one language as live DOM. Needs "ui:chrome". */
+  registerBlockProcessor(language: string, processor: BlockProcessor | BlockProcessor['render']): Dispose
+  /** Needs "editor:write". */
+  registerSuggester(suggester: Suggester): Dispose
+  /** Needs "ui:chrome". */
+  registerHoverProvider(provider: HoverProvider): Dispose
+  /** Needs "ui:chrome". */
+  registerGutterProvider(provider: GutterProvider): Dispose
+  /** Needs "ui:chrome". */
+  registerFoldProvider(provider: FoldProvider): Dispose
+  /** Needs "ui:chrome". */
+  registerInlineWidget(widget: InlineWidget): Dispose
+  /** Needs "editor:write". */
+  registerKeymap(keymap: Keymap): Dispose
+}
+
+/** One element of a slide: a text box, an image, a table and so on. */
+export interface PluginSlideElement {
+  id: string
+  type: string
+  /** The layout placeholder it fills, such as `title` or `body`. */
+  placeholder?: string
+  /** Markdown, for text elements. */
+  text?: string
+}
+
+export interface PluginSlide {
+  id: string
+  index: number
+  layout: string
+  /** The first line of the title placeholder, or of the first text box. */
+  title: string
+  notes: string
+  hidden: boolean
+  elements: PluginSlideElement[]
+}
+
+export interface SlideInput {
+  /** One of title, title-content, two-column, section and blank. Defaults to title-content. */
+  layout?: string
+  title?: string
+  /** Markdown for the body placeholder. */
+  body?: string
+  notes?: string
+}
+
+export interface SlidePatch {
+  title?: string
+  body?: string
+  notes?: string
+  hidden?: boolean
+  /** Text for other placeholders, or for elements by id. */
+  text?: Record<string, string>
+}
+
+export interface PluginSheet {
+  index: number
+  name: string
+  /** The size of the used area. */
+  rows: number
+  cols: number
+  /** Whether the sheet runs right to left. */
+  rtl: boolean
+}
+
+export interface WorkbookSummary { active: number; sheets: PluginSheet[] }
+
+export interface SheetSelection {
+  sheet: number
+  /** For example "A1:C4", or "B2" for one cell. */
+  range: string
+  /** The cell the cursor is on, such as "B2". */
+  active: string
+}
+
+/**
+ * The open presentation. Reading needs "editor:read" and changing needs
+ * "editor:write". Changes go through the deck's own undo history and
+ * autosave, and are refused while an AI run or a conflict holds the deck.
+ * The slide:change hook fires when another slide is shown.
+ */
+export interface PluginSlidesAPI {
+  /** Null when no presentation is open. */
+  getActiveSlide(): PluginSlide | null
+  getSlides(): PluginSlide[]
+  /** Adds a slide after the one in view, or at `position`. Returns it, or null when the deck cannot be edited. */
+  insertSlide(slide?: SlideInput, position?: number): PluginSlide | null
+  /** Changes a slide, by its index or id. */
+  updateSlide(slide: number | string, patch: SlidePatch): boolean
+}
+
+/**
+ * The open spreadsheet. Reading needs "editor:read" and changing needs
+ * "editor:write". Changes are one undo step and are refused while an AI run
+ * or a conflict holds the workbook. The sheet:change hook fires when another
+ * sheet is shown, and selection:change when the selected cells change.
+ */
+export interface PluginSheetsAPI {
+  /** Null when no spreadsheet is open. */
+  getWorkbookSummary(): WorkbookSummary | null
+  getActiveSheet(): PluginSheet | null
+  getSelectionRange(): SheetSelection | null
+  /** The cells of a range such as "A1:C10", as shown or as typed ("raw", with formulas). At most 20000 cells. */
+  readRange(range: string, options?: { sheet?: number | string; values?: 'display' | 'raw' }): string[][]
+  /** Writes rows of values from a top-left cell such as "B2". A string starting with = is a formula. */
+  setCellValues(start: string, rows: (string | number | boolean | null)[][], options?: { sheet?: number | string }): boolean
 }
 
 /** Frontmatter under `meta.<plugin id>`. Defaults to the open document. */
@@ -169,6 +453,8 @@ export interface MastheadButton {
   /** A Lucide icon name. */
   icon?: string
   when?: When
+  /** The modes the button shows in. Defaults to all of Docs, Slides and Sheets. */
+  modes?: StudioMode[]
   /** Whether the button shows as pressed. */
   active?: () => boolean
   /** A dropdown of actions shown instead of running onClick. */
@@ -200,6 +486,8 @@ export interface DocumentViewDefinition {
   icon?: string
   /** `replace` takes the canvas; `split` sits beside it. Defaults to replace. */
   mode?: 'replace' | 'split'
+  /** The modes the view is offered in, for the item open there. Defaults to Docs only. */
+  modes?: StudioMode[]
   when?: When
   render(container: HTMLElement, document: PluginDocument): void | (() => void) | Promise<void | (() => void)>
   onUpdate?(document: PluginDocument): unknown
@@ -308,6 +596,8 @@ export interface StatusItemDefinition {
   text: string
   tooltip?: string
   icon?: string
+  /** The modes the item shows in. Defaults to Docs only. */
+  modes?: StudioMode[]
   when?: When
   onClick?(): unknown
 }
@@ -873,6 +1163,10 @@ export interface EdzetPluginAPI {
   }
   document: PluginDocumentAPI
   editor: PluginEditorAPI
+  /** The open presentation. */
+  slides: PluginSlidesAPI
+  /** The open spreadsheet. */
+  sheets: PluginSheetsAPI
   commands: {
     registerSlashCommand(command: SlashCommand): Dispose
     registerCommand(command: PluginCommand): Dispose
@@ -897,7 +1191,12 @@ export interface EdzetPluginAPI {
     openModal(modal: ModalDefinition): { close(): void }
     confirm(options: ConfirmOptions): Promise<boolean>
     showQuickPick(items: QuickPickItem[], options?: QuickPickOptions): Promise<QuickPickItem | null>
-    injectCSS(css: string): Dispose
+    /**
+     * Adds a stylesheet until the plugin stops. With a scope the rules apply
+     * only inside it: `true` for whatever the plugin itself renders (its
+     * panels, views, pages and live blocks), or a selector of your own.
+     */
+    injectCSS(css: string, options?: { scope?: boolean | string }): Dispose
     notify(message: string): void
     /** Opens an http: or https: link in the system browser. No other scheme is accepted. */
     openExternal(url: string): Promise<void>

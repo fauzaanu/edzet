@@ -5,6 +5,8 @@
   import { errorCode, errorMessage } from '../api/errors'
   import { exportCustom } from '../api/exports'
   import { editor } from '../stores/editor.svelte'
+  import { hooks } from '../plugins/core.svelte'
+  import { editorBridge } from '../plugins/editorBridge'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { sheetIndex } from '../ai/itemFocus'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
@@ -181,6 +183,39 @@
     }
   })
   onDestroy(() => clearTimeout(noticeTimer))
+
+  // Plugins read and change the open workbook through this bridge
+  // (api.sheets). It honours the controller's lock, so an AI run keeps the workbook.
+  onMount(() => editorBridge.attachSheets(ctl.bridge(() => documentId)))
+
+  // sheet:change and selection:change, for plugins that follow the grid.
+  let announcedSheet = -1
+  let selectionTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    const index = ctl.sheetIndex
+    const name = ctl.sheet?.name
+    if (!loaded || name === undefined) return
+    untrack(() => {
+      if (index !== announcedSheet && hooks.hasAction('sheet:change')) {
+        void hooks.doAction('sheet:change', { documentId, index, name })
+      }
+      announcedSheet = index
+    })
+  })
+  $effect(() => {
+    const range = rangeRef(ctl.range)
+    const active = cellRef(ctl.selection.active)
+    const sheet = ctl.sheetIndex
+    if (!loaded) return
+    // Coalesced, so a drag across cells fires once it settles.
+    clearTimeout(selectionTimer)
+    selectionTimer = setTimeout(() => {
+      if (hooks.hasAction('selection:change')) {
+        void hooks.doAction('selection:change', { documentId, mode: 'spreadsheets', selection: null, sheet, range, active })
+      }
+    }, 120)
+    return () => clearTimeout(selectionTimer)
+  })
 
   function report(message: string) {
     clearTimeout(noticeTimer)
