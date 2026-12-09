@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestSecretStoreIsolatesPlugins(t *testing.T) {
 	if strings.Contains(string(data), "secret-value") || strings.Contains(string(data), "refresh-value") || !strings.Contains(string(data), "refreshToken") {
 		t.Fatalf("key registry: %s", data)
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0600 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("key registry mode: %v", info.Mode().Perm())
 	}
 
@@ -196,7 +197,7 @@ func TestFileSecretBackendEncryptsAtRest(t *testing.T) {
 		if strings.Contains(string(data), "file-secret-value") || strings.Contains(entry.Name(), "alpha") {
 			t.Fatalf("%s holds the secret or its name in the clear", entry.Name())
 		}
-		if info, _ := os.Stat(path); info.Mode().Perm() != 0600 {
+		if info, _ := os.Stat(path); runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 			t.Fatalf("%s mode: %v", entry.Name(), info.Mode().Perm())
 		}
 	}

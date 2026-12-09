@@ -9,6 +9,18 @@ import { after, before, test } from 'node:test'
 import { ALL, manifest, startHarness } from './pluginHarness.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+// Waits for a state instead of a fixed time, so a slow CI runner only takes
+// longer and never fails. Fixed sleeps stay for checks that nothing happens.
+// The run's last delta is sent in the same turn it starts waiting on its
+// abort signal, so once Go has it the run can be cancelled.
+const hanging = callId => streams.some(item => item[0] === callId && item[1] === 'text' && item[2].startsWith(' '))
+const until = async (condition, what) => {
+  const end = Date.now() + 15_000
+  while (!condition()) {
+    if (Date.now() > end) assert.fail(what + ' never happened')
+    await sleep(2)
+  }
+}
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 let h
@@ -92,7 +104,7 @@ test('a registered provider syncs the full list to Go and leaves it on teardown'
   h.sources.echo = { 'index.js': providerSource }
   syncs.length = 0
   await h.use(manifest('echo', { permissions: ['ai:provider'] }))
-  await sleep(5)
+  await until(() => syncs.at(-1)?.length === 1, 'the provider sync')
   const last = syncs.at(-1)
   assert.equal(last.length, 1)
   assert.equal(last[0].pluginId, 'echo')
@@ -112,7 +124,7 @@ test('a registered provider syncs the full list to Go and leaves it on teardown'
   assert.throws(() => api.ai.registerProvider({ ...base, id: 'e' }), /at most 4 AI providers/)
   assert.throws(() => api.ai.registerProvider({ ...base, id: 'Bad' }), /lowercase letter/)
   for (const dispose of disposers) dispose()
-  await sleep(5)
+  await until(() => syncs.at(-1)?.length === 1, 'the sync after the disposals')
   assert.deepEqual(syncs.at(-1).map(item => item.id), ['echo'], 'never a partial list: the full list after each change')
 })
 
@@ -155,7 +167,7 @@ test('a cancel aborts the run signal and Go is not answered', async () => {
   resolved.length = 0
   const done = h.plugins['runProviderCall']({ callId: 'r2', pluginId: 'echo', providerId: 'echo', op: 'run',
     request: { prompt: 'hang' } })
-  await sleep(30)
+  await until(() => h.plugins.providerCallCount('echo') === 1 && hanging('r2'), 'the hanging run')
   assert.equal(h.plugins.providerCallCount('echo'), 1)
   const ctx = globalThis.__ctx
   emit('plugins:provider_cancel', { callId: 'r2' })
@@ -169,12 +181,12 @@ test('disabling the plugin aborts its runs and removes its providers', async () 
   resolved.length = 0
   const done = h.plugins['runProviderCall']({ callId: 'r3', pluginId: 'echo', providerId: 'echo', op: 'run',
     request: { prompt: 'hang' } })
-  await sleep(30)
+  await until(() => h.plugins.providerCallCount('echo') === 1 && hanging('r3'), 'the hanging run')
   const ctx = globalThis.__ctx
   syncs.length = 0
   await h.use(manifest('echo', { permissions: ['ai:provider'], enabled: false }))
   await done
-  await sleep(5)
+  await until(() => resolved.length > 0 && syncs.at(-1)?.length === 0, 'the answer and the empty sync')
   assert.equal(ctx.signal.aborted, true)
   assert.equal(resolved[0][0], 'r3')
   assert.match(resolved[0][2], /turned off|unloaded|not active|stopped/)

@@ -1,0 +1,36 @@
+name: Stress
+
+# Runs the timing-sensitive Go packages under the race detector, ten times in
+# a shuffled order, so a flaky test shows up here and not in a release run.
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stress
+  cancel-in-progress: true
+
+jobs:
+  stress:
+    name: Stress (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Every job's commands live in build/ci/jobs.sh.
+      - run: sh build/ci/jobs.sh stress

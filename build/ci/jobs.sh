@@ -2,10 +2,15 @@
 # Runs one job of .github/workflows/build.yml. Runner setup (checkout, Go,
 # Node, apt packages, artifacts) stays in the workflow.
 #
-#   frontend        npm ci, svelte-check, node tests, vite build
-#   macos           headless Go tests, Apple Silicon app bundle, .zip and .dmg
-#   linux           Go tests and the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
-#   windows         Go tests and Windows amd64/arm64 .zip + NSIS -setup.exe
+#   frontend        AGENTS.md/GEMINI.md and plugin-types drift checks, npm ci,
+#                   svelte-check, node tests, vite build
+#   lint            actionlint on the workflows, shellcheck on the build scripts
+#   test            headless Go tests of ./internal/... for the host platform,
+#                   with the race detector and a shuffled order on Linux
+#   stress          nightly: the timing-sensitive packages, raced, ten times
+#   macos           Apple Silicon app bundle, .zip and .dmg
+#   linux           the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
+#   windows         Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
 #                   the packages in release/
 set -eu
@@ -13,8 +18,51 @@ set -eu
 cd "$(dirname "$0")/../.."
 job=${1:-}
 
+# Pinned tools, run straight from the module cache: nothing to install.
+gotestsum_version=v1.13.0
+actionlint_version=v1.7.7
+
+# gotest runs go test through gotestsum, which prints one line per package and
+# every failed test again at the end, with its output.
+gotest() {
+    go run "gotest.tools/gotestsum@$gotestsum_version" --format pkgname-and-test-fails -- "$@"
+}
+
 case "$job" in
+lint)
+    go run "github.com/rhysd/actionlint/cmd/actionlint@$actionlint_version"
+    shellcheck build/ci/*.sh build/icons/*.sh build/linux/*.sh build/macos/*.sh build/windows/*.sh .githooks/pre-push
+    ;;
+test)
+    # ./internal/... needs neither the built frontend nor GTK, so this starts
+    # at once, beside the frontend job.
+    case "$(uname -s)" in
+        Darwin)
+            # These tests drive native WebKit and PDFKit sessions that need a
+            # logged-in desktop; the remaining suite runs headless.
+            gotest -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./internal/...
+            ;;
+        Linux)
+            # The race detector and a shuffled order surface timing and
+            # ordering assumptions before a release does.
+            gotest -race -shuffle=on ./internal/...
+            ;;
+        *)
+            CGO_ENABLED=0 gotest ./internal/...
+            ;;
+    esac
+    ;;
+stress)
+    gotest -race -shuffle=on -count=10 -timeout 45m \
+        ./internal/plugins/... ./internal/ai/... ./internal/mcp/... ./internal/desktop/...
+    ;;
 frontend)
+    # Drift checks first: they need no install and fail fast.
+    if ! cmp -s AGENTS.md GEMINI.md; then
+        echo "AGENTS.md and GEMINI.md differ. Keep them identical." >&2
+        exit 1
+    fi
+    node packages/plugin-types/scripts/sync.mjs --check
     npm ci --prefix frontend
     npm run check --prefix frontend
     npm test --prefix frontend
@@ -22,9 +70,7 @@ frontend)
     npm run build --prefix frontend
     ;;
 macos)
-    # These tests drive native WebKit and PDFKit sessions that need a
-    # logged-in desktop; the remaining suite runs headless.
-    go test -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./...
+    # The Go tests run in the test job.
     GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=15.0 go build -tags production -trimpath \
         -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/edzet ./cmd/edzet
     sh build/macos/package.sh
@@ -34,7 +80,6 @@ macos)
     test -s release/Edzet-macos-arm64.dmg
     ;;
 linux)
-    go test ./internal/...
     EDZET_LINUX_BACKEND=cgo-gtk3 EDZET_LINUX_REQUIRE_DEB=1 sh build/linux/package.sh
     for arch in ${EDZET_LINUX_ARCHES:-$(go env GOHOSTARCH)}; do
         test -s "release/Edzet-linux-$arch.tar.gz"
@@ -42,7 +87,6 @@ linux)
     done
     ;;
 windows)
-    CGO_ENABLED=0 go test ./internal/...
     wails_version=v3.1.0
     wails_bin="build/bin/wails3-$wails_version"
     case "$(uname -s)" in
@@ -124,7 +168,7 @@ release)
     gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
 *)
-    echo "usage: $0 frontend|macos|linux|windows|release" >&2
+    echo "usage: $0 lint|test|stress|frontend|macos|linux|windows|release" >&2
     exit 2
     ;;
 esac

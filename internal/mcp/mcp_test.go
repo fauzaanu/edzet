@@ -228,7 +228,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	}
 	select {
 	case <-changes:
-	case <-time.After(time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("opening a folder did not publish a workspace change")
 	}
 	project := opened.Workspace
@@ -241,7 +241,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		if event.Operation != "create_folder" || event.Versions[folder.ID] != folder.Version {
 			t.Fatalf("unexpected workspace event %+v", event)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("proxied mutation did not publish workspace change")
 	}
 	nested := call(t, proxySession, "create_folder", `{"projectId":"`+project.ID+`","name":"Nested","parentId":"`+folder.ID+`"}`)

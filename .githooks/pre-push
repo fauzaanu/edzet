@@ -8,7 +8,7 @@ remote=$1
 zero=0000000000000000000000000000000000000000
 updates=$(cat)
 
-printf '%s\n' "$updates" | while read -r local_ref local_sha remote_ref remote_sha; do
+printf '%s\n' "$updates" | while read -r _ local_sha _ remote_sha; do
     [ -n "${local_sha:-}" ] || continue
     [ "$local_sha" = "$zero" ] && continue # branch deletion
     if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then

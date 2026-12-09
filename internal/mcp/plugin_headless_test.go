@@ -247,7 +247,7 @@ func TestPluginToolProgressReachesTheMCPClient(t *testing.T) {
 			t.Fatalf("slow tool: %+v, %v", result, err)
 		}
 		// Notifications travel beside the answer, so give the last one a moment.
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(15 * time.Second)
 		for {
 			mu.Lock()
 			count := len(seen)

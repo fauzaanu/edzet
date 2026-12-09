@@ -30,6 +30,7 @@ fi
 if [ "$backend" = auto ]; then
     if [ "$host_os" = Linux ] && command -v pkg-config >/dev/null 2>&1 &&
         pkg-config --exists gtk+-3.0 webkit2gtk-4.1; then
+        # shellcheck disable=SC2100 # a backend name, not arithmetic
         backend=cgo-gtk3
     else
         backend=purego-gtk3

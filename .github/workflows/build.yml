@@ -10,21 +10,31 @@ on:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "packages/**"
       - "build/**"
       - "go.mod"
       - "go.sum"
       - "Makefile"
-      - ".github/workflows/build.yml"
+      - "CHANGELOG.md"
+      - "AGENTS.md"
+      - "GEMINI.md"
+      - ".githooks/**"
+      - ".github/workflows/**"
   pull_request:
     paths:
       - "cmd/**"
       - "internal/**"
       - "frontend/**"
+      - "packages/**"
       - "build/**"
       - "go.mod"
       - "go.sum"
       - "Makefile"
-      - ".github/workflows/build.yml"
+      - "CHANGELOG.md"
+      - "AGENTS.md"
+      - "GEMINI.md"
+      - ".githooks/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -35,6 +45,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sh build/ci/jobs.sh lint
+
+  # Starts beside the frontend job: these tests need no built frontend.
+  test:
+    name: Test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux amd64
+            runner: ubuntu-24.04
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+          - name: macOS arm64
+            runner: macos-15
+          - name: Windows amd64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Go tests
+        shell: bash
+        run: sh build/ci/jobs.sh test
+
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
@@ -67,7 +112,7 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Test and build Apple Silicon app
+      - name: Build Apple Silicon app
         run: sh build/ci/jobs.sh macos
       - uses: actions/upload-artifact@v7
         with:
@@ -102,7 +147,7 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Test and package
+      - name: Package
         env:
           EDZET_LINUX_ARCHES: ${{ matrix.arch }}
         run: sh build/ci/jobs.sh linux
@@ -127,7 +172,7 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
-      - name: Test and package
+      - name: Package
         shell: bash
         run: sh build/ci/jobs.sh windows
       - uses: actions/upload-artifact@v7
@@ -143,7 +188,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [frontend, macos, linux, windows]
+    needs: [lint, test, frontend, macos, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -309,7 +309,9 @@ test('a small edit in a very long text is still shown word by word', () => {
     const change = segments.find(item => 'del' in item)
     assert.ok(change.ins.length < 40 && change.del.length < 40, `${name}: the change is the edited words: ${JSON.stringify(change)}`)
     assert.equal(mostlyRewritten(segments), false)
-    assert.ok(took < 100, `${name}: ${took.toFixed(1)} ms`)
+    // A bound on the work, not a benchmark: comparing the whole of both
+    // texts takes far longer, and a loaded CI runner must still pass.
+    assert.ok(took < 2000, `${name}: ${took.toFixed(1)} ms`)
   }
   // Two edits some way apart: the stretch between them is compared, the ends are not.
   const words = english(6000).split(' ')

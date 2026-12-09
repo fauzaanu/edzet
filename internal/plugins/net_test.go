@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func newNetFixture(t *testing.T) netFixture {
 }
 
 // post calls one /edzet-plugin-io/net/ endpoint the way the webview does.
-func (f netFixture) post(t *testing.T, action, token string, body any) *httptest.ResponseRecorder {
+func (f netFixture) post(t *testing.T, action, token string, body any, started ...chan struct{}) *httptest.ResponseRecorder {
 	t.Helper()
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -72,8 +73,26 @@ func (f netFixture) post(t *testing.T, action, token string, body any) *httptest
 		request.Header.Set(SessionHeader, token)
 	}
 	recorder := httptest.NewRecorder()
-	f.handler.ServeHTTP(recorder, request)
+	var writer http.ResponseWriter = recorder
+	if len(started) > 0 {
+		writer = &startedRecorder{ResponseRecorder: recorder, started: started[0]}
+	}
+	f.handler.ServeHTTP(writer, request)
 	return recorder
+}
+
+// startedRecorder closes started at the first flush, which is when a streamed
+// answer has sent its status line and first event. A test that ends a request
+// in flight waits for it, so the end cannot land before the answer began.
+type startedRecorder struct {
+	*httptest.ResponseRecorder
+	started chan struct{}
+	once    sync.Once
+}
+
+func (s *startedRecorder) Flush() {
+	s.ResponseRecorder.Flush()
+	s.once.Do(func() { close(s.started) })
 }
 
 func netCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
@@ -755,15 +774,24 @@ func TestNetDownloadsStraightIntoPluginData(t *testing.T) {
 	}
 
 	// Unloading the plugin, and an abort, end a download in flight and clean up.
+	// The quota is lifted first: the 2 MiB the server sends before it stalls
+	// would otherwise fill the storage whenever they all arrive before the end.
+	f.manager.Data().SetQuota(DataQuota{MaxVaultBytes: 1 << 20, MaxGlobalBytes: 64 << 20, MaxFileCount: 100, MaxPathDepth: 16})
 	for _, end := range []string{"abort", "revoke"} {
 		answer := make(chan *httptest.ResponseRecorder, 1)
 		request = download("/stall.bin", "models/partial.bin", "")
 		request.RequestID = "d-" + end
-		go func() { answer <- f.post(t, "download", session.Token, request) }()
-		select {
-		case <-stalled:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the download never started")
+		// Both ends are in flight before the download is ended: the server
+		// has sent its first bytes and the proxy has begun its own answer.
+		// Ending it any earlier is a refused request, not a cut download.
+		started := make(chan struct{})
+		go func() { answer <- f.post(t, "download", session.Token, request, started) }()
+		for _, begun := range []chan struct{}{stalled, started} {
+			select {
+			case <-begun:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the download never started")
+			}
 		}
 		if end == "abort" {
 			f.proxy.Cancel(session, request.RequestID)
@@ -773,7 +801,7 @@ func TestNetDownloadsStraightIntoPluginData(t *testing.T) {
 		var got *httptest.ResponseRecorder
 		select {
 		case got = <-answer:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the download did not end")
 		}
 		want := map[string]string{"abort": "aborted", "revoke": "revoked"}[end]

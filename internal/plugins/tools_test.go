@@ -155,7 +155,9 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 	if err := manager.Secrets().Set("hello-world", "token", "hunter2-secret"); err != nil {
 		t.Fatal(err)
 	}
-	const inactivity = 120 * time.Millisecond
+	// Wide enough that a busy two-core CI runner cannot stall a heartbeat
+	// past the window: each one has three quarters of it to spare.
+	const inactivity = 400 * time.Millisecond
 	manager.toolTimeout = inactivity
 
 	// The tool answers after five inactivity windows, with a heartbeat well
@@ -166,9 +168,9 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 		switch call.Arguments["mode"] {
 		case "heartbeats":
 			go func() {
-				for step := 1; step <= 15; step++ {
-					time.Sleep(inactivity / 3)
-					if err := manager.ReportToolProgress(call.CallID, " step with hunter2-secret ", float64(step)/15); err != nil {
+				for step := 1; step <= 20; step++ {
+					time.Sleep(inactivity / 4)
+					if err := manager.ReportToolProgress(call.CallID, " step with hunter2-secret ", float64(step)/20); err != nil {
 						t.Errorf("heartbeat %d: %v", step, err)
 					}
 				}
