@@ -46,18 +46,36 @@ type Request struct {
 	// them; an empty mode leaves the grant unrestricted.
 	SkillMode     string
 	AllowedSkills []string
-	ReviewTarget  any
-	SaveImage     generatedImageWriter
+	// ThreadID is the chat thread of the run. Delegation gives a chat run the
+	// sub-agent tools, and Depth is 1 for a sub-agent run, which never has
+	// them. Inline and image runs leave all three unset.
+	ThreadID     string
+	Delegation   bool
+	Depth        int
+	ReviewTarget any
+	SaveImage    generatedImageWriter
 	// ImageStore saves each image a Codex app-server turn generates.
 	ImageStore generatedImageWriter
 	// Dir is the open vault, used as the CLI's working directory. Without one
 	// the run gets a temporary directory.
-	Dir             string
-	Attachments     []ChatAttachment
-	History         []ChatMessage
+	Dir         string
+	Attachments []ChatAttachment
+	History     []ChatMessage
+	// Silent keeps the run out of the usage log and publishes none of its
+	// events, so it never shows in Chat or the top bar. See RunSync.
+	Silent          bool
 	attachmentFiles []AttachedFile
 	// touch reports provider activity to the run's idle watchdog.
 	touch func()
+	// runID is the id Start gave the run.
+	runID string
+}
+
+// Terminal is a run that has ended: its final snapshot with the whole reply,
+// and the failure text of a failed run.
+type Terminal struct {
+	Run   Run
+	Error string
 }
 
 func (r Request) alive() {
@@ -75,6 +93,7 @@ type runState struct {
 	sequence int
 	target   any
 	done     chan struct{}
+	silent   bool
 }
 
 type Runner struct {
@@ -104,6 +123,17 @@ type Runner struct {
 	providerSecrets func(pluginID string) []string
 	providerSync    sync.Mutex
 	usageGeneration int
+	// observers hear about every run that ends. See OnTerminal.
+	observers []func(Terminal)
+}
+
+// OnTerminal registers an observer of ended runs. It is called once per run,
+// after the run's terminal status event, outside the runner's locks and before
+// Close returns. Register observers before starting runs.
+func (r *Runner) OnTerminal(observe func(Terminal)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observers = append(r.observers, observe)
 }
 
 var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -220,7 +250,8 @@ func (r *Runner) Start(req Request) (string, error) {
 	}
 	req.attachmentFiles = files
 	id := uuid.NewString()
-	if r.usage != nil {
+	req.runID = id
+	if r.usage != nil && !req.Silent {
 		ctx, cancel := context.WithTimeout(r.root, 4*time.Second)
 		defer cancel()
 		if err := r.usage.StartAIUsage(ctx, id, usageHarness(req.Harness), req.Model, utf8.RuneCountInString(req.Prompt), time.Now()); err != nil {
@@ -232,7 +263,7 @@ func (r *Runner) Start(req Request) (string, error) {
 	idle := newIdleWatchdog(idleTimeout, func() { cancelCause(errRunIdle) })
 	req.touch = idle.touch
 	remove := func(name string) { cancelCause(&providerRemoved{name: name}) }
-	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, remove: remove, idle: idle, target: req.ReviewTarget, done: make(chan struct{})}
+	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, remove: remove, idle: idle, target: req.ReviewTarget, done: make(chan struct{}), silent: req.Silent}
 	r.runs[id] = state
 	r.wg.Add(1)
 	go func() {
@@ -270,7 +301,7 @@ func (r *Runner) Start(req Request) (string, error) {
 		} else if failure != "" {
 			terminal.Status, terminal.Text = "failed", failure
 		}
-		if r.usage != nil {
+		if r.usage != nil && !req.Silent {
 			usageCtx, cancelUsage := context.WithTimeout(context.Background(), 4*time.Second)
 			err := r.usage.FinishAIUsage(usageCtx, id, terminal.Status, utf8.RuneCountInString(state.Text))
 			cancelUsage()
@@ -286,9 +317,50 @@ func (r *Runner) Start(req Request) (string, error) {
 			}
 		}
 		close(state.done)
+		ended := Terminal{Run: state.Run, Error: terminal.Text}
+		ended.Run.Events = slices.Clone(state.Events)
+		observers := slices.Clone(r.observers)
 		r.mu.Unlock()
+		for _, observe := range observers {
+			observe(ended)
+		}
 	}()
 	return id, nil
+}
+
+// cancelGrace is how long RunSync waits for a cancelled run to end.
+const cancelGrace = 5 * time.Second
+
+// RunSync runs one silent, read-only turn and returns its final snapshot. A
+// failed run is returned without an error, with its failure text on the last
+// status event. When ctx ends first the run is cancelled and ctx's error is
+// returned with the snapshot.
+func (r *Runner) RunSync(ctx context.Context, req Request) (Run, error) {
+	if err := ctx.Err(); err != nil {
+		return Run{}, err
+	}
+	req.Silent, req.ReadOnly = true, true
+	id, err := r.Start(req)
+	if err != nil {
+		return Run{}, err
+	}
+	r.mu.Lock()
+	done := r.runs[id].done
+	r.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		_ = r.Cancel(id)
+		select {
+		case <-done:
+		case <-time.After(cancelGrace):
+		}
+	}
+	run, err := r.Get(id)
+	if err != nil {
+		return Run{}, err
+	}
+	return run, ctx.Err()
 }
 
 func (r *Runner) Get(id string) (Run, error) {
@@ -350,7 +422,7 @@ func (r *Runner) emit(id string, event Event) {
 	state.Events = retainEvent(state.Events, event)
 	r.mu.Unlock()
 	state.idle.touch()
-	if r.publish != nil {
+	if r.publish != nil && !state.silent {
 		r.publish(event)
 	}
 }

@@ -6,6 +6,12 @@
 import * as ai$0 from "../ai/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as docmodel$0 from "../docmodel/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as model$0 from "../model/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as spreadsheets$0 from "../spreadsheets/models.js";
 
 export interface ApplyInlineRequest {
@@ -42,6 +48,19 @@ export interface ChatRequest {
      * the model read them.
      */
     "skillMode"?: string;
+
+    /**
+     * ThreadID is the stored chat thread of this turn. With it the turn's
+     * messages and provider session are saved on the thread, an empty History
+     * or SessionID is filled from it, and the run may start sub-agents.
+     */
+    "threadId"?: string;
+
+    /**
+     * SubagentsEnabled turns sub-agents on or off for the thread before the
+     * turn. Nil keeps the thread's setting.
+     */
+    "subagentsEnabled"?: boolean | null;
 }
 
 /**
@@ -54,6 +73,61 @@ export interface CreateSpreadsheetRequest {
     "title": string;
     "sheetName"?: string;
     "rtl"?: boolean;
+}
+
+/**
+ * DocumentBlocks is one page of a document's blocks for block editing.
+ */
+export interface DocumentBlocks {
+    "documentId": string;
+    "version": number;
+    "dialect": number;
+
+    /**
+     * Upgraded reports that the document is dialect 1 and the blocks and
+     * refs are those of its dialect-2 upgrade, which the first layout or
+     * block edit saves.
+     */
+    "upgraded"?: boolean;
+    "total": number;
+    "from": number;
+    "blocks": docmodel$0.BlockSummary[] | null;
+    "warnings"?: docmodel$0.Warning[] | null;
+    "changes"?: docmodel$0.Change[] | null;
+    "layout"?: { [_ in string]?: any } | null;
+    "styles"?: string[] | null;
+}
+
+/**
+ * DocumentEdit is the result of a layout or block edit.
+ */
+export interface DocumentEdit {
+    "document": model$0.Document;
+    "warnings"?: docmodel$0.Warning[] | null;
+
+    /**
+     * RevisionID is the revision saved before a dialect upgrade.
+     */
+    "revisionId"?: string;
+
+    /**
+     * Changes lists what the dialect upgrade escaped in the body.
+     */
+    "changes"?: docmodel$0.Change[] | null;
+}
+
+/**
+ * DocumentReport is a document's formatting report at one version.
+ */
+export interface DocumentReport {
+    "documentId": string;
+    "version": number;
+    "dialect": number;
+    "warnings": docmodel$0.Warning[] | null;
+    "missingFonts": string[] | null;
+    "suggestions": docmodel$0.Suggestion[] | null;
+    "outline": docmodel$0.OutlineEntry[] | null;
+    "blocks": number;
 }
 
 export interface InlineRequest {

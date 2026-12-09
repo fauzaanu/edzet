@@ -17,7 +17,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const requestTimeout = 25 * time.Second
+// requestTimeout covers the longest call: a sub-agent started in wait mode
+// blocks for up to 45 seconds.
+const requestTimeout = 50 * time.Second
 
 // modeHandlers serves one catalog in both modes. AI runs use Search Mode, so
 // the flat Full Mode server is only built when a request asks for it.
@@ -55,6 +57,9 @@ type Loopback struct {
 	exports   *app.Exports
 	plugins   *plugins.Manager
 	skills    *skills.Manager
+	// subagents is the sub-agent runtime behind the delegation tools. See
+	// SetSubagents.
+	subagents *app.Subagents
 	root      *modeHandlers
 	// rootCatalog serves the owner token. rootPluginRev tracks
 	// plugins.ToolsRevision() so any plugin enable/disable/reload/remove/tool
@@ -89,15 +94,27 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 // needs its own, for edzet_read_attachment.
 func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
 	if len(files) != 0 {
-		return buildCatalog(l.workspace, l.exports, l.plugins, l.skills, files, readOnly)
+		return buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents)
 	}
 	if !readOnly {
 		return l.rootCatalog
 	}
 	l.readOnlyOnce.Do(func() {
-		l.readOnlyCatalog = buildCatalog(l.workspace, l.exports, l.plugins, l.skills, nil, true)
+		l.readOnlyCatalog = buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents)
 	})
 	return l.readOnlyCatalog
+}
+
+// SetSubagents gives the server the sub-agent runtime, which is built after
+// the server because it needs the runner the server grants to. Call it once
+// at startup, before any run is granted. The tools stay hidden from every
+// caller whose grant does not allow delegation, the owner token included.
+func (l *Loopback) SetSubagents(subagents *app.Subagents) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.subagents = subagents
+	l.rootCatalog = buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents)
+	l.root = newModeHandlers(l.rootCatalog, nil)
 }
 
 func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager) (*Loopback, error) {
@@ -121,7 +138,7 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 		runs:          make(map[string]capability),
 	}
 	l.server = &http.Server{Handler: l, BaseContext: func(net.Listener) context.Context { return ctx },
-		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
+		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	go func() { _ = l.server.Serve(listener) }()
 	return l, nil

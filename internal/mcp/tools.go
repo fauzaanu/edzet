@@ -72,6 +72,9 @@ func targetProject(ctx context.Context, w *app.Workspace, id string) (string, er
 }
 
 func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugins.Manager, sk *skills.Manager) {
+	// Stored chat threads are readable by every catalog. The sub-agent tools
+	// of the same category are added per process in buildCatalogFor.
+	defer registerChatThreadTools(cat, w)
 	// workspace
 	tool(cat, "workspace", "get_workspace", "Get workspace readiness and schema version.", func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (model.Workspace, error) {
 		return w.GetWorkspace(ctx)
@@ -145,7 +148,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// documents
-	tool(cat, "documents", "get_document", "Get a document by ID.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
+	tool(cat, "documents", "get_document", "Get a document by ID, with its Markdown body and layout (page setup and styles).", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.GetDocument(ctx, in.ID)
 	})
 	tool(cat, "documents", "list_documents", "List the documents in the vault root, or in one folder, with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -164,7 +167,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.SearchDocuments(ctx, in.Query, in.FolderID, in.Limit)
 		return page[model.DocumentMatch]{Items: items}, err
 	})
-	tool(cat, "documents", "create_document", "Create a Markdown document as an .edzet file in the vault root or a folder. Use kind note unless the user asks for another kind.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "create_document", "Create a Markdown document as an .edzet file in the vault root or a folder. Use kind note unless the user asks for another kind. For page layout pass preset or layout; syntax: edzet_get_document_syntax.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string                  `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string                 `json:"folderId,omitempty"`
 		Kind      model.DocumentKind      `json:"kind,omitempty"`
@@ -172,12 +175,18 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Body      string                  `json:"body,omitempty"`
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		Position  int                     `json:"position,omitempty"`
-	}) (model.Document, error) {
+		Layout    map[string]any          `json:"layout,omitempty" jsonschema:"edzet_layout: page, defaults, styles, headers, footers, watermark, numbering. Merged over the preset."`
+		Preset    string                  `json:"preset,omitempty" jsonschema:"Starting layout: report, letter, letter-dv (Dhivehi), memo or form"`
+	}) (documentWithWarnings, error) {
 		projectID, err := targetProject(ctx, w, in.ProjectID)
 		if err != nil {
-			return model.Document{}, err
+			return documentWithWarnings{}, err
 		}
-		return w.CreateDocument(ctx, model.Document{ProjectID: projectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position})
+		created, err := w.CreateDocument(ctx, model.Document{ProjectID: projectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position, Layout: in.Layout, Preset: in.Preset})
+		if err != nil {
+			return documentWithWarnings{}, err
+		}
+		return withWarnings(created), nil
 	})
 	tool(cat, "documents", "duplicate_document", "Copy a document into its folder as \"<Title> (Copy)\" with its body and frontmatter such as tags.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (model.Document, error) {
 		return w.DuplicateDocument(ctx, in.ID)
@@ -194,7 +203,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		}
 		return w.ImportDocumentBytes(ctx, in.FolderID, in.Filename, in.DataBase64)
 	})
-	tool(cat, "documents", "update_document", "Update supplied document fields at the expected version.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "update_document", "Update supplied document fields at the expected version. An omitted body is kept. For page layout use edzet_update_document_layout.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Kind      model.DocumentKind      `json:"kind,omitempty"`
 		Title     string                  `json:"title,omitempty"`
@@ -202,8 +211,12 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		Direction model.DocumentDirection `json:"direction,omitempty" jsonschema:"Document writing direction: auto, rtl, or ltr"`
 		FolderID  *string                 `json:"folderId,omitempty"`
 		Position  int                     `json:"position,omitempty"`
-	}) (model.Document, error) {
-		return patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
+	}) (documentWithWarnings, error) {
+		updated, err := patch(ctx, req, in.VersionedID, w.GetDocument, w.UpdateDocument)
+		if err != nil {
+			return documentWithWarnings{}, err
+		}
+		return withWarnings(updated), nil
 	})
 	tool(cat, "documents", "move_document", "Move a document to the vault root or a folder at the expected version.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.DocumentMove) (model.Document, error) {
 		return w.MoveDocument(ctx, in)
@@ -232,6 +245,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return page[plugins.DocumentKindSpec]{Items: w.ListDocumentKinds()}, nil
 	})
 
+	registerLayoutTools(cat, w)
 	registerDesignTools(cat, w)
 	registerPresentationTools(cat, w, e)
 	registerSpreadsheetTools(cat, w, e)
@@ -320,6 +334,15 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 
 	// exports
 	tool(cat, "exports", "export_document", "Export a document as Markdown, HTML, DOCX or PDF to a safe output location or as returned content.", func(ctx context.Context, _ *sdk.CallToolRequest, in model.ExportRequest) (model.ExportResult, error) {
+		// A deck would flatten into one long page here. Spreadsheets are
+		// refused by the export service itself.
+		d, err := w.GetDocument(ctx, in.DocumentID)
+		if err != nil {
+			return model.ExportResult{}, err
+		}
+		if d.Kind == model.DocumentPresentation {
+			return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "Presentations export as PowerPoint, Markdown or HTML. Use edzet_export_presentation."}
+		}
 		return e.ExportDocument(ctx, in)
 	})
 
@@ -336,9 +359,12 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// batch
-	tool(cat, "batch", "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template and update_settings.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Commands []model.Command `json:"commands"`
+	tool(cat, "batch", "batch", "Execute ordered workspace changes in one transaction. Operations: update_project, create_folder, update_folder, delete_folder, move_folder, reorder_folders, create_document, update_document, delete_document, duplicate_document, move_document, reorder_documents, create_snapshot, restore_revision, create_template, update_template, delete_template, apply_template, update_settings and update_document_layout (payload layoutPatch: {id, version, patch}).", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Commands []batchCommand `json:"commands"`
 	}) (app.WorkspaceChangedEvent, error) {
+		if len(in.Commands) > app.MaxBatchCommands {
+			return app.WorkspaceChangedEvent{}, &model.Error{Code: model.ErrValidation, Message: "batch must contain 1 to 64 commands"}
+		}
 		// Publication CSS is part of HTML Design. While that plugin is off a
 		// batch cannot change it, and the saved design is kept.
 		if !w.HTMLDesignEnabled() {
@@ -348,7 +374,12 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 				}
 			}
 		}
-		return w.Batch(ctx, in.Commands)
+		commands, indexes, err := batchCommands(ctx, w, in.Commands)
+		if err != nil {
+			return app.WorkspaceChangedEvent{}, err
+		}
+		event, err := w.Batch(ctx, commands)
+		return event, originalIndex(err, indexes)
 	})
 
 	// plugins

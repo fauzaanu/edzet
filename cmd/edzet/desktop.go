@@ -20,6 +20,8 @@ import (
 	"edzet/frontend"
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/benchmark"
+	"edzet/internal/chat"
 	"edzet/internal/desktop"
 	"edzet/internal/export"
 	"edzet/internal/mcp"
@@ -48,6 +50,9 @@ func init() {
 	application.RegisterEvent[plugins.ProviderCancelEvent](plugins.ProviderCancel)
 	application.RegisterEvent[skills.ChangedEvent](skills.Changed)
 	application.RegisterEvent[updater.Progress](updater.ProgressEvent)
+	application.RegisterEvent[benchmark.ProgressEvent](benchmark.ProgressEventName)
+	application.RegisterEvent[chat.Changed](chat.ChangedEvent)
+	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
 }
 
 // providerHost lets the AI runner call the plugin providers in the webview.
@@ -223,6 +228,31 @@ func runDesktop() error {
 		detail, err := skillsManager.Get(name)
 		return detail.Body, err
 	})
+	// Chat threads live in SQLite. A chat run may delegate to sub-agents on
+	// any available provider, and their results wake the chat that started them.
+	chats := app.NewChats(domain, func(event chat.Changed) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(chat.ChangedEvent, event)
+		}
+	})
+	subagents := app.NewSubagents(chats, runner, func(event chat.SubagentChanged) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(chat.SubagentEvent, event)
+		}
+	})
+	assistant.SetChats(chats, subagents)
+	loopback.SetSubagents(subagents)
+	// No run survives a restart: the sub-agents a previous session left
+	// running are settled as failed before any run can start.
+	if _, err := subagents.Recover(context.Background()); err != nil {
+		slog.Warn("sub-agent tasks of the previous session were not settled", "error", err)
+	}
+	// dv-bench keeps its datasets and results in app data, never in a vault.
+	benchManager := benchmark.NewManager(dir, desktop.NewBenchmarkExecutor(runner), func(event benchmark.ProgressEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(benchmark.ProgressEventName, event)
+		}
+	})
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
@@ -231,6 +261,7 @@ func runDesktop() error {
 		updates.Close()
 		stopWatching()
 		<-watchDone
+		benchManager.Close()
 		runner.Close()
 		_ = loopback.Close()
 		_ = workspace.Close()
@@ -262,6 +293,11 @@ func runDesktop() error {
 			application.NewService(desktop.NewAIService(coreGate, assistant, func() ([]string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
+			})),
+			application.NewService(desktop.NewChatService(coreGate, chats, subagents)),
+			application.NewService(desktop.NewBenchmarkService(coreGate, benchManager, func() (string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+					AddFilter("Images", "*.png;*.jpg;*.jpeg;*.webp").AttachToWindow(window).PromptForSingleSelection()
 			})),
 			application.NewService(desktop.NewWritingService(coreGate, domain)),
 			application.NewService(desktop.NewLibraryService(coreGate, domain)),

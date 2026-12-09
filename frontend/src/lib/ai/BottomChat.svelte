@@ -1,58 +1,44 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, Image as ImageIcon, Paperclip, Plus, Sparkles, Square, X } from '@lucide/svelte'
-  import { onDestroy, tick, type Snippet } from 'svelte'
+  import { ArrowUp, AtSign, FileText, Folder, History, Image as ImageIcon, MessageSquarePlus, Paperclip, Sparkles, Square, X } from '@lucide/svelte'
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
+  import type { Thread } from '../api/chat'
+  import { groupByParentRun } from '../chat/subagentState'
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
   import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import SkillsManager from '../components/SkillsManager.svelte'
-  import { defaultManualSkills, DEFAULT_SKILL_MODE, normalizeSkillMode, skillsRequest, type SkillMode, type SkillSelection } from './skillsManager'
+  import { normalizeSkillMode, skillsRequest, type SkillMode, type SkillSelection } from './skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { assistant, type Activity } from '../stores/assistant.svelte'
+  import { assistant } from '../stores/assistant.svelte'
+  import { chatThreads, isLocalThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { providerById, providers, type HarnessId } from './providers'
+  import ChatHistory from './ChatHistory.svelte'
   import RunActivity from './RunActivity.svelte'
+  import SubagentInspector from './SubagentInspector.svelte'
+  import SubagentToggle from './SubagentToggle.svelte'
   import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
 
   type ContextChip = { id: number; label: string; text: string }
 
-  type FileLabel = Pick<ChatAttachment, 'name' | 'kind'>
-  type Message = ChatMessage & {
-    files?: FileLabel[]
-    activity?: Activity[]
-    error?: string
-    /** Who answered, for the assistant identity line. */
-    harness?: HarnessId
-    model?: string
-    /** Epoch milliseconds. */
-    at?: number
-    /** Measured thinking seconds by activity index. */
-    thoughts?: (number | null)[]
-    /** Plugin context attached to a user message. */
-    contexts?: string[]
-  }
-  type Conversation = {
-    messages: Message[]
-    sessions: Partial<Record<HarnessId, string>>
+  type FileLabel = { name: string; kind: string }
+  /**
+   * What is being written in one scope. The messages, provider sessions and
+   * settings of a chat live in its SQLite thread (the chatThreads store).
+   */
+  type Composer = {
     text: string
     files: ChatAttachment[]
-    /** Skills loaded for this scope: missing or null means all available, [] means none. */
-    skills?: SkillSelection
-    /** Manual sends only the checked skills; Auto lets the AI read enabled skills on demand. */
-    skillMode?: SkillMode
     pending?: boolean
     staging?: boolean
-    runId?: string
-    harness?: HarnessId
-    model?: string
-    thoughts?: (number | null)[]
     error?: string
     /** Plugin context snippets for the next message. Never persisted. */
     contexts?: ContextChip[]
@@ -86,7 +72,10 @@
   let dragging = $state(false)
   let now = $state(Date.now())
 
-  let conversations = $state<Record<string, Conversation>>({})
+  let conversations = $state<Record<string, Composer>>({})
+  let historyOpen = $state(false)
+  /** Provider sessions of chats that have no folder to be stored in. */
+  const localSessions = new Map<string, string>()
   // While the app follows a chat run to an item it created or changed, chat
   // stays on the run's own conversation until the user opens something else.
   const pinned = $derived(presence.chatScope)
@@ -97,14 +86,32 @@
     projectId: studio.document?.projectId ?? studio.projectId ?? '',
     documentId: studio.document?.id ?? '',
   })
-  const key = $derived('edzet.chat.v1.' + JSON.stringify([scope.projectId, scope.documentId]))
+  const key = $derived(scopeKey(scope))
   const conversation = $derived(conversations[key])
-  const run = $derived(conversation?.runId ? assistant.runs[conversation.runId] : undefined)
+  const scopeState = $derived(chatThreads.scopes[key])
+  const thread = $derived(chatThreads.activeThread(scope))
+  const threadId = $derived(thread?.id ?? '')
+  const threadMessages = $derived(threadId ? chatThreads.messages[threadId] : undefined)
+  const entries = $derived(threadMessages?.items ?? [])
+  const settings = $derived(chatThreads.settings(scope))
+  const tasksByRun = $derived(groupByParentRun(threadId ? chatThreads.subagents[threadId] ?? [] : []))
+  const runId = $derived(threadId ? chatThreads.runs[threadId] ?? '' : '')
+  const liveRun = $derived(runId ? assistant.runs[runId] : undefined)
+  /** The run while it works: what Stop acts on. */
+  const run = $derived(liveRun && !liveRun.settled ? liveRun : undefined)
+  /** The run's turn stays on screen until its stored reply has arrived. */
+  const shownRun = $derived(liveRun && !entries.some(entry => entry.role === 'assistant' && entry.runId === liveRun.id) ? liveRun : undefined)
+  const loadingChat = $derived(!!scopeState?.loading || !!threadMessages?.loading)
+  /** A sub-agent's thread shows in place of the chat that started it. */
+  const inspected = $derived.by(() => {
+    const task = chatThreads.inspected
+    return task && task.parentThreadId === threadId ? task : undefined
+  })
   const scopeLabel = $derived(scopeDocument
     ? scopeDocument.title.trim() || 'Untitled'
     : studio.folder?.name || studio.project?.name || '')
   const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
-  const busy = $derived(!!conversation?.runId || !!conversation?.pending || !!conversation?.staging)
+  const busy = $derived(!!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
 
   // Plugin chat commands: `/token args` at the start of the message.
@@ -150,36 +157,31 @@
     return () => clearInterval(timer)
   })
 
+  onMount(() => chatThreads.connect())
+
   $effect(() => {
     const currentKey = key
-    if (!conversations[currentKey]) conversations[currentKey] = load(currentKey)
+    const target = { projectId: scope.projectId, documentId: scope.documentId }
+    if (!conversations[currentKey]) conversations[currentKey] = { text: '', files: [] }
+    // Reads the scope's threads (importing chats an earlier version kept in localStorage first).
+    untrack(() => {
+      chatThreads.closeInspector()
+      void chatThreads.loadScope(target)
+    })
     follow = true
     dragging = false
   })
 
+  // A run that ended hands over to its stored reply. This covers every thread
+  // with a live run, so a turn that finishes behind another chat is settled too.
   $effect(() => {
-    for (const [storageKey, thread] of Object.entries(conversations)) {
-      if (!thread.runId || !thread.harness) continue
-      const result = assistant.runs[thread.runId]
-      if (!result) continue
-      if (result.sessionId && thread.sessions[thread.harness] !== result.sessionId) {
-        thread.sessions[thread.harness] = result.sessionId
-        save(storageKey, thread)
-      }
-      if (!result.settled) continue
-      const error = result.error || (result.status === 'cancelled' ? 'Stopped' : '')
-      if (result.text || error || result.activity.length) {
-        thread.messages = [...thread.messages, {
-          role: 'assistant', text: result.text, activity: $state.snapshot(result.activity), error,
-          harness: thread.harness, model: thread.model, at: Date.now(),
-          thoughts: thread.thoughts?.length ? $state.snapshot(thread.thoughts) : undefined,
-        }].slice(-50)
-      }
-      const id = thread.runId
-      thread.runId = undefined
-      thread.thoughts = []
-      save(storageKey, thread)
-      assistant.discardInline(id)
+    for (const [id, liveId] of Object.entries(chatThreads.runs)) {
+      const result = assistant.runs[liveId]
+      if (result && !result.settled) continue
+      untrack(() => {
+        if (result?.sessionId && isLocalThread(id)) localSessions.set(id + ':' + (chatThreads.threads[id]?.harness ?? ''), result.sessionId)
+        void chatThreads.finishRun(id, liveId)
+      })
     }
   })
 
@@ -196,11 +198,11 @@
   })
   const stream = streamText(text => { liveText = text }, frame.request)
   $effect(() => {
-    const live = run && !run.settled ? run : undefined
-    stream.push(live?.id ?? '', live?.text ?? '')
+    // The text stays up after the run ends, until its stored reply takes over.
+    stream.push(shownRun?.id ?? '', shownRun?.text ?? '')
   })
   $effect(() => {
-    void [key, conversation?.messages.length, run?.sequence, open]
+    void [key, threadId, entries.length, liveRun?.sequence, open, inspected]
     if (open && follow) frame.request()
   })
   onDestroy(frame.cancel)
@@ -259,67 +261,65 @@
     rememberWidth()
   }
 
-  function load(storageKey: string): Conversation {
-    const empty: Conversation = { messages: [], sessions: {}, text: '', files: [], skills: defaultManualSkills(), skillMode: DEFAULT_SKILL_MODE }
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as
-        (Partial<Conversation> & { antigravityProtocol?: string }) | null
-      if (Array.isArray(saved?.messages)) empty.messages = saved.messages.slice(-50)
-      for (const { id } of providers) {
-        if (id === 'antigravity' && saved?.antigravityProtocol !== 'acp') continue
-        const session = saved?.sessions?.[id]
-        if (typeof session === 'string') empty.sessions[id] = session
-      }
-      if (saved) {
-        // Saved chats keep their selection; a saved chat without one predates the setting and loads all.
-        empty.skills = Array.isArray(saved.skills)
-          ? saved.skills.filter((name): name is string => typeof name === 'string')
-          : null
-        empty.skillMode = normalizeSkillMode(saved.skillMode)
-      } else {
-        empty.skills = defaultManualSkills()
-        empty.skillMode = DEFAULT_SKILL_MODE
-      }
-    } catch { /* Start a new conversation if storage is unavailable. */ }
-    return empty
-  }
-
-  function save(storageKey: string, thread: Conversation) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({
-        messages: thread.messages, sessions: thread.sessions, antigravityProtocol: 'acp',
-        skills: Array.isArray(thread.skills) ? thread.skills : null,
-        skillMode: normalizeSkillMode(thread.skillMode),
-      }))
-    } catch { /* Keep the conversation in memory. */ }
+  function reportError(cause: unknown) {
+    if (conversation) conversation.error = errorMessage(cause)
   }
 
   function setSkills(next: SkillSelection) {
-    if (!conversation) return
-    conversation.skills = next
-    save(key, conversation)
+    void chatThreads.updateSettings(scope, { skills: next }).catch(reportError)
   }
 
   function setSkillMode(next: SkillMode) {
-    if (!conversation) return
-    conversation.skillMode = normalizeSkillMode(next)
-    save(key, conversation)
+    void chatThreads.updateSettings(scope, { skillMode: normalizeSkillMode(next) }).catch(reportError)
   }
 
+  function setSubagents(next: boolean) {
+    void chatThreads.updateSettings(scope, { subagentsEnabled: next }).catch(reportError)
+  }
+
+  /** Starts a new chat in this scope. The chat before it stays in Chat history. */
   function newChat() {
-    if (!conversation || conversation.pending || conversation.staging || conversation.runId) return
-    conversation.messages = []
-    conversation.sessions = {}
+    historyOpen = false
+    // A turn still running in the chat before it keeps going there.
+    if (!conversation || conversation.pending || conversation.staging) return
+    chatThreads.newChat(scope)
     conversation.text = ''
     conversation.files = []
     conversation.error = ''
-    save(key, conversation)
+    follow = true
     void focusComposer()
   }
 
-  function attach(action: (thread: Conversation) => Promise<void>) {
+  /** Opens a chat from the history. A chat of another document opens that document with it. */
+  async function openThread(next: Thread) {
+    historyOpen = false
+    chatThreads.setActive(next)
+    follow = true
+    if (next.projectId === scope.projectId && next.documentId !== scope.documentId) {
+      await studio.selectDocument(next.documentId || null)
+    }
+    void focusComposer()
+  }
+
+  /** Prepends the page of messages before the oldest one shown, keeping the place in the timeline. */
+  async function loadEarlier() {
+    if (!timeline || !threadId) return
+    const before = timeline.scrollHeight
+    follow = false
+    if (!await chatThreads.loadOlder(threadId)) return
+    await tick()
+    if (timeline) timeline.scrollTop += timeline.scrollHeight - before
+  }
+
+  function closeInspector() {
+    chatThreads.closeInspector()
+    follow = true
+    void focusComposer()
+  }
+
+  function attach(action: (thread: Composer) => Promise<void>) {
     const thread = conversation
-    if (!thread || thread.staging || thread.pending || thread.runId) return
+    if (!thread || busy) return
     if (thread.files.length >= fileLimit) {
       thread.error = 'Attach up to eight files per message.'
       return
@@ -331,7 +331,7 @@
     })
   }
 
-  function addFiles(thread: Conversation, pointers: ChatAttachment[]) {
+  function addFiles(thread: Composer, pointers: ChatAttachment[]) {
     const space = fileLimit - thread.files.length
     thread.files.push(...pointers.slice(0, space))
     if (pointers.length > space) thread.error = 'Attach up to eight files per message.'
@@ -388,7 +388,7 @@
   function dragOver(event: DragEvent) {
     if (!event.dataTransfer?.types.includes('Files')) return
     event.preventDefault()
-    dragging = !!conversation && !conversation.staging && !conversation.pending && !conversation.runId
+    dragging = !!conversation && !busy
     event.dataTransfer.dropEffect = dragging ? 'copy' : 'none'
   }
 
@@ -400,7 +400,7 @@
     stageFiles(files)
   }
 
-  function history(messages: Message[]): ChatMessage[] {
+  function history(messages: readonly ChatEntry[]): ChatMessage[] {
     const encoder = new TextEncoder()
     const recent: ChatMessage[] = []
     let bytes = 0
@@ -413,14 +413,6 @@
     return recent.reverse()
   }
 
-  /** A short, friendly name for the model that answers this turn. */
-  function modelName(harness: HarnessId): string {
-    const selection = modelPicker.activeSelection()
-    const label = selection.harness === harness ? selection.modelLabel : ''
-    if (label && label !== 'Default') return label
-    return providers.find(item => item.id === harness)?.label ?? harness
-  }
-
   function findCommand(text: string) {
     const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
     if (!match) return null
@@ -431,7 +423,7 @@
   /** Sends the message, running a plugin chat command first when the message names one. */
   async function send() {
     const thread = conversation
-    if (!thread || thread.pending || thread.staging || thread.runId || studio.switching) return
+    if (!thread || busy || studio.switching) return
     const command = findCommand(thread.text)
     if (command) {
       thread.pending = true
@@ -483,13 +475,13 @@
   }
 
   async function dispatch() {
-    const thread = conversation
+    const draft = conversation
     const storageKey = key
     const target = scope
-    if (!thread || thread.pending || thread.staging || thread.runId || studio.switching) return
-    if (!thread.text.trim() && !thread.files.length && !thread.contexts?.length) return
-    thread.pending = true
-    thread.error = ''
+    if (!draft || busy || studio.switching) return
+    if (!draft.text.trim() && !draft.files.length && !draft.contexts?.length) return
+    draft.pending = true
+    draft.error = ''
     try {
       if (!assistant.harnesses) await assistant.detect()
       const harness = assistant.defaultProvider
@@ -498,7 +490,7 @@
         return
       }
       if (target.documentId && (key !== storageKey || !await editor.flush() || key !== storageKey)) {
-        thread.error = editor.error || 'Save the document before starting a chat turn.'
+        draft.error = editor.error || 'Save the document before starting a chat turn.'
         return
       }
       // A vault chat can still write the open document: save clean pending edits first.
@@ -506,49 +498,49 @@
         await editor.flush()
         if (key !== storageKey) return
       }
-      const text = thread.text.trim()
-      const contexts = $state.snapshot(thread.contexts ?? [])
+      const text = draft.text.trim()
+      const contexts = $state.snapshot(draft.contexts ?? [])
       const message = contexts.length
         ? contexts.map(chip => 'Context from ' + chip.label + ':\n' + chip.text).join('\n\n') + (text ? '\n\n' + text : '')
         : text
-      const files = $state.snapshot(thread.files)
+      const files = $state.snapshot(draft.files)
+      const model = assistant.selectedModel(harness)
+      const effort = modelPicker.effortFor(harness, model)
+      const chosen = chatThreads.settings(target)
+      // The first message of a new chat creates its stored draft.
+      const stored = await chatThreads.ensureThread(target, { harness, model, effort })
+      const local = isLocalThread(stored.id)
+      const thread = { messages: chatThreads.messages[stored.id]?.items ?? [] }
       const id = await assistant.startChat({
-        scope: target, harness, model: assistant.selectedModel(harness),
-        effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)), sessionId: thread.sessions[harness] ?? '',
-        message, attachments: files,
+        scope: target, harness, model, effort, message, attachments: files,
         ...(skillsManager.loaded
-          ? skillsRequest(normalizeSkillMode(thread.skillMode), thread.skills, skillsManager.available)
-          : normalizeSkillMode(thread.skillMode) === 'auto'
+          ? skillsRequest(chosen.skillMode, chosen.skills, skillsManager.available)
+          : chosen.skillMode === 'auto'
             ? { skillMode: 'auto', skillNames: null }
-            : { skillMode: 'manual', skillNames: Array.isArray(thread.skills) ? thread.skills : [] }),
-        history: providerById(harness)?.history ? history(thread.messages) : [],
+            : { skillMode: 'manual', skillNames: Array.isArray(chosen.skills) ? chosen.skills : [] }),
+        // A stored thread fills the session and the latest messages itself.
+        ...(local
+          ? { sessionId: localSessions.get(stored.id + ':' + harness) ?? '',
+              history: providerById(harness)?.history ? history(thread.messages) : [] }
+          : { sessionId: '', history: [], threadId: stored.id, subagentsEnabled: chosen.subagentsEnabled }),
       })
-      thread.harness = harness
-      thread.model = modelName(harness)
-      thread.thoughts = []
-      thread.runId = id
-      thread.messages = [...thread.messages, {
-        role: 'user', text, files: files.map(({ name, kind }) => ({ name, kind })), at: Date.now(),
-        ...(contexts.length ? { contexts: contexts.map(chip => chip.label) } : {}),
-      }].slice(-50)
-      thread.text = ''
-      thread.files = []
-      thread.contexts = []
+      chatThreads.beginRun(stored, id, {
+        text, sentText: message, files: files.map(({ name, kind }) => ({ name, kind })),
+        contexts: contexts.map(chip => chip.label), harness, model,
+      })
+      draft.text = ''
+      draft.files = []
+      draft.contexts = []
       if (key === storageKey) follow = true
-      save(storageKey, thread)
     } catch (cause) {
-      thread.error = errorMessage(cause)
+      draft.error = errorMessage(cause)
     } finally {
-      thread.pending = false
+      draft.pending = false
     }
   }
 
   function measureThought(index: number, seconds: number) {
-    const thread = conversation
-    if (!thread?.runId) return
-    const thoughts = thread.thoughts ?? []
-    thoughts[index] = seconds
-    thread.thoughts = Array.from(thoughts, value => value ?? null)
+    if (runId) chatThreads.measure(runId, index, seconds)
   }
 
   function composerKey(event: KeyboardEvent) {
@@ -629,6 +621,9 @@
   {/if}
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
   <div class="chat-view" hidden={!open} inert={!open}>
+  {#if inspected}
+    <SubagentInspector task={inspected} onback={closeInspector} />
+  {:else}
   <header class="chat-header">
     <div class="heading">
       <h2>Chat</h2>
@@ -641,8 +636,14 @@
       {/if}
     </div>
     <div class="header-actions">
-      <button type="button" class="ghost sm" title="New conversation" disabled={busy} onclick={newChat}>
-        <Plus size={14} strokeWidth={2} aria-hidden="true" /> New
+      <button type="button" class="ghost sm icon" title="Chat history" aria-label="Chat history" aria-haspopup="dialog"
+        disabled={!scope.projectId} onclick={() => { historyOpen = true }}>
+        <History size={16} strokeWidth={1.9} aria-hidden="true" />
+      </button>
+      <button type="button" class="ghost sm icon" title="New chat" aria-label="New chat"
+        disabled={!!conversation?.pending || !!conversation?.staging || (!threadId && !entries.length)}
+        onclick={newChat}>
+        <MessageSquarePlus size={16} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button type="button" class="ghost sm icon" title="Close chat" aria-label="Close chat" onclick={onclose}>
         <X size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -654,14 +655,22 @@
   <div class="timeline" bind:this={timeline} role="log" aria-label="Conversation" aria-live="off" tabindex="0"
     onscroll={() => { if (timeline) follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 48 }}>
     <div class="thread">
-      {#if !conversation?.messages.length && !(run && !run.settled)}
-        <div class="empty">
-          <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-          <p>{scopeDocument ? 'Ask about this document' : 'Ask about this vault'}</p>
-          <span>Draft, rewrite, translate or review with AI.</span>
-        </div>
+      {#if !entries.length && !shownRun}
+        {#if loadingChat}
+          <div class="empty"><span>Loading chat…</span></div>
+        {:else}
+          <div class="empty">
+            <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
+            <p>{scopeDocument ? 'Ask about this document' : 'Ask about this vault'}</p>
+            <span>Draft, rewrite, translate or review with AI.</span>
+          </div>
+        {/if}
       {/if}
-      {#each conversation?.messages ?? [] as message}
+      {#if threadMessages?.nextCursor}
+        <button type="button" class="ghost sm earlier" title="Show older messages of this chat"
+          disabled={threadMessages.loadingOlder} onclick={() => void loadEarlier()}>Load earlier</button>
+      {/if}
+      {#each entries as message (message.id)}
         {#if message.role === 'user'}
           <article class="message user" aria-label="You">
             <div class="bubble" title={fullTime(message.at)}>
@@ -677,10 +686,12 @@
             {@render messageActions(message)}
           </article>
         {:else}
+          {@const started = message.runId ? tasksByRun.get(message.runId) ?? [] : []}
           <article class="message assistant" aria-label="Assistant">
-            {@render identity(message.harness, message.model, message.at)}
-            {#if message.activity?.length}
-              <RunActivity items={message.activity} live={false} durations={message.thoughts} />
+            {@render identity(message.harness, modelLabel(message.harness, message.model), message.at, message.origin === 'wake')}
+            {#if message.activity?.length || started.length}
+              <RunActivity items={message.activity ?? []} live={false} subagents={started}
+                durations={message.thoughts ?? (message.runId ? chatThreads.durations[message.runId] : undefined) ?? []} />
             {/if}
             {#if message.files?.length}
               <div class="files">{#each message.files as file}{@render fileLabel(file)}{/each}</div>
@@ -691,13 +702,17 @@
           </article>
         {/if}
       {/each}
-      {#if run && !run.settled}
-        <article class="message assistant" aria-label="Assistant" aria-busy="true">
-          {@render identity(conversation?.harness, conversation?.model, undefined)}
-          <RunActivity items={run.activity} live={!run.text} durations={conversation?.thoughts ?? []} onmeasure={measureThought} />
+      {#if shownRun}
+        <article class="message assistant" aria-label="Assistant" aria-busy={!shownRun.settled}>
+          {@render identity(thread?.harness, modelLabel(thread?.harness, thread?.model), undefined, false)}
+          <RunActivity items={shownRun.activity} live={!shownRun.text && !shownRun.settled} subagents={tasksByRun.get(shownRun.id) ?? []}
+            durations={chatThreads.durations[shownRun.id] ?? []} onmeasure={measureThought} />
           {#if liveText}<div class="reply"><MarkdownContent text={liveText} /></div>{/if}
-          {#if run.connectionError || run.error}<p role="alert" class="error" dir="auto">{run.connectionError || run.error}</p>{/if}
+          {#if shownRun.connectionError || shownRun.error}<p role="alert" class="error" dir="auto">{shownRun.connectionError || shownRun.error}</p>{/if}
         </article>
+      {/if}
+      {#if scopeState?.error || threadMessages?.error}
+        <p role="alert" class="error" dir="auto">{scopeState?.error || threadMessages?.error}</p>
       {/if}
     </div>
   </div>
@@ -756,21 +771,24 @@
       {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       <div class="composer-actions">
         <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
-          disabled={conversation.staging || conversation.pending || !!conversation.runId} onclick={pickFiles}>
+          disabled={busy} onclick={pickFiles}>
           <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
         </button>
         {#if plugins.contextProviders.length}
           <button class="ghost sm icon attach" type="button" aria-label="Add context" title="Add plugin context (@)"
-            aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!conversation.runId}
+            aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
             onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
             <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
         {/if}
         <div class="send-actions">
-          <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!conversation.runId} {onsetup} />
-          <SkillsManager mode={conversation.skillMode ?? 'manual'} selection={conversation.skills ?? []} disabled={conversation.pending || !!conversation.runId}
+          <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!runId} {onsetup} />
+          <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!runId}
             onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
-          {#if run && !run.settled}
+          {#if scope.projectId}
+            <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!runId} onchange={setSubagents} />
+          {/if}
+          {#if run}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
               onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
           {:else}
@@ -783,10 +801,16 @@
       </div>
     </form>
   {/if}
+  {/if}
   </div>
 </section>
 
-{#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined)}
+{#if historyOpen}
+  <ChatHistory {scope} activeThreadId={threadId} onclose={() => { historyOpen = false }}
+    onopen={next => void openThread(next)} onnew={newChat} />
+{/if}
+
+{#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined, woke: boolean)}
   {@const label = model || (harness ? providers.find(item => item.id === harness)?.label : '') || 'Assistant'}
   <div class="identity">
     <span class="avatar" aria-hidden="true">
@@ -794,10 +818,11 @@
     </span>
     <span class="model" dir="auto">{label}</span>
     {#if at}<time datetime={new Date(at).toISOString()} title={fullTime(at)}>{relative(at, now)}</time>{/if}
+    {#if woke}<span class="woke" title="Edzet continued this chat when its sub-agents finished">After sub-agents</span>{/if}
   </div>
 {/snippet}
 
-{#snippet messageActions(message: Message)}
+{#snippet messageActions(message: ChatEntry)}
   {@const actions = plugins.messageActions.filter(action => {
     // A message action's `when` reads the message, not the app visibility context.
     try { return !action.when || action.when({ role: message.role, text: message.text }) } catch { return false }
@@ -965,6 +990,9 @@
     color: var(--muted);
   }
   .model { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .woke { flex: none; color: var(--quiet); }
+  .woke::before { content: '·'; margin-inline-end: 8px; }
+  .earlier { justify-self: center; color: var(--muted); }
   time { flex: none; color: var(--quiet); font-variant-numeric: tabular-nums; }
   time::before { content: '·'; margin-inline-end: 8px; color: var(--quiet); }
 
@@ -998,6 +1026,7 @@
     inline-size: calc(100% - 32px);
     max-inline-size: var(--column);
     justify-self: center;
+    container-type: inline-size;
     display: grid;
     gap: 2px;
     padding: 8px 8px 8px 12px;
@@ -1041,7 +1070,7 @@
   .composer-actions { flex-wrap: wrap; justify-content: space-between; min-inline-size: 0; min-block-size: 32px; gap: 8px; }
   .attach { margin-inline-start: -4px; color: var(--muted); }
   .attach:hover:not(:disabled) { color: var(--ink); }
-  .send-actions { flex: 1 1 auto; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
+  .send-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
   .send {
     flex: none;
     inline-size: 32px;

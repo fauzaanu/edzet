@@ -40,15 +40,22 @@
   import type { Token } from 'marked'
   import { Browser } from '@wailsio/runtime'
   import { onMount, tick, untrack } from 'svelte'
-  import { renderMarkdownWithPlugins, safeMarkdownLink, type MarkdownDirection } from './markdown'
+  import { renderMarkdownWithPlugins, renderRichDocument, richContext, safeMarkdownLink, withRichPlugins, type MarkdownDirection } from './markdown'
+  import RichStyle from './editor/RichStyle.svelte'
   import { hookState } from './plugins/core.svelte'
   import type { BlockMountParams, InlineWidgetEntry } from './plugins/runtime.svelte'
 
-  let { text, direction = 'auto', vaultMedia = false, token, place }: {
+  let { text, direction = 'auto', vaultMedia = false, token, place, layout, rendered, title = '' }: {
     text: string; direction?: MarkdownDirection; vaultMedia?: boolean; token?: Token
+    /** A stored edzet_layout: the whole text renders through docmodel. */
+    layout?: unknown
+    /** docmodel HTML already rendered for this block by the editor. */
+    rendered?: string
+    title?: string
     /** Set for a block of the open document. */
     place?: BlockPlace
   } = $props()
+  const context = $derived(rendered === undefined ? richContext(layout, direction, title) : null)
   // Reading the hook revision and the block renderers rerenders this content
   // when a plugin adds or removes a filter or renderer.
   let html = $derived.by(() => {
@@ -56,6 +63,8 @@
     void plugins.blockRenderers
     live = true
     try {
+      if (rendered !== undefined) return withRichPlugins(rendered, direction, text)
+      if (context) return withRichPlugins(renderRichDocument(text, context), direction, text)
       return renderMarkdownWithPlugins(text, direction, vaultMedia, token)
     } finally {
       live = false
@@ -171,6 +180,7 @@
   })
 </script>
 
-<div class="markdown-content" dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
+{#if context}<RichStyle {context} />{/if}
+<div class="markdown-content" class:ez-rich={rendered !== undefined || !!context} dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
   {@html html}
 </div>

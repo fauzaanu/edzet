@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"edzet/internal/app"
+	"edzet/internal/docmodel"
 	"edzet/internal/model"
 )
 
@@ -50,6 +51,38 @@ func (s *WritingService) UpdateDocument(ctx context.Context, item model.Document
 		return model.Document{}, err
 	}
 	return s.workspace.UpdateDocument(ctx, item, version)
+}
+
+// UpdateDocumentLayout applies a JSON merge patch to a document's layout.
+func (s *WritingService) UpdateDocumentLayout(ctx context.Context, id string, version int, patch map[string]any) (app.DocumentEdit, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DocumentEdit{}, err
+	}
+	return s.workspace.UpdateDocumentLayout(ctx, id, version, patch)
+}
+
+// EditDocumentBlocks applies block operations addressed by block refs.
+func (s *WritingService) EditDocumentBlocks(ctx context.Context, id string, version int, ops []docmodel.EditOp) (app.DocumentEdit, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DocumentEdit{}, err
+	}
+	return s.workspace.EditDocumentBlocks(ctx, id, version, ops)
+}
+
+// GetDocumentBlocks lists a page of a document's blocks with their refs.
+func (s *WritingService) GetDocumentBlocks(ctx context.Context, id string, from, limit int) (app.DocumentBlocks, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DocumentBlocks{}, err
+	}
+	return s.workspace.GetDocumentBlocks(ctx, id, from, limit)
+}
+
+// GetDocumentReport reports a document's formatting problems and outline.
+func (s *WritingService) GetDocumentReport(ctx context.Context, id string) (app.DocumentReport, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DocumentReport{}, err
+	}
+	return s.workspace.GetDocumentReport(ctx, id)
 }
 
 func (s *WritingService) DeleteDocument(ctx context.Context, id string, version int) (model.WorkspaceChangedEvent, error) {

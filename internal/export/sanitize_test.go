@@ -58,3 +58,21 @@ func TestHTMLUsesSanitizedRenderedHTML(t *testing.T) {
 		t.Fatalf("raw markdown block should be bypassed when RenderedHTML is set:\n%s", text)
 	}
 }
+
+func TestSanitizeHTMLKeepsDocmodelMarkup(t *testing.T) {
+	input := `<p class="ez-p ez-style-Quote" id="intro" data-ez-tabs="720tw:end:dot" style="text-align:center;color:#ff0000;background:url(https://x.example/a.png);font-family:'MV Faseyha'">Text <a class="ez-pageref" data-ez-pageref="sec" href="#sec"></a></p>` +
+		`<span style="width:expression(alert(1))">x</span><div style="color:red;behavior:url(x.htc)">y</div><div style="color:\72 ed">z</div>` +
+		`<math display="block"><mfrac><mi>a</mi><mn>2</mn></mfrac></math>`
+	got := SanitizeHTML(input)
+	for _, want := range []string{`class="ez-p ez-style-Quote"`, `id="intro"`, `data-ez-tabs="720tw:end:dot"`, `data-ez-pageref="sec"`,
+		`text-align:center`, `color:#ff0000`, `font-family:&#39;MV Faseyha&#39;`, `<math display="block">`, `<mfrac>`, `<mi>a</mi>`, `style="color:red"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dropped %q:\n%s", want, got)
+		}
+	}
+	for _, bad := range []string{"url(", "expression", "behavior", `\72`} {
+		if strings.Contains(got, bad) {
+			t.Errorf("kept %q:\n%s", bad, got)
+		}
+	}
+}

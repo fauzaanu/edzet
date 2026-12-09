@@ -81,6 +81,8 @@ class Assistant {
   /** What each run was started for, repeated in its lifecycle hooks. */
   private runInfo = new Map<string, Record<string, unknown>>()
   private discardedInlineRuns = new Set<string>()
+  /** Sub-agent runs: followed for their stream only, so they fire no plugin run hooks. */
+  private quietRuns = new Set<string>()
   /** Runs that finished a write tool, and runs that generated an image. */
   private wroteRuns = new Set<string>()
   private imageRuns = new Set<string>()
@@ -229,8 +231,33 @@ class Assistant {
     const id = await ai.StartChat({ ...request, message })
     presence.start(id, 'chat', request.harness, request.scope)
     this.track(id, { kind: 'chat', action: 'chat', harness: request.harness, model: request.model,
-      documentId: request.scope.documentId })
+      documentId: request.scope.documentId, ...(request.threadId && { threadId: request.threadId }) })
     return id
+  }
+
+  /**
+   * Follows a run Edzet started itself, so it streams like one started here:
+   * the turn that continues a chat once its sub-agents finish (`wake`), or a
+   * sub-agent's own run (`subagent`). Both hold and glow the documents they
+   * work on like any chat run. A run already followed is left as it is.
+   */
+  attach(id: string, info: {
+    origin: 'wake' | 'subagent'; harness: string; model: string; threadId: string
+    scope: { projectId: string; documentId: string }
+  }) {
+    if (!id || this.runs[id]) return
+    presence.start(id, 'chat', info.harness, info.scope)
+    if (info.origin === 'subagent') this.quietRuns.add(id)
+    this.track(id, { kind: 'chat', action: 'chat', harness: info.harness, model: info.model,
+      documentId: info.scope.documentId, threadId: info.threadId, origin: info.origin })
+  }
+
+  /** Forgets a run once it has ended, without stopping it. */
+  release(id: string) {
+    const run = this.runs[id]
+    if (!run) return
+    if (run.settled) delete this.runs[id]
+    else this.discardedInlineRuns.add(id)
   }
 
   async startInline(request: InlineRequest) {
@@ -266,7 +293,7 @@ class Assistant {
 
   private track(id: string, info: Record<string, unknown>) {
     this.runInfo.set(id, info)
-    void hooks.doAction('ai:runStart', { runId: id, ...info })
+    if (!this.quietRuns.has(id)) void hooks.doAction('ai:runStart', { runId: id, ...info })
     this.runs[id] = {
       id, sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
       error: '', connectionError: '', stopRequested: false, settled: false,
@@ -340,7 +367,7 @@ class Assistant {
       && (event.toolName?.startsWith('edzet_') || event.toolName === 'image_generation')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
-      if (hooks.hasAction('ai:toolCall')) {
+      if (hooks.hasAction('ai:toolCall') && !this.quietRuns.has(run.id)) {
         void hooks.doAction('ai:toolCall', { runId: run.id, ...this.runInfo.get(run.id), callId: event.callId,
           toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
       }
@@ -406,10 +433,12 @@ class Assistant {
     const info = this.runInfo.get(run.id)
     this.runInfo.delete(run.id)
     const ended = { runId: run.id, ...info, status: run.status, error: run.error }
-    if (info?.kind === 'chat' && run.text && !run.error && run.status !== 'failed' && run.status !== 'cancelled') {
-      void hooks.doAction('ai:chatResponse', { ...ended, text: run.text, sessionId: run.sessionId })
+    if (!this.quietRuns.delete(run.id)) {
+      if (info?.kind === 'chat' && run.text && !run.error && run.status !== 'failed' && run.status !== 'cancelled') {
+        void hooks.doAction('ai:chatResponse', { ...ended, text: run.text, sessionId: run.sessionId })
+      }
+      void hooks.doAction('ai:runEnd', ended)
     }
-    void hooks.doAction('ai:runEnd', ended)
     if (this.discardedInlineRuns.delete(run.id)) delete this.runs[run.id]
   }
 }

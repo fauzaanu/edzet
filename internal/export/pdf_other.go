@@ -23,7 +23,7 @@ import (
 // environment and a bounded timeout; no shell is involved.
 
 const (
-	maxPDFMarkup = 16 << 20
+	maxPDFMarkup = 48 << 20
 	pdfTimeout   = 60 * time.Second
 	// EDZET_PDF_BROWSER names a specific browser executable to use.
 	pdfBrowserEnv = "EDZET_PDF_BROWSER"
@@ -43,6 +43,17 @@ func noBrowserMessage() string {
 	default:
 		return "PDF export needs Google Chrome, Microsoft Edge or Chromium. Install one, or set EDZET_PDF_BROWSER to the browser path, then export again."
 	}
+}
+
+// renderRichPDF lays out fixed pages with the shared paginator, inlined
+// and allowed by its script-src hash.
+func renderRichPDF(ctx context.Context, d Document, headHTML string) ([]byte, []string, error) {
+	markup, warnings, err := richHTML(d, headHTML, modePagedScript)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := renderPDF(ctx, markup)
+	return data, WarningStrings(warnings), err
 }
 
 func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
@@ -104,6 +115,8 @@ func pdfBrowserArgs(profile, output, source string) []string {
 		"--mute-audio",
 		"--hide-scrollbars",
 		"--no-pdf-header-footer",
+		// Lets the paginator finish (fonts, images, two passes) before printing.
+		"--virtual-time-budget=10000",
 		"--user-data-dir=" + profile,
 		"--print-to-pdf=" + output,
 		source,

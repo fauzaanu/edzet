@@ -7,6 +7,12 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as docmodel$0 from "../docmodel/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
 export function CreateDocument(item: model$0.Document): $CancellablePromise<model$0.Document> {
@@ -28,12 +34,33 @@ export function DuplicateDocument(id: string): $CancellablePromise<model$0.Docum
     return $Call.ByID(2242055337, id);
 }
 
+/**
+ * EditDocumentBlocks applies block operations addressed by block refs.
+ */
+export function EditDocumentBlocks(id: string, version: number, ops: docmodel$0.EditOp[] | null): $CancellablePromise<app$0.DocumentEdit> {
+    return $Call.ByID(1671446832, id, version, ops);
+}
+
 export function GetDocument(id: string): $CancellablePromise<model$0.Document> {
     return $Call.ByID(4167612832, id);
 }
 
+/**
+ * GetDocumentBlocks lists a page of a document's blocks with their refs.
+ */
+export function GetDocumentBlocks(id: string, $from: number, limit: number): $CancellablePromise<app$0.DocumentBlocks> {
+    return $Call.ByID(1042127142, id, $from, limit);
+}
+
 export function GetDocumentMeta(docID: string, $namespace: string): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(2371101637, docID, $namespace);
+}
+
+/**
+ * GetDocumentReport reports a document's formatting problems and outline.
+ */
+export function GetDocumentReport(id: string): $CancellablePromise<app$0.DocumentReport> {
+    return $Call.ByID(2290294202, id);
 }
 
 export function GetRevision(id: string): $CancellablePromise<model$0.Revision> {
@@ -85,4 +112,11 @@ export function SetDocumentMeta(docID: string, $namespace: string, data: { [_ in
 
 export function UpdateDocument(item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {
     return $Call.ByID(938147251, item, version);
+}
+
+/**
+ * UpdateDocumentLayout applies a JSON merge patch to a document's layout.
+ */
+export function UpdateDocumentLayout(id: string, version: number, patch: { [_ in string]?: any } | null): $CancellablePromise<app$0.DocumentEdit> {
+    return $Call.ByID(4227310233, id, version, patch);
 }

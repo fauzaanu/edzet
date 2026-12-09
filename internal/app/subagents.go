@@ -1,0 +1,624 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"edzet/internal/ai"
+	"edzet/internal/chat"
+	"edzet/internal/model"
+	"edzet/internal/store"
+)
+
+const (
+	// inlineResultBytes is how much of a result a status reply or the parent's
+	// prompt carries before pointing at the full result.
+	inlineResultBytes = 16 << 10
+	// capabilitiesBudget keeps the capabilities reply under about 10 KB.
+	capabilitiesBudget = 10 << 10
+	cancelSettleWait   = 5 * time.Second
+	recoveredFailure   = "Edzet closed before this sub-agent finished."
+)
+
+// ChildRunner is what the sub-agent runtime needs of the AI runner.
+type ChildRunner interface {
+	ListHarnesses() []ai.Harness
+	ListModels(ctx context.Context, harness string) []ai.Model
+	Start(ai.Request) (string, error)
+	Cancel(id string) error
+	OnTerminal(func(ai.Terminal))
+}
+
+// TaskCaller is the run asking for a sub-agent, as its MCP grant describes it.
+type TaskCaller struct {
+	ThreadID, RunID string
+	Depth           int
+	Delegation      bool
+	ReadOnly        bool
+}
+
+type DelegateRequest struct {
+	Task            string
+	Title           string
+	Role            string
+	Harness         string
+	Model           string
+	Effort          string
+	Mode            string
+	TimeoutMs       int
+	ClientRequestID string
+}
+
+// TaskStatus is what a model reads about a task it started.
+type TaskStatus struct {
+	TaskID        string `json:"taskId"`
+	ChildThreadID string `json:"childThreadId"`
+	Title         string `json:"title"`
+	Role          string `json:"role"`
+	Harness       string `json:"harness"`
+	Model         string `json:"model"`
+	Status        string `json:"status"`
+	WorkState     string `json:"workState"`
+	Summary       string `json:"summary"`
+	// Result is set when the result is handed over: on the first read after
+	// the task settles, and whenever the full result is asked for.
+	Result          string `json:"result,omitempty"`
+	ResultTruncated bool   `json:"resultTruncated"`
+	Error           string `json:"error"`
+	Delivered       bool   `json:"delivered"`
+	Duplicate       bool   `json:"duplicate,omitempty"`
+	CreatedAt       string `json:"createdAt"`
+	FinishedAt      string `json:"finishedAt,omitempty"`
+}
+
+type TaskCancel struct {
+	TaskID    string `json:"taskId"`
+	Status    string `json:"status"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+type CapabilityModel struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Image   bool     `json:"image,omitempty"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+type CapabilityHarness struct {
+	ID        string            `json:"id"`
+	Label     string            `json:"label"`
+	Available bool              `json:"available"`
+	Image     bool              `json:"image"`
+	Source    string            `json:"source"`
+	Models    []CapabilityModel `json:"models"`
+}
+
+type CapabilityLimits struct {
+	MaxDepth              int `json:"maxDepth"`
+	MaxConcurrentChildren int `json:"maxConcurrentChildren"`
+	MaxChildrenPerRoot    int `json:"maxChildrenPerRoot"`
+	MaxTaskBytes          int `json:"maxTaskBytes"`
+	MaxWaitMs             int `json:"maxWaitMs"`
+}
+
+type Capabilities struct {
+	Harnesses []CapabilityHarness `json:"harnesses"`
+	Limits    CapabilityLimits    `json:"limits"`
+	Roles     []string            `json:"roles"`
+	// Omitted counts the models left out to keep the reply small.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// Subagents starts and tracks the child runs a chat delegates to. A child is
+// an ordinary run on any available harness, recorded as a sub-agent thread of
+// the chat that started it.
+type Subagents struct {
+	chats  *Chats
+	runner ChildRunner
+	emit   func(chat.SubagentChanged)
+	// prepare builds a child's run: its prompt, folder and image writers.
+	prepare func(ctx context.Context, parent chat.Thread, role, task string, harness ai.Harness) (ai.Request, error)
+	// onSettled tells the chat service that a task of a thread has a result
+	// its parent has not seen.
+	onSettled func(parentThreadID string)
+
+	// mu guards the maps and orders a task's start against its end.
+	mu      sync.Mutex
+	byRun   map[string]string
+	settled map[string]chan struct{}
+	waiting map[string]int
+}
+
+// NewSubagents wires the runtime to the runner. emit may be nil.
+func NewSubagents(chats *Chats, runner ChildRunner, emit func(chat.SubagentChanged)) *Subagents {
+	s := &Subagents{chats: chats, runner: runner, emit: emit, byRun: map[string]string{},
+		settled: map[string]chan struct{}{}, waiting: map[string]int{}}
+	runner.OnTerminal(s.settle)
+	chats.beforeDelete = s.stopThread
+	return s
+}
+
+func (s *Subagents) store() *store.Store { return s.chats.store() }
+
+func (s *Subagents) notify(task chat.Subagent) {
+	if s.emit != nil {
+		s.emit(chat.SubagentChanged{Subagent: task, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	}
+}
+
+// Recover settles the tasks a previous session left live. No run survives a
+// restart, so it runs once at startup, before any run starts.
+func (s *Subagents) Recover(ctx context.Context) (int, error) {
+	return s.store().FailLiveChatSubagents(ctx, recoveredFailure)
+}
+
+// parent checks that the caller is a chat run allowed to manage sub-agents.
+func (s *Subagents) parent(ctx context.Context, caller TaskCaller) (chat.Thread, error) {
+	depthLimit := chat.Refuse(model.ErrValidation, chat.ReasonDepthLimit, "a sub-agent cannot start or manage other sub-agents")
+	if caller.Depth >= chat.MaxDepth {
+		return chat.Thread{}, depthLimit
+	}
+	notEnabled := chat.Refuse(model.ErrValidation, chat.ReasonNotEnabled, "sub-agents are not on for this run")
+	if !caller.Delegation || caller.ThreadID == "" {
+		return chat.Thread{}, notEnabled
+	}
+	thread, err := s.chats.GetThread(ctx, caller.ThreadID)
+	if err != nil {
+		return chat.Thread{}, err
+	}
+	if thread.Relation != chat.RelationChat || thread.Depth >= chat.MaxDepth {
+		return chat.Thread{}, depthLimit
+	}
+	if !thread.SubagentsOn {
+		return chat.Thread{}, notEnabled
+	}
+	return thread, nil
+}
+
+// owned loads a task the caller's thread started.
+func (s *Subagents) owned(ctx context.Context, caller TaskCaller, taskID string) (chat.Subagent, error) {
+	if _, err := s.parent(ctx, caller); err != nil {
+		return chat.Subagent{}, err
+	}
+	task, err := s.store().GetChatSubagent(ctx, taskID)
+	if errors.Is(err, model.ErrNotFound) || (err == nil && task.ParentThreadID != caller.ThreadID) {
+		return chat.Subagent{}, chat.Refuse(model.ErrNotFound, chat.ReasonTaskNotFound, "this chat has no sub-agent task "+taskID)
+	}
+	return task, err
+}
+
+// reply describes a task to the model. A settled result is included when it
+// is being handed over or asked for in full.
+func reply(task chat.Subagent, hand, full bool) TaskStatus {
+	status := TaskStatus{TaskID: task.TaskID, ChildThreadID: task.ChildThreadID, Title: task.Title, Role: task.Role, Harness: task.Harness,
+		Model: task.Model, Status: task.Status, WorkState: task.WorkState, Summary: task.Summary, ResultTruncated: task.ResultTruncated,
+		Error: task.Error, Delivered: task.Delivered, CreatedAt: task.CreatedAt, FinishedAt: task.FinishedAt}
+	if task.Live() || !(hand || full) {
+		return status
+	}
+	status.Result = task.Result
+	if !full {
+		var clipped bool
+		status.Result, clipped = chat.Clip(task.Result, inlineResultBytes)
+		status.ResultTruncated = status.ResultTruncated || clipped
+	}
+	status.Delivered = true
+	return status
+}
+
+// Delegate starts one child run for a chat. In wait mode it blocks until the
+// child settles or the timeout passes. A timeout never cancels the child.
+func (s *Subagents) Delegate(ctx context.Context, caller TaskCaller, req DelegateRequest) (TaskStatus, error) {
+	parent, err := s.parent(ctx, caller)
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	if caller.ReadOnly {
+		return TaskStatus{}, chat.Refuse(model.ErrValidation, chat.ReasonReadOnly, "a read-only run cannot start sub-agents")
+	}
+	cleaned, err := chat.CleanTask(chat.Task{Text: req.Task, Title: req.Title, Role: req.Role, Mode: req.Mode,
+		ClientRequestID: req.ClientRequestID, TimeoutMs: req.TimeoutMs})
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	// A repeated request is answered before anything is checked or built.
+	if cleaned.ClientRequestID != "" {
+		if existing, found, err := s.store().ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID); err != nil {
+			return TaskStatus{}, err
+		} else if found {
+			status := reply(existing, false, false)
+			status.Duplicate = true
+			return status, nil
+		}
+	}
+	run, err := s.target(ctx, parent, cleaned, req)
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	task, duplicate, err := s.start(ctx, caller, parent, cleaned, run)
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	if duplicate {
+		status := reply(task, false, false)
+		status.Duplicate = true
+		return status, nil
+	}
+	s.notify(task)
+	if cleaned.Mode != chat.ModeWait {
+		return reply(task, false, false), nil
+	}
+	return s.await(ctx, task.TaskID, time.Duration(cleaned.TimeoutMs)*time.Millisecond)
+}
+
+// target resolves the harness and model of a child and builds its run. An
+// omitted target is the parent chat's own harness and model.
+func (s *Subagents) target(ctx context.Context, parent chat.Thread, cleaned chat.Task, req DelegateRequest) (ai.Request, error) {
+	harnessID := strings.TrimSpace(req.Harness)
+	modelID := strings.TrimSpace(req.Model)
+	if harnessID == "" {
+		harnessID = parent.Harness
+		if modelID == "" {
+			modelID = parent.Model
+		}
+	}
+	if !chat.ValidHarness(harnessID) || !ai.ValidEffort(req.Effort) || len(modelID) > 200 {
+		return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonModelInvalid, "invalid target harness, model or effort")
+	}
+	var harness ai.Harness
+	for _, item := range s.runner.ListHarnesses() {
+		if item.ID == harnessID {
+			harness = item
+		}
+	}
+	if !harness.Available {
+		return ai.Request{}, chat.Refuse(model.ErrUnavailable, chat.ReasonProviderUnavailable,
+			"AI provider "+harnessID+" is not available; list the providers with edzet_orchestrator_capabilities")
+	}
+	if s.prepare == nil {
+		return ai.Request{}, chat.Refuse(model.ErrUnavailable, chat.ReasonProviderUnavailable, "sub-agents are not available")
+	}
+	run, err := s.prepare(ctx, parent, cleaned.Role, cleaned.Text, harness)
+	if err != nil {
+		return ai.Request{}, err
+	}
+	run.Harness, run.Model, run.Effort = harnessID, modelID, req.Effort
+	run.Depth, run.Delegation, run.SessionID, run.History = 1, false, "", nil
+
+	return run, nil
+}
+
+// start records the task and its child thread, and starts the child run. The
+// lock is held across the start so the run cannot end before it is recorded.
+func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Thread, cleaned chat.Task, run ai.Request) (chat.Subagent, bool, error) {
+	harnessID, modelID, effort := run.Harness, run.Model, run.Effort
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cleaned.ClientRequestID != "" {
+		if existing, found, err := s.store().ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID); err != nil || found {
+			return existing, found, err
+		}
+	}
+	live, total, err := s.store().CountChatSubagents(ctx, parent.ID)
+	if err != nil {
+		return chat.Subagent{}, false, err
+	}
+	if live >= chat.MaxConcurrentChildren {
+		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+	}
+	if total >= chat.MaxChildrenPerRoot {
+		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+	}
+
+	var task chat.Subagent
+	var child chat.Thread
+	err = s.store().Atomic(ctx, func(tx *store.Store) error {
+		var err error
+		child, err = tx.CreateChatThread(ctx, chat.Thread{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID, ParentThreadID: parent.ID,
+			Title: cleaned.Title, SkillMode: ai.SkillModeManual, SkillNames: &[]string{}, Harness: harnessID, Model: modelID, Effort: effort})
+		if err != nil {
+			return err
+		}
+		task, err = tx.CreateChatSubagent(ctx, chat.Subagent{ParentThreadID: parent.ID, ChildThreadID: child.ID, ParentRunID: caller.RunID,
+			ClientRequestID: cleaned.ClientRequestID, Role: cleaned.Role, Mode: cleaned.Mode, Title: cleaned.Title, Task: cleaned.Text,
+			Harness: harnessID, Model: modelID, Effort: effort})
+		return err
+	})
+	if err != nil {
+		return chat.Subagent{}, false, err
+	}
+	s.chats.changed(child, "created", "")
+	run.ThreadID = child.ID
+	runID, err := s.runner.Start(run)
+	if err != nil {
+		message, _ := chat.Clip(err.Error(), chat.MaxSummaryBytes)
+		if _, finishErr := s.store().FinishChatSubagent(ctx, task.TaskID, chat.StatusFailed, "", false, message, true); finishErr == nil {
+			if failed, getErr := s.store().GetChatSubagent(ctx, task.TaskID); getErr == nil {
+				s.notify(failed)
+			}
+		}
+		reason, code := chat.ReasonProviderUnavailable, model.ErrUnavailable
+		if errors.Is(err, model.ErrValidation) {
+			reason, code = chat.ReasonModelInvalid, model.ErrValidation
+		}
+		return chat.Subagent{}, false, chat.Refuse(code, reason, "the sub-agent did not start: "+message)
+	}
+	if err := s.store().StartChatSubagent(ctx, task.TaskID, runID); err != nil {
+		_ = s.runner.Cancel(runID)
+		return chat.Subagent{}, false, err
+	}
+	s.byRun[runID] = task.TaskID
+	s.settled[task.TaskID] = make(chan struct{})
+	if cleaned.Mode == chat.ModeWait {
+		s.waiting[task.TaskID]++
+	}
+	_ = s.chats.appendMessages(ctx, child.ID, runID, chat.Message{Role: "user", Text: cleaned.Text, RunID: runID})
+	task, err = s.store().GetChatSubagent(ctx, task.TaskID)
+	return task, false, err
+}
+
+// await blocks a wait-mode call. The caller was counted as waiting when the
+// task started, so a result that arrives meanwhile is handed to it and not to
+// a wake-up of the parent.
+func (s *Subagents) await(ctx context.Context, taskID string, timeout time.Duration) (TaskStatus, error) {
+	s.mu.Lock()
+	done := s.settled[taskID]
+	s.mu.Unlock()
+	// Reply before the transport gives up on the call.
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline)-2*time.Second)
+	}
+	if done != nil && timeout > 0 {
+		timer := time.NewTimer(timeout)
+		select {
+		case <-done:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+	}
+	// The request may have ended; the task still has to be accounted for.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	if s.waiting[taskID]--; s.waiting[taskID] <= 0 {
+		delete(s.waiting, taskID)
+	}
+	task, err := s.store().GetChatSubagent(ctx, taskID)
+	s.mu.Unlock()
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	if !task.Live() && !task.Delivered {
+		if _, err := s.store().MarkChatSubagentsDelivered(ctx, taskID); err != nil {
+			return TaskStatus{}, err
+		}
+		task.Delivered = true
+		s.notify(task)
+	}
+	return reply(task, true, false), nil
+}
+
+// settle records the end of a child run. It is the runner's terminal observer.
+func (s *Subagents) settle(ended ai.Terminal) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	taskID, ok := s.byRun[ended.Run.RunID]
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.byRun, ended.Run.RunID)
+	done := s.settled[taskID]
+	delete(s.settled, taskID)
+	task, err := s.store().GetChatSubagent(ctx, taskID)
+	delivered := false
+	if err == nil {
+		result, truncated := chat.Clip(ended.Run.Text, chat.MaxResultBytes)
+		failure := ""
+		if ended.Run.Status == chat.StatusFailed {
+			failure, _ = chat.Clip(activityRedactor(ended.Error), chat.MaxSummaryBytes)
+		}
+		// A caller blocked in wait mode takes the result itself, and an agent
+		// that cancelled its own task already knows.
+		delivered = s.waiting[taskID] > 0 || task.CancelledBy == chat.CancelledByAgent
+		_, err = s.store().FinishChatSubagent(ctx, taskID, ended.Run.Status, result, truncated, failure, delivered)
+	}
+	if done != nil {
+		close(done)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		// The chat was deleted while its sub-agent ran.
+		return
+	}
+	_ = s.chats.appendMessages(ctx, task.ChildThreadID, ended.Run.RunID, replyMessage(ended, task.Model, task.Effort, ""))
+	if task, err = s.store().GetChatSubagent(ctx, taskID); err != nil {
+		return
+	}
+	s.notify(task)
+	if !task.Delivered && s.onSettled != nil {
+		s.onSettled(task.ParentThreadID)
+	}
+}
+
+// Status reports a task to the chat that started it. Reading a settled result
+// marks it delivered, so the parent is not woken for it again.
+func (s *Subagents) Status(ctx context.Context, caller TaskCaller, taskID string, full bool) (TaskStatus, error) {
+	task, err := s.owned(ctx, caller, taskID)
+	if err != nil {
+		return TaskStatus{}, err
+	}
+	hand := !task.Live() && !task.Delivered
+	if hand {
+		if _, err := s.store().MarkChatSubagentsDelivered(ctx, taskID); err != nil {
+			return TaskStatus{}, err
+		}
+		delivered := task
+		delivered.Delivered = true
+		s.notify(delivered)
+	}
+	return reply(task, hand, full), nil
+}
+
+// Cancel stops a task for the chat that started it.
+func (s *Subagents) Cancel(ctx context.Context, caller TaskCaller, taskID string) (TaskCancel, error) {
+	task, err := s.owned(ctx, caller, taskID)
+	if err != nil {
+		return TaskCancel{}, err
+	}
+	if caller.ReadOnly {
+		return TaskCancel{}, chat.Refuse(model.ErrValidation, chat.ReasonReadOnly, "a read-only run cannot cancel sub-agents")
+	}
+	task, err = s.cancel(ctx, task, chat.CancelledByAgent)
+	return TaskCancel{TaskID: task.TaskID, Status: task.Status, Cancelled: task.Status == chat.StatusCancelled && task.CancelledBy != ""}, err
+}
+
+// CancelByUser stops a task from the desktop. The parent chat is not woken
+// for a task its user cancelled.
+func (s *Subagents) CancelByUser(ctx context.Context, taskID string) (chat.Subagent, error) {
+	task, err := s.store().GetChatSubagent(ctx, taskID)
+	if err != nil {
+		return task, err
+	}
+	return s.cancel(ctx, task, chat.CancelledByUser)
+}
+
+func (s *Subagents) cancel(ctx context.Context, task chat.Subagent, by string) (chat.Subagent, error) {
+	if !task.Live() {
+		return task, nil
+	}
+	s.mu.Lock()
+	done := s.settled[task.TaskID]
+	s.mu.Unlock()
+	if done == nil || task.ChildRunID == "" {
+		return task, chat.Refuse(model.ErrValidation, chat.ReasonNotCancellable, "the task has no run to interrupt")
+	}
+	if err := s.store().SetChatSubagentCancelledBy(ctx, task.TaskID, by); err != nil {
+		return task, err
+	}
+	if err := s.runner.Cancel(task.ChildRunID); err != nil {
+		return task, chat.Refuse(model.ErrValidation, chat.ReasonNotCancellable, "the task has no run to interrupt")
+	}
+	timer := time.NewTimer(cancelSettleWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return s.store().GetChatSubagent(context.WithoutCancel(ctx), task.TaskID)
+}
+
+// stopThread cancels the live sub-agents of a chat that is being deleted.
+func (s *Subagents) stopThread(ctx context.Context, threadID string) {
+	tasks, err := s.store().ListChatSubagents(ctx, threadID)
+	if err != nil {
+		return
+	}
+	for _, task := range tasks {
+		if task.Live() && task.ChildRunID != "" {
+			_ = s.store().SetChatSubagentCancelledBy(ctx, task.TaskID, chat.CancelledByUser)
+			_ = s.runner.Cancel(task.ChildRunID)
+		}
+	}
+}
+
+// List returns the tasks a thread started, oldest first.
+func (s *Subagents) List(ctx context.Context, parentThreadID string) ([]chat.Subagent, error) {
+	if _, err := s.chats.GetThread(ctx, parentThreadID); err != nil {
+		return nil, err
+	}
+	return s.store().ListChatSubagents(ctx, parentThreadID)
+}
+
+func (s *Subagents) Get(ctx context.Context, taskID string) (chat.Subagent, error) {
+	return s.store().GetChatSubagent(ctx, taskID)
+}
+
+// pending lists the settled tasks whose results a thread has not been given.
+func (s *Subagents) pending(ctx context.Context, threadID string) ([]chat.Subagent, error) {
+	return s.store().PendingChatSubagents(ctx, threadID)
+}
+
+// delivered records that a turn of the parent carried the results.
+func (s *Subagents) delivered(ctx context.Context, tasks []chat.Subagent) {
+	ids := make([]string, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.TaskID
+	}
+	if _, err := s.store().MarkChatSubagentsDelivered(ctx, ids...); err != nil {
+		return
+	}
+	for _, task := range tasks {
+		task.Delivered = true
+		s.notify(task)
+	}
+}
+
+// Capabilities lists the harnesses and models a chat can delegate to, with the
+// limits. search filters by harness or model name or id.
+func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search string) (Capabilities, error) {
+	if _, err := s.parent(ctx, caller); err != nil {
+		return Capabilities{}, err
+	}
+	search, err := chat.CleanQuery(search)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	needle := strings.ToLower(search)
+	matches := func(values ...string) bool {
+		for _, value := range values {
+			if strings.Contains(strings.ToLower(value), needle) {
+				return true
+			}
+		}
+		return false
+	}
+	result := Capabilities{Harnesses: []CapabilityHarness{}, Roles: chat.Roles, Limits: CapabilityLimits{MaxDepth: chat.MaxDepth,
+		MaxConcurrentChildren: chat.MaxConcurrentChildren, MaxChildrenPerRoot: chat.MaxChildrenPerRoot,
+		MaxTaskBytes: chat.MaxTaskBytes, MaxWaitMs: chat.MaxWaitMs}}
+	for _, harness := range s.runner.ListHarnesses() {
+		item := CapabilityHarness{ID: harness.ID, Label: harness.Label, Available: harness.Available, Image: harness.Image,
+			Source: harness.Source, Models: []CapabilityModel{}}
+		if item.Source == "" {
+			item.Source = "builtin"
+		}
+		whole := matches(harness.ID, harness.Label, harness.Name)
+		if harness.Available {
+			for _, m := range s.runner.ListModels(ctx, harness.ID) {
+				if whole || matches(m.ID, m.Label) {
+					item.Models = append(item.Models, CapabilityModel{ID: m.ID, Label: m.Label, Image: m.Image || m.ImageOnly, Efforts: m.Efforts})
+				}
+			}
+		}
+		if whole || len(item.Models) > 0 {
+			result.Harnesses = append(result.Harnesses, item)
+		}
+	}
+	// Trim the longest model lists until the reply fits.
+	for {
+		data, err := json.Marshal(result)
+		if err != nil || len(data) <= capabilitiesBudget {
+			return result, err
+		}
+		longest := 0
+		for i := range result.Harnesses {
+			if len(result.Harnesses[i].Models) > len(result.Harnesses[longest].Models) {
+				longest = i
+			}
+		}
+		models := result.Harnesses[longest].Models
+		if len(models) == 0 {
+			return result, nil
+		}
+		drop := max(1, len(models)/4)
+		result.Harnesses[longest].Models = models[:len(models)-drop]
+		result.Omitted += drop
+	}
+}

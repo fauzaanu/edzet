@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"edzet/internal/export"
@@ -197,6 +198,9 @@ func (s *Exports) exportWith(ctx context.Context, request model.ExportRequest, c
 	if document.Media != nil {
 		defer document.Media.Close()
 	}
+	if err := exportKindAllowed(document.Kind, request.Format); err != nil {
+		return model.ExportResult{}, err
+	}
 	if strings.TrimSpace(overrides.RenderedHTML) != "" {
 		document.RenderedHTML = overrides.RenderedHTML
 	}
@@ -216,10 +220,11 @@ func (s *Exports) exportWith(ctx context.Context, request model.ExportRequest, c
 			return model.ExportResult{}, invalid("selected filename must use extension %s", format.Extension)
 		}
 	}
-	data, err := export.RenderWithHead(ctx, document, request.Format, overrides.HeadHTML)
+	data, warnings, err := export.RenderWithWarnings(ctx, document, request.Format, overrides.HeadHTML)
 	if err != nil {
 		return model.ExportResult{}, err
 	}
+	result.Warnings = warnings
 	switch {
 	case selected:
 		err = writeSelectedExport(destination, data)
@@ -260,7 +265,7 @@ func (s *Exports) PreviewHTML(ctx context.Context, id string, overrideCSS *strin
 		defer document.Media.Close()
 	}
 	s.applyDesign(&document, overrideCSS)
-	markup, err := export.HTML(document)
+	markup, _, err := export.RenderWithWarnings(ctx, document, model.ExportHTML, "")
 	return string(markup), err
 }
 
@@ -273,7 +278,7 @@ func (s *Exports) PrintDocument(ctx context.Context, id string) (bool, error) {
 		defer document.Media.Close()
 	}
 	document.HTMLCSS = nil
-	markup, err := export.HTML(document)
+	markup, _, err := export.RenderWithWarnings(ctx, document, model.ExportHTML, "")
 	if err != nil {
 		return false, err
 	}
@@ -302,9 +307,11 @@ func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *s
 	}
 	document := export.FromSnapshot(snapshot)
 	document.Typography = export.Typography{
-		Dhivehi: readFontSetting(ctx, w, model.SettingDhivehiFontFamily),
-		English: readFontSetting(ctx, w, model.SettingEnglishFontFamily),
+		Dhivehi:    readFontSetting(ctx, w, model.SettingDhivehiFontFamily),
+		English:    readFontSetting(ctx, w, model.SettingEnglishFontFamily),
+		LineHeight: readNumberSetting(ctx, w, model.SettingLineHeight),
 	}
+	document.Date = time.Now().Format("2006-01-02")
 	if w.opened != "" {
 		item, err := w.store.GetDocument(ctx, id)
 		if err != nil {
@@ -317,6 +324,37 @@ func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *s
 		}
 	}
 	return document, nil
+}
+
+// exportKindAllowed keeps decks and spreadsheets on their own export tools:
+// the document engines would flatten them into one long page. Presentations
+// still export as Markdown and HTML here, which export_presentation uses.
+func exportKindAllowed(kind model.DocumentKind, format model.ExportFormat) error {
+	switch kind {
+	case model.DocumentSpreadsheet:
+		switch format {
+		case model.ExportMarkdown, model.ExportHTML, model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF, model.ExportPPTX:
+			return &model.Error{Code: model.ErrValidation, Message: "Spreadsheets export as XLSX, CSV or TSV. Use edzet_export_spreadsheet."}
+		}
+	case model.DocumentPresentation:
+		switch format {
+		case model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF:
+			return &model.Error{Code: model.ErrValidation, Message: "Presentations export as PowerPoint, Markdown or HTML. Use edzet_export_presentation."}
+		}
+	}
+	return nil
+}
+
+func readNumberSetting(ctx context.Context, w *Workspace, key model.SettingKey) float64 {
+	setting, err := w.store.GetSetting(ctx, key)
+	if err != nil {
+		return 0
+	}
+	var n float64
+	if err := json.Unmarshal(setting.Value, &n); err != nil || n < 0.5 || n > 5 {
+		return 0
+	}
+	return n
 }
 
 func readFontSetting(ctx context.Context, w *Workspace, key model.SettingKey) string {

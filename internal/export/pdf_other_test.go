@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,5 +77,12 @@ done
 		if !strings.Contains(string(args), want) {
 			t.Fatalf("browser args missing %q:\n%s", want, args)
 		}
+	}
+}
+
+func TestPDFBrowserArgsGiveThePaginatorTime(t *testing.T) {
+	args := pdfBrowserArgs("/p", "/o.pdf", "file:///s.html")
+	if !slices.Contains(args, "--virtual-time-budget=10000") || args[len(args)-1] != "file:///s.html" {
+		t.Fatalf("args = %v", args)
 	}
 }

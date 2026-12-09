@@ -819,6 +819,11 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .markdown-content th:last-child { border-start-end-radius: 6px; border-end-end-radius: 6px; }
 .markdown-content tbody td { border-block-end: 1px solid var(--line); }
 .markdown-content tbody tr:hover { background: var(--hover); }
+/* Rich documents style their own tables (borders, merges, shading). */
+.markdown-content.ez-rich .ez-table { border-collapse: collapse; }
+.markdown-content.ez-rich .ez-table :is(th, td) { border-radius: 0; color: inherit; }
+.markdown-content.ez-rich .ez-table:not(.ez-borders-none) :is(th, td) { border: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.markdown-content.ez-rich .ez-table tbody tr:hover { background: transparent; }
 
 .markdown-media { margin: .8em 0; }
 .markdown-content :is(img, video, audio) { max-inline-size: 100%; border-radius: 8px; vertical-align: middle; }

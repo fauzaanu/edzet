@@ -129,8 +129,16 @@ type Document struct {
 	Body         string            `json:"body"`
 	HTMLCSS      *string           `json:"htmlCss,omitempty"`
 	Direction    DocumentDirection `json:"direction,omitempty"`
-	StyleID      *string           `json:"styleId"`
-	Position     int               `json:"position"`
+	// Layout is the edzet_layout frontmatter: page setup, named styles,
+	// bands and the body dialect (internal/docmodel). Nil means no layout
+	// (dialect 1). On update, nil keeps the saved layout and an empty map
+	// removes it.
+	Layout map[string]any `json:"layout,omitempty"`
+	// Preset names a built-in layout preset for a new document. Only
+	// creating a document reads it; it is never stored.
+	Preset   string  `json:"preset,omitempty"`
+	StyleID  *string `json:"styleId"`
+	Position int     `json:"position"`
 }
 
 // LetterMetadata, StoryOutline and Section are legacy details kept inside
@@ -172,6 +180,7 @@ type DocumentSnapshot struct {
 	Body           string            `json:"body"`
 	HTMLCSS        *string           `json:"htmlCss,omitempty"`
 	Direction      DocumentDirection `json:"direction,omitempty"`
+	Layout         map[string]any    `json:"layout,omitempty"`
 	StyleID        *string           `json:"styleId,omitempty"`
 	Letter         *LetterMetadata   `json:"letter,omitempty"`
 	Outline        *StoryOutline     `json:"outline,omitempty"`
@@ -222,4 +231,37 @@ type MediaItem struct {
 	ModifiedAt  string   `json:"modifiedAt"`
 	DocumentIDs []string `json:"documentIds"`
 	Orphan      bool     `json:"orphan"`
+}
+
+// LayoutJSON encodes a document layout as compact JSON with sorted keys, or
+// nil when there is none.
+func LayoutJSON(layout map[string]any) json.RawMessage {
+	if len(layout) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(layout)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// LayoutFromJSON decodes layout JSON. Empty input and JSON null give nil; any
+// other value must be a JSON object.
+func LayoutFromJSON(raw json.RawMessage) (map[string]any, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, nil
+	}
+	layout, ok := value.(map[string]any)
+	if !ok {
+		return nil, &Error{Code: ErrValidation, Message: "layout must be a JSON object"}
+	}
+	return layout, nil
 }

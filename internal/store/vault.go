@@ -11,7 +11,7 @@ import (
 
 type VaultEntry struct {
 	ID, ProjectID, Path, Key, Hash, Direction string
-	Directory, HTMLCSSIndexed                 bool
+	Directory, HTMLCSSIndexed, LayoutIndexed  bool
 }
 
 func (s *Store) VaultRoots(ctx context.Context) (map[string]string, error) {
@@ -51,9 +51,9 @@ func (s *Store) RemoveVaultRoot(ctx context.Context, id string) error {
 func (s *Store) VaultEntries(ctx context.Context, project string) ([]VaultEntry, error) {
 	return list(ctx, s.reader(), func(row scanner) (VaultEntry, error) {
 		var e VaultEntry
-		err := row.Scan(&e.ID, &e.ProjectID, &e.Path, &e.Directory, &e.Key, &e.Hash, &e.HTMLCSSIndexed, &e.Direction)
+		err := row.Scan(&e.ID, &e.ProjectID, &e.Path, &e.Directory, &e.Key, &e.Hash, &e.HTMLCSSIndexed, &e.Direction, &e.LayoutIndexed)
 		return e, err
-	}, `SELECT e.id, e.project_id, e.path, e.directory, e.file_key, e.hash, d.html_css IS NOT NULL, COALESCE(d.direction, 'auto')
+	}, `SELECT e.id, e.project_id, e.path, e.directory, e.file_key, e.hash, d.html_css IS NOT NULL, COALESCE(d.direction, 'auto'), d.layout IS NOT NULL
 		FROM vault_entries e LEFT JOIN documents d ON d.id = e.id AND e.directory = 0
 		WHERE e.project_id = ? ORDER BY e.path`, project)
 }
@@ -147,13 +147,14 @@ func (s *Store) ImportVaultDocument(ctx context.Context, d model.Document, prefe
 		direction = model.DirectionAuto
 	}
 	d.Direction = direction
+	layout := d.Layout
 	_, err := s.tx.ExecContext(ctx, `INSERT INTO documents
-		(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css, direction)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)
+		(id, project_id, folder_id, kind, title, body, style_id, position, version, created_at, updated_at, custom_type_id, html_css, direction, layout)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?, ?)
 		ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id, kind=excluded.kind, title=excluded.title,
 		body=excluded.body, style_id=excluded.style_id, custom_type_id=excluded.custom_type_id, html_css=excluded.html_css,
-		direction=excluded.direction, version=documents.version+1, created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL`,
-		d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction)
+		direction=excluded.direction, layout=excluded.layout, version=documents.version+1, created_at=excluded.created_at, updated_at=excluded.updated_at, deleted_at=NULL`,
+		d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.StyleID, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout))
 	if err != nil {
 		return model.Document{}, err
 	}

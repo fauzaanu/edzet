@@ -1,0 +1,190 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte'
+  import type { Layout } from '../docmodel/layout'
+  import { borderCSS, canonicalLength, parseBorder, parseColor, parseLengthText } from '../docmodel/values'
+
+  interface BandSlots { start?: string; center?: string; end?: string; rule?: boolean }
+  interface WatermarkView { text?: string; color?: string; opacity?: number; angle?: number; size?: string }
+
+  let { layout = null, hasPageSetup, direction, title = '', headerSlots = null, footerSlots = null, watermark = null, onOpenSetup, children }: {
+    layout?: Layout | null
+    hasPageSetup: boolean
+    direction?: 'rtl' | 'ltr'
+    title?: string
+    headerSlots?: BandSlots | null
+    footerSlots?: BandSlots | null
+    watermark?: WatermarkView | null
+    onOpenSetup?: (tab: 'page' | 'header') => void
+    children: Snippet
+  } = $props()
+
+  /** Twips to CSS pixels (1in = 1440 twips = 96px). */
+  const px = (twips: number | undefined) => (twips ?? 0) / 15
+
+  let available = $state(0)
+  const page = $derived(hasPageSetup ? layout?.page ?? null : null)
+  const pageWidth = $derived(px(page?.width) || 794)
+  // Narrow windows shrink the sheet and its margins together; text keeps its size.
+  const scale = $derived(available > 0 ? Math.min(1, available / pageWidth) : 1)
+  const side = (twips: number | undefined) => `${Math.round(px(twips) * scale * 100) / 100}px`
+
+  const frame = $derived.by(() => {
+    const border = page?.border
+    const line = border ? parseBorder(border.line) : null
+    if (!border || !line || line.none) return null
+    return { line: borderCSS(line), offset: side(border.offset ?? 0) }
+  })
+
+  const mark = $derived.by(() => {
+    const text = watermark?.text?.trim()
+    if (!text) return null
+    const length = watermark?.size ? parseLengthText(watermark.size) ?? canonicalLength(watermark.size) : null
+    const size = length && length.unit === 'tw' ? px(length.v) : 128
+    return {
+      text,
+      color: (watermark?.color && parseColor(watermark.color)) || '#888888',
+      opacity: Math.min(1, Math.max(0, watermark?.opacity ?? 0.15)),
+      angle: Math.min(90, Math.max(-90, watermark?.angle ?? -35)),
+      size: `${Math.round(size * scale)}px`,
+    }
+  })
+
+  /** Fields the preview can fill in; the rest stay as written. */
+  function preview(text: string | undefined): string {
+    return (text ?? '').replaceAll('{title}', title).replaceAll('{pages}', '1').replaceAll('{page}', '1')
+  }
+  const filled = (slots: BandSlots | null) => !!(slots && (slots.start || slots.center || slots.end))
+</script>
+
+{#snippet band(kind: 'header' | 'footer', slots: BandSlots | null)}
+  <button type="button" class="band {kind}" class:rule={slots?.rule} class:empty={!filled(slots)}
+    style:min-block-size={side(kind === 'header' ? page?.margins.top : page?.margins.bottom)}
+    style:padding-block-start={kind === 'header' ? side(page?.margins.header) : undefined}
+    style:padding-block-end={kind === 'footer' ? side(page?.margins.footer) : undefined}
+    aria-label={kind === 'header' ? 'Edit header' : 'Edit footer'}
+    title={kind === 'header' ? 'Edit header' : 'Edit footer'}
+    onclick={() => onOpenSetup?.('header')}>
+    {#if filled(slots)}
+      <span class="slots" dir={direction}>
+        <span class="slot start" dir="auto">{preview(slots?.start)}</span>
+        <span class="slot center" dir="auto">{preview(slots?.center)}</span>
+        <span class="slot end" dir="auto">{preview(slots?.end)}</span>
+      </span>
+    {:else}
+      <span class="hint" dir="ltr">{kind === 'header' ? 'Header' : 'Footer'}</span>
+    {/if}
+  </button>
+{/snippet}
+
+{#if page}
+  <div class="page-fit" bind:clientWidth={available}>
+    <div class="page-sheet" dir={direction}
+      style:inline-size="{Math.round(pageWidth * scale * 100) / 100}px"
+      style:min-block-size="{Math.round(px(page.height) * scale)}px"
+      style:background={page.background || undefined}
+      style:padding-inline-start={side(page.margins.start + (page.margins.gutter ?? 0))}
+      style:padding-inline-end={side(page.margins.end)}>
+      {#if frame}
+        <div class="frame" aria-hidden="true" style:inset={frame.offset} style:border={frame.line}></div>
+      {/if}
+      {#if mark}
+        <div class="watermark" aria-hidden="true">
+          <div class="watermark-view">
+            <span dir="auto" style:color={mark.color} style:opacity={mark.opacity} style:font-size={mark.size}
+              style:rotate="{mark.angle}deg">{mark.text}</span>
+          </div>
+        </div>
+      {/if}
+      {@render band('header', headerSlots)}
+      <div class="page-body" class:middle={page.verticalAlign === 'center'} class:bottom={page.verticalAlign === 'bottom'}>
+        <div class="page-flow">{@render children()}</div>
+      </div>
+      {@render band('footer', footerSlots)}
+    </div>
+  </div>
+{:else}
+  <div class="page-plain">{@render children()}</div>
+{/if}
+
+<style>
+  /* No page setup: the wrapper leaves no box, so the canvas looks as it always has. */
+  .page-plain { display: contents; }
+
+  .page-fit { inline-size: 100%; min-inline-size: 0; overflow: hidden; padding: 1px; }
+  .page-sheet {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    max-inline-size: 100%;
+    margin-inline: auto;
+    border-radius: var(--r-paper);
+    background: var(--paper);
+    box-shadow: var(--paper-shadow);
+  }
+  .page-body { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-inline-size: 0; }
+  .page-body.middle { justify-content: center; }
+  .page-body.bottom { justify-content: flex-end; }
+  .page-flow { min-inline-size: 0; }
+
+  .frame { position: absolute; border-radius: 0; pointer-events: none; }
+
+  .watermark { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }
+  .watermark-view {
+    position: sticky;
+    inset-block-start: 0;
+    display: grid;
+    place-items: center;
+    block-size: min(100%, 80vh);
+  }
+  .watermark span { max-inline-size: 100%; font-weight: 700; line-height: 1; white-space: nowrap; }
+
+  .band {
+    position: relative;
+    display: flex;
+    inline-size: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font-size: var(--fs-12);
+    font-weight: 400;
+    white-space: normal;
+    opacity: .72;
+    transition: opacity 120ms var(--ease);
+  }
+  .band.header { align-items: flex-start; }
+  .band.footer { align-items: flex-end; }
+  .band:hover:not(:disabled), .band:focus-visible { background: transparent; opacity: 1; }
+  .band:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+  .band::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    border-block-start: 1px dashed transparent;
+    transition: border-color 120ms var(--ease);
+  }
+  .band.header::after { inset-block-end: 0; }
+  .band.footer::after { inset-block-start: 0; }
+  .band:hover::after, .band:focus-visible::after { border-block-start-color: color-mix(in srgb, currentColor 28%, transparent); }
+  .band.rule::after { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
+
+  .slots { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: 12px; inline-size: 100%; }
+  .slot { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slot.start { text-align: start; }
+  .slot.center { text-align: center; }
+  .slot.end { text-align: end; }
+  .slots[dir] .slot.start { justify-self: start; }
+  .slots[dir] .slot.end { justify-self: end; }
+  .hint { inline-size: 100%; text-align: center; color: var(--quiet); opacity: 0; transition: opacity 120ms var(--ease); }
+  .band.empty:hover .hint, .band.empty:focus-visible .hint { opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .band, .band::after, .hint { transition: none; }
+  }
+  @media print {
+    .page-fit { overflow: visible; padding: 0; }
+    .page-sheet { inline-size: auto !important; min-block-size: 0 !important; padding: 0 !important; box-shadow: none; background: none !important; }
+    .band, .frame, .watermark { display: none; }
+  }
+</style>

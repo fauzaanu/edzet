@@ -8,11 +8,14 @@ const allowed = new Set(('a abbr address article aside audio b bdi bdo blockquot
   'tbody td tfoot th thead time tr track u ul var video wbr button ' +
   // Static SVG for diagrams and charts. No foreignObject, animation or scripting.
   'svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient radialgradient stop clippath ' +
-  'mask pattern marker title desc symbol use').split(' '))
+  'mask pattern marker title desc symbol use ' +
+  // Presentation MathML. No maction, mglyph or annotation-xml, which can carry other markup.
+  'math semantics annotation mrow mi mn mo ms msup msub msubsup mfrac msqrt mroot mtext mspace mtable mtr mtd mover ' +
+  'munder munderover mpadded mphantom mstyle menclose merror mmultiscripts mprescripts none nav').split(' '))
 
 /** Removed together with everything inside them. */
 const dropped = new Set(['script', 'iframe', 'object', 'noscript', 'noembed', 'noframes', 'template', 'textarea', 'xmp',
-  'plaintext', 'frameset', 'applet', 'math', 'foreignobject', 'select'])
+  'plaintext', 'frameset', 'applet', 'annotation-xml', 'maction', 'mglyph', 'foreignobject', 'select'])
 /** Their content is not markup, so it ends only at the matching close tag. */
 const rawText = new Set(['script', 'style', 'iframe', 'noscript', 'noembed', 'noframes', 'textarea', 'xmp', 'plaintext', 'title'])
 const voids = new Set(['br', 'col', 'hr', 'img', 'input', 'source', 'track', 'wbr'])
@@ -24,7 +27,10 @@ const attributes = new Set(('abbr align alt aria-hidden checked cite class colsp
   'stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-opacity opacity transform offset stop-color ' +
   'stop-opacity gradientunits gradienttransform text-anchor dominant-baseline font-size font-family font-weight xmlns ' +
   'clip-path clip-rule mask marker-end marker-start marker-mid markerwidth markerheight refx refy orient patternunits ' +
-  'vector-effect').split(' '))
+  'vector-effect ' +
+  'display displaystyle scriptlevel mathvariant mathsize mathcolor mathbackground stretchy fence separator lspace rspace ' +
+  'accent accentunder columnalign rowalign columnspacing rowspacing columnlines rowlines linethickness depth voffset ' +
+  'minsize maxsize movablelimits largeop symmetric notation encoding columnspan').split(' '))
 const urlAttributes = new Set(['href', 'src', 'poster', 'cite'])
 
 const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', tab: '\t', newline: '\n',
@@ -104,6 +110,18 @@ export function scopeStylesheet(css: string, selector: string) {
   return '@scope (' + selector.trim() + ') {\n' + safe + '\n}'
 }
 
+/**
+ * An inline style without the declarations that could load or run anything:
+ * url() other than a same-document reference, expression(), behavior and escapes.
+ */
+function safeStyle(value: string) {
+  const plain = decode(value)
+  const bad = /url\s*\(\s*(?!['"]?#)|expression\s*\(|behavior|\\|\/\*|@import|javascript:|vbscript:|-moz-binding/i
+  if (!bad.test(plain)) return unsafeCSS(plain) ? '' : value
+  const kept = plain.split(/;(?=(?:[^"']|"[^"]*"|'[^']*')*$)/).filter(part => part.trim() && !bad.test(part) && !unsafeCSS(part))
+  return kept.join(';').replace(/&/g, '&amp;')
+}
+
 const escapeText = (text: string) => text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttribute = (text: string) => text.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -116,13 +134,16 @@ function cleanAttributes(tag: string, source: string) {
   let type = ''
   for (const match of source.matchAll(attributePattern)) {
     const name = match[1].toLowerCase()
-    const value = match[2] ?? match[3] ?? match[4]
+    let value: string | undefined = match[2] ?? match[3] ?? match[4]
     if (seen.has(name) || !/^[a-z][a-z0-9_:.-]*$/.test(name)) continue
     seen.add(name)
     if (!attributes.has(name) && !/^(data|aria)-[a-z0-9_.-]+$/.test(name)) continue
     if (value !== undefined) {
       if (urlAttributes.has(name) && !safeURL(value, name, tag)) continue
-      if (name === 'style' && unsafeCSS(decode(value))) continue
+      if (name === 'style') {
+        value = safeStyle(value)
+        if (!value) continue
+      }
       // SVG presentation attributes accept url(); only same-document references are kept.
       if (name !== 'style' && !urlAttributes.has(name) && /url\s*\(\s*(?!['"]?#)/i.test(decode(value))) continue
     }

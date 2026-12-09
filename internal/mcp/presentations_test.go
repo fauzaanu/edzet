@@ -114,6 +114,12 @@ func TestPresentationToolsSearchAndFullParity(t *testing.T) {
 		t.Fatalf("list: %+v", listed)
 	}
 
+	for _, format := range []string{"markdown", "html", "docx", "pdf"} {
+		result := call(t, full, "export_document", `{"documentId":"`+deck.ID+`","format":"`+format+`","destination":""}`)
+		if text := wantError(t, result, model.ErrValidation); !strings.Contains(text, "edzet_export_presentation") {
+			t.Fatalf("export_document %s on a deck: %s", format, text)
+		}
+	}
 	var exported model.ExportResult
 	decode(full, &exported, "export_presentation", map[string]any{"id": deck.ID})
 	data, err := base64.StdEncoding.DecodeString(exported.Content)

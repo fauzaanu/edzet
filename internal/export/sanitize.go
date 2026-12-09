@@ -2,6 +2,7 @@ package export
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -136,9 +137,42 @@ func sanitizeAttrs(attrs []html.Attribute) []html.Attribute {
 		if urlAttributes[key] && !isSafeURL(a.Val) {
 			continue
 		}
+		if key == "style" {
+			a.Val = sanitizeStyleAttr(a.Val)
+			if a.Val == "" {
+				continue
+			}
+		}
 		clean = append(clean, a)
 	}
 	return clean
+}
+
+var (
+	styleProperty = regexp.MustCompile(`^-?[a-z][a-z0-9-]*$`)
+	styleUnsafe   = regexp.MustCompile(`(?i)url\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding|image-set\s*\(|image\s*\(|src\s*\(`)
+)
+
+// sanitizeStyleAttr keeps the declarations of a style attribute that load
+// nothing and cannot break out of it: docmodel's direct formatting (fonts,
+// sizes, colours, borders, spacing, columns) passes, resource references,
+// legacy script hooks, escapes and markup are dropped per declaration.
+func sanitizeStyleAttr(raw string) string {
+	if len(raw) > 8<<10 || strings.ContainsAny(raw, "\\<>") {
+		return ""
+	}
+	var kept []string
+	for _, decl := range strings.Split(cssComment.ReplaceAllString(raw, ""), ";") {
+		name, value, ok := strings.Cut(decl, ":")
+		name = strings.ToLower(strings.TrimSpace(name))
+		value = strings.TrimSpace(value)
+		if !ok || value == "" || !styleProperty.MatchString(name) || styleUnsafe.MatchString(value) ||
+			strings.ContainsFunc(value, unicode.IsControl) {
+			continue
+		}
+		kept = append(kept, name+":"+value)
+	}
+	return strings.Join(kept, ";")
 }
 
 func isSafeURL(raw string) bool {

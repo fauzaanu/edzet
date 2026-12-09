@@ -21,6 +21,7 @@ type fileState struct {
 	known     bool
 	hash      string
 	css       bool
+	layout    bool
 	direction model.DocumentDirection
 }
 
@@ -53,17 +54,18 @@ func (e *scannedEntry) load(disk *vault.Disk) error {
 	if err != nil {
 		return err
 	}
-	e.cached.hash, e.cached.css, e.cached.direction = entry.Hash, entry.File.HTMLCSS() != nil, entry.File.Direction()
+	e.cached.hash, e.cached.css, e.cached.layout, e.cached.direction = entry.Hash, entry.File.HTMLCSS() != nil, entry.File.Layout() != nil, entry.File.Direction()
 	e.Entry, e.cached = entry, nil
 	return nil
 }
 
-// design reports whether the document saves a design, and its direction.
-func (e *scannedEntry) design() (bool, model.DocumentDirection) {
+// design reports whether the document saves a design and a layout, and its
+// direction.
+func (e *scannedEntry) design() (css, layout bool, direction model.DocumentDirection) {
 	if e.cached != nil {
-		return e.cached.css, e.cached.direction
+		return e.cached.css, e.cached.layout, e.cached.direction
 	}
-	return e.File.HTMLCSS() != nil, e.File.Direction()
+	return e.File.HTMLCSS() != nil, e.File.Layout() != nil, e.File.Direction()
 }
 
 // scanVault lists the open folder for a sync. With reuse it compares the
@@ -122,7 +124,7 @@ func (w *Workspace) scanVault(disk *vault.Disk, reuse bool) (entries []scannedEn
 			// Reuse what the last sync read, unless the file was modified
 			// too recently then for its size and time to prove it unchanged.
 			if old := previous.files[meta.Path]; old != nil && old.known && old.meta == meta && meta.ModTime < previous.taken-int64(racyWindow) {
-				state.known, state.hash, state.css, state.direction = true, old.hash, old.css, old.direction
+				state.known, state.hash, state.css, state.layout, state.direction = true, old.hash, old.css, old.layout, old.direction
 				entries = append(entries, scannedEntry{Entry: vault.Entry{Path: meta.Path, Key: meta.Key, Hash: old.hash}, cached: state})
 				continue
 			}
@@ -131,7 +133,7 @@ func (w *Workspace) scanVault(disk *vault.Disk, reuse bool) (entries []scannedEn
 		if err != nil {
 			return nil, nil, false, err
 		}
-		state.known, state.hash, state.css, state.direction = true, entry.Hash, entry.File.HTMLCSS() != nil, entry.File.Direction()
+		state.known, state.hash, state.css, state.layout, state.direction = true, entry.Hash, entry.File.HTMLCSS() != nil, entry.File.Layout() != nil, entry.File.Direction()
 		entries = append(entries, scannedEntry{Entry: entry})
 	}
 	return entries, next, false, nil

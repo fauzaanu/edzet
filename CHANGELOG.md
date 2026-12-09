@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Rich Documents: word-processor layout in plain Markdown files. Set page size, margins, columns, headers, footers, watermark, numbering and named styles, use different Dhivehi and English fonts per style or selection, and add merged tables, callouts, footnotes, math, a table of contents and form fields.
+- Edit them in place with a page sheet, Format popover, Page & Styles dialog, table editor, page preview and Tab handling.
+- Word-grade DOCX export, and HTML, PDF, print and plain Markdown exports that follow the same layout and report what they cannot reproduce.
+- AI can lay out and edit documents block by block through new MCP tools (`edzet_update_document_layout`, `edzet_edit_document_blocks`, `edzet_get_document_blocks`, `edzet_get_document_report`, `edzet_get_document_syntax`, `edzet_list_fonts`).
+- `edzet_export_document` now refuses presentations; use `edzet_export_presentation`.
+- Chats are now kept in the workspace database instead of the browser's local storage, with no 50-message limit. A turn still sends the latest 50 messages to the AI, and older messages load with Load earlier.
+- Chat history: each folder and document can hold many chats. Search them, switch between them, start a new one, rename, archive or delete them from the Chat header.
+- Sub-agents: a chat can hand tasks to another AI on any provider you have set up. Each task shows as a card in the chat with its provider, status and result, opens as its own read-only thread in the Chat sidebar and can be cancelled while it runs. When the tasks finish, Edzet continues the chat with their results. Turn sub-agents off per chat from the composer.
+- Chats saved by earlier versions are imported the first time a folder's chat opens. The old copies are left in place.
+
+**Upgrading:** this build upgrades the workspace database from schema 11 to schema 13 (schema 12: chat threads, messages, sessions and sub-agent tasks; schema 13: document layout, migration `012_document_layout.sql`). Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.
+
 ## 0.2.0
 
 - Plugins 3.0 platform rebuild:

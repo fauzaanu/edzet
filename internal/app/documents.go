@@ -31,8 +31,14 @@ func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (mo
 			return model.Document{}, err
 		}
 	}
+	// New documents are written in dialect 2, optionally from a preset.
+	layout, direction, err := newDocumentLayout(item, item.Preset)
+	if err != nil {
+		return model.Document{}, err
+	}
+	item.Layout, item.Direction, item.Preset = layout, direction, ""
 	var result model.Document
-	err := w.mutate(ctx, "create_document", func(tx *store.Store, event *changeSet) error {
+	err = w.mutate(ctx, "create_document", func(tx *store.Store, event *changeSet) error {
 		var err error
 
 		result, err = tx.CreateDocument(ctx, item)

@@ -35,7 +35,7 @@ type categoryInfo struct {
 var categoryOrder = []categoryInfo{
 	{Name: "workspace", Description: "workspace status and project settings"},
 	{Name: "folders", Description: "one-level vault folders"},
-	{Name: "documents", Description: "notes, search, duplicate, import, and editing"},
+	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting and fonts"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "revisions", Description: "snapshots and version restore"},
@@ -49,6 +49,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "skills", Description: "Agent Skills (SKILL.md / skills.md) discovery and management"},
 	{Name: "updates", Description: "Edzet version and available releases (read-only)"},
 	{Name: "attachments", Description: "run-scoped chat attachments"},
+	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 }
 
 type toolEntry struct {
@@ -117,9 +118,16 @@ func unavailableTool(name string) *sdk.CallToolResult {
 }
 
 func buildCatalog(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool) *toolCatalog {
+	return buildCatalogFor(workspace, exports, manager, skillsManager, files, readOnly, nil)
+}
+
+// buildCatalogFor also registers the sub-agent tools when the process has a
+// sub-agent runtime. Each run still sees them only through its own grant.
+func buildCatalogFor(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents) *toolCatalog {
 	cat := newToolCatalog(readOnly, workspace, manager)
 	registerTools(cat, workspace, exports, manager, skillsManager)
 	registerAttachments(cat, files)
+	registerDelegationTools(cat, subagents)
 	return cat
 }
 
@@ -178,8 +186,9 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 }
 
 func readTool(name string) bool {
-	// check_updates only reads the official release list.
-	return name == "check_updates" || strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
+	// check_updates only reads the official release list. The two sub-agent
+	// reads change no document.
+	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" || strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
 }
 
 func domainError(err error) error {

@@ -140,6 +140,7 @@ func (w *Workspace) ApplyTemplate(ctx context.Context, request model.TemplateApp
 			Body:      snap.Body,
 			HTMLCSS:   snap.HTMLCSS,
 			Direction: snap.Direction,
+			Layout:    snap.Layout,
 			Position:  request.Position,
 		}
 		var result model.Document

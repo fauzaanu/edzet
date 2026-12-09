@@ -1,0 +1,635 @@
+{
+  "blocks": [
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Meeting notes"
+        }
+      ],
+      "kind": "heading",
+      "level": 1,
+      "lines": [
+        1,
+        1
+      ],
+      "ref": "b1:69ecb6d6"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Plain Markdown keeps working: "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "bold"
+            }
+          ],
+          "kind": "strong"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "italic"
+            }
+          ],
+          "kind": "emph"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "gone"
+            }
+          ],
+          "kind": "strike"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "marked"
+            }
+          ],
+          "kind": "highlight"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "kind": "code",
+          "text": "code"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        },
+        {
+          "kind": "break"
+        },
+        {
+          "kind": "text",
+          "text": "A second line joins the paragraph."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        3,
+        4
+      ],
+      "ref": "b2:58f8846c"
+    },
+    {
+      "dir": "ltr",
+      "kind": "code",
+      "lines": [
+        6,
+        7
+      ],
+      "literal": "indented code stays code in dialect 1\nsecond line",
+      "ref": "b3:664e4180"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "one"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b6:ba2719ef"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            9,
+            9
+          ],
+          "number": "•",
+          "ref": "b5:1fcb6a5c"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "two"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                10,
+                10
+              ],
+              "ref": "b8:be248829"
+            },
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "dir": "ltr",
+                      "inlines": [
+                        {
+                          "kind": "text",
+                          "text": "nested"
+                        }
+                      ],
+                      "kind": "paragraph",
+                      "lines": [
+                        11,
+                        11
+                      ],
+                      "ref": "b11:8afcfa4a"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "listItem",
+                  "level": 2,
+                  "lines": [
+                    11,
+                    11
+                  ],
+                  "number": "◦",
+                  "ref": "b10:bb232ea3"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "list",
+              "level": 2,
+              "lines": [
+                11,
+                11
+              ],
+              "list": {
+                "format": "bullet"
+              },
+              "ref": "b9:bb232ea3"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            10,
+            11
+          ],
+          "number": "•",
+          "ref": "b7:4b2cb192"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "done task"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                12,
+                12
+              ],
+              "ref": "b13:31c78522"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            12,
+            12
+          ],
+          "number": "•",
+          "ref": "b12:27a2404f",
+          "task": "done"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        9,
+        12
+      ],
+      "list": {
+        "format": "bullet"
+      },
+      "ref": "b4:7eac04a7"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "first"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                14,
+                14
+              ],
+              "ref": "b16:4881d841"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            14,
+            14
+          ],
+          "number": "1.",
+          "ref": "b15:cd1967a8"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "second"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                15,
+                15
+              ],
+              "ref": "b18:abf8d4dd"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            15,
+            15
+          ],
+          "number": "2.",
+          "ref": "b17:5bf7a6db"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        14,
+        15
+      ],
+      "list": {
+        "format": "decimal",
+        "ordered": true,
+        "start": 1
+      },
+      "ref": "b14:902b77ee"
+    },
+    {
+      "children": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "A quote"
+            },
+            {
+              "kind": "break"
+            },
+            {
+              "kind": "text",
+              "text": "over two lines"
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            17,
+            18
+          ],
+          "ref": "b20:e840217f"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "quote",
+      "lines": [
+        17,
+        18
+      ],
+      "ref": "b19:e5eef1b5"
+    },
+    {
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Item"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                20,
+                20
+              ],
+              "ref": "b23:f32c611f"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Cost"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                20,
+                20
+              ],
+              "ref": "b24:f32c611f"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            20,
+            20
+          ],
+          "ref": "b22:f32c611f"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Tea"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                22,
+                22
+              ],
+              "ref": "b26:7802a330"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "5"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                22,
+                22
+              ],
+              "ref": "b27:7802a330"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            22,
+            22
+          ],
+          "ref": "b25:7802a330"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Cake"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                23,
+                23
+              ],
+              "ref": "b29:42313938"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "12"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                23,
+                23
+              ],
+              "ref": "b30:42313938"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            23,
+            23
+          ],
+          "ref": "b28:42313938"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "table",
+      "lines": [
+        20,
+        23
+      ],
+      "ref": "b21:4e443a35",
+      "table": {
+        "columns": 2,
+        "form": "gfm",
+        "headerRows": 1
+      }
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Text with $5 and $6, {braces} and [^nope] stays literal."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        25,
+        25
+      ],
+      "ref": "b31:bedf6cb4"
+    },
+    {
+      "dir": "ltr",
+      "kind": "rule",
+      "lines": [
+        27,
+        27
+      ],
+      "ref": "b32:c4e4dc86"
+    },
+    {
+      "dir": "ltr",
+      "image": {
+        "alt": "Chart",
+        "src": "assets/chart.png",
+        "title": "Title"
+      },
+      "kind": "image",
+      "lines": [
+        29,
+        29
+      ],
+      "ref": "b33:ad41faee"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "link"
+            }
+          ],
+          "href": "https://example.com",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "https://edzet.com"
+            }
+          ],
+          "href": "https://edzet.com",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "https://bare.example.org/path"
+            }
+          ],
+          "href": "https://bare.example.org/path",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        31,
+        31
+      ],
+      "ref": "b34:43908bc7"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Setext heading"
+        }
+      ],
+      "kind": "heading",
+      "level": 2,
+      "lines": [
+        33,
+        34
+      ],
+      "ref": "b35:c211614c"
+    }
+  ],
+  "dialect": 1
+}

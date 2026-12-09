@@ -224,3 +224,127 @@ static int edzetPrintDocument(const char *html) {
     dispatch_semaphore_wait(job.done, DISPATCH_TIME_FOREVER);
     return job.status;
 }
+
+// ---------------------------------------------------------------------------
+// Paged PDF: the rich engine. Content JavaScript stays off; the paginator is
+// injected by the app with callAsyncJavaScript, each page is captured with
+// createPDFWithConfiguration over a ceil'd rect, and the pages are redrawn
+// into one CGPDFContext at 0.75 scale (CSS px to PDF points) with the link
+// annotations WebKit's per-rect capture drops added back.
+
+static BOOL edzetSpin(BOOL *flag, NSTimeInterval seconds) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while (!*flag && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    return *flag;
+}
+
+static int edzetRenderPagedPDF(const char *html, const char *script, const char *destination) {
+    if (![NSThread isMainThread] || destination == NULL || script == NULL) return EdzetPrintWrongThread;
+    @autoreleasepool {
+        @try {
+            [NSApplication sharedApplication];
+            EdzetPDFNavigation *navigation = [[EdzetPDFNavigation alloc] init];
+            NSWindow *host = nil;
+            WKWebView *view = edzetDocumentView(navigation, &host);
+            [view loadHTMLString:[NSString stringWithUTF8String:html] baseURL:nil];
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+            while (!navigation.finished && [deadline timeIntervalSinceNow] > 0) {
+                [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+            }
+            if (!navigation.finished || navigation.failed) return EdzetPrintLoadFailed;
+
+            NSString *body = [NSString stringWithFormat:@"%@\nconst root = document.querySelector('.ez-doc') || document.body;\nconst result = await window.edzetPaginate(root);\nreturn JSON.stringify(result);",
+                              [NSString stringWithUTF8String:script]];
+            __block BOOL done = NO;
+            __block NSString *json = nil;
+            [view callAsyncJavaScript:body arguments:@{} inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                    completionHandler:^(id value, NSError *error) {
+                if (error == nil && [value isKindOfClass:[NSString class]]) json = value;
+                done = YES;
+            }];
+            if (!edzetSpin(&done, 60) || json == nil) return EdzetPrintLoadFailed;
+            NSDictionary *layout = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+            if (![layout isKindOfClass:[NSDictionary class]]) return EdzetPrintLoadFailed;
+            NSInteger pages = [layout[@"pages"] integerValue];
+            CGFloat width = [layout[@"width"] doubleValue];
+            CGFloat height = [layout[@"height"] doubleValue];
+            if (pages < 1 || width < 1 || height < 1) return EdzetPrintLoadFailed;
+            CGFloat cw = ceil(width), ch = ceil(height);
+            // Lay out every page in the (never shown) view before capturing.
+            NSRect frame = NSMakeRect(0, 0, cw, ch * pages);
+            [host setContentSize:frame.size];
+            view.frame = frame;
+            __block BOOL settled = NO;
+            [view evaluateJavaScript:@"document.body.offsetHeight" completionHandler:^(id v, NSError *e) { settled = YES; }];
+            edzetSpin(&settled, 10);
+
+            CGFloat scale = 0.75;
+            CGRect media = CGRectMake(0, 0, width * scale, height * scale);
+            NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:destination]];
+            CGContextRef pdf = CGPDFContextCreateWithURL((__bridge CFURLRef)url, &media, NULL);
+            if (pdf == NULL) return EdzetPrintSaveFailed;
+            NSArray *links = [layout[@"links"] isKindOfClass:[NSArray class]] ? layout[@"links"] : @[];
+            NSArray *anchors = [layout[@"anchors"] isKindOfClass:[NSArray class]] ? layout[@"anchors"] : @[];
+            int status = EdzetPrintOK;
+            for (NSInteger i = 0; i < pages && status == EdzetPrintOK; i++) {
+                WKPDFConfiguration *config = [[WKPDFConfiguration alloc] init];
+                config.rect = CGRectMake(0, floor(height * i), cw, ch);
+                __block NSData *pageData = nil;
+                __block BOOL captured = NO;
+                [view createPDFWithConfiguration:config completionHandler:^(NSData *data, NSError *error) {
+                    pageData = data;
+                    captured = YES;
+                }];
+                if (!edzetSpin(&captured, 30) || pageData == nil) { status = EdzetPrintSaveFailed; break; }
+                CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pageData);
+                CGPDFDocumentRef single = CGPDFDocumentCreateWithProvider(provider);
+                CGDataProviderRelease(provider);
+                CGPDFPageRef page = single ? CGPDFDocumentGetPage(single, 1) : NULL;
+                CGContextBeginPage(pdf, &media);
+                if (page != NULL) {
+                    CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+                    CGContextSaveGState(pdf);
+                    // Align the captured page's top edge with the PDF page's top edge.
+                    CGContextTranslateCTM(pdf, 0, media.size.height - box.size.height * scale);
+                    CGContextScaleCTM(pdf, scale, scale);
+                    CGContextTranslateCTM(pdf, -box.origin.x, -box.origin.y);
+                    CGContextDrawPDFPage(pdf, page);
+                    CGContextRestoreGState(pdf);
+                }
+                for (NSDictionary *anchor in anchors) {
+                    if (![anchor isKindOfClass:[NSDictionary class]] || [anchor[@"page"] integerValue] != i + 1) continue;
+                    NSString *name = anchor[@"id"];
+                    if (![name isKindOfClass:[NSString class]]) continue;
+                    CGPoint point = CGPointMake([anchor[@"x"] doubleValue] * scale, media.size.height - [anchor[@"y"] doubleValue] * scale);
+                    CGPDFContextAddDestinationAtPoint(pdf, (__bridge CFStringRef)name, point);
+                }
+                for (NSDictionary *link in links) {
+                    if (![link isKindOfClass:[NSDictionary class]] || [link[@"page"] integerValue] != i + 1) continue;
+                    NSString *href = link[@"href"];
+                    if (![href isKindOfClass:[NSString class]] || href.length == 0) continue;
+                    CGFloat x = [link[@"x"] doubleValue], y = [link[@"y"] doubleValue];
+                    CGFloat w = [link[@"width"] doubleValue], h = [link[@"height"] doubleValue];
+                    CGRect rect = CGRectMake(x * scale, media.size.height - (y + h) * scale, w * scale, h * scale);
+                    if ([href hasPrefix:@"#"]) {
+                        CGPDFContextSetDestinationForRect(pdf, (__bridge CFStringRef)[href substringFromIndex:1], rect);
+                    } else {
+                        NSURL *target = [NSURL URLWithString:href];
+                        NSString *scheme = target.scheme.lowercaseString;
+                        if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"mailto"]) {
+                            CGPDFContextSetURLForRect(pdf, (__bridge CFURLRef)target, rect);
+                        }
+                    }
+                }
+                CGContextEndPage(pdf);
+                if (single) CGPDFDocumentRelease(single);
+            }
+            CGPDFContextClose(pdf);
+            CGContextRelease(pdf);
+            return status;
+        } @catch (NSException *exception) {
+            return EdzetPrintException;
+        }
+    }
+}

@@ -46,7 +46,10 @@ func TestWritingFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(archive.File) != 3 {
+	// The package always has its content types, package and document
+	// relationships, the main document, styles, settings, font table and
+	// both property parts.
+	if len(archive.File) != 9 {
 		t.Fatalf("unexpected DOCX parts: %d", len(archive.File))
 	}
 	for _, part := range archive.File {
@@ -69,8 +72,11 @@ func TestWritingFormats(t *testing.T) {
 				t.Fatalf("invalid %s: %v", part.Name, err)
 			}
 		}
+		if part.Name == "word/styles.xml" && !bytes.Contains(data, []byte(`w:cs="MV Faseyha"`)) {
+			t.Errorf("DOCX styles miss the default Dhivehi font")
+		}
 		if part.Name == "word/document.xml" {
-			for _, term := range []string{"<w:bidi/>", "<w:rtl/>", `w:cs="MV Faseyha"`, "ދިވެހި", "English", "&lt;script&gt;"} {
+			for _, term := range []string{"<w:bidi/>", "<w:rtl/>", "ދިވެހި", "English", "&lt;script&gt;"} {
 				if !bytes.Contains(data, []byte(term)) {
 					t.Errorf("DOCX missing %q", term)
 				}
@@ -227,13 +233,17 @@ func TestMarkdownManuscriptExports(t *testing.T) {
 	}
 	documentXML := readWordPart(t, archive, "word/document.xml")
 	requireMarkup(t, documentXML, []string{
-		"<w:bidi/>", "<w:rtl/>", `<w:outlineLvl w:val="5"/>`, "<w:b/>", "<w:i/>", "<w:strike/>",
-		"<w:numPr>", "☑ ", "☐ ", "<w:pBdr><w:right", "<w:pBdr><w:bottom",
+		"<w:bidi/>", "<w:rtl/>", `<w:pStyle w:val="Heading6"/>`, "<w:b/>", "<w:i/>", "<w:strike/>",
+		"<w:numPr>", "☑ ", "☐ ", `<w:pStyle w:val="Quote"/>`, "<w:pBdr><w:bottom",
 		"<w:tbl>", "<w:tblHeader/>", "Ledger", `<w:bidi w:val="0"/>`,
-		`w:ascii="Menlo"`, "if x &lt; y", "<w:tab/>", "<w:r><w:br/></w:r>",
+		`w:ascii="Courier New"`, "if x &lt; y", "<w:tab/>", "<w:br/>",
 		"inline&lt;&amp;", "&lt;script&gt;literal sample&lt;/script&gt;", "<w:hyperlink",
-		`<w:highlight w:val="yellow"/><w:lang w:val="en" w:bidi="dv-MV"/></w:rPr><w:t xml:space="preserve">Highlighted sample</w:t>`,
+		`<w:highlight w:val="yellow"/><w:lang w:val="en-US" w:bidi="dv-MV"/></w:rPr><w:t xml:space="preserve">Highlighted sample</w:t>`,
 	}, []string{"**އަކުރު**", "~~removed~~", "<script>", "private.png", "==Highlighted sample=="})
+	// Heading levels and the quote rule live in the named styles.
+	requireMarkup(t, readWordPart(t, archive, "word/styles.xml"), []string{
+		`<w:outlineLvl w:val="5"/>`, `w:styleId="Quote"`, `<w:pBdr><w:left`,
+	}, nil)
 	decoder := xml.NewDecoder(strings.NewReader(documentXML))
 	var wordText strings.Builder
 	for {
@@ -254,7 +264,7 @@ func TestMarkdownManuscriptExports(t *testing.T) {
 	}
 	requireMarkup(t, wordText.String(), []string{"==literal code==", "==escaped==", "===triple===", "==unclosed"}, nil)
 	requireMarkup(t, readWordPart(t, archive, "word/numbering.xml"), []string{
-		`w:val="bullet"`, `w:val="decimal"`, `<w:start w:val="7"/>`, `w:right="720"`,
+		`w:val="bullet"`, `w:val="decimal"`, `<w:startOverride w:val="7"/>`, `w:left="720"`,
 	}, nil)
 	requireMarkup(t, readWordPart(t, archive, "word/_rels/document.xml.rels"), []string{
 		`Target="numbering.xml"`, `Target="https://example.com/?x=1&amp;y=2"`,
@@ -342,7 +352,8 @@ func TestExplicitDocumentDirectionExports(t *testing.T) {
 	numberingXML := readWordPart(t, archive, "word/numbering.xml")
 	requireMarkup(t, numberingXML, []string{`w:lvlJc w:val="left"`, `w:left="720"`}, []string{`w:lvlJc w:val="right"`})
 	documentXML := readWordPart(t, archive, "word/document.xml")
-	requireMarkup(t, documentXML, []string{`<w:jc w:val="left"/>`}, []string{`<w:bidiVisual/>`})
+	// An explicitly LTR document writes no RTL paragraph, even for Thaana text.
+	requireMarkup(t, documentXML, []string{`<w:rtl/>`}, []string{`<w:bidiVisual/>`, `<w:bidi/>`})
 }
 
 func TestTypographyExports(t *testing.T) {
@@ -385,9 +396,21 @@ func TestTypographyExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	documentXML := readWordPart(t, archive, "word/document.xml")
-	requireMarkup(t, documentXML, []string{
-		`w:ascii="Inter &amp; Serif" w:hAnsi="Inter &amp; Serif" w:cs="A_Waheed"`,
-		`w:ascii="Menlo" w:hAnsi="Menlo" w:cs="MV Faseyha"`,
+	// The writing fonts are the document defaults; code runs switch the Latin
+	// slot. Word output takes font names through the one shared font-family
+	// rule, which refuses "&", so only the Dhivehi font survives here.
+	requireMarkup(t, readWordPart(t, archive, "word/styles.xml"), []string{`<w:rFonts w:cs="A_Waheed"/>`}, []string{"Inter &amp; Serif"})
+	d.Typography.English = "Inter Serif"
+	docx, err = Render(t.Context(), d, model.ExportDOCX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err = zip.NewReader(bytes.NewReader(docx), int64(len(docx)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMarkup(t, readWordPart(t, archive, "word/styles.xml"), []string{
+		`w:ascii="Inter Serif" w:hAnsi="Inter Serif" w:eastAsia="Inter Serif" w:cs="A_Waheed"`,
 	}, nil)
+	requireMarkup(t, readWordPart(t, archive, "word/document.xml"), []string{`w:ascii="Courier New"`}, nil)
 }

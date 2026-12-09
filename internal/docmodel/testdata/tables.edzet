@@ -1,0 +1,62 @@
+---
+edzet: 1
+title: Tables
+edzet_layout:
+  dialect: 2
+  styles:
+    Ledger: {type: table, borders: horizontal, headerBg: "#e8eef4", stripe: "#f7f9fb", padding: 4pt}
+---
+
+:::table{widths="40%,30%,30%" style=Ledger headerRows=2 caption="{n}: Budget" #tbl-budget}
+| Area | 2025 | < |
+|------|------|--------|
+| ^ | Plan | Actual |
+| Staff | {align=end} 120 | 118 |
+| Rent | 40 | 41 |
+| {bg="#fdecea"} Total | 160 | 159 |
+:::
+
+See [](#tbl-budget).
+
+:::table{borders=all}
+| A | B |
+|---|---|
+| < | x |
+| y | ^ |
+| a | b | c |
+:::
+
+:::table{widths="50%,50%" borders=outer dir=rtl}
+:::row{header=true}
+:::cell
+ނަން
+:::
+:::cell
+އަގު
+:::
+:::
+:::row
+:::cell{colspan=2 align=center}
+Merged with two paragraphs.
+
+Second paragraph.
+:::
+:::
+:::row
+:::cell{rowspan=2 valign=middle}
+Tall
+:::
+:::cell
+one
+:::
+:::
+:::row
+:::cell
+two
+:::
+:::
+:::
+
+| plain | gfm |
+|-------|-----|
+| 1 | 2 |

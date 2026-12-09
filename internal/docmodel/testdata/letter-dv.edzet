@@ -1,0 +1,74 @@
+---
+edzet: 1
+id: 9b1d4f0a-2c77-4a53-8f0e-6a4f0b9d7e21
+title: ޗުއްޓީއަށް އެދޭ ސިޓީ
+direction: rtl
+edzet_layout:
+  dialect: 2
+  page: {size: A4, margins: {top: 20mm, bottom: 25mm, start: 25mm, end: 20mm, footer: 12mm}}
+  defaults:
+    font: {dhivehi: "MV Faseyha", english: "Times New Roman"}
+    size: 12pt
+    dhivehiSize: 13pt
+    lineHeight: 1.9
+    spaceAfter: 6pt
+  styles:
+    Ref: {type: character, font: {english: "Courier New"}, size: 10.5pt}
+    Body: {basedOn: Normal, align: justify, firstLine: 12.7mm}
+  footers:
+    default: {center: "{page}", rule: true}
+---
+
+:::grid{cols="1fr 2fr 1fr" valign=middle}
+:::cell
+![Logo](assets/logo.png){width=24mm}
+:::
+:::cell{align=center}
+{size=18pt bold=true}
+މިސާލު އިދާރާ
+
+[Example Organisation]{size=10pt dir=ltr}
+:::
+:::cell{align=end}
+[info@example.org]{.Ref dir=ltr}
+:::
+:::
+
+{border="none" borderBottom="2pt double #333333"}
+---
+
+{tabs="130mm:end"}
+ނަންބަރު: [EX-OFF/2026/014]{.Ref dir=ltr}	ތާރީޚް: [15 January 2026]{.Ref dir=ltr}
+
+{hanging=22mm tabs="22mm:start"}
+އަށް:	ޑިރެކްޓަރ، މިސާލު އިދާރާ
+
+{hanging=22mm tabs="22mm:start" bold=true}
+މައުޟޫޢު:	ޗުއްޓީއަށް އެދުން
+
+އައްސަލާމް ޢަލައިކުމް
+
+{style=Body}
+ވަކި އަމިއްލަ ބޭނުމަކަށްޓަކައި ތިން ދުވަހުގެ ޗުއްޓީއެއް ދެއްވުން އެދެމެވެ.
+
+{style=Body}
+އިޙްތިރާމް ޤަބޫލު ކުރެއްވުން އެދެމެވެ.
+
+{spaceBefore=18pt tabs="100mm:end:dot"}
+ނަން:	
+
+{tabs="100mm:end:dot"}
+މަޤާމު:	
+
+:::keep
+:::grid{cols="1fr 1fr" gap=20mm}
+:::cell{align=center}
+{spaceBefore=36pt borderTop="0.75pt solid #000000"}
+ސޮއި
+:::
+:::cell{align=center}
+{spaceBefore=36pt borderTop="0.75pt solid #000000"}
+ތާރީޚް
+:::
+:::
+:::

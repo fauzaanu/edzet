@@ -26,4 +26,8 @@ type ExportResult struct {
 	Content   string       `json:"content,omitempty"`
 	Encoding  string       `json:"encoding,omitempty"`
 	Cancelled bool         `json:"cancelled"`
+	// Warnings lists what the export could not reproduce exactly, such as a
+	// list format Word lacks, an image that could not be embedded or a block
+	// scaled to fit a page. Each entry is "code: message".
+	Warnings []string `json:"warnings,omitempty"`
 }

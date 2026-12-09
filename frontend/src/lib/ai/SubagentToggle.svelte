@@ -1,0 +1,41 @@
+<script lang="ts">
+  import { Workflow } from '@lucide/svelte'
+
+  /** Whether this chat may hand tasks to sub-agents: a second AI working in the same folder. */
+  let { enabled, disabled = false, onchange }: {
+    enabled: boolean
+    disabled?: boolean
+    onchange: (next: boolean) => void
+  } = $props()
+
+  const title = $derived(enabled
+    ? 'Sub-agents on: this chat can hand tasks to another AI and continue when they finish. Click to turn off.'
+    : 'Sub-agents off: this chat works alone. Click to turn on.')
+</script>
+
+<button type="button" class="ghost sm subagent-toggle" class:off={!enabled} role="switch" aria-checked={enabled}
+  aria-label="Sub-agents" {title} {disabled} onclick={() => onchange(!enabled)}>
+  <Workflow size={14} strokeWidth={1.9} aria-hidden="true" />
+  <span class="name">Sub-agents</span>
+  <span class="state">{enabled ? 'On' : 'Off'}</span>
+</button>
+
+<style>
+  .subagent-toggle {
+    flex: none;
+    gap: 5px;
+    padding-inline: 7px 8px;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .subagent-toggle:hover:not(:disabled) { color: var(--ink); }
+  .state { color: var(--ink); font-weight: 600; }
+  .off .state { color: var(--quiet); }
+  .off :global(svg) { opacity: .6; }
+  /* The state stays in words when the composer is narrow. */
+  @container (max-inline-size: 440px) {
+    .name { display: none; }
+  }
+</style>

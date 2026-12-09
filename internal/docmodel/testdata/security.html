@@ -1,0 +1,89 @@
+@layer ez-layout {
+.ez-doc{--ez-page-width:595.3pt;--ez-page-height:841.9pt;--ez-margin-top:70.85pt;--ez-margin-bottom:70.85pt;--ez-margin-start:70.85pt;--ez-margin-end:70.85pt;--ez-tab-width:36pt;font-size:12pt;color:#111111;line-height:1.5}
+:where(.ez-doc) :is(.ez-p,.ez-h,.ez-li){margin-block-end:6pt}
+.ez-style-Title{font-size:26pt;font-weight:700;margin-block-end:12pt;break-after:avoid}
+.ez-style-Subtitle{font-size:15pt;color:#555555;margin-block-end:12pt}
+.ez-style-Heading1{font-size:20pt;font-weight:700;margin-block-start:18pt;margin-block-end:6pt;break-after:avoid}
+.ez-style-Heading2{font-size:16pt;font-weight:700;margin-block-start:14pt;margin-block-end:6pt;break-after:avoid}
+.ez-style-Heading3{font-size:14pt;font-weight:700;margin-block-start:12pt;margin-block-end:4pt;break-after:avoid}
+.ez-style-Heading4{font-size:13pt;font-weight:700;margin-block-start:10pt;margin-block-end:4pt;break-after:avoid}
+.ez-style-Heading5{font-size:12pt;font-weight:700;margin-block-start:8pt;margin-block-end:2pt;break-after:avoid}
+.ez-style-Heading6{font-size:12pt;font-weight:600;font-style:italic;margin-block-start:8pt;margin-block-end:2pt;break-after:avoid}
+.ez-style-Quote{color:#444444;margin-inline-start:22.7pt;border-inline-start:2pt solid #cccccc;padding:5.65pt}
+.ez-style-Caption{font-size:10pt;font-style:italic;color:#444444;margin-block-start:4pt;margin-block-end:8pt}
+.ez-style-Code{font-family:"Courier New", serif;font-size:10pt;background-color:#f5f5f5;line-height:1.35;padding:5.65pt}
+.ez-style-Code .ez-th{font-family:"Courier New", serif}
+.ez-style-ListParagraph{margin-block-end:2pt}
+.ez-style-TableText{font-size:11pt;line-height:1.35;margin-block-end:0pt}
+.ez-style-TableHeader{font-size:11pt;font-weight:700;line-height:1.35;margin-block-end:0pt}
+.ez-style-Header{font-size:9pt;color:#555555;margin-block-end:0pt}
+.ez-style-Footer{font-size:9pt;color:#555555;margin-block-end:0pt}
+.ez-style-FootnoteText{font-size:9pt;line-height:1.3;margin-block-end:2pt}
+.ez-style-TOC1{font-weight:600;margin-block-end:2pt}
+.ez-style-TOC2{margin-inline-start:17pt;margin-block-end:2pt}
+.ez-style-TOC3{margin-inline-start:34pt;margin-block-end:2pt}
+.ez-style-TOC4{margin-inline-start:51pt;margin-block-end:2pt}
+.ez-style-TOC5{margin-inline-start:68.05pt;margin-block-end:2pt}
+.ez-style-TOC6{margin-inline-start:85.05pt;margin-block-end:2pt}
+.ez-style-Signature{margin-block-start:24pt;break-inside:avoid}
+}
+
+<div class="ez-doc">
+<p class="ez-p" dir="ltr">&lt;script&gt;alert(1)&lt;/script&gt;</p>
+<p class="ez-p" dir="ltr">&lt;img src=x onerror=alert(1)&gt;</p>
+<p class="ez-p" dir="ltr">click data <a href="#ez-missing-anchor">ok</a> <a href="mailto:a@b.c" rel="noopener noreferrer">mail</a></p>
+<p class="ez-p" dir="ltr"><span class="ez-image-missing">up</span> <span class="ez-image-missing">abs</span> <span class="ez-image-missing">remote</span> <span class="ez-image-missing">js</span></p>
+<p class="ez-p" dir="ltr"><span class="ez-span">text</span> <span class="ez-span">t2</span> <span class="ez-span" style="font-size:400pt">t3</span> <span class="ez-span">t4</span> <span class="ez-span">t5</span></p>
+<p class="ez-p ez-style-A" dir="ltr">Cyclic style.</p>
+<p class="ez-p ez-style-Missing" dir="ltr">Unknown style.</p>
+<p class="ez-p" dir="ltr">Too many attributes.</p>
+<div class="ez-box" dir="ltr">
+<div class="ez-box">
+<div class="ez-box">
+<div class="ez-box">
+<div class="ez-box">
+<div class="ez-box">
+<div class="ez-box">
+<div class="ez-box">
+<p class="ez-p">Nine deep.</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="ez-unknown" dir="ltr" data-ez-name="mystery">
+<p class="ez-p">Unknown container keeps content.</p>
+</div>
+<p class="ez-p" dir="ltr">Stray close above.</p>
+<p class="ez-p" dir="ltr">{align=center}</p>
+<p class="ez-p" dir="ltr">Orphan attributes above.</p>
+<blockquote class="ez-quote" dir="ltr">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<blockquote class="ez-quote">
+<p class="ez-p">&gt; deep quote</p>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+</blockquote>
+<p class="ez-p" id="ez-dup" dir="ltr">First.</p>
+<p class="ez-p" dir="ltr">Second.</p>
+<aside class="ez-callout ez-callout-warning" dir="ltr" role="note">
+<p class="ez-callout-title">&lt;b&gt;x&lt;/b&gt;</p>
+<p class="ez-p">Unclosed callout</p>
+</aside>
+</div>
+

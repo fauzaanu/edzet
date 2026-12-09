@@ -16,11 +16,44 @@ const visibleDocuments = visibleFolders + `, visible_documents AS (
 	AND (d.folder_id IS NULL OR EXISTS (SELECT 1 FROM visible_folders f WHERE f.id = d.folder_id))
 ) `
 
-const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css, direction"
+const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css, direction, layout"
+
+// layoutColumn scans the nullable layout JSON column.
+type layoutColumn struct{ dest *map[string]any }
+
+func (c layoutColumn) Scan(value any) error {
+	var raw []byte
+	switch v := value.(type) {
+	case nil:
+		*c.dest = nil
+		return nil
+	case string:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		return failure(model.ErrValidation, "unexpected layout column type %T", value)
+	}
+	layout, err := model.LayoutFromJSON(raw)
+	if err != nil {
+		// The column holds only JSON objects; anything else reads as none.
+		layout = nil
+	}
+	*c.dest = layout
+	return nil
+}
+
+// layoutString is a layout as a column value: NULL for none.
+func layoutString(layout map[string]any) any {
+	if data := model.LayoutJSON(layout); data != nil {
+		return string(data)
+	}
+	return nil
+}
 
 func scanDocument(row scanner) (model.Document, error) {
 	var d model.Document
-	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID, &d.HTMLCSS, &d.Direction)...)
+	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.Body, &d.StyleID, &d.Position, &d.CustomTypeID, &d.HTMLCSS, &d.Direction, layoutColumn{&d.Layout})...)
 	if err == nil {
 		if normalized, ok := model.NormalizeDirection(d.Direction); ok {
 			d.Direction = normalized
@@ -64,6 +97,9 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 		return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
 	}
 	d.Direction = direction
+	if len(d.Layout) == 0 {
+		d.Layout = nil
+	}
 	d.Record = newRecord()
 	d.StyleID = nil // legacy column; only vault imports mirror it
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -74,9 +110,9 @@ func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Doc
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO documents
-			(id, project_id, folder_id, kind, title, body, position, version, created_at, updated_at, custom_type_id, html_css, direction)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?)`,
-			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction); err != nil {
+			(id, project_id, folder_id, kind, title, body, position, version, created_at, updated_at, custom_type_id, html_css, direction, layout)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, NULLIF(?, ''), ?, ?)`,
+			d.ID, d.ProjectID, d.FolderID, d.Kind, d.Title, d.Body, d.Position, d.CreatedAt, d.UpdatedAt, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(d.Layout)); err != nil {
 			return err
 		}
 		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
@@ -122,9 +158,14 @@ func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected i
 		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
 			return err
 		}
+		// A nil layout keeps the current one; an empty one removes it.
+		layout := current.Layout
+		if d.Layout != nil {
+			layout = d.Layout
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
-			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ? WHERE id = ?`,
-			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, d.ID)
+			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ?, layout = ? WHERE id = ?`,
+			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout), d.ID)
 		if err != nil || current.Kind == d.Kind {
 			return err
 		}
@@ -222,7 +263,7 @@ func captureSnapshot(ctx context.Context, db reader, d model.Document) (model.Do
 	if !ok {
 		direction = model.DirectionAuto
 	}
-	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, HTMLCSS: d.HTMLCSS, Direction: direction, StyleID: d.StyleID, Sections: []model.Section{}}
+	snapshot := model.DocumentSnapshot{CustomTypeID: d.CustomTypeID, Kind: d.Kind, Title: d.Title, Body: d.Body, HTMLCSS: d.HTMLCSS, Direction: direction, Layout: d.Layout, StyleID: d.StyleID, Sections: []model.Section{}}
 	switch d.Kind {
 	case model.DocumentKindCustom:
 		item, err := getContentType(ctx, db, *d.CustomTypeID)

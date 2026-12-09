@@ -1,0 +1,1 @@
+{"title":"Upgrade me","body":"Price is $5 and $x$ costs {braces} and {page} and [^1] reference.\n\n    indented code\n    block\n\n  Leading spaces paragraph.\n\n:::not a container\n\n{not=attributes}\n\nText with \\$ escaped and `code with $x$ {page}` and [link]({page}).\n\n- list item with $y$\n  > quote with {tab}\n\n| a | $b$ |\n|---|-----|\n| {c} | d |\n"}

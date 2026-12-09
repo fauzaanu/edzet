@@ -2,12 +2,31 @@ import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
 import { DocumentDirection, RevisionSource, type Document, type Revision } from '../api/workspace'
 import { normalizeDocumentDirection } from '../editor/direction'
+import { dialectOf, mergePatch } from '../docmodel/layout'
+import { preset } from '../docmodel/schema'
+import { upgrade } from '../docmodel/upgrade'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 
 const modelDirection = (value: string | undefined) => normalizeDocumentDirection(value) as DocumentDirection
-const documentFields = ({ title, body, direction }: Document) => ({
-  title, body, direction: modelDirection(direction),
+const documentFields = ({ title, body, direction, layout }: Document) => ({
+  title, body, direction: modelDirection(direction), layout,
 })
+
+type LayoutValue = Document['layout']
+
+/** Deep equality of two stored layouts, without building strings. */
+export function sameLayout(a: unknown, b: unknown): boolean {
+  if (a === b || (a == null && b == null)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length &&
+    keys.every(key => key in b && sameLayout((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+export type PageSetupTab = 'page' | 'type' | 'styles' | 'header' | 'numbering'
+type Snapshot = { body: string; layout: LayoutValue; direction: DocumentDirection }
+const HISTORY_LIMIT = 100
+const UPGRADE_LABEL = 'Before format upgrade'
 
 /**
  * Whether two documents differ in a field the editor saves. It compares the
@@ -17,6 +36,7 @@ const documentFields = ({ title, body, direction }: Document) => ({
 export function documentChanged(a: Document, b: Document): boolean {
   return a.title !== b.title || a.body !== b.body
     || modelDirection(a.direction) !== modelDirection(b.direction)
+    || !sameLayout(a.layout, b.layout)
 }
 
 class Editor {
@@ -29,12 +49,25 @@ class Editor {
   inlinePaused = $state(false)
   revisions = $state<Revision[]>([])
   revisionDocumentId: string | null = null
+  /** The open Page & Styles tab, or null while the dialog is closed. */
+  pageSetup = $state<PageSetupTab | null>(null)
+  /** The exact page preview replaces the canvas. */
+  pagesView = $state(false)
+  // Block and layout actions, so each one undoes in one step.
+  private past: { before: Snapshot; after: Snapshot }[] = []
+  private future: { before: Snapshot; after: Snapshot }[] = []
   dirty = $derived(!!this.draft && !!this.saved && documentChanged(this.draft.document, this.saved.document))
 
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined
 
   private load(draft: Draft | null) {
+    if (draft?.document.id !== this.draft?.document.id) {
+      this.past = []
+      this.future = []
+      this.pageSetup = null
+      this.pagesView = false
+    }
     this.saved = draft
     this.draft = structuredClone(draft)
     this.conflict = false
@@ -66,13 +99,74 @@ class Editor {
     clearTimeout(timer)
   }
 
-  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction'>>) {
+  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction' | 'layout'>>) {
     if (!this.draft || this.locked) return
     Object.assign(this.draft.document, patch)
     this.schedule()
     if (('title' in patch || 'body' in patch) && hooks.hasAction('document:change')) {
       void hooks.doAction('document:change', pluginDocument(this.draft.document))
     }
+  }
+
+  private current(): Snapshot | null {
+    if (!this.draft) return null
+    const { body, layout, direction } = $state.snapshot(this.draft.document) as Document
+    return { body, layout: layout ?? null, direction: modelDirection(direction) }
+  }
+
+  /** A formatting, block or layout action: applied, saved and undoable. */
+  applyChange(change: Partial<Snapshot>): boolean {
+    const before = this.current()
+    if (!before || this.locked || this.inlinePaused) return false
+    const after = { ...before, ...change }
+    if (after.body === before.body && after.direction === before.direction && sameLayout(after.layout, before.layout)) return false
+    this.past.push({ before, after })
+    if (this.past.length > HISTORY_LIMIT) this.past.shift()
+    this.future = []
+    // An empty map removes a stored layout; null would keep it.
+    this.editDocument({ ...after, layout: after.layout ?? {} })
+    return true
+  }
+
+  /** Merges a patch over edzet_layout, upgrading a classic body to dialect 2 first. */
+  patchLayout(patch: Record<string, unknown>, direction?: string): boolean {
+    const now = this.current()
+    if (!now) return false
+    const classic = dialectOf(now.layout) !== 2
+    const layout = mergePatch(now.layout ?? {}, classic ? { dialect: 2, ...patch } : patch) as LayoutValue
+    return this.applyChange({
+      layout, ...(classic && { body: upgrade(now.body).body }),
+      ...(direction && { direction: modelDirection(direction) }),
+    })
+  }
+
+  applyPreset(name: string): boolean {
+    const found = preset(name)
+    return !!found && this.patchLayout(found.layout, found.direction || undefined)
+  }
+
+  /**
+   * Reverts the last block or layout action while the document still is as
+   * that action left it. False means the text field's own undo should run.
+   */
+  undoChange(): boolean {
+    return this.step(this.past, this.future, 'after', 'before')
+  }
+
+  redoChange(): boolean {
+    return this.step(this.future, this.past, 'before', 'after')
+  }
+
+  private step(from: { before: Snapshot; after: Snapshot }[], to: typeof from, expect: 'before' | 'after', restore: 'before' | 'after') {
+    const entry = from.at(-1)
+    const now = this.current()
+    if (!entry || !now || this.locked || this.inlinePaused) return false
+    const wanted = entry[expect]
+    if (now.body !== wanted.body || !sameLayout(now.layout ?? {}, wanted.layout ?? {})) return false
+    from.pop()
+    to.push(entry)
+    this.editDocument({ ...entry[restore], layout: entry[restore].layout ?? {} })
+    return true
   }
 
   /** Lets plugins transform the title and body on their way to storage. */
@@ -121,6 +215,10 @@ class Editor {
       while (this.dirty && this.draft && this.saved) {
         const next = $state.snapshot(this.draft) as Draft
         const base = this.saved
+        // The classic text is kept as a revision before its first rich save.
+        if (dialectOf(next.document.layout) === 2 && dialectOf(base.document.layout) !== 2 && base.document.body.trim()) {
+          await writing.CreateSnapshot({ id: base.document.id, version: base.document.version, label: UPGRADE_LABEL, source: RevisionSource.RevisionUser })
+        }
         const document = await writing.UpdateDocument(await this.beforeSave(next.document), base.document.version)
         this.accept({ ...base, document }, next)
         void hooks.doAction('document:afterSave', pluginDocument(document))
@@ -137,6 +235,7 @@ class Editor {
         title: live.title === sent.title ? base.document.title : live.title,
         body: live.body === sent.body ? base.document.body : live.body,
         direction: live.direction === sent.direction ? base.document.direction : live.direction,
+        layout: sameLayout(live.layout, sent.layout) ? base.document.layout : live.layout,
       }
     }
     return base
@@ -213,6 +312,7 @@ class Editor {
       ...(current.title !== previous.title && { title: current.title }),
       ...(current.body !== previous.body && { body: current.body }),
       ...(current.direction !== previous.direction && { direction: current.direction }),
+      ...(!sameLayout(current.layout, previous.layout) && { layout: current.layout ?? {} }),
     })
   }
 

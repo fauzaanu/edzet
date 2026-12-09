@@ -1,0 +1,90 @@
+@layer ez-layout {
+.ez-doc{--ez-page-width:595.3pt;--ez-page-height:841.9pt;--ez-margin-top:70.85pt;--ez-margin-bottom:70.85pt;--ez-margin-start:70.85pt;--ez-margin-end:70.85pt;--ez-tab-width:36pt;font-size:12pt;color:#111111;line-height:1.5}
+:where(.ez-doc) :is(.ez-p,.ez-h,.ez-li){margin-block-end:6pt}
+.ez-style-Title{font-size:26pt;font-weight:700;margin-block-end:12pt;break-after:avoid}
+.ez-style-Subtitle{font-size:15pt;color:#555555;margin-block-end:12pt}
+.ez-style-Heading1{font-size:20pt;font-weight:700;margin-block-start:18pt;margin-block-end:6pt;break-after:avoid}
+.ez-style-Heading2{font-size:16pt;font-weight:700;margin-block-start:14pt;margin-block-end:6pt;break-after:avoid}
+.ez-style-Heading3{font-size:14pt;font-weight:700;margin-block-start:12pt;margin-block-end:4pt;break-after:avoid}
+.ez-style-Heading4{font-size:13pt;font-weight:700;margin-block-start:10pt;margin-block-end:4pt;break-after:avoid}
+.ez-style-Heading5{font-size:12pt;font-weight:700;margin-block-start:8pt;margin-block-end:2pt;break-after:avoid}
+.ez-style-Heading6{font-size:12pt;font-weight:600;font-style:italic;margin-block-start:8pt;margin-block-end:2pt;break-after:avoid}
+.ez-style-Quote{color:#444444;margin-inline-start:22.7pt;border-inline-start:2pt solid #cccccc;padding:5.65pt}
+.ez-style-Caption{font-size:10pt;font-style:italic;color:#444444;margin-block-start:4pt;margin-block-end:8pt}
+.ez-style-Code{font-family:"Courier New", serif;font-size:10pt;background-color:#f5f5f5;line-height:1.35;padding:5.65pt}
+.ez-style-Code .ez-th{font-family:"Courier New", serif}
+.ez-style-ListParagraph{margin-block-end:2pt}
+.ez-style-TableText{font-size:11pt;line-height:1.35;margin-block-end:0pt}
+.ez-style-TableHeader{font-size:11pt;font-weight:700;line-height:1.35;margin-block-end:0pt}
+.ez-style-Header{font-size:9pt;color:#555555;margin-block-end:0pt}
+.ez-style-Footer{font-size:9pt;color:#555555;margin-block-end:0pt}
+.ez-style-FootnoteText{font-size:9pt;line-height:1.3;margin-block-end:2pt}
+.ez-style-TOC1{font-weight:600;margin-block-end:2pt}
+.ez-style-TOC2{margin-inline-start:17pt;margin-block-end:2pt}
+.ez-style-TOC3{margin-inline-start:34pt;margin-block-end:2pt}
+.ez-style-TOC4{margin-inline-start:51pt;margin-block-end:2pt}
+.ez-style-TOC5{margin-inline-start:68.05pt;margin-block-end:2pt}
+.ez-style-TOC6{margin-inline-start:85.05pt;margin-block-end:2pt}
+.ez-style-Signature{margin-block-start:24pt;break-inside:avoid}
+.ez-style-Ledger{padding:4pt}
+}
+
+<div class="ez-doc">
+<table class="ez-table ez-borders-horizontal ez-style-Ledger" dir="ltr">
+<caption>Table 1: Budget</caption>
+<colgroup><col style="width:40%"><col style="width:30%"><col style="width:30%"></colgroup>
+<thead>
+<tr class="ez-row"><th class="ez-cell" rowspan="2" style="background-color:#e8eef4;padding:4pt">Area</th><th class="ez-cell" colspan="2" style="background-color:#e8eef4;padding:4pt">2025</th></tr>
+<tr class="ez-row"><th class="ez-cell" style="background-color:#e8eef4;padding:4pt">Plan</th><th class="ez-cell" style="background-color:#e8eef4;padding:4pt">Actual</th></tr>
+</thead>
+<tbody>
+<tr class="ez-row"><td class="ez-cell" style="padding:4pt">Staff</td><td class="ez-cell" style="padding:4pt;text-align:end">120</td><td class="ez-cell" style="padding:4pt">118</td></tr>
+<tr class="ez-row"><td class="ez-cell" style="background-color:#f7f9fb;padding:4pt">Rent</td><td class="ez-cell" style="background-color:#f7f9fb;padding:4pt">40</td><td class="ez-cell" style="background-color:#f7f9fb;padding:4pt">41</td></tr>
+<tr class="ez-row"><td class="ez-cell" style="padding:4pt;background-color:#fdecea">Total</td><td class="ez-cell" style="padding:4pt">160</td><td class="ez-cell" style="padding:4pt">159</td></tr>
+</tbody>
+</table>
+<p class="ez-p" dir="ltr">See <a href="#ez-tbl-budget">Table 1</a>.</p>
+<table class="ez-table ez-borders-all" dir="ltr">
+<thead>
+<tr class="ez-row"><th class="ez-cell">A</th><th class="ez-cell">B</th></tr>
+</thead>
+<tbody>
+<tr class="ez-row"><td class="ez-cell">&lt;</td><td class="ez-cell" rowspan="2">x</td></tr>
+<tr class="ez-row"><td class="ez-cell">y</td></tr>
+<tr class="ez-row"><td class="ez-cell">a</td><td class="ez-cell">b</td></tr>
+</tbody>
+</table>
+<table class="ez-table ez-borders-outer" dir="rtl">
+<colgroup><col style="width:50%"><col style="width:50%"></colgroup>
+<thead>
+<tr class="ez-row"><th class="ez-cell">
+<p class="ez-p"><span class="ez-th" lang="dv">ނަން</span></p>
+</th><th class="ez-cell">
+<p class="ez-p"><span class="ez-th" lang="dv">އަގު</span></p>
+</th></tr>
+</thead>
+<tbody>
+<tr class="ez-row"><td class="ez-cell" colspan="2" style="text-align:center">
+<p class="ez-p">Merged with two paragraphs.</p>
+<p class="ez-p">Second paragraph.</p>
+</td></tr>
+<tr class="ez-row"><td class="ez-cell ez-valign-middle" rowspan="2">
+<p class="ez-p">Tall</p>
+</td><td class="ez-cell">
+<p class="ez-p">one</p>
+</td></tr>
+<tr class="ez-row"><td class="ez-cell">
+<p class="ez-p">two</p>
+</td></tr>
+</tbody>
+</table>
+<table class="ez-table ez-borders-all" dir="ltr">
+<thead>
+<tr class="ez-row"><th class="ez-cell">plain</th><th class="ez-cell">gfm</th></tr>
+</thead>
+<tbody>
+<tr class="ez-row"><td class="ez-cell">1</td><td class="ez-cell">2</td></tr>
+</tbody>
+</table>
+</div>
+

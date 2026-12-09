@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "styles": {
+    "Normal": {"size": "12pt", "lineHeight": 1.5, "spaceAfter": "6pt", "color": "#111111"},
+    "Title": {"basedOn": "Normal", "next": "Normal", "size": "26pt", "weight": 700, "spaceAfter": "12pt", "keepNext": true},
+    "Subtitle": {"basedOn": "Normal", "next": "Normal", "size": "15pt", "color": "#555555", "spaceAfter": "12pt"},
+    "Heading1": {"basedOn": "Normal", "next": "Normal", "size": "20pt", "weight": 700, "spaceBefore": "18pt", "spaceAfter": "6pt", "keepNext": true, "outlineLevel": 1},
+    "Heading2": {"basedOn": "Normal", "next": "Normal", "size": "16pt", "weight": 700, "spaceBefore": "14pt", "spaceAfter": "6pt", "keepNext": true, "outlineLevel": 2},
+    "Heading3": {"basedOn": "Normal", "next": "Normal", "size": "14pt", "weight": 700, "spaceBefore": "12pt", "spaceAfter": "4pt", "keepNext": true, "outlineLevel": 3},
+    "Heading4": {"basedOn": "Normal", "next": "Normal", "size": "13pt", "weight": 700, "spaceBefore": "10pt", "spaceAfter": "4pt", "keepNext": true, "outlineLevel": 4},
+    "Heading5": {"basedOn": "Normal", "next": "Normal", "size": "12pt", "weight": 700, "spaceBefore": "8pt", "spaceAfter": "2pt", "keepNext": true, "outlineLevel": 5},
+    "Heading6": {"basedOn": "Normal", "next": "Normal", "size": "12pt", "weight": 600, "italic": true, "spaceBefore": "8pt", "spaceAfter": "2pt", "keepNext": true, "outlineLevel": 6},
+    "Quote": {"basedOn": "Normal", "color": "#444444", "indent": "8mm", "borderStart": "2pt solid #cccccc", "padding": "2mm"},
+    "Caption": {"basedOn": "Normal", "size": "10pt", "italic": true, "color": "#444444", "spaceBefore": "4pt", "spaceAfter": "8pt"},
+    "Code": {"basedOn": "Normal", "enFont": "Courier New", "size": "10pt", "lineHeight": 1.35, "bg": "#f5f5f5", "padding": "2mm"},
+    "ListParagraph": {"basedOn": "Normal", "spaceAfter": "2pt"},
+    "TableText": {"basedOn": "Normal", "size": "11pt", "spaceAfter": "0pt", "lineHeight": 1.35},
+    "TableHeader": {"basedOn": "TableText", "weight": 700},
+    "Header": {"basedOn": "Normal", "size": "9pt", "color": "#555555", "spaceAfter": "0pt"},
+    "Footer": {"basedOn": "Normal", "size": "9pt", "color": "#555555", "spaceAfter": "0pt"},
+    "FootnoteText": {"basedOn": "Normal", "size": "9pt", "lineHeight": 1.3, "spaceAfter": "2pt"},
+    "TOC1": {"basedOn": "Normal", "spaceAfter": "2pt", "weight": 600},
+    "TOC2": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "6mm"},
+    "TOC3": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "12mm"},
+    "TOC4": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "18mm"},
+    "TOC5": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "24mm"},
+    "TOC6": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "30mm"},
+    "Signature": {"basedOn": "Normal", "spaceBefore": "24pt", "keepTogether": true}
+  },
+  "styleOrder": ["Normal", "Title", "Subtitle", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6", "Quote", "Caption", "Code", "ListParagraph", "TableText", "TableHeader", "Header", "Footer", "FootnoteText", "TOC1", "TOC2", "TOC3", "TOC4", "TOC5", "TOC6", "Signature"],
+  "pageSizes": {
+    "A3": {"width": "297mm", "height": "420mm"},
+    "A4": {"width": "210mm", "height": "297mm"},
+    "A5": {"width": "148mm", "height": "210mm"},
+    "B5": {"width": "176mm", "height": "250mm"},
+    "Letter": {"width": "8.5in", "height": "11in"},
+    "Legal": {"width": "8.5in", "height": "14in"}
+  },
+  "page": {
+    "size": "A4",
+    "orientation": "portrait",
+    "margins": {"top": "25mm", "bottom": "25mm", "start": "25mm", "end": "25mm", "header": "12mm", "footer": "12mm", "gutter": "0mm"},
+    "columnGap": "8mm"
+  },
+  "defaults": {"tabWidth": "12.7mm", "digits": "latin"},
+  "alphabets": {
+    "lower-alpha": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"],
+    "upper-alpha": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"],
+    "thaana": ["ހ", "ށ", "ނ", "ރ", "ބ", "ޅ", "ކ", "އ", "ވ", "މ", "ފ", "ދ", "ތ", "ލ", "ގ", "ޏ", "ސ", "ޑ", "ޒ", "ޓ", "ޔ", "ޕ", "ޖ", "ޗ"],
+    "arabic-indic": ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"]
+  },
+  "listFormats": ["decimal", "lower-alpha", "upper-alpha", "lower-roman", "upper-roman", "arabic-indic", "thaana", "bullet"],
+  "bullets": ["•", "◦", "▪"],
+  "months": {
+    "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    "dv": ["ޖަނަވަރީ", "ފެބްރުއަރީ", "މާރިޗު", "އޭޕްރީލް", "މެއި", "ޖޫން", "ޖުލައި", "އޮގަސްޓު", "ސެޕްޓެމްބަރު", "އޮކްޓޫބަރު", "ނޮވެމްބަރު", "ޑިސެމްބަރު"]
+  },
+  "colors": {
+    "black": "#000000", "silver": "#c0c0c0", "gray": "#808080", "grey": "#808080", "white": "#ffffff",
+    "maroon": "#800000", "red": "#ff0000", "purple": "#800080", "fuchsia": "#ff00ff",
+    "green": "#008000", "lime": "#00ff00", "olive": "#808000", "yellow": "#ffff00",
+    "navy": "#000080", "blue": "#0000ff", "teal": "#008080", "aqua": "#00ffff", "orange": "#ffa500"
+  },
+  "captions": {"figure": "Figure {n}", "table": "Table {n}"},
+  "callouts": {"info": "Info", "note": "Note", "tip": "Tip", "warning": "Warning", "danger": "Danger"},
+  "presets": {
+    "report": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "25mm", "bottom": "22mm", "start": "22mm", "end": "22mm", "header": "12mm", "footer": "10mm"}},
+        "defaults": {"size": "11pt", "lineHeight": 1.5, "dhivehiLineHeight": 1.9, "spaceAfter": "6pt"},
+        "headers": {"default": {"start": "{title}", "end": "{date:long}"}, "first": "none"},
+        "footers": {"default": {"center": "{page} / {pages}", "rule": true}},
+        "numbering": {"headings": {"enabled": true, "levels": ["%1.", "%1.%2", "%1.%2.%3"]}, "captions": {"figure": "Figure {n}", "table": "Table {n}"}}
+      }
+    },
+    "letter": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "20mm", "bottom": "25mm", "start": "25mm", "end": "20mm", "footer": "12mm"}},
+        "defaults": {"size": "12pt", "lineHeight": 1.5, "spaceAfter": "6pt"},
+        "styles": {"Body": {"basedOn": "Normal", "align": "justify"}},
+        "footers": {"default": {"center": "{page}"}}
+      }
+    },
+    "letter-dv": {
+      "direction": "rtl",
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "20mm", "bottom": "25mm", "start": "25mm", "end": "20mm", "footer": "12mm"}},
+        "defaults": {"size": "12pt", "dhivehiSize": "13pt", "lineHeight": 1.9, "spaceAfter": "6pt"},
+        "styles": {"Body": {"basedOn": "Normal", "align": "justify", "firstLine": "12.7mm"}},
+        "footers": {"default": {"center": "{page}", "rule": true}}
+      }
+    },
+    "memo": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "20mm", "bottom": "20mm", "start": "22mm", "end": "22mm"}},
+        "defaults": {"size": "11pt", "lineHeight": 1.45, "spaceAfter": "6pt"},
+        "headers": {"default": {"start": "{title}", "end": "{date:long}"}},
+        "footers": {"default": {"end": "{page}"}}
+      }
+    },
+    "form": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "18mm", "bottom": "18mm", "start": "18mm", "end": "18mm"}},
+        "defaults": {"size": "11pt", "lineHeight": 1.4, "spaceAfter": "4pt"},
+        "styles": {"Field": {"type": "character", "weight": 600}},
+        "footers": {"default": {"center": "{page} / {pages}"}}
+      }
+    }
+  }
+}

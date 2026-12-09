@@ -1,0 +1,334 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"edzet/internal/ai"
+	"edzet/internal/chat"
+	"edzet/internal/model"
+)
+
+func TestChatThreadsCreateListRenameArchiveDelete(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	project := b.folder.Workspace.ID
+	doc, err := b.w.CreateDocument(ctx, model.Document{ProjectID: project, Title: "Letter", Kind: model.DocumentNote})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	thread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: doc.ID, Harness: "claude", Model: "haiku"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sub-agents are on by default and skills start in Manual mode with none.
+	if !thread.SubagentsOn || thread.SkillMode != ai.SkillModeManual || thread.SkillNames == nil || len(*thread.SkillNames) != 0 ||
+		thread.Relation != chat.RelationChat || thread.Title != "" || thread.Harness != "claude" {
+		t.Fatalf("new thread = %+v", thread)
+	}
+	if event := <-b.changed; event.Operation != "created" || event.ThreadID != thread.ID || event.DocumentID != doc.ID || event.Relation != chat.RelationChat {
+		t.Fatalf("created event = %+v", event)
+	}
+	off := false
+	quiet, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: doc.ID, SubagentsOn: &off, SkillMode: "auto"})
+	if err != nil || quiet.SubagentsOn || quiet.SkillMode != ai.SkillModeAuto || quiet.SkillNames != nil {
+		t.Fatalf("thread with settings = %+v, %v", quiet, err)
+	}
+
+	// Scope refusals.
+	other := createProject(t, b.w, "Not in the sidebar")
+	for name, req := range map[string]chat.CreateThreadRequest{
+		"no project":       {},
+		"unknown project":  {ProjectID: "missing"},
+		"hidden project":   {ProjectID: other.ID},
+		"unknown document": {ProjectID: project, DocumentID: "missing"},
+		"long title":       {ProjectID: project, Title: strings.Repeat("a", 201)},
+		"control in title": {ProjectID: project, Title: "a\x00b"},
+		"bad skill mode":   {ProjectID: project, SkillMode: "sometimes"},
+		"bad harness":      {ProjectID: project, Harness: "has spaces"},
+		"bad effort":       {ProjectID: project, Effort: "extreme"},
+	} {
+		if _, err := b.chats.CreateThread(ctx, req); err == nil {
+			t.Errorf("%s: thread created", name)
+		}
+	}
+	if _, err := b.w.DeleteDocument(ctx, doc.ID, doc.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: doc.ID}); err == nil {
+		t.Error("a chat was created for a trashed document")
+	}
+	// The chats of a trashed document stay readable.
+	if _, err := b.chats.GetThread(ctx, thread.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 5 {
+		if _, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, Title: fmt.Sprint("Folder chat ", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen, cursor := map[string]bool{}, ""
+	for {
+		page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, Cursor: cursor, Limit: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			seen[item.ID] = true
+		}
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
+		// A chat created between pages does not repeat or hide older ones.
+		late, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, Title: "Late"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if seen[late.ID] {
+				t.Error("a chat created while paging appeared on a later page")
+			}
+		}()
+	}
+	if len(seen) != 5 {
+		t.Fatalf("paged %d folder chats", len(seen))
+	}
+	if page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, DocumentID: doc.ID}); err != nil || len(page.Items) != 2 {
+		t.Fatalf("document scope = %+v, %v", page, err)
+	}
+	if page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, AllDocuments: true, Query: "chat 3"}); err != nil || len(page.Items) != 1 {
+		t.Fatalf("search = %+v, %v", page, err)
+	}
+	for _, bad := range []chat.ListThreadsRequest{{}, {ProjectID: project, Limit: 101}, {ProjectID: project, Limit: -1}, {ProjectID: project, Cursor: "junk!"}} {
+		if _, err := b.chats.ListThreads(ctx, bad); !errors.Is(err, model.ErrValidation) {
+			t.Errorf("list %+v: %v", bad, err)
+		}
+	}
+
+	renamed, err := b.chats.RenameThread(ctx, thread.ID, "  ސިޓީ  ")
+	if err != nil || renamed.Title != "ސިޓީ" {
+		t.Fatalf("renamed = %+v, %v", renamed, err)
+	}
+	if _, err := b.chats.RenameThread(ctx, thread.ID, " "); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("empty title: %v", err)
+	}
+	archived, err := b.chats.ArchiveThread(ctx, thread.ID, true)
+	if err != nil || archived.ArchivedAt == "" {
+		t.Fatalf("archived = %+v, %v", archived, err)
+	}
+	if page, _ := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, DocumentID: doc.ID}); len(page.Items) != 1 {
+		t.Fatalf("archived chat still listed: %d", len(page.Items))
+	}
+	if page, _ := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, DocumentID: doc.ID, IncludeArchived: true}); len(page.Items) != 2 {
+		t.Fatalf("archived chat not listed on request: %d", len(page.Items))
+	}
+	if restored, err := b.chats.ArchiveThread(ctx, thread.ID, false); err != nil || restored.ArchivedAt != "" {
+		t.Fatalf("restored = %+v, %v", restored, err)
+	}
+
+	auto := "auto"
+	names := []string{"writing-assistant"}
+	updated, err := b.chats.UpdateSettings(ctx, thread.ID, chat.ThreadSettings{SkillMode: &auto, SetSkillNames: true, SkillNames: &names, SubagentsOn: &off})
+	if err != nil || updated.SkillMode != "auto" || updated.SubagentsOn || updated.SkillNames == nil || (*updated.SkillNames)[0] != "writing-assistant" || updated.Harness != "claude" {
+		t.Fatalf("settings = %+v, %v", updated, err)
+	}
+	// A patch without the skills flag keeps them; with it, nil means every skill.
+	if kept, _ := b.chats.UpdateSettings(ctx, thread.ID, chat.ThreadSettings{}); kept.SkillNames == nil {
+		t.Fatal("an empty patch cleared the skills")
+	}
+	if every, _ := b.chats.UpdateSettings(ctx, thread.ID, chat.ThreadSettings{SetSkillNames: true}); every.SkillNames != nil {
+		t.Fatal("skills were not reset to every skill")
+	}
+
+	deleted, err := b.chats.DeleteThread(ctx, thread.ID)
+	if err != nil || deleted.ThreadID != thread.ID || deleted.SubagentThreads != 0 {
+		t.Fatalf("deleted = %+v, %v", deleted, err)
+	}
+	if _, err := b.chats.GetThread(ctx, thread.ID); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("deleted thread: %v", err)
+	}
+	if _, err := b.chats.ListMessages(ctx, thread.ID, "", 10); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("messages of a deleted thread: %v", err)
+	}
+}
+
+// A turn of a stored thread saves both messages and the provider session, and
+// the next turn gets its history and session from the thread.
+func TestChatTurnsArePersistedOnTheirThread(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	first := b.send(thread.ID, "Write a letter\nto the council")
+	ended := b.end(first)
+	messages := b.messages(thread.ID)
+	if len(messages) != 2 {
+		t.Fatalf("%d messages after one turn", len(messages))
+	}
+	reply, question := messages[0], messages[1]
+	if question.Role != "user" || question.Seq != 1 || question.RunID != first || question.Text != "Write a letter\nto the council" ||
+		reply.Role != "assistant" || reply.Seq != 2 || reply.RunID != first || reply.Status != chat.StatusDone || reply.Harness != "fake" ||
+		reply.Text != ended.Run.Text || reply.Error != "" {
+		t.Fatalf("messages = %+v", messages)
+	}
+	// The reply's activity is stored redacted, one entry per call.
+	var activity []activityItem
+	if err := json.Unmarshal(reply.Activity, &activity); err != nil || len(activity) != 1 || activity[0].Kind != "mcp" ||
+		activity[0].ToolName != "edzet_get_document" || activity[0].Status != "Done" || strings.Contains(activity[0].Arguments, "hunter2") {
+		t.Fatalf("activity = %s, %v", reply.Activity, err)
+	}
+	stored, err := b.chats.GetThread(ctx, thread.ID)
+	if err != nil || stored.Title != "Write a letter to the council" || stored.Sessions["fake"] != "sess-fake" || stored.MessageCount != 2 || stored.LastMessageAt == "" {
+		t.Fatalf("thread = %+v, %v", stored, err)
+	}
+	// The run belongs to the thread and may delegate.
+	requests := b.driver.requests()
+	if requests[0].ThreadID != thread.ID || !requests[0].Delegation || requests[0].Depth != 0 || len(requests[0].History) != 0 {
+		t.Fatalf("first run = %+v", requests[0])
+	}
+
+	b.end(b.send(thread.ID, "Shorter"))
+	requests = b.driver.requests()
+	second := requests[len(requests)-1]
+	if second.SessionID != "sess-fake" || len(second.History) != 2 || second.History[0].Role != "user" ||
+		second.History[0].Text != "Write a letter\nto the council" || second.History[1].Role != "assistant" {
+		t.Fatalf("second run: session %q history %+v", second.SessionID, second.History)
+	}
+	// A title set by the first message is kept.
+	if again, _ := b.chats.GetThread(ctx, thread.ID); again.Title != "Write a letter to the council" || again.MessageCount != 4 {
+		t.Fatalf("thread after two turns = %+v", again)
+	}
+
+	// A failed run stores its error, not a reply.
+	b.end(b.send(thread.ID, "FAIL"))
+	failed := b.messages(thread.ID)[0]
+	if failed.Status != chat.StatusFailed || !strings.Contains(failed.Error, "Bearer [redacted]") || strings.Contains(failed.Error, "abc.def-123") {
+		t.Fatalf("failed reply = %+v", failed)
+	}
+
+	// Every message is kept; the prompt history is the last 50.
+	var many []chat.Message
+	for i := range 130 {
+		many = append(many, chat.Message{Role: "user", Text: fmt.Sprint("old message ", i)})
+	}
+	if _, err := b.w.store.AppendChatMessages(ctx, thread.ID, many); err != nil {
+		t.Fatal(err)
+	}
+	b.end(b.send(thread.ID, "After many"))
+	requests = b.driver.requests()
+	if latest := requests[len(requests)-1]; len(latest.History) != chat.HistoryWindow || latest.History[chat.HistoryWindow-1].Text != "old message 129" {
+		t.Fatalf("history window = %d", len(latest.History))
+	}
+	if count, _ := b.chats.GetThread(ctx, thread.ID); count.MessageCount != 138 {
+		t.Fatalf("stored %d messages", count.MessageCount)
+	}
+
+	// Refused turns.
+	if _, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: "missing", Harness: "fake", Message: "hi"}); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("unknown thread: %v", err)
+	}
+	if _, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "hi", Scope: ai.Scope{ProjectID: "another"}}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("scope mismatch: %v", err)
+	}
+	task := b.delegate(thread.ID, DelegateRequest{Task: "child", Mode: chat.ModeWait, TimeoutMs: 20000})
+	if _, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: b.task(task.TaskID).ChildThreadID, Harness: "fake", Message: "hi"}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("a sub-agent thread took a user turn: %v", err)
+	}
+	// A chat without a thread still runs, unsaved and without sub-agents.
+	run, err := b.ai.chatRun(ctx, ChatRequest{Harness: "fake", Message: "hi"})
+	if err != nil || run.ThreadID != "" || run.Delegation || strings.Contains(run.Prompt, "edzet_delegate_task") {
+		t.Fatalf("threadless chat = %+v, %v", run, err)
+	}
+}
+
+func TestImportLegacyChats(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	project := b.folder.Workspace.ID
+	var messages []chat.LegacyMessage
+	for i := range 60 {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		messages = append(messages, chat.LegacyMessage{Role: role, Text: fmt.Sprint("message ", i), At: float64(1767225600000 + i*1000)})
+	}
+	messages[0].Text = "  ދިވެހި ސިޓީއެއް ލިޔެދީ\n please  "
+	messages[1].Harness, messages[1].Model = "claude", "haiku"
+	messages[1].Activity = json.RawMessage(`[{"kind":"mcp","callId":"c","toolName":"edzet_update_document","arguments":"{\"password\":\"hunter2\",\"id\":\"d\"}","status":"Done"},
+		{"kind":"thinking","text":"planning with token=abc123"},{"kind":"script","text":"dropped"}]`)
+	messages[1].Thoughts = json.RawMessage(`[1.5,null]`)
+	messages = append(messages, chat.LegacyMessage{Role: "system", Text: "dropped"}, chat.LegacyMessage{Role: "user", Text: "bad\xffutf8", Thoughts: json.RawMessage(`["x"]`)})
+	skills := []string{"dhivehi-thaana"}
+	items := []chat.LegacyConversation{
+		{SourceKey: `edzet.chat.v1.["p","d"]`, ProjectID: project, DocumentID: "trashed-doc", Messages: messages, Skills: &skills, SkillMode: "auto",
+			Sessions: map[string]string{"claude": "session-1", "antigravity": "agy-session", "bad harness": "x", "codex": "not a session!"}},
+		{SourceKey: "edzet.chat.v1.acp", ProjectID: project, Messages: messages[:2], AntigravityProtocol: "acp", SkillMode: "whatever",
+			Sessions: map[string]string{"antigravity": "agy-session"}},
+		{SourceKey: "edzet.chat.v1.gone", ProjectID: "missing-project", Messages: messages[:2]},
+		{SourceKey: "edzet.chat.v1.empty", ProjectID: project},
+	}
+	result, err := b.chats.ImportLegacyChats(ctx, items)
+	if err != nil || result.Imported != 2 || result.Skipped != 2 || len(result.Items) != 4 ||
+		result.Items[2].Outcome != "project_missing" || result.Items[2].ThreadID != "" || result.Items[3].Outcome != "empty" {
+		t.Fatalf("import = %+v, %v", result, err)
+	}
+	thread, err := b.chats.GetThread(ctx, result.Items[0].ThreadID)
+	if err != nil || thread.Title != "ދިވެހި ސިޓީއެއް ލިޔެދީ please" || thread.DocumentID != "trashed-doc" || thread.SkillMode != "auto" ||
+		thread.SkillNames == nil || (*thread.SkillNames)[0] != "dhivehi-thaana" || !thread.SubagentsOn || thread.MessageCount != 61 {
+		t.Fatalf("imported thread = %+v, %v", thread, err)
+	}
+	// Only a valid session of a valid harness is kept, and an Antigravity
+	// session only from an ACP transcript.
+	if len(thread.Sessions) != 1 || thread.Sessions["claude"] != "session-1" {
+		t.Fatalf("sessions = %v", thread.Sessions)
+	}
+	second, err := b.chats.GetThread(ctx, result.Items[1].ThreadID)
+	if err != nil || second.Sessions["antigravity"] != "agy-session" || second.SkillMode != "manual" || second.SkillNames != nil {
+		t.Fatalf("second thread = %+v, %v", second, err)
+	}
+	// All 61 valid messages are stored, in order, with their times.
+	page, err := b.chats.ListMessages(ctx, thread.ID, "", 100)
+	if err != nil || len(page.Items) != 61 {
+		t.Fatalf("%d messages, %v", len(page.Items), err)
+	}
+	oldest, reply, last := page.Items[60], page.Items[59], page.Items[0]
+	if oldest.Seq != 1 || oldest.CreatedAt != "2026-01-01T00:00:00.000000000Z" || last.Text != "badutf8" || string(last.Thoughts) != "[]" {
+		t.Fatalf("oldest = %+v, last = %+v", oldest, last)
+	}
+	if reply.Harness != "claude" || reply.Model != "haiku" || string(reply.Thoughts) != "[1.5,null]" {
+		t.Fatalf("reply = %+v", reply)
+	}
+	var activity []activityItem
+	if err := json.Unmarshal(reply.Activity, &activity); err != nil || len(activity) != 2 || strings.Contains(string(reply.Activity), "hunter2") ||
+		strings.Contains(string(reply.Activity), "abc123") || activity[0].ToolName != "edzet_update_document" {
+		t.Fatalf("activity = %s, %v", reply.Activity, err)
+	}
+
+	// Importing again changes nothing, for the skipped keys too.
+	again, err := b.chats.ImportLegacyChats(ctx, items)
+	if err != nil || again.Imported != 0 || again.Skipped != 4 || again.Items[0].Outcome != "already_imported" || again.Items[2].Outcome != "already_imported" {
+		t.Fatalf("second import = %+v, %v", again, err)
+	}
+	if page, _ := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, AllDocuments: true}); len(page.Items) != 2 {
+		t.Fatalf("%d threads after importing twice", len(page.Items))
+	}
+	// A deleted import does not come back.
+	if _, err := b.chats.DeleteThread(ctx, thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	if third, err := b.chats.ImportLegacyChats(ctx, items[:1]); err != nil || third.Imported != 0 {
+		t.Fatalf("import after delete = %+v, %v", third, err)
+	}
+	if _, err := b.chats.ImportLegacyChats(ctx, make([]chat.LegacyConversation, 51)); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("oversized batch: %v", err)
+	}
+	if _, err := b.chats.ImportLegacyChats(ctx, []chat.LegacyConversation{{ProjectID: project}}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("missing key: %v", err)
+	}
+}

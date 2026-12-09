@@ -1,0 +1,629 @@
+{
+  "anchors": {
+    "dup": {
+      "kind": "block",
+      "ref": "b33:c53e710f"
+    }
+  },
+  "blocks": [
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "<script>alert(1)</script>"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        1,
+        1
+      ],
+      "ref": "b1:ee32d3a2"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "<img src=x onerror=alert(1)>"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        3,
+        3
+      ],
+      "ref": "b2:7f20c86f"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "click"
+            }
+          ],
+          "href": "javascript:alert(1)",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "data"
+            }
+          ],
+          "href": "data:text/html,hi",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "ok"
+            }
+          ],
+          "href": "#missing-anchor",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "mail"
+            }
+          ],
+          "href": "mailto:a@b.c",
+          "kind": "link"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        5,
+        5
+      ],
+      "ref": "b3:37279120"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "href": "../secret.png",
+          "kind": "image",
+          "text": "up"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "href": "/etc/passwd",
+          "kind": "image",
+          "text": "abs"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "href": "https://example.com/x.png",
+          "kind": "image",
+          "text": "remote"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "href": "javascript:alert(1)",
+          "kind": "image",
+          "text": "js"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        7,
+        7
+      ],
+      "ref": "b4:db35b686"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "text"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "t2"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "attrs": {
+            "size": "8000tw"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "t3"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "t4"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "t5"
+            }
+          ],
+          "kind": "span"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        9,
+        9
+      ],
+      "ref": "b5:449578c1"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Cyclic style."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        11,
+        12
+      ],
+      "ref": "b6:527b4be2",
+      "style": "A"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Unknown style."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        14,
+        15
+      ],
+      "ref": "b7:0a5bfb9e",
+      "style": "Missing"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Too many attributes."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        17,
+        18
+      ],
+      "ref": "b8:79a8c769"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "children": [
+                                {
+                                  "children": [
+                                    {
+                                      "dir": "ltr",
+                                      "inlines": [
+                                        {
+                                          "kind": "text",
+                                          "text": "Nine deep."
+                                        }
+                                      ],
+                                      "kind": "paragraph",
+                                      "lines": [
+                                        29,
+                                        29
+                                      ],
+                                      "ref": "b17:dddf348d"
+                                    }
+                                  ],
+                                  "dir": "ltr",
+                                  "kind": "box",
+                                  "lines": [
+                                    27,
+                                    31
+                                  ],
+                                  "name": "box",
+                                  "ref": "b16:1f3abcdb"
+                                }
+                              ],
+                              "dir": "ltr",
+                              "kind": "box",
+                              "lines": [
+                                26,
+                                32
+                              ],
+                              "name": "box",
+                              "ref": "b15:0d80ce8a"
+                            }
+                          ],
+                          "dir": "ltr",
+                          "kind": "box",
+                          "lines": [
+                            25,
+                            33
+                          ],
+                          "name": "box",
+                          "ref": "b14:f8397f31"
+                        }
+                      ],
+                      "dir": "ltr",
+                      "kind": "box",
+                      "lines": [
+                        24,
+                        34
+                      ],
+                      "name": "box",
+                      "ref": "b13:1c0fadac"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "box",
+                  "lines": [
+                    23,
+                    35
+                  ],
+                  "name": "box",
+                  "ref": "b12:a7b1c8af"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "box",
+              "lines": [
+                22,
+                36
+              ],
+              "name": "box",
+              "ref": "b11:e565fd1e"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "box",
+          "lines": [
+            21,
+            37
+          ],
+          "name": "box",
+          "ref": "b10:f2655a15"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "box",
+      "lines": [
+        20,
+        38
+      ],
+      "name": "box",
+      "ref": "b9:2c3cc920"
+    },
+    {
+      "children": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "Unknown container keeps content."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            41,
+            41
+          ],
+          "ref": "b19:2bffd54d"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "unknown",
+      "lines": [
+        40,
+        42
+      ],
+      "name": "mystery",
+      "ref": "b18:34c6ce0c"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Stray close above."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        46,
+        46
+      ],
+      "ref": "b20:8b875bb7"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "{align=center}"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        48,
+        48
+      ],
+      "ref": "b21:06dd3e6e"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Orphan attributes above."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        50,
+        50
+      ],
+      "ref": "b22:1b1eebbd"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "children": [
+                                {
+                                  "children": [
+                                    {
+                                      "children": [
+                                        {
+                                          "dir": "ltr",
+                                          "inlines": [
+                                            {
+                                              "kind": "text",
+                                              "text": "> deep quote"
+                                            }
+                                          ],
+                                          "kind": "paragraph",
+                                          "lines": [
+                                            52,
+                                            52
+                                          ],
+                                          "ref": "b32:af136981"
+                                        }
+                                      ],
+                                      "dir": "ltr",
+                                      "kind": "quote",
+                                      "lines": [
+                                        52,
+                                        52
+                                      ],
+                                      "ref": "b31:4d83c25f"
+                                    }
+                                  ],
+                                  "dir": "ltr",
+                                  "kind": "quote",
+                                  "lines": [
+                                    52,
+                                    52
+                                  ],
+                                  "ref": "b30:1b69f531"
+                                }
+                              ],
+                              "dir": "ltr",
+                              "kind": "quote",
+                              "lines": [
+                                52,
+                                52
+                              ],
+                              "ref": "b29:ff8826af"
+                            }
+                          ],
+                          "dir": "ltr",
+                          "kind": "quote",
+                          "lines": [
+                            52,
+                            52
+                          ],
+                          "ref": "b28:812c0e21"
+                        }
+                      ],
+                      "dir": "ltr",
+                      "kind": "quote",
+                      "lines": [
+                        52,
+                        52
+                      ],
+                      "ref": "b27:ef5fcbff"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "quote",
+                  "lines": [
+                    52,
+                    52
+                  ],
+                  "ref": "b26:4188c551"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "quote",
+              "lines": [
+                52,
+                52
+              ],
+              "ref": "b25:a19e1ccf"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "quote",
+          "lines": [
+            52,
+            52
+          ],
+          "ref": "b24:ec100641"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "quote",
+      "lines": [
+        52,
+        52
+      ],
+      "ref": "b23:21b07f1f"
+    },
+    {
+      "dir": "ltr",
+      "id": "dup",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "First."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        54,
+        55
+      ],
+      "ref": "b33:c53e710f"
+    },
+    {
+      "dir": "ltr",
+      "id": "dup",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Second."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        57,
+        58
+      ],
+      "ref": "b34:61e13c8b"
+    },
+    {
+      "attrs": {
+        "title": "<b>x</b>",
+        "type": "warning"
+      },
+      "children": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "Unclosed callout"
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            61,
+            61
+          ],
+          "ref": "b36:45ecd91a"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "callout",
+      "lines": [
+        60,
+        61
+      ],
+      "name": "callout",
+      "ref": "b35:19644c55"
+    }
+  ],
+  "dialect": 2
+}

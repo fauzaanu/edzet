@@ -1,6 +1,11 @@
 import { Lexer, Marked, Parser, Renderer, type Token, type Tokens, type Links } from 'marked'
 import { localMarkdownMedia } from './media'
 import { detectBlockDirection } from './editor/direction'
+import { dialectOf, parseLayout, type Layout } from './docmodel/layout'
+import { parse, type Document } from './docmodel/parse'
+import { resolve, type Resolved, type ResolveBase } from './docmodel/resolve'
+import { renderHTML } from './docmodel/html'
+import type { Block } from './docmodel/types'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
 
@@ -225,7 +230,160 @@ function numericColumnsAligned(token: Tokens.Table): Tokens.Table {
   }
 }
 
-export function markdownBlocks(text: string, links?: Links) {
+/** How a rich (dialect-2, or laid out) document parses and resolves. */
+export interface RichContext {
+  layout: Layout
+  direction: MarkdownDirection
+  base?: ResolveBase
+  title?: string
+}
+
+/** The rich context of a stored edzet_layout, or null for a classic document. */
+export function richContext(layout: unknown, direction: MarkdownDirection, title = '', base?: ResolveBase): RichContext | null {
+  if (!layout || typeof layout !== 'object' || (dialectOf(layout) !== 2 && !Object.keys(layout).length)) return null
+  return { layout: parseLayout(layout).layout, direction, title, base }
+}
+
+export type MarkdownBlock = { start: number; end: number; raw: string; token: Token; block?: Block }
+
+/** A wrapper whose children are edited one by one, or one editable unit. */
+export type RichNode =
+  | { type: 'wrapper'; block: Block; children: RichNode[] }
+  | { type: 'unit'; index: number }
+
+export interface RichDocument {
+  units: MarkdownBlock[]
+  tree: RichNode[]
+  doc: Document
+  resolved: Resolved
+}
+
+const WRAPPERS = new Set(['section', 'columns', 'callout', 'box', 'grid', 'keep', 'unknown', 'cell'])
+const TOKEN_TYPES: Partial<Record<Block['kind'], string>> = { rule: 'hr', quote: 'blockquote', image: 'paragraph' }
+
+function inlineText(nodes: Block['inlines']): string {
+  return (nodes ?? []).map(node => node.children ? inlineText(node.children) : node.kind === 'footnoteRef' ? '' : node.text ?? '').join('')
+}
+
+function richToken(block: Block, raw: string): Token {
+  if (block.kind === 'heading') {
+    const label = inlineText(block.inlines).trim()
+    return { type: 'heading', raw, depth: block.level ?? 1, text: label, tokens: [{ type: 'text', raw: label, text: label }] } as Token
+  }
+  return { type: TOKEN_TYPES[block.kind] ?? block.kind, raw, text: raw, tokens: [] } as unknown as Token
+}
+
+/** Parses a rich body into editable units (in source order) and the wrappers around them. */
+export function richDocumentBlocks(text: string, context: RichContext): RichDocument {
+  const doc = parse(text, context.layout, { direction: context.direction })
+  const resolved = resolve(doc, context.base ?? {})
+  const units: MarkdownBlock[] = []
+  const unit = (start: number, end: number, block?: Block): RichNode => {
+    const raw = text.slice(start, end).replace(/\n+$/, '')
+    const token = block ? richToken(block, raw) : { type: 'def', raw, text: raw } as unknown as Token
+    units.push({ start, end: start + raw.length, raw, token, block })
+    return { type: 'unit', index: units.length - 1 }
+  }
+  const walk = (blocks: Block[] | undefined): RichNode[] => (blocks ?? []).map(block =>
+    WRAPPERS.has(block.kind) ? { type: 'wrapper', block, children: walk(block.children) } : unit(block.start, block.end, block))
+  const tree = walk(doc.blocks)
+  // Footnote definitions are not in the flow, but the writer still edits them.
+  const notes = Object.values(doc.footnotes ?? {}).map(note => {
+    let start = 0
+    for (let line = 1; line < note.line; line++) start = text.indexOf('\n', start) + 1
+    const first = text.indexOf('\n', start)
+    const end = Math.max(first < 0 ? text.length : first, ...(note.blocks ?? []).map(block => block.end))
+    return { start, end }
+  }).sort((a, b) => a.start - b.start)
+  for (const note of notes) tree.push(unit(note.start, note.end))
+  // Link definitions render nothing, yet must stay reachable.
+  const defs = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*\S.*$/gm
+  for (let match = defs.exec(text); match; match = defs.exec(text)) {
+    const at = match.index
+    if (!units.some(item => at >= item.start && at < item.end)) tree.push(unit(at, at + match[0].length))
+  }
+  if (notes.length || units.some(item => !item.block)) {
+    // Keep units in source order, and the tree's indexes with them.
+    const order = units.map((_, index) => index).sort((a, b) => units[a].start - units[b].start)
+    const position = new Map(order.map((from, to) => [from, to]))
+    const sorted = order.map(index => units[index])
+    const renumber = (nodes: RichNode[]) => {
+      for (const node of nodes) {
+        if (node.type === 'unit') node.index = position.get(node.index)!
+        else renumber(node.children)
+      }
+    }
+    renumber(tree)
+    const first = (node: RichNode): number => node.type === 'unit' ? sorted[node.index].start : node.block.start
+    tree.sort((a, b) => first(a) - first(b))
+    units.splice(0, units.length, ...sorted)
+  }
+  return { units, tree, doc, resolved }
+}
+
+// The last few rich parses. The editor asks for the same text several times per change.
+const richParses: { text: string; context: RichContext; parsed: RichDocument }[] = []
+
+export function richParse(text: string, context: RichContext): RichDocument {
+  const hit = richParses.find(item => item.context === context && item.text === text)
+  if (hit) return hit.parsed
+  const parsed = richDocumentBlocks(text, context)
+  richParses.unshift({ text, context, parsed })
+  richParses.length = Math.min(richParses.length, 6)
+  return parsed
+}
+
+const mediaSource = /(<img class="ez-img" src=")([^"]*)(")/g
+
+function vaultImages(html: string) {
+  return html.replace(mediaSource, (whole, before: string, src: string, after: string) => {
+    const media = localMarkdownMedia(src.replaceAll('&amp;', '&'))
+    return media ? before + escapeHtml(media.url) + after : whole
+  })
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+const CONTENTS = new Set(['toc', 'listOf', 'index'])
+
+/** The HTML of one block of a parsed rich document, with vault images resolved. */
+export function renderRichBlock(parsed: RichDocument, block: Block, title = ''): string {
+  const options = { title, date: today() }
+  if (CONTENTS.has(block.kind)) {
+    // Contents lists are built from the whole document.
+    const all = renderHTML(parsed.resolved, options).html
+    const nth = parsed.units.filter(item => item.block && CONTENTS.has(item.block.kind)).findIndex(item => item.block === block)
+    const navs = all.match(/<nav class="ez-(?:toc|listof|index)"[\s\S]*?<\/nav>/g) ?? []
+    if (navs[nth]) return '<div class="ez-doc">' + navs[nth] + '</div>'
+  }
+  const doc = { ...parsed.doc, blocks: [block] }
+  return vaultImages(renderHTML({ ...parsed.resolved, doc }, options).html)
+}
+
+/** A whole rich document as the canvas shows it. */
+export function renderRichDocument(text: string, context: RichContext): string {
+  const parsed = richParse(text, context)
+  return vaultImages(renderHTML(parsed.resolved, { title: context.title, date: today(), bands: false }).html)
+}
+
+const richFence = /<pre[^>]*><code class="language-([^"\s]+)"[^>]*>([\s\S]*?)<\/code><\/pre>\n?/g
+const unescapeHtml = (text: string) => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"')
+  .replaceAll('&#34;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
+
+/** Plugin block renderers and markdown:afterRender over docmodel HTML, as for classic Markdown. */
+export function withRichPlugins(html: string, direction: MarkdownDirection, source: string): string {
+  const adapter = pluginAdapter
+  if (!adapter) return html
+  const next = adapter.hasBlockRenderers() ? html.replace(richFence, (whole, language: string, code: string) => {
+    const name = unescapeHtml(language).toLowerCase()
+    if (!adapter.hasBlockRenderer(name)) return whole
+    const block = adapter.renderBlock(name, unescapeHtml(code).replace(/\n$/, ''))
+    return block === null ? whole : `<div class="plugin-block" data-language="${escapeHtml(name)}" dir="auto">${block}</div>\n`
+  }) : html
+  return adapter.hasFilters() ? adapter.afterRender(next, { direction, document: true, source }) : next
+}
+
+export function markdownBlocks(text: string, links?: Links, rich?: RichContext | null): MarkdownBlock[] {
+  if (rich) return richParse(text, rich).units
   let offset = 0
   const lexer = new Lexer({ ...markdown.defaults })
   if (links) Object.assign(lexer.tokens.links, links)
@@ -269,10 +427,11 @@ const outlineLabels = new WeakMap<Token, string>()
  * offset. Nothing is parsed again and each label is worked out once per block,
  * so the outline costs nothing while the writer types in another block.
  */
-export function blockOutline(blocks: readonly { start: number; raw: string; token: Token }[], shift = 0): OutlineHeading[] {
+export function blockOutline(blocks: readonly { start: number; raw: string; token: Token; block?: Block }[], shift = 0): OutlineHeading[] {
   const headings: OutlineHeading[] = []
-  for (const { token, start, raw } of blocks) {
-    if (token.type !== 'heading' || !OUTLINE_HEADING.test(raw)) continue
+  for (const { token, start, raw, block } of blocks) {
+    // A rich heading's raw text may begin with its attribute line.
+    if (token.type !== 'heading' || (block ? (block.level ?? 1) > 3 : !OUTLINE_HEADING.test(raw))) continue
     let label = outlineLabels.get(token)
     if (label === undefined) outlineLabels.set(token, label = outlineLabel(token as Tokens.Heading))
     headings.push({ start: start + shift, depth: (token as Tokens.Heading).depth, label })

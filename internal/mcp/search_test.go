@@ -82,7 +82,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{}`), &dirRes); err != nil {
 		t.Fatal(err)
 	}
-	if dirRes.Mode != "directory" || len(dirRes.Categories) != 15 || dirRes.TotalTools != len(fullCat) {
+	if dirRes.Mode != "directory" || len(dirRes.Categories) != 16 || dirRes.TotalTools != len(fullCat) {
 		t.Fatalf("directory result = %+v (full=%d)", dirRes, len(fullCat))
 	}
 
@@ -91,7 +91,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"category":"documents"}`), &docTools); err != nil {
 		t.Fatal(err)
 	}
-	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 13 || docTools.TotalTools != 13 || len(docTools.Tools) == 0 {
+	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 19 || docTools.TotalTools != 19 || len(docTools.Tools) == 0 {
 		t.Fatalf("documents category = %+v", docTools)
 	}
 	// Every search result stays under about 10 KB; left-out tools are named.

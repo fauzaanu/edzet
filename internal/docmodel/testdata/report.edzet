@@ -1,0 +1,79 @@
+---
+edzet: 1
+id: 3f6f6c1e-8a2b-4a2d-9a53-1d0a8d1b2c11
+title: Annual Service Report
+edzet_layout:
+  dialect: 2
+  page: {size: A4, margins: {top: 25mm, bottom: 22mm, start: 22mm, end: 22mm, header: 12mm, footer: 10mm}}
+  defaults:
+    font: {dhivehi: "Faruma", english: "Georgia"}
+    size: 11pt
+    dhivehiSize: 12.5pt
+    lineHeight: 1.5
+    dhivehiLineHeight: 1.9
+    spaceAfter: 6pt
+  styles:
+    Title: {size: 26pt, color: "#0b3d62", align: center}
+    Heading1: {size: 17pt, color: "#0b3d62", spaceBefore: 16pt, keepNext: true, borderBottom: "1pt solid #0b3d62"}
+    Lead: {basedOn: Normal, size: 13pt, color: "#444444"}
+    Metric: {type: character, font: {english: "Helvetica"}, weight: 700, color: "#0b6e4f"}
+    Ledger: {type: table, borders: horizontal, headerBg: "#e8eef4", stripe: "#f7f9fb"}
+  headers:
+    default: {start: "{title}", end: "{date:long}"}
+    first: none
+  footers:
+    default: {center: "{page} / {pages}", rule: true}
+  numbering:
+    headings: {enabled: true, levels: ["%1.", "%1.%2"]}
+    captions: {figure: "Figure {n}", table: "Table {n}"}
+---
+
+{style=Title}
+Annual Service Report
+
+{align=center dir=rtl}
+އަހަރީ ޚިދުމަތު ރިޕޯޓު
+
+:::toc{depth=2 title="Contents"}
+:::pagebreak
+
+# Summary {#sec-summary}
+
+{style=Lead}
+Requests answered within one day rose to [92%]{.Metric}, up from [81%]{.Metric}.[^method]
+
+{dir=rtl}
+މި އަހަރު ޚިދުމަތުގެ ހަލުވިކަން ރަނގަޅުވެފައިވެއެވެ.
+
+:::callout{type=info title="Key point"}
+Response time improved while request volume grew by a fifth.
+:::
+
+:::columns{count=2 gap=8mm rule=true}
+## What worked
+
+A single intake form replaced three older channels.
+
+:::colbreak
+
+## What is next
+
+[Weekend coverage]{u=dotted} is the main remaining gap.
+:::
+
+![Quarterly chart](assets/quarterly.png){#fig-quarterly width=70% align=center caption="{n}: Requests per quarter"}
+
+# Figures {#sec-figures}
+
+See [](#tbl-quarters) and [](#fig-quarterly).
+
+:::table{#tbl-quarters style=Ledger widths="40%,30%,30%" repeatHeader=true headerRows=2 caption="{n}: Requests by quarter"}
+| Quarter | Requests | <        |
+|:--------|---------:|---------:|
+| ^       | Received | Resolved |
+| First   | 1,204    | 1,150    |
+| Second  | 1,388    | 1,321    |
+| {align=center bg=#eef6f0} Both quarters met the target | < | < |
+:::
+
+[^method]: Measured from submission time to first reply.

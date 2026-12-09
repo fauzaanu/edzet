@@ -1,0 +1,288 @@
+{
+  "blocks": [
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Price is $5 and $x$ costs {braces} and {page} and [^1] reference."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        1,
+        1
+      ],
+      "ref": "b1:b938871d"
+    },
+    {
+      "dir": "ltr",
+      "kind": "code",
+      "lines": [
+        3,
+        4
+      ],
+      "literal": "indented code\nblock",
+      "ref": "b2:1e44e894"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Leading spaces paragraph."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        6,
+        6
+      ],
+      "ref": "b3:f434aefc"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": ":::not a container"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        8,
+        8
+      ],
+      "ref": "b4:16cd63ca"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "{not=attributes}"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        10,
+        10
+      ],
+      "ref": "b5:755f1222"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Text with $ escaped and "
+        },
+        {
+          "kind": "code",
+          "text": "code with $x$ {page}"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "link"
+            }
+          ],
+          "href": "{page}",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        12,
+        12
+      ],
+      "ref": "b6:d8a970f1"
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "list item with $y$"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                14,
+                14
+              ],
+              "ref": "b9:f3099545"
+            },
+            {
+              "children": [
+                {
+                  "dir": "ltr",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "quote with {tab}"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    15,
+                    15
+                  ],
+                  "ref": "b11:c29c29c6"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "quote",
+              "lines": [
+                15,
+                15
+              ],
+              "ref": "b10:f1b13b2c"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            14,
+            15
+          ],
+          "number": "•",
+          "ref": "b8:569df163"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        14,
+        15
+      ],
+      "list": {
+        "format": "bullet"
+      },
+      "ref": "b7:569df163"
+    },
+    {
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "a"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                17,
+                17
+              ],
+              "ref": "b14:4e32e522"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "$b$"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                17,
+                17
+              ],
+              "ref": "b15:4e32e522"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            17,
+            17
+          ],
+          "ref": "b13:4e32e522"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "{c}"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                19,
+                19
+              ],
+              "ref": "b17:7d80e31a"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "d"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                19,
+                19
+              ],
+              "ref": "b18:7d80e31a"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            19,
+            19
+          ],
+          "ref": "b16:7d80e31a"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "table",
+      "lines": [
+        17,
+        19
+      ],
+      "ref": "b12:cf0a5bdd",
+      "table": {
+        "columns": 2,
+        "form": "gfm",
+        "headerRows": 1
+      }
+    }
+  ],
+  "dialect": 1
+}

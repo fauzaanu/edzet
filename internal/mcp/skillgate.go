@@ -25,12 +25,21 @@ func (cat *toolCatalog) forRun(options ai.GrantOptions) *toolCatalog {
 	return &view
 }
 
-// hidden reports whether the run's skills mode removes a tool.
+// hidden reports whether the run's skills mode or its sub-agent rights remove
+// a tool.
 func (cat *toolCatalog) hidden(name string) bool {
-	return cat.run != nil && cat.run.SkillMode == ai.SkillModeManual && slices.Contains(manualHidden, name)
+	if cat.run != nil && cat.run.SkillMode == ai.SkillModeManual && slices.Contains(manualHidden, name) {
+		return true
+	}
+	reason, _ := cat.delegationRefusal(name)
+	return reason != ""
 }
 
-func hiddenTool(name string) *sdk.CallToolResult {
+// hiddenTool refuses a call of a hidden tool and says why.
+func (cat *toolCatalog) hiddenTool(name string) *sdk.CallToolResult {
+	if reason, message := cat.delegationRefusal(name); reason != "" {
+		return reasonResult(model.ErrValidation, reason, message)
+	}
 	return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation,
 		Message: "tool " + name + " is unavailable: skills are in Manual mode, so only the skills the user selected apply and their instructions are already in the prompt"}).Error())
 }
@@ -41,7 +50,7 @@ func applyRunOptions(server *sdk.Server, cat *toolCatalog) {
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
 			if call, ok := request.(*sdk.CallToolRequest); ok && method == "tools/call" && cat.hidden(call.Params.Name) {
-				return hiddenTool(call.Params.Name), nil
+				return cat.hiddenTool(call.Params.Name), nil
 			}
 			return next(ai.WithGrantOptions(ctx, *cat.run), method, request)
 		}

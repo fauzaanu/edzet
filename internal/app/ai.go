@@ -3,14 +3,18 @@ package app
 import (
 	"cmp"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"edzet/internal/ai"
+	"edzet/internal/chat"
 	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -37,6 +41,13 @@ type ChatRequest struct {
 	// their instructions in the prompt. Auto lists the skills above and lets
 	// the model read them.
 	SkillMode string `json:"skillMode,omitempty"`
+	// ThreadID is the stored chat thread of this turn. With it the turn's
+	// messages and provider session are saved on the thread, an empty History
+	// or SessionID is filled from it, and the run may start sub-agents.
+	ThreadID string `json:"threadId,omitempty"`
+	// SubagentsEnabled turns sub-agents on or off for the thread before the
+	// turn. Nil keeps the thread's setting.
+	SubagentsEnabled *bool `json:"subagentsEnabled,omitempty"`
 }
 
 type InlineTarget struct {
@@ -84,6 +95,40 @@ type AI struct {
 	skills func() []ai.SkillSummary
 	// readSkill returns a skill's instructions for Manual mode chats.
 	readSkill func(name string) (string, error)
+	// chats and subagents are set by SetChats. Without them chat turns are
+	// not stored and cannot delegate.
+	chats     *Chats
+	subagents *Subagents
+	// turnMu serializes starting a thread's turn with the decision to wake it.
+	turnMu sync.Mutex
+	// mu guards the maps below and orders a run's start against its end.
+	mu         sync.Mutex
+	threadRuns map[string]threadRun
+	// active is the live run of each thread, and stopped the threads whose
+	// run the user stopped since their last message.
+	active  map[string]string
+	stopped map[string]bool
+}
+
+// threadRun is a live chat run of a stored thread.
+type threadRun struct{ threadID, model, effort, origin string }
+
+// maxDeliveredResults is how many sub-agent results one turn carries.
+const maxDeliveredResults = 5
+
+// wakeMessage is the turn Edzet starts when sub-agents of a chat finish.
+const wakeMessage = "Sub-agents you started have finished. Their results are above. Continue the work for the user with them and reply with what the user needs. Do not repeat the results in full."
+
+// SetChats stores chat turns on their threads and lets chat runs delegate to
+// sub-agents. A finished sub-agent wakes its chat with one continuation turn.
+func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
+	a.chats, a.subagents = chats, subagents
+	a.threadRuns, a.active, a.stopped = map[string]threadRun{}, map[string]string{}, map[string]bool{}
+	a.runner.OnTerminal(a.threadRunEnded)
+	if subagents != nil {
+		subagents.prepare = a.childRun
+		subagents.onSettled = a.wake
+	}
 }
 
 // SetSkills supplies the currently enabled Level-1 skills injected into AI prompts.
@@ -127,6 +172,11 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
 		return "", invalid("enter a chat message up to 1 MiB")
 	}
+	if request.ThreadID != "" {
+		a.turnMu.Lock()
+		defer a.turnMu.Unlock()
+		return a.startThreadTurn(ctx, request, "")
+	}
 	run, err := a.chatRun(ctx, request)
 	if err != nil {
 		return "", err
@@ -134,9 +184,214 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	return a.runner.Start(run)
 }
 
+// startThreadTurn runs one turn of a stored thread: a user message, or with
+// origin wake the continuation after sub-agents finished. The caller holds
+// turnMu.
+func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin string) (string, error) {
+	if a.chats == nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "chat threads are unavailable"}
+	}
+	thread, err := a.chats.GetThread(ctx, request.ThreadID)
+	if err != nil {
+		return "", err
+	}
+	if thread.Relation != chat.RelationChat {
+		return "", invalid("a sub-agent thread cannot be continued")
+	}
+	if (request.Scope.ProjectID != "" && request.Scope.ProjectID != thread.ProjectID) ||
+		(request.Scope.DocumentID != "" && request.Scope.DocumentID != thread.DocumentID) {
+		return "", invalid("the chat thread belongs to a different project or document")
+	}
+	request.Scope = ai.Scope{ProjectID: thread.ProjectID, DocumentID: thread.DocumentID}
+	if origin == "" {
+		// The thread remembers how its last turn ran, for a later wake-up.
+		mode := cmp.Or(strings.TrimSpace(request.SkillMode), ai.SkillModeManual)
+		if thread, err = a.chats.update(ctx, thread.ID, func(t *chat.Thread) error {
+			return applySettings(t, chat.ThreadSettings{SkillMode: &mode, SetSkillNames: true, SkillNames: request.SkillNames,
+				SubagentsOn: request.SubagentsEnabled, Harness: &request.Harness, Model: &request.Model, Effort: &request.Effort})
+		}); err != nil {
+			return "", err
+		}
+	}
+	if len(request.History) == 0 {
+		if request.History, err = a.chats.History(ctx, thread.ID); err != nil {
+			return "", err
+		}
+	}
+	if request.SessionID == "" {
+		request.SessionID = thread.Sessions[request.Harness]
+	}
+	turn := threadTurn{threadID: thread.ID, delegation: a.subagents != nil && thread.SubagentsOn}
+	var pending []chat.Subagent
+	if a.subagents != nil {
+		if pending, err = a.subagents.pending(ctx, thread.ID); err != nil {
+			return "", err
+		}
+		pending = pending[:min(len(pending), maxDeliveredResults)]
+		turn.results = ai.SubagentResultsBlock(subagentResults(pending))
+	}
+	run, err := a.chatRunFor(ctx, request, turn)
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	id, err := a.runner.Start(run)
+	if err == nil {
+		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin}
+		a.active[thread.ID] = id
+		if origin == "" {
+			delete(a.stopped, thread.ID)
+		}
+	}
+	a.mu.Unlock()
+	if err != nil {
+		// The results stay pending for the next turn.
+		return "", err
+	}
+	if len(pending) != 0 {
+		a.subagents.delivered(ctx, pending)
+	}
+	if origin != "" {
+		a.chats.changed(thread, origin, id)
+		return id, nil
+	}
+	if err := a.chats.appendMessages(ctx, thread.ID, id, chat.Message{Role: "user", Text: request.Message, RunID: id,
+		Attachments: attachmentRefs(request.Attachments)}); err != nil {
+		log.Printf("Edzet could not store a chat message: %v", err)
+	}
+	return id, nil
+}
+
+// subagentResults shapes settled tasks for the parent's prompt.
+func subagentResults(tasks []chat.Subagent) []ai.SubagentResult {
+	results := make([]ai.SubagentResult, 0, len(tasks))
+	for _, task := range tasks {
+		text, clipped := chat.Clip(task.Result, inlineResultBytes)
+		switch task.Status {
+		case chat.StatusFailed:
+			text = strings.TrimSpace("The sub-agent failed: " + task.Error + "\n" + text)
+		case chat.StatusCancelled:
+			text = strings.TrimSpace("The sub-agent was cancelled before it finished.\n" + text)
+		}
+		results = append(results, ai.SubagentResult{TaskID: task.TaskID, Title: task.Title, Harness: task.Harness, Status: task.Status,
+			Text: text, Truncated: clipped || task.ResultTruncated})
+	}
+	return results
+}
+
+// threadRunEnded stores the reply of a thread's run and, when sub-agents
+// settled meanwhile, continues the thread. It is a runner terminal observer.
+func (a *AI) threadRunEnded(ended ai.Terminal) {
+	a.mu.Lock()
+	info, ok := a.threadRuns[ended.Run.RunID]
+	delete(a.threadRuns, ended.Run.RunID)
+	if ok && a.active[info.threadID] == ended.Run.RunID {
+		delete(a.active, info.threadID)
+	}
+	a.mu.Unlock()
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.chats.setSession(ctx, info.threadID, ended.Run.Harness, ended.Run.SessionID); err != nil {
+		log.Printf("Edzet could not store a chat session: %v", err)
+	}
+	if err := a.chats.appendMessages(ctx, info.threadID, ended.Run.RunID, replyMessage(ended, info.model, info.effort, info.origin)); err != nil {
+		log.Printf("Edzet could not store a chat reply: %v", err)
+	}
+	a.wake(info.threadID)
+}
+
+// wake continues a chat whose sub-agents settled with results it has not
+// seen: at once when the chat is idle, and otherwise when its live run ends,
+// which calls wake again. Each result is delivered once, so a chat is never
+// woken twice for the same task. A chat is not woken while it is archived or
+// deleted, after its user stopped it, or for tasks its user cancelled; those
+// results reach it with the user's next message.
+func (a *AI) wake(threadID string) {
+	if a.chats == nil || a.subagents == nil {
+		return
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	a.mu.Lock()
+	idle := a.active[threadID] == "" && !a.stopped[threadID]
+	a.mu.Unlock()
+	if !idle {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	thread, err := a.chats.GetThread(ctx, threadID)
+	if err != nil || thread.Relation != chat.RelationChat || thread.ArchivedAt != "" || thread.Harness == "" {
+		return
+	}
+	pending, err := a.subagents.pending(ctx, threadID)
+	if err != nil || !slices.ContainsFunc(pending, func(task chat.Subagent) bool { return task.CancelledBy != chat.CancelledByUser }) {
+		return
+	}
+	if _, err := a.startThreadTurn(ctx, ChatRequest{ThreadID: thread.ID, Harness: thread.Harness, Model: thread.Model, Effort: thread.Effort,
+		SkillNames: thread.SkillNames, SkillMode: thread.SkillMode, Message: wakeMessage}, chat.OriginWake); err != nil {
+		log.Printf("Edzet could not continue a chat after its sub-agents finished: %v", err)
+	}
+}
+
+// childRun builds the run of a sub-agent: the parent's scope and folder, no
+// chat history, no skills, and the image writers of an image task.
+func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string, harness ai.Harness) (ai.Request, error) {
+	scope := ai.Scope{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID}
+	writing, err := a.writingContext(ctx, scope, &[]string{})
+	if err != nil && scope.DocumentID != "" {
+		// The chat's document is gone. The sub-agent works in the folder.
+		scope.DocumentID = ""
+		writing, err = a.writingContext(ctx, scope, &[]string{})
+	}
+	if err != nil {
+		return ai.Request{}, err
+	}
+	writing.SkillMode = ai.SkillModeManual
+	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
+	if folderErr == nil {
+		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
+		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
+	}
+	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
+		ReadOnly: role == "research" || role == "review", Prompt: ai.SubagentPrompt(writing, scope, role, task)}
+	if role == "image" {
+		if folderErr != nil {
+			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable, "an image sub-agent needs the chat's folder open in Edzet")
+		}
+		switch {
+		case harness.ID == "codex":
+			// A Codex turn saves its images through ImageStore, set by useVault.
+		case harness.Image:
+			run.Prompt, run.Dir, run.SaveImage = strings.TrimSpace(task), folder.Path, a.vaultImageWriter(folder.Path)
+			return run, nil
+		default:
+			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable,
+				harness.ID+" cannot generate images; pick a provider whose capabilities list image")
+		}
+	}
+	a.useVault(ctx, &run)
+	return run, nil
+}
+
+// threadTurn is what a stored thread adds to a chat turn.
+type threadTurn struct {
+	threadID   string
+	delegation bool
+	// results is the block of sub-agent results the turn delivers.
+	results string
+}
+
 // chatRun builds a chat turn. A chat sent without a project works in the open
 // folder, so it is never scopeless while a folder is on screen.
 func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, error) {
+	return a.chatRunFor(ctx, request, threadTurn{})
+}
+
+func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTurn) (ai.Request, error) {
 	mode := cmp.Or(strings.TrimSpace(request.SkillMode), ai.SkillModeManual)
 	if mode != ai.SkillModeManual && mode != ai.SkillModeAuto {
 		return ai.Request{}, invalid("skill mode must be manual or auto")
@@ -174,8 +429,9 @@ func (a *AI) chatRun(ctx context.Context, request ChatRequest) (ai.Request, erro
 		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
+	writing.Delegation, writing.SubagentResults = turn.delegation, turn.results
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
-		SkillMode: mode, AllowedSkills: allowed,
+		SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		Prompt: ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	a.useVault(ctx, &run)
 	return run, nil
@@ -354,7 +610,17 @@ func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	return a.runner.Usage(ctx)
 }
 
-func (a *AI) CancelRun(id string) error        { return a.runner.Cancel(id) }
+// CancelRun stops a run for the user. A chat the user stopped is not woken by
+// its sub-agents until the user writes to it again.
+func (a *AI) CancelRun(id string) error {
+	a.mu.Lock()
+	if info, ok := a.threadRuns[id]; ok {
+		a.stopped[info.threadID] = true
+	}
+	a.mu.Unlock()
+	return a.runner.Cancel(id)
+}
+
 func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }
 
 func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) (model.Document, error) {

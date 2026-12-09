@@ -6,7 +6,13 @@
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
-  let { open, onclose }: { open: boolean; onclose: () => void } = $props()
+  let { open, onclose, onopenbenchmark }: { open: boolean; onclose: () => void; onopenbenchmark?: () => void } = $props()
+
+  /** Edzet's own commands, listed before plugin commands. */
+  type CoreCommand = { key: string; name: string; description: string; chord: string; run: () => void }
+  const core = $derived<CoreCommand[]>(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
+    description: 'Compare AI models on Dhivehi tasks (dv-bench)', chord: 'Mod+Shift+B', run: onopenbenchmark }] : [])
+  const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' benchmark', query) >= 0) : [])
 
   let query = $state('')
   let active = $state(0)
@@ -30,7 +36,7 @@
 
   /** Matches from plugin search providers for the typed text, listed after the commands. */
   let results = $state.raw<SearchResult[]>([])
-  const count = $derived(shown.length + results.length)
+  const count = $derived(coreShown.length + shown.length + results.length)
 
   $effect(() => {
     const text = query.trim()
@@ -89,9 +95,11 @@
       queueMicrotask(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      const command = shown[active]
-      const result = results[active - shown.length]
-      if (command) run(command)
+      const own = coreShown[active]
+      const command = shown[active - coreShown.length]
+      const result = results[active - coreShown.length - shown.length]
+      if (own) { onclose(); own.run() }
+      else if (command) run(command)
       else if (result) pick(result)
     }
   }
@@ -126,7 +134,17 @@
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       {#if count}
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
-          {#each shown as command, index (command.key)}
+          {#each coreShown as own, index (own.key)}
+            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
+              <button class="run" type="button" tabindex="-1" title={own.description} onclick={() => { onclose(); own.run() }}>
+                <span class="name">{own.name}</span>
+                <span class="group">Edzet</span>
+              </button>
+              <span class="keys"><kbd dir="ltr">{own.chord}</kbd></span>
+            </li>
+          {/each}
+          {#each shown as command, position (command.key)}
+            {@const index = coreShown.length + position}
             {@const shortcut = shortcuts.get(command.key)}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
               <button class="run" type="button" tabindex="-1" title={command.description || command.name} onclick={() => run(command)}>
@@ -158,7 +176,7 @@
             </li>
           {/each}
           {#each results as result, offset (result.key)}
-            {@const index = shown.length + offset}
+            {@const index = coreShown.length + shown.length + offset}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
               <button class="run" type="button" tabindex="-1" title={result.subtitle || result.title} onclick={() => pick(result)}>
                 <span class="name" dir="auto">{result.title}</span>

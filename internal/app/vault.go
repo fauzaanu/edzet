@@ -477,10 +477,10 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 		if used[old.ID] || old.Directory != item.Directory {
 			old = store.VaultEntry{}
 		}
-		hasCSS, direction := item.design()
-		// Older indexes may already know the file hash but have no cached CSS or direction.
+		hasCSS, hasLayout, direction := item.design()
+		// Older indexes may already know the file hash but have no cached CSS, layout or direction.
 		if old.ID != "" && old.Path == item.Path && old.Hash == item.Hash &&
-			(!hasCSS || old.HTMLCSSIndexed) &&
+			(!hasCSS || old.HTMLCSSIndexed) && (!hasLayout || old.LayoutIndexed) &&
 			(direction == model.DirectionAuto || old.Direction == string(direction)) {
 			used[old.ID] = true
 			if item.Directory {
@@ -517,7 +517,7 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 			row := model.Document{Record: model.Record{ID: old.ID, CreatedAt: item.File.String("created"), UpdatedAt: item.File.String("updated")},
 				ProjectID: project, FolderID: parent, Title: item.File.Title(item.Path), Body: item.File.Body,
 				Kind: model.NormalizeDocumentKind(item.File.String("kind")), StyleID: optionalString(item.File.String("style_id")),
-				CustomTypeID: optionalString(item.File.String("custom_type_id")), HTMLCSS: css, Direction: direction}
+				CustomTypeID: optionalString(item.File.String("custom_type_id")), HTMLCSS: css, Direction: direction, Layout: layoutMap(item.File.Layout())}
 			switch row.Kind {
 			case model.DocumentPresentation:
 				body, err := presentationBody(item.File)

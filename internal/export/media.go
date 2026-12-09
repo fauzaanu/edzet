@@ -16,6 +16,9 @@ import (
 const (
 	maxEmbeddedImage = 2 << 20
 	maxEmbeddedMedia = 5 << 20
+	// PDF exports carry larger images: a print-quality page needs them.
+	maxPDFImage = 8 << 20
+	maxPDFMedia = 32 << 20
 )
 
 func markdownMedia(destination []byte) (string, vault.MediaType) {
@@ -43,6 +46,8 @@ func mediaCaption(name, label string) string {
 type embeddedMedia struct {
 	disk      *vault.Disk
 	remaining int
+	// perImage caps one image; zero means maxEmbeddedImage.
+	perImage int
 	// cache holds each embedded image by name, so an image the document
 	// shows more than once is read and encoded once. Every occurrence is
 	// still charged to the budget, which bounds the size of the output.
@@ -87,7 +92,11 @@ func (m *embeddedMedia) embed(name string, media vault.MediaType) string {
 	}
 	defer file.Close()
 
-	limit := min(m.remaining, maxEmbeddedImage)
+	per := m.perImage
+	if per <= 0 {
+		per = maxEmbeddedImage
+	}
+	limit := min(m.remaining, per)
 	info, err := file.Stat()
 	if err != nil || info.Size() < 0 || info.Size() > int64(limit) {
 		return ""

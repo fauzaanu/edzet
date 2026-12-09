@@ -94,6 +94,18 @@ export function describeTool(toolName: string, args = ''): ToolDescription {
   return { label: name, detail: detailOf(parsed), icon: 'tool', name }
 }
 
+/**
+ * Edzet's sub-agent and chat-thread tools: listing the providers a task can
+ * go to, delegating a task, reading its status, cancelling it, and listing or
+ * reading chat threads. They work on chats, never on a document, so they glow
+ * and lock nothing.
+ */
+const orchestrationTool = /^edzet_(orchestrator_capabilities|delegate_task|task_status|task_cancel|list_chat_threads|read_chat_thread)$/
+
+export function isOrchestrationTool(toolName: string): boolean {
+  return orchestrationTool.test(toolName)
+}
+
 /** Ends native calls a provider never reported finished once their run is over. */
 export function settleTools(activity: { kind: string; status?: string }[], completed: boolean) {
   for (const item of activity) {

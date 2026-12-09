@@ -265,6 +265,8 @@ func newIndexEntry(document model.Document, file *vault.File) *indexEntry {
 		hash.Write([]byte(*document.HTMLCSS))
 	}
 	hash.Write([]byte{0})
+	hash.Write(model.LayoutJSON(document.Layout))
+	hash.Write([]byte{0})
 	hash.Write([]byte(document.Body))
 	hash.Sum(entry.content[:0])
 

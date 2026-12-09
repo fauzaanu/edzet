@@ -1,0 +1,307 @@
+package docmodel
+
+import (
+	"strconv"
+	"strings"
+)
+
+// PlainMarkdown degrades a dialect-2 document to portable Markdown: attribute
+// lines, ids and layout are dropped, spans keep their text (with ** and ~~
+// equivalents), containers are unwrapped, tables become GFM, tabs become an
+// em space, form fields become blanks and boxes, page fields and breaks are
+// removed, and footnotes and math are kept.
+func PlainMarkdown(d *Document) string {
+	m := &mdWriter{doc: d}
+	parts := m.blocks(d.Blocks)
+	for _, id := range noteIDs(d) {
+		note := d.Footnotes[id]
+		if note.Label == "" {
+			continue
+		}
+		body := strings.Join(m.blocks(note.Blocks), "\n\n")
+		lines := strings.Split(body, "\n")
+		for i := 1; i < len(lines); i++ {
+			if lines[i] != "" {
+				lines[i] = "    " + lines[i]
+			}
+		}
+		parts = append(parts, "[^"+id+"]: "+strings.Join(lines, "\n"))
+	}
+	return strings.Join(parts, "\n\n") + "\n"
+}
+
+type mdWriter struct{ doc *Document }
+
+var mdEscaper = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `~`, `\~`, `|`, `\|`)
+
+func (m *mdWriter) blocks(blocks []*Block) []string {
+	var out []string
+	for _, b := range blocks {
+		if s := m.block(b); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func prefixLines(s, first, rest string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		p := rest
+		if i == 0 {
+			p = first
+		}
+		if line == "" {
+			lines[i] = strings.TrimRight(p, " ")
+		} else {
+			lines[i] = p + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *mdWriter) block(b *Block) string {
+	switch b.Kind {
+	case KindParagraph:
+		return m.inlines(b.Inlines)
+	case KindHeading:
+		level := b.Level
+		if level < 1 {
+			level = 1
+		}
+		if level > 6 {
+			level = 6
+		}
+		text := m.inlines(b.Inlines)
+		if b.Number != "" {
+			text = b.Number + " " + text
+		}
+		return strings.Repeat("#", level) + " " + strings.ReplaceAll(text, "\n", " ")
+	case KindList:
+		var items []string
+		n := 1
+		if b.List != nil && b.List.Start > 0 {
+			n = b.List.Start
+		}
+		ordered := !isBullet(b, "")
+		for _, item := range b.Children {
+			marker := "-"
+			if ordered {
+				marker = strconv.Itoa(n) + "."
+				n++
+			}
+			body := strings.Join(m.blocks(item.Children), "\n\n")
+			switch item.Task {
+			case "open":
+				body = "[ ] " + body
+			case "done":
+				body = "[x] " + body
+			}
+			indent := strings.Repeat(" ", len(marker)+1)
+			items = append(items, prefixLines(body, marker+" ", indent))
+		}
+		sep := "\n"
+		if b.List != nil && b.List.Loose {
+			sep = "\n\n"
+		}
+		return strings.Join(items, sep)
+	case KindQuote:
+		return prefixLines(strings.Join(m.blocks(b.Children), "\n\n"), "> ", "> ")
+	case KindCode:
+		fence := "```"
+		for strings.Contains(b.Literal, fence) {
+			fence += "`"
+		}
+		return fence + b.Name + "\n" + b.Literal + "\n" + fence
+	case KindMath:
+		return "$$\n" + b.Literal + "\n$$"
+	case KindRule:
+		return "---"
+	case KindImage:
+		out := "![" + mdEscaper.Replace(b.Image.Alt) + "](" + b.Image.Src + ")"
+		if len(b.Image.Caption) > 0 {
+			out += "\n\n*" + m.inlines(b.Image.Caption) + "*"
+		}
+		return out
+	case KindTable:
+		return m.table(b)
+	case KindCallout:
+		body := strings.Join(m.blocks(b.Children), "\n\n")
+		if title, ok := b.Attrs["title"].(string); ok && title != "" {
+			body = "**" + mdEscaper.Replace(title) + "**\n\n" + body
+		}
+		return prefixLines(body, "> ", "> ")
+	case KindPageBreak, KindColumnBreak:
+		return ""
+	case KindTOC:
+		var items []string
+		eachBlock(m.doc.Blocks, func(h *Block) {
+			if h.Kind != KindHeading {
+				return
+			}
+			text := m.inlines(stripNotes(h.Inlines))
+			if h.Number != "" {
+				text = h.Number + " " + text
+			}
+			indent := strings.Repeat("  ", maxInt(h.Level-1, 0))
+			if h.ID != "" {
+				items = append(items, indent+"- ["+text+"](#"+h.ID+")")
+			} else {
+				items = append(items, indent+"- "+text)
+			}
+		})
+		return strings.Join(items, "\n")
+	case KindListOf, KindIndex:
+		return ""
+	}
+	return strings.Join(m.blocks(b.Children), "\n\n")
+}
+
+func (m *mdWriter) table(b *Block) string {
+	if len(b.Children) == 0 || b.Table == nil {
+		return ""
+	}
+	cols := b.Table.Columns
+	var rows []string
+	for r, row := range b.Children {
+		cells := make([]string, 0, cols)
+		for _, cell := range row.Children {
+			text := ""
+			if cell.Cell == nil || !cell.Cell.Covered {
+				if len(cell.Children) > 0 {
+					text = strings.Join(m.blocks(cell.Children), "; ")
+				} else {
+					text = m.inlines(cell.Inlines)
+				}
+			}
+			text = strings.ReplaceAll(strings.ReplaceAll(text, "\n", " "), "|", `\|`)
+			cells = append(cells, text)
+			if cell.Cell != nil && cell.Cell.ColSpan > 1 && b.Table.Form == "blocks" {
+				for k := 1; k < cell.Cell.ColSpan; k++ {
+					cells = append(cells, "")
+				}
+			}
+		}
+		for len(cells) < cols {
+			cells = append(cells, "")
+		}
+		rows = append(rows, "| "+strings.Join(cells, " | ")+" |")
+		if r == 0 {
+			delims := make([]string, cols)
+			for c := range delims {
+				delims[c] = "---"
+				if c < len(row.Children) {
+					switch row.Children[c].Attrs["align"] {
+					case "left", "start":
+						delims[c] = ":--"
+					case "right", "end":
+						delims[c] = "--:"
+					case "center":
+						delims[c] = ":-:"
+					}
+				}
+			}
+			rows = append(rows, "| "+strings.Join(delims, " | ")+" |")
+		}
+	}
+	out := strings.Join(rows, "\n")
+	if len(b.Table.Caption) > 0 {
+		out = "*" + m.inlines(b.Table.Caption) + "*\n\n" + out
+	}
+	return out
+}
+
+func codeFence(s string) string {
+	fence := "`"
+	for strings.Contains(s, fence) {
+		fence += "`"
+	}
+	return fence
+}
+
+func (m *mdWriter) inlines(in []*Inline) string {
+	var out strings.Builder
+	for _, n := range in {
+		out.WriteString(m.inline(n))
+	}
+	return out.String()
+}
+
+func (m *mdWriter) inline(n *Inline) string {
+	switch n.Kind {
+	case InlineText:
+		return mdEscaper.Replace(n.Text)
+	case InlineEmph:
+		return "*" + m.inlines(n.Children) + "*"
+	case InlineStrong:
+		return "**" + m.inlines(n.Children) + "**"
+	case InlineStrike:
+		return "~~" + m.inlines(n.Children) + "~~"
+	case InlineHighlight:
+		return "==" + m.inlines(n.Children) + "=="
+	case InlineCode:
+		fence := codeFence(n.Text)
+		pad := ""
+		if strings.HasPrefix(n.Text, "`") || strings.HasSuffix(n.Text, "`") {
+			pad = " "
+		}
+		return fence + pad + n.Text + pad + fence
+	case InlineLink:
+		text := m.inlines(n.Children)
+		title := ""
+		if n.Arg != "" {
+			title = ` "` + strings.ReplaceAll(n.Arg, `"`, `\"`) + `"`
+		}
+		return "[" + text + "](" + n.Href + title + ")"
+	case InlineImage:
+		return "![" + mdEscaper.Replace(n.Text) + "](" + n.Href + ")"
+	case InlineMath:
+		if n.Field == "display" {
+			return "$$" + n.Text + "$$"
+		}
+		return "$" + n.Text + "$"
+	case InlineTab:
+		return " "
+	case InlineBreak:
+		return "\n"
+	case InlineBlank, InlineSelect:
+		return "______"
+	case InlineCheck:
+		if c, _ := n.Attrs["checked"].(bool); c {
+			return "[x]"
+		}
+		return "[ ]"
+	case InlineField:
+		return ""
+	case InlineFootnoteRef:
+		return "[^" + n.Arg + "]"
+	case InlineSpan:
+		if _, del := n.Attrs["del"]; del {
+			return ""
+		}
+		text := m.inlines(n.Children)
+		if text == "" {
+			return ""
+		}
+		p := n.Attrs
+		if v, _ := p["sup"].(bool); v {
+			text = "^" + text + "^"
+		}
+		if v, _ := p["sub"].(bool); v {
+			text = "~" + text + "~"
+		}
+		if s, ok := p["strike"].(string); ok && s != "" {
+			text = "~~" + text + "~~"
+		}
+		if v, _ := p["italic"].(bool); v {
+			text = "*" + text + "*"
+		}
+		if v, _ := p["bold"].(bool); v {
+			text = "**" + text + "**"
+		} else if w, ok := p["weight"].(int); ok && w >= 600 {
+			text = "**" + text + "**"
+		}
+		return text
+	}
+	return ""
+}

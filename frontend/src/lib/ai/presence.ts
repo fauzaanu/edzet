@@ -3,6 +3,10 @@
 // stores/presence.svelte.ts; these functions stay free of Svelte so tests can
 // run them headlessly.
 
+import { defaultLayout } from '../docmodel/layout'
+import { parse } from '../docmodel/parse'
+import type { Block } from '../docmodel/types'
+
 export type PresenceMode = 'read' | 'write'
 
 export type ItemKind = 'presentation' | 'spreadsheet' | 'document'
@@ -29,6 +33,11 @@ export interface CallTarget {
   documents: { id: string; body?: string }[]
   /** A search_documents query, matched against the open document's blocks. */
   query?: string
+  /**
+   * The block ranges a block edit names, as [first, last] refs from
+   * edzet_get_document_blocks. Resolve them with refBlocks.
+   */
+  refs?: [string, string][]
   /** The kind of item a presentation or spreadsheet tool works on. */
   kind?: Exclude<ItemKind, 'document'>
   /** The slide or sheet it touches; absent for whole-deck or whole-workbook calls. */
@@ -37,7 +46,7 @@ export interface CallTarget {
   created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
+const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
 const presentationTool = /^edzet_(get_presentation|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
 const createTools: Record<string, ItemKind> = {
@@ -49,7 +58,7 @@ const createTools: Record<string, ItemKind> = {
   edzet_duplicate_document: 'document',
 }
 /** Writes worth following to the item they change while a chat run works. */
-const followTool = /^edzet_(update_document|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
+const followTool = /^edzet_(update_document|update_document_layout|edit_document_blocks|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
 
 /** Whether a chat run's call should bring the item it changes into view. */
 export function followsCall(toolName: string): boolean {
@@ -108,18 +117,66 @@ export function callTarget(toolName: string, args: string): CallTarget {
       for (const command of parsed.commands.map(record)) {
         const target = record(command?.target)
         const document = record(command?.document)
-        const id = text(target?.id) ?? text(document?.id)
+        const id = text(target?.id) ?? text(document?.id) ?? text(record(command?.layoutPatch)?.id)
           ?? text(record(command?.snapshot)?.id) ?? text(record(command?.restore)?.id)
           ?? text(record(command?.documentMove)?.id)
         add(documentOf(document, id) ?? (id ? { id } : undefined))
       }
-    } else if (/_document($|_design$)|_snapshot$|_revision|^edzet_export_document$/.test(toolName)
+    } else if (/_document($|_design$|_report$)|_document_(layout|blocks)$|_snapshot$|_revision|^edzet_export_document$/.test(toolName)
       || text(parsed.documentId)) {
       add(documentOf(parsed))
     }
   }
   const query = toolName === 'edzet_search_documents' ? text(parsed?.query)?.trim() : undefined
-  return { mode, documents, ...(query && { query }) }
+  const refs = toolName === 'edzet_edit_document_blocks' ? operationRefs(parsed?.operations) : []
+  return { mode, documents, ...(query && { query }), ...(refs.length && { refs }) }
+}
+
+/** The blocks each operation of edzet_edit_document_blocks names. */
+function operationRefs(operations: unknown): [string, string][] {
+  if (!Array.isArray(operations)) return []
+  return operations.map(record).flatMap((operation): [string, string][] => {
+    const first = text(operation?.ref) ?? text(operation?.from)
+    return first ? [[first, text(operation?.to) ?? first]] : []
+  })
+}
+
+/**
+ * The view blocks (as blockKey texts) that the named refs cover in a document
+ * body. view is the body as the page splits it, in order. A ref is
+ * "b<ordinal>:<hash>"; one that no longer matches, because the document
+ * changed, covers nothing, so the caller falls back to the whole page.
+ */
+export function refBlocks(body: string, view: readonly string[], refs: readonly [string, string][]): string[] {
+  if (!refs.length) return []
+  const found = new Map<string, Block>()
+  const walk = (blocks: Block[] | undefined) => {
+    for (const block of blocks ?? []) {
+      found.set(block.ref, block)
+      walk(block.children)
+    }
+  }
+  const document = parse(body, { ...defaultLayout(), dialect: 2 })
+  walk(document.blocks)
+  for (const note of Object.values(document.footnotes ?? {})) walk(note.blocks)
+
+  const unix = (value: string) => value.replace(/\r\n?/g, '\n')
+  const source = unix(body)
+  const ranges = refs.flatMap(([first, last]) => {
+    const from = found.get(first)
+    const to = found.get(last)
+    return from && to ? [[unix(body.slice(0, from.start)).length, unix(body.slice(0, to.end)).length]] : []
+  })
+  const covered = new Set<string>()
+  let offset = 0
+  for (const raw of view) {
+    const start = source.indexOf(raw, offset)
+    if (start < 0) continue
+    offset = start + raw.length
+    const key = blockKey(raw)
+    if (key && ranges.some(([from, to]) => start < to && offset > from)) covered.add(key)
+  }
+  return [...covered]
 }
 
 const positive = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined

@@ -36,29 +36,52 @@ func Render(ctx context.Context, d Document, format model.ExportFormat) ([]byte,
 // RenderWithHead renders like Render. headHTML is added, sanitized, to the
 // head of HTML and PDF output; the other formats have no head and ignore it.
 func RenderWithHead(ctx context.Context, d Document, format model.ExportFormat, headHTML string) ([]byte, error) {
+	data, _, err := RenderWithWarnings(ctx, d, format, headHTML)
+	return data, err
+}
+
+// RenderWithWarnings renders like RenderWithHead and also returns the
+// fidelity warnings of the rich engines ("code: message"), such as a list
+// format Word cannot number or an image that was too large to embed.
+func RenderWithWarnings(ctx context.Context, d Document, format model.ExportFormat, headHTML string) ([]byte, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	switch format {
 	case model.ExportHTML:
-		return HTMLWithHead(d, headHTML)
+		if d.Rich() {
+			data, warnings, err := richHTML(d, headHTML, modeFlow)
+			return data, WarningStrings(warnings), err
+		}
+		data, err := HTMLWithHead(d, headHTML)
+		return data, nil, err
 	case model.ExportMarkdown:
-		return Markdown(d), nil
+		if d.Dialect == 2 {
+			data, warnings := richMarkdown(d)
+			return data, WarningStrings(warnings), nil
+		}
+		return Markdown(d), nil, nil
 	case model.ExportDOCX:
-		return DOCX(d)
+		data, warnings, err := DOCXWithWarnings(d)
+		return data, WarningStrings(warnings), err
 	case model.ExportPDF, model.ExportHTMLPDF:
 		if format == model.ExportPDF {
 			d.HTMLCSS = nil
 		}
+		if d.Rich() {
+			return renderRichPDF(ctx, d, headHTML)
+		}
 		markup, err := HTMLWithHead(d, headHTML)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return renderPDF(ctx, markup)
+		data, err := renderPDF(ctx, markup)
+		return data, nil, err
 	case model.ExportPPTX:
-		return PPTX(d)
+		data, err := PPTX(d)
+		return data, nil, err
 	default:
 		_, err := Format(format)
-		return nil, err
+		return nil, nil, err
 	}
 }

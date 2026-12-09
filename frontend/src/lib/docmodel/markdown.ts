@@ -1,0 +1,222 @@
+import type { Document } from './parse'
+import { eachBlock } from './html'
+import { noteIDs } from './resolve'
+import type { Block, Inline } from './types'
+
+const escapeChars = /[\\`*_[\]<~|]/g
+
+function mdEscape(s: string): string {
+  return s.replace(escapeChars, (c) => '\\' + c)
+}
+
+function prefixLines(s: string, first: string, rest: string): string {
+  return s
+    .split('\n')
+    .map((line, i) => {
+      const p = i === 0 ? first : rest
+      return line === '' ? p.replace(/ +$/, '') : p + line
+    })
+    .join('\n')
+}
+
+function isBulletList(b: Block): boolean {
+  if (b.list?.formats?.length) {
+    const f = b.list.format || b.list.formats[Math.min(Math.max((b.level ?? 0) - 1, 0), b.list.formats.length - 1)]
+    return f === 'bullet'
+  }
+  return !b.list || !b.list.ordered
+}
+
+function codeFence(s: string): string {
+  let fence = '`'
+  while (s.includes(fence)) fence += '`'
+  return fence
+}
+
+/**
+ * Degrades a dialect-2 document to portable Markdown: attributes and layout
+ * dropped, spans keep their text, containers unwrapped, tables as GFM, tabs as
+ * an em space, form fields as blanks and boxes, page fields and breaks removed.
+ */
+export function plainMarkdown(d: Document): string {
+  const parts = blocks(d, d.blocks)
+  for (const id of noteIDs(d)) {
+    const note = d.footnotes![id]!
+    if (!note.label) continue
+    const lines = blocks(d, note.blocks).join('\n\n').split('\n')
+    for (let i = 1; i < lines.length; i++) if (lines[i] !== '') lines[i] = '    ' + lines[i]
+    parts.push('[^' + id + ']: ' + lines.join('\n'))
+  }
+  return parts.join('\n\n') + '\n'
+}
+
+function blocks(d: Document, list: Block[] | undefined): string[] {
+  const out: string[] = []
+  for (const b of list ?? []) {
+    const s = block(d, b)
+    if (s !== '') out.push(s)
+  }
+  return out
+}
+
+function block(d: Document, b: Block): string {
+  switch (b.kind) {
+    case 'paragraph':
+      return inlines(b.inlines)
+    case 'heading': {
+      const level = Math.min(Math.max(b.level ?? 1, 1), 6)
+      let text = inlines(b.inlines)
+      if (b.number) text = b.number + ' ' + text
+      return '#'.repeat(level) + ' ' + text.replace(/\n/g, ' ')
+    }
+    case 'list': {
+      const items: string[] = []
+      let n = b.list?.start && b.list.start > 0 ? b.list.start : 1
+      const ordered = !isBulletList(b)
+      for (const item of b.children ?? []) {
+        let marker = '-'
+        if (ordered) marker = n++ + '.'
+        let body = blocks(d, item.children).join('\n\n')
+        if (item.task === 'open') body = '[ ] ' + body
+        else if (item.task === 'done') body = '[x] ' + body
+        items.push(prefixLines(body, marker + ' ', ' '.repeat(marker.length + 1)))
+      }
+      return items.join(b.list?.loose ? '\n\n' : '\n')
+    }
+    case 'quote':
+      return prefixLines(blocks(d, b.children).join('\n\n'), '> ', '> ')
+    case 'code': {
+      let fence = '```'
+      const literal = b.literal ?? ''
+      while (literal.includes(fence)) fence += '`'
+      return fence + (b.name ?? '') + '\n' + literal + '\n' + fence
+    }
+    case 'math':
+      return '$$\n' + (b.literal ?? '') + '\n$$'
+    case 'rule':
+      return '---'
+    case 'image': {
+      let out = '![' + mdEscape(b.image!.alt ?? '') + '](' + b.image!.src + ')'
+      if (b.image!.caption?.length) out += '\n\n*' + inlines(b.image!.caption) + '*'
+      return out
+    }
+    case 'table':
+      return table(d, b)
+    case 'callout': {
+      let body = blocks(d, b.children).join('\n\n')
+      const title = b.attrs?.title
+      if (typeof title === 'string' && title !== '') body = '**' + mdEscape(title) + '**\n\n' + body
+      return prefixLines(body, '> ', '> ')
+    }
+    case 'pageBreak':
+    case 'columnBreak':
+    case 'listOf':
+    case 'index':
+      return ''
+    case 'toc': {
+      const items: string[] = []
+      eachBlock(d.blocks, (h) => {
+        if (h.kind !== 'heading') return
+        let text = inlines((h.inlines ?? []).filter((n) => n.kind !== 'footnoteRef'))
+        if (h.number) text = h.number + ' ' + text
+        const indent = '  '.repeat(Math.max((h.level ?? 0) - 1, 0))
+        items.push(h.id ? `${indent}- [${text}](#${h.id})` : `${indent}- ${text}`)
+      })
+      return items.join('\n')
+    }
+  }
+  return blocks(d, b.children).join('\n\n')
+}
+
+function table(d: Document, b: Block): string {
+  const rowsIn = b.children ?? []
+  if (!rowsIn.length || !b.table) return ''
+  const cols = b.table.columns
+  const rows: string[] = []
+  rowsIn.forEach((row, r) => {
+    const cells: string[] = []
+    for (const cell of row.children ?? []) {
+      let text = ''
+      if (!cell.cell?.covered) text = cell.children?.length ? blocks(d, cell.children).join('; ') : inlines(cell.inlines)
+      cells.push(text.replace(/\n/g, ' ').replace(/\|/g, '\\|'))
+      if ((cell.cell?.colSpan ?? 0) > 1 && b.table!.form === 'blocks') for (let k = 1; k < cell.cell!.colSpan!; k++) cells.push('')
+    }
+    while (cells.length < cols) cells.push('')
+    rows.push('| ' + cells.join(' | ') + ' |')
+    if (r === 0) {
+      const delims: string[] = []
+      for (let c = 0; c < cols; c++) {
+        let delim = '---'
+        const align = row.children?.[c]?.attrs?.align
+        if (align === 'left' || align === 'start') delim = ':--'
+        else if (align === 'right' || align === 'end') delim = '--:'
+        else if (align === 'center') delim = ':-:'
+        delims.push(delim)
+      }
+      rows.push('| ' + delims.join(' | ') + ' |')
+    }
+  })
+  let out = rows.join('\n')
+  if (b.table.caption?.length) out = '*' + inlines(b.table.caption) + '*\n\n' + out
+  return out
+}
+
+function inlines(nodes: Inline[] | undefined): string {
+  return (nodes ?? []).map(inline).join('')
+}
+
+function inline(n: Inline): string {
+  switch (n.kind) {
+    case 'text':
+      return mdEscape(n.text ?? '')
+    case 'emph':
+      return '*' + inlines(n.children) + '*'
+    case 'strong':
+      return '**' + inlines(n.children) + '**'
+    case 'strike':
+      return '~~' + inlines(n.children) + '~~'
+    case 'highlight':
+      return '==' + inlines(n.children) + '=='
+    case 'code': {
+      const text = n.text ?? ''
+      const fence = codeFence(text)
+      const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : ''
+      return fence + pad + text + pad + fence
+    }
+    case 'link': {
+      const title = n.arg ? ' "' + n.arg.replace(/"/g, '\\"') + '"' : ''
+      return '[' + inlines(n.children) + '](' + (n.href ?? '') + title + ')'
+    }
+    case 'image':
+      return '![' + mdEscape(n.text ?? '') + '](' + (n.href ?? '') + ')'
+    case 'math':
+      return n.field === 'display' ? '$$' + n.text + '$$' : '$' + n.text + '$'
+    case 'tab':
+      return ' '
+    case 'break':
+      return '\n'
+    case 'blank':
+    case 'select':
+      return '______'
+    case 'check':
+      return n.attrs?.checked === true ? '[x]' : '[ ]'
+    case 'field':
+      return ''
+    case 'footnoteRef':
+      return '[^' + n.arg + ']'
+    case 'span': {
+      const p = n.attrs ?? {}
+      if ('del' in p) return ''
+      let text = inlines(n.children)
+      if (text === '') return ''
+      if (p.sup === true) text = '^' + text + '^'
+      if (p.sub === true) text = '~' + text + '~'
+      if (typeof p.strike === 'string' && p.strike !== '') text = '~~' + text + '~~'
+      if (p.italic === true) text = '*' + text + '*'
+      if (p.bold === true) text = '**' + text + '**'
+      else if (typeof p.weight === 'number' && p.weight >= 600) text = '**' + text + '**'
+      return text
+    }
+  }
+  return ''
+}

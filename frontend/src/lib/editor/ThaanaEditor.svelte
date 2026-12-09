@@ -1,10 +1,10 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Bold, ChevronsDownUp, ChevronsUpDown, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
+  import { Bold, ChevronsDownUp, ChevronsUpDown, CircleAlert, ClipboardPaste, Code, Info, Copy, Heading1, Heading2, Heading3, Highlighter, Italic, Link, List, Type, ListOrdered, PenLine, Plus, Puzzle, Quote, Scissors, Strikethrough, TextSelect, TriangleAlert } from '@lucide/svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, type OutlineHeading } from '../markdown'
+  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
   import type { Token, Tokens } from 'marked'
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
@@ -15,7 +15,21 @@
   import { formatSelection, type Format } from './formatting'
   import InlineSlip, { type SlipBlock, type SlipReview, type SlipTarget } from './InlineSlip.svelte'
   import { blockCommands } from './commands'
-  import { isActionsShortcut, locateSelection, slashOpensActions, trimScope, type ScopeKind } from './inlineActions'
+  import { isActionsShortcut, locateSelection, slashOpensActions, type ScopeKind } from './inlineActions'
+  import { attrObject, blockAttrs, paragraphKeys, setBlockAttrs, setSpanAttrs, spanAt, trimScope, upgradeWithOffsets, type AttrPatch } from './attrEdit'
+  import { tabKey } from './tabKey'
+  import { parseTable } from './tableModel'
+  import { nextFootnote, richCommands, type RichCommand } from './richCommands'
+  import BlockView from './BlockView.svelte'
+  import TableEditor from './TableEditor.svelte'
+  import FormatPopover from './FormatPopover.svelte'
+  import PageSheet from './PageSheet.svelte'
+  import RichStyle from './RichStyle.svelte'
+  import { parseAttrList } from '../docmodel/attrs'
+  import { dialectOf, mergePatch, parseLayout } from '../docmodel/layout'
+  import { styleAttr } from '../docmodel/css'
+  import { resolve } from '../docmodel/resolve'
+  import { parse } from '../docmodel/parse'
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { alignSourceToText, diffEdit, locateInNodes, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
   import PluginSuggester from './PluginSuggester.svelte'
@@ -28,13 +42,15 @@
   import { presence } from '../stores/presence.svelte'
   import { blockKey as aiBlockKey } from '../ai/presence'
 
-  let { documentId, title = '', value, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
+  let { documentId, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
     title?: string
     onsetup: () => void
     /** Opens the HTML Design view while its plugin is on. */
     ondesign?: () => void
     value: string
+    /** The stored edzet_layout; absent for a classic document. */
+    layout?: unknown
     direction?: DocumentDirection
     onoutline?: (headings: OutlineHeading[]) => void
     oninput: (value: string) => void
@@ -49,8 +65,8 @@
   let movingFocus = false
   let documentText = $state(untrack(() => value))
   let writingBody: HTMLDivElement
-  let canvas: HTMLTextAreaElement
-  let measure: HTMLDivElement
+  let canvas = $state() as HTMLTextAreaElement
+  let measure = $state() as HTMLDivElement
   let bubble = $state<HTMLDivElement>()
   let anchor = $state<CaretAnchor | null>(null)
   // The inline action slip. It opens in the page flow under the block it works on.
@@ -76,6 +92,7 @@
   let mediaError = $state<'mediaImportError' | 'mediaEditChanged' | null>(null)
   let slipBlocks = $derived<SlipBlock[]>([
     ...blockCommands.map(item => ({ token: item.token, label: t(item.label), icon: item.icon })),
+    ...richCommands.map(item => ({ token: 'ez:' + item.token, label: item.label, icon: item.icon })),
     ...plugins.slashCommands.map(item => ({ token: item.token, label: item.name, icon: Puzzle })),
   ])
   let reviewParts = $derived.by(() => {
@@ -123,13 +140,51 @@
   let lastReferences: ReturnType<typeof markdownReferences>
   let references = $derived.by(() =>
     lastReferences = mergeReferences(lastReferences, [prefixReferences, activeReferences, suffixReferences]))
-  let previousBlocks = $derived(markdownBlocks(prefix, references))
-  let nextBlocks = $derived(markdownBlocks(suffix, references))
+  // Rich documents (dialect 2 or any layout) parse as one tree. The block
+  // being edited stands in as a placeholder, so typing never parses the page
+  // again: the text around it does not change.
+  const HOLE = '\uE000'
+  let layoutKey = $derived(JSON.stringify(layout ?? null))
+  let baseFonts = $derived({ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily,
+    lineHeight: settings.appearance.lineHeight })
+  let rich = $derived(richContext(JSON.parse(layoutKey), normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
+  let skeleton = $derived.by(() => {
+    if (!rich) return ''
+    if (!editing) return body
+    const before = prefix + (editing.padding?.before ?? '')
+    const after = (editing.padding?.after ?? '') + suffix
+    return before + HOLE + after
+  })
+  let richPage = $derived(rich ? richParse(skeleton, rich) : null)
+  let previousBlocks = $derived<MarkdownBlock[]>(richPage
+    ? richPage.units.filter(unit => !editing || unit.end <= prefix.length)
+    : markdownBlocks(prefix, references))
+  // Offsets of the blocks after the edited one are relative to the text after it.
+  let nextBlocks = $derived.by<MarkdownBlock[]>(() => {
+    if (!richPage) return markdownBlocks(suffix, references)
+    if (!editing) return []
+    const tail = skeleton.length - suffix.length
+    return richPage.units.filter(unit => unit.start >= tail && !unit.raw.includes(HOLE))
+      .map(unit => ({ ...unit, start: unit.start - tail, end: unit.end - tail }))
+  })
   let blocks = $derived([
     ...previousBlocks,
     ...(editing ? [null] : []),
     ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
   ])
+  // Where each unit of the rich tree sits in `blocks`.
+  let unitSlots = $derived.by(() => {
+    if (!richPage) return []
+    let next = previousBlocks.length + 1
+    return richPage.units.map(unit => {
+      if (!editing) return previousBlocks.indexOf(unit)
+      if (unit.raw.includes(HOLE)) return previousBlocks.length
+      const before = previousBlocks.indexOf(unit)
+      return before >= 0 ? before : next++
+    })
+  })
+  let holeBlock = $derived(editing ? richPage?.units.find(unit => unit.raw.includes(HOLE))?.block : undefined)
+  let tableEditing = $state(false)
   // The slip renders before this block index, directly under the block it works on.
   let slipIndex = $derived.by(() => {
     if (!slip) return -1
@@ -145,9 +200,27 @@
   let activeKind = $derived(editing ? blockKind(markdownBlocks(displayed)[0]?.token) : 'p')
   let explicitDirection = $derived(normalizeDocumentDirection(direction))
   let resolvedDocumentDirection = $derived(resolveDocumentDirection(explicitDirection, body, title))
-  let activeBlockDirection = $derived(explicitDirection === 'auto'
-    ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
-    : explicitDirection)
+  let activeBlockDirection = $derived(holeBlock?.attrs?.dir === 'rtl' || holeBlock?.attrs?.dir === 'ltr' ? holeBlock.attrs.dir
+    : explicitDirection === 'auto'
+      ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
+      : explicitDirection)
+  // The textarea wears the block's resolved type.
+  const TYPED = ['dvFont', 'enFont', 'size', 'dvSize', 'weight', 'bold', 'italic', 'color', 'align', 'lineHeight', 'indent', 'indentEnd', 'firstLine', 'hanging']
+  let activeStyle = $derived.by(() => {
+    if (!richPage || !holeBlock) return undefined
+    const level = /^ {0,3}(#{1,6})\s/.exec(displayed)?.[1]?.length
+    const resolved = richPage.resolved
+    const props = { ...(resolved.blocks[holeBlock.ref] ?? resolved.normal),
+      ...(level ? resolved.styles['Heading' + level]?.chain : {}), ...holeBlock.attrs }
+    if (!pageSetup) delete props.color
+    return styleAttr(Object.fromEntries(Object.entries(props).filter(([key]) => TYPED.includes(key))))
+  })
+  let parsedLayout = $derived(rich?.layout ?? null)
+  let pageSetup = $derived(!!parsedLayout?.page.set)
+  const bandSlots = (kind: 'headers' | 'footers') => {
+    const band = parsedLayout?.[kind]?.default
+    return band && !band.none ? { start: band.start?.text, center: band.center?.text, end: band.end?.text, rule: band.rule } : null
+  }
 
   function blockKind(token?: Token): string {
     if (!token) return 'p'
@@ -196,15 +269,24 @@
     if (!composing && !importingMedia) endEdit()
     unfoldAround(start)
     await tick()
-    const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
+    const target = blockElement(start)
       ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
     target?.focus({ preventScroll: true })
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth && !calm ? 'smooth' : 'auto' })
   }
 
+  /** The element of the block starting at, or holding, an offset. */
+  function blockElement(start: number | undefined) {
+    if (start === undefined) return null
+    const exact = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
+    if (exact || !rich) return exact ?? null
+    const holder = allBlocks().find(block => block.start <= start && block.end >= start)
+    return holder ? writingBody?.querySelector<HTMLElement>('[data-block-start="' + holder.start + '"]') ?? null : null
+  }
+
   export function focusStart() {
-    const first = markdownBlocks(body, references)[0]
+    const first = allBlocks()[0]
     if (!first) return startEmptyBlock()
     return focusBlock(first.start)
   }
@@ -257,6 +339,16 @@
     unfoldAround(block.start)
     anchor = null
     undo = null
+    if (rich && !block.padding) {
+      // The attribute line stays out of the textarea; Format edits it.
+      const cut = attributeLength(body.slice(block.start, block.end))
+      if (cut) {
+        block = { start: block.start + cut, end: block.end }
+        start = Math.max(0, start - cut)
+        end = Math.max(0, end - cut)
+      }
+    }
+    tableEditing = !!rich && !!parseTable(body.slice(block.start, block.end))
     movingFocus = true
     editing = block
     editSession++
@@ -267,6 +359,179 @@
       revealCaret()
     }
     movingFocus = false
+  }
+
+  function attributeLength(text: string) {
+    let cut = 0
+    for (let end = text.indexOf('\n'); end >= 0; end = text.indexOf('\n', cut)) {
+      const line = text.slice(cut, end).trim()
+      if (!line.startsWith('{') || !parseAttrList(line)) break
+      cut = end + 1
+    }
+    return cut
+  }
+
+  // Formatting, insert and Tab actions that change attributes or the dialect.
+  // Each is one step in the document's undo history.
+  function commit(next: string, nextLayout: unknown) {
+    endEdit()
+    moveDecorations(documentText, next)
+    documentText = next
+    if (documentEditor.draft?.document.id === documentId) {
+      documentEditor.applyChange({ body: next, layout: nextLayout as Record<string, unknown> })
+    } else oninput(next)
+  }
+
+  /** The body and layout as dialect 2, with offsets carried over. */
+  function asRich(offsets: number[]) {
+    if (dialectOf(layout) === 2) return { body, layout, offsets }
+    return { ...upgradeWithOffsets(body, offsets), layout: mergePatch(layout ?? {}, { dialect: 2 }) }
+  }
+
+  async function tab(shift: boolean) {
+    const read = () => tabKey({ text: canvas.value, start: canvas.selectionStart, end: canvas.selectionEnd, shift, composing })
+    let action = read()
+    if ((action.kind === 'edit' || action.kind === 'indent') && editing && dialectOf(layout) !== 2) {
+      const local = readSelection(canvas)
+      const next = asRich([editing.start + local.start, editing.start + local.end])
+      commit(next.body, next.layout)
+      await tick()
+      await editAt(next.offsets[0]!, next.offsets[1]!)
+      if (!editing || !canvas?.isConnected) return
+      action = read()
+    }
+    if (action.kind === 'edit') replaceText(action.change)
+    else if (action.kind === 'select') canvas.setSelectionRange(action.start, action.end)
+    else if (action.kind === 'indent' && editing) {
+      const local = readSelection(canvas)
+      const from = editing.start + local.start
+      const current = parseFloat(String(blockAttrs(body, editing.start).indent ?? '0'))
+      const unit = String(blockAttrs(body, editing.start).indent ?? '').endsWith('pt') ? current / 72 * 25.4 : current
+      const mm = Math.max(0, Math.round((unit + action.step * 12.7) * 10) / 10)
+      const edit = setBlockAttrs(body, editing.start, { indent: mm ? mm + 'mm' : null })
+      if (edit.body === body) return
+      commit(edit.body, layout)
+      await tick()
+      await editAt(from + edit.delta, from + edit.delta + local.end - local.start)
+    }
+  }
+
+  async function pageBreak() {
+    if (!editing || composing || disabled) return
+    const next = asRich([editing.end])
+    const at = next.offsets[0]!
+    const text = '\n\n:::pagebreak'
+    commit(next.body.slice(0, at) + text + next.body.slice(at), next.layout)
+    await tick()
+    await startEmptyBlock(at + text.length)
+  }
+
+  async function insertRich(command: RichCommand, at: number) {
+    let text = command.text
+    if (command.token === 'figure') {
+      const path = await workspace.PickMedia('image')
+      if (!path) return
+      text = mediaMarkdown(path) + text
+    }
+    const next = asRich([at])
+    let source = next.body
+    let offset = next.offsets[0]!
+    let note = ''
+    if (command.token === 'footnote') {
+      const id = nextFootnote(source)
+      text = '[^' + id + ']‸'
+      note = '\n\n[^' + id + ']: Note'
+    }
+    const caret = text.indexOf('‸')
+    text = text.replace('‸', '')
+    if (!command.inline) {
+      const before = source.slice(0, offset)
+      const after = source.slice(offset)
+      const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+      const trail = after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n'
+      source = before + lead + text + trail + after
+      offset += lead.length
+    } else source = source.slice(0, offset) + text + source.slice(offset)
+    commit(source.replace(/\n+$/, '') + note + (note ? '\n' : ''), next.layout)
+    await tick()
+    if (caret >= 0) await editAt(offset + caret)
+  }
+
+  // The Format popover works on a selection, or else on the whole block.
+  type FormatTarget = { mode: 'block' | 'selection'; start: number; end: number;
+    anchorRect: { top: number; left: number; bottom: number; right: number; width: number; height: number } | null }
+  let format = $state.raw<FormatTarget | null>(null)
+
+  function openFormat(blockStart?: number) {
+    if (disabled || slip || composing) return
+    const selected = liveSelection() ?? (pageRange && pageRange.body === body ? pageRange : null)
+    const at = blockStart ?? selected?.start ?? editing?.start ?? lastSelection?.start
+    if (at === undefined) return
+    const element = bubble ?? (editing && canvas?.isConnected ? canvas : blockElement(at))
+    const rect = element?.getBoundingClientRect() ?? null
+    const range = selected && selected.end > selected.start && blockStart === undefined ? selected : null
+    // A block's own offset, past its attribute line, so edits find it again.
+    const start = range ? range.start : editing && blockStart === undefined ? editing.start : at
+    format = { mode: range ? 'selection' : 'block', start, end: range ? range.end : start, anchorRect: rect }
+    endEdit()
+  }
+
+  let formatAttrs = $derived.by(() => {
+    if (!format) return {}
+    const own = blockAttrs(body, format.start)
+    if (format.mode === 'block') return own
+    const span = spanAt(body, format.start, format.end)
+    return { ...Object.fromEntries(Object.entries(own).filter(([key]) => paragraphKeys.has(key))),
+      ...(span ? attrObject(body.slice(span.textEnd + 1, span.end)) : {}) }
+  })
+  let formatStyles = $derived(format
+    ? Object.values((richPage?.resolved ?? resolve(parse('', parseLayout(layout ?? {}).layout))).styles)
+    : [])
+
+  function applyFormat(patch: AttrPatch, layoutPatch?: (attrs: Record<string, unknown>) => Record<string, unknown>) {
+    const target = format
+    if (!target || disabled) return
+    const next = asRich([target.start, target.end])
+    const [start, end] = next.offsets as [number, number]
+    const nextLayout = layoutPatch ? mergePatch(next.layout ?? {}, layoutPatch(blockAttrs(next.body, start))) : next.layout
+    if (target.mode === 'selection') {
+      const edit = setSpanAttrs(next.body, start, end, patch)
+      commit(edit.body, nextLayout)
+      format = { ...target, start: edit.start, end: edit.end }
+    } else {
+      const edit = setBlockAttrs(next.body, start, patch)
+      commit(edit.body, nextLayout)
+      const moved = edit.at <= start ? Math.max(edit.at, start + edit.delta) : start
+      format = { ...target, start: moved, end: moved }
+    }
+  }
+
+  /** Moves a block's direct formatting into a named style. */
+  function saveStyle(name: string, created: boolean) {
+    if (!format) return
+    const own = Object.entries(formatAttrs).filter(([key]) => key !== 'id' && key !== 'style')
+    const typed = (value: unknown) => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value
+    const props = Object.fromEntries(own.map(([key, value]) => [key, typed(value)]))
+    const basedOn = String(formatAttrs.style ?? 'Normal')
+    applyFormat({ ...Object.fromEntries(own.map(([key]) => [key, null])), style: name },
+      () => ({ styles: { [name]: { ...(created && { basedOn }), ...props } } }))
+  }
+
+  function documentShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || composing || !(event.metaKey || event.ctrlKey) || event.altKey ||
+        !writingBody?.offsetParent) return
+    const key = event.key.toLowerCase()
+    const target = event.target instanceof Element ? event.target : null
+    if (key === 'f' && event.shiftKey) {
+      if (!target || !(writingBody.contains(target) || target === document.body)) return
+      event.preventDefault()
+      openFormat(editing ? undefined : Number(target.closest<HTMLElement>('[data-block-start]')?.dataset.blockStart ?? lastSelection?.start))
+    } else if (key === 'z' || key === 'y') {
+      // Other text fields keep their own undo.
+      if (target && target !== canvas && target.closest('input:not([type=checkbox], [type=color]), textarea, [contenteditable]')) return
+      const redo = key === 'y' || event.shiftKey
+      if (redo ? documentEditor.redoChange() : documentEditor.undoChange()) event.preventDefault()
+    }
   }
 
   // Plugins read and edit the canvas through this bridge. The last selection
@@ -313,7 +578,7 @@
   let pageRange: { start: number; end: number; body: string } | null = null
 
   function allBlocks() {
-    return markdownBlocks(body, references)
+    return markdownBlocks(body, references, rich)
   }
 
   function blockType(token: Token) {
@@ -390,7 +655,7 @@
     const start = editing?.start
     endEdit()
     await tick()
-    const target = writingBody?.querySelector<HTMLElement>('[data-block-start="' + start + '"]')
+    const target = blockElement(start)
       ?? writingBody?.querySelector<HTMLElement>('.writing-append')
     target?.focus({ preventScroll: true })
   }
@@ -447,7 +712,8 @@
       const previous = previousBlocks.at(-1)
       if (!previous) return false
       event.preventDefault()
-      if (editing.padding) void editBlock(previous, previous.raw.length)
+      // Never swallow an attribute line or a container fence between two rich blocks.
+      if (editing.padding || (rich && body.slice(previous.end, editing.start).trim())) void editBlock(previous, previous.raw.length)
       else {
         const start = previous.start
         const end = previous.end + text.length
@@ -486,6 +752,7 @@
   }
   let suggester = $state.raw<OpenSuggester | null>(null)
   let suggesterRequest = 0
+  const hintId = 'canvas-hint-' + Math.random().toString(36).slice(2, 8)
   const suggesterId = 'plugin-suggester-' + Math.random().toString(36).slice(2, 8)
 
   function closeSuggester() {
@@ -568,7 +835,7 @@
     if (!editing || !canvas || document.activeElement !== canvas) return
     const { start, end, direction } = readSelection(canvas)
     if (start !== end && !canvas.value.includes('\n')) return
-    const parts = markdownBlocks(canvas.value)
+    const parts = markdownBlocks(canvas.value, undefined, rich)
     if (!parts.length || parts.length === 1 && parts[0].end === canvas.value.length) return
     const offset = editing.start
     const block = parts.find(item => item.start <= start && item.end >= end)
@@ -617,6 +884,16 @@
     if (event.key === 'Escape') {
       event.preventDefault()
       void exitBlock()
+      return
+    }
+    if (event.key === 'Tab' && !(event.metaKey || event.ctrlKey || event.altKey) && !disabled) {
+      event.preventDefault()
+      void tab(event.shiftKey)
+      return
+    }
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+      event.preventDefault()
+      if (!event.repeat) void pageBreak()
       return
     }
     if (!(event.metaKey || event.ctrlKey || event.altKey)) {
@@ -696,6 +973,8 @@
     const at = slip?.caret
     if (at === undefined || slipBusy) return
     dropSlip()
+    const richCommand = richCommands.find(item => 'ez:' + item.token === token)
+    if (richCommand) return insertRich(richCommand, at)
     await editAt(at)
     if (!editing || !canvas?.isConnected || document.activeElement !== canvas) return
     const start = canvas.selectionStart
@@ -918,7 +1197,7 @@
     endEdit()
     window.getSelection()?.removeAllRanges()
     const source = body
-    const all = markdownBlocks(source, references)
+    const all = markdownBlocks(source, references, rich)
     const inside = next.kind === 'line' ? undefined : all.find(item => item.start <= next.start && item.end >= next.end)
     const block = next.kind === 'line' ? undefined : inside ?? all.find(item => item.end > next.start)
     slip = {
@@ -994,7 +1273,7 @@
   }
 
   async function editAt(start: number, end = start) {
-    const block = markdownBlocks(body, references).find(item => item.start <= start && item.end >= end)
+    const block = allBlocks().find(item => item.start <= start && item.end >= end)
     if (block) await editBlock(block, start - block.start, end - block.start)
     else await startEmptyBlock(Math.min(start, body.length))
   }
@@ -1010,7 +1289,7 @@
     if (documentEditor.inlinePaused && !slip) documentEditor.resumeAfterInline()
     if (!refocus || slip) return
     if (applied || !closed.fromCanvas) {
-      const block = markdownBlocks(body, references).find(item => item.end >= closed.scope.start)
+      const block = allBlocks().find(item => item.end >= closed.scope.start)
       if (block) await focusBlock(block.start)
       else await startEmptyBlock()
       return
@@ -1025,7 +1304,7 @@
     const closed = slip
     if (!closed) return
     dropSlip()
-    const all = markdownBlocks(body, references)
+    const all = allBlocks()
     const block = all.find(item => item.start <= closed.scope.start && item.end > closed.scope.start) ?? all.at(-1)
     if (closed.kind === 'line' || !block) {
       const at = Math.min(closed.caret, body.length)
@@ -1082,6 +1361,7 @@
       ...(editable && !selected ? [
         { label: 'Actions', icon: PenLine, shortcut: command + 'K', run: () => { restore(); openFromCanvas() } },
       ] satisfies MenuEntry[] : []),
+      ...(editable ? [{ label: t('formatText'), icon: Type, shortcut: command + shift + 'F', run: () => { restore(); openFormat() } }] : []),
       ...pluginMenu(liveSelection(), restore),
     ], () => void checkBlur())
   }
@@ -1091,6 +1371,7 @@
     const text = window.getSelection()?.toString() ?? ''
     trackPageSelection()
     const range = pluginSelection()
+    const under = event.target instanceof Element ? event.target.closest<HTMLElement>('.writing-preview[data-block-start]') : null
     contextMenu.open(event, [
       { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !text, run: () => navigator.clipboard.writeText(text) },
       { label: 'Select all', icon: TextSelect, shortcut: command + 'A', run: () => {
@@ -1104,6 +1385,8 @@
         ...plugins.selectionActions.map(action => ({ label: action.label, icon: Puzzle,
           run: () => plugins.runSelectionAction(action, range) })),
       ] satisfies MenuEntry[] : []),
+      ...(under && !disabled ? [{ label: t('formatText'), icon: Type, shortcut: command + shift + 'F',
+        run: () => openFormat(Number(under.dataset.blockStart)) }] : []),
       ...pluginMenu(range),
     ])
   }
@@ -1496,7 +1779,7 @@
 
 <svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event); dismissHover() }}
   onpointerdown={event => { closeDiagnostic(event); dismissHover() }} />
-<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={actionsShortcut} />
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={event => { actionsShortcut(event); documentShortcut(event) }} />
 
 
 {#snippet mark(selected: boolean, top: number | null, line: boolean, open: () => void)}
@@ -1587,13 +1870,21 @@
 {/snippet}
 
 {#snippet activeBlock()}
-  <div class="grow-text writing-input" data-block={activeKind} dir={activeBlockDirection}>
+  {#if tableEditing && editing}
+    {#key editSession}
+      <div class="writing-table" dir={activeBlockDirection}>
+        <TableEditor source={displayed} {disabled} onchange={acceptInput} onexit={() => void exitBlock()} />
+      </div>
+    {/key}
+  {:else}
+  <div class="grow-text writing-input" class:ez-typed={!!activeStyle} style={activeStyle} data-block={activeKind} dir={activeBlockDirection}>
     <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
     <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '​'}</div>
     <textarea
       bind:this={canvas}
       class="thaana-canvas"
       aria-label={label ?? t('writingCanvas')}
+      aria-describedby={hintId}
       aria-controls={suggester ? suggesterId : undefined}
       aria-activedescendant={suggester ? suggesterId + '-' + suggester.active : undefined}
       dir={activeBlockDirection}
@@ -1640,6 +1931,8 @@
             <tool.icon size={15} strokeWidth={1.75} />
           </button>
         {/each}
+        <button class="ghost plugin-action" type="button" title={'Format (' + command + shift + 'F)'}
+          onpointerdown={event => event.preventDefault()} onclick={() => openFormat()}>Format</button>
         {#each plugins.selectionActions as action (action.key)}
           <button class="ghost plugin-action" type="button" title={action.title || action.label}
             onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>
@@ -1647,6 +1940,7 @@
       </div>
     {/if}
   </div>
+  {/if}
 {/snippet}
 
 {#snippet slipSurface()}
@@ -1660,73 +1954,144 @@
   {/if}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
-<div class="writing-body" bind:this={writingBody} dir={resolvedDocumentDirection}
-  lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
-  onpointermove={pointerMoved} onpointerleave={dismissHover}>
-  {#each blocks as block, index (block ? index : 'active-' + editSession)}
-    {#if index === slipIndex}{@render slipSurface()}{/if}
-    {#if block}
-      {@const blockDirection = explicitDirection === 'auto'
-        ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
-        : explicitDirection}
-      {#if slip && slip.block === block.start && slip.source === body}
-        <!-- The text the open slip works on. Its diff shows here, in the page. -->
-        {@const targetMode = glow.blocks.get(aiBlockKey(block.raw)) ?? (slipBusy ? 'read' : undefined)}
-        <div class="writing-preview writing-target" class:ai-glow={!!targetMode} data-ai={targetMode}
-          data-block-start={block.start} data-block={blockKind(block.token)}>
-          {#if slip.inBlock && (reviewParts || slip.kind === 'selection')}
-            <div class="target-text" dir={blockDirection}>{body.slice(block.start, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
-              aria-label={(part.del ? 'Replace “' + part.del + '” with “' + part.ins + '”. ' : 'Add “' + part.ins + '”. ') + (kept ? 'Kept' : 'Reverted') + '. Press to toggle.'}
-              onclick={() => slipView?.toggle(part.index)} onkeydown={event => {
-                if ((event.key === 'Enter' || event.key === ' ') && !event.isComposing && !event.metaKey && !event.ctrlKey) {
-                  event.preventDefault()
-                  slipView?.toggle(part.index)
-                }
-              }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, block.end)}</div>
-          {:else}
-            <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia
-              place={{ documentId, start: block.start, end: block.end }} />
-          {/if}
-        </div>
-      {:else}
-        {@const selected = pageSelection?.block === block.start ? pageSelection : null}
-        {@const aiMode = glow.blocks.get(aiBlockKey(block.raw))}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-        <div class="writing-preview" class:ai-glow={!!aiMode} class:folded={foldedBlocks.has(block.start)}
-          data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
-          data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
-          aria-label={t('editBlock')} onpointerdown={event => {
-            if (editing && !interactive(event.target)) event.preventDefault()
-          }}
-          onclick={event => clickBlock(event, block)} onkeydown={event => {
-            if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-              event.preventDefault()
-              void editBlock(block, block.raw.length)
-            }
-          }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-          <MarkdownContent text={block.raw} token={block.token} direction={blockDirection} vaultMedia
-            place={{ documentId, start: block.start, end: block.end, updateSource: next => updateFence(block, next) }} />
-          {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
-          {#if decorations.length}{@render notes(block, blockDecorations(block))}{/if}
-          {#if margin.markers.length || margin.folds.length}{@render gutter(block)}{/if}
-        </div>
-      {/if}
+{#snippet content(block: MarkdownBlock, blockDirection: 'rtl' | 'ltr', live: boolean)}
+  {#if richPage && !block.block}
+    <p class="source-unit" dir="auto">{block.raw}</p>
+  {:else}
+    <MarkdownContent text={block.raw} token={richPage ? undefined : block.token} direction={blockDirection} vaultMedia
+      rendered={richPage && block.block ? renderRichBlock(richPage, block.block, title) : undefined}
+      place={{ documentId, start: block.start, end: block.end, updateSource: live ? next => updateFence(block, next) : undefined }} />
+  {/if}
+{/snippet}
+
+{#snippet pageBlock(index: number)}
+  {@const block = blocks[index]}
+  {#if index === slipIndex}{@render slipSurface()}{/if}
+  {#if block}
+    {@const blockDirection = explicitDirection === 'auto'
+      ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
+      : explicitDirection}
+    {#if slip && slip.block === block.start && slip.source === body}
+      <!-- The text the open slip works on. Its diff shows here, in the page. -->
+      {@const targetMode = glow.blocks.get(aiBlockKey(block.raw)) ?? (slipBusy ? 'read' : undefined)}
+      <div class="writing-preview writing-target" class:ai-glow={!!targetMode} data-ai={targetMode}
+        data-block-start={block.start} data-block={blockKind(block.token)}>
+        {#if slip.inBlock && (reviewParts || slip.kind === 'selection')}
+          <div class="target-text" dir={blockDirection}>{body.slice(block.start, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
+            aria-label={(part.del ? 'Replace “' + part.del + '” with “' + part.ins + '”. ' : 'Add “' + part.ins + '”. ') + (kept ? 'Kept' : 'Reverted') + '. Press to toggle.'}
+            onclick={() => slipView?.toggle(part.index)} onkeydown={event => {
+              if ((event.key === 'Enter' || event.key === ' ') && !event.isComposing && !event.metaKey && !event.ctrlKey) {
+                event.preventDefault()
+                slipView?.toggle(part.index)
+              }
+            }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, block.end)}</div>
+        {:else}
+          {@render content(block, blockDirection, false)}
+        {/if}
+      </div>
     {:else}
-      {@render activeBlock()}
+      {@const selected = pageSelection?.block === block.start ? pageSelection : null}
+      {@const aiMode = glow.blocks.get(aiBlockKey(block.raw))}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
+      <div class="writing-preview" class:ai-glow={!!aiMode} class:folded={foldedBlocks.has(block.start)}
+        data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
+        data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
+        aria-label={t('editBlock')} onpointerdown={event => {
+          if (editing && !interactive(event.target)) event.preventDefault()
+        }}
+        onclick={event => clickBlock(event, block)} onkeydown={event => {
+          if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            void editBlock(block, block.raw.length)
+          }
+        }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
+        {@render content(block, blockDirection, true)}
+        {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
+        {#if decorations.length}{@render notes(block, blockDecorations(block))}{/if}
+        {#if margin.markers.length || margin.folds.length}{@render gutter(block)}{/if}
+      </div>
     {/if}
-  {/each}
+  {:else}
+    {@render activeBlock()}
+  {/if}
+{/snippet}
+
+{#snippet emptyWrapper(offset: number)}
+  <button type="button" class="ghost sm empty-wrapper" disabled={disabled || slipBusy}
+    onclick={() => void startEmptyBlock(editing && offset > prefix.length ? offset - skeleton.length + body.length : offset)}>Add text</button>
+{/snippet}
+
+{#snippet richUnit(index: number)}
+  {@render pageBlock(unitSlots[index] ?? -1)}
+{/snippet}
+
+{#snippet writingPage()}
+<!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
+<div class="writing-body" class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
+  lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
+  onpointermove={pointerMoved} onpointerleave={dismissHover} aria-describedby={hintId}>
+  {#if richPage}
+    {#each richPage.tree as node, index (index)}
+      <BlockView {node} parsed={richPage} unit={richUnit} empty={emptyWrapper} />
+    {/each}
+    {#if editing && !holeBlock}{@render activeBlock()}{/if}
+  {:else}
+    {#each blocks as block, index (block ? index : 'active-' + editSession)}
+      {@render pageBlock(index)}
+    {/each}
+  {/if}
   {#if slipIndex === blocks.length}{@render slipSurface()}{/if}
   <button class="writing-append ghost" type="button" aria-label={t('appendBlock')}
     disabled={disabled || slipBusy} onclick={() => void startEmptyBlock()}
     ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>
 </div>
+{/snippet}
+
+<span id={hintId} class="canvas-hint">Press Escape to leave a block; Tab then moves focus.</span>
+{#if rich}<RichStyle context={rich} />{/if}
+{#if pageSetup}
+  <PageSheet layout={parsedLayout} hasPageSetup direction={resolvedDocumentDirection} {title} headerSlots={bandSlots('headers')}
+    footerSlots={bandSlots('footers')} watermark={parsedLayout?.watermark ?? null}
+    onOpenSetup={tab => { documentEditor.pageSetup = tab }}>
+    {@render writingPage()}
+  </PageSheet>
+{:else}
+  {@render writingPage()}
+{/if}
+
+<FormatPopover open={!!format} anchorRect={format?.anchorRect} mode={format?.mode ?? 'block'}
+  currentStyle={typeof formatAttrs.style === 'string' ? formatAttrs.style : undefined} currentProps={formatAttrs}
+  styles={formatStyles} systemFonts={settings.systemFonts} disabled={disabled}
+  onApply={patch => applyFormat(patch)} onApplyStyle={name => applyFormat({ style: name })}
+  onUpdateStyle={name => saveStyle(name, false)} onCreateStyle={name => saveStyle(name, true)}
+  onClose={() => { format = null }} />
 
 {#if hover}<PluginHoverCard id={hoverId} card={hover.card} x={hover.x} y={hover.y} />{/if}
 
 {#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
 
 <style>
+  .canvas-hint { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .writing-input.ez-typed > :is(textarea, .text-measure) {
+    font: inherit; color: inherit; line-height: inherit; text-align: inherit; text-indent: inherit; tab-size: 36pt;
+  }
+  .source-unit { margin: 0; color: var(--muted); font-size: .85em; white-space: pre-wrap; }
+  .empty-wrapper { font-family: var(--ui-font, inherit); }
+  /* Without page setup the document keeps the theme's ink. */
+  .writing-body:not(.paged) :global(.ez-rich .ez-doc), .writing-body:not(.paged) :global(.ez-rich [class*='ez-style-']) { color: inherit; }
+  .writing-body.paged { color: #111111; }
+  .writing-body :global([data-wrapper]) { min-inline-size: 0; }
+  /* Paper-coloured wrappers keep dark ink in every theme. */
+  .writing-body :global(.ez-callout) { color: #111111; }
+  .writing-body :global(.ez-pagebreak) {
+    display: flex; align-items: center; gap: 8px; color: var(--quiet); font: var(--fs-12) var(--ui-font, sans-serif);
+  }
+  .writing-body :global(.ez-pagebreak)::before, .writing-body :global(.ez-pagebreak)::after {
+    content: ''; flex: 1; border-block-start: 1px dashed currentColor;
+  }
+  .writing-body :global(.ez-pagebreak)::before { content: ''; }
+  .writing-body :global(.ez-pagebreak)::after { content: 'Page break'; flex: none; border: 0; }
+
   /* Selection toolbar: a sleek 32px pill. */
   .format-bubble {
     position: fixed;

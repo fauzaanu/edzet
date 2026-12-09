@@ -1,0 +1,450 @@
+{
+  "blocks": [
+    {
+      "attrs": {
+        "cols": "1fr 2fr 1fr",
+        "valign": "middle"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "attrs": {
+                "width": "1361tw"
+              },
+              "dir": "rtl",
+              "image": {
+                "alt": "Logo",
+                "src": "assets/logo.png"
+              },
+              "kind": "image",
+              "lines": [
+                3,
+                3
+              ],
+              "ref": "b3:377882a5"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "cell",
+          "lines": [
+            2,
+            4
+          ],
+          "name": "cell",
+          "ref": "b2:d92b4055"
+        },
+        {
+          "attrs": {
+            "align": "center"
+          },
+          "children": [
+            {
+              "attrs": {
+                "bold": true,
+                "size": "360tw"
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "މިސާލު އިދާރާ"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                6,
+                7
+              ],
+              "ref": "b5:2945cb4a"
+            },
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "attrs": {
+                    "dir": "ltr",
+                    "size": "200tw"
+                  },
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "Example Organisation"
+                    }
+                  ],
+                  "kind": "span"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b6:0c594b96"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "cell",
+          "lines": [
+            5,
+            10
+          ],
+          "name": "cell",
+          "ref": "b4:ed551d66"
+        },
+        {
+          "attrs": {
+            "align": "end"
+          },
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "attrs": {
+                    "dir": "ltr"
+                  },
+                  "children": [
+                    {
+                      "kind": "text",
+                      "text": "info@example.org"
+                    }
+                  ],
+                  "kind": "span",
+                  "style": "Ref"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                12,
+                12
+              ],
+              "ref": "b8:3e0e025a"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "cell",
+          "lines": [
+            11,
+            13
+          ],
+          "name": "cell",
+          "ref": "b7:b03e73bf"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "grid",
+      "lines": [
+        1,
+        14
+      ],
+      "name": "grid",
+      "ref": "b1:62e4b3f9"
+    },
+    {
+      "attrs": {
+        "border": "none",
+        "borderBottom": "40tw double #333333"
+      },
+      "dir": "rtl",
+      "kind": "rule",
+      "lines": [
+        16,
+        17
+      ],
+      "ref": "b9:5d4e1163"
+    },
+    {
+      "attrs": {
+        "tabs": "7370tw:end:none"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "ނަންބަރު: "
+        },
+        {
+          "attrs": {
+            "dir": "ltr"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "EX-OFF/2026/014"
+            }
+          ],
+          "kind": "span",
+          "style": "Ref"
+        },
+        {
+          "kind": "tab"
+        },
+        {
+          "kind": "text",
+          "text": "ތާރީޚް: "
+        },
+        {
+          "attrs": {
+            "dir": "ltr"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "15 January 2026"
+            }
+          ],
+          "kind": "span",
+          "style": "Ref"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        19,
+        20
+      ],
+      "ref": "b10:f1259102"
+    },
+    {
+      "attrs": {
+        "hanging": "1247tw",
+        "tabs": "1247tw:start:none"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "އަށް:"
+        },
+        {
+          "kind": "tab"
+        },
+        {
+          "kind": "text",
+          "text": "ޑިރެކްޓަރ، މިސާލު އިދާރާ"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        22,
+        23
+      ],
+      "ref": "b11:9816b8f6"
+    },
+    {
+      "attrs": {
+        "bold": true,
+        "hanging": "1247tw",
+        "tabs": "1247tw:start:none"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "މައުޟޫޢު:"
+        },
+        {
+          "kind": "tab"
+        },
+        {
+          "kind": "text",
+          "text": "ޗުއްޓީއަށް އެދުން"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        25,
+        26
+      ],
+      "ref": "b12:b14a16ce"
+    },
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "އައްސަލާމް ޢަލައިކުމް"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        28,
+        28
+      ],
+      "ref": "b13:c84b3577"
+    },
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "ވަކި އަމިއްލަ ބޭނުމަކަށްޓަކައި ތިން ދުވަހުގެ ޗުއްޓީއެއް ދެއްވުން އެދެމެވެ."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        30,
+        31
+      ],
+      "ref": "b14:672e31be",
+      "style": "Body"
+    },
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "އިޙްތިރާމް ޤަބޫލު ކުރެއްވުން އެދެމެވެ."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        33,
+        34
+      ],
+      "ref": "b15:04c6451d",
+      "style": "Body"
+    },
+    {
+      "attrs": {
+        "spaceBefore": "360tw",
+        "tabs": "5669tw:end:dot"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "ނަން:"
+        },
+        {
+          "kind": "tab"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        36,
+        37
+      ],
+      "ref": "b16:5d01f779"
+    },
+    {
+      "attrs": {
+        "tabs": "5669tw:end:dot"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "މަޤާމު:"
+        },
+        {
+          "kind": "tab"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        39,
+        40
+      ],
+      "ref": "b17:f918172d"
+    },
+    {
+      "children": [
+        {
+          "attrs": {
+            "cols": "1fr 1fr",
+            "gap": "1134tw"
+          },
+          "children": [
+            {
+              "attrs": {
+                "align": "center"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "borderTop": "15tw solid #000000",
+                    "spaceBefore": "720tw"
+                  },
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "ސޮއި"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    45,
+                    46
+                  ],
+                  "ref": "b21:cc6acfd1"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                44,
+                47
+              ],
+              "name": "cell",
+              "ref": "b20:1e7aef30"
+            },
+            {
+              "attrs": {
+                "align": "center"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "borderTop": "15tw solid #000000",
+                    "spaceBefore": "720tw"
+                  },
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "ތާރީޚް"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    49,
+                    50
+                  ],
+                  "ref": "b23:fcd394cb"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                48,
+                51
+              ],
+              "name": "cell",
+              "ref": "b22:42f70606"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "grid",
+          "lines": [
+            43,
+            52
+          ],
+          "name": "grid",
+          "ref": "b19:1401b9f6"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "keep",
+      "lines": [
+        42,
+        53
+      ],
+      "name": "keep",
+      "ref": "b18:d5d878dd"
+    }
+  ],
+  "dialect": 2,
+  "direction": "rtl"
+}

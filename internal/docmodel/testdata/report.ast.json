@@ -1,0 +1,780 @@
+{
+  "anchors": {
+    "fig-quarterly": {
+      "kind": "figure",
+      "label": "Figure 1",
+      "ref": "b16:c06f171f"
+    },
+    "sec-figures": {
+      "kind": "heading",
+      "label": "2. Figures",
+      "ref": "b17:44216193"
+    },
+    "sec-summary": {
+      "kind": "heading",
+      "label": "1. Summary",
+      "ref": "b5:ab498753"
+    },
+    "tbl-quarters": {
+      "kind": "table",
+      "label": "Table 1",
+      "ref": "b19:1ccafa86"
+    }
+  },
+  "blocks": [
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Annual Service Report"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        1,
+        2
+      ],
+      "ref": "b1:05aadb13",
+      "style": "Title"
+    },
+    {
+      "attrs": {
+        "align": "center",
+        "dir": "rtl"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "އަހަރީ ޚިދުމަތު ރިޕޯޓު"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        4,
+        5
+      ],
+      "ref": "b2:e3122c49"
+    },
+    {
+      "attrs": {
+        "depth": 2,
+        "title": "Contents"
+      },
+      "dir": "ltr",
+      "kind": "toc",
+      "lines": [
+        7,
+        7
+      ],
+      "name": "toc",
+      "ref": "b3:379eb7f6"
+    },
+    {
+      "dir": "ltr",
+      "kind": "pageBreak",
+      "lines": [
+        8,
+        8
+      ],
+      "name": "pagebreak",
+      "ref": "b4:131b0cc5"
+    },
+    {
+      "dir": "ltr",
+      "id": "sec-summary",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Summary"
+        }
+      ],
+      "kind": "heading",
+      "level": 1,
+      "lines": [
+        10,
+        10
+      ],
+      "number": "1.",
+      "ref": "b5:ab498753"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Requests answered within one day rose to "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "92%"
+            }
+          ],
+          "kind": "span",
+          "style": "Metric"
+        },
+        {
+          "kind": "text",
+          "text": ", up from "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "81%"
+            }
+          ],
+          "kind": "span",
+          "style": "Metric"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        },
+        {
+          "arg": "method",
+          "kind": "footnoteRef",
+          "text": "1"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        12,
+        13
+      ],
+      "ref": "b6:30d2acc3",
+      "style": "Lead"
+    },
+    {
+      "attrs": {
+        "dir": "rtl"
+      },
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "މި އަހަރު ޚިދުމަތުގެ ހަލުވިކަން ރަނގަޅުވެފައިވެއެވެ."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        15,
+        16
+      ],
+      "ref": "b7:90328ced"
+    },
+    {
+      "attrs": {
+        "title": "Key point",
+        "type": "info"
+      },
+      "children": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "Response time improved while request volume grew by a fifth."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            19,
+            19
+          ],
+          "ref": "b9:87478c3d"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "callout",
+      "lines": [
+        18,
+        20
+      ],
+      "name": "callout",
+      "ref": "b8:0a0008fc"
+    },
+    {
+      "attrs": {
+        "count": 2,
+        "gap": "454tw",
+        "rule": true
+      },
+      "children": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "What worked"
+            }
+          ],
+          "kind": "heading",
+          "level": 2,
+          "lines": [
+            23,
+            23
+          ],
+          "number": "1.1",
+          "ref": "b11:ee85a185"
+        },
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "A single intake form replaced three older channels."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            25,
+            25
+          ],
+          "ref": "b12:692eb0ee"
+        },
+        {
+          "dir": "ltr",
+          "kind": "columnBreak",
+          "lines": [
+            27,
+            27
+          ],
+          "name": "colbreak",
+          "ref": "b13:6f67477c"
+        },
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "What is next"
+            }
+          ],
+          "kind": "heading",
+          "level": 2,
+          "lines": [
+            29,
+            29
+          ],
+          "number": "1.2",
+          "ref": "b14:f6f78cf2"
+        },
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "attrs": {
+                "u": "dotted"
+              },
+              "children": [
+                {
+                  "kind": "text",
+                  "text": "Weekend coverage"
+                }
+              ],
+              "kind": "span"
+            },
+            {
+              "kind": "text",
+              "text": " is the main remaining gap."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            31,
+            31
+          ],
+          "ref": "b15:ea4beb52"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "columns",
+      "lines": [
+        22,
+        32
+      ],
+      "name": "columns",
+      "ref": "b10:d0639bfc"
+    },
+    {
+      "attrs": {
+        "align": "center",
+        "caption": "{n}: Requests per quarter",
+        "width": "70%"
+      },
+      "dir": "ltr",
+      "id": "fig-quarterly",
+      "image": {
+        "alt": "Quarterly chart",
+        "caption": [
+          {
+            "kind": "text",
+            "text": "Figure 1: Requests per quarter"
+          }
+        ],
+        "src": "assets/quarterly.png"
+      },
+      "kind": "image",
+      "lines": [
+        34,
+        34
+      ],
+      "number": "Figure 1",
+      "ref": "b16:c06f171f"
+    },
+    {
+      "dir": "ltr",
+      "id": "sec-figures",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Figures"
+        }
+      ],
+      "kind": "heading",
+      "level": 1,
+      "lines": [
+        36,
+        36
+      ],
+      "number": "2.",
+      "ref": "b17:44216193"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "See "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "Table 1"
+            }
+          ],
+          "href": "#tbl-quarters",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "Figure 1"
+            }
+          ],
+          "href": "#fig-quarterly",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        38,
+        38
+      ],
+      "ref": "b18:6daca03d"
+    },
+    {
+      "attrs": {
+        "caption": "{n}: Requests by quarter",
+        "headerRows": 2,
+        "repeatHeader": true,
+        "widths": "40%,30%,30%"
+      },
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "cell": {
+                "header": true,
+                "rowSpan": 2
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Quarter"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                41,
+                41
+              ],
+              "ref": "b21:9d035195"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "colSpan": 2,
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Requests"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                41,
+                41
+              ],
+              "ref": "b22:9d035195"
+            },
+            {
+              "cell": {
+                "covered": true,
+                "header": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                41,
+                41
+              ],
+              "ref": "b23:9d035195"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            41,
+            41
+          ],
+          "ref": "b20:9d035195"
+        },
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "covered": true,
+                "header": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                43,
+                43
+              ],
+              "ref": "b25:9b2da3cc"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Received"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                43,
+                43
+              ],
+              "ref": "b26:9b2da3cc"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Resolved"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                43,
+                43
+              ],
+              "ref": "b27:9b2da3cc"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            43,
+            43
+          ],
+          "ref": "b24:9b2da3cc"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "First"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                44,
+                44
+              ],
+              "ref": "b29:bce75b0b"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "1,204"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                44,
+                44
+              ],
+              "ref": "b30:bce75b0b"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "1,150"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                44,
+                44
+              ],
+              "ref": "b31:bce75b0b"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            44,
+            44
+          ],
+          "ref": "b28:bce75b0b"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "left"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Second"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                45,
+                45
+              ],
+              "ref": "b33:6b7201e4"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "1,388"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                45,
+                45
+              ],
+              "ref": "b34:6b7201e4"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "1,321"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                45,
+                45
+              ],
+              "ref": "b35:6b7201e4"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            45,
+            45
+          ],
+          "ref": "b32:6b7201e4"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "center",
+                "bg": "#eef6f0"
+              },
+              "cell": {
+                "colSpan": 3
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Both quarters met the target"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                46,
+                46
+              ],
+              "ref": "b37:830b02dd"
+            },
+            {
+              "cell": {
+                "covered": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                46,
+                46
+              ],
+              "ref": "b38:830b02dd"
+            },
+            {
+              "cell": {
+                "covered": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                46,
+                46
+              ],
+              "ref": "b39:830b02dd"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            46,
+            46
+          ],
+          "ref": "b36:830b02dd"
+        }
+      ],
+      "dir": "ltr",
+      "id": "tbl-quarters",
+      "kind": "table",
+      "lines": [
+        40,
+        47
+      ],
+      "name": "table",
+      "number": "Table 1",
+      "ref": "b19:1ccafa86",
+      "style": "Ledger",
+      "table": {
+        "caption": [
+          {
+            "kind": "text",
+            "text": "Table 1: Requests by quarter"
+          }
+        ],
+        "columns": 3,
+        "form": "pipe",
+        "headerRows": 2,
+        "widths": [
+          "40%",
+          "30%",
+          "30%"
+        ]
+      }
+    }
+  ],
+  "dialect": 2,
+  "footnotes": {
+    "method": {
+      "blocks": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "Measured from submission time to first reply."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            49,
+            49
+          ],
+          "ref": "b40:a899df0d"
+        }
+      ],
+      "id": "method",
+      "label": "1",
+      "line": 49
+    }
+  }
+}

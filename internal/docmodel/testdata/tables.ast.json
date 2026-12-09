@@ -1,0 +1,951 @@
+{
+  "anchors": {
+    "tbl-budget": {
+      "kind": "table",
+      "label": "Table 1",
+      "ref": "b1:63c9a23b"
+    }
+  },
+  "blocks": [
+    {
+      "attrs": {
+        "caption": "{n}: Budget",
+        "headerRows": 2,
+        "widths": "40%,30%,30%"
+      },
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true,
+                "rowSpan": 2
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Area"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                2,
+                2
+              ],
+              "ref": "b3:4b222f17"
+            },
+            {
+              "cell": {
+                "colSpan": 2,
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "2025"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                2,
+                2
+              ],
+              "ref": "b4:4b222f17"
+            },
+            {
+              "cell": {
+                "covered": true,
+                "header": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                2,
+                2
+              ],
+              "ref": "b5:4b222f17"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            2,
+            2
+          ],
+          "ref": "b2:4b222f17"
+        },
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "covered": true,
+                "header": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                4,
+                4
+              ],
+              "ref": "b7:2aa92652"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Plan"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                4,
+                4
+              ],
+              "ref": "b8:2aa92652"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Actual"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                4,
+                4
+              ],
+              "ref": "b9:2aa92652"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            4,
+            4
+          ],
+          "ref": "b6:2aa92652"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Staff"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                5,
+                5
+              ],
+              "ref": "b11:de9666f7"
+            },
+            {
+              "attrs": {
+                "align": "end"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "120"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                5,
+                5
+              ],
+              "ref": "b12:de9666f7"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "118"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                5,
+                5
+              ],
+              "ref": "b13:de9666f7"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            5,
+            5
+          ],
+          "ref": "b10:de9666f7"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Rent"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                6,
+                6
+              ],
+              "ref": "b15:0061afcd"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "40"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                6,
+                6
+              ],
+              "ref": "b16:0061afcd"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "41"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                6,
+                6
+              ],
+              "ref": "b17:0061afcd"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            6,
+            6
+          ],
+          "ref": "b14:0061afcd"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "bg": "#fdecea"
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Total"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b19:5af0a038"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "160"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b20:5af0a038"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "159"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b21:5af0a038"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            7,
+            7
+          ],
+          "ref": "b18:5af0a038"
+        }
+      ],
+      "dir": "ltr",
+      "id": "tbl-budget",
+      "kind": "table",
+      "lines": [
+        1,
+        8
+      ],
+      "name": "table",
+      "number": "Table 1",
+      "ref": "b1:63c9a23b",
+      "style": "Ledger",
+      "table": {
+        "caption": [
+          {
+            "kind": "text",
+            "text": "Table 1: Budget"
+          }
+        ],
+        "columns": 3,
+        "form": "pipe",
+        "headerRows": 2,
+        "widths": [
+          "40%",
+          "30%",
+          "30%"
+        ]
+      }
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "See "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "Table 1"
+            }
+          ],
+          "href": "#tbl-budget",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        10,
+        10
+      ],
+      "ref": "b22:4e4089f2"
+    },
+    {
+      "attrs": {
+        "borders": "all"
+      },
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "A"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                13,
+                13
+              ],
+              "ref": "b25:28f94c16"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "B"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                13,
+                13
+              ],
+              "ref": "b26:28f94c16"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            13,
+            13
+          ],
+          "ref": "b24:28f94c16"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "<"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                15,
+                15
+              ],
+              "ref": "b28:a6b60b27"
+            },
+            {
+              "cell": {
+                "rowSpan": 2
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "x"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                15,
+                15
+              ],
+              "ref": "b29:a6b60b27"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            15,
+            15
+          ],
+          "ref": "b27:a6b60b27"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "y"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                16,
+                16
+              ],
+              "ref": "b31:91337e62"
+            },
+            {
+              "cell": {
+                "covered": true
+              },
+              "dir": "ltr",
+              "kind": "cell",
+              "lines": [
+                16,
+                16
+              ],
+              "ref": "b32:91337e62"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            16,
+            16
+          ],
+          "ref": "b30:91337e62"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "a"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                17,
+                17
+              ],
+              "ref": "b34:00943e4f"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "b"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                17,
+                17
+              ],
+              "ref": "b35:00943e4f"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            17,
+            17
+          ],
+          "ref": "b33:00943e4f"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "table",
+      "lines": [
+        12,
+        18
+      ],
+      "name": "table",
+      "ref": "b23:7ed5efb2",
+      "table": {
+        "columns": 2,
+        "form": "pipe",
+        "headerRows": 1
+      }
+    },
+    {
+      "attrs": {
+        "borders": "outer",
+        "dir": "rtl",
+        "widths": "50%,50%"
+      },
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true
+              },
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "ނަން"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    23,
+                    23
+                  ],
+                  "ref": "b39:b273dc03"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                22,
+                24
+              ],
+              "name": "cell",
+              "ref": "b38:e39350f3"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "އަގު"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    26,
+                    26
+                  ],
+                  "ref": "b41:7cb153ea"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                25,
+                27
+              ],
+              "name": "cell",
+              "ref": "b40:38adf092"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            21,
+            28
+          ],
+          "name": "row",
+          "ref": "b37:3b5dd07a"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "align": "center"
+              },
+              "cell": {
+                "colSpan": 2
+              },
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "Merged with two paragraphs."
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    31,
+                    31
+                  ],
+                  "ref": "b44:d3b53c4a"
+                },
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "Second paragraph."
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    33,
+                    33
+                  ],
+                  "ref": "b45:633e7c27"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                30,
+                34
+              ],
+              "name": "cell",
+              "ref": "b43:36a27dd8"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            29,
+            35
+          ],
+          "name": "row",
+          "ref": "b42:c96f7dbe"
+        },
+        {
+          "children": [
+            {
+              "attrs": {
+                "valign": "middle"
+              },
+              "cell": {
+                "rowSpan": 2
+              },
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "Tall"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    38,
+                    38
+                  ],
+                  "ref": "b48:93d394b6"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                37,
+                39
+              ],
+              "name": "cell",
+              "ref": "b47:1d45509a"
+            },
+            {
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "one"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    41,
+                    41
+                  ],
+                  "ref": "b50:ba2719ef"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                40,
+                42
+              ],
+              "name": "cell",
+              "ref": "b49:df9778ff"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            36,
+            43
+          ],
+          "name": "row",
+          "ref": "b46:3f54dc4a"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "dir": "rtl",
+                  "inlines": [
+                    {
+                      "kind": "text",
+                      "text": "two"
+                    }
+                  ],
+                  "kind": "paragraph",
+                  "lines": [
+                    46,
+                    46
+                  ],
+                  "ref": "b53:be248829"
+                }
+              ],
+              "dir": "rtl",
+              "kind": "cell",
+              "lines": [
+                45,
+                47
+              ],
+              "name": "cell",
+              "ref": "b52:c8248bb9"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            44,
+            48
+          ],
+          "name": "row",
+          "ref": "b51:86776c37"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "table",
+      "lines": [
+        20,
+        49
+      ],
+      "name": "table",
+      "ref": "b36:c57a2cdf",
+      "table": {
+        "columns": 2,
+        "form": "blocks",
+        "headerRows": 1,
+        "widths": [
+          "50%",
+          "50%"
+        ]
+      }
+    },
+    {
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "plain"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                51,
+                51
+              ],
+              "ref": "b56:744156fb"
+            },
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "gfm"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                51,
+                51
+              ],
+              "ref": "b57:744156fb"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            51,
+            51
+          ],
+          "ref": "b55:744156fb"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "1"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                53,
+                53
+              ],
+              "ref": "b59:9073a3d6"
+            },
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "2"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                53,
+                53
+              ],
+              "ref": "b60:9073a3d6"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "row",
+          "lines": [
+            53,
+            53
+          ],
+          "ref": "b58:9073a3d6"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "table",
+      "lines": [
+        51,
+        53
+      ],
+      "ref": "b54:092bb7a8",
+      "table": {
+        "columns": 2,
+        "form": "gfm",
+        "headerRows": 1
+      }
+    }
+  ],
+  "dialect": 2
+}

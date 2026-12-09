@@ -1,0 +1,1156 @@
+{
+  "anchors": {
+    "fig-1": {
+      "kind": "figure",
+      "label": "Figure 1",
+      "ref": "b47:75d6cdd8"
+    }
+  },
+  "blocks": [
+    {
+      "attrs": {
+        "list": "thaana"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ފުރަތަމަ"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                2,
+                2
+              ],
+              "ref": "b3:ad021895"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            2,
+            2
+          ],
+          "number": "ހ.",
+          "ref": "b2:50457eaa"
+        },
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ދެވަނަ"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                3,
+                3
+              ],
+              "ref": "b5:a2f457f2"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            3,
+            3
+          ],
+          "number": "ށ.",
+          "ref": "b4:0cd7dcd8"
+        },
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ތިންވަނަ"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                4,
+                4
+              ],
+              "ref": "b7:2e99afc1"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            4,
+            4
+          ],
+          "number": "ނ.",
+          "ref": "b6:662e1f50"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        1,
+        4
+      ],
+      "list": {
+        "format": "thaana",
+        "formats": [
+          "thaana"
+        ],
+        "ordered": true,
+        "start": 1
+      },
+      "ref": "b1:67dacd0e"
+    },
+    {
+      "attrs": {
+        "list": "decimal,lower-alpha,lower-roman",
+        "marker": "%1.,(%2),%3)"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Level one"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b10:45f11165"
+            },
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "dir": "ltr",
+                      "inlines": [
+                        {
+                          "kind": "text",
+                          "text": "Level two"
+                        }
+                      ],
+                      "kind": "paragraph",
+                      "lines": [
+                        8,
+                        8
+                      ],
+                      "ref": "b13:18384b4f"
+                    },
+                    {
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "dir": "ltr",
+                              "inlines": [
+                                {
+                                  "kind": "text",
+                                  "text": "Level three"
+                                }
+                              ],
+                              "kind": "paragraph",
+                              "lines": [
+                                9,
+                                9
+                              ],
+                              "ref": "b16:5de14985"
+                            }
+                          ],
+                          "dir": "ltr",
+                          "kind": "listItem",
+                          "level": 3,
+                          "lines": [
+                            9,
+                            9
+                          ],
+                          "number": "i)",
+                          "ref": "b15:a07c84f8"
+                        },
+                        {
+                          "children": [
+                            {
+                              "dir": "ltr",
+                              "inlines": [
+                                {
+                                  "kind": "text",
+                                  "text": "Again"
+                                }
+                              ],
+                              "kind": "paragraph",
+                              "lines": [
+                                10,
+                                10
+                              ],
+                              "ref": "b18:58fb56ef"
+                            }
+                          ],
+                          "dir": "ltr",
+                          "kind": "listItem",
+                          "level": 3,
+                          "lines": [
+                            10,
+                            10
+                          ],
+                          "number": "ii)",
+                          "ref": "b17:0cb35149"
+                        }
+                      ],
+                      "dir": "ltr",
+                      "kind": "list",
+                      "level": 3,
+                      "lines": [
+                        9,
+                        10
+                      ],
+                      "list": {
+                        "format": "lower-roman",
+                        "ordered": true,
+                        "start": 1
+                      },
+                      "ref": "b14:a4e3c882"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "listItem",
+                  "level": 2,
+                  "lines": [
+                    8,
+                    10
+                  ],
+                  "number": "(a)",
+                  "ref": "b12:5681b889"
+                },
+                {
+                  "children": [
+                    {
+                      "dir": "ltr",
+                      "inlines": [
+                        {
+                          "kind": "text",
+                          "text": "Back"
+                        }
+                      ],
+                      "kind": "paragraph",
+                      "lines": [
+                        11,
+                        11
+                      ],
+                      "ref": "b20:c2954bc2"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "listItem",
+                  "level": 2,
+                  "lines": [
+                    11,
+                    11
+                  ],
+                  "number": "(b)",
+                  "ref": "b19:0fb2a43c"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "list",
+              "level": 2,
+              "lines": [
+                8,
+                11
+              ],
+              "list": {
+                "format": "lower-alpha",
+                "ordered": true,
+                "start": 1
+              },
+              "ref": "b11:aebc2042"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            7,
+            11
+          ],
+          "number": "1.",
+          "ref": "b9:c5e0101b"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "Top again"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                12,
+                12
+              ],
+              "ref": "b22:8098aa88"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            12,
+            12
+          ],
+          "number": "2.",
+          "ref": "b21:78538cc6"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        6,
+        12
+      ],
+      "list": {
+        "format": "decimal",
+        "formats": [
+          "decimal",
+          "lower-alpha",
+          "lower-roman"
+        ],
+        "markers": [
+          "%1.",
+          "(%2)",
+          "%3)"
+        ],
+        "ordered": true,
+        "start": 1
+      },
+      "ref": "b8:f2de5ff5"
+    },
+    {
+      "attrs": {
+        "list": "arabic-indic",
+        "start": 4
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "four"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                15,
+                15
+              ],
+              "ref": "b25:2f69f5a5"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            15,
+            15
+          ],
+          "number": "٤.",
+          "ref": "b24:06289982"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "five"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                16,
+                16
+              ],
+              "ref": "b27:aeb44395"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            16,
+            16
+          ],
+          "number": "٥.",
+          "ref": "b26:7f87e9cb"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        14,
+        16
+      ],
+      "list": {
+        "format": "arabic-indic",
+        "formats": [
+          "arabic-indic"
+        ],
+        "ordered": true,
+        "start": 4
+      },
+      "ref": "b23:3ee099ba"
+    },
+    {
+      "attrs": {
+        "list": "upper-roman"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "I"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                19,
+                19
+              ],
+              "ref": "b30:cc0c0364"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            19,
+            19
+          ],
+          "number": "I.",
+          "ref": "b29:f43a1771"
+        },
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "II"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                20,
+                20
+              ],
+              "ref": "b32:63e8ffd7"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            20,
+            20
+          ],
+          "number": "II.",
+          "ref": "b31:ac281425"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        18,
+        20
+      ],
+      "list": {
+        "format": "upper-roman",
+        "formats": [
+          "upper-roman"
+        ],
+        "ordered": true,
+        "start": 1
+      },
+      "ref": "b28:bc87d368"
+    },
+    {
+      "attrs": {
+        "bullets": "✓,–",
+        "list": "bullet"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "tick"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                23,
+                23
+              ],
+              "ref": "b35:5b5630a4"
+            },
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "dir": "ltr",
+                      "inlines": [
+                        {
+                          "kind": "text",
+                          "text": "dash"
+                        }
+                      ],
+                      "kind": "paragraph",
+                      "lines": [
+                        24,
+                        24
+                      ],
+                      "ref": "b38:0179def5"
+                    }
+                  ],
+                  "dir": "ltr",
+                  "kind": "listItem",
+                  "level": 2,
+                  "lines": [
+                    24,
+                    24
+                  ],
+                  "number": "–",
+                  "ref": "b37:dda950a4"
+                }
+              ],
+              "dir": "ltr",
+              "kind": "list",
+              "level": 2,
+              "lines": [
+                24,
+                24
+              ],
+              "list": {
+                "format": "bullet"
+              },
+              "ref": "b36:dda950a4"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            23,
+            24
+          ],
+          "number": "✓",
+          "ref": "b34:e32fb224"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        22,
+        24
+      ],
+      "list": {
+        "bullets": [
+          "✓",
+          "–"
+        ],
+        "format": "bullet",
+        "formats": [
+          "bullet"
+        ]
+      },
+      "ref": "b33:1d51ea19"
+    },
+    {
+      "attrs": {
+        "continue": true,
+        "list": "decimal"
+      },
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "ltr",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "continues"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                27,
+                27
+              ],
+              "ref": "b41:8e3cb095"
+            }
+          ],
+          "dir": "ltr",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            27,
+            27
+          ],
+          "number": "3.",
+          "ref": "b40:e3dc8c68"
+        }
+      ],
+      "dir": "ltr",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        26,
+        27
+      ],
+      "list": {
+        "continue": true,
+        "format": "decimal",
+        "formats": [
+          "decimal"
+        ],
+        "ordered": true,
+        "start": 1
+      },
+      "ref": "b39:c8c5e9ce"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Einstein wrote "
+        },
+        {
+          "kind": "math",
+          "text": "E = mc^2"
+        },
+        {
+          "kind": "text",
+          "text": " and a sum."
+        },
+        {
+          "arg": "a",
+          "kind": "footnoteRef",
+          "text": "1"
+        },
+        {
+          "kind": "text",
+          "text": " Also an endnote."
+        },
+        {
+          "arg": "b",
+          "kind": "footnoteRef",
+          "text": "i"
+        },
+        {
+          "kind": "text",
+          "text": " Missing "
+        },
+        {
+          "kind": "text",
+          "text": "[^zz]"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        29,
+        29
+      ],
+      "ref": "b42:ac5be6f8"
+    },
+    {
+      "dir": "ltr",
+      "kind": "math",
+      "lines": [
+        31,
+        33
+      ],
+      "literal": "\\int_0^1 x^2\\,dx = \\frac{1}{3}",
+      "ref": "b43:2be3d20d"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Broken math "
+        },
+        {
+          "kind": "math",
+          "text": "\\frac{1}{"
+        },
+        {
+          "kind": "text",
+          "text": " here."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        35,
+        35
+      ],
+      "ref": "b44:1f362d92"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Name: "
+        },
+        {
+          "attrs": {
+            "width": "2268tw"
+          },
+          "kind": "blank"
+        },
+        {
+          "kind": "text",
+          "text": " Agree: "
+        },
+        {
+          "kind": "check"
+        },
+        {
+          "kind": "text",
+          "text": " Done: "
+        },
+        {
+          "attrs": {
+            "checked": true
+          },
+          "kind": "check"
+        },
+        {
+          "kind": "text",
+          "text": " Pick: "
+        },
+        {
+          "arg": "Yes|No|Maybe",
+          "kind": "select"
+        },
+        {
+          "kind": "text",
+          "text": " Date: "
+        },
+        {
+          "field": "datefield",
+          "kind": "field"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        42,
+        42
+      ],
+      "ref": "b45:f829fb66"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Fields: "
+        },
+        {
+          "field": "page",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": " of "
+        },
+        {
+          "field": "pages",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "field": "title",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "arg": "iso",
+          "field": "date",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "arg": "long",
+          "field": "date",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ", "
+        },
+        {
+          "arg": "dv",
+          "field": "date",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ", see page "
+        },
+        {
+          "arg": "fig-1",
+          "field": "pageref",
+          "kind": "field"
+        },
+        {
+          "kind": "break"
+        },
+        {
+          "kind": "text",
+          "text": "next line"
+        },
+        {
+          "kind": "tab"
+        },
+        {
+          "kind": "text",
+          "text": "after tab."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        44,
+        44
+      ],
+      "ref": "b46:8aff2418"
+    },
+    {
+      "attrs": {
+        "align": "center",
+        "caption": "{n}: Growth",
+        "width": "60%",
+        "wrap": "start"
+      },
+      "dir": "ltr",
+      "id": "fig-1",
+      "image": {
+        "alt": "Growth chart",
+        "caption": [
+          {
+            "kind": "text",
+            "text": "Figure 1: Growth"
+          }
+        ],
+        "src": "assets/chart.png"
+      },
+      "kind": "image",
+      "lines": [
+        46,
+        46
+      ],
+      "number": "Figure 1",
+      "ref": "b47:75d6cdd8"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "Inline image "
+        },
+        {
+          "attrs": {
+            "height": "1em"
+          },
+          "href": "assets/icon.png",
+          "kind": "image",
+          "text": "icon"
+        },
+        {
+          "kind": "text",
+          "text": " in text and "
+        },
+        {
+          "children": [
+            {
+              "kind": "text",
+              "text": "Figure 1"
+            }
+          ],
+          "href": "#fig-1",
+          "kind": "link"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        48,
+        48
+      ],
+      "ref": "b48:c8585830"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "attrs": {
+            "index": "Budget"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "Index me"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "attrs": {
+            "comment": "c1"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "noted"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "attrs": {
+            "ins": "Ana|2026-01-15"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "new"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " "
+        },
+        {
+          "attrs": {
+            "del": "Ana|2026-01-15"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "old"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        50,
+        50
+      ],
+      "ref": "b49:8c562c39"
+    },
+    {
+      "dir": "ltr",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "H"
+        },
+        {
+          "attrs": {
+            "sub": true
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "2"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": "O and x"
+        },
+        {
+          "attrs": {
+            "sup": true
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "2"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": " and "
+        },
+        {
+          "attrs": {
+            "smallCaps": true,
+            "tracking": "0.05em"
+          },
+          "children": [
+            {
+              "kind": "text",
+              "text": "Caps"
+            }
+          ],
+          "kind": "span"
+        },
+        {
+          "kind": "text",
+          "text": "."
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        52,
+        52
+      ],
+      "ref": "b50:9b3213bf"
+    }
+  ],
+  "dialect": 2,
+  "footnotes": {
+    "a": {
+      "blocks": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "A footnote with "
+            },
+            {
+              "children": [
+                {
+                  "kind": "text",
+                  "text": "bold"
+                }
+              ],
+              "kind": "strong"
+            },
+            {
+              "kind": "text",
+              "text": "."
+            },
+            {
+              "kind": "break"
+            },
+            {
+              "kind": "text",
+              "text": "Continued line."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            37,
+            38
+          ],
+          "ref": "b51:3385113a"
+        }
+      ],
+      "id": "a",
+      "label": "1",
+      "line": 37
+    },
+    "b": {
+      "blocks": [
+        {
+          "dir": "ltr",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "An endnote."
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            40,
+            40
+          ],
+          "ref": "b52:8002c033"
+        }
+      ],
+      "endnote": true,
+      "id": "b",
+      "label": "i",
+      "line": 40
+    }
+  }
+}

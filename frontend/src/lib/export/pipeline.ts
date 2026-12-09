@@ -13,6 +13,7 @@
 import { exportDocument, exportMarkdown, exportRendered } from '../api/exports'
 import { ExportFormat, type Document } from '../api/workspace'
 import { writing } from '../api/writing'
+import { dialectOf, parse, parseLayout, renderHTML, resolve } from '../docmodel'
 import { exportCSS } from '../htmlDesign/feature.svelte'
 import { renderMarkdown } from '../markdown'
 import { hooks } from '../plugins/core.svelte'
@@ -63,7 +64,30 @@ export interface PreparedExport {
 }
 
 type Direction = 'rtl' | 'ltr' | 'auto'
-type Source = Pick<Document, 'id' | 'title' | 'body'> & { htmlCss?: string | null; direction?: string }
+type Layout = Record<string, unknown> | null | undefined
+type Source = Pick<Document, 'id' | 'title' | 'body'> & { htmlCss?: string | null; direction?: string; layout?: Layout }
+
+/**
+ * Whether a document renders through the docmodel engines: dialect 2, or any
+ * edzet_layout. Classic dialect-1 documents without a layout keep the classic
+ * Markdown renderer, exactly as Go does (export.Document.Rich).
+ */
+export function richDocument(layout: Layout): boolean {
+  return !!layout && (dialectOf(layout) === 2 || Object.keys(layout).length > 0)
+}
+
+const today = () => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+}
+
+/** Renders a rich document with the TypeScript docmodel, the twin of Go's renderer. */
+export function renderRich(markdown: string, layout: Layout, options: { direction: Direction; title?: string; bands?: boolean; date?: string }): string {
+  const parsed = parseLayout(layout ?? {})
+  const doc = parse(markdown, parsed.layout, { direction: options.direction })
+  return renderHTML(resolve(doc), { title: options.title, date: options.date ?? today(), bands: options.bands }).html
+}
 
 const renderedFormats: readonly string[] = [ExportFormat.ExportHTML, ExportFormat.ExportPDF, ExportFormat.ExportHTMLPDF]
 const markdownFormats: readonly string[] = [ExportFormat.ExportMarkdown, ExportFormat.ExportDOCX]
@@ -93,8 +117,10 @@ function filterMarkdown(source: string, context: Record<string, unknown>) {
 }
 
 /** Renders Markdown the way the canvas shows it, for a file: plugin block renderers, then a sanitized markdown:afterRender. */
-function renderForExport(markdown: string, context: Record<string, unknown> & { direction: Direction }) {
-  const html = renderPluginBlocks(renderMarkdown(markdown, context.direction, true))
+function renderForExport(markdown: string, context: Record<string, unknown> & { direction: Direction }, rich?: { layout: Layout; title: string; bands: boolean }) {
+  const html = renderPluginBlocks(rich
+    ? renderRich(markdown, rich.layout, { direction: context.direction, title: rich.title, bands: rich.bands })
+    : renderMarkdown(markdown, context.direction, true))
   const output: unknown = hooks.applyFiltersSync('markdown:afterRender', html, { ...context, source: markdown })
   return sanitizePluginHTML(typeof output === 'string' ? output : html)
 }
@@ -121,7 +147,10 @@ export async function prepareExport(document: Source, format: ExportFormat): Pro
     // Go renders the saved body itself unless a plugin changed the Markdown or how it renders.
     if (pluginRendering() || prepared.markdownChanged) {
       prepared.markdown = filterMarkdown(content, context)
-      prepared.html = renderForExport(prepared.markdown, context)
+      const rich = richDocument(document.layout)
+        ? { layout: document.layout, title, bands: format === ExportFormat.ExportHTML }
+        : undefined
+      prepared.html = renderForExport(prepared.markdown, context, rich)
     }
     prepared.css = await exportCSS(format, { id: document.id, htmlCss })
     const head: unknown = await hooks.applyFilters<unknown>('html:head', text(filtered.headTags, ''),

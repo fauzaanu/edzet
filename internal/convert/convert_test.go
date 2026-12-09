@@ -68,8 +68,8 @@ func TestDOCXFromEdzetExport(t *testing.T) {
 	if file.String("title") != d.Title {
 		t.Fatalf("DOCX title: %q", file.String("title"))
 	}
-	assertContains(t, file.Body, "# **Edzet export**", "## **Chapter**", "**bold**", "*italic*", "~~old~~", "==marked==",
-		"3. Outer\n   - Nested", "| **A** | **B** |\n| --- | --- |\n| X | Y |", "[Safe](<https://example.com>)")
+	assertContains(t, file.Body, "# Edzet export", "## Chapter", "**bold**", "*italic*", "~~old~~", "==marked==",
+		"3. Outer\n   - Nested", "| A | B |\n| --- | --- |\n| X | Y |", "[Safe](<https://example.com>)")
 }
 
 func TestDOCXNumberingAndRaster(t *testing.T) {

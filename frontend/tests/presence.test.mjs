@@ -149,3 +149,43 @@ test('workspace and inline runs light the top bar for their whole run', () => {
   presence.end('slip')
   assert.deepEqual(presence.working('doc', 'p'), [])
 })
+
+test('rich document tools name their document, and layout writes name no block', () => {
+  assert.equal(helpers.callMode('edzet_update_document_layout'), 'write')
+  assert.equal(helpers.callMode('edzet_edit_document_blocks'), 'write')
+  for (const name of ['edzet_get_document_blocks', 'edzet_get_document_report', 'edzet_get_document_syntax', 'edzet_list_fonts']) {
+    assert.equal(helpers.callMode(name), 'read', name)
+    assert.equal(helpers.followsCall(name), false, name)
+  }
+  assert.equal(helpers.followsCall('edzet_update_document_layout'), true)
+  assert.equal(helpers.followsCall('edzet_edit_document_blocks'), true)
+  assert.deepEqual(helpers.callTarget('edzet_update_document_layout', args({ id: 'd1', version: 1, patch: { page: { size: 'A5' } } })),
+    { mode: 'write', documents: [{ id: 'd1' }] })
+  assert.deepEqual(helpers.callTarget('edzet_get_document_blocks', args({ id: 'd1', from: 4 })), { mode: 'read', documents: [{ id: 'd1' }] })
+  assert.deepEqual(helpers.callTarget('edzet_get_document_report', args({ id: 'd1' })), { mode: 'read', documents: [{ id: 'd1' }] })
+  assert.deepEqual(helpers.callTarget('edzet_get_document_syntax', args({ topic: 'page' })), { mode: 'read', documents: [] })
+  assert.deepEqual(helpers.callTarget('edzet_list_fonts', args({ script: 'thaana' })), { mode: 'read', documents: [] })
+  assert.deepEqual(helpers.callTarget('edzet_batch', args({ commands: [
+    { operation: 'update_document_layout', layoutPatch: { id: 'd3', version: 1, patch: {} } },
+  ] })), { mode: 'write', documents: [{ id: 'd3' }] })
+  assert.deepEqual(helpers.callTarget('edzet_edit_document_blocks', args({ id: 'd1', version: 2, operations: [
+    { op: 'delete', ref: 'b3:9f3a01cc' }, { op: 'wrap', from: 'b5:0a1b2c3d', to: 'b7:4d5e6f70', container: 'columns' },
+  ] })), { mode: 'write', documents: [{ id: 'd1' }], refs: [['b3:9f3a01cc', 'b3:9f3a01cc'], ['b5:0a1b2c3d', 'b7:4d5e6f70']] })
+})
+
+test('maps block refs to the paragraphs they cover', async () => {
+  const { blockRef } = await server.ssrLoadModule('/src/lib/docmodel/parse.ts')
+  const parts = ['# Title', 'ދިވެހި ބަސް', 'Third paragraph.', 'Last.']
+  const text = parts.join('\n\n')
+  const refs = parts.map((part, index) => blockRef(index + 1, part))
+  assert.deepEqual(helpers.refBlocks(text, parts, [[refs[1], refs[1]]]), [parts[1]])
+  assert.deepEqual(helpers.refBlocks(text, parts, [[refs[1], refs[2]]]), [parts[1], parts[2]])
+  assert.deepEqual(helpers.refBlocks(text.replace(/\n/g, '\r\n'), parts, [[refs[3], refs[3]]]), [parts[3]])
+  // An attribute line belongs to its block, however the page splits it.
+  const styled = 'Intro.\n\n{align=center}\nCentred.'
+  const ref = blockRef(2, '{align=center}\nCentred.')
+  assert.deepEqual(helpers.refBlocks(styled, ['Intro.', '{align=center}\nCentred.'], [[ref, ref]]), ['{align=center}\nCentred.'])
+  // A stale ref covers nothing, so the page glows instead.
+  assert.deepEqual(helpers.refBlocks(text, parts, [['b2:00000000', 'b2:00000000']]), [])
+  assert.deepEqual(helpers.refBlocks(text, parts, []), [])
+})

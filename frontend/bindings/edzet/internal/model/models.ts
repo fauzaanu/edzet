@@ -50,6 +50,20 @@ export interface Document {
     "body": string;
     "htmlCss"?: string | null;
     "direction"?: DocumentDirection;
+
+    /**
+     * Layout is the edzet_layout frontmatter: page setup, named styles,
+     * bands and the body dialect (internal/docmodel). Nil means no layout
+     * (dialect 1). On update, nil keeps the saved layout and an empty map
+     * removes it.
+     */
+    "layout"?: { [_ in string]?: any } | null;
+
+    /**
+     * Preset names a built-in layout preset for a new document. Only
+     * creating a document reads it; it is never stored.
+     */
+    "preset"?: string;
     "styleId": string | null;
     "position": number;
 }
@@ -146,6 +160,7 @@ export interface DocumentSnapshot {
     "body": string;
     "htmlCss"?: string | null;
     "direction"?: DocumentDirection;
+    "layout"?: { [_ in string]?: any } | null;
     "styleId"?: string | null;
     "letter"?: LetterMetadata | null;
     "outline"?: StoryOutline | null;
@@ -184,6 +199,13 @@ export interface ExportResult {
     "content"?: string;
     "encoding"?: string;
     "cancelled": boolean;
+
+    /**
+     * Warnings lists what the export could not reproduce exactly, such as a
+     * list format Word lacks, an image that could not be embedded or a block
+     * scaled to fit a page. Each entry is "code: message".
+     */
+    "warnings"?: string[] | null;
 }
 
 export interface Folder {

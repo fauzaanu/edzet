@@ -1,0 +1,130 @@
+/* Edzet document base stylesheet. Used verbatim by the canvas, the preview and
+   every export. Named styles and page setup come from the ez-layout layer that
+   docmodel generates; direct formatting is written as style attributes. */
+@layer ez-base, ez-layout;
+
+@layer ez-base {
+  .ez-doc {
+    --ez-tab-width: 36pt;
+    font-family: serif;
+    font-size: 12pt;
+    line-height: 1.5;
+    color: #111111;
+    overflow-wrap: break-word;
+    font-kerning: normal;
+  }
+  .ez-doc :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, figure, table, hr, aside, nav) {
+    margin-block: 0 0.5em;
+  }
+  .ez-doc :where(h1, h2, h3, h4, h5, h6) { line-height: 1.25; }
+  .ez-p, .ez-h, .ez-li-body { white-space: pre-wrap; tab-size: var(--ez-tab-width); }
+  .ez-th { unicode-bidi: isolate; }
+  .ez-num { margin-inline-end: 0.4em; }
+
+  .ez-list { list-style: none; padding-inline-start: 2em; margin-block: 0 0.5em; }
+  .ez-li { position: relative; }
+  .ez-marker {
+    position: absolute;
+    inset-inline-end: 100%;
+    margin-inline-end: 0.4em;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .ez-task { margin-inline-end: 0.4em; }
+
+  .ez-quote { margin-inline: 0; padding-inline-start: 1em; border-inline-start: 2pt solid #cccccc; color: #444444; }
+  .ez-code {
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: left;
+    white-space: pre-wrap;
+    font-family: "Courier New", monospace;
+    font-size: 0.85em;
+    background: #f5f5f5;
+    padding: 0.6em 0.8em;
+    border-radius: 3px;
+  }
+  .ez-code code, .ez-doc code { font-family: "Courier New", monospace; }
+  .ez-math { direction: ltr; unicode-bidi: isolate; }
+  div.ez-math { text-align: center; margin-block: 0.5em; }
+  .ez-math-error { font-family: "Courier New", monospace; color: #a00000; }
+  .ez-rule { border: 0; border-top: 1px solid #999999; margin-block: 0.75em; }
+
+  .ez-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  .ez-table :where(th, td) { padding: 3pt 5pt; vertical-align: top; text-align: start; }
+  .ez-table th { font-weight: 700; }
+  .ez-table caption { caption-side: top; font-size: 0.9em; font-style: italic; padding-block-end: 4pt; }
+  .ez-borders-all :where(th, td) { border: 0.75pt solid #808080; }
+  .ez-borders-horizontal :where(th, td) { border-block: 0.75pt solid #808080; }
+  .ez-borders-vertical :where(th, td) { border-inline: 0.75pt solid #808080; }
+  .ez-borders-outer { border: 0.75pt solid #808080; }
+  .ez-borders-none :where(th, td) { border: 0; }
+  .ez-cell-p { margin: 0; }
+
+  .ez-figure { margin-inline: 0; }
+  .ez-figure img, .ez-img { max-width: 100%; height: auto; }
+  .ez-figure figcaption { font-size: 0.9em; font-style: italic; color: #444444; margin-block-start: 4pt; }
+  .ez-align-center { text-align: center; margin-inline: auto; }
+  .ez-align-start, .ez-align-left { text-align: start; }
+  .ez-align-end, .ez-align-right { text-align: end; }
+  .ez-wrap-start, .ez-wrap-left { float: inline-start; margin-inline-end: 1em; }
+  .ez-wrap-end, .ez-wrap-right { float: inline-end; margin-inline-start: 1em; }
+
+  .ez-section { display: block; }
+  .ez-columns { column-gap: 8mm; margin-block: 0 0.5em; }
+  .ez-columns.ez-rule-between { column-rule: 0.75pt solid #999999; }
+  .ez-colbreak { display: block; break-after: column; }
+  .ez-pagebreak { break-after: page; height: 0; border-top: 1px dashed transparent; }
+
+  .ez-callout { border: 1pt solid #c9d6e3; background: #f3f7fb; padding: 0.6em 0.9em; border-radius: 4px; margin-block: 0 0.75em; }
+  .ez-callout-note { border-color: #d0d0d0; background: #f7f7f7; }
+  .ez-callout-tip { border-color: #b9dcc7; background: #f1f9f4; }
+  .ez-callout-warning { border-color: #ecd08f; background: #fdf8ea; }
+  .ez-callout-danger { border-color: #e8b4b0; background: #fdf1f0; }
+  .ez-callout-title { font-weight: 700; margin-block-end: 0.3em; }
+
+  .ez-box { padding: 0.5em; }
+  .ez-float-start { float: inline-start; margin-inline-end: 1em; }
+  .ez-float-end { float: inline-end; margin-inline-start: 1em; }
+  .ez-position-page { position: absolute; }
+  .ez-grid { display: grid; grid-template-columns: 1fr; gap: 0 12pt; margin-block: 0 0.5em; }
+  .ez-grid-cell { min-width: 0; }
+  .ez-valign-top { align-self: start; vertical-align: top; }
+  .ez-valign-middle { align-self: center; vertical-align: middle; }
+  .ez-valign-bottom { align-self: end; vertical-align: bottom; }
+  .ez-keep { break-inside: avoid; }
+  .ez-unknown { display: block; }
+
+  .ez-toc, .ez-listof, .ez-index { margin-block: 0 1em; }
+  .ez-toc-title { font-weight: 700; font-size: 1.15em; margin-block-end: 0.4em; }
+  .ez-toc ol, .ez-listof ol, .ez-index ul { list-style: none; padding: 0; margin: 0; }
+  .ez-toc-entry { display: flex; gap: 0.4em; }
+  .ez-toc-entry a { color: inherit; text-decoration: none; }
+  .ez-toc-leader { flex: 1; border-bottom: 1px dotted #999999; margin-block-end: 0.3em; }
+  .ez-toc-l2 { padding-inline-start: 1.5em; }
+  .ez-toc-l3 { padding-inline-start: 3em; }
+  .ez-toc-l4 { padding-inline-start: 4.5em; }
+  .ez-toc-l5 { padding-inline-start: 6em; }
+  .ez-toc-l6 { padding-inline-start: 7.5em; }
+
+  .ez-tab { white-space: pre; }
+  .ez-blank { display: inline-block; border-bottom: 0.75pt solid currentColor; min-width: 2em; height: 1em; vertical-align: baseline; }
+  .ez-check, .ez-select, .ez-datefield { font-family: inherit; }
+  .ez-select { border-bottom: 0.75pt solid currentColor; padding-inline: 0.2em; }
+  .ez-datefield { display: inline-block; min-width: 6em; border-bottom: 0.75pt solid currentColor; }
+  .ez-field:empty::before { content: "#"; color: #888888; }
+  .ez-fnref { font-size: 0.75em; vertical-align: super; line-height: 0; }
+  .ez-fnref a { text-decoration: none; }
+  .ez-footnotes, .ez-endnotes { border-top: 0.75pt solid #999999; margin-block-start: 1.5em; padding-block-start: 0.5em; font-size: 0.85em; }
+  .ez-footnotes ol, .ez-endnotes ol { list-style: none; padding: 0; margin: 0; }
+  .ez-note-label { margin-inline-end: 0.4em; }
+  .ez-dropcap::first-letter { float: inline-start; font-size: 3.2em; line-height: 0.85; margin-inline-end: 0.08em; }
+  .ez-doc mark { background: #fff3b0; color: inherit; }
+  .ez-doc ins { text-decoration: underline; color: #0b6e4f; }
+  .ez-doc del { text-decoration: line-through; color: #a00000; }
+
+  @media print {
+    .ez-pagebreak { border: 0; }
+    .ez-doc a { color: inherit; }
+  }
+}

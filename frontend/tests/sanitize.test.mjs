@@ -7,8 +7,9 @@ test('scripts, frames, forms and document metadata are removed', () => {
   assert.equal(clean('<SCRIPT\n>x</SCRIPT >ok'), 'ok')
   for (const html of ['<iframe src="https://x.test"></iframe>', '<object data="x"><p>y</p></object>', '<embed src="x">',
     '<meta http-equiv="refresh" content="0">', '<link rel="stylesheet" href="x">', '<base href="https://x.test">',
-    '<svg><foreignObject><img src=x onerror=a></foreignObject></svg>', '<math><mi>x</mi></math>']) {
-    assert.doesNotMatch(clean(html), /<(iframe|object|embed|meta|link|base|math|foreignObject|img)/i, html)
+    '<svg><foreignObject><img src=x onerror=a></foreignObject></svg>',
+    '<math><annotation-xml encoding="text/html"><img src=x></annotation-xml></math>']) {
+    assert.doesNotMatch(clean(html), /<(iframe|object|embed|meta|link|base|foreignObject|img)/i, html)
   }
   assert.equal(clean('<form action="/x"><p>kept</p></form>'), '<p>kept</p>')
 })
@@ -39,4 +40,19 @@ test('rendered Markdown, callouts and Thaana attributes survive unchanged', () =
     '<a href="https://example.test/?a=1&amp;b=2" title="t">x</a><a href="#top">y</a><a href="mailto:a@b.test">z</a>',
     '<svg viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2" fill="red"></rect></svg>',
   ]) assert.equal(clean(html), html)
+})
+
+test('MathML, classes, ids, data-ez attributes and safe styles survive', () => {
+  for (const html of [
+    '<math display="block"><semantics><mrow><msup><mi>E</mi><mn>2</mn></msup><mo stretchy="false">=</mo><mfrac linethickness="1px"><mn>1</mn><msqrt><mi>x</mi></msqrt></mfrac></mrow><annotation encoding="application/x-tex">E^2</annotation></semantics></math>',
+    '<p class="ez-p ez-style-Lead" id="ez-intro" data-ez-tabs="4cm:start" style="font-size:12pt;color:#a00000">ދިވެހި</p>',
+  ]) assert.equal(clean(html), html)
+})
+
+test('unsafe style declarations are dropped and safe ones kept', () => {
+  const out = clean('<p style="color:red;background:url(https://x.test/a);width:expression(1);behavior:url(a);margin:1px">x</p>')
+  assert.equal(out, '<p style="color:red;margin:1px">x</p>')
+  assert.equal(clean('<math><mi style="background:u\\72l(x)">x</mi></math>'), '<math><mi>x</mi></math>')
+  assert.doesNotMatch(clean('<math><mtext><style><img src=x onerror=alert(1)></style></mtext></math>'), /<img/)
+  assert.doesNotMatch(clean('<math><maction actiontype="statusline" href="javascript:x"><mi>x</mi></maction></math>'), /javascript|maction/)
 })

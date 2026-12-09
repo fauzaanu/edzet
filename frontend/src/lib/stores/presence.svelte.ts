@@ -2,8 +2,9 @@
 // writing right now, and which documents it holds locked against human edits.
 // The assistant store feeds it run starts, MCP tool activity and run ends; the
 // editor and the page render it as an emerald glow.
-import { AFTERGLOW_MS, MIN_VISIBLE_MS, callTarget, changedBlocks, createdMatch, followsCall, matchingBlocks, type ItemKind, type ItemRef, type PresenceMode } from '../ai/presence'
-import { markdownBlocks, markdownReferences } from '../markdown'
+import { AFTERGLOW_MS, MIN_VISIBLE_MS, callTarget, changedBlocks, refBlocks, createdMatch, followsCall, matchingBlocks, type ItemKind, type ItemRef, type PresenceMode } from '../ai/presence'
+import { isOrchestrationTool } from '../ai/toolActivity'
+import { markdownBlocks, markdownReferences, richContext } from '../markdown'
 import { editor } from './editor.svelte'
 
 export type { PresenceMode } from '../ai/presence'
@@ -56,7 +57,9 @@ const none: Glow = { blocks: new Map(), page: null }
 
 function splitBlocks(body: string) {
   const text = body.replace(/\r\n?/g, '\n')
-  return markdownBlocks(text, markdownReferences(text)).map(block => block.raw)
+  // The open document's layout decides how its blocks split, as on the canvas.
+  const rich = richContext(editor.draft?.document.layout, 'auto')
+  return markdownBlocks(text, markdownReferences(text), rich).map(block => block.raw)
 }
 
 class Presence {
@@ -133,6 +136,8 @@ class Presence {
   observe(id: string, event: { callId: string; toolName: string; arguments: string; status: 'Running' | 'Done' | 'Failed' }) {
     const run = this.runs[id]
     if (!run) return
+    // Sub-agent and chat-thread tools work on chats: no glow, no held document, nothing to follow.
+    if (isOrchestrationTool(event.toolName)) return
     const key = id + ':' + event.callId
     const now = Date.now()
     const existing = this.pulses.find(pulse => pulse.key === key)
@@ -165,7 +170,8 @@ class Presence {
       // A slide or sheet call glows its item and the canvas, never Markdown blocks.
       blocks = []
     } else if (named) {
-      blocks = named.body === undefined ? [] : changedBlocks(splitBlocks(open.body), splitBlocks(named.body))
+      blocks = target.refs ? refBlocks(open.body, splitBlocks(open.body), target.refs)
+        : named.body === undefined ? [] : changedBlocks(splitBlocks(open.body), splitBlocks(named.body))
     } else if (target.query) {
       blocks = matchingBlocks(splitBlocks(open.body), target.query)
       if (!blocks.length && run.scope.documentId !== open.id) return

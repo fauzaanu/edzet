@@ -4,9 +4,12 @@ package vault
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -174,6 +177,9 @@ const (
 	htmlCSSKey   = "html_css"
 	directionKey = "direction"
 	metaKey      = "meta"
+	// LayoutKey holds the document layout: page setup, named styles, bands
+	// and the body dialect (internal/docmodel).
+	LayoutKey = "edzet_layout"
 )
 
 var (
@@ -186,6 +192,7 @@ var (
 		"html_css":       true,
 		"direction":      true,
 		"title":          true,
+		LayoutKey:        true,
 	}
 )
 
@@ -309,6 +316,112 @@ func (f *File) SetHTMLCSS(css *string) error {
 		return f.Set(htmlCSSKey, "")
 	}
 	return nil
+}
+
+// Layout returns the edzet_layout frontmatter as compact JSON, or nil when the
+// file has none or it cannot be expressed as a JSON object.
+func (f File) Layout() json.RawMessage {
+	var value any
+	if ok, err := f.Decode(LayoutKey, &value); !ok || err != nil {
+		return nil
+	}
+	value, ok := jsonValue(value)
+	if !ok {
+		return nil
+	}
+	if _, isMap := value.(map[string]any); !isMap {
+		return nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// SetLayout saves layout JSON under edzet_layout. Nil, empty or JSON null
+// removes a layout the file holds; a value there that is not a layout object
+// (which Layout does not report) is left as it is. A layout equal to the one already in the file leaves its
+// YAML untouched, so formatting and comments survive unchanged saves.
+func (f *File) SetLayout(layout json.RawMessage) error {
+	trimmed := bytes.TrimSpace(layout)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		if f.Layout() != nil {
+			f.Delete(LayoutKey)
+		}
+		return nil
+	}
+	var value any
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return fmt.Errorf("layout must be valid JSON: %w", err)
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return fmt.Errorf("layout must be a JSON object")
+	}
+	if current := f.Layout(); current != nil {
+		var existing any
+		if json.Unmarshal(current, &existing) == nil && reflect.DeepEqual(existing, value) {
+			return nil
+		}
+	}
+	return f.Set(LayoutKey, value)
+}
+
+// jsonValue converts a decoded YAML value to one encoding/json accepts:
+// mappings need string keys, and integers become float64 like JSON numbers.
+func jsonValue(value any) (any, bool) {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			converted, ok := jsonValue(item)
+			if !ok {
+				return nil, false
+			}
+			out[k] = converted
+		}
+		return out, true
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			key, ok := k.(string)
+			if !ok {
+				return nil, false
+			}
+			converted, ok := jsonValue(item)
+			if !ok {
+				return nil, false
+			}
+			out[key] = converted
+		}
+		return out, true
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			converted, ok := jsonValue(item)
+			if !ok {
+				return nil, false
+			}
+			out[i] = converted
+		}
+		return out, true
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, false
+		}
+		return v, true
+	case string, bool, nil:
+		return v, true
+	default:
+		// Timestamps and other YAML-only scalars have no JSON form.
+		return nil, false
+	}
 }
 
 func (f File) Direction() model.DocumentDirection {

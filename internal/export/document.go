@@ -4,6 +4,8 @@ package export
 import (
 	"strings"
 
+	"edzet/internal/docmodel"
+
 	"edzet/internal/model"
 	"edzet/internal/vault"
 )
@@ -12,6 +14,8 @@ import (
 type Typography struct {
 	Dhivehi string
 	English string
+	// LineHeight is the app's lineHeight setting; zero uses the default.
+	LineHeight float64
 }
 
 // Stack returns the CSS font-family stack for the writing font.
@@ -50,6 +54,17 @@ type Document struct {
 	Blocks        []Block
 	// Source is the stored Markdown body, which presentation exports read.
 	Source string
+	// Layout is the edzet_layout frontmatter, nil when the document has none.
+	Layout map[string]any
+	// Dialect is the body dialect: 2 for rich documents, 1 for classic Markdown.
+	Dialect int
+	// ExplicitDirection is the stored direction preference (rtl, ltr or "").
+	ExplicitDirection string
+	// Date fills {date} fields as YYYY-MM-DD; empty leaves them blank.
+	Date string
+	// Fonts lists installed font coverage, used to split a single font
+	// family between the Latin and Thaana slots. Nil skips the check.
+	Fonts map[string]docmodel.FontCoverage
 }
 
 type Field struct {
@@ -65,7 +80,14 @@ type Block struct {
 
 // FromSnapshot preserves the order of sections captured by the workspace.
 func FromSnapshot(snapshot model.DocumentSnapshot) Document {
-	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind, Source: snapshot.Body}
+	d := Document{Title: snapshot.Title, HTMLCSS: snapshot.HTMLCSS, Kind: snapshot.Kind, Source: snapshot.Body,
+		Layout: snapshot.Layout, Dialect: 1}
+	if len(snapshot.Layout) > 0 {
+		d.Dialect = docmodel.Dialect(model.LayoutJSON(snapshot.Layout))
+	}
+	if normalized, ok := model.NormalizeDirection(snapshot.Direction); ok && (normalized == model.DirectionRTL || normalized == model.DirectionLTR) {
+		d.ExplicitDirection = string(normalized)
+	}
 	if snapshot.Kind == model.DocumentKindCustom && snapshot.CustomTypeName != "" {
 		d.Metadata = append(d.Metadata, Field{"Type", snapshot.CustomTypeName})
 	}

@@ -42,7 +42,7 @@ func (s *Store) ApplyTemplate(ctx context.Context, request model.TemplateApplica
 		}
 		result, err = scoped.CreateDocument(ctx, model.Document{
 			ProjectID: request.ProjectID, FolderID: request.FolderID, Position: request.Position,
-			Kind: snapshot.Kind, Title: snapshot.Title, Body: snapshot.Body, HTMLCSS: snapshot.HTMLCSS, Direction: snapshot.Direction,
+			Kind: snapshot.Kind, Title: snapshot.Title, Body: snapshot.Body, HTMLCSS: snapshot.HTMLCSS, Direction: snapshot.Direction, Layout: snapshot.Layout,
 		})
 		if err != nil {
 			return err
@@ -78,8 +78,10 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			if !ok {
 				direction = model.DirectionAuto
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ? WHERE id = ?",
-				snapshot.Title, snapshot.Body, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, current.ID); err != nil {
+			// Revisions from before layouts restore without one.
+			layout := snapshot.Layout
+			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ?, layout = ? WHERE id = ?",
+				snapshot.Title, snapshot.Body, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, layoutString(layout), current.ID); err != nil {
 				return err
 			}
 			if err := initializeDocumentKind(ctx, tx, current.ID, snapshot.Kind); err != nil {

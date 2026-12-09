@@ -32,6 +32,7 @@ var (
 	}
 	hybridWrite = append(slices.Clone(hybridRead),
 		"edzet_create_document", "edzet_update_document", "edzet_update_document_design",
+		"edzet_update_document_layout", "edzet_edit_document_blocks",
 		"edzet_create_presentation", "edzet_set_slide", "edzet_add_slide",
 		"edzet_create_spreadsheet", "edzet_write_range")
 )
@@ -313,4 +314,32 @@ func TestRunnerAppliesSkillModeToGrant(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("run did not receive a grant")
 	}
+}
+
+// The sub-agent tools are core tools of a chat run that may delegate, and of
+// no other run.
+func TestHybridListsDelegationToolsOnlyForDelegatingChats(t *testing.T) {
+	f := delegationLoopback(t)
+	thread := f.thread(t)
+	core := []string{capabilitiesToolName, delegateToolName, taskStatusToolName}
+	delegating, _ := f.granted(t, ai.GrantOptions{Delegation: true, ThreadID: thread.ID}, false, nil)
+	wantTools(t, catalog(t, delegating), append(slices.Clone(core), hybridWrite...)...)
+	for name, options := range map[string]ai.GrantOptions{
+		"sub-agents off":     {ThreadID: thread.ID},
+		"no thread":          {Delegation: true},
+		"sub-agent":          {Delegation: true, Depth: 1, ThreadID: thread.ID},
+		"manual skills chat": {SkillMode: ai.SkillModeManual, ThreadID: thread.ID},
+	} {
+		session, _ := f.granted(t, options, false, nil)
+		listed := catalog(t, session)
+		for _, tool := range append(slices.Clone(core), taskCancelToolName) {
+			if listed[tool] != "" {
+				t.Errorf("%s: lists %s", name, tool)
+			}
+		}
+	}
+	// An inline run has no grant options at all.
+	inline, revoke := f.loop.Grant(t.Context(), true, nil, nil)
+	defer revoke()
+	wantTools(t, catalog(t, overHTTP(t, inline.URL, inline.Token)), hybridRead...)
 }

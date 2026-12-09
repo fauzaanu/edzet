@@ -88,7 +88,7 @@
     snapshotLabel = 'Snapshot',
     currentLabel = 'Current',
   }: {
-    snapshot: Pick<DocumentSnapshot, 'title' | 'body'> & Partial<Pick<DocumentSnapshot, 'direction'>>
+    snapshot: Pick<DocumentSnapshot, 'title' | 'body'> & Partial<Pick<DocumentSnapshot, 'direction' | 'layout'>>
     /** Revision metadata for the meta line. Falls back to the one opened from History. */
     revision?: Pick<Revision, 'version' | 'createdAt' | 'source' | 'documentId'>
     /** Text to compare with. Defaults to the open document's body. */
@@ -145,7 +145,7 @@
     {#if view === 'preview' || !compare}
       <h3 class="sheet-title" dir="auto">{snapshot.title || t('untitled')}</h3>
       {#if snapshot.body?.trim()}
-        <div class="sheet-body"><MarkdownContent text={snapshot.body} {direction} /></div>
+        <div class="sheet-body"><MarkdownContent text={snapshot.body} {direction} layout={snapshot.layout} title={snapshot.title} /></div>
       {:else}
         <p class="empty">{t('emptyDocument')}</p>
       {/if}

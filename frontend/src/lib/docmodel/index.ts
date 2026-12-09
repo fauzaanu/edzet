@@ -1,0 +1,53 @@
+// Edzet rich document model (edzet_layout.dialect 2): TypeScript mirror of
+// internal/docmodel. Parse, resolve the style cascade, and render HTML/CSS
+// identically to Go; see internal/docmodel/testdata for the shared goldens.
+export * from './types'
+export { schema, builtin, presets, preset, builtinStyles } from './schema'
+export { documentCSS, temmlVersion } from './assets'
+export { parseAttrList, formatAttrList, attrListEnd } from './attrs'
+export {
+  parseLength,
+  canonicalLength,
+  lengthCSS,
+  lengthString,
+  parseColor,
+  parseBorder,
+  parseTabs,
+  safeFontFamily,
+  validName,
+  formatTwipsPt,
+  type Length,
+  type Border,
+  type TabStop,
+} from './values'
+export {
+  LayoutKey,
+  defaultLayout,
+  parseLayout,
+  parseLayoutJSON,
+  dialectOf,
+  validateLayout,
+  mergePatch,
+  patchLayout,
+  LayoutProblems,
+  type Layout,
+  type Page,
+  type Margins,
+  type Style,
+  type Band,
+  type Slot,
+  type Watermark,
+  type Numbering,
+  type Notes,
+  type Note,
+} from './layout'
+export { parse, plainText, blockRef, blockSegments, type Document, type ParseOptions } from './parse'
+export { formatNumber, detectDirection, isStrongRTL, isThaana, eachInlines } from './numbering'
+export { resolve, blockProps, runProps, type Resolved, type ResolvedStyle, type ResolveBase, type FontCoverage } from './resolve'
+export { layoutCSS, styleAttr, fontStack, declarations } from './css'
+export { renderHTML, thaanaRuns, thaanaWrap, eachBlock, type HTMLOptions } from './html'
+export { renderMath } from './math'
+export { escapeHTML, safeHref, safeImagePath, formatDate } from './safety'
+export { canonicalJSON, canonicalAST } from './canonical'
+export { plainMarkdown } from './markdown'
+export { upgrade, renderedText, type Change } from './upgrade'

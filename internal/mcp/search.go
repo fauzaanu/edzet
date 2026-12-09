@@ -221,15 +221,17 @@ func directory(all []discoveredTool) searchToolsResult {
 
 // coreTools are the everyday tools Search Mode lists directly, next to the two
 // meta-tools. A name the catalog lacks (read-only runs, no attachments, a run
-// in Manual skills mode) is not listed.
+// in Manual skills mode, a run that may not start sub-agents) is not listed.
 var coreTools = []string{
 	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",
+	"edzet_update_document_layout", "edzet_edit_document_blocks",
 	"edzet_list_folders", "edzet_list_open_folders",
 	"edzet_get_document_design", "edzet_update_document_design",
 	"edzet_create_presentation", "edzet_get_presentation", "edzet_set_slide", "edzet_add_slide",
 	"edzet_create_spreadsheet", "edzet_list_sheets", "edzet_read_range", "edzet_write_range",
 	"edzet_read_attachment",
 	"edzet_read_skill", "edzet_read_skill_file",
+	capabilitiesToolName, delegateToolName, taskStatusToolName,
 }
 
 // registerCoreTools adds the core tools. A core tool of a plugin is listed only
@@ -376,7 +378,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "cannot invoke search or dispatch meta-tools recursively"}).Error()), nil
 		}
 		if cat.hidden(name) {
-			return hiddenTool(name), nil
+			return cat.hiddenTool(name), nil
 		}
 		// A dispatched tool gets a new request without the caller's
 		// progressToken, so the progress of a plugin tool is tied to this one.

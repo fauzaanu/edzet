@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"edzet/internal/chat"
 	"edzet/internal/model"
 	"github.com/google/uuid"
 )
@@ -53,8 +54,9 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 		}
 	}
 	var tables int
-	// The search index adds its virtual table and five shadow tables.
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'documents_fts%'").Scan(&tables); err != nil || tables != 16 {
+	// The search index adds its virtual table and five shadow tables. Chat
+	// threads add five tables.
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'documents_fts%'").Scan(&tables); err != nil || tables != 21 {
 		t.Fatalf("schema has %d tables, err = %v", tables, err)
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
@@ -523,5 +525,73 @@ func TestRetiredStyleAssignmentsStayInert(t *testing.T) {
 	project, err = s.UpdateProject(ctx, project, project.Version)
 	if err != nil || project.DefaultStyleID == nil || *project.DefaultStyleID != styleID {
 		t.Fatalf("project = %+v, %v", project, err)
+	}
+}
+
+// A version 11 workspace gains the chat tables and keeps its rows.
+func TestChatThreadsMigrationKeepsExistingRows(t *testing.T) {
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	ctx := t.Context()
+	project, err := s.CreateProject(ctx, model.Project{Name: "Vault"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.CreateDocument(ctx, model.Document{ProjectID: project.ID, Title: "Letter", Kind: model.DocumentNote, Body: "ސިޓީ"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO ai_usage (id, harness, model, prompt_chars, status, created_at)
+		VALUES ('run-1', 'claude', 'haiku', 12, 'done', '2026-01-01T00:00:00.000000000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"chat_imports", "chat_subagents", "chat_thread_sessions", "chat_messages", "chat_threads"} {
+		if _, err := s.db.ExecContext(ctx, "DROP TABLE "+table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, "PRAGMA user_version = 11"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded := openTestStore(t, dir)
+	workspace, err := upgraded.GetWorkspace(ctx)
+	if err != nil || !workspace.Ready || workspace.SchemaVersion != schemaVersion {
+		t.Fatalf("workspace = %+v, %v", workspace, err)
+	}
+	kept, err := upgraded.GetDocument(ctx, doc.ID)
+	if err != nil || kept.Body != "ސިޓީ" || kept.Version != doc.Version || kept.ProjectID != project.ID {
+		t.Fatalf("document = %+v, %v", kept, err)
+	}
+	var usage int
+	if err := upgraded.db.QueryRowContext(ctx, "SELECT prompt_chars FROM ai_usage WHERE id = 'run-1'").Scan(&usage); err != nil || usage != 12 {
+		t.Fatalf("usage = %d, %v", usage, err)
+	}
+	rows, err := upgraded.db.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("the upgrade left invalid foreign keys")
+	}
+	var enabled bool
+	thread, err := upgraded.CreateChatThread(ctx, chat.Thread{ProjectID: project.ID, SubagentsOn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRowContext(ctx, "SELECT subagents_enabled FROM chat_threads WHERE id = ?", thread.ID).Scan(&enabled); err != nil || !enabled {
+		t.Fatalf("subagents_enabled = %v, %v", enabled, err)
+	}
+	// The column default is on.
+	if _, err := upgraded.db.ExecContext(ctx, `INSERT INTO chat_threads (id, project_id, root_thread_id, created_at, updated_at)
+		VALUES ('raw', ?, 'raw', 'now', 'now')`, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := upgraded.db.QueryRowContext(ctx, "SELECT subagents_enabled FROM chat_threads WHERE id = 'raw'").Scan(&enabled); err != nil || !enabled {
+		t.Fatalf("default subagents_enabled = %v, %v", enabled, err)
 	}
 }
