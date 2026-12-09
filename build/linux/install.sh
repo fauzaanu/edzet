@@ -9,6 +9,10 @@ install -Dm644 "$here/edzet.png" "$data/icons/hicolor/512x512/apps/edzet.png"
 sed "s|^Exec=edzet$|Exec=$prefix/bin/edzet|" "$here/edzet.desktop" >"$here/.edzet.desktop.tmp"
 install -Dm644 "$here/.edzet.desktop.tmp" "$data/applications/edzet.desktop"
 rm -f "$here/.edzet.desktop.tmp"
-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data/applications" >/dev/null 2>&1 || true
-command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -qt "$data/icons/hicolor" >/dev/null 2>&1 || true
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$data/applications" >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -qt "$data/icons/hicolor" >/dev/null 2>&1 || true
+fi
 echo "Installed Edzet to $prefix/bin/edzet"
