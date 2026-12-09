@@ -815,7 +815,7 @@
     block-size: 100%;
     min-block-size: 0;
     display: grid;
-    grid-template-rows: 40px minmax(0, 1fr) auto;
+    grid-template-rows: 44px minmax(0, 1fr) auto;
     padding: 0 0 12px;
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
@@ -847,7 +847,7 @@
   .resize:focus-visible { outline: none; }
   .resize:focus-visible::after { opacity: 1; background: var(--accent-solid); box-shadow: 0 0 0 2px var(--focus-ring); }
 
-  /* Header: opaque, 40px, title + scope on the left, actions on the right. */
+  /* Header: opaque, 44px like the top bar beside it, title + scope on the left, actions on the right. */
   .chat-header {
     position: sticky;
     inset-block-start: 0;
@@ -859,6 +859,7 @@
     min-inline-size: 0;
     padding-inline: 16px 8px;
     background: var(--chrome);
+    border-block-end: 1px solid var(--line);
   }
   .heading, .header-actions, .scope, .identity, .composer-actions, .send-actions, .file-chip, .file-label {
     display: flex;

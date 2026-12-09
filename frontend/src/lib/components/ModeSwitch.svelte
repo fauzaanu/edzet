@@ -4,7 +4,13 @@
   import { inlinePluginTabs, workspaceMode, workspaceModes, type WorkspaceMode } from '../stores/mode.svelte'
   import Popover from './Popover.svelte'
 
-  let { onchange }: { onchange: (mode: WorkspaceMode) => void } = $props()
+  let { onchange, fill = false, compact = false }: {
+    onchange: (mode: WorkspaceMode) => void
+    /** Stretches across the top of the Files sidebar, tabs sharing its width. */
+    fill?: boolean
+    /** Icons only: the top bar's minimal switch while the Files sidebar is collapsed. */
+    compact?: boolean
+  } = $props()
 
   // Docs, Slides and Sheets always lead. Plugin tabs follow; past three, the rest wait in one menu.
   const pluginTabs = $derived(workspaceMode.tabs)
@@ -27,7 +33,7 @@
 </script>
 
 <!-- One segmented control. Edzet's modes come from stores/mode.svelte.ts; plugins add tabs with api.ui.registerWorkspaceTab. -->
-<div class="mode-switch" role="radiogroup" aria-label="Workspace mode" tabindex="-1" onkeydown={keys}>
+<div class="mode-switch" class:fill class:compact role="radiogroup" aria-label="Workspace mode" tabindex="-1" onkeydown={keys}>
   {#each workspaceModes as mode (mode.id)}
     {@const selected = workspaceMode.current === mode.id}
     <button type="button" class="ghost" role="radio" aria-checked={selected} data-mode={mode.id}
@@ -85,6 +91,18 @@
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--raise-1);
+  }
+  /* At the top of the Files sidebar: the tabs share the sidebar width and never clip. */
+  .mode-switch.fill { display: flex; inline-size: 100%; min-inline-size: 0; }
+  .mode-switch.fill :global(button) { flex: 1 1 0; justify-content: center; min-inline-size: 0; padding-inline: 6px; }
+  .mode-switch.fill :global(button.plugin-tab), .mode-switch.fill :global(.more-tabs) { flex: 0 0 auto; padding-inline: 7px; }
+  .mode-switch.fill .mode-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Plugin tabs show their icon in the sidebar; the name stays in aria-label and title. */
+  .mode-switch.fill .plugin-tab .mode-label { display: none; }
+  .mode-switch.compact .mode-label { display: none; }
+  .mode-switch.compact :global(button) { padding-inline: 7px; }
+  @container dock-lead (max-width: 220px) {
+    .mode-switch.fill .mode-label { display: none; }
   }
   .plugin-tab .mode-label { max-inline-size: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab-menu { display: grid; gap: 2px; }

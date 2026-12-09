@@ -11,6 +11,7 @@
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
+  import ModeSwitch from './lib/components/ModeSwitch.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
@@ -40,7 +41,9 @@
   import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
 
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
-  let chatOpen = $state(false)
+  // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
+  let chatOpen = $state(!shouldOverlayChat(window.innerWidth,
+    layout.active.filter(item => item.visible && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0)))
   let pluginsOpen = $state(false)
   let paletteOpen = $state(false)
   let viewError = $state('')
@@ -624,12 +627,6 @@
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
-  <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
-    ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
-    deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
-    onreview={() => { panel = 'conflict' }}
-    onopen={value => { panel = value }} onexported={file => { exported = file }} />
-
   <div class="workspace-region">
     {#if exported && exportToast.component}
       {#key exported}
@@ -672,7 +669,7 @@
       </div>
     {/if}
     {#if pluginsOpen}
-      <!-- Plugins cover the workspace but stop beside the chat sidebar, so chat stays usable. -->
+      <!-- Plugins cover the workspace under the top row but stop beside the chat sidebar, so chat stays usable. -->
       <div class="plugins-layer" style:inset-inline-end={(chatOpen && !chatOverlay ? chatInlineSize : 0) + 'px'}>
         {#if pluginsView.component}
           <pluginsView.component onclose={() => { pluginsOpen = false }} onbuild={() => void buildPlugin()} />
@@ -688,7 +685,13 @@
         }}>
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
+            <!-- The top bar spans only the centre column; the sidebars on either side run to the window top. -->
             <div class="canvas-column">
+              <Masthead {chatOpen} {pluginsOpen} ontoggleplugins={() => { pluginsOpen = !pluginsOpen }}
+                ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
+                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
+                onreview={() => { panel = 'conflict' }}
+                onopen={value => { panel = value }} onexported={file => { exported = file }} />
               <div class="canvas-stage" inert={pluginsOpen}>
                 {#if pluginTab}<PluginWorkspacePage tab={pluginTab} />{/if}
                 <!-- The open item stays mounted under a plugin page, so it keeps its state and unsaved edits. -->
@@ -769,7 +772,7 @@
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
             <div class="dock-slot" inert={pluginsOpen}>
               <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
-                heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
+                heading={item.id === 'files' ? vaultHeading : undefined} lead={item.id === 'files' ? modeLead : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
                   <DocumentTree onimport={() => void importDocuments()} onexported={file => { exported = file }} />
                 {:else if item.id === 'outline'}
@@ -795,6 +798,8 @@
   </div>
 
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
+  <!-- Docs, Slides, Sheets and plugin tabs lead the Files sidebar; the top bar shows them only while Files is collapsed. -->
+  {#snippet modeLead()}<ModeSwitch onchange={changeMode} fill />{/snippet}
 
   <ContextMenu />
 
@@ -814,7 +819,8 @@
 </div>
 
 <style>
-  .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; }
+  /* The whole window: full-height docks, the centre column (top bar over canvas) and full-height chat. */
+  .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; block-size: 100%; }
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; }
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
@@ -824,10 +830,11 @@
     .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; box-shadow: var(--raise-popover); }
   }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
-  .plugins-layer { position: absolute; z-index: 3; inset: 0; background: var(--frame); }
+  /* Below the 44px top row: the mode switch and the top bar stay reachable, so Plugins closes from where it opened. */
+  .plugins-layer { position: absolute; z-index: 3; inset: 44px 0 0; background: var(--frame); border-block-start: 1px solid var(--line); }
 
   /* The canvas column holds the desk and the status strip. */
-  .canvas-column { flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; }
+  .canvas-column { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
   .canvas-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
     container-type: inline-size; container-name: canvas; }
   .writing-pane { flex: 1; overflow-wrap: anywhere; }
@@ -907,7 +914,7 @@
     display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, calc(100% - 24px)); padding: 6px 6px 6px 12px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
   .publish-label { font-weight: 600; }
-  .safe-mode { position: absolute; z-index: 5; inset-block-start: 8px; inset-inline-start: 50%; transform: translateX(-50%);
+  .safe-mode { position: absolute; z-index: 5; inset-block-start: 52px; inset-inline-start: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px)); padding: 5px 6px 5px 10px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
   .safe-mode :global(svg) { flex: none; }

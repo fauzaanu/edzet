@@ -106,7 +106,8 @@ body { margin: 0; }
   font-family: var(--ui-font);
   block-size: 100vh;
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr);
+  /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -265,6 +266,9 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .masthead {
   position: relative;
   z-index: 3;
+  flex: none;
+  block-size: 44px;
+  box-sizing: border-box;
   /* Balanced: equal side columns keep the file name on the bar's centre line. */
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(72px, auto) minmax(min-content, 1fr);
@@ -279,6 +283,41 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   background: var(--masthead);
   backdrop-filter: blur(20px) saturate(180%);
   border-block-end: 1px solid var(--line);
+}
+/* AI at work on the open item: the whole top bar takes a calm emerald wash, an
+   ambient glow and a light sweep along its lower rim. Decorative only; the
+   AI indicator carries the status, and none of it prints. */
+.masthead-glow {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent, rgb(16 185 129 / 14%) 30%, rgb(45 212 191 / 16%) 50%, rgb(16 185 129 / 14%) 70%, transparent) 0 0 / 200% 100%,
+    linear-gradient(light-dark(rgb(16 185 129 / 6%), rgb(16 185 129 / 9%)), light-dark(rgb(16 185 129 / 10%), rgb(16 185 129 / 14%)));
+  box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 28%), rgb(16 185 129 / 36%)), 0 0 18px light-dark(rgb(16 185 129 / 18%), rgb(16 185 129 / 26%));
+  animation: masthead-shimmer 3.2s linear infinite, masthead-breathe 2.6s ease-in-out infinite alternate;
+}
+.masthead-glow::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: linear-gradient(90deg, transparent, #10b981 25%, #2dd4bf 50%, #a3e635 75%, transparent) 0 0 / 200% 100%;
+  animation: masthead-shimmer 2.2s linear infinite;
+}
+.masthead.ai-active { border-block-end-color: rgb(16 185 129 / 45%); }
+@keyframes masthead-shimmer { from { background-position: 200% 0, 0 0; } to { background-position: 0 0, 0 0; } }
+@keyframes masthead-breathe {
+  from { box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 22%), rgb(16 185 129 / 30%)), 0 0 12px light-dark(rgb(16 185 129 / 12%), rgb(16 185 129 / 18%)); }
+  to { box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 40%), rgb(16 185 129 / 50%)), 0 0 26px light-dark(rgb(16 185 129 / 26%), rgb(16 185 129 / 34%)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .masthead-glow, .masthead-glow::after { animation: none; }
+}
+@media print {
+  .masthead-glow { display: none; }
 }
 .masthead button {
   min-block-size: var(--h-compact);

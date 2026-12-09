@@ -6,6 +6,7 @@
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
+  import { presence } from '../stores/presence.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
   import { printDocument } from '../api/exports'
@@ -51,6 +52,8 @@
   const documentShown = $derived((textOpen || deck) && !pluginsOpen)
   // Every open item, in every mode, names itself in the middle of the bar.
   const titleShown = $derived((textOpen || deck || sheet) && !pluginsOpen && !!studio.document)
+  // While a run holds the open item the whole top bar glows emerald, beside the indicator's logo and Stop.
+  const aiActive = $derived(titleShown && presence.locking(studio.document?.id).length > 0)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
   // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
   const save = $derived(sheet
@@ -211,16 +214,18 @@
 
 <svelte:window onkeydown={printShortcut} />
 
-<header class="masthead">
-  <!-- Three columns: the mode switch at the left edge, the file name centred, tools at the right. -->
+<header class="masthead" class:ai-active={aiActive}>
+  {#if aiActive}<span class="masthead-glow" aria-hidden="true"></span>{/if}
+  <!-- Three columns over the centre canvas only: the Files reopen control, the file name centred, tools at the right.
+       The mode switch leads the Files sidebar; while Files is collapsed a compact copy follows the reopen button. -->
   <div class="masthead-lead">
-    <ModeSwitch onchange={onmode} />
     {#if !layout.visible('files')}
       <!-- The one reopen control; while the sidebar is open its own header holds the collapse button. -->
       <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
         aria-expanded="false" onclick={() => void showFiles()}>
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </button>
+      <ModeSwitch onchange={onmode} compact />
     {/if}
   </div>
   <div class="masthead-title" role="group" aria-label="Open file">

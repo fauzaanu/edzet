@@ -4,7 +4,7 @@
   import { t } from '../i18n.svelte'
   import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
-  let { id, side, width, label, heading, ondrag, ondragend, children }: {
+  let { id, side, width, label, heading, lead, ondrag, ondragend, children }: {
     id: PanelId
     side: DockSide
     width: number
@@ -12,6 +12,8 @@
     label?: string
     /** Replaces the eyebrow title with a control, such as the Files vault switcher. The aside keeps the title as its name. */
     heading?: Snippet
+    /** Sits above the header at the very top of the full-height dock, such as the Files sidebar's mode switch. */
+    lead?: Snippet
     ondrag: (id: PanelId, event: DragEvent) => void
     ondragend: () => void
     children: Snippet
@@ -67,7 +69,8 @@
   }
 </script>
 
-<aside class="dock-panel" aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}>
+<aside class="dock-panel" class:has-lead={!!lead} aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}>
+  {#if lead}<div class="dock-lead">{@render lead()}</div>{/if}
   <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
     {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
     <div class="dock-controls">
@@ -107,6 +110,17 @@
   }
   .dock-panel[data-side="left"] { border-inline-end: 1px solid var(--line); }
   .dock-panel[data-side="right"] { border-inline-start: 1px solid var(--line); }
+  /* The lead row matches the 44px top bar beside it, so both sidebars meet the window top cleanly. */
+  .dock-lead {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    padding: 0 8px;
+    border-block-end: 1px solid var(--line);
+    container-type: inline-size;
+    container-name: dock-lead;
+  }
   .dock-header {
     flex: none;
     display: flex;
@@ -119,6 +133,8 @@
     user-select: none;
   }
   .dock-header:active { cursor: grabbing; }
+  /* Docks without a lead row meet the window top with a 44px header, level with the top bar and chat. */
+  .dock-panel:not(.has-lead) .dock-header { min-block-size: 44px; padding-block-start: 0; border-block-end: 1px solid var(--line); }
   /* A heading control brings its own 6px inset, so its text lines up with the rows below. */
   .dock-header.has-heading { padding-inline-start: 8px; }
   .dock-header.has-heading :global(button) { cursor: default; }

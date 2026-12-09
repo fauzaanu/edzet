@@ -123,12 +123,15 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet' })
 })
 
-test('the top bar leads with the mode switch and centres the file name in every mode', () => {
+test('the mode switch leads the Files sidebar and the top bar centres the file name in every mode', () => {
   const masthead = read('../src/lib/components/Masthead.svelte')
   const css = read('../src/app.css')
   const modes = read('../src/lib/components/ModeSwitch.svelte') + read('../src/lib/stores/mode.svelte.ts')
-  // Mode switch first; the reopen button follows it only while the sidebar is collapsed.
-  assert.match(masthead, /<header class="masthead">\s*<!--[^>]*-->\s*<div class="masthead-lead">\s*<ModeSwitch onchange=\{onmode\} \/>\s*\{#if !layout\.visible\('files'\)\}/)
+  // The Files sidebar leads with the mode switch; the top bar shows the reopen button and a compact switch only while Files is collapsed.
+  assert.match(masthead, /<div class="masthead-lead">\s*\{#if !layout\.visible\('files'\)\}[^]*?id="files-toggle"[^]*?<ModeSwitch onchange=\{onmode\} compact \/>\s*\{\/if\}\s*<\/div>/)
+  assert.equal(masthead.match(/<ModeSwitch /g).length, 1, 'no full mode bar in the top bar')
+  assert.match(read('../src/App.svelte'), /\{#snippet modeLead\(\)\}<ModeSwitch onchange=\{changeMode\} fill \/>\{\/snippet\}/)
+  assert.match(read('../src/App.svelte'), /lead=\{item\.id === 'files' \? modeLead : undefined\}/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
   assert.match(modes, /label: 'Docs'[^]*label: 'Slides'[^]*label: 'Sheets'/)
   assert.match(modes, /title=\{mode\.name\} aria-label=\{mode\.name\}/)
@@ -164,15 +167,26 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   assert.doesNotMatch(read('../src/lib/i18n.svelte.ts'), /folders:|stylesAndRegisters|documentRegister|startScreen|showWorkspace/)
 })
 
-test('one square AI indicator lives in the top bar', () => {
+test('one square AI indicator with the provider logo lives in a glowing top bar', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
   assert.match(masthead, /<AIIndicator documentId=\{studio\.document\?\.id\}/)
   for (const path of ['../src/App.svelte', '../src/lib/presentations/PresentationWorkspace.svelte', '../src/lib/spreadsheets/SpreadsheetView.svelte']) {
     assert.doesNotMatch(read(path), /ai-lock|AIWorkBanner|AIIndicator/, path + ' draws no indicator of its own')
   }
-  assert.match(indicator, /'AI writing' : activity === 'read' \? 'AI reading' : 'AI working'/)
+  // No "AI working" words: the provider logo with its orbit and wave, spoken labels for screen readers.
+  assert.doesNotMatch(indicator + masthead, /AI working/)
+  assert.doesNotMatch(indicator, /class="ai-label"/)
   assert.match(indicator, /<ProviderIcon provider=\{runs\[0\]\.harness as HarnessId\}/)
+  assert.match(indicator, /role="status" aria-label=\{spoken\}/)
+  assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
+  assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
+  // The whole top bar glows while a run holds the open item; never printed, still under reduced motion.
+  assert.match(masthead, /const aiActive = \$derived\(titleShown && presence\.locking\(studio\.document\?\.id\)\.length > 0\)/)
+  assert.match(masthead, /<header class="masthead" class:ai-active=\{aiActive\}>\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
+  const css = read('../src/app.css')
+  assert.match(css, /@media print \{\s*\.masthead-glow \{ display: none; \}/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.masthead-glow, \.masthead-glow::after \{ animation: none; \}/)
   assert.equal(indicator.match(/border-radius: 0;/g).length, 2, 'the indicator and its Stop button are both square')
   assert.doesNotMatch(indicator, /border-radius: (?!0;)/)
   assert.match(indicator, /@media print \{ \.ai-indicator \{ display: none; \} \}/)

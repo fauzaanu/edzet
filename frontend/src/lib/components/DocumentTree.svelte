@@ -697,7 +697,11 @@
               <bdi class="card-name">{name}</bdi>
             </button>
           {/if}
-          <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+          <!-- One fixed slot before +: the count badge and More actions swap in place, so + never moves. -->
+          <span class="card-slot" class:missing={card.missing}>
+            <span class="card-count" class:active={card.active} aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+            <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
+          </span>
           <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width="13rem"
             disabled={studio.switching || card.missing || busy}>
             {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
@@ -736,7 +740,6 @@
               </div>
             {/snippet}
           </Popover>
-          <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
         </div>
         {#if card.active && studio.project}
           <div class="card-body">
@@ -999,13 +1002,47 @@
   button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
   .card:not(.active):hover { background: var(--hover); }
   .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-count { flex: none; padding-inline: 6px 4px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  /* The count and More actions share one fixed-width cell before +, stacked in the same grid area.
+     Hover swaps their visibility only, so neither + nor the title ever shifts. */
+  .card-slot {
+    flex: none;
+    display: grid;
+    place-items: center;
+    inline-size: 28px;
+    min-block-size: 28px;
+    margin-inline-end: 2px;
+  }
+  .card-slot.missing { inline-size: auto; }
+  .card-slot > * { grid-area: 1 / 1; }
+  /* A crisp rounded-square count badge: neutral on the inactive cards, accent on the active one. */
+  .card-count {
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-inline-size: 20px;
+    block-size: 18px;
+    padding-inline: 5px;
+    border-radius: 5px;
+    background: var(--pill);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .card-count.active { background: var(--accent-tint); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+  .card.missing .card-count { background: transparent; color: var(--quiet); font-weight: 500; }
   .card.missing .card-name { opacity: .6; }
   .card-actions { display: flex; }
+  .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
+  /* Without hover, More actions stays and the count steps back to its accessible label. */
+  .card-count { visibility: hidden; }
   @media (hover: hover) {
-    .card-actions { display: none; }
-    .card:is(:hover, .menu-open, :focus-within) .card-actions { display: flex; }
-    .card:is(:hover, .menu-open, :focus-within) .card-count { display: none; }
+    .card-count { visibility: visible; }
+    .card-actions { visibility: hidden; }
+    .card:is(:hover, .menu-open, :focus-within) .card-actions { visibility: visible; }
+    .card:is(:hover, .menu-open, :focus-within) .card-count { visibility: hidden; }
   }
   .card-body { padding-block-start: 0; }
   .card-body .ft-row { margin-inline: 4px; }
