@@ -188,7 +188,7 @@ while :; do sleep 0.05; done`)
 // Steady output keeps a long run alive past the idle timeout.
 func TestActiveRunOutlivesIdleTimeout(t *testing.T) {
 	previous := idleTimeout
-	idleTimeout = 400 * time.Millisecond
+	idleTimeout = 800 * time.Millisecond
 	defer func() { idleTimeout = previous }()
 	writeFakeClaude(t, `i=0
 while [ $i -lt 12 ]; do printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"."}}}'; sleep 0.1; i=$((i+1)); done

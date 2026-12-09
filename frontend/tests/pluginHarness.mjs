@@ -316,6 +316,9 @@ export async function startHarness(name, { storage = {} } = {}) {
         const [, plugin, file] = /^\0\/edzet-plugins\/([^/]+)\/([^?]+)/.exec(id)
         return sources[plugin]?.[file]
       } }, svelte()] })
+  const keepAlive = setInterval(() => {}, 60_000)
+  const closeServer = server.close.bind(server)
+  server.close = async () => { clearInterval(keepAlive); return closeServer() }
   const load = path => server.ssrLoadModule(path)
   const { plugins } = await load('/src/lib/plugins/runtime.svelte.ts')
   const { hooks } = await load('/src/lib/plugins/core.svelte.ts')
