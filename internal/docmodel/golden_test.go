@@ -101,7 +101,8 @@ func checkGolden(t *testing.T, path string, got []byte, normalize func(string) s
 	if err != nil {
 		t.Fatalf("%v (run go test ./internal/docmodel -update)", err)
 	}
-	a, b := string(want), string(got)
+	// Git may check the golden out with CRLF on Windows.
+	a, b := strings.ReplaceAll(string(want), "\r\n", "\n"), string(got)
 	if normalize != nil {
 		a, b = normalize(a), normalize(b)
 	}

@@ -55,7 +55,9 @@ func TestBundledSkillExamplesParseWithoutWarnings(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			for n, example := range fencedExamples(string(data)) {
+			// A CRLF checkout embeds CRLF skill files.
+			text := strings.ReplaceAll(string(data), "\r\n", "\n")
+			for n, example := range fencedExamples(text) {
 				counts[source.Name]++
 				name := source.Name + "/" + path
 				front, body := "", example.body

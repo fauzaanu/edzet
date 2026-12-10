@@ -52,7 +52,8 @@ func TestRichMarkdownGolden(t *testing.T) {
 			if err != nil {
 				t.Fatalf("missing golden (run with -update): %v", err)
 			}
-			if string(got) != string(want) {
+			// Git may check the golden out with CRLF on Windows.
+			if string(got) != strings.ReplaceAll(string(want), "\r\n", "\n") {
 				t.Fatalf("markdown drifted from %s:\n%s", path, got)
 			}
 			if strings.Contains(string(got), "{.") || strings.Contains(string(got), "\n::: ") {

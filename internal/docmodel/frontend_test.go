@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -27,9 +28,10 @@ func generatedAssets(t *testing.T) []byte {
 		}
 		buf.WriteString("export const " + item.name + ": unknown = " + compact.String() + "\n\n")
 	}
-	css, _ := json.Marshal(DocumentCSS())
+	// A CRLF checkout embeds CRLF assets; the generated module is always LF.
+	css, _ := json.Marshal(strings.ReplaceAll(DocumentCSS(), "\r\n", "\n"))
 	buf.WriteString("export const documentCSS: string = " + string(css) + "\n\n")
-	js, _ := json.Marshal(PaginateJS())
+	js, _ := json.Marshal(strings.ReplaceAll(PaginateJS(), "\r\n", "\n"))
 	buf.WriteString("export const paginateJS: string = " + string(js) + "\n\n")
 	buf.WriteString("export const temmlVersion = " + strconv.Quote(TemmlVersion) + "\n")
 	return buf.Bytes()

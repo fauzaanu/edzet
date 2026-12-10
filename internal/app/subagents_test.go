@@ -301,6 +301,7 @@ func TestSubagentWakesBusyParentAfterItsRun(t *testing.T) {
 
 	release()
 	b.end(parentRun)
+	b.end(b.wakeRun())
 	wakes := b.wakes()
 	if len(wakes) != 1 {
 		t.Fatalf("%d wake-ups after the parent run", len(wakes))
@@ -318,7 +319,6 @@ func TestSubagentWakesBusyParentAfterItsRun(t *testing.T) {
 	if !b.task(status.TaskID).Delivered {
 		t.Fatal("the result was not marked delivered when the wake run started")
 	}
-	b.end(b.wakeRun())
 	// The delivered result never wakes the chat again.
 	if len(b.wakes()) != 1 {
 		t.Fatalf("%d wake-ups for one task", len(b.wakes()))
@@ -344,10 +344,10 @@ func TestSubagentWakesIdleParentAtOnce(t *testing.T) {
 	}
 	release()
 	b.end(child.ChildRunID)
+	b.end(b.wakeRun())
 	if len(b.wakes()) != 1 || !b.task(status.TaskID).Delivered {
 		t.Fatalf("%d wake-ups, delivered=%v", len(b.wakes()), b.task(status.TaskID).Delivered)
 	}
-	b.end(b.wakeRun())
 
 	// The child ran as a depth 1 run of its own thread, without the chat's
 	// history, and read-only for research.
@@ -491,10 +491,10 @@ func TestWaitModeReturnsResultOrTimesOutWithoutCancelling(t *testing.T) {
 	if ended := b.end(b.task(slow.TaskID).ChildRunID); ended.Run.Status != chat.StatusDone {
 		t.Fatalf("child ended %s", ended.Run.Status)
 	}
+	b.end(b.wakeRun())
 	if got := b.task(slow.TaskID); got.Status != chat.StatusDone || !got.Delivered || len(b.wakes()) != 1 {
 		t.Fatalf("task = %+v, wakes = %d", got, len(b.wakes()))
 	}
-	b.end(b.wakeRun())
 
 	// A wait cut short by its transport still answers, without cancelling.
 	ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
@@ -606,9 +606,11 @@ func TestDelegationRefusals(t *testing.T) {
 		t.Fatal("a turn of a thread with sub-agents off got the tools")
 	}
 	on := true
-	if _, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "on again", SubagentsEnabled: &on}); err != nil {
+	again, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "on again", SubagentsEnabled: &on})
+	if err != nil {
 		t.Fatal(err)
 	}
+	b.end(again)
 	requests = b.driver.requests()
 	if last := requests[len(requests)-1]; !last.Delegation || !strings.Contains(last.Prompt, "Sub-agents: edzet_delegate_task") {
 		t.Fatalf("a turn with sub-agents on lacks the tools hint:\n%s", last.Prompt)
@@ -702,11 +704,11 @@ func TestCancelFailureAndResultCap(t *testing.T) {
 	if got.Status != chat.StatusFailed || !strings.Contains(got.Error, "Bearer [redacted]") || strings.Contains(got.Error, "abc.def-123") || len(got.Error) > chat.MaxSummaryBytes {
 		t.Fatalf("failed task = %+v", got)
 	}
+	b.end(b.wakeRun())
 	wakes := b.wakes()
 	if len(wakes) != 1 || !strings.Contains(wakes[0].Prompt, "The sub-agent failed:") || !strings.Contains(wakes[0].Prompt, "was cancelled before it finished") {
 		t.Fatalf("wake after a failure: %d wake-ups", len(wakes))
 	}
-	b.end(b.wakeRun())
 
 	// A result over 256 KiB is cut and flagged.
 	huge := b.delegate(thread.ID, DelegateRequest{Task: "HUGE", Mode: chat.ModeWait, TimeoutMs: 20000})

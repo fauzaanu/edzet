@@ -81,7 +81,9 @@ func stdioMode(t *testing.T, dir string, mode CatalogMode) *sdk.ClientSession {
 func overHTTP(t *testing.T, url, token string) *sdk.ClientSession {
 	t.Helper()
 	return connect(t, &sdk.StreamableClientTransport{Endpoint: url, DisableStandaloneSSE: true, MaxRetries: -1,
-		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: bearerTransport{token, &http.Transport{}}}})
+		// The server's own budget: the first call that lists the system fonts
+		// reads every font file, which takes seconds on a Windows runner.
+		HTTPClient: &http.Client{Timeout: requestTimeout, Transport: bearerTransport{token, &http.Transport{}}}})
 }
 
 func catalog(t *testing.T, s *sdk.ClientSession) map[string]string {
