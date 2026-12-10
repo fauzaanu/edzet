@@ -244,10 +244,55 @@
     <section id="benchmarks" aria-labelledby="benchmarks-title">
       <div class="wrap">
         <h2 id="benchmarks-title">Fifteen models, measured on Dhivehi.</h2>
-        <p class="section-intro">Edzet has a Benchmark view built in. These are two Quick runs from one computer on Dec 10, 2026: 15 models through Claude Code, Antigravity (Gemini) and Codex (GPT), at the Low thinking level. Haiku has no thinking level.</p>
+        <p class="section-intro">Edzet has a Benchmark view built in. These results come from two Quick runs on one computer on Dec 10, 2026: FENVARU NLP, Dhivehi OCR, and a Blind Writing Arena of 30 human votes on the writing answers from the FENVARU run. 15 models ran through Claude Code, Antigravity (Gemini) and Codex (GPT), at the Low thinking level. Haiku has no thinking level.</p>
+        <h3 class="bm-picks-title" id="bm-picks-title">Cost-efficient picks</h3>
+        <div class="strip bm-picks" role="group" aria-labelledby="bm-picks-title">
+          <div class="strip-cell bm-pick">
+            <p class="bm-pick-for">Best everyday value</p>
+            <p class="bm-pick-model"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Hydrogen</span><span class="bm-effort" title="Thinking level">Low</span></span></p>
+            <p class="bm-pick-why">Lightweight-tier speed and quota, and strong on all three benchmarks.</p>
+            <dl class="bm-pick-facts">
+              <div><dt>FENVARU</dt><dd>#5 · 74.3 overall · 53.6 MT · 90.9 NER · 6.0s · 32 ch/s · 0 failed</dd></div>
+              <div><dt>OCR</dt><dd>#4 · 92.2% Char Acc in 15.3s, 2.8× faster than Gemini 4 Neon</dd></div>
+              <div><dt>Arena</dt><dd>#2 · Elo 1044 · 3W–0L–1T, no loss</dd></div>
+            </dl>
+          </div>
+          <div class="strip-cell bm-pick">
+            <p class="bm-pick-for">Best value for OCR and speed</p>
+            <p class="bm-pick-model"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Sonnet</span><span class="bm-effort" title="Thinking level">Low</span></span></p>
+            <p class="bm-pick-why">Reads Thaana images perfectly and answers fastest. Mixed in open writing.</p>
+            <dl class="bm-pick-facts">
+              <div><dt>OCR</dt><dd>#1 · 100.0% Char Acc · 100.0% Word Acc in 8.8s, ahead of Fable (98.4%) and Opus (76.3%) at nearly 3× their speed</dd></div>
+              <div><dt>FENVARU</dt><dd>72.4 overall · fastest of 15 at 4.6s · 45 ch/s</dd></div>
+              <div><dt>Arena</dt><dd>Elo 1000 · 1W–1L · 3 Both bad</dd></div>
+            </dl>
+          </div>
+          <div class="strip-cell bm-pick">
+            <p class="bm-pick-for">Best for open Dhivehi writing</p>
+            <p class="bm-pick-model"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Fable</span><span class="bm-effort" title="Thinking level">Low</span></span></p>
+            <p class="bm-pick-why">Never lost a blind writing matchup, and second on OCR.</p>
+            <dl class="bm-pick-facts">
+              <div><dt>Arena</dt><dd>#1 · Elo 1056 · 4W–0L–2T across 6 matchups</dd></div>
+              <div><dt>OCR</dt><dd>#2 · 98.4% Char Acc</dd></div>
+              <div><dt>FENVARU</dt><dd>73.7 overall · 90.9 NER</dd></div>
+            </dl>
+          </div>
+          <div class="strip-cell bm-pick">
+            <p class="bm-pick-for">Best for translation and formal NLP</p>
+            <p class="bm-pick-model"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Opus</span><span class="bm-effort" title="Thinking level">Low</span></span></p>
+            <p class="bm-pick-why">Save it for final translation and formal prose. Use Hydrogen or Sonnet for OCR and everyday drafts.</p>
+            <dl class="bm-pick-facts">
+              <div><dt>FENVARU</dt><dd>#1 · 77.0 overall · 61.2 MT, 4.9 chrF++ clear of the next model · 90.9 NER · 99.8% Thaana</dd></div>
+              <div><dt>OCR</dt><dd>#5 · 76.3% Char Acc</dd></div>
+              <div><dt>Arena</dt><dd>Elo 1001 · 1W–1L · 1 Both bad</dd></div>
+            </dl>
+          </div>
+        </div>
+        <p class="bm-picks-note"><strong>Lower tier is not always better value for Dhivehi.</strong> Haiku (63.3 FENVARU, 33.5 MT, 0.0 OCR), GPT-6-Luna (66.1 FENVARU) and GPT-5.6-Luna (60.4 FENVARU) drop sharply. GPT models trail on Dhivehi OCR, 63.5% at best, though GPT-6.1-Sol is #2 on FENVARU at 74.6. These picks come from Quick runs at the Low thinking level and 30 blind votes, not from price-per-token measurements. Check them on your own documents in Edzet's Benchmark view.</p>
         <div class="bm-tabs" role="tablist" aria-label="Benchmark" hidden>
           <button type="button" class="shot-view" role="tab" id="bm-tab-fenvaru" aria-controls="bm-panel-fenvaru" aria-selected="true">FENVARU · Dhivehi NLP</button>
           <button type="button" class="shot-view" role="tab" id="bm-tab-ocr" aria-controls="bm-panel-ocr" aria-selected="false" tabindex="-1">Dhivehi OCR</button>
+          <button type="button" class="shot-view" role="tab" id="bm-tab-arena" aria-controls="bm-panel-arena" aria-selected="false" tabindex="-1">Blind Writing Arena</button>
         </div>
 
         <div class="bm-panel" id="bm-panel-fenvaru" role="tabpanel" aria-labelledby="bm-tab-fenvaru">
@@ -320,6 +365,43 @@
           </ul>
           <div class="bm-credit">
             <p><strong>Dhivehi OCR is Edzet's own benchmark.</strong> Each model transcribes synthetic images of Thaana text rendered by Edzet: a clean print, a calligraphic face and a degraded scan in Quick mode. Scores are character accuracy (100 − CER), the same ignoring dotted letters and punctuation style, word accuracy (100 − WER) and Thaana script hygiene.</p>
+          </div>
+        </div>
+
+        <div class="bm-panel" id="bm-panel-arena" role="tabpanel" aria-labelledby="bm-tab-arena">
+          <p class="bm-meta">Writing Arena · 4 Dhivehi prompts · 30 blind human votes · 15 models · Dec 10, 2026</p>
+          <div class="bm-scroll" role="region" aria-label="Blind Writing Arena leaderboard" tabindex="0">
+            <table class="bm-table">
+              <thead>
+                <tr><th scope="col">#</th><th scope="col">Model</th><th scope="col" title="Blind A/B Elo, from 1000">Elo</th><th scope="col" title="Wins as a share of all the model's matchups">Win %</th><th scope="col" title="Wins, losses, ties and Both-bad votes">W–L–T–Bad</th><th scope="col" title="Thaana hygiene of the writing answers, %">Thaana</th><th scope="col" title="Average latency per item">Latency</th><th scope="col" title="Characters per second">Speed</th></tr>
+              </thead>
+              <tbody>
+              <tr><td class="bm-rank">1</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Fable</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1056</td><td>66.7</td><td>4–0–2–0</td><td>99.5</td><td>9.9s</td><td>22 ch/s</td></tr>
+              <tr><td class="bm-rank">2</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Hydrogen</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1044</td><td>75.0</td><td>3–0–1–0</td><td>99.7</td><td>6.0s</td><td>32 ch/s</td></tr>
+              <tr><td class="bm-rank">3</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Carbon</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1032</td><td>50.0</td><td>2–0–1–1</td><td>94.9</td><td>8.2s</td><td>27 ch/s</td></tr>
+              <tr><td class="bm-rank">4</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-5.6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1016</td><td>25.0</td><td>1–0–0–3</td><td>100.0</td><td>10.4s</td><td>13 ch/s</td></tr>
+              <tr><td class="bm-rank">5</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1016</td><td>50.0</td><td>1–0–0–1</td><td>97.9</td><td>8.7s</td><td>17 ch/s</td></tr>
+              <tr><td class="bm-rank">6</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Neon</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1003</td><td>0.0</td><td>0–0–2–0</td><td>100.0</td><td>10.5s</td><td>20 ch/s</td></tr>
+              <tr><td class="bm-rank">7</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Opus</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1001</td><td>33.3</td><td>1–1–0–1</td><td>99.5</td><td>9.9s</td><td>22 ch/s</td></tr>
+              <tr><td class="bm-rank">8</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Sonnet</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">1000</td><td>20.0</td><td>1–1–0–3</td><td>98.5</td><td>4.6s</td><td>45 ch/s</td></tr>
+              <tr><td class="bm-rank">9</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">997</td><td>25.0</td><td>1–1–1–1</td><td>100.0</td><td>11.9s</td><td>14 ch/s</td></tr>
+              <tr><td class="bm-rank">10</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">985</td><td>0.0</td><td>0–1–1–3</td><td>100.0</td><td>8.0s</td><td>17 ch/s</td></tr>
+              <tr><td class="bm-rank">11</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">984</td><td>0.0</td><td>0–1–1–2</td><td>99.1</td><td>15.3s</td><td>11 ch/s</td></tr>
+              <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">983</td><td>0.0</td><td>0–1–0–0</td><td>99.4</td><td>8.1s</td><td>18 ch/s</td></tr>
+              <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:0%">969</td><td>16.7</td><td>1–3–0–2</td><td>100.0</td><td>8.5s</td><td>18 ch/s</td></tr>
+              <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">958</td><td>16.7</td><td>1–4–1–0</td><td>99.4</td><td>11.7s</td><td>12 ch/s</td></tr>
+              <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">957</td><td>0.0</td><td>0–3–0–1</td><td>100.0</td><td>8.7s</td><td>17 ch/s</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="bm-swipe">Swipe the table sideways for every column.</p>
+          <ul class="bm-notes">
+            <li>This is a small sample: 30 votes over 4 prompts, so each model had 1 to 6 blind matchups. One vote can move a rating by 16 points or more. Read it as an early signal.</li>
+            <li>Win % is wins as a share of all a model's matchups. 9 of the 30 votes were Both bad, which counts as a matchup but moves no rating.</li>
+            <li>Thaana covers the 4 writing answers. Latency and Speed cover all 24 items each model answered in the FENVARU run.</li>
+          </ul>
+          <div class="bm-credit">
+            <p><strong>Blind Writing Arena is Edzet's own benchmark.</strong> Each model answers 4 Dhivehi writing prompts: a formal council request letter, a welcome address in the highest register, an everyday explainer and a literary piece. Edzet shows two answers side by side with the models hidden. A person votes A, B, Tie or Both bad, and the names appear only after the vote. Edzet computes Elo from 1000 with K = 32, replaying the votes in the order cast.</p>
           </div>
         </div>
 

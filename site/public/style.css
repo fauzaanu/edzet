@@ -1093,7 +1093,101 @@ a.strip-cell:focus-visible {
   color: var(--accent);
 }
 
-/* Benchmarks: two leaderboards behind a tab switcher. Numbers only, no status dots. */
+/* Benchmarks: picks strip, then three leaderboards behind a tab switcher. Numbers only, no status dots. */
+.bm-picks-title {
+  margin-top: 36px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.bm-picks {
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bm-pick {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 20px 20px 22px;
+}
+
+.bm-pick-for {
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.bm-pick-model {
+  font-size: 0.92rem;
+  font-weight: 550;
+}
+
+.bm-pick-why {
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.bm-pick-facts {
+  display: grid;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.bm-pick-facts div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.bm-pick-facts dt {
+  padding-top: 2px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.bm-pick-facts dd {
+  margin: 0;
+}
+
+@media (min-width: 760px) {
+  .bm-picks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bm-picks .bm-pick:nth-child(2) {
+    border-top: 0;
+  }
+
+  .bm-picks .bm-pick:nth-child(even) {
+    border-inline-start: 1px solid var(--line);
+  }
+}
+
+.bm-picks-note {
+  margin-top: 14px;
+  max-width: 78ch;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.bm-picks-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .bm-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1110,7 +1204,7 @@ a.strip-cell:focus-visible {
   min-width: 0;
 }
 
-/* Without the script both panels show, one under the other. */
+/* Without the script every panel shows, one under the other. */
 .bm-panel + .bm-panel {
   margin-top: 56px;
 }
