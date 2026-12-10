@@ -32,7 +32,9 @@
 > [!WARNING]
 > **Edzet is alpha software.** Expect bugs and changes between releases, and keep backups of anything important.
 
-Edzet is a desktop app for documents, presentations and spreadsheets where the AI does the writing. It runs the coding CLI you already pay for (Claude Code, Codex or Antigravity) headlessly, or any OpenRouter model with your own key, and gives it Edzet's MCP tools to read and write your files. Edzet never resells tokens or adds a per-seat AI bill.
+Edzet is a desktop app for documents, presentations and spreadsheets where the models in your coding CLIs get the work done through Edzet's own tools. It runs the CLI you already pay for (Claude Code, Codex or Antigravity) headlessly, or any OpenRouter model with your own key. Edzet never resells tokens or adds a per-seat AI bill.
+
+Edzet is AI-first: nothing is kept from AI agents. Anything you can do in Edzet's interface, an agent can do through tool calls, and then some.
 
 Files are Markdown on your disk. Edzet has no telemetry. It only contacts GitHub for updates and plugins, and OpenRouter if you add a key.
 
