@@ -1,17 +1,123 @@
 // The deck model and its portable Markdown format. This mirrors
-// internal/presentations/{deck,markdown,ops,text}.go byte for byte; both sides
-// are tested against internal/presentations/testdata/deck.md.
+// internal/presentations/{deck,extra,markdown,theme,ops,text}.go byte for byte;
+// both sides are tested against internal/presentations/testdata/*.
 
 export const LAYOUTS = ['title', 'title-content', 'two-column', 'section', 'blank'] as const
 export type LayoutName = (typeof LAYOUTS)[number]
+
+export const V2_LAYOUTS = [
+  'cover', 'agenda', 'statement', 'stat', 'quote',
+  'image-start', 'image-end', 'image-full',
+  'cards', 'comparison', 'timeline', 'chart-focus', 'table', 'closing',
+] as const
+export type V2LayoutName = (typeof V2_LAYOUTS)[number]
+
 export const LAYOUT_LABELS: Record<string, string> = {
   'title': 'Title', 'title-content': 'Title and Content', 'two-column': 'Two Column', 'section': 'Section Header', 'blank': 'Blank',
+  'cover': 'Cover', 'agenda': 'Agenda', 'statement': 'Statement', 'stat': 'Stat', 'quote': 'Quote',
+  'image-start': 'Image Start', 'image-end': 'Image End', 'image-full': 'Image Full',
+  'cards': 'Cards', 'comparison': 'Comparison', 'timeline': 'Timeline', 'chart-focus': 'Chart Focus',
+  'table': 'Table', 'closing': 'Closing',
 }
 
-export type ElementType = 'text' | 'image' | 'shape' | 'line' | 'table' | 'chart' | 'audio' | 'video'
+export type ElementType = 'text' | 'image' | 'shape' | 'line' | 'table' | 'chart' | 'audio' | 'video' | 'icon'
 export type SlideSize = '16:9' | '4:3'
 export type TransitionType = 'none' | 'fade' | 'slide'
 export type Advance = 'click' | 'delay' | 'media'
+
+export interface Section {
+  id: string
+  title: string
+  variant?: string
+}
+
+export interface ThemeRoles {
+  surface?: string
+  onSurface?: string
+  surfaceAlt?: string
+  primary?: string
+  secondary?: string
+  emphasis?: string
+  muted?: string
+  chart?: string[]
+}
+
+export interface ScriptFont {
+  latin?: string
+  thaana?: string
+}
+
+export interface TypeScale {
+  display?: number
+  h1?: number
+  h2?: number
+  body?: number
+  caption?: number
+}
+
+export interface ScriptLineHeight {
+  latin?: number
+  thaana?: number
+}
+
+export interface ThemeType {
+  heading?: ScriptFont
+  body?: ScriptFont
+  scale?: TypeScale
+  lineHeight?: ScriptLineHeight
+}
+
+export interface Scrim {
+  color: string
+  opacity: number
+}
+
+export interface Background {
+  type: 'solid' | 'gradient' | 'image' | string
+  color?: string
+  angle?: number
+  stops?: string[]
+  src?: string
+  fit?: 'cover' | 'contain' | string
+  focus?: string
+  scrim?: Scrim
+}
+
+export type BackgroundValue = string | Background
+
+export interface ThemeMotif {
+  radius?: number
+  shadow?: 'none' | 'soft' | 'lifted' | string
+  imageFrame?: 'none' | 'rounded' | 'circle' | string
+  card?: 'tint' | 'outline' | 'shadow' | string
+  background?: Background
+}
+
+export interface SlotSpec {
+  type: string
+  required?: boolean
+  min?: number
+  max?: number
+}
+
+export interface LayoutRegion {
+  slot: string
+  x: number
+  y: number
+  w: number
+  h: number
+  role?: string
+  align?: string
+  noMirror?: boolean
+}
+
+export interface LayoutDef {
+  id: string
+  name: string
+  description?: string
+  slots: Record<string, SlotSpec>
+  regions?: LayoutRegion[]
+}
 
 export interface Theme {
   name?: string
@@ -21,26 +127,128 @@ export interface Theme {
   accent2?: string
   headingFont?: string
   bodyFont?: string
+  source?: string
+  colors?: Record<string, string>
+  roles?: ThemeRoles
+  variants?: Record<string, ThemeRoles>
+  type?: ThemeType
+  motif?: ThemeMotif
+  extra?: Record<string, unknown>
 }
-export interface Transition { type: TransitionType | string; durationMs?: number; advance?: Advance | string; delaySeconds?: number }
+
+export interface Transition {
+  type: TransitionType | string
+  durationMs?: number
+  advance?: Advance | string
+  delaySeconds?: number
+}
+
 export interface Style {
-  fontFamily?: string; fontSize?: number; bold?: boolean; italic?: boolean; align?: string
-  color?: string; fill?: string; stroke?: string; strokeWidth?: number
+  fontFamily?: string
+  fontSize?: number
+  bold?: boolean
+  italic?: boolean
+  align?: string
+  color?: string
+  fill?: string
+  stroke?: string
+  strokeWidth?: number
+  extra?: Record<string, unknown>
 }
+
 export interface Series { name: string; values: number[] }
 export interface Chart { type: 'bar' | 'line' | 'pie' | string; title?: string; labels: string[]; series: Series[] }
+
 export interface SlideElement {
-  id: string; type: ElementType | string; placeholder?: string
-  x?: number; y?: number; w?: number; h?: number
-  shape?: string; style?: Style; chart?: Chart; text?: string; src?: string; alt?: string; table?: string[][]
+  id: string
+  type: ElementType | string
+  placeholder?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  shape?: string
+  icon?: string
+  radius?: number
+  shadow?: 'none' | 'soft' | 'lifted' | string
+  opacity?: number
+  rotation?: number
+  fit?: 'cover' | 'contain' | string
+  focus?: string
+  frame?: 'none' | 'rounded' | 'circle' | string
+  pinned?: boolean
+  style?: Style
+  chart?: Chart
+  text?: string
+  src?: string
+  alt?: string
+  table?: string[][]
+  extra?: Record<string, unknown>
 }
-export interface Master { name?: string; background?: string; elements: SlideElement[] }
-export interface Settings { size: SlideSize | string; theme: Theme; transition: Transition; masters: Record<string, Master> }
+
+export interface Master {
+  name?: string
+  background?: BackgroundValue
+  elements: SlideElement[]
+  extra?: Record<string, unknown>
+}
+
+export interface Settings {
+  design?: number
+  size: SlideSize | string
+  theme: Theme
+  transition: Transition
+  sections?: Section[]
+  layouts?: Record<string, LayoutDef>
+  masters: Record<string, Master>
+  extra?: Record<string, unknown>
+}
+
 export interface Slide {
-  id: string; layout: string; background?: string; hidden?: boolean; transition?: Transition
-  elements: SlideElement[]; notes: string
+  id: string
+  layout: string
+  variant?: string
+  section?: string
+  background?: BackgroundValue
+  hidden?: boolean
+  transition?: Transition
+  slots?: Record<string, unknown>
+  elements: SlideElement[]
+  notes: string
+  extra?: Record<string, unknown>
 }
+
 export interface Deck { settings: Settings; slides: Slide[] }
+
+export interface ResolvedRoles {
+  surface: string
+  onSurface: string
+  surfaceAlt: string
+  primary: string
+  secondary: string
+  emphasis: string
+  muted: string
+  chart: string[]
+}
+
+export interface ResolvedTheme {
+  name: string
+  roles: ResolvedRoles
+  variants: Record<string, ResolvedRoles>
+  type: {
+    heading: ScriptFont
+    body: ScriptFont
+    scale: Required<TypeScale>
+    lineHeight: Required<ScriptLineHeight>
+  }
+  motif: {
+    radius: number
+    shadow: string
+    imageFrame: string
+    card: string
+    background?: Background
+  }
+}
 
 export const MAX_SLIDES = 500
 
@@ -52,6 +260,12 @@ export function newId() {
   const bytes = new Uint8Array(5)
   crypto.getRandomValues(bytes)
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function effectiveBackground(bg?: BackgroundValue): Background | undefined {
+  if (!bg) return undefined
+  if (typeof bg === 'string') return bg ? { type: 'solid', color: bg } : undefined
+  return bg
 }
 
 export const defaultTheme = (): Theme => ({ name: 'Edzet', background: '#ffffff', text: '#1f2328', accent: '#0f766e', accent2: '#b45309' })
@@ -79,12 +293,21 @@ export function defaultSettings(size = '16:9'): Settings {
   return { size: s, theme: defaultTheme(), transition: { type: 'none', advance: 'click' }, masters: defaultMasters(s) }
 }
 
+const V2_LAYOUT_SET = new Set<string>(V2_LAYOUTS)
+
+export function isKnownLayout(name: string, masters?: Record<string, Master>, custom?: Record<string, LayoutDef>): boolean {
+  if (masters && name in masters) return true
+  if (custom && name in custom) return true
+  return V2_LAYOUT_SET.has(name)
+}
+
 /** Fills in missing settings and gives slides and elements unique IDs. */
 export function normalize(deck: Deck) {
   const s = deck.settings
   if (s.size !== '4:3') s.size = '16:9'
   const defaults = defaultSettings(s.size)
   s.theme ??= defaultTheme()
+  if (s.theme.roles) syncThemeV1(s.theme)
   s.theme.background ||= defaults.theme.background
   s.theme.text ||= defaults.theme.text
   s.theme.accent ||= defaults.theme.accent
@@ -98,7 +321,7 @@ export function normalize(deck: Deck) {
   for (const slide of deck.slides) {
     if (!slide.id || seen.has(slide.id)) slide.id = newId()
     seen.add(slide.id)
-    if (!s.masters[slide.layout]) slide.layout = 'title-content'
+    if (!isKnownLayout(slide.layout, s.masters, s.layouts)) slide.layout = 'title-content'
     slide.elements ??= []
     slide.notes ??= ''
     const ids = new Set<string>()
@@ -111,14 +334,20 @@ export function normalize(deck: Deck) {
 }
 
 export function newSlide(deck: Deck, layout: string): Slide {
-  let master = deck.settings.masters[layout]
-  if (!master) {
-    layout = 'title-content'
-    master = deck.settings.masters[layout]
+  const master = deck.settings.masters[layout]
+  if (master) {
+    return {
+      id: newId(), layout, notes: '',
+      elements: (master.elements ?? []).filter(el => el.placeholder).map(el => ({ id: el.placeholder!, type: 'text', placeholder: el.placeholder })),
+    }
   }
+  if (isKnownLayout(layout, deck.settings.masters, deck.settings.layouts)) {
+    return { id: newId(), layout, slots: {}, elements: [], notes: '' }
+  }
+  const fallback = deck.settings.masters['title-content']
   return {
-    id: newId(), layout, notes: '',
-    elements: (master?.elements ?? []).filter(el => el.placeholder).map(el => ({ id: el.placeholder!, type: 'text', placeholder: el.placeholder })),
+    id: newId(), layout: 'title-content', notes: '',
+    elements: (fallback?.elements ?? []).filter(el => el.placeholder).map(el => ({ id: el.placeholder!, type: 'text', placeholder: el.placeholder })),
   }
 }
 
@@ -169,9 +398,13 @@ function firstLine(text: string) {
 }
 
 export function slideTitle(slide: Slide) {
-  const title = slide.elements.find(el => el.placeholder === 'title')
+  const els = slide.elements ?? []
+  const title = els.find(el => el.placeholder === 'title')
   if (title) return firstLine(title.text ?? '')
-  const text = slide.elements.find(el => el.type === 'text' && (el.text ?? '').trim())
+  if (slide.slots && typeof slide.slots.title === 'string' && slide.slots.title.trim()) {
+    return firstLine(slide.slots.title)
+  }
+  const text = els.find(el => el.type === 'text' && (el.text ?? '').trim())
   return text ? firstLine(text.text ?? '') : ''
 }
 
@@ -265,6 +498,96 @@ export function setSize(deck: Deck, size: string) {
   deck.settings.size = next
 }
 
+// ---- Unknown-key preservation helpers ----
+
+const SETTINGS_KNOWN = new Set(['design', 'size', 'theme', 'transition', 'sections', 'layouts', 'masters'])
+const THEME_KNOWN = new Set(['name', 'background', 'text', 'accent', 'accent2', 'headingFont', 'bodyFont', 'source', 'colors', 'roles', 'variants', 'type', 'motif'])
+const MASTER_KNOWN = new Set(['name', 'background', 'elements'])
+const SLIDE_KNOWN = new Set(['id', 'layout', 'variant', 'section', 'background', 'hidden', 'transition', 'slots', 'elements', 'notes'])
+const ELEMENT_KNOWN = new Set(['id', 'type', 'placeholder', 'x', 'y', 'w', 'h', 'shape', 'icon', 'radius', 'shadow', 'opacity', 'rotation', 'fit', 'focus', 'frame', 'pinned', 'style', 'chart', 'text', 'src', 'alt', 'table'])
+const STYLE_KNOWN = new Set(['fontFamily', 'fontSize', 'bold', 'italic', 'align', 'color', 'fill', 'stroke', 'strokeWidth'])
+
+function extractExtra(raw: Record<string, unknown>, known: Set<string>): Record<string, unknown> | undefined {
+  let extra: Record<string, unknown> | undefined
+  for (const [k, v] of Object.entries(raw)) {
+    if (!known.has(k)) {
+      extra ??= {}
+      extra[k] = v
+      delete raw[k]
+    }
+  }
+  return extra
+}
+
+function hydrateStyle(raw: unknown): Style | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const obj = { ...(raw as Record<string, unknown>) }
+  const extra = extractExtra(obj, STYLE_KNOWN)
+  const st = obj as unknown as Style
+  if (extra) st.extra = extra
+  return st
+}
+
+function hydrateElement(raw: unknown): SlideElement {
+  const obj = { ...((raw ?? {}) as Record<string, unknown>) }
+  const extra = extractExtra(obj, ELEMENT_KNOWN)
+  if (obj.style) obj.style = hydrateStyle(obj.style)
+  const el = obj as unknown as SlideElement
+  if (extra) el.extra = extra
+  return el
+}
+
+function hydrateMaster(raw: unknown): Master {
+  const obj = { ...((raw ?? {}) as Record<string, unknown>) }
+  const extra = extractExtra(obj, MASTER_KNOWN)
+  if (Array.isArray(obj.elements)) obj.elements = obj.elements.map(hydrateElement)
+  const m = obj as unknown as Master
+  if (extra) m.extra = extra
+  return m
+}
+
+function hydrateTheme(raw: unknown): Theme {
+  const obj = { ...((raw ?? {}) as Record<string, unknown>) }
+  const extra = extractExtra(obj, THEME_KNOWN)
+  const t = obj as unknown as Theme
+  if (extra) t.extra = extra
+  return t
+}
+
+function hydrateSettings(raw: unknown): Settings {
+  const obj = { ...((raw ?? {}) as Record<string, unknown>) }
+  const extra = extractExtra(obj, SETTINGS_KNOWN)
+  if (obj.theme) obj.theme = hydrateTheme(obj.theme)
+  if (obj.masters && typeof obj.masters === 'object' && !Array.isArray(obj.masters)) {
+    const masters: Record<string, Master> = {}
+    for (const [k, v] of Object.entries(obj.masters as Record<string, unknown>)) {
+      masters[k] = hydrateMaster(v)
+    }
+    obj.masters = masters
+  }
+  const s = obj as unknown as Settings
+  if (extra) s.extra = extra
+  return s
+}
+
+function withExtra<T extends Record<string, unknown>>(obj: T, extra?: Record<string, unknown>): T {
+  if (!extra) return obj
+  const keys = Object.keys(extra).sort()
+  if (!keys.length) return obj
+  const out: Record<string, unknown> = { ...obj }
+  for (const k of keys) out[k] = extra[k]
+  return out as T
+}
+
+function sortedRecord(rec?: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!rec) return undefined
+  const keys = Object.keys(rec).sort()
+  if (!keys.length) return undefined
+  const out: Record<string, unknown> = {}
+  for (const k of keys) out[k] = rec[k]
+  return out
+}
+
 // ---- Markdown format ----
 
 const deckPrefix = '<!-- edzet:deck '
@@ -281,7 +604,7 @@ export function goJSON(value: unknown) {
   return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
 }
 
-function clean<T extends object>(entries: [string, unknown, boolean?][]): T {
+function clean<T extends Record<string, unknown>>(entries: [string, unknown, boolean?][]): T {
   const out: Record<string, unknown> = {}
   for (const [key, value, keep] of entries) {
     if (keep || !(value === undefined || value === null || value === '' || value === 0 || value === false ||
@@ -290,30 +613,103 @@ function clean<T extends object>(entries: [string, unknown, boolean?][]): T {
   return out as T
 }
 
-const styleJSON = (s?: Style) => s && clean<Style>([['fontFamily', s.fontFamily], ['fontSize', s.fontSize], ['bold', s.bold], ['italic', s.italic],
-  ['align', s.align], ['color', s.color], ['fill', s.fill], ['stroke', s.stroke], ['strokeWidth', s.strokeWidth]])
-const chartJSON = (c?: Chart) => c && clean<Chart>([['type', c.type ?? '', true], ['title', c.title], ['labels', c.labels ?? null, true],
-  ['series', (c.series ?? null)?.map(s => ({ name: s.name ?? '', values: s.values ?? null })) ?? null, true]])
-const transitionJSON = (t?: Transition) => t && clean<Transition>([['type', t.type ?? '', true], ['durationMs', t.durationMs], ['advance', t.advance], ['delaySeconds', t.delaySeconds]])
+const styleJSON = (s?: Style) => s && withExtra(clean([
+  ['fontFamily', s.fontFamily], ['fontSize', s.fontSize], ['bold', s.bold], ['italic', s.italic],
+  ['align', s.align], ['color', s.color], ['fill', s.fill], ['stroke', s.stroke], ['strokeWidth', s.strokeWidth],
+]), s.extra)
+
+const chartJSON = (c?: Chart) => c && clean([
+  ['type', c.type ?? '', true], ['title', c.title], ['labels', c.labels ?? null, true],
+  ['series', (c.series ?? null)?.map(s => ({ name: s.name ?? '', values: s.values ?? null })) ?? null, true],
+])
+
+const transitionJSON = (t?: Transition) => t && clean([
+  ['type', t.type ?? '', true], ['durationMs', t.durationMs], ['advance', t.advance], ['delaySeconds', t.delaySeconds],
+])
+
+const scrimJSON = (s?: Scrim) => s && clean([['color', s.color ?? '', true], ['opacity', s.opacity ?? 0, true]])
+
+const backgroundJSON = (bg?: BackgroundValue): unknown => {
+  if (!bg) return undefined
+  if (typeof bg === 'string') return bg
+  return clean([
+    ['type', bg.type ?? '', true], ['color', bg.color], ['angle', bg.angle], ['stops', bg.stops],
+    ['src', bg.src], ['fit', bg.fit], ['focus', bg.focus], ['scrim', scrimJSON(bg.scrim)],
+  ])
+}
+
+const rolesJSON = (r?: ThemeRoles) => r && clean([
+  ['surface', r.surface], ['onSurface', r.onSurface], ['surfaceAlt', r.surfaceAlt],
+  ['primary', r.primary], ['secondary', r.secondary], ['emphasis', r.emphasis],
+  ['muted', r.muted], ['chart', r.chart],
+])
+
+const scriptFontJSON = (sf?: ScriptFont) => sf && clean([['latin', sf.latin], ['thaana', sf.thaana]])
+const typeScaleJSON = (ts?: TypeScale) => ts && clean([
+  ['display', ts.display], ['h1', ts.h1], ['h2', ts.h2], ['body', ts.body], ['caption', ts.caption],
+])
+const lineHeightJSON = (lh?: ScriptLineHeight) => lh && clean([['latin', lh.latin], ['thaana', lh.thaana]])
+
+const themeTypeJSON = (tt?: ThemeType) => tt && clean([
+  ['heading', scriptFontJSON(tt.heading)], ['body', scriptFontJSON(tt.body)],
+  ['scale', typeScaleJSON(tt.scale)], ['lineHeight', lineHeightJSON(tt.lineHeight)],
+])
+
+const themeMotifJSON = (m?: ThemeMotif) => m && clean([
+  ['radius', m.radius], ['shadow', m.shadow], ['imageFrame', m.imageFrame],
+  ['card', m.card], ['background', backgroundJSON(m.background)],
+])
+
+function themeJSON(t: Theme) {
+  let variants: Record<string, unknown> | undefined
+  if (t.variants && Object.keys(t.variants).length) {
+    variants = {}
+    for (const k of Object.keys(t.variants).sort()) {
+      variants[k] = rolesJSON(t.variants[k])
+    }
+  }
+  return withExtra(clean([
+    ['name', t.name], ['background', t.background ?? '', true], ['text', t.text ?? '', true], ['accent', t.accent ?? '', true],
+    ['accent2', t.accent2], ['headingFont', t.headingFont], ['bodyFont', t.bodyFont],
+    ['source', t.source], ['colors', sortedRecord(t.colors)], ['roles', rolesJSON(t.roles)],
+    ['variants', variants], ['type', themeTypeJSON(t.type)], ['motif', themeMotifJSON(t.motif)],
+  ]), t.extra)
+}
+
+function sectionJSON(s: Section) {
+  return clean([['id', s.id ?? '', true], ['title', s.title ?? '', true], ['variant', s.variant]])
+}
 
 function elementJSON(el: SlideElement, header: boolean) {
-  return clean<SlideElement>([['id', el.id ?? '', true], ['type', el.type ?? '', true], ['placeholder', el.placeholder],
-    ['x', el.x], ['y', el.y], ['w', el.w], ['h', el.h], ['shape', el.shape], ['style', styleJSON(el.style)], ['chart', chartJSON(el.chart)],
-    ...(header ? [] : [['text', el.text], ['src', el.src], ['alt', el.alt], ['table', el.table]] as [string, unknown][])])
+  return withExtra(clean([
+    ['id', el.id ?? '', true], ['type', el.type ?? '', true], ['placeholder', el.placeholder],
+    ['x', el.x], ['y', el.y], ['w', el.w], ['h', el.h],
+    ['shape', el.shape], ['icon', el.icon], ['radius', el.radius], ['shadow', el.shadow],
+    ['opacity', el.opacity], ['rotation', el.rotation], ['fit', el.fit], ['focus', el.focus],
+    ['frame', el.frame], ['pinned', el.pinned],
+    ['style', styleJSON(el.style)], ['chart', chartJSON(el.chart)],
+    ...(header ? [] : [['text', el.text], ['src', el.src], ['alt', el.alt], ['table', el.table]] as [string, unknown][]),
+  ]), el.extra)
 }
 
 function settingsJSON(s: Settings) {
   const masters: Record<string, unknown> = {}
   for (const name of Object.keys(s.masters ?? {}).sort()) {
     const m = s.masters[name]
-    masters[name] = clean([['name', m.name], ['background', m.background], ['elements', (m.elements ?? null)?.map(el => elementJSON(el, false)) ?? null, true]])
+    masters[name] = withExtra(clean([
+      ['name', m.name], ['background', backgroundJSON(m.background)],
+      ['elements', (m.elements ?? null)?.map(el => elementJSON(el, false)) ?? null, true],
+    ]), m.extra)
   }
-  const t = s.theme
-  return clean([['size', s.size ?? '', true],
-    ['theme', clean([['name', t.name], ['background', t.background ?? '', true], ['text', t.text ?? '', true], ['accent', t.accent ?? '', true],
-      ['accent2', t.accent2], ['headingFont', t.headingFont], ['bodyFont', t.bodyFont]]), true],
+  return withExtra(clean([
+    ['design', s.design],
+    ['size', s.size ?? '', true],
+    ['theme', themeJSON(s.theme), true],
     ['transition', transitionJSON(s.transition), true],
-    ['masters', Object.keys(masters).length ? masters : undefined]])
+    ['sections', s.sections?.length ? s.sections.map(sectionJSON) : undefined],
+    ['layouts', sortedRecord(s.layouts)],
+    ['masters', Object.keys(masters).length ? masters : undefined],
+  ]), s.extra)
 }
 
 export function isDeckBody(body: string) { return body.startsWith(deckPrefix) }
@@ -325,7 +721,7 @@ export function splitBody(body: string): { settings: Settings; slides: string } 
   const rest = newline < 0 ? '' : body.slice(newline + 1)
   line = line.replace(/\r$/, '')
   if (line.endsWith(commentEnd)) line = line.slice(0, -commentEnd.length)
-  const settings = JSON.parse(line.slice(deckPrefix.length)) as Settings
+  const settings = hydrateSettings(JSON.parse(line.slice(deckPrefix.length)))
   return { settings, slides: rest.replace(/^[\r\n]+/, '') }
 }
 
@@ -442,22 +838,28 @@ function parseSlide(lines: string[]): Slide {
     const line = lines[i]
     if (line.startsWith(slidePrefix)) {
       finish()
-      const meta = decodeComment<Partial<Slide>>(line, slidePrefix)
+      const raw = decodeComment<Record<string, unknown>>(line, slidePrefix)
+      const extra = extractExtra(raw, SLIDE_KNOWN)
+      const meta = raw as Partial<Slide>
       slide.id = meta.id ?? ''
       slide.layout = meta.layout ?? ''
+      if (meta.variant) slide.variant = meta.variant
+      if (meta.section) slide.section = meta.section
       if (meta.background) slide.background = meta.background
       if (meta.hidden) slide.hidden = true
       if (meta.transition) slide.transition = meta.transition
+      if (meta.slots) slide.slots = meta.slots
+      if (extra) slide.extra = extra
     } else if (line.startsWith(elPrefix)) {
       finish()
-      current = decodeComment<SlideElement>(line, elPrefix)
+      current = hydrateElement(decodeComment<Record<string, unknown>>(line, elPrefix))
     } else if (line.startsWith(notesOpen)) {
       finish()
       const notes: string[] = []
       let first = line.slice(notesOpen.length)
       const closed = trimRightSpace(first).endsWith('-->')
       if (closed) first = trimRightSpace(first).slice(0, -3)
-      if (first.trim()) notes.push(first.trim())
+      if (first.trim()) notes.push(unescapeLine(first.trim()))
       while (!closed && i + 1 < lines.length) {
         i++
         if (trimRightSpace(lines[i]) === '-->') break
@@ -518,8 +920,13 @@ export function serialize(deck: Deck) {
   const parts: string[] = []
   deck.slides.forEach((slide, i) => {
     if (i > 0) parts.push('\n---\n\n')
-    const meta = clean([['id', slide.id ?? '', true], ['layout', slide.layout ?? '', true], ['background', slide.background],
-      ['hidden', slide.hidden], ['transition', transitionJSON(slide.transition)]])
+    const meta = withExtra(clean([
+      ['id', slide.id ?? '', true], ['layout', slide.layout ?? '', true],
+      ['variant', slide.variant], ['section', slide.section],
+      ['background', backgroundJSON(slide.background)],
+      ['hidden', slide.hidden], ['transition', transitionJSON(slide.transition)],
+      ['slots', sortedRecord(slide.slots)],
+    ]), slide.extra)
     parts.push(slidePrefix + goJSON(meta) + commentEnd + '\n')
     for (const el of slide.elements) {
       parts.push('\n' + elPrefix + goJSON(elementJSON(el, true)) + commentEnd + '\n')
@@ -532,12 +939,448 @@ export function serialize(deck: Deck) {
   return joinBody(deck.settings, parts.join(''))
 }
 
+// ---- Theme v2 resolution & SafePaint ----
+
+export function normalizeHex(s: string | undefined): string | null {
+  if (!s) return null
+  let v = s.trim()
+  if (v.startsWith('#')) v = v.slice(1)
+  if (v.length === 3) v = v[0] + v[0] + v[1] + v[1] + v[2] + v[2]
+  if (v.length !== 6 || !/^[0-9a-f]{6}$/i.test(v)) return null
+  return '#' + v.toLowerCase()
+}
+
+function parseRGB(hex: string): [number, number, number] | null {
+  const norm = normalizeHex(hex)
+  if (!norm) return null
+  const n = parseInt(norm.slice(1), 16)
+  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]
+}
+
+function formatRGB(r: number, g: number, b: number): string {
+  const h = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')
+  return `#${h(r)}${h(g)}${h(b)}`
+}
+
+export function blendHex(a: string, b: string, t: number): string {
+  const rgbA = parseRGB(a)
+  const rgbB = parseRGB(b)
+  if (!rgbA || !rgbB) return a
+  return formatRGB(
+    rgbA[0] * (1 - t) + rgbB[0] * t,
+    rgbA[1] * (1 - t) + rgbB[1] * t,
+    rgbA[2] * (1 - t) + rgbB[2] * t,
+  )
+}
+
+function lightenHex(hex: string, amount: number): string {
+  return blendHex(hex, '#ffffff', amount)
+}
+
+function relativeLuminance(hex: string): number {
+  const rgb = parseRGB(hex)
+  if (!rgb) return 0.5
+  const lin = (c: number) => {
+    const v = c / 255
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+  }
+  return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+}
+
+/** WCAG 2.1 contrast ratio between two hex colors (1..21). */
+export function contrastRatio(fg: string, bg: string): number {
+  let l1 = relativeLuminance(fg)
+  let l2 = relativeLuminance(bg)
+  if (l1 < l2) [l1, l2] = [l2, l1]
+  return (l1 + 0.05) / (l2 + 0.05)
+}
+
+function resolveToken(t: Theme, raw: string | undefined, fallback: string): string {
+  const v = (raw ?? '').trim()
+  if (!v) return fallback
+  const hex = normalizeHex(v)
+  if (hex) return hex
+  if (t.colors && v in t.colors) {
+    const c = normalizeHex(t.colors[v])
+    if (c) return c
+  }
+  return fallback
+}
+
+function resolveBaseRoles(t: Theme): ResolvedRoles {
+  const bg = resolveToken(t, t.background, '#ffffff')
+  const txt = resolveToken(t, t.text, '#1f2328')
+  const acc = resolveToken(t, t.accent, '#0f766e')
+  let acc2 = resolveToken(t, t.accent2, '#b45309')
+  if (!t.accent2) acc2 = acc
+
+  const r: ResolvedRoles = {
+    surface: bg, onSurface: txt, surfaceAlt: '', primary: acc, secondary: acc2, emphasis: acc2, muted: '', chart: [],
+  }
+  if (t.roles) {
+    r.surface = resolveToken(t, t.roles.surface, r.surface)
+    r.onSurface = resolveToken(t, t.roles.onSurface, r.onSurface)
+    r.primary = resolveToken(t, t.roles.primary, r.primary)
+    r.secondary = resolveToken(t, t.roles.secondary, r.secondary)
+    r.emphasis = resolveToken(t, t.roles.emphasis, r.secondary)
+    if (t.roles.surfaceAlt) r.surfaceAlt = resolveToken(t, t.roles.surfaceAlt, '')
+    if (t.roles.muted) r.muted = resolveToken(t, t.roles.muted, '')
+    for (const c of t.roles.chart ?? []) {
+      const hex = resolveToken(t, c, '')
+      if (hex) r.chart.push(hex)
+    }
+  }
+  if (!r.surfaceAlt) r.surfaceAlt = blendHex(r.surface, r.onSurface, 0.08)
+  if (!r.muted) r.muted = blendHex(r.onSurface, r.surface, 0.42)
+  if (!r.chart.length) r.chart = [r.primary, r.secondary, '#2563eb', '#7c3aed', '#059669', '#dc2626']
+  return r
+}
+
+function applyRoleOverrides(t: Theme, base: ResolvedRoles, ov: ThemeRoles): ResolvedRoles {
+  const out: ResolvedRoles = { ...base, chart: [...base.chart] }
+  if (ov.surface) out.surface = resolveToken(t, ov.surface, out.surface)
+  if (ov.onSurface) out.onSurface = resolveToken(t, ov.onSurface, out.onSurface)
+  if (ov.surfaceAlt) out.surfaceAlt = resolveToken(t, ov.surfaceAlt, out.surfaceAlt)
+  if (ov.primary) out.primary = resolveToken(t, ov.primary, out.primary)
+  if (ov.secondary) out.secondary = resolveToken(t, ov.secondary, out.secondary)
+  if (ov.emphasis) out.emphasis = resolveToken(t, ov.emphasis, out.emphasis)
+  if (ov.muted) out.muted = resolveToken(t, ov.muted, out.muted)
+  if (ov.chart?.length) {
+    out.chart = []
+    for (const c of ov.chart) {
+      const hex = resolveToken(t, c, '')
+      if (hex) out.chart.push(hex)
+    }
+  }
+  return out
+}
+
+function deriveDarkVariant(base: ResolvedRoles): ResolvedRoles {
+  return {
+    surface: '#0f172a',
+    onSurface: '#f8fafc',
+    surfaceAlt: '#1e293b',
+    primary: lightenHex(base.primary, 0.35),
+    secondary: lightenHex(base.secondary, 0.35),
+    emphasis: lightenHex(base.emphasis, 0.35),
+    muted: '#94a3b8',
+    chart: [...base.chart],
+  }
+}
+
+function deriveAccentVariant(base: ResolvedRoles): ResolvedRoles {
+  const onAcc = relativeLuminance(base.primary) > 0.45 ? '#0f172a' : '#ffffff'
+  return {
+    surface: base.primary,
+    onSurface: onAcc,
+    surfaceAlt: blendHex(base.primary, onAcc, 0.14),
+    primary: onAcc,
+    secondary: base.secondary,
+    emphasis: base.secondary,
+    muted: blendHex(onAcc, base.primary, 0.3),
+    chart: [...base.chart],
+  }
+}
+
+export function resolveTheme(t: Theme): ResolvedTheme {
+  const base = resolveBaseRoles(t)
+  const variants: Record<string, ResolvedRoles> = {
+    default: base,
+    dark: deriveDarkVariant(base),
+    accent: deriveAccentVariant(base),
+  }
+  if (t.variants) {
+    for (const [name, ov] of Object.entries(t.variants)) {
+      variants[name] = applyRoleOverrides(t, base, ov)
+    }
+  }
+
+  const tt: ResolvedTheme['type'] = {
+    heading: { latin: t.headingFont },
+    body: { latin: t.bodyFont },
+    scale: { display: 56, h1: 40, h2: 28, body: 22, caption: 15 },
+    lineHeight: { latin: 1.35, thaana: 1.65 },
+  }
+  if (t.type) {
+    if (t.type.heading?.latin) tt.heading.latin = t.type.heading.latin
+    if (t.type.heading?.thaana) tt.heading.thaana = t.type.heading.thaana
+    if (t.type.body?.latin) tt.body.latin = t.type.body.latin
+    if (t.type.body?.thaana) tt.body.thaana = t.type.body.thaana
+    if (t.type.scale) {
+      if (t.type.scale.display && t.type.scale.display > 0) tt.scale.display = t.type.scale.display
+      if (t.type.scale.h1 && t.type.scale.h1 > 0) tt.scale.h1 = t.type.scale.h1
+      if (t.type.scale.h2 && t.type.scale.h2 > 0) tt.scale.h2 = t.type.scale.h2
+      if (t.type.scale.body && t.type.scale.body > 0) tt.scale.body = t.type.scale.body
+      if (t.type.scale.caption && t.type.scale.caption > 0) tt.scale.caption = t.type.scale.caption
+    }
+    if (t.type.lineHeight) {
+      if (t.type.lineHeight.latin && t.type.lineHeight.latin > 0) tt.lineHeight.latin = t.type.lineHeight.latin
+      if (t.type.lineHeight.thaana && t.type.lineHeight.thaana > 0) tt.lineHeight.thaana = t.type.lineHeight.thaana
+    }
+  }
+
+  const motif: ResolvedTheme['motif'] = {
+    radius: 12, shadow: 'soft', imageFrame: 'rounded', card: 'tint',
+  }
+  if (t.motif) {
+    if (t.motif.radius && t.motif.radius > 0) motif.radius = t.motif.radius
+    if (t.motif.shadow) motif.shadow = t.motif.shadow
+    if (t.motif.imageFrame) motif.imageFrame = t.motif.imageFrame
+    if (t.motif.card) motif.card = t.motif.card
+    if (t.motif.background) motif.background = t.motif.background
+  }
+
+  return { name: t.name ?? '', roles: base, variants, type: tt, motif }
+}
+
+export function resolveVariant(t: Theme, variant = ''): ResolvedRoles {
+  const rt = resolveTheme(t)
+  if (!variant || variant === 'default') return rt.roles
+  return rt.variants[variant] ?? rt.roles
+}
+
+export function resolveSlideVariant(deck: Deck, slide: Slide): ResolvedRoles {
+  let variant = slide.variant ?? ''
+  if (!variant && slide.section && deck.settings.sections) {
+    const sec = deck.settings.sections.find(s => s.id === slide.section && s.variant)
+    if (sec?.variant) variant = sec.variant
+  }
+  return resolveVariant(deck.settings.theme, variant)
+}
+
+export function resolveColor(t: Theme, roles: ResolvedRoles, value: string | undefined, fallback: string): string {
+  const v = (value ?? '').trim()
+  if (!v) return fallback
+  const hex = normalizeHex(v)
+  if (hex) return hex
+  switch (v.toLowerCase()) {
+    case 'surface': return roles.surface
+    case 'onsurface': case 'on-surface': case 'text': return roles.onSurface
+    case 'surfacealt': case 'surface-alt': return roles.surfaceAlt
+    case 'primary': case 'accent': return roles.primary
+    case 'secondary': case 'accent2': return roles.secondary
+    case 'emphasis': return roles.emphasis
+    case 'muted': return roles.muted
+  }
+  if (t.colors && v in t.colors) {
+    const c = normalizeHex(t.colors[v])
+    if (c) return c
+  }
+  return fallback
+}
+
+export function syncThemeV1(t: Theme): void {
+  const r = resolveVariant(t, '')
+  if (r.surface) t.background = r.surface
+  if (r.onSurface) t.text = r.onSurface
+  if (r.primary) t.accent = r.primary
+  if (r.secondary) t.accent2 = r.secondary
+  if (t.type) {
+    if (t.type.heading?.latin && !t.headingFont) t.headingFont = t.type.heading.latin
+    if (t.type.body?.latin && !t.bodyFont) t.bodyFont = t.type.body.latin
+  }
+}
+
+// --- SafePaint validation ---
+
+const ICON_NAME_RE = /^[a-z0-9-]+$/
+const ROLE_NAMES = new Set([
+  'surface', 'onsurface', 'on-surface', 'text', 'surfacealt', 'surface-alt',
+  'primary', 'accent', 'secondary', 'accent2', 'emphasis', 'muted',
+])
+
+export function validateIconName(name: string): string | null {
+  if (!ICON_NAME_RE.test(name)) return `invalid icon name "${name}": must match ^[a-z0-9-]+$`
+  return null
+}
+
+function cleanPosixPath(p: string): string {
+  const parts = p.replaceAll('\\', '/').split('/')
+  const stack: string[] = []
+  const abs = p.startsWith('/')
+  for (const part of parts) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (stack.length && stack[stack.length - 1] !== '..') stack.pop()
+      else if (!abs) stack.push('..')
+    } else stack.push(part)
+  }
+  return (abs ? '/' : '') + stack.join('/')
+}
+
+export function validateAssetPath(src: string): string | null {
+  const s = src.trim()
+  if (!s) return null
+  const lower = s.toLowerCase()
+  if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('data:') || lower.startsWith('javascript:')) {
+    return `remote or inline URL not allowed in asset path: "${src}"`
+  }
+  const clean = cleanPosixPath(s)
+  if (clean.startsWith('/') || clean.startsWith('..') || clean.includes('/../')) {
+    return `path traversal not allowed in asset path: "${src}"`
+  }
+  if (!clean.startsWith('assets/')) {
+    return `asset path must live under assets/: "${src}"`
+  }
+  return null
+}
+
+export function validateColor(t: Theme, value: string): string | null {
+  const v = value.trim()
+  if (!v) return null
+  if (/[;{}()<>]/.test(v)) return `raw CSS not allowed in color: "${value}"`
+  if (normalizeHex(v)) return null
+  if (ROLE_NAMES.has(v.toLowerCase())) return null
+  if (t.colors && v in t.colors) return null
+  return `unknown color or role "${value}"`
+}
+
+export function validateBackground(t: Theme, bg?: Background): string | null {
+  if (!bg) return null
+  switch (bg.type) {
+    case '':
+    case 'solid':
+      return bg.color ? validateColor(t, bg.color) : null
+    case 'gradient':
+      if (!bg.stops || bg.stops.length < 2) return 'gradient background requires at least 2 stops'
+      if (bg.angle !== undefined && !Number.isFinite(bg.angle)) return 'gradient angle must be finite'
+      for (const stop of bg.stops) {
+        const err = validateColor(t, stop)
+        if (err) return `gradient stop: ${err}`
+      }
+      return null
+    case 'image': {
+      if (bg.src) {
+        const err = validateAssetPath(bg.src)
+        if (err) return err
+      }
+      if (bg.scrim) {
+        if (!Number.isFinite(bg.scrim.opacity) || bg.scrim.opacity < 0 || bg.scrim.opacity > 1) {
+          return `scrim opacity ${bg.scrim.opacity} must be in [0, 1]`
+        }
+        const err = validateColor(t, bg.scrim.color)
+        if (err) return `scrim color: ${err}`
+      }
+      return null
+    }
+    default:
+      return `unsupported background type "${bg.type}"`
+  }
+}
+
+export function validateDeckPaint(deck: Deck): string[] {
+  const errs: string[] = []
+  const t = deck.settings.theme
+  if (t.motif?.background) {
+    const err = validateBackground(t, t.motif.background)
+    if (err) errs.push(err)
+  }
+  deck.slides.forEach((s, i) => {
+    const bg = effectiveBackground(s.background)
+    if (bg) {
+      const err = validateBackground(t, bg)
+      if (err) errs.push(`slide ${i + 1} (${s.id}): ${err}`)
+    }
+    for (const el of s.elements) {
+      if (el.type === 'icon' && el.icon) {
+        const err = validateIconName(el.icon)
+        if (err) errs.push(`slide ${i + 1} element ${el.id}: ${err}`)
+      }
+      if ((el.type === 'image' || el.type === 'audio' || el.type === 'video') && el.src) {
+        const err = validateAssetPath(el.src)
+        if (err) errs.push(`slide ${i + 1} element ${el.id}: ${err}`)
+      }
+    }
+  })
+  return errs
+}
+
+export function builtInCoreThemes(): Theme[] {
+  return [
+    {
+      name: 'Edzet', background: '#ffffff', text: '#1f2328', accent: '#0f766e', accent2: '#b45309',
+      source: 'builtin:edzet',
+      colors: { paper: '#ffffff', ink: '#1f2328', mist: '#f1f5f9', teal: '#0f766e', amber: '#b45309', slate: '#64748b' },
+      roles: {
+        surface: 'paper', onSurface: 'ink', surfaceAlt: 'mist',
+        primary: 'teal', secondary: 'amber', emphasis: 'amber', muted: 'slate',
+        chart: ['#0f766e', '#b45309', '#2563eb', '#7c3aed', '#059669', '#dc2626'],
+      },
+      type: { scale: { display: 56, h1: 40, h2: 28, body: 22, caption: 15 }, lineHeight: { latin: 1.35, thaana: 1.65 } },
+      motif: { radius: 12, shadow: 'soft', imageFrame: 'rounded', card: 'tint' },
+    },
+    {
+      name: 'Atoll Slate', background: '#f8fafc', text: '#0f172a', accent: '#0284c7', accent2: '#0f766e',
+      source: 'builtin:atoll-slate',
+      colors: { paper: '#f8fafc', ink: '#0f172a', mist: '#e2e8f0', ocean: '#0284c7', lagoon: '#0f766e', slate: '#475569' },
+      roles: {
+        surface: 'paper', onSurface: 'ink', surfaceAlt: 'mist',
+        primary: 'ocean', secondary: 'lagoon', emphasis: 'ocean', muted: 'slate',
+        chart: ['#0284c7', '#0f766e', '#6366f1', '#f59e0b', '#10b981', '#ef4444'],
+      },
+      type: { scale: { display: 58, h1: 40, h2: 28, body: 22, caption: 15 }, lineHeight: { latin: 1.35, thaana: 1.65 } },
+      motif: { radius: 14, shadow: 'soft', imageFrame: 'rounded', card: 'tint' },
+    },
+    {
+      name: 'Coral Paper', background: '#fffbf5', text: '#1c1917', accent: '#c2410c', accent2: '#0f766e',
+      source: 'builtin:coral-paper',
+      colors: { sand: '#fffbf5', charcoal: '#1c1917', stone: '#f5efe6', coral: '#c2410c', sea: '#0f766e', warmgray: '#57534e' },
+      roles: {
+        surface: 'sand', onSurface: 'charcoal', surfaceAlt: 'stone',
+        primary: 'coral', secondary: 'sea', emphasis: 'coral', muted: 'warmgray',
+        chart: ['#c2410c', '#0f766e', '#d97706', '#2563eb', '#7c3aed', '#16a34a'],
+      },
+      type: { scale: { display: 56, h1: 40, h2: 28, body: 22, caption: 15 }, lineHeight: { latin: 1.38, thaana: 1.65 } },
+      motif: { radius: 10, shadow: 'none', imageFrame: 'rounded', card: 'outline' },
+    },
+    {
+      name: 'Midnight Lagoon', background: '#0b1220', text: '#f1f5f9', accent: '#2dd4bf', accent2: '#fbbf24',
+      source: 'builtin:midnight-lagoon',
+      colors: { night: '#0b1220', snow: '#f1f5f9', deep: '#162033', aqua: '#2dd4bf', gold: '#fbbf24', silver: '#94a3b8' },
+      roles: {
+        surface: 'night', onSurface: 'snow', surfaceAlt: 'deep',
+        primary: 'aqua', secondary: 'gold', emphasis: 'gold', muted: 'silver',
+        chart: ['#2dd4bf', '#fbbf24', '#60a5fa', '#c084fc', '#34d399', '#fb7185'],
+      },
+      type: { scale: { display: 58, h1: 42, h2: 28, body: 22, caption: 15 }, lineHeight: { latin: 1.35, thaana: 1.65 } },
+      motif: { radius: 14, shadow: 'lifted', imageFrame: 'rounded', card: 'tint' },
+    },
+  ]
+}
+
+function fnv1a32(str: string): number {
+  const bytes = new TextEncoder().encode(str)
+  let h = 0x811c9dc5
+  for (const b of bytes) {
+    h ^= b
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h >>> 0
+}
+
+export function pickThemeForTitle(title: string, available?: Theme[]): Theme {
+  const list = available?.length ? available : builtInCoreThemes()
+  const candidates = list.filter(t => (t.name ?? '').toLowerCase() !== 'edzet')
+  if (!candidates.length) return list[0]
+  const h = fnv1a32(title.trim().toLowerCase())
+  return candidates[h % candidates.length]
+}
+
 // ---- text ----
 
 export interface Run { text: string; bold?: boolean; italic?: boolean }
 export interface Paragraph { heading: number; list: '' | 'bullet' | 'number'; level: number; runs: Run[]; number?: number }
 
 const RTL_LETTER = /[֐-׿؀-ۿݐ-ݿހ-޿ࢠ-ࣿיִ-﷿ﹰ-﻿]/u
+const THAANA_RE = /[\u0780-\u07BF]/
+
+export function hasThaana(text: string): boolean {
+  return THAANA_RE.test(text)
+}
+
+export function paragraphPlain(p: Paragraph): string {
+  return p.runs.map(r => r.text).join('')
+}
 
 export function isRTL(text: string) {
   for (const ch of text) {

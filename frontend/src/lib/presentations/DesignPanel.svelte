@@ -1,0 +1,534 @@
+<script lang="ts">
+  import { BookmarkPlus, Image as ImageIcon, LayoutTemplate, Palette, PaintBucket, Search, SlidersHorizontal } from '@lucide/svelte'
+  import { onMount } from 'svelte'
+  import { errorMessage } from '../api/errors'
+  import {
+    listDeckDesigns, listMedia, pickMedia, saveUserDeckDesign,
+    type DeckDesignRegistry, type DeckThemeEntry,
+  } from '../api/presentations'
+  import Modal from '../components/Modal.svelte'
+  import Popover from '../components/Popover.svelte'
+  import { encodeMediaPath } from '../media'
+  import {
+    LAYOUTS, LAYOUT_LABELS, effectiveBackground, resolveTheme,
+    type Background, type Deck, type LayoutDef, type Slide, type Theme,
+  } from './deck'
+  import type { DeckEditor } from './editor.svelte'
+  import { builtInLayouts } from './layout'
+
+  let {
+    editor,
+    disabled = false,
+    onreport,
+    onopentheme,
+    onlayout,
+  }: {
+    editor: DeckEditor
+    disabled?: boolean
+    onreport: (message: string, failed?: boolean) => void
+    onopentheme: () => void
+    onlayout: (layoutId: string) => void
+  } = $props()
+
+  const deck = $derived(editor.deck)
+  const slide = $derived(editor.slide)
+  const resolved = $derived(resolveTheme(deck.settings.theme))
+
+  // ---------- catalog ----------
+
+  let catalog = $state<DeckDesignRegistry>({ themes: [], layouts: [], starters: [] })
+  let themeSearch = $state('')
+
+  async function refreshCatalog() {
+    catalog = await listDeckDesigns('')
+  }
+
+  onMount(() => { void refreshCatalog() })
+
+  const filteredThemes = $derived.by(() => {
+    const q = themeSearch.trim().toLowerCase()
+    if (!q) return catalog.themes
+    return catalog.themes.filter(t =>
+      t.name.toLowerCase().includes(q)
+      || t.sourceLabel.toLowerCase().includes(q)
+      || (t.description ?? '').toLowerCase().includes(q),
+    )
+  })
+
+  function sourceWord(source: string): string {
+    switch (source) {
+      case 'core': return 'Core'
+      case 'plugin': return 'Plugin'
+      case 'user': return 'Saved'
+      case 'vault': return 'Vault'
+      default: return source || 'Core'
+    }
+  }
+
+  function themePreview(theme: Theme) {
+    const rt = resolveTheme(theme)
+    return {
+      surface: rt.roles.surface,
+      onSurface: rt.roles.onSurface,
+      primary: rt.roles.primary,
+      secondary: rt.roles.secondary,
+      emphasis: rt.roles.emphasis,
+    }
+  }
+
+  function applyThemeEntry(entry: DeckThemeEntry, close: () => void) {
+    editor.applyTheme(entry.theme)
+    onreport(`Applied theme ${entry.name}.`)
+    close()
+  }
+
+  // ---------- save theme modal ----------
+
+  let saveOpen = $state(false)
+  let saveName = $state('')
+  let saveBusy = $state(false)
+
+  function openSaveTheme() {
+    saveName = deck.settings.theme.name ? `${deck.settings.theme.name} Copy` : 'My Theme'
+    saveOpen = true
+  }
+
+  async function submitSaveTheme(event: SubmitEvent) {
+    event.preventDefault()
+    const name = saveName.trim()
+    if (!name || saveBusy) return
+    saveBusy = true
+    try {
+      const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-theme'
+      const pack = {
+        ...JSON.parse(JSON.stringify(deck.settings.theme)),
+        name,
+      }
+      await saveUserDeckDesign('themes', stem, JSON.stringify(pack, null, 2))
+      await refreshCatalog()
+      saveOpen = false
+      onreport(`Saved theme "${name}".`)
+    } catch (cause) {
+      onreport(errorMessage(cause), true)
+    } finally {
+      saveBusy = false
+    }
+  }
+
+  // ---------- variants ----------
+
+  const variantOptions = $derived.by(() => {
+    const base = [
+      { id: 'default', label: 'Light' },
+      { id: 'dark', label: 'Dark' },
+      { id: 'accent', label: 'Accent' },
+    ]
+    const known = new Set(['default', 'light', 'dark', 'accent'])
+    const extraKeys = Object.keys(deck.settings.theme.variants ?? {}).filter(k => !known.has(k))
+    return [
+      ...base,
+      ...extraKeys.map(k => ({ id: k, label: k.charAt(0).toUpperCase() + k.slice(1) })),
+    ]
+  })
+
+  const activeVariant = $derived.by(() => {
+    if (!slide) return 'default'
+    if (slide.variant) return slide.variant
+    if (slide.section) {
+      const sec = deck.settings.sections?.find(s => s.id === slide.section)
+      if (sec?.variant) return sec.variant
+    }
+    return 'default'
+  })
+
+  // ---------- slide background ----------
+
+  const roleChoices = ['surface', 'surfaceAlt', 'primary', 'secondary', 'emphasis'] as const
+  const activeBg = $derived<Background | undefined>(effectiveBackground(slide?.background))
+  const bgMode = $derived<'theme' | 'solid' | 'gradient' | 'image'>(
+    !activeBg ? 'theme'
+      : activeBg.type === 'gradient' ? 'gradient'
+        : activeBg.type === 'image' ? 'image'
+          : 'solid',
+  )
+
+  let bgMedia = $state<{ path: string; name: string }[]>([])
+  let bgMediaLoading = $state(false)
+
+  async function loadBgMedia() {
+    bgMediaLoading = true
+    try {
+      bgMedia = (await listMedia('image')).map(m => ({ path: m.path, name: m.name }))
+    } catch (cause) {
+      onreport(errorMessage(cause), true)
+    } finally {
+      bgMediaLoading = false
+    }
+  }
+
+  function setBgMode(mode: 'theme' | 'solid' | 'gradient' | 'image') {
+    if (mode === 'theme') {
+      editor.setSlideBackground(undefined)
+      return
+    }
+    if (mode === 'solid') {
+      editor.setSlideBackground({ type: 'solid', color: activeBg?.color || resolved.roles.surface })
+      return
+    }
+    if (mode === 'gradient') {
+      editor.setSlideBackground({
+        type: 'gradient',
+        angle: activeBg?.angle ?? 135,
+        stops: activeBg?.stops?.length && activeBg.stops.length >= 2
+          ? activeBg.stops
+          : [resolved.roles.surface, resolved.roles.surfaceAlt],
+      })
+      return
+    }
+    editor.setSlideBackground({
+      type: 'image',
+      src: activeBg?.src ?? '',
+      fit: activeBg?.fit ?? 'cover',
+      focus: activeBg?.focus ?? 'center',
+      scrim: activeBg?.scrim ?? { color: '#000000', opacity: 0.35 },
+    })
+    void loadBgMedia()
+  }
+
+  function updateBg(patch: Partial<Background>) {
+    const base: Background = activeBg ? { ...activeBg } : { type: 'solid', color: resolved.roles.surface }
+    editor.setSlideBackground({ ...base, ...patch })
+  }
+
+  function updateStop(index: number, value: string) {
+    const stops = [...(activeBg?.stops ?? [resolved.roles.surface, resolved.roles.surfaceAlt])]
+    stops[index] = value
+    updateBg({ type: 'gradient', stops })
+  }
+
+  function toggleThirdStop() {
+    const stops = [...(activeBg?.stops ?? [resolved.roles.surface, resolved.roles.surfaceAlt])]
+    if (stops.length >= 3) stops.splice(2, 1)
+    else stops.push(resolved.roles.primary)
+    updateBg({ type: 'gradient', stops })
+  }
+
+  async function pickBgImage() {
+    try {
+      const src = await pickMedia('image')
+      if (src) updateBg({ type: 'image', src })
+    } catch (cause) {
+      onreport(errorMessage(cause), true)
+    }
+  }
+
+  // ---------- layout gallery ----------
+
+  interface LayoutOption {
+    id: string
+    name: string
+    description: string
+    group: 'Classic' | 'Declarative' | 'Custom'
+  }
+
+  const layoutOptions = $derived.by((): LayoutOption[] => {
+    const list: LayoutOption[] = []
+    const seen = new Set<string>()
+    for (const id of LAYOUTS) {
+      seen.add(id)
+      list.push({
+        id,
+        name: deck.settings.masters[id]?.name || LAYOUT_LABELS[id] || id,
+        description: `Classic ${LAYOUT_LABELS[id] || id} master`,
+        group: 'Classic',
+      })
+    }
+    for (const def of builtInLayouts()) {
+      seen.add(def.id)
+      list.push({
+        id: def.id,
+        name: def.name,
+        description: def.description || def.name,
+        group: 'Declarative',
+      })
+    }
+    const customSources: Record<string, LayoutDef> = { ...(deck.settings.layouts ?? {}) }
+    for (const entry of catalog.layouts) {
+      if (!seen.has(entry.id) && !(entry.id in customSources)) {
+        customSources[entry.id] = entry.layout
+      }
+    }
+    for (const [id, def] of Object.entries(customSources)) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      list.push({
+        id,
+        name: def.name || id,
+        description: def.description || def.name || id,
+        group: 'Custom',
+      })
+    }
+    return list
+  })
+</script>
+
+<div class="design-controls" dir="ltr">
+  <Popover label="Themes" title="Browse and apply deck themes" triggerClass="ghost labelled" {disabled} width="23rem">
+    {#snippet trigger()}<Palette size={15} strokeWidth={1.75} /><span class="tt-label">Themes</span>{/snippet}
+    {#snippet children(close)}
+      <div class="gallery-pop">
+        <div class="gallery-head">
+          <div class="search-box">
+            <Search size={13} strokeWidth={1.75} />
+            <input type="search" placeholder="Filter themes" aria-label="Filter themes" dir="auto" bind:value={themeSearch} />
+          </div>
+          <button type="button" class="ghost sm" title="Save current theme as a reusable pack" onclick={() => { close(); openSaveTheme() }}>
+            <BookmarkPlus size={14} strokeWidth={1.75} />Save theme
+          </button>
+        </div>
+        <div class="theme-grid">
+          {#each filteredThemes as entry (entry.id)}
+            {@const p = themePreview(entry.theme)}
+            {@const active = deck.settings.theme.name === entry.name}
+            <button type="button" class="theme-card" class:active title={entry.description || entry.name}
+              onclick={() => applyThemeEntry(entry, close)}>
+              <div class="thumb" style:background={p.surface} style:color={p.onSurface}>
+                <div class="thumb-bar" style:background={p.primary}></div>
+                <div class="thumb-title" dir="auto">{entry.name}</div>
+                <div class="thumb-swatches" aria-hidden="true">
+                  <span style:background={p.surface}></span>
+                  <span style:background={p.primary}></span>
+                  <span style:background={p.emphasis}></span>
+                  <span style:background={p.secondary}></span>
+                </div>
+              </div>
+              <div class="card-meta">
+                <span class="card-name" dir="auto">{entry.name}</span>
+                <span class="card-source">{sourceWord(entry.source)}</span>
+              </div>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/snippet}
+  </Popover>
+
+  <button type="button" class="ghost labelled" title="Edit theme colours, fonts, slide size and default transition" {disabled} onclick={onopentheme}>
+    <SlidersHorizontal size={15} strokeWidth={1.75} /><span class="tt-label">Customize</span>
+  </button>
+
+  {#if slide && !editor.master}
+    <span class="tt-sep" aria-hidden="true"></span>
+
+    <div class="variant-seg" role="radiogroup" aria-label="Slide variant">
+      {#each variantOptions as opt (opt.id)}
+        <button type="button" class="ghost" role="radio" aria-checked={activeVariant === opt.id}
+          title={`Apply ${opt.label} variant to this slide`} {disabled}
+          onclick={() => editor.setSlideVariant(opt.id === 'default' ? undefined : opt.id)}>
+          {opt.label}
+        </button>
+      {/each}
+    </div>
+
+    <Popover label="Background" title="Slide background: solid, gradient or image" triggerClass="ghost labelled" {disabled} width="19rem">
+      {#snippet trigger()}<PaintBucket size={15} strokeWidth={1.75} /><span class="tt-label">Background</span>{/snippet}
+      {#snippet children()}
+        <div class="bg-pop">
+          <div class="bg-modes" role="radiogroup" aria-label="Background type">
+            {#each [['theme', 'Theme'], ['solid', 'Solid'], ['gradient', 'Gradient'], ['image', 'Image']] as const as [id, label] (id)}
+              <button type="button" class="ghost" role="radio" aria-checked={bgMode === id} onclick={() => setBgMode(id)}>{label}</button>
+            {/each}
+          </div>
+
+          {#if bgMode === 'solid'}
+            <div class="role-row">
+              {#each roleChoices as role (role)}
+                <button type="button" class="role-chip" class:active={activeBg?.color === role}
+                  onclick={() => updateBg({ type: 'solid', color: role })}>
+                  <span class="chip-swatch" style:background={resolved.roles[role]}></span>{role}
+                </button>
+              {/each}
+            </div>
+            <label class="field-row">
+              <span>Custom hex</span>
+              <input type="color" value={activeBg?.color?.startsWith('#') ? activeBg.color : resolved.roles.surface}
+                onchange={e => updateBg({ type: 'solid', color: e.currentTarget.value })} />
+            </label>
+          {:else if bgMode === 'gradient'}
+            <label class="field-row">
+              <span>Angle ({activeBg?.angle ?? 135}°)</span>
+              <input type="range" min="0" max="360" step="15" value={activeBg?.angle ?? 135}
+                oninput={e => updateBg({ type: 'gradient', angle: Number(e.currentTarget.value) })} />
+            </label>
+            <div class="stops">
+              {#each (activeBg?.stops ?? [resolved.roles.surface, resolved.roles.surfaceAlt]) as stop, i (i)}
+                <label class="field-row">
+                  <span>Stop {i + 1}</span>
+                  <input type="color" value={stop.startsWith('#') ? stop : resolved.roles.surface}
+                    onchange={e => updateStop(i, e.currentTarget.value)} />
+                </label>
+              {/each}
+            </div>
+            <button type="button" class="ghost sm" onclick={toggleThirdStop}>
+              {(activeBg?.stops?.length ?? 2) >= 3 ? 'Remove third stop' : 'Add third stop'}
+            </button>
+          {:else if bgMode === 'image'}
+            <div class="row-actions">
+              <button type="button" class="secondary sm" onclick={() => void pickBgImage()}>
+                <ImageIcon size={13} strokeWidth={1.75} />Choose image
+              </button>
+              <button type="button" class="ghost sm" onclick={() => void loadBgMedia()}>Vault images</button>
+            </div>
+            {#if bgMediaLoading}<p class="muted">Loading</p>{/if}
+            {#if bgMedia.length > 0}
+              <div class="media-list">
+                {#each bgMedia as item (item.path)}
+                  <button type="button" class="ghost sm wide" title={item.path}
+                    onclick={() => updateBg({ type: 'image', src: encodeMediaPath(item.path) })}>
+                    <bdi dir="auto">{item.name}</bdi>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            <label class="field-row">
+              <span>Fit</span>
+              <select value={activeBg?.fit ?? 'cover'} onchange={e => updateBg({ type: 'image', fit: e.currentTarget.value })}>
+                <option value="cover">Cover</option>
+                <option value="contain">Contain</option>
+              </select>
+            </label>
+            <label class="field-row">
+              <span>Focus</span>
+              <select value={activeBg?.focus ?? 'center'} onchange={e => updateBg({ type: 'image', focus: e.currentTarget.value })}>
+                <option value="center">Center</option>
+                <option value="top">Top</option>
+                <option value="bottom">Bottom</option>
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+            <label class="field-row">
+              <span>Scrim colour</span>
+              <input type="color" value={activeBg?.scrim?.color ?? '#000000'}
+                onchange={e => updateBg({ type: 'image', scrim: { color: e.currentTarget.value, opacity: activeBg?.scrim?.opacity ?? 0.35 } })} />
+            </label>
+            <label class="field-row">
+              <span>Scrim ({Math.round((activeBg?.scrim?.opacity ?? 0.35) * 100)}%)</span>
+              <input type="range" min="0" max="0.85" step="0.05" value={activeBg?.scrim?.opacity ?? 0.35}
+                oninput={e => updateBg({ type: 'image', scrim: { color: activeBg?.scrim?.color ?? '#000000', opacity: Number(e.currentTarget.value) } })} />
+            </label>
+          {/if}
+        </div>
+      {/snippet}
+    </Popover>
+
+    <Popover label="Layout" title="Switch slide layout" triggerClass="ghost labelled" {disabled} width="24rem">
+      {#snippet trigger()}<LayoutTemplate size={15} strokeWidth={1.75} /><span class="tt-label">Layout</span>{/snippet}
+      {#snippet children(close)}
+        <div class="layout-pop">
+          <div class="layout-grid">
+            {#each layoutOptions as opt (opt.id)}
+              <button type="button" class="layout-card" class:active={slide.layout === opt.id} title={opt.description}
+                onclick={() => { onlayout(opt.id); close() }}>
+                <div class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
+                  <span class="mini-bar" style:background={resolved.roles.primary}></span>
+                  <span class="mini-line" style:background={resolved.roles.onSurface}></span>
+                  <span class="mini-line short" style:background={resolved.roles.muted}></span>
+                </div>
+                <span class="layout-name">{opt.name}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/snippet}
+    </Popover>
+  {/if}
+</div>
+
+{#if saveOpen}
+  <Modal title="Save theme" onclose={() => { saveOpen = false }} footer={saveFooter}>
+    <form id="save-theme-form" class="save-form" onsubmit={submitSaveTheme}>
+      <label>
+        Theme name
+        <input type="text" dir="auto" required maxlength="80" placeholder="e.g. Coral Editorial" bind:value={saveName} />
+      </label>
+      <p class="muted">Saves the current deck's colours, typography and motif to your reusable theme gallery.</p>
+    </form>
+  </Modal>
+{/if}
+
+{#snippet saveFooter()}
+  <button type="button" onclick={() => { saveOpen = false }}>Cancel</button>
+  <button type="submit" form="save-theme-form" class="primary" disabled={saveBusy || !saveName.trim()}>Save theme</button>
+{/snippet}
+
+<style>
+  .design-controls { display: inline-flex; align-items: center; gap: 4px; }
+  .variant-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
+  .variant-seg button.ghost { min-block-size: 24px; padding: 0 8px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); }
+  .variant-seg button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+
+  .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+  .gallery-head { display: flex; align-items: center; gap: 6px; }
+  .search-box {
+    flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--muted);
+  }
+  .search-box input { flex: 1; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
+  .search-box input:focus { outline: none; }
+
+  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-block-size: 22rem; overflow-y: auto; }
+  .theme-card {
+    display: flex; flex-direction: column; gap: 5px; padding: 6px; border: 1px solid var(--line);
+    border-radius: var(--r-control); background: var(--paper); text-align: start; cursor: pointer;
+  }
+  .theme-card:hover { border-color: var(--accent); }
+  .theme-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .thumb {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+    padding: 8px; border-radius: 4px; aspect-ratio: 16 / 9; border: 1px solid var(--bezel);
+  }
+  .thumb-bar { inline-size: 40%; block-size: 4px; border-radius: 2px; }
+  .thumb-title { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thumb-swatches { display: flex; gap: 4px; }
+  .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); }
+  .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: var(--fs-12); }
+  .card-name { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-source { color: var(--muted); flex: none; font-size: 11px; }
+
+  .bg-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
+  .bg-modes button.ghost { min-block-size: 24px; padding: 0 6px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); }
+  .bg-modes button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .role-row { display: flex; flex-wrap: wrap; gap: 4px; }
+  .role-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; font-size: var(--fs-12);
+    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--ink); cursor: pointer;
+  }
+  .role-chip.active { border-color: var(--accent); }
+  .chip-swatch { inline-size: 10px; block-size: 10px; border-radius: 2px; border: 1px solid rgba(128, 128, 128, 0.3); }
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
+  .stops { display: flex; flex-direction: column; gap: 6px; }
+  .row-actions { display: flex; gap: 6px; }
+  .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
+  .wide { inline-size: 100%; justify-content: flex-start; text-align: start; }
+
+  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-block-size: 22rem; overflow-y: auto; }
+  .layout-card {
+    display: flex; flex-direction: column; gap: 4px; padding: 5px; border: 1px solid var(--line);
+    border-radius: var(--r-control); background: var(--paper); text-align: start; cursor: pointer;
+  }
+  .layout-card:hover { border-color: var(--accent); }
+  .layout-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .layout-mini {
+    display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    border-radius: 3px; aspect-ratio: 16 / 9; border: 1px solid var(--bezel);
+  }
+  .mini-bar { inline-size: 38%; block-size: 3px; border-radius: 1px; }
+  .mini-line { inline-size: 80%; block-size: 2px; border-radius: 1px; opacity: 0.7; }
+  .mini-line.short { inline-size: 55%; opacity: 0.45; }
+  .layout-name { font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .save-form { display: flex; flex-direction: column; gap: 10px; }
+  .save-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-13); color: var(--muted); }
+  .muted { margin: 0; color: var(--muted); font-size: var(--fs-12); }
+</style>

@@ -19,7 +19,10 @@ import { modeForKind, workspaceMode, type PluginWorkspaceMode } from '../stores/
 import { settings as appSettings } from '../stores/settings.svelte'
 import { studio } from '../stores/workspace.svelte'
 import { hooks, pluginDocument, setHookFailureSink, type PluginDocument } from './core.svelte'
-import { editorBridge, type EditorBlock, type EditorSelection, type SlideInput, type SlidePatch, type StudioMode } from './editorBridge'
+import {
+  editorBridge, type EditorBlock, type EditorSelection, type PluginDeckDesignCatalog,
+  type PluginDeckDesignPatch, type SlideInput, type SlidePatch, type StudioMode,
+} from './editorBridge'
 import { applyExportBefore, setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { JobScheduler, type RunningJob } from './jobs'
@@ -2595,6 +2598,23 @@ class PluginRuntime {
           if (!canEdit() || !patch || typeof patch !== 'object') return false
           if (typeof slide !== 'string' && !Number.isInteger(slide)) return false
           return slidesBridge()?.updateSlide(slide, patch) ?? false
+        },
+        getDesign: async () => {
+          this.requirePermission(id, new Set(plugin.permissions ?? []), 'editor:read', 'slides.getDesign')
+          return (await slidesBridge()?.getDesign?.()) ?? null
+        },
+        setDesign: async (patch: PluginDeckDesignPatch) => {
+          this.requirePermission(id, new Set(plugin.permissions ?? []), 'editor:write', 'slides.setDesign')
+          if (!patch || typeof patch !== 'object') throw new TypeError('setDesign requires a design patch object.')
+          if (!canEdit()) throw new Error('The active presentation cannot be edited right now.')
+          const bridge = slidesBridge()
+          if (!bridge?.setDesign) throw new Error('No presentation is currently open.')
+          await bridge.setDesign(patch)
+        },
+        listDesigns: async (search?: string): Promise<PluginDeckDesignCatalog> => {
+          const query = typeof search === 'string' ? search.trim() : undefined
+          const catalog = await slidesBridge()?.listDesigns?.(query)
+          return catalog ?? { themes: [], layouts: [], starters: [] }
         },
       },
       sheets: {

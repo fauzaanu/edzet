@@ -1,0 +1,58 @@
+{
+  "name": "Forest Canopy",
+  "description": "Soft sage paper with deep pine ink, emerald highlights and warm gold.",
+  "background": "#F3F7F4",
+  "text": "#132A1E",
+  "accent": "#1B6B4A",
+  "accent2": "#C49332",
+  "colors": {
+    "sagePaper": "#F3F7F4",
+    "moss": "#E3ECE6",
+    "pine": "#132A1E",
+    "emerald": "#1B6B4A",
+    "fern": "#2D8A63",
+    "gold": "#C49332",
+    "lichen": "#4F6B5D"
+  },
+  "roles": {
+    "surface": "#F3F7F4",
+    "onSurface": "#132A1E",
+    "surfaceAlt": "#E3ECE6",
+    "primary": "#1B6B4A",
+    "secondary": "#2D8A63",
+    "emphasis": "#C49332",
+    "muted": "#4F6B5D",
+    "chart": ["#1B6B4A", "#C49332", "#2D8A63", "#4A7C59", "#D9B05B", "#1E4D3B"]
+  },
+  "variants": {
+    "dark": {
+      "surface": "#132A1E",
+      "onSurface": "#F3F7F4",
+      "surfaceAlt": "#1C3B2B",
+      "primary": "#4EC18F",
+      "emphasis": "#E3B85B",
+      "muted": "#9EB8AA"
+    },
+    "accent": {
+      "surface": "#1B6B4A",
+      "onSurface": "#F5FAF7",
+      "surfaceAlt": "#15573C",
+      "primary": "#F5FAF7",
+      "emphasis": "#F2CF7E",
+      "muted": "#C6E3D6"
+    }
+  },
+  "type": {
+    "heading": { "latin": "", "thaana": "" },
+    "body": { "latin": "", "thaana": "" },
+    "scale": 1.0,
+    "lineHeight": { "latin": 1.3, "thaana": 1.65 }
+  },
+  "motif": {
+    "radius": 14,
+    "shadow": "soft",
+    "imageFrame": "rounded",
+    "card": "tinted",
+    "background": "linear-gradient(150deg, #F3F7F4 0%, #E6F0EA 100%)"
+  }
+}

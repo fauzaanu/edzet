@@ -235,6 +235,7 @@ func runDesktop() error {
 			desktopApp.Event.Emit(chat.ChangedEvent, event)
 		}
 	})
+	chats.SetDefaultSkillsForKind(skillsManager.DefaultSkillsForKind)
 	subagents := app.NewSubagents(chats, runner, func(event chat.SubagentChanged) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(chat.SubagentEvent, event)
@@ -273,6 +274,9 @@ func runDesktop() error {
 			CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 	}
 	exportService := desktop.NewExportService(coreGate, exports, saveExport)
+	desktop.AttachExportWorkspace(exportService, domain)
+	presentationService := desktop.NewPresentationService(coreGate, exports, saveExport, exportService)
+	desktop.AttachPresentationDeps(presentationService, domain, pluginManager)
 	options := application.Options{
 		Name:        "Edzet",
 		Description: "Dhivehi Writing Studio",
@@ -311,7 +315,7 @@ func runDesktop() error {
 			application.NewService(desktop.NewSkillsService(coreGate, skillsManager)),
 			application.NewService(desktop.NewUpdateService(coreGate, domain, func() { desktopApp.Quit() })),
 			application.NewService(exportService),
-			application.NewService(desktop.NewPresentationService(coreGate, exports, saveExport, exportService)),
+			application.NewService(presentationService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),

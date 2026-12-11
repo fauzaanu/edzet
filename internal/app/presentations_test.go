@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"edzet/internal/model"
+	"edzet/internal/plugins"
 	"edzet/internal/presentations"
 	"edzet/internal/store"
 )
@@ -134,5 +136,91 @@ func TestEditPresentationPublishesChange(t *testing.T) {
 	if event.Operation != "update_document" || !slices.Contains(event.DocumentIDs, doc.ID) ||
 		updated.Version != doc.Version+1 || event.Versions[doc.ID] != updated.Version {
 		t.Fatalf("event for version %d: %#v", updated.Version, event)
+	}
+}
+
+func TestDeckDesignsRegistryAndV2UpgradeSnapshot(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(t.TempDir(), nil)
+
+	// ListDeckDesigns returns core themes and built-in layouts.
+	reg := w.ListDeckDesigns(ctx, pm, "")
+	if len(reg.Themes) == 0 || len(reg.Layouts) < 14 {
+		t.Fatalf("expected core themes and 14+ layouts, got %d themes, %d layouts", len(reg.Themes), len(reg.Layouts))
+	}
+
+	// Save and delete user deck design pack.
+	rawTheme := json.RawMessage(`{"name":"Coral Reef","background":"#fff7ed","text":"#1c1917","accent":"#ea580c"}`)
+	savedID, err := w.SaveUserDeckDesign(ctx, pm, "themes", "coral-reef", rawTheme)
+	if err != nil || savedID != "user:coral-reef" {
+		t.Fatalf("SaveUserDeckDesign: id=%q err=%v", savedID, err)
+	}
+	filtered := w.ListDeckDesigns(ctx, pm, "coral-reef")
+	if len(filtered.Themes) != 1 || filtered.Themes[0].ID != "user:coral-reef" {
+		t.Fatalf("expected user:coral-reef in search results, got %+v", filtered.Themes)
+	}
+
+	// Deterministic non-default theme pick.
+	picked1 := w.PickDefaultTheme(ctx, pm, "Quarterly Review")
+	picked2 := w.PickDefaultTheme(ctx, pm, "Quarterly Review")
+	if picked1.Name != picked2.Name || strings.EqualFold(picked1.Name, "Edzet") {
+		t.Fatalf("PickDefaultTheme not deterministic or picked default: %+v / %+v", picked1, picked2)
+	}
+
+	// V1 deck upgrade creates a revision snapshot first.
+	v1Deck := presentations.Deck{
+		Settings: presentations.DefaultSettings(""),
+		Slides:   []presentations.Slide{{ID: "s1", Layout: presentations.LayoutTitle}},
+	}
+	v1Deck.Settings.Design = 0
+	doc, err := w.CreatePresentation(ctx, opened.Workspace.ID, nil, "Legacy Deck", v1Deck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, upgradedDeck, revID, err := w.EditPresentationWithUpgrade(ctx, doc.ID, doc.Version, true, func(d *presentations.Deck) error {
+		d.Settings.Theme = picked1
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("EditPresentationWithUpgrade: %v", err)
+	}
+	if revID == "" || upgradedDeck.Settings.Design != 2 {
+		t.Fatalf("expected snapshot revision and design=2, got revID=%q design=%d", revID, upgradedDeck.Settings.Design)
+	}
+
+	// SetPresentationSections & CheckPresentation.
+	secDoc, _, summary, err := w.SetPresentationSections(ctx, pm, updated.ID, updated.Version,
+		[]presentations.Section{{ID: "sec-1", Title: "Intro", Variant: "dark"}},
+		map[string]string{upgradedDeck.Slides[0].ID: "sec-1"},
+	)
+	if err != nil {
+		t.Fatalf("SetPresentationSections: %v", err)
+	}
+	if summary.SlideIndex != 0 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	report, err := w.CheckPresentation(ctx, pm, secDoc.ID)
+	if err != nil || report.SlideCount != 1 {
+		t.Fatalf("CheckPresentation: %+v err=%v", report, err)
+	}
+
+	// ValidateSlideSlots rejects unknown slots.
+	if err := w.ValidateSlideSlots(ctx, pm, upgradedDeck, presentations.LayoutCover, map[string]any{"title": "Hi", "bogus": "nope"}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected ErrValidation for unknown slot, got %v", err)
+	}
+
+	// Delete user pack.
+	if err := w.DeleteUserDeckDesign(ctx, pm, "themes", "coral-reef"); err != nil {
+		t.Fatalf("DeleteUserDeckDesign: %v", err)
 	}
 }

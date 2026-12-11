@@ -1,0 +1,83 @@
+{
+  "deck": {
+    "settings": {
+      "design": 2,
+      "size": "16:9",
+      "theme": {
+        "name": "Edzet",
+        "background": "#ffffff",
+        "text": "#1f2328",
+        "accent": "#0f766e",
+        "accent2": "#b45309"
+      },
+      "transition": { "type": "none", "advance": "click" }
+    },
+    "slides": [
+      {
+        "id": "c1",
+        "layout": "title-content",
+        "elements": [
+          {
+            "id": "low-contrast",
+            "type": "text",
+            "x": 64,
+            "y": 40,
+            "w": 600,
+            "h": 60,
+            "text": "Lorem ipsum dolor sit amet",
+            "style": { "fontSize": 12, "color": "#eeeeee" }
+          },
+          {
+            "id": "no-alt",
+            "type": "image",
+            "x": 900,
+            "y": 40,
+            "w": 300,
+            "h": 200,
+            "src": "assets/pic.png"
+          }
+        ]
+      },
+      {
+        "id": "c2",
+        "layout": "title-content",
+        "elements": [
+          {
+            "id": "t2",
+            "type": "text",
+            "x": 64,
+            "y": 40,
+            "w": 600,
+            "h": 60,
+            "text": "Second slide"
+          }
+        ]
+      },
+      {
+        "id": "c3",
+        "layout": "title-content",
+        "elements": [
+          {
+            "id": "t3",
+            "type": "text",
+            "x": 64,
+            "y": 40,
+            "w": 600,
+            "h": 60,
+            "text": "Third slide"
+          }
+        ]
+      }
+    ]
+  },
+  "expectCodes": [
+    "contrast_low",
+    "font_too_small",
+    "placeholder_text",
+    "missing_alt",
+    "layout_repetition",
+    "missing_cover",
+    "missing_closing"
+  ],
+  "expectLongestSameLayoutRun": 3
+}

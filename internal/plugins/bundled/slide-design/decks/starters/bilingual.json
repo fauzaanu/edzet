@@ -1,0 +1,42 @@
+{
+  "id": "bilingual",
+  "name": "Bilingual Dhivehi & English",
+  "description": "Starter deck balanced for Thaana (RTL) and English (LTR) with logical start alignment.",
+  "theme": "plugin:slide-design:lagoon-dusk",
+  "size": "16:9",
+  "slides": [
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "މަޝްރޫޢުގެ ޚުލާޞާ",
+      "subtitle": "Project Overview — Bilingual Briefing",
+      "notes": "Open in Dhivehi and summarize the key objective for bilingual stakeholders."
+    },
+    {
+      "layout": "cards",
+      "variant": "light",
+      "title": "މައިގަނޑު ލަނޑުދަނޑިތައް",
+      "items": [
+        { "icon": "compass", "title": "އަމާޒު", "body": "Clear regional direction and measurable outcomes." },
+        { "icon": "users", "title": "ބައިވެރިވުން", "body": "Community-first collaboration across islands." },
+        { "icon": "check-circle", "title": "ނަތީޖާ", "body": "Transparent quarterly milestones." }
+      ],
+      "notes": "Keep each card brief and readable in both scripts."
+    },
+    {
+      "layout": "stat",
+      "variant": "light",
+      "title": "Key Milestone",
+      "stat": "94%",
+      "body": "ބައިވެރިންގެ ހިތްހަމަޖެހުން — Stakeholder satisfaction across pilot sites.",
+      "notes": "Explain how the survey was collected."
+    },
+    {
+      "layout": "title",
+      "variant": "accent",
+      "title": "ޝުކުރިއްޔާ",
+      "subtitle": "Thank You — Questions & Discussion",
+      "notes": "Invite questions in Dhivehi or English."
+    }
+  ]
+}

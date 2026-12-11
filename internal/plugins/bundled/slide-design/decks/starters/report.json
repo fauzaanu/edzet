@@ -1,0 +1,52 @@
+{
+  "id": "report",
+  "name": "Executive Report",
+  "description": "Six-slide report covering agenda, headline KPI, chart focus, table, comparison and closing.",
+  "theme": "plugin:slide-design:editorial-ink",
+  "size": "16:9",
+  "slides": [
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Quarterly Executive Report",
+      "subtitle": "Key metrics, highlights and next-quarter priorities",
+      "notes": "Summarize the headline result up front."
+    },
+    {
+      "layout": "stat",
+      "variant": "light",
+      "title": "Headline Performance",
+      "stat": "+28%",
+      "body": "Year-over-year growth with operating margin ahead of plan.",
+      "notes": "Call out the primary driver behind this number."
+    },
+    {
+      "layout": "chart-focus",
+      "variant": "light",
+      "title": "Revenue Trend",
+      "body": "Consistent expansion across core segments over four quarters.",
+      "notes": "Highlight seasonal variance and Q4 run rate."
+    },
+    {
+      "layout": "table",
+      "variant": "light",
+      "title": "Segment Breakdown",
+      "body": "Summary of target vs. actual performance by region.",
+      "notes": "Point to the two rows that beat forecast."
+    },
+    {
+      "layout": "comparison",
+      "variant": "light",
+      "title": "Last Quarter vs. Next Quarter",
+      "body": "Shift focus from onboarding capacity to retention and expansion.",
+      "notes": "Confirm owners for each priority."
+    },
+    {
+      "layout": "title",
+      "variant": "accent",
+      "title": "Decisions Needed",
+      "subtitle": "Approve Q2 hiring plan and regional budget",
+      "notes": "Leave time for leadership sign-off."
+    }
+  ]
+}

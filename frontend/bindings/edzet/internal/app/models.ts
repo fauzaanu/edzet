@@ -12,6 +12,12 @@ import * as docmodel$0 from "../docmodel/models.js";
 import * as model$0 from "../model/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as plugins$0 from "../plugins/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as presentations$0 from "../presentations/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as spreadsheets$0 from "../spreadsheets/models.js";
 
 export interface ApplyInlineRequest {
@@ -73,6 +79,56 @@ export interface CreateSpreadsheetRequest {
     "title": string;
     "sheetName"?: string;
     "rtl"?: boolean;
+}
+
+/**
+ * DeckDesignRegistry is the merged catalog of themes, layouts, and starters
+ * from Edzet Core, enabled plugins, writer packs, and vault packs.
+ */
+export interface DeckDesignRegistry {
+    "themes": DeckThemeEntry[] | null;
+    "layouts": DeckLayoutEntry[] | null;
+    "starters": DeckStarterEntry[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * DeckLayoutEntry is one declarative slide layout in the merged registry.
+ */
+export interface DeckLayoutEntry {
+    "id": string;
+    "source": string;
+    "sourceLabel": string;
+    "name": string;
+    "description"?: string;
+    "layout": presentations$0.LayoutDef;
+}
+
+/**
+ * DeckStarterEntry is one starter deck template in the merged registry.
+ */
+export interface DeckStarterEntry {
+    "id": string;
+    "source": string;
+    "sourceLabel": string;
+    "name": string;
+    "description"?: string;
+    "theme"?: string;
+    "size"?: string;
+    "slideCount": number;
+    "slides"?: plugins$0.DeckStarterSlide[] | null;
+}
+
+/**
+ * DeckThemeEntry is one theme in the merged deck design registry.
+ */
+export interface DeckThemeEntry {
+    "id": string;
+    "source": string;
+    "sourceLabel": string;
+    "name": string;
+    "description"?: string;
+    "theme": presentations$0.Theme;
 }
 
 /**

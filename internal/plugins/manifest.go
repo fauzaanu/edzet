@@ -84,6 +84,7 @@ var knownManifestKeys = map[string]bool{
 	"settingsSchema":  true,
 	"documentKinds":   true,
 	"theme":           true,
+	"decks":           true,
 	"headlessTools":   true,
 }
 
@@ -186,6 +187,14 @@ type ThemeSpec struct {
 	Fonts       map[string]string `json:"fonts,omitempty"`
 }
 
+// DeckPacksSpec declares optional slide deck design packs shipped by a plugin.
+// Entries may be directory paths (such as "decks/themes") or individual .json files.
+type DeckPacksSpec struct {
+	Themes   []string `json:"themes,omitempty"`
+	Layouts  []string `json:"layouts,omitempty"`
+	Starters []string `json:"starters,omitempty"`
+}
+
 // HeadlessToolSpec declares a plugin tool that can execute in Go without a desktop webview.
 type HeadlessToolSpec struct {
 	Name        string         `json:"name"`
@@ -216,6 +225,7 @@ type Manifest struct {
 	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
 	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
 	Theme           *ThemeSpec         `json:"theme,omitempty"`
+	Decks           *DeckPacksSpec     `json:"decks,omitempty"`
 	HeadlessTools   []HeadlessToolSpec `json:"headlessTools,omitempty"`
 	// Warnings holds non-fatal manifest warnings (such as unknown top-level keys).
 	Warnings []string `json:"-"`
@@ -476,6 +486,9 @@ func (m *Manifest) normalize() error {
 	if err := m.validateTheme(); err != nil {
 		return err
 	}
+	if err := m.validateDecks(); err != nil {
+		return err
+	}
 	if err := m.validateHeadlessTools(); err != nil {
 		return err
 	}
@@ -605,6 +618,35 @@ func (m *Manifest) validateTheme() error {
 				return invalid("theme token %q has an invalid value", k)
 			}
 		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateDecks() error {
+	if m.Decks == nil {
+		return nil
+	}
+	check := func(kind string, entries []string) error {
+		if len(entries) > 64 {
+			return invalid("decks.%s can list at most 64 entries", kind)
+		}
+		for i, raw := range entries {
+			trimmed := strings.TrimSpace(raw)
+			entries[i] = trimmed
+			if !validAssetPath(trimmed) {
+				return invalid("decks.%s path %q must be a relative path inside the plugin folder", kind, raw)
+			}
+		}
+		return nil
+	}
+	if err := check("themes", m.Decks.Themes); err != nil {
+		return err
+	}
+	if err := check("layouts", m.Decks.Layouts); err != nil {
+		return err
+	}
+	if err := check("starters", m.Decks.Starters); err != nil {
+		return err
 	}
 	return nil
 }

@@ -1,8 +1,9 @@
 import { History } from './history'
 import {
-  deleteSlide, describeSlide, duplicateSlide, insertSlide, moveSlide, newSlide, normalize, parse, patchSlide, resolved, serialize,
-  type Deck, type ResolvedElement, type Slide, type SlideElement,
+  deleteSlide, describeSlide, duplicateSlide, insertSlide, moveSlide, newId, newSlide, normalize, parse, patchSlide, resolved, serialize, syncThemeV1,
+  type BackgroundValue, type Deck, type LayoutDef, type ResolvedElement, type Section, type Slide, type SlideElement, type Theme,
 } from './deck'
+import { isV2Archetype, resolveLayout } from './layout'
 import type { PluginSlide, SlideInput, SlidePatch, SlidesBridge } from '../plugins/editorBridge'
 
 export type DeckView = 'edit' | 'sorter' | 'source'
@@ -37,8 +38,14 @@ export class DeckEditor {
     return elements?.find(el => el.id === this.selected)
   }
 
-  /** The elements to draw for a slide, with master placeholders resolved. */
-  resolve(slide: Slide): ResolvedElement[] { return resolved(this.deck, slide) }
+  /** The elements to draw for a slide, with master placeholders or v2 layout slots resolved. */
+  resolve(slide: Slide): ResolvedElement[] {
+    const hasSlots = !!(slide.slots && Object.keys(slide.slots).length)
+    if (hasSlots || isV2Archetype(slide.layout, this.deck.settings.layouts)) {
+      return resolveLayout(this.deck, slide, this.deck.settings.layouts)
+    }
+    return resolved(this.deck, slide)
+  }
 
   /**
    * Loads a stored body. The deck's own last save is ignored so typing never
@@ -225,5 +232,120 @@ export class DeckEditor {
   setNotes(notes: string) {
     const index = this.current
     this.commit(deck => { if (deck.slides[index]) deck.slides[index].notes = notes }, `notes:${index}`)
+  }
+
+  /** Applies a Theme v2 / design pack, sets design: 2, and syncs v1 keys. */
+  applyTheme(theme: Theme, layouts?: Record<string, LayoutDef>) {
+    this.commit(deck => {
+      const next: Theme = JSON.parse(JSON.stringify(theme))
+      if (next.roles) syncThemeV1(next)
+      deck.settings.design = 2
+      deck.settings.theme = next
+      if (layouts && Object.keys(layouts).length) {
+        deck.settings.layouts = { ...(deck.settings.layouts ?? {}), ...JSON.parse(JSON.stringify(layouts)) }
+      }
+    })
+  }
+
+  /** Sets or clears the theme variant on a slide. */
+  setSlideVariant(variant: string | undefined, index = this.current) {
+    this.commit(deck => {
+      const slide = deck.slides[index]
+      if (!slide) return
+      if (variant && variant !== 'default') slide.variant = variant
+      else delete slide.variant
+    })
+  }
+
+  /** Assigns or clears the section ID on a slide. */
+  setSlideSection(sectionId: string | undefined, index = this.current) {
+    this.commit(deck => {
+      const slide = deck.slides[index]
+      if (!slide) return
+      if (sectionId) slide.section = sectionId
+      else delete slide.section
+    })
+  }
+
+  /** Changes a slide's layout (legacy master or v2 archetype). */
+  setSlideLayout(layout: string, index = this.current) {
+    this.commit(deck => {
+      const slide = deck.slides[index]
+      if (!slide) return
+      slide.layout = layout
+      if (isV2Archetype(layout, deck.settings.layouts) && !slide.slots) {
+        slide.slots = {}
+      }
+    })
+  }
+
+  /** Replaces or merges slots on a declarative v2 slide. */
+  setSlideSlots(slots: Record<string, unknown>, index = this.current, merge = true) {
+    this.commit(deck => {
+      const slide = deck.slides[index]
+      if (!slide) return
+      slide.slots = merge ? { ...(slide.slots ?? {}), ...slots } : { ...slots }
+    }, `slots:${index}`)
+  }
+
+  /** Sets or clears a slide's background (solid, gradient, image+scrim, or hex/role string). */
+  setSlideBackground(background: BackgroundValue | undefined, index = this.current) {
+    this.commit(deck => {
+      const slide = deck.slides[index]
+      if (!slide) return
+      if (background) slide.background = JSON.parse(JSON.stringify(background))
+      else delete slide.background
+    })
+  }
+
+  /** Adds a new deck section and returns its ID. */
+  addSection(title: string, variant?: string): string {
+    const id = `sec-${newId()}`
+    this.commit(deck => {
+      deck.settings.sections ??= []
+      const sec: Section = { id, title: title.trim() || 'Untitled Section', ...(variant && variant !== 'default' ? { variant } : {}) }
+      deck.settings.sections.push(sec)
+    })
+    return id
+  }
+
+  /** Renames a deck section. */
+  renameSection(sectionId: string, title: string) {
+    this.commit(deck => {
+      const sec = deck.settings.sections?.find(s => s.id === sectionId)
+      if (sec) sec.title = title.trim() || sec.title
+    }, `section-rename:${sectionId}`)
+  }
+
+  /** Sets or clears a section's theme variant. */
+  setSectionVariant(sectionId: string, variant: string | undefined) {
+    this.commit(deck => {
+      const sec = deck.settings.sections?.find(s => s.id === sectionId)
+      if (!sec) return
+      if (variant && variant !== 'default') sec.variant = variant
+      else delete sec.variant
+    })
+  }
+
+  /** Reorders a section from index `from` to index `to`. */
+  reorderSection(from: number, to: number) {
+    this.commit(deck => {
+      const list = deck.settings.sections
+      if (!list || !list[from]) return
+      const target = Math.max(0, Math.min(list.length - 1, to))
+      const [item] = list.splice(from, 1)
+      list.splice(target, 0, item)
+    })
+  }
+
+  /** Removes a section and clears references to it from slides. */
+  removeSection(sectionId: string) {
+    this.commit(deck => {
+      if (!deck.settings.sections) return
+      deck.settings.sections = deck.settings.sections.filter(s => s.id !== sectionId)
+      for (const slide of deck.slides) {
+        if (slide.section === sectionId) delete slide.section
+      }
+    })
   }
 }

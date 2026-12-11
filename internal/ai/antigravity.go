@@ -478,10 +478,23 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 	}
 	err = client.call(ctx, "session/prompt", map[string]any{"sessionId": session.ID, "prompt": prompt}, &turn)
 	if err != nil {
-		return client.promptFailure(err)
+		failure := client.promptFailure(err)
+		if imagine {
+			return "Antigravity image generation failed: " + failure + " Try another image provider or use role \"illustration\" for a vector SVG fallback."
+		}
+		return failure
 	}
 	if imagine {
-		return client.image.save(ctx, client.profile, session.ID, req, emit)
+		if !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(stream.reply) {
+			return "Antigravity image generation quota reached: " + client.clean(stream.reply, 300)
+		}
+		if client.image == nil {
+			return "Antigravity did not return a generated image. Try another image provider or use role \"illustration\" for a vector SVG fallback."
+		}
+		if saveErr := client.image.save(ctx, client.profile, session.ID, req, emit); saveErr != "" {
+			return saveErr
+		}
+		return ""
 	}
 	if strings.TrimSpace(stream.reply) == "" {
 		return client.emptyTurn(turn.StopReason)

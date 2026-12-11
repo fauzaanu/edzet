@@ -46,8 +46,8 @@ export interface CallTarget {
   created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
-const presentationTool = /^edzet_(get_presentation|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|export_presentation)$/
+const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
+const presentationTool = /^edzet_(get_presentation|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
@@ -58,7 +58,7 @@ const createTools: Record<string, ItemKind> = {
   edzet_duplicate_document: 'document',
 }
 /** Writes worth following to the item they change while a chat run works. */
-const followTool = /^edzet_(update_document|update_document_layout|edit_document_blocks|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
+const followTool = /^edzet_(update_document|update_document_layout|edit_document_blocks|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
 
 /** Whether a chat run's call should bring the item it changes into view. */
 export function followsCall(toolName: string): boolean {

@@ -10,26 +10,73 @@ import (
 	"sync"
 
 	"edzet/internal/app"
+	"edzet/internal/convert"
 	"edzet/internal/model"
+	"edzet/internal/presentations"
 )
 
 type ExportService struct {
 	core
-	exports  *app.Exports
-	choose   app.SaveDialog
-	mu       sync.RWMutex
-	exported map[string]struct{}
+	exports   *app.Exports
+	workspace *app.Workspace
+	choose    app.SaveDialog
+	mu        sync.RWMutex
+	exported  map[string]struct{}
 }
 
 func NewExportService(gate *CoreGate, exports *app.Exports, choose app.SaveDialog) *ExportService {
 	return &ExportService{core: core{gate}, exports: exports, choose: choose, exported: make(map[string]struct{})}
 }
 
+// AttachExportWorkspace wires the workspace so PPTX export can run
+// ExportPPTXWithWarnings with headless SVG rasterization and return fidelity warnings.
+func AttachExportWorkspace(s *ExportService, workspace *app.Workspace) {
+	if s == nil {
+		return
+	}
+	s.workspace = workspace
+}
+
 func (s *ExportService) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
 	if err := s.check(ctx); err != nil {
 		return model.ExportResult{}, err
 	}
+	if request.Format == model.ExportPPTX && s.workspace != nil {
+		return s.remember(s.exportPPTXWithWarnings(ctx, request.DocumentID))
+	}
 	return s.remember(s.exports.ExportWithDialog(ctx, request, s.choose))
+}
+
+func (s *ExportService) exportPPTXWithWarnings(ctx context.Context, documentID string) (model.ExportResult, error) {
+	doc, deck, err := s.workspace.GetPresentation(ctx, documentID)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	assetsDir := ""
+	if vaultRoot := s.workspace.OpenVaultPath(); vaultRoot != "" {
+		assetsDir = filepath.Join(vaultRoot, "assets")
+	}
+	opts := presentations.PPTXOptions{
+		RasterizeSVG: func(svg []byte, w, h int) ([]byte, error) {
+			return convert.RasterizeSVGToPNG(ctx, svg, w, h)
+		},
+	}
+	data, warnings, err := presentations.ExportPPTXWithWarnings(deck, assetsDir, opts)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	title := doc.Title
+	if title == "" {
+		title = "Presentation"
+	}
+	result, err := s.exports.SaveCustom(title+".pptx", data, s.choose)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	result.Format = model.ExportPPTX
+	result.MediaType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	result.Warnings = warnings
+	return result, nil
 }
 
 // ExportDocumentStyled exports with publication CSS supplied by the webview

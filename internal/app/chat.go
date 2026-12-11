@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,11 +26,20 @@ type Chats struct {
 	emit      func(chat.Changed)
 	// beforeDelete stops the live sub-agents of a thread about to be deleted.
 	beforeDelete func(ctx context.Context, threadID string)
+	// defaultSkillsForKind returns the enabled skills that default on for a
+	// document kind (e.g. "presentation").
+	defaultSkillsForKind func(kind string) []string
 }
 
 // NewChats returns the chat service of a workspace. emit may be nil.
 func NewChats(workspace *Workspace, emit func(chat.Changed)) *Chats {
 	return &Chats{workspace: workspace, emit: emit}
+}
+
+// SetDefaultSkillsForKind supplies a lookup for enabled skills that should be
+// preselected once when a new thread is created for a given document kind.
+func (c *Chats) SetDefaultSkillsForKind(fn func(kind string) []string) {
+	c.defaultSkillsForKind = fn
 }
 
 func (c *Chats) store() *store.Store { return c.workspace.store }
@@ -61,9 +71,17 @@ func (c *Chats) visibleProject(ctx context.Context, projectID string) error {
 }
 
 func (c *Chats) CreateThread(ctx context.Context, req chat.CreateThreadRequest) (chat.Thread, error) {
+	return c.CreateThreadForKind(ctx, req, "")
+}
+
+// CreateThreadForKind creates a chat thread and, when SkillNames is omitted
+// (nil) in manual mode, preselects enabled skills whose DefaultFor matches
+// either the scoped document's kind or scopeKind (for folder-scoped chats).
+func (c *Chats) CreateThreadForKind(ctx context.Context, req chat.CreateThreadRequest, scopeKind string) (chat.Thread, error) {
 	if err := c.visibleProject(ctx, req.ProjectID); err != nil {
 		return chat.Thread{}, err
 	}
+	kind := strings.TrimSpace(scopeKind)
 	if req.DocumentID != "" {
 		doc, err := c.workspace.GetDocument(ctx, req.DocumentID)
 		if err != nil {
@@ -72,6 +90,7 @@ func (c *Chats) CreateThread(ctx context.Context, req chat.CreateThreadRequest) 
 		if doc.ProjectID != req.ProjectID || doc.DeletedAt != nil {
 			return chat.Thread{}, invalid("the document is not in this project")
 		}
+		kind = string(doc.Kind)
 	}
 	title, err := chat.CleanTitle(req.Title)
 	if err != nil {
@@ -83,6 +102,11 @@ func (c *Chats) CreateThread(ctx context.Context, req chat.CreateThreadRequest) 
 		thread.SkillNames = req.SkillNames
 	} else if chat.SkillMode(req.SkillMode) == ai.SkillModeAuto {
 		thread.SkillNames = nil
+	} else if kind != "" && c.defaultSkillsForKind != nil {
+		if defaults := c.defaultSkillsForKind(kind); len(defaults) > 0 {
+			names := slices.Clone(defaults)
+			thread.SkillNames = &names
+		}
 	}
 	if req.SubagentsOn != nil {
 		thread.SubagentsOn = *req.SubagentsOn

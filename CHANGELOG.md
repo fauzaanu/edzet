@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+- Presentations Design System v2 (Issue #110):
+  - **Theme v2 & declarative layouts:** semantic color roles, surface variants, per-script Dhivehi/English fonts, visual motifs, solid/gradient/image+scrim slide backgrounds, `icon` elements, SVG support, unknown-key preservation, 14 new declarative layouts with RTL mirroring (shared Go/TypeScript golden fixtures), and ordered deck `sections`.
+  - **Bundled `slide-design` plugin & deck design packs:** new enabled-by-default `slide-design` plugin (13 bundled plugins total) shipping curated themes, layouts, starter decks (`decks/{themes,layouts,starters}/*.json`), and the `presentation-designer` Agent Skill (7 bundled skills total), plus merged core/plugin/user/vault deck design packs.
+  - **Design tab, Design check & PPTX v2 export:** new Design tab UI and deterministic Design check (`edzet_check_presentation`), headless slide rendering (`edzet_render_slide`), and PPTX v2 export with headless SVG rasterization and fidelity warnings.
+  - **MCP & AI improvements:** promoted `edzet_list_deck_designs`, `edzet_check_presentation`, and `edzet_update_presentation_theme` to core MCP tools, added `edzet_save_deck_design`, `edzet_set_presentation_sections`, and `edzet_render_slide`, added default-on skills by document kind (`metadata.edzet-default-for`), and extended `edzet_delegate_task` with batch `images`/`style`, `illustration` SVG fallback, and child `skills`.
+- There is no schema change.
+
 ## 0.3.1
 
 - First-class MCP-only mode for external AI harnesses:

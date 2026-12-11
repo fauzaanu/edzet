@@ -332,6 +332,12 @@ export interface PluginSlide {
   id: string
   index: number
   layout: string
+  /** Slide surface variant, such as `dark` or `accent`. */
+  variant?: string
+  /** Section id this slide belongs to. */
+  section?: string
+  /** Declarative slot values for Design System v2 layouts. */
+  slots?: Record<string, unknown>
   /** The first line of the title placeholder, or of the first text box. */
   title: string
   notes: string
@@ -340,8 +346,14 @@ export interface PluginSlide {
 }
 
 export interface SlideInput {
-  /** One of title, title-content, two-column, section and blank. Defaults to title-content. */
+  /** Layout archetype id (legacy or Design System v2). Defaults to title-content. */
   layout?: string
+  /** Slide surface variant, such as `dark` or `accent`. */
+  variant?: string
+  /** Section id this slide belongs to. */
+  section?: string
+  /** Declarative slot values for Design System v2 layouts. */
+  slots?: Record<string, unknown>
   title?: string
   /** Markdown for the body placeholder. */
   body?: string
@@ -349,12 +361,187 @@ export interface SlideInput {
 }
 
 export interface SlidePatch {
+  layout?: string
+  variant?: string
+  section?: string
+  slots?: Record<string, unknown>
   title?: string
   body?: string
   notes?: string
   hidden?: boolean
   /** Text for other placeholders, or for elements by id. */
   text?: Record<string, string>
+}
+
+export interface PluginDeckSection {
+  id: string
+  title: string
+  variant?: string
+}
+
+export interface PluginDeckThemeRoles {
+  surface?: string
+  onSurface?: string
+  surfaceAlt?: string
+  primary?: string
+  secondary?: string
+  emphasis?: string
+  muted?: string
+  chart?: string[]
+}
+
+export interface PluginDeckThemeVariant {
+  surface?: string
+  onSurface?: string
+  surfaceAlt?: string
+  primary?: string
+  secondary?: string
+  emphasis?: string
+  muted?: string
+}
+
+export interface PluginDeckThemeScriptPair {
+  latin?: string
+  thaana?: string
+}
+
+export interface PluginDeckThemeLineHeight {
+  latin?: number
+  thaana?: number
+}
+
+export interface PluginDeckThemeType {
+  heading?: PluginDeckThemeScriptPair
+  body?: PluginDeckThemeScriptPair
+  scale?: number | Record<string, number>
+  lineHeight?: PluginDeckThemeLineHeight
+}
+
+export interface PluginDeckThemeMotif {
+  radius?: number
+  shadow?: string
+  imageFrame?: string
+  card?: string
+  background?: string | Record<string, unknown>
+}
+
+export interface PluginDeckTheme {
+  name?: string
+  source?: string
+  background?: string
+  text?: string
+  accent?: string
+  accent2?: string
+  headingFont?: string
+  bodyFont?: string
+  colors?: Record<string, string>
+  roles?: PluginDeckThemeRoles
+  variants?: Record<string, PluginDeckThemeVariant>
+  type?: PluginDeckThemeType
+  motif?: PluginDeckThemeMotif
+}
+
+export interface PluginDeckDesign {
+  design?: number
+  size?: string
+  theme: PluginDeckTheme
+  sections?: PluginDeckSection[]
+  layouts?: Record<string, Record<string, unknown>>
+}
+
+export interface PluginDeckDesignPatch {
+  /** Catalog theme id to apply (such as `plugin:slide-design:atoll-slate` or `core:edzet`). */
+  themeId?: string
+  /** Theme fields to merge into the open deck's theme. */
+  theme?: Partial<PluginDeckTheme>
+  sections?: PluginDeckSection[]
+  layouts?: Record<string, Record<string, unknown>>
+}
+
+export interface PluginDeckThemePack {
+  id: string
+  source: string
+  sourceLabel: string
+  name: string
+  description?: string
+  background: string
+  text: string
+  accent: string
+  accent2?: string
+  colors?: Record<string, string>
+  roles?: PluginDeckThemeRoles
+  variants?: Record<string, PluginDeckThemeVariant>
+  type?: PluginDeckThemeType
+  motif?: PluginDeckThemeMotif
+}
+
+export interface PluginDeckLayoutSlot {
+  name: string
+  kind: string
+  icon?: string
+  aspect?: string
+  optional?: boolean
+}
+
+export interface PluginDeckLayoutRegion {
+  slot: string
+  start: number
+  top: number
+  width: number
+  height: number
+  align?: string
+}
+
+export interface PluginDeckLayoutPack {
+  id: string
+  source: string
+  sourceLabel: string
+  name: string
+  description?: string
+  slots: PluginDeckLayoutSlot[]
+  regions: PluginDeckLayoutRegion[]
+}
+
+export interface PluginDeckStarterItem {
+  icon?: string
+  title: string
+  body?: string
+}
+
+export interface PluginDeckStarterSlide {
+  layout: string
+  variant?: string
+  title?: string
+  subtitle?: string
+  stat?: string
+  body?: string
+  items?: PluginDeckStarterItem[]
+  notes?: string
+}
+
+export interface PluginDeckStarterPack {
+  id: string
+  source: string
+  sourceLabel: string
+  name: string
+  description?: string
+  theme?: string
+  size?: string
+  slides: PluginDeckStarterSlide[]
+}
+
+export interface PluginDeckDesignCatalog {
+  themes: PluginDeckThemePack[]
+  layouts: PluginDeckLayoutPack[]
+  starters: PluginDeckStarterPack[]
+  warnings?: string[]
+}
+
+/** Optional `decks` manifest section declaring JSON-only slide design packs. */
+export interface PluginDeckPacksManifest {
+  themes?: string[]
+  layouts?: string[]
+  starters?: string[]
 }
 
 export interface PluginSheet {
@@ -391,6 +578,12 @@ export interface PluginSlidesAPI {
   insertSlide(slide?: SlideInput, position?: number): PluginSlide | null
   /** Changes a slide, by its index or id. */
   updateSlide(slide: number | string, patch: SlidePatch): boolean
+  /** Reads the open presentation's theme, sections, layouts and design version, or null when none is open. Needs "editor:read". */
+  getDesign(): Promise<PluginDeckDesign | null>
+  /** Applies a catalog theme id, theme merge patch, sections or custom layouts to the open presentation. Needs "editor:write". */
+  setDesign(patch: PluginDeckDesignPatch): Promise<void>
+  /** Lists the merged read-only catalog of core, plugin, user and vault deck themes, layouts and starters. */
+  listDesigns(search?: string): Promise<PluginDeckDesignCatalog>
 }
 
 /**

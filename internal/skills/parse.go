@@ -91,6 +91,7 @@ type parsedSkill struct {
 	License       string
 	Compatibility string
 	Metadata      map[string]string
+	DefaultFor    []string
 	AllowedTools  []string
 	Body          string
 	Raw           string
@@ -150,10 +151,32 @@ func parseSkillDocument(raw string) (parsedSkill, error) {
 		License:       strings.TrimSpace(fm.License),
 		Compatibility: strings.TrimSpace(fm.Compatibility),
 		Metadata:      fm.Metadata,
+		DefaultFor:    parseDefaultFor(fm.Metadata),
 		AllowedTools:  allowedTools,
 		Body:          body,
 		Raw:           normalized,
 	}, nil
+}
+
+func parseDefaultFor(metadata map[string]string) []string {
+	if len(metadata) == 0 {
+		return nil
+	}
+	raw := strings.TrimSpace(metadata["edzet-default-for"])
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		kind := strings.ToLower(strings.TrimSpace(part))
+		if kind == "" || seen[kind] {
+			continue
+		}
+		seen[kind] = true
+		out = append(out, kind)
+	}
+	return out
 }
 
 func parseAllowedTools(node yaml.Node) ([]string, error) {

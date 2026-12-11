@@ -10,20 +10,27 @@ function uniqueName(base: string, names: string[]) {
   return candidate
 }
 
+export interface PresentationCreateOptions {
+  base?: string
+  body?: (title: string) => string
+}
+
 /**
  * Creates exactly the item named, whatever mode the workspace is in: a blank
  * document, a one-slide presentation or an empty spreadsheet, last in its folder.
  * `siblings` are the documents already in that folder. Returns the new id.
  */
 export async function createItem(type: ItemType, projectId: string, folderId: string | null,
-  siblings: Pick<Document, 'title' | 'position'>[], untitled = 'Untitled'): Promise<{ id: string; row?: Document }> {
+  siblings: Pick<Document, 'title' | 'position'>[], untitled = 'Untitled',
+  presentation?: PresentationCreateOptions): Promise<{ id: string; row?: Document }> {
   if (type === 'spreadsheet') {
     const { createSpreadsheet } = await import('../spreadsheets/api')
     const created = await createSpreadsheet({ title: uniqueName('Untitled spreadsheet', siblings.map(item => item.title)), folderId: folderId ?? undefined })
     return { id: created.id }
   }
   if (type === 'presentation') {
-    const row = await (await import('./presentationCreate')).createPresentation(projectId, folderId, siblings)
+    const row = await (await import('./presentationCreate')).createPresentation(
+      projectId, folderId, siblings, presentation?.base, presentation?.body)
     return { id: row.id, row }
   }
   // `styleId` is an inert legacy field the stored document shape still carries.

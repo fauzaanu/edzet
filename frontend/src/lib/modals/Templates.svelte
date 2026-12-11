@@ -45,7 +45,9 @@
     busy = true
     error = ''
     try {
-      const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle].includes(document.kind) ? document.kind : DocumentKind.DocumentNote
+      const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle, DocumentKind.DocumentPresentation].includes(document.kind)
+        ? document.kind
+        : DocumentKind.DocumentNote
       await library.CreateTemplate({ ...record(), projectId: document.projectId, name: label, kind,
         content: { kind, title: document.title, body: document.body, htmlCss: document.htmlCss ?? null,
           direction: document.direction, sections: [] } })

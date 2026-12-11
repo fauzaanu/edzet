@@ -199,4 +199,9 @@ Targeting rules:
 - **No hidden AI runs:** External MCP calls never start an Edzet chat turn, never create a chat thread, and never invoke Edzet's built-in AI harnesses.
 - **Disabled plugins:** Tools from disabled plugins remain unavailable in both desktop and headless modes.
 - **Desktop-only plugin tools:** Webview-only plugin tools require Edzet desktop to be running and return an availability error in headless mode.
-- **Run-scoped in-app chat tools:** `edzet_read_attachment`, `edzet_orchestrator_capabilities`, `edzet_delegate_task`, `edzet_task_status`, and `edzet_task_cancel` belong to in-app Edzet chat turns and are unavailable in external MCP sessions.
+- **Run-scoped in-app chat tools:** `edzet_read_attachment`, `edzet_orchestrator_capabilities`, `edzet_delegate_task` (supports batch `images`, `style`, `skills`, and `illustration` SVG fallback), `edzet_task_status`, and `edzet_task_cancel` belong to in-app Edzet chat turns and are unavailable in external MCP sessions.
+
+## Presentation tools
+
+- **Core (listed directly in Search Mode):** `edzet_create_presentation`, `edzet_get_presentation`, `edzet_set_slide`, `edzet_add_slide`, `edzet_update_presentation_theme`, `edzet_list_deck_designs`, `edzet_check_presentation`.
+- **Searchable (via `edzet_search_tools` / `edzet_call_tool` or `--full`):** `edzet_list_presentations`, `edzet_get_slide`, `edzet_delete_slide`, `edzet_reorder_slides`, `edzet_set_slide_notes`, `edzet_set_presentation_sections`, `edzet_save_deck_design`, `edzet_render_slide`, `edzet_export_presentation`.

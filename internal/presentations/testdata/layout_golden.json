@@ -1,0 +1,77 @@
+{
+  "cases": [
+    {
+      "name": "16:9 LTR image-end with empty image motif",
+      "size": "16:9",
+      "slide": {
+        "id": "g1",
+        "layout": "image-end",
+        "slots": {
+          "title": "Design System",
+          "body": "Clean declarative layouts."
+        }
+      },
+      "expect": {
+        "titleX": 64,
+        "titleW": 552,
+        "hasMotif": true,
+        "motifX": 656
+      }
+    },
+    {
+      "name": "4:3 LTR image-end scaled horizontally",
+      "size": "4:3",
+      "slide": {
+        "id": "g2",
+        "layout": "image-end",
+        "slots": {
+          "title": "Compact Aspect",
+          "image": "assets/photo.png"
+        }
+      },
+      "expect": {
+        "titleX": 48,
+        "titleW": 414,
+        "imageX": 492,
+        "imageW": 420
+      }
+    },
+    {
+      "name": "16:9 Thaana RTL image-end mirrors horizontally",
+      "size": "16:9",
+      "slide": {
+        "id": "g3",
+        "layout": "image-end",
+        "slots": {
+          "title": "ދިވެހި ޑިޒައިން",
+          "image": "assets/photo.png"
+        }
+      },
+      "expect": {
+        "titleX": 664,
+        "titleW": 552,
+        "imageX": 64,
+        "imageW": 560
+      }
+    },
+    {
+      "name": "16:9 Thaana RTL timeline does NOT mirror axis",
+      "size": "16:9",
+      "slide": {
+        "id": "g4",
+        "layout": "timeline",
+        "slots": {
+          "title": "ތާރީޚީ މަރުޙަލާތައް",
+          "steps": [
+            { "date": "2024", "title": "ފެށުން" },
+            { "date": "2026", "title": "ކުރިއެރުން" }
+          ]
+        }
+      },
+      "expect": {
+        "axisX": 64,
+        "axisW": 1152
+      }
+    }
+  ]
+}

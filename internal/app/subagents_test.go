@@ -99,6 +99,9 @@ func (d fakeImageDriver) RunImage(ctx context.Context, req ai.Request, emit func
 	d.mu.Lock()
 	d.seen = append(d.seen, req)
 	d.mu.Unlock()
+	if strings.Contains(req.Prompt, "FAIL") {
+		return errors.New("image provider refused prompt")
+	}
 	emit(ai.Event{Kind: "response", Text: "![image](assets/generated.png)"})
 	return nil
 }
@@ -815,7 +818,7 @@ func TestCapabilitiesStaySmallAndFilter(t *testing.T) {
 		t.Fatalf("capabilities are %d bytes, omitted %d, %d harnesses", len(data), all.Omitted, len(all.Harnesses))
 	}
 	if all.Limits != (CapabilityLimits{MaxDepth: 1, MaxConcurrentChildren: 3, MaxChildrenPerRoot: 20, MaxTaskBytes: 16384, MaxWaitMs: 45000}) ||
-		strings.Join(all.Roles, ",") != "general,research,review,image" {
+		strings.Join(all.Roles, ",") != "general,research,review,image,illustration" {
 		t.Fatalf("limits = %+v roles = %v", all.Limits, all.Roles)
 	}
 	for _, harness := range all.Harnesses {
@@ -830,5 +833,151 @@ func TestCapabilitiesStaySmallAndFilter(t *testing.T) {
 	small, err := b.subs.Capabilities(t.Context(), b.caller(thread.ID), "FAKE SMALL")
 	if err != nil || len(small.Harnesses) != 1 || small.Harnesses[0].Models[0].ID != "fake-small" {
 		t.Fatalf("filtered by label = %+v, %v", small, err)
+	}
+}
+
+func TestImageBatchAndPartialFailure(t *testing.T) {
+	b := newBench(t)
+	thread := b.thread()
+	ctx := t.Context()
+
+	// Cap > 6 rejected.
+	tooMany := make([]ImageBatchItem, MaxBatchImages+1)
+	for i := range tooMany {
+		tooMany[i] = ImageBatchItem{Name: fmt.Sprintf("img-%d", i), Prompt: "A reef"}
+	}
+	if _, err := b.subs.Delegate(ctx, b.caller(thread.ID), DelegateRequest{
+		Role:    "image",
+		Harness: "fakeimg",
+		Images:  tooMany,
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("oversized batch err = %v, want ErrValidation", err)
+	}
+
+	// Refusal on non-image provider names image-capable provider and illustration fallback.
+	_, err := b.subs.Delegate(ctx, b.caller(thread.ID), DelegateRequest{
+		Role:    "image",
+		Harness: "fake",
+		Task:    "A lighthouse",
+	})
+	if err == nil || !strings.Contains(err.Error(), "fakeimg") || !strings.Contains(err.Error(), "illustration") {
+		t.Fatalf("non-image provider err = %v, want mention of fakeimg and illustration", err)
+	}
+
+	// Batch with 2 images where the second fails ("FAIL:" triggers stub failure).
+	status := b.delegate(thread.ID, DelegateRequest{
+		Role:      "image",
+		Harness:   "fakeimg",
+		Style:     "minimalist editorial watercolor",
+		Mode:      chat.ModeWait,
+		TimeoutMs: 20000,
+		Images: []ImageBatchItem{
+			{Name: "hero", Prompt: "Sunrise over lagoon", Aspect: "16:9"},
+			{Name: "broken", Prompt: "FAIL:bad-prompt", Aspect: "1:1", Transparent: true},
+		},
+	})
+	if status.Status != chat.StatusDone {
+		t.Fatalf("batch status = %+v, want done with partial result", status)
+	}
+	if !strings.Contains(status.Result, "Generated 1 of 2 images.") ||
+		!strings.Contains(status.Result, `"name":"hero"`) ||
+		!strings.Contains(status.Result, `"path":"assets/generated.png"`) ||
+		!strings.Contains(status.Result, `"name":"broken"`) ||
+		!strings.Contains(status.Result, `"error":`) {
+		t.Fatalf("batch result = %s", status.Result)
+	}
+	reqs := b.image.requests()
+	if len(reqs) != 2 {
+		t.Fatalf("expected 2 image requests, got %d", len(reqs))
+	}
+	if !strings.Contains(reqs[0].Prompt, "minimalist editorial watercolor") || !strings.Contains(reqs[0].Prompt, "Aspect ratio: 16:9.") {
+		t.Fatalf("first image prompt = %q", reqs[0].Prompt)
+	}
+	if !strings.Contains(reqs[1].Prompt, "transparent background") {
+		t.Fatalf("second image prompt = %q", reqs[1].Prompt)
+	}
+}
+
+func TestIllustrationFallbackAndChildSkillsIntersection(t *testing.T) {
+	b := newBench(t)
+	thread := b.thread()
+	ctx := t.Context()
+
+	b.subs.SetEnabledSkills(func() []string {
+		return []string{"presentation-designer", "writing-styles"}
+	})
+	b.subs.SetQuotaLookup(func(_ context.Context, harnessID string) string {
+		if harnessID == "fake" {
+			return "94% left"
+		}
+		return ""
+	})
+
+	// Enriched capabilities include vector, batchImages, maxBatchImages, aspectRatios, quotaLeft.
+	caps, err := b.subs.Capabilities(ctx, b.caller(thread.ID), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawFake, sawFakeImg bool
+	for _, h := range caps.Harnesses {
+		switch h.ID {
+		case "fake":
+			sawFake = true
+			if !h.Vector || h.BatchImages || h.QuotaLeft != "94% left" {
+				t.Fatalf("fake harness capabilities = %+v", h)
+			}
+		case "fakeimg":
+			sawFakeImg = true
+			if !h.Vector || !h.Image || !h.BatchImages || h.MaxBatchImages != MaxBatchImages || len(h.AspectRatios) == 0 {
+				t.Fatalf("fakeimg harness capabilities = %+v", h)
+			}
+		}
+	}
+	if !sawFake || !sawFakeImg {
+		t.Fatalf("missing harnesses in capabilities: %+v", caps.Harnesses)
+	}
+
+	// Illustration role runs on text-capable provider with SVG guidance.
+	caller := b.caller(thread.ID)
+	caller.LoadedSkills = []string{"presentation-designer", "disabled-skill"}
+	illus, err := b.subs.Delegate(ctx, caller, DelegateRequest{
+		Role:      "illustration",
+		Harness:   "fake",
+		Task:      "Create an SVG diagram of ocean currents",
+		Skills:    []string{"presentation-designer", "writing-styles", "disabled-skill"},
+		Mode:      chat.ModeWait,
+		TimeoutMs: 20000,
+	})
+	if err != nil || illus.Status != chat.StatusDone || illus.Role != "illustration" {
+		t.Fatalf("illustration task = %+v, %v", illus, err)
+	}
+	reqs := b.driver.requests()
+	if len(reqs) == 0 {
+		t.Fatal("expected driver request for illustration")
+	}
+	last := reqs[len(reqs)-1]
+	if !strings.Contains(last.Prompt, "<svg>") || !strings.Contains(last.Prompt, "viewBox") {
+		t.Fatalf("illustration prompt missing SVG guidance: %q", last.Prompt)
+	}
+	// Only "presentation-designer" is both in parent's LoadedSkills AND enabled.
+	if len(last.AllowedSkills) != 1 || last.AllowedSkills[0] != "presentation-designer" {
+		t.Fatalf("child AllowedSkills = %v, want [presentation-designer]", last.AllowedSkills)
+	}
+
+	// Image children always get ZERO skills even when requested.
+	imgStatus, err := b.subs.Delegate(ctx, caller, DelegateRequest{
+		Role:      "image",
+		Harness:   "fakeimg",
+		Task:      "A coral reef",
+		Skills:    []string{"presentation-designer"},
+		Mode:      chat.ModeWait,
+		TimeoutMs: 20000,
+	})
+	if err != nil || imgStatus.Status != chat.StatusDone {
+		t.Fatalf("image task = %+v, %v", imgStatus, err)
+	}
+	imgReqs := b.image.requests()
+	if len(imgReqs) == 0 || len(imgReqs[len(imgReqs)-1].AllowedSkills) != 0 {
+		t.Fatalf("image child got skills: %+v", imgReqs[len(imgReqs)-1].AllowedSkills)
 	}
 }

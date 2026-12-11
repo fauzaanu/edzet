@@ -1,0 +1,15 @@
+{
+  "id": "spotlight-quote",
+  "name": "Spotlight Quote",
+  "description": "Oversized accent quote paired with a portrait or focal image slot at the end edge.",
+  "slots": [
+    { "name": "quote", "kind": "quote", "icon": "quote" },
+    { "name": "attribution", "kind": "text" },
+    { "name": "media", "kind": "image", "aspect": "4:5", "optional": true }
+  ],
+  "regions": [
+    { "slot": "quote", "start": 64, "top": 120, "width": 720, "height": 380, "align": "start" },
+    { "slot": "attribution", "start": 64, "top": 524, "width": 720, "height": 64, "align": "start" },
+    { "slot": "media", "start": 824, "top": 84, "width": 392, "height": 552, "align": "end" }
+  ]
+}

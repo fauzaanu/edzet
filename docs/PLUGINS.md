@@ -24,13 +24,14 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (12)
+## Bundled plugins (13)
 
-Edzet ships **12 bundled plugins**. **7 are enabled by default**: 6 own the 6 default Agent Skills and one adds the OpenRouter AI provider; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **13 bundled plugins**. **8 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill) and one adds the OpenRouter AI provider; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
 | HTML Design | `html-design` | Enabled | The HTML view and CSS editor (a document view that Edzet host-mounts its designer into), the masthead HTML toggle, the Design inline action, designed PDF export, the saved design as the base of HTML exports, the `edzet_get_document_design` / `edzet_update_document_design` MCP tools and the `document-designer` skill. Turning it off hides all of these and keeps every saved `html_css`. |
+| Slide Design | `slide-design` | Enabled | Declarative presentation design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`) and the `presentation-designer` Agent Skill (`metadata: { edzet-default-for: "presentation" }`). Turning it off removes the pack themes, layouts, starters and skill while keeping core presentations and the `core:edzet` fallback theme working. |
 | Writing Styles | `writing-styles` | Enabled | The `writing-styles` Agent Skill: registers and tones. |
 | Dhivehi & Thaana | `dhivehi-thaana` | Enabled | The `dhivehi-thaana` Agent Skill. |
 | Plugin Builder | `plugin-builder` | Enabled | The `plugin-builder` Agent Skill for writing plugins with AI. |
@@ -73,6 +74,7 @@ my-plugin/
   styles.css               (optional)
   *.wasm                   (optional)
   skills/<name>/SKILL.md   (optional)
+  decks/{themes,layouts,starters}/*.json (optional)
   templates/*.json|*.md    (optional)
 ```
 
@@ -117,6 +119,7 @@ Assets are served from `/edzet-plugins/<id>/`. Manifests named `fusedocs-plugin.
 | `settingsSchema` | No | Typed fields: `string`, `boolean`, `number`, `select`, `color`, `multiline`, `secret`. A `secret` field is stored with `api.secrets`. |
 | `documentKinds` | No | Document subtypes: `{ id, label, icon?, defaultTemplate?, frontmatterDefaults?, preferredView? }`. |
 | `theme` | No | `{ label?, tokens?, lightTokens?, darkTokens?, fonts? }`. |
+| `decks` | No | `{ themes?, layouts?, starters? }` for declarative JSON-only slide design packs (`decks/{themes,layouts,starters}/*.json`). Namespaced as `plugin:<id>:<stem>`, zero extra permissions, no CSS, code or remote URLs. |
 | `headlessTools` | No | Tools that also run in standalone `edzet mcp` with no window open, including `wasm` handlers. |
 | `isolation` | No | **Retired.** Ignored with a deprecation warning; every plugin runs in the host runtime. |
 
@@ -128,8 +131,8 @@ Every call checks that the plugin is still loaded and that its manifest declares
 
 | Permission | Grants |
 | --- | --- |
-| `editor:read` | `editor.getActiveDocument`, `getContent`, `getSelection(s)`, `getBlocks`, `getActiveBlock`, `getStats`; `document.getMeta`, `getAllMeta`; `slides.getActiveSlide`, `getSlides`; `sheets.getWorkbookSummary`, `getActiveSheet`, `getSelectionRange`, `readRange` |
-| `editor:write` | `editor.setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `clearDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`; `document.setMeta`, `deleteMeta`; `slides.insertSlide`, `updateSlide`; `sheets.setCellValues` |
+| `editor:read` | `editor.getActiveDocument`, `getContent`, `getSelection(s)`, `getBlocks`, `getActiveBlock`, `getStats`; `document.getMeta`, `getAllMeta`; `slides.getActiveSlide`, `getSlides`, `getDesign`; `sheets.getWorkbookSummary`, `getActiveSheet`, `getSelectionRange`, `readRange` |
+| `editor:write` | `editor.setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `clearDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`; `document.setMeta`, `deleteMeta`; `slides.insertSlide`, `updateSlide`, `setDesign`; `sheets.setCellValues` |
 | `workspace:read` | `workspace.listDocuments`, `getDocument`, `listFolders`, `searchDocuments`, `listRevisions`, `listTemplates`, `listDocumentKinds`; `index.query`, `getDocument`, `listFolders`; `links.*`; `tags.*`; `tasks.list` |
 | `workspace:write` | `workspace.createDocument`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `createFolder`, `renameFolder`, `createRevision`, `applyTemplate`, `registerDocumentKind` |
 | `media:read` | `workspace.listMedia`, `mediaUrl`; `index.listMedia` |
@@ -157,7 +160,7 @@ Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDo
   - `registerBlockProcessor(language, processor)` draws a fenced block as live DOM, with `renderStatic` for exports. `registerBlockRenderer` is deprecated.
   - `registerSuggester`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`, `registerKeymap`.
   - Writes return `false` while the document is locked by an AI run. Suggesters and keymaps stay out of IME composition, and Edzet's own chords (`Mod+S`, `Mod+K`, `Mod+P`, `Mod+\`) never reach a plugin keymap.
-- **`api.slides`**: `getActiveSlide`, `getSlides`, `insertSlide`, `updateSlide`.
+- **`api.slides`**: `getActiveSlide`, `getSlides`, `insertSlide`, `updateSlide` (`PluginSlide` and `SlidePatch` include `layout`, `variant`, `section`, `slots`), `getDesign` (`editor:read`), `setDesign` (`editor:write`: `themeId`, `theme`, `sections`, `layouts`), and `listDesigns(search?)` (read-only merged catalog of core, plugin, user and vault deck themes, layouts and starters).
 - **`api.sheets`**: `getWorkbookSummary`, `getActiveSheet`, `getSelectionRange`, `readRange`, `setCellValues` (up to 20,000 cells a call).
 - **`api.commands`**: `registerSlashCommand`, `registerCommand` (command palette, optional `shortcut`, `category`, `when`).
 - **`api.ui`**:
@@ -241,7 +244,7 @@ Each filter puts its CSS in front of what it receives, so a lower priority ends 
 ## Theme packs, content packs, vault plugins and headless tools
 
 - **Theme packs** (`kind: "theme"`) declare `theme` tokens and `styles`. One is active at a time; the others' stylesheets and `html:css` filters are off.
-- **Content packs**: any enabled plugin can ship `templates/` and `skills/<name>/SKILL.md`.
+- **Content packs**: any enabled plugin can ship `templates/`, `decks/{themes,layouts,starters}/*.json` (declarative JSON-only slide design packs with zero extra permissions, no CSS/code/remote URLs, namespaced as `plugin:<id>:<stem>`), and `skills/<name>/SKILL.md` (which may declare frontmatter `metadata: { edzet-default-for: "presentation" }` — or any document kind / plugin `documentKind` — to enable the skill by default for chats on that kind).
 - **Vault plugins** live in `<vaultRoot>/.edzet/plugins/` and start disabled. Any plugin can have a per-vault on/off override and vault-scoped storage.
 - **Headless tools** declared in the manifest run in standalone `edzet mcp` with no window: `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, the index handlers (`index_query`, `link_graph`, `task_list`), `data_read` and `wasm` (a WebAssembly module from the plugin folder, run in Go with memory and time caps and no host imports beyond Edzet's own).
 

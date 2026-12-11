@@ -38,7 +38,7 @@ func validateTemplate(template model.Template) error {
 		if snapshot.Letter == nil || (snapshot.Letter.Variant != model.LetterOfficial && snapshot.Letter.Variant != model.LetterPersonal) {
 			return failure(model.ErrValidation, "letter templates require a letter variant")
 		}
-	case model.DocumentEssay, model.DocumentArticle, model.DocumentNote:
+	case model.DocumentEssay, model.DocumentArticle, model.DocumentNote, model.DocumentPresentation:
 	case model.DocumentStory:
 		for _, section := range snapshot.Sections {
 			if section.Kind != model.SectionChapter && section.Kind != model.SectionPlain {

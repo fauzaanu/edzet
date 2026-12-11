@@ -4,8 +4,8 @@
 /**
  * PresentationService prints and saves the print layouts of slide decks
  * (slides, handouts and notes pages) that the webview renders as
- * self-contained HTML. Deck editing itself goes through WritingService and
- * native PPTX through ExportService.
+ * self-contained HTML, and exposes deck design registry, checks, starter
+ * creation, and headless slide rendering.
  * @module
  */
 
@@ -15,7 +15,42 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as presentations$0 from "../presentations/models.js";
+
+/**
+ * CheckPresentation runs deterministic design checks on a saved presentation.
+ */
+export function CheckPresentation(id: string): $CancellablePromise<presentations$0.CheckReport> {
+    return $Call.ByID(3591552613, id);
+}
+
+/**
+ * CreateFromStarter creates a new v2 presentation from an optional starter pack
+ * and/or theme ID. If themeID is empty, a deterministic non-default theme is picked.
+ */
+export function CreateFromStarter(projectID: string, title: string, starterID: string, themeID: string): $CancellablePromise<model$0.Document> {
+    return $Call.ByID(2657908778, projectID, title, starterID, themeID);
+}
+
+/**
+ * DeleteUserDeckDesign removes a writer deck design pack.
+ */
+export function DeleteUserDeckDesign(kind: string, stem: string): $CancellablePromise<void> {
+    return $Call.ByID(1017830300, kind, stem);
+}
+
+/**
+ * ListDeckDesigns returns the merged deck design catalog (themes, layouts, starters).
+ */
+export function ListDeckDesigns(search: string): $CancellablePromise<app$0.DeckDesignRegistry> {
+    return $Call.ByID(2891203349, search);
+}
 
 /**
  * PrintSlides opens the native print dialog for a deck's print layout.
@@ -25,8 +60,22 @@ export function PrintSlides(markup: string): $CancellablePromise<boolean> {
 }
 
 /**
+ * RenderSlide renders one slide of a presentation to a base64-encoded PNG.
+ */
+export function RenderSlide(id: string, slideIndex: number): $CancellablePromise<string> {
+    return $Call.ByID(2749127884, id, slideIndex);
+}
+
+/**
  * SaveSlidesPDF renders a deck's print layout to PDF at a path the user picks.
  */
 export function SaveSlidesPDF(title: string, markup: string): $CancellablePromise<model$0.ExportResult> {
     return $Call.ByID(3263669906, title, markup);
+}
+
+/**
+ * SaveUserDeckDesign validates and persists a writer deck design pack.
+ */
+export function SaveUserDeckDesign(kind: string, stem: string, raw: string): $CancellablePromise<string> {
+    return $Call.ByID(1425738734, kind, stem, raw);
 }

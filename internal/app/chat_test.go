@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"edzet/internal/ai"
 	"edzet/internal/chat"
 	"edzet/internal/model"
+	"edzet/internal/skills"
 )
 
 func TestChatThreadsCreateListRenameArchiveDelete(t *testing.T) {
@@ -330,5 +332,97 @@ func TestImportLegacyChats(t *testing.T) {
 	}
 	if _, err := b.chats.ImportLegacyChats(ctx, []chat.LegacyConversation{{ProjectID: project}}); !errors.Is(err, model.ErrValidation) {
 		t.Fatalf("missing key: %v", err)
+	}
+}
+
+func TestCreateThreadDefaultSkillsForKind(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	project := b.folder.Workspace.ID
+
+	mgr := skills.NewManager(t.TempDir(), nil, nil)
+	if _, err := mgr.Create(skills.CreateInput{
+		Name:        "slide-helper",
+		Description: "Helps with slides",
+		Metadata:    map[string]string{"edzet-default-for": "presentation"},
+		Body:        "Slide rules.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b.chats.SetDefaultSkillsForKind(mgr.DefaultSkillsForKind)
+
+	deck, err := b.w.CreateDocument(ctx, model.Document{ProjectID: project, Title: "Q4 Deck", Kind: model.DocumentPresentation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := b.w.CreateDocument(ctx, model.Document{ProjectID: project, Title: "Memo", Kind: model.DocumentNote})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// New presentation thread gets defaultFor: presentation skills preselected.
+	deckThread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: deck.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deckThread.SkillNames == nil || !slices.Contains(*deckThread.SkillNames, "slide-helper") {
+		t.Fatalf("presentation thread SkillNames = %v, want slide-helper included", deckThread.SkillNames)
+	}
+
+	// Unchecking skills persists as empty and is never re-added.
+	empty := []string{}
+	updated, err := b.chats.UpdateSettings(ctx, deckThread.ID, chat.ThreadSettings{SetSkillNames: true, SkillNames: &empty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SkillNames == nil || len(*updated.SkillNames) != 0 {
+		t.Fatalf("after unchecking, SkillNames = %v, want empty", updated.SkillNames)
+	}
+	reloaded, err := b.chats.GetThread(ctx, deckThread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.SkillNames == nil || len(*reloaded.SkillNames) != 0 {
+		t.Fatalf("reloaded SkillNames = %v, want empty", reloaded.SkillNames)
+	}
+
+	// Explicit empty slice on creation stays empty.
+	explicitEmpty := []string{}
+	emptyThread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: deck.ID, SkillNames: &explicitEmpty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyThread.SkillNames == nil || len(*emptyThread.SkillNames) != 0 {
+		t.Fatalf("explicit empty SkillNames = %v, want empty", emptyThread.SkillNames)
+	}
+
+	// Folder-scoped thread started in presentation mode gets defaultFor: presentation.
+	folderDeckThread, err := b.chats.CreateThreadForKind(ctx, chat.CreateThreadRequest{ProjectID: project}, string(model.DocumentPresentation))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folderDeckThread.SkillNames == nil || !slices.Contains(*folderDeckThread.SkillNames, "slide-helper") {
+		t.Fatalf("folder presentation thread SkillNames = %v, want slide-helper", folderDeckThread.SkillNames)
+	}
+
+	// Regular document thread does NOT get presentation default skills.
+	noteThread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: note.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noteThread.SkillNames == nil || len(*noteThread.SkillNames) != 0 {
+		t.Fatalf("note thread SkillNames = %v, want empty", noteThread.SkillNames)
+	}
+
+	// Disabled skill is omitted on new presentation threads.
+	if _, err := mgr.Toggle("slide-helper", false); err != nil {
+		t.Fatal(err)
+	}
+	afterDisable, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: deck.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterDisable.SkillNames != nil && slices.Contains(*afterDisable.SkillNames, "slide-helper") {
+		t.Fatalf("disabled skill was preselected: %v", *afterDisable.SkillNames)
 	}
 }

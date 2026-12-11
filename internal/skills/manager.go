@@ -50,6 +50,7 @@ type Skill struct {
 	License       string            `json:"license,omitempty"`
 	Compatibility string            `json:"compatibility,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
+	DefaultFor    []string          `json:"defaultFor,omitempty"`
 	AllowedTools  []string          `json:"allowedTools,omitempty"`
 	HasReferences bool              `json:"hasReferences"`
 	Filename      string            `json:"filename,omitempty"`
@@ -86,6 +87,7 @@ type CreateInput struct {
 	License       string            `json:"license,omitempty"`
 	Compatibility string            `json:"compatibility,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
+	DefaultFor    []string          `json:"defaultFor,omitempty"`
 	AllowedTools  []string          `json:"allowedTools,omitempty"`
 }
 
@@ -98,6 +100,7 @@ type UpdateInput struct {
 	License       string            `json:"license,omitempty"`
 	Compatibility string            `json:"compatibility,omitempty"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
+	DefaultFor    []string          `json:"defaultFor,omitempty"`
 	AllowedTools  []string          `json:"allowedTools,omitempty"`
 }
 
@@ -243,6 +246,7 @@ func (m *Manager) bundledEntryLocked(name string) (resolvedEntry, bool) {
 			License:       b.parsed.License,
 			Compatibility: b.parsed.Compatibility,
 			Metadata:      b.parsed.Metadata,
+			DefaultFor:    slices.Clone(b.parsed.DefaultFor),
 			AllowedTools:  b.parsed.AllowedTools,
 			HasReferences: len(b.files) > 0,
 			Filename:      b.filename,
@@ -319,6 +323,28 @@ func (m *Manager) EnabledSkills() ([]Skill, error) {
 		}
 	}
 	return out, nil
+}
+
+// DefaultSkillsForKind returns the sorted names of currently enabled skills
+// whose DefaultFor includes kind (matched case-insensitively). Disabled skills
+// are never returned.
+func (m *Manager) DefaultSkillsForKind(kind string) []string {
+	needle := strings.ToLower(strings.TrimSpace(kind))
+	if needle == "" {
+		return nil
+	}
+	enabled, err := m.EnabledSkills()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range enabled {
+		if slices.Contains(item.DefaultFor, needle) {
+			out = append(out, item.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Get returns Level-2 skill detail (metadata, Markdown body, full raw document,
@@ -864,6 +890,7 @@ func loadDiskSkillFromRoot(baseRoot *os.Root, baseDir, name string, source Sourc
 			License:       parsed.License,
 			Compatibility: parsed.Compatibility,
 			Metadata:      parsed.Metadata,
+			DefaultFor:    slices.Clone(parsed.DefaultFor),
 			AllowedTools:  parsed.AllowedTools,
 			HasReferences: len(files) > 0,
 			Filename:      docName,

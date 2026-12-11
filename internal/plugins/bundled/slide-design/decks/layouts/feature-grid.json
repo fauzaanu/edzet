@@ -1,0 +1,21 @@
+{
+  "id": "feature-grid",
+  "name": "Feature Grid",
+  "description": "Two-by-two grid of icon-anchored feature cards with logical start/end alignment.",
+  "slots": [
+    { "name": "kicker", "kind": "text", "optional": true },
+    { "name": "title", "kind": "text" },
+    { "name": "card-1", "kind": "card", "icon": "sparkles" },
+    { "name": "card-2", "kind": "card", "icon": "layers" },
+    { "name": "card-3", "kind": "card", "icon": "shield-check" },
+    { "name": "card-4", "kind": "card", "icon": "zap" }
+  ],
+  "regions": [
+    { "slot": "kicker", "start": 64, "top": 48, "width": 1152, "height": 32, "align": "start" },
+    { "slot": "title", "start": 64, "top": 84, "width": 1152, "height": 68, "align": "start" },
+    { "slot": "card-1", "start": 64, "top": 184, "width": 560, "height": 224, "align": "start" },
+    { "slot": "card-2", "start": 656, "top": 184, "width": 560, "height": 224, "align": "start" },
+    { "slot": "card-3", "start": 64, "top": 436, "width": 560, "height": 224, "align": "start" },
+    { "slot": "card-4", "start": 656, "top": 436, "width": 560, "height": 224, "align": "start" }
+  ]
+}

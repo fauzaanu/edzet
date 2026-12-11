@@ -1,0 +1,21 @@
+{
+  "id": "process-steps",
+  "name": "Process Steps",
+  "description": "Numbered three-to-four step horizontal flow from logical start to end.",
+  "slots": [
+    { "name": "kicker", "kind": "text", "optional": true },
+    { "name": "title", "kind": "text" },
+    { "name": "step-1", "kind": "step", "icon": "compass" },
+    { "name": "step-2", "kind": "step", "icon": "hammer" },
+    { "name": "step-3", "kind": "step", "icon": "check-circle" },
+    { "name": "step-4", "kind": "step", "icon": "rocket", "optional": true }
+  ],
+  "regions": [
+    { "slot": "kicker", "start": 64, "top": 48, "width": 1152, "height": 32, "align": "start" },
+    { "slot": "title", "start": 64, "top": 84, "width": 1152, "height": 68, "align": "start" },
+    { "slot": "step-1", "start": 64, "top": 208, "width": 268, "height": 420, "align": "start" },
+    { "slot": "step-2", "start": 359, "top": 208, "width": 268, "height": 420, "align": "start" },
+    { "slot": "step-3", "start": 653, "top": 208, "width": 268, "height": 420, "align": "start" },
+    { "slot": "step-4", "start": 948, "top": 208, "width": 268, "height": 420, "align": "start" }
+  ]
+}

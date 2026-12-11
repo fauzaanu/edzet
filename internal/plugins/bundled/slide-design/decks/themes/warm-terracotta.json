@@ -1,0 +1,57 @@
+{
+  "name": "Warm Terracotta",
+  "description": "Cream parchment with espresso ink, baked terracotta and calm botanical sage.",
+  "background": "#FBF5EE",
+  "text": "#2A1F1A",
+  "accent": "#C2593F",
+  "accent2": "#5A7A64",
+  "colors": {
+    "parchment": "#FBF5EE",
+    "clay": "#F1E5D8",
+    "espresso": "#2A1F1A",
+    "terracotta": "#C2593F",
+    "sage": "#5A7A64",
+    "umber": "#6D5B52"
+  },
+  "roles": {
+    "surface": "#FBF5EE",
+    "onSurface": "#2A1F1A",
+    "surfaceAlt": "#F1E5D8",
+    "primary": "#C2593F",
+    "secondary": "#5A7A64",
+    "emphasis": "#D48C46",
+    "muted": "#6D5B52",
+    "chart": ["#C2593F", "#5A7A64", "#D48C46", "#8A4F3C", "#7C9885", "#B37A5A"]
+  },
+  "variants": {
+    "dark": {
+      "surface": "#2A1F1A",
+      "onSurface": "#FBF5EE",
+      "surfaceAlt": "#3A2C25",
+      "primary": "#E2836B",
+      "emphasis": "#E7AE6E",
+      "muted": "#C4B3A8"
+    },
+    "accent": {
+      "surface": "#C2593F",
+      "onSurface": "#FFF9F4",
+      "surfaceAlt": "#A94B34",
+      "primary": "#FFF9F4",
+      "emphasis": "#F6D4A6",
+      "muted": "#F2CFC5"
+    }
+  },
+  "type": {
+    "heading": { "latin": "", "thaana": "" },
+    "body": { "latin": "", "thaana": "" },
+    "scale": 1.0,
+    "lineHeight": { "latin": 1.3, "thaana": 1.65 }
+  },
+  "motif": {
+    "radius": 12,
+    "shadow": "soft",
+    "imageFrame": "rounded",
+    "card": "tinted",
+    "background": "linear-gradient(135deg, #FBF5EE 0%, #F3E8DC 100%)"
+  }
+}

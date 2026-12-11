@@ -1,0 +1,58 @@
+{
+  "name": "Lagoon Dusk",
+  "description": "Fresh coastal teal paired with deep dusk navy and warm coral sand.",
+  "background": "#F4F8F8",
+  "text": "#0F2233",
+  "accent": "#0E7C86",
+  "accent2": "#D98A4E",
+  "colors": {
+    "mist": "#F4F8F8",
+    "seafoam": "#E4F0F1",
+    "dusk": "#0F2233",
+    "lagoon": "#0E7C86",
+    "reef": "#1B9AAA",
+    "sand": "#D98A4E",
+    "slate": "#4B6478"
+  },
+  "roles": {
+    "surface": "#F4F8F8",
+    "onSurface": "#0F2233",
+    "surfaceAlt": "#E4F0F1",
+    "primary": "#0E7C86",
+    "secondary": "#1B9AAA",
+    "emphasis": "#D98A4E",
+    "muted": "#4B6478",
+    "chart": ["#0E7C86", "#D98A4E", "#1B9AAA", "#3B5B7C", "#E5B17A", "#2C8C7C"]
+  },
+  "variants": {
+    "dark": {
+      "surface": "#0F2233",
+      "onSurface": "#F4F8F8",
+      "surfaceAlt": "#17324A",
+      "primary": "#38B6C4",
+      "emphasis": "#E8A267",
+      "muted": "#9BB3C7"
+    },
+    "accent": {
+      "surface": "#0E7C86",
+      "onSurface": "#F8FCFC",
+      "surfaceAlt": "#0B666F",
+      "primary": "#F8FCFC",
+      "emphasis": "#F2C088",
+      "muted": "#CBE7EA"
+    }
+  },
+  "type": {
+    "heading": { "latin": "", "thaana": "" },
+    "body": { "latin": "", "thaana": "" },
+    "scale": 1.0,
+    "lineHeight": { "latin": 1.3, "thaana": 1.65 }
+  },
+  "motif": {
+    "radius": 14,
+    "shadow": "soft",
+    "imageFrame": "rounded",
+    "card": "tinted",
+    "background": "linear-gradient(135deg, #F4F8F8 0%, #E7F2F3 100%)"
+  }
+}

@@ -63,8 +63,14 @@ func delegationError(err error) *sdk.CallToolResult {
 // taskCaller describes the calling run from its grant.
 func (cat *toolCatalog) taskCaller(ctx context.Context) app.TaskCaller {
 	options, _ := ai.GrantOptionsFromContext(ctx)
-	return app.TaskCaller{ThreadID: options.ThreadID, RunID: options.RunID, Depth: options.Depth,
-		Delegation: options.Delegation, ReadOnly: cat.readOnly}
+	return app.TaskCaller{
+		ThreadID:     options.ThreadID,
+		RunID:        options.RunID,
+		Depth:        options.Depth,
+		Delegation:   options.Delegation,
+		ReadOnly:     cat.readOnly,
+		LoadedSkills: slices.Clone(options.AllowedSkills),
+	}
 }
 
 type delegateTarget struct {
@@ -74,13 +80,16 @@ type delegateTarget struct {
 }
 
 type delegateInput struct {
-	Task            string          `json:"task" jsonschema:"Complete instructions. The sub-agent sees no conversation history. Up to 16 KiB."`
-	Title           string          `json:"title,omitempty" jsonschema:"Short label shown to the user, up to 120 characters"`
-	Role            string          `json:"role,omitempty" jsonschema:"general (default), research or review (both read-only), or image"`
-	Target          *delegateTarget `json:"target,omitempty"`
-	Mode            string          `json:"mode,omitempty" jsonschema:"async (default) returns at once and you are given the result when it is ready. wait blocks up to timeoutMs."`
-	TimeoutMs       int             `json:"timeoutMs,omitempty" jsonschema:"wait mode only: 1000 to 45000, default 30000. A timeout does not cancel the sub-agent."`
-	ClientRequestID string          `json:"clientRequestId,omitempty" jsonschema:"Your own id for this request. Repeating it returns the same task."`
+	Task            string               `json:"task,omitempty" jsonschema:"Complete instructions. The sub-agent sees no conversation history. Up to 16 KiB. Optional when images is provided for role image."`
+	Title           string               `json:"title,omitempty" jsonschema:"Short label shown to the user, up to 120 characters"`
+	Role            string               `json:"role,omitempty" jsonschema:"general (default), research or review (both read-only), image (raster image generation), or illustration (vector SVG fallback)"`
+	Target          *delegateTarget      `json:"target,omitempty"`
+	Mode            string               `json:"mode,omitempty" jsonschema:"async (default) returns at once and you are given the result when it is ready. wait blocks up to timeoutMs."`
+	TimeoutMs       int                  `json:"timeoutMs,omitempty" jsonschema:"wait mode only: 1000 to 45000, default 30000. A timeout does not cancel the sub-agent."`
+	ClientRequestID string               `json:"clientRequestId,omitempty" jsonschema:"Your own id for this request. Repeating it returns the same task."`
+	Images          []app.ImageBatchItem `json:"images,omitempty" jsonschema:"Batch of up to 6 images to generate for role image"`
+	Style           string               `json:"style,omitempty" jsonschema:"Shared visual style line merged into each image prompt for role image"`
+	Skills          []string             `json:"skills,omitempty" jsonschema:"Optional subset of the parent chat's loaded skills to pass to the child. Ignored for role image."`
 }
 
 type taskInput struct {
@@ -110,7 +119,17 @@ func registerDelegationTools(cat *toolCatalog, subagents *app.Subagents) {
 		})
 	toolRaw(cat, "delegation", "delegate_task", "Start one sub-agent: another AI run, on this chat's provider or any other available one, that works on a self-contained task in this folder and reports back. It gets only task, no conversation history. Returns a taskId at once; you are given the result when it is ready. Up to 3 run at a time.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in delegateInput) (*sdk.CallToolResult, app.TaskStatus, error) {
-			request := app.DelegateRequest{Task: in.Task, Title: in.Title, Role: in.Role, Mode: in.Mode, TimeoutMs: in.TimeoutMs, ClientRequestID: in.ClientRequestID}
+			request := app.DelegateRequest{
+				Task:            in.Task,
+				Title:           in.Title,
+				Role:            in.Role,
+				Mode:            in.Mode,
+				TimeoutMs:       in.TimeoutMs,
+				ClientRequestID: in.ClientRequestID,
+				Images:          in.Images,
+				Style:           in.Style,
+				Skills:          in.Skills,
+			}
 			if in.Target != nil {
 				request.Harness, request.Model, request.Effort = in.Target.Harness, in.Target.Model, in.Target.Effort
 			}

@@ -1,0 +1,16 @@
+{
+  "id": "blank",
+  "name": "Blank Cover",
+  "description": "Minimal single-slide cover ready for any topic.",
+  "theme": "plugin:slide-design:lagoon-dusk",
+  "size": "16:9",
+  "slides": [
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Presentation Title",
+      "subtitle": "Subtitle or presenter name",
+      "notes": "Introduce the topic and key takeaway."
+    }
+  ]
+}

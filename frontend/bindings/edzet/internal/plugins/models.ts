@@ -31,6 +31,39 @@ export interface DataUsage {
 }
 
 /**
+ * DeckPacksSpec declares optional slide deck design packs shipped by a plugin.
+ * Entries may be directory paths (such as "decks/themes") or individual .json files.
+ */
+export interface DeckPacksSpec {
+    "themes"?: string[] | null;
+    "layouts"?: string[] | null;
+    "starters"?: string[] | null;
+}
+
+/**
+ * DeckStarterItem is a structured card or step item inside a starter slide.
+ */
+export interface DeckStarterItem {
+    "icon"?: string;
+    "title": string;
+    "body"?: string;
+}
+
+/**
+ * DeckStarterSlide describes one slide in a starter deck.
+ */
+export interface DeckStarterSlide {
+    "layout": string;
+    "variant"?: string;
+    "title"?: string;
+    "subtitle"?: string;
+    "stat"?: string;
+    "body"?: string;
+    "items"?: DeckStarterItem[] | null;
+    "notes"?: string;
+}
+
+/**
  * DocumentKindSpec declares a custom document kind contributed by a plugin.
  */
 export interface DocumentKindSpec {
@@ -116,6 +149,7 @@ export interface Plugin {
     "settingsSchema"?: SettingField[] | null;
     "documentKinds"?: DocumentKindSpec[] | null;
     "theme"?: ThemeSpec | null;
+    "decks"?: DeckPacksSpec | null;
     "headlessTools"?: HeadlessToolSpec[] | null;
     "source": SourceKind;
 

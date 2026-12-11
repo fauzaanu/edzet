@@ -63,7 +63,8 @@
   import { exportDocumentUnified } from '../export/pipeline'
   import { workspaceMode } from '../stores/mode.svelte'
   import { kindBadge, kindName, newItemLabels } from '../modeOpen'
-  import { createItem, type ItemType } from '../api/createItem'
+  import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
+  import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
@@ -205,8 +206,10 @@
     return candidate
   }
 
+  let starterCardId = $state<string | null>(null)
+
   /** Creates exactly the item named, whatever the current mode is. */
-  async function createInTree(type: 'folder' | ItemType, parent: string | null = null) {
+  async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
     const projectId = studio.projectId
     if (!projectId) return
     query = ''
@@ -219,7 +222,7 @@
           name: uniqueName(t('untitledFolder'), siblings.map(item => item.name)), position: atEnd(siblings) })
         result.item = { type, row }
       } else {
-        const created = await createItem(type, projectId, parent, studio.documents.filter(item => item.folderId === parent), t('untitled'))
+        const created = await createItem(type, projectId, parent, studio.documents.filter(item => item.folderId === parent), t('untitled'), presentation)
         // The grid takes focus when it loads, so a new spreadsheet skips the inline rename.
         if (created.row) result.item = { type: 'document', row: created.row }
         else await studio.refresh()
@@ -711,42 +714,57 @@
             <span class="card-count" class:active={card.active} aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
             <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
           </span>
-          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width="13rem"
+          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width="14rem"
             disabled={studio.switching || card.missing || busy}>
             {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
             {#snippet children(close)}
-              <div class="ft-menu">
-                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
-                  <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
-                </button>
-                <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
-                {#each subtypes as subtype (subtype.spec.id)}
-                  {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
-                  <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
-                    onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
-                    <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
+              {#if starterCardId === card.path}
+                <StarterDeckPopover
+                  onback={() => { starterCardId = null }}
+                  onselect={(starter: DeckStarterChoice) => {
+                    starterCardId = null
+                    close()
+                    void inCard(card, () => createInTree('presentation', null, { base: starter.title, body: starter.body }))
+                  }}
+                />
+              {:else}
+                <div class="ft-menu">
+                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
+                    <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
                   </button>
-                {/each}
-                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
-                  <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
-                </button>
-                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
-                  <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
-                </button>
-                <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
-                  <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
-                </button>
-                <hr />
-                <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
-                  <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
-                </button>
-                {#each plugins.importers as importer (importer.key)}
-                  <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
-                    onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
-                    <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
+                  <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
+                  {#each subtypes as subtype (subtype.spec.id)}
+                    {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
+                    <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
+                      onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
+                      <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
+                    </button>
+                  {/each}
+                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
+                    <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
                   </button>
-                {/each}
-              </div>
+                  <button class="ft-menu-row subtype" type="button" title="Choose a starter deck for the new presentation"
+                    onclick={() => { starterCardId = card.path }}>
+                    <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
+                  </button>
+                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
+                    <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
+                  </button>
+                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
+                    <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
+                  </button>
+                  <hr />
+                  <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
+                    <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
+                  </button>
+                  {#each plugins.importers as importer (importer.key)}
+                    <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
+                      onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
+                      <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
             {/snippet}
           </Popover>
         </div>

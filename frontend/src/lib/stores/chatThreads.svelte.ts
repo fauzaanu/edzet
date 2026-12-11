@@ -10,6 +10,10 @@ import { DEFAULT_SKILL_MODE, defaultManualSkills, normalizeSkillMode, type Skill
 import { collectLegacyChats, legacyBatches, legacyHandled, pendingLegacyChats } from '../chat/legacyImport'
 import { isLive, orderSubagents, upsertSubagent } from '../chat/subagentState'
 import { assistant, type Activity } from './assistant.svelte'
+import type { SkillInfo } from '../api/skills'
+import { workspaceMode } from './mode.svelte'
+import { skillsManager } from './skillsManager.svelte'
+import { studio } from './workspace.svelte'
 
 export interface ChatScope { projectId: string; documentId: string }
 
@@ -73,7 +77,38 @@ export const scopeKey = (scope: ChatScope) => JSON.stringify([scope.projectId, s
 /** A chat with no folder to store it in lives in memory only. */
 export const isLocalThread = (threadId: string) => threadId.startsWith(localPrefix)
 
-const newDraft = (): ChatSettings => ({ skillMode: DEFAULT_SKILL_MODE, skills: defaultManualSkills(), subagentsEnabled: true })
+export interface DefaultSkillsOptions {
+  documentKind?: string
+  workspaceCoreMode?: string
+  availableSkills?: Pick<SkillInfo, 'name' | 'enabled' | 'defaultFor'>[]
+}
+
+/** Resolves the effective document kind for a chat scope (document kind, or workspace mode for folder chats). */
+export function resolveScopeKind(scope: ChatScope, options?: Pick<DefaultSkillsOptions, 'documentKind' | 'workspaceCoreMode'>): string {
+  if (scope.documentId) {
+    if (options?.documentKind !== undefined) return options.documentKind
+    return studio.documents.find(doc => doc.id === scope.documentId)?.kind ?? ''
+  }
+  const core = options?.workspaceCoreMode ?? workspaceMode.core
+  if (core === 'presentations' || core === 'slides') return 'presentation'
+  if (core === 'spreadsheets' || core === 'sheets') return 'spreadsheet'
+  return ''
+}
+
+/** Preselects enabled skills whose `defaultFor` includes the scope's document kind. */
+export function defaultSkillsForScope(scope: ChatScope, options?: DefaultSkillsOptions): SkillSelection {
+  const kind = resolveScopeKind(scope, options)
+  if (!kind) return defaultManualSkills()
+  const skills = options?.availableSkills ?? skillsManager.available
+  const matched = skills.filter(skill => skill.enabled && skill.defaultFor?.includes(kind)).map(skill => skill.name)
+  return matched.length ? [...new Set(matched)] : defaultManualSkills()
+}
+
+const newDraft = (scope?: ChatScope): ChatSettings => ({
+  skillMode: DEFAULT_SKILL_MODE,
+  skills: scope ? defaultSkillsForScope(scope) : defaultManualSkills(),
+  subagentsEnabled: true,
+})
 const emptyMessages = (): ThreadMessages => ({ items: [], nextCursor: '', loaded: false, loading: false, loadingOlder: false, error: '' })
 const recency = (thread: Thread) => thread.lastMessageAt || thread.updatedAt || thread.createdAt || ''
 
@@ -173,7 +208,7 @@ class ChatThreads {
   }
 
   private scopeState(scope: ChatScope): ScopeState {
-    return this.scopes[scopeKey(scope)] ??= { activeThreadId: '', loaded: false, loading: false, error: '', draft: newDraft() }
+    return this.scopes[scopeKey(scope)] ??= { activeThreadId: '', loaded: false, loading: false, error: '', draft: newDraft(scope) }
   }
 
   activeThread(scope: ChatScope): Thread | undefined {
@@ -186,7 +221,7 @@ class ChatThreads {
     if (thread) {
       return { skillMode: normalizeSkillMode(thread.skillMode), skills: thread.skillNames ?? null, subagentsEnabled: thread.subagentsEnabled }
     }
-    return this.scopes[scopeKey(scope)]?.draft ?? newDraft()
+    return this.scopes[scopeKey(scope)]?.draft ?? newDraft(scope)
   }
 
   /** Reads the threads of a scope and picks the chat to show. Safe to call on every scope change. */

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -330,5 +331,46 @@ func TestChatThreadToolsStayInTheirProject(t *testing.T) {
 		if result := call(t, session, "call_tool", args); !result.IsError {
 			t.Fatalf("a removed folder's chats were read: %s", args)
 		}
+	}
+}
+
+func TestDelegationMCPIllustrationAndSkills(t *testing.T) {
+	f := delegationLoopback(t)
+	ctx := t.Context()
+	thread := f.thread(t)
+	session, _ := f.granted(t, ai.GrantOptions{
+		SkillMode:     ai.SkillModeAuto,
+		FilterSkills:  true,
+		AllowedSkills: []string{"presentation-designer"},
+		Delegation:    true,
+		ThreadID:      thread.ID,
+		RunID:         "parent-run",
+	}, false, nil)
+
+	var caps app.Capabilities
+	if err := json.Unmarshal(successful(t, session, "orchestrator_capabilities", `{}`), &caps); err != nil {
+		t.Fatalf("capabilities: %v", err)
+	}
+	if !slices.Contains(caps.Roles, "illustration") {
+		t.Fatalf("capabilities roles = %v, missing illustration", caps.Roles)
+	}
+	if len(caps.Harnesses) == 0 || !caps.Harnesses[0].Vector {
+		t.Fatalf("capabilities harnesses = %+v, want vector=true", caps.Harnesses)
+	}
+
+	var status app.TaskStatus
+	raw := successful(t, session, "delegate_task", `{"role":"illustration","task":"Draw a compass SVG","skills":["presentation-designer","unloaded-skill"],"mode":"wait","timeoutMs":15000}`)
+	if err := json.Unmarshal(raw, &status); err != nil {
+		t.Fatalf("delegate_task illustration: %v (%s)", err, raw)
+	}
+	if status.Role != "illustration" || status.Status != chat.StatusDone {
+		t.Fatalf("illustration status = %+v", status)
+	}
+	childThread, err := f.chats.GetThread(ctx, status.ChildThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if childThread.SkillNames == nil || !slices.Equal(*childThread.SkillNames, []string{"presentation-designer"}) {
+		t.Fatalf("childThread.SkillNames = %v, want [presentation-designer]", childThread.SkillNames)
 	}
 }

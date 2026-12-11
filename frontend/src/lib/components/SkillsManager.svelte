@@ -95,6 +95,31 @@
     rows[active]?.focus()
   }
 
+  const kindLabels: Record<string, string> = {
+    presentation: 'presentations',
+    spreadsheet: 'spreadsheets',
+    note: 'documents',
+    essay: 'essays',
+    article: 'articles',
+  }
+
+  function defaultForLabel(defaultFor?: string[] | null): string {
+    if (!defaultFor?.length) return ''
+    const labels = defaultFor.map(kind => kindLabels[kind] ?? kind)
+    return `On by default for ${labels.join(', ')}`
+  }
+
+  function rowTitle(skill: typeof available[number], on: boolean): string {
+    const base = on ? `Unload ${skill.name} for this chat` : `Load ${skill.name} for this chat`
+    const note = defaultForLabel(skill.defaultFor)
+    return note ? `${base} — ${note}` : base
+  }
+
+  function staticRowTitle(skill: typeof available[number]): string {
+    const note = defaultForLabel(skill.defaultFor)
+    return note ? `Managed by AI from enabled skills — ${note}` : 'Managed by AI from enabled skills'
+  }
+
   function flip(name: string) {
     if (auto) return
     onchange(toggleSkill(selection ?? [], name, available))
@@ -182,12 +207,14 @@
     {:else if auto}
       <ul class="readonly" aria-label="Enabled skills the AI can read">
         {#each shown as skill (skill.name)}
-          <li class="row static" title="Managed by AI from enabled skills">
+          {@const defaultNote = defaultForLabel(skill.defaultFor)}
+          <li class="row static" title={staticRowTitle(skill)}>
             <span class="text">
               <span class="line">
                 <span class="name" dir="auto">{skill.name}</span>
                 <span class="source">{skillSourceLabel(skill)}</span>
               </span>
+              {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
               {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
             </span>
           </li>
@@ -197,10 +224,11 @@
       <ul role="listbox" aria-multiselectable="true" aria-label="Skills loaded for this chat">
         {#each shown as skill, index (skill.name)}
           {@const on = loaded.has(skill.name)}
+          {@const defaultNote = defaultForLabel(skill.defaultFor)}
           <li>
             <button type="button" class="row" data-skill-row role="option" aria-selected={on}
               class:off={!on} tabindex={index === active ? 0 : -1}
-              title={on ? `Unload ${skill.name} for this chat` : `Load ${skill.name} for this chat`}
+              title={rowTitle(skill, on)}
               onfocus={() => { active = index }} onclick={() => flip(skill.name)}>
               <span class="check" aria-hidden="true">{#if on}<Check size={13} strokeWidth={2.6} />{/if}</span>
               <span class="text">
@@ -208,6 +236,7 @@
                   <span class="name" dir="auto">{skill.name}</span>
                   <span class="source">{skillSourceLabel(skill)}</span>
                 </span>
+                {#if defaultNote}<span class="default-for">{defaultNote}</span>{/if}
                 {#if skill.description}<span class="description" dir="auto">{skill.description}</span>{/if}
               </span>
             </button>
@@ -354,4 +383,9 @@
     overflow: hidden;
   }
   .empty { margin: 0; padding: 8px 14px 14px; color: var(--muted); font-size: var(--fs-12); }
+  .default-for {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.3;
+  }
 </style>

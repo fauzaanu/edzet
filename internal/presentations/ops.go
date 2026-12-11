@@ -126,10 +126,22 @@ func (d *Deck) SetSize(size string) {
 
 func cloneSlide(s Slide) Slide {
 	out := s
+	if s.BackgroundFill != nil {
+		bg := *s.BackgroundFill
+		bg.Stops = slices.Clone(s.BackgroundFill.Stops)
+		if s.BackgroundFill.Scrim != nil {
+			sc := *s.BackgroundFill.Scrim
+			bg.Scrim = &sc
+		}
+		out.BackgroundFill = &bg
+	}
+	out.Slots = cloneMap(s.Slots)
+	out.Extra = cloneMap(s.Extra)
 	out.Elements = make([]Element, len(s.Elements))
 	for i, el := range s.Elements {
 		if el.Style != nil {
 			style := *el.Style
+			style.Extra = cloneMap(el.Style.Extra)
 			el.Style = &style
 		}
 		if el.Chart != nil {
@@ -148,6 +160,7 @@ func cloneSlide(s Slide) Slide {
 			}
 			el.Table = table
 		}
+		el.Extra = cloneMap(el.Extra)
 		out.Elements[i] = el
 	}
 	if s.Transition != nil {

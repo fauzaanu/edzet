@@ -131,7 +131,9 @@ func parseSlide(lines []string) (Slide, error) {
 			if err := decodeComment(line, slidePrefix, &meta); err != nil {
 				return slide, err
 			}
-			slide.ID, slide.Layout, slide.Background, slide.Hidden, slide.Transition = meta.ID, meta.Layout, meta.Background, meta.Hidden, meta.Transition
+			slide.ID, slide.Layout, slide.Variant, slide.Section = meta.ID, meta.Layout, meta.Variant, meta.Section
+			slide.Background, slide.BackgroundFill = meta.Background, meta.BackgroundFill
+			slide.Hidden, slide.Transition, slide.Slots, slide.Extra = meta.Hidden, meta.Transition, meta.Slots, meta.Extra
 		case strings.HasPrefix(line, elPrefix):
 			finish()
 			current = &Element{}
@@ -147,7 +149,7 @@ func parseSlide(lines []string) (Slide, error) {
 				first = strings.TrimSuffix(strings.TrimRight(first, " \t"), "-->")
 			}
 			if strings.TrimSpace(first) != "" {
-				notes = append(notes, strings.TrimSpace(first))
+				notes = append(notes, unescapeLine(strings.TrimSpace(first)))
 			}
 			for !closed && i+1 < len(lines) {
 				i++
@@ -188,11 +190,57 @@ func looseElements(text string, plain bool) []Element {
 }
 
 type slideMeta struct {
-	ID         string      `json:"id"`
-	Layout     string      `json:"layout"`
-	Background string      `json:"background,omitempty"`
-	Hidden     bool        `json:"hidden,omitempty"`
-	Transition *Transition `json:"transition,omitempty"`
+	ID             string         `json:"id"`
+	Layout         string         `json:"layout"`
+	Variant        string         `json:"variant,omitempty"`
+	Section        string         `json:"section,omitempty"`
+	Background     string         `json:"-"`
+	BackgroundFill *Background    `json:"-"`
+	Hidden         bool           `json:"hidden,omitempty"`
+	Transition     *Transition    `json:"transition,omitempty"`
+	Slots          map[string]any `json:"slots,omitempty"`
+	Extra          map[string]any `json:"-"`
+}
+
+type slideMetaWire struct {
+	ID         string           `json:"id"`
+	Layout     string           `json:"layout"`
+	Variant    string           `json:"variant,omitempty"`
+	Section    string           `json:"section,omitempty"`
+	Background *backgroundUnion `json:"background,omitempty"`
+	Hidden     bool             `json:"hidden,omitempty"`
+	Transition *Transition      `json:"transition,omitempty"`
+	Slots      map[string]any   `json:"slots,omitempty"`
+}
+
+var slideMetaKnownKeys = map[string]struct{}{
+	"id": {}, "layout": {}, "variant": {}, "section": {}, "background": {},
+	"hidden": {}, "transition": {}, "slots": {},
+}
+
+func (m slideMeta) MarshalJSON() ([]byte, error) {
+	var bg *backgroundUnion
+	if m.BackgroundFill != nil || m.Background != "" {
+		bg = &backgroundUnion{str: m.Background, fill: m.BackgroundFill}
+	}
+	w := slideMetaWire{
+		ID: m.ID, Layout: m.Layout, Variant: m.Variant, Section: m.Section,
+		Background: bg, Hidden: m.Hidden, Transition: m.Transition, Slots: m.Slots,
+	}
+	return marshalJSONWithExtra(w, m.Extra)
+}
+
+func (m *slideMeta) UnmarshalJSON(data []byte) error {
+	var w slideMetaWire
+	if err := unmarshalJSONWithExtra(data, &w, slideMetaKnownKeys, &m.Extra); err != nil {
+		return err
+	}
+	m.ID, m.Layout, m.Variant, m.Section = w.ID, w.Layout, w.Variant, w.Section
+	m.Hidden, m.Transition, m.Slots = w.Hidden, w.Transition, w.Slots
+	if w.Background != nil {
+		m.Background, m.BackgroundFill = w.Background.str, w.Background.fill
+	}
+	return nil
 }
 
 func decodeComment(line, prefix string, value any) error {
@@ -229,7 +277,11 @@ func Serialize(deck Deck) string {
 		if i > 0 {
 			b.WriteString("\n---\n\n")
 		}
-		meta, _ := json.Marshal(slideMeta{ID: slide.ID, Layout: slide.Layout, Background: slide.Background, Hidden: slide.Hidden, Transition: slide.Transition})
+		meta, _ := json.Marshal(slideMeta{
+			ID: slide.ID, Layout: slide.Layout, Variant: slide.Variant, Section: slide.Section,
+			Background: slide.Background, BackgroundFill: slide.BackgroundFill,
+			Hidden: slide.Hidden, Transition: slide.Transition, Slots: slide.Slots, Extra: slide.Extra,
+		})
 		b.WriteString(slidePrefix + string(meta) + commentEnd + "\n")
 		for _, el := range slide.Elements {
 			header := el

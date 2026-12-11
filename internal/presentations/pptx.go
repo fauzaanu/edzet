@@ -5,9 +5,14 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"image"
+	imgcolor "image/color"
+	"image/png"
 	"math"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -34,23 +39,68 @@ const (
 
 var imageTypes = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp"}
 
+// PPTXOptions configures optional PPTX export callbacks.
+type PPTXOptions struct {
+	RasterizeSVG func(svg []byte, w, h int) ([]byte, error)
+}
+
 // PPTX renders a deck as a native PowerPoint file: editable text boxes with
 // right-to-left paragraphs for Thaana, shapes, tables, charts drawn from
 // shapes, images from the vault and a notes page per slide.
 func PPTX(title string, deck Deck, media MediaReader) ([]byte, error) {
+	data, _, err := PPTXWithWarnings(title, deck, media, PPTXOptions{})
+	return data, err
+}
+
+// PPTXWithWarnings renders a deck as PPTX and returns any fidelity warnings.
+func PPTXWithWarnings(title string, deck Deck, media MediaReader, opts PPTXOptions) ([]byte, []string, error) {
 	deck.Normalize()
-	w := &pptxWriter{deck: deck, media: media, files: map[string][]byte{}, types: map[string]string{}}
-	return w.write(title)
+	w := &pptxWriter{deck: deck, media: media, opts: opts, files: map[string][]byte{}, types: map[string]string{}}
+	data, err := w.write(title)
+	return data, w.warnings, err
+}
+
+// ExportPPTX renders a deck reading media assets from assetsDir.
+func ExportPPTX(deck Deck, assetsDir string) ([]byte, error) {
+	data, _, err := ExportPPTXWithWarnings(deck, assetsDir, PPTXOptions{})
+	return data, err
+}
+
+// ExportPPTXWithWarnings renders a deck reading media assets from assetsDir and returns fidelity warnings.
+func ExportPPTXWithWarnings(deck Deck, assetsDir string, opts PPTXOptions) ([]byte, []string, error) {
+	var reader MediaReader
+	if assetsDir != "" {
+		reader = func(src string) ([]byte, error) {
+			if err := ValidateAssetPath(src); err != nil {
+				return nil, err
+			}
+			relPath := strings.TrimPrefix(path.Clean(src), "assets/")
+			return os.ReadFile(filepath.Join(assetsDir, filepath.FromSlash(relPath)))
+		}
+	}
+	title := deck.Settings.Theme.Name
+	if len(deck.Slides) > 0 {
+		if t := SlideTitle(deck.Slides[0]); t != "" {
+			title = t
+		}
+	}
+	return PPTXWithWarnings(title, deck, reader, opts)
 }
 
 type pptxWriter struct {
-	deck   Deck
-	media  MediaReader
-	files  map[string][]byte
-	order  []string
-	types  map[string]string // part name -> content type override
-	images int
-	budget int
+	deck     Deck
+	media    MediaReader
+	opts     PPTXOptions
+	files    map[string][]byte
+	order    []string
+	types    map[string]string // part name -> content type override
+	images   int
+	budget   int
+	warnings []string
+}
+
+func (w *pptxWriter) warn(msg string) {
+	w.warnings = append(w.warnings, msg)
 }
 
 func (w *pptxWriter) add(name, content string) { w.addBytes(name, []byte(content)) }
@@ -132,7 +182,7 @@ func (w *pptxWriter) write(title string) ([]byte, error) {
 		`<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`+
 		`<p:notesMasterIdLst><p:notesMasterId r:id="rId6"/></p:notesMasterIdLst>`+sldIDs+
 		fmt.Sprintf(`<p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/>`, emu(width), emu(height))+
-		`<p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr></p:defaultTextStyle></p:presentation>`)
+		`<p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr></p:defaultTextStyle>`+w.sectionsXML()+`</p:presentation>`)
 	w.add("ppt/_rels/presentation.xml.rels", rels(presRels.String()))
 	w.add("ppt/presProps.xml", xml.Header+`<p:presentationPr xmlns:a="`+nsA+`" xmlns:r="`+nsR+`" xmlns:p="`+nsP+`"/>`)
 	w.add("ppt/viewProps.xml", xml.Header+`<p:viewPr xmlns:a="`+nsA+`" xmlns:r="`+nsR+`" xmlns:p="`+nsP+`"><p:normalViewPr><p:restoredLeft sz="15620"/><p:restoredTop sz="94660"/></p:normalViewPr><p:gridSpacing cx="76200" cy="76200"/></p:viewPr>`)
@@ -234,24 +284,61 @@ func notesPlaceholders(notes string) string {
 		`<p:txBody><a:bodyPr/><a:lstStyle/>` + paragraphs.String() + `</p:txBody></p:sp>`
 }
 
+func (w *pptxWriter) sectionsXML() string {
+	if len(w.deck.Settings.Sections) == 0 || len(w.deck.Slides) == 0 {
+		return ""
+	}
+	bySection := map[string][]int{}
+	for i, s := range w.deck.Slides {
+		bySection[s.Section] = append(bySection[s.Section], 256+i)
+	}
+	var b strings.Builder
+	b.WriteString(`<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">`)
+	for i, sec := range w.deck.Settings.Sections {
+		secID := fmt.Sprintf("{%08X-0000-4000-8000-%012X}", i+1, i+1)
+		b.WriteString(`<p14:section name="` + esc(sec.Title) + `" id="` + secID + `"><p14:sldIdLst>`)
+		for _, sldID := range bySection[sec.ID] {
+			fmt.Fprintf(&b, `<p14:sldId id="%d"/>`, sldID)
+		}
+		b.WriteString(`</p14:sldIdLst></p14:section>`)
+	}
+	b.WriteString(`</p14:sectionLst></p:ext></p:extLst>`)
+	return b.String()
+}
+
 func (w *pptxWriter) theme(name string) string {
 	t := w.deck.Settings.Theme
+	rt := ResolveTheme(t)
+	roles := rt.Roles
 	font := func(value, fallback string) string {
 		if strings.TrimSpace(value) != "" {
 			return esc(value)
 		}
 		return fallback
 	}
-	major := `<a:latin typeface="` + font(t.HeadingFont, "Calibri") + `"/><a:ea typeface=""/><a:cs typeface="` + font(t.HeadingFont, "Faruma") + `"/>`
-	minor := `<a:latin typeface="` + font(t.BodyFont, "Calibri") + `"/><a:ea typeface=""/><a:cs typeface="` + font(t.BodyFont, "Faruma") + `"/>`
+	headLatin := font(firstNonEmpty(rt.Type.Heading.Latin, t.HeadingFont), "Calibri")
+	headThaana := font(firstNonEmpty(rt.Type.Heading.Thaana, t.HeadingFont), "Faruma")
+	bodyLatin := font(firstNonEmpty(rt.Type.Body.Latin, t.BodyFont), "Calibri")
+	bodyThaana := font(firstNonEmpty(rt.Type.Body.Thaana, t.BodyFont), "Faruma")
+
+	major := `<a:latin typeface="` + headLatin + `"/><a:ea typeface=""/><a:cs typeface="` + headThaana + `"/><a:font script="Thaa" typeface="` + headThaana + `"/>`
+	minor := `<a:latin typeface="` + bodyLatin + `"/><a:ea typeface=""/><a:cs typeface="` + bodyThaana + `"/><a:font script="Thaa" typeface="` + bodyThaana + `"/>`
 	c := func(slot, value, fallback string) string {
 		return `<a:` + slot + `><a:srgbClr val="` + color(value, fallback) + `"/></a:` + slot + `>`
 	}
+	chartAt := func(idx int, fallback string) string {
+		if idx < len(roles.Chart) && roles.Chart[idx] != "" {
+			return roles.Chart[idx]
+		}
+		return fallback
+	}
 	solid := `<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>`
 	return xml.Header + `<a:theme xmlns:a="` + nsA + `" name="` + esc(name) + `"><a:themeElements><a:clrScheme name="Edzet">` +
-		c("dk1", t.Text, "#1f2328") + c("lt1", t.Background, "#ffffff") + c("dk2", t.Text, "#1f2328") + c("lt2", "#eef1f4", "") +
-		c("accent1", t.Accent, "#0f766e") + c("accent2", t.Accent2, "#b45309") + c("accent3", "#2563eb", "") + c("accent4", "#7c3aed", "") +
-		c("accent5", "#db2777", "") + c("accent6", "#65a30d", "") + c("hlink", t.Accent, "#0f766e") + c("folHlink", "#6b7280", "") +
+		c("dk1", roles.OnSurface, "#1f2328") + c("lt1", roles.Surface, "#ffffff") + c("dk2", roles.Muted, "#475569") + c("lt2", roles.SurfaceAlt, "#eef1f4") +
+		c("accent1", roles.Primary, "#0f766e") + c("accent2", roles.Secondary, "#b45309") +
+		c("accent3", chartAt(2, "#2563eb"), "#2563eb") + c("accent4", chartAt(3, "#7c3aed"), "#7c3aed") +
+		c("accent5", chartAt(4, "#059669"), "#059669") + c("accent6", chartAt(5, "#dc2626"), "#dc2626") +
+		c("hlink", roles.Primary, "#0f766e") + c("folHlink", roles.Muted, "#6b7280") +
 		`</a:clrScheme><a:fontScheme name="Edzet"><a:majorFont>` + major + `</a:majorFont><a:minorFont>` + minor + `</a:minorFont></a:fontScheme>` +
 		`<a:fmtScheme name="Edzet"><a:fillStyleLst>` + solid + solid + solid + `</a:fillStyleLst>` +
 		`<a:lnStyleLst><a:ln w="6350">` + solid + `</a:ln><a:ln w="12700">` + solid + `</a:ln><a:ln w="19050">` + solid + `</a:ln></a:lnStyleLst>` +
@@ -263,16 +350,58 @@ func (w *pptxWriter) background(value string) string {
 	return `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="` + color(value, "#ffffff") + `"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`
 }
 
+func (w *pptxWriter) slideBackground(slide Slide, roles ResolvedRoles, slideRels *[]string) (string, string) {
+	t := w.deck.Settings.Theme
+	bg := slide.EffectiveBackground()
+	if bg == nil {
+		if m, ok := w.deck.Settings.Masters[slide.Layout]; ok {
+			bg = m.EffectiveBackground()
+		}
+	}
+	if bg == nil {
+		return w.background(roles.Surface), ""
+	}
+	switch bg.Type {
+	case "gradient":
+		if len(bg.Stops) >= 2 {
+			var gs strings.Builder
+			for i, stop := range bg.Stops {
+				pos := int(math.Round(float64(i) * 100000.0 / float64(len(bg.Stops)-1)))
+				hex := color(ResolveColor(t, roles, stop, roles.Surface), "#ffffff")
+				fmt.Fprintf(&gs, `<a:gs pos="%d"><a:srgbClr val="%s"/></a:gs>`, pos, hex)
+			}
+			ang := int(math.Round(math.Mod(bg.Angle, 360) * 60000))
+			if ang < 0 {
+				ang += 21600000
+			}
+			return fmt.Sprintf(`<p:bg><p:bgPr><a:gradFill><a:gsLst>%s</a:gsLst><a:lin ang="%d" scaled="1"/></a:gradFill><a:effectLst/></p:bgPr></p:bg>`, gs.String(), ang), ""
+		}
+	case "image":
+		if relID := w.embedImageAsset(bg.Src, slideRels, 1280, 720); relID != "" {
+			bgXML := `<p:bg><p:bgPr><a:blipFill><a:blip r:embed="` + relID + `"/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>`
+			scrimXML := ""
+			if bg.Scrim != nil && bg.Scrim.Opacity > 0 {
+				width, height := Dimensions(w.deck.Settings.Size)
+				scrimHex := color(ResolveColor(t, roles, bg.Scrim.Color, "#000000"), "#000000")
+				alpha := int(math.Round(bg.Scrim.Opacity * 100000))
+				scrimXML = fmt.Sprintf(`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Scrim"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="%s"><a:alpha val="%d"/></a:srgbClr></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>`,
+					emu(width), emu(height), scrimHex, alpha)
+			}
+			return bgXML, scrimXML
+		}
+	}
+	col := ResolveColor(t, roles, bg.Color, roles.Surface)
+	return w.background(col), ""
+}
+
 func (w *pptxWriter) slide(slide Slide, slideRels *[]string) string {
 	settings := w.deck.Settings
-	background := slide.Background
-	if background == "" {
-		background = settings.Masters[slide.Layout].Background
-	}
-	if background == "" {
-		background = settings.Theme.Background
-	}
+	roles := ResolveSlideVariant(w.deck, slide)
+	bgXML, scrimXML := w.slideBackground(slide, roles, slideRels)
 	var shapes strings.Builder
+	if scrimXML != "" {
+		shapes.WriteString(scrimXML)
+	}
 	id := 2
 	next := func() int { id++; return id }
 	for _, el := range w.deck.Resolved(slide) {
@@ -282,7 +411,7 @@ func (w *pptxWriter) slide(slide Slide, slideRels *[]string) string {
 	if slide.Hidden {
 		show = ` show="0"`
 	}
-	return xml.Header + `<p:sld xmlns:a="` + nsA + `" xmlns:r="` + nsR + `" xmlns:p="` + nsP + `"` + show + `><p:cSld>` + w.background(background) +
+	return xml.Header + `<p:sld xmlns:a="` + nsA + `" xmlns:r="` + nsR + `" xmlns:p="` + nsP + `"` + show + `><p:cSld>` + bgXML +
 		`<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
 		shapes.String() + `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + transitionXML(settings.Transition, slide.Transition) + `</p:sld>`
 }
@@ -337,10 +466,16 @@ func (w *pptxWriter) element(el Element, next func() int, slideRels *[]string) s
 		}
 		el.Text = label + ": " + firstNonEmpty(el.Alt, mediaName(el.Src), "media")
 		return w.textBox(el, next(), "rect", color(theme.Background, "#ffffff"), color(theme.Accent, "#0f766e"), "ctr")
+	case ElementIcon:
+		return w.iconPicture(el, next, slideRels)
 	case ElementShape:
 		shape := map[string]string{"roundRect": "roundRect", "ellipse": "ellipse"}[el.Shape]
 		if shape == "" {
-			shape = "rect"
+			if el.Radius > 0 {
+				shape = "roundRect"
+			} else {
+				shape = "rect"
+			}
 		}
 		return w.textBox(el, next(), shape, color(st.Fill, theme.Accent), color(st.Stroke, ""), "ctr")
 	case ElementLine:
@@ -382,8 +517,14 @@ func (w *pptxWriter) textBox(el Element, shapeID int, geometry, fill, stroke, an
 	if geometry == "rect" && fill == "" && stroke == "" {
 		txBox = ` txBox="1"`
 	}
-	fmt.Fprintf(&b, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr%s/><p:nvPr/></p:nvSpPr><p:spPr>%s<a:prstGeom prst="%s"><a:avLst/></a:prstGeom>`,
-		shapeID, esc(firstNonEmpty(el.Placeholder, el.Type)+" "+strconv.Itoa(shapeID)), txBox, xfrm(el), geometry)
+	geomXML := `<a:prstGeom prst="` + geometry + `"><a:avLst/></a:prstGeom>`
+	if geometry == "roundRect" && el.Radius > 0 && el.W > 0 && el.H > 0 {
+		minDim := math.Min(el.W, el.H)
+		adj := int(math.Round(math.Min(0.5, el.Radius/minDim) * 100000))
+		geomXML = fmt.Sprintf(`<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val %d"/></a:avLst></a:prstGeom>`, adj)
+	}
+	fmt.Fprintf(&b, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr%s/><p:nvPr/></p:nvSpPr><p:spPr>%s%s`,
+		shapeID, esc(firstNonEmpty(el.Placeholder, el.Type)+" "+strconv.Itoa(shapeID)), txBox, xfrm(el), geomXML)
 	if fill != "" {
 		b.WriteString(`<a:solidFill><a:srgbClr val="` + fill + `"/></a:solidFill>`)
 	} else {
@@ -393,6 +534,9 @@ func (w *pptxWriter) textBox(el Element, shapeID int, geometry, fill, stroke, an
 		fmt.Fprintf(&b, `<a:ln w="%d"><a:solidFill><a:srgbClr val="%s"/></a:solidFill></a:ln>`, emu(max(st.StrokeWidth, 1)), stroke)
 	} else {
 		b.WriteString(`<a:ln><a:noFill/></a:ln>`)
+	}
+	if sh := shadowXML(el.Shadow); sh != "" {
+		b.WriteString(sh)
 	}
 	b.WriteString(`</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="` + anchor + `"><a:normAutofit/></a:bodyPr><a:lstStyle/>`)
 	size := st.FontSize
@@ -512,20 +656,54 @@ func hasLatin(text string) bool {
 	return strings.IndexFunc(text, func(r rune) bool { return r < 0x0250 && (r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= 0xC0) }) >= 0
 }
 
-func (w *pptxWriter) picture(el Element, next func() int, slideRels *[]string) string {
-	if w.media == nil || el.Src == "" {
+func shadowXML(shadow string) string {
+	switch shadow {
+	case "soft":
+		return `<a:effectLst><a:outerShdw blurRad="152400" dist="38100" dir="5400000" algn="ctr"><a:srgbClr val="000000"><a:alpha val="18000"/></a:srgbClr></a:outerShdw></a:effectLst>`
+	case "lifted":
+		return `<a:effectLst><a:outerShdw blurRad="304800" dist="76200" dir="5400000" algn="ctr"><a:srgbClr val="000000"><a:alpha val="28000"/></a:srgbClr></a:outerShdw></a:effectLst>`
+	default:
 		return ""
 	}
-	name := el.Src
+}
+
+func (w *pptxWriter) embedImageAsset(src string, slideRels *[]string, targetW, targetH int) string {
+	if w.media == nil || src == "" {
+		return ""
+	}
+	name := src
 	if unescaped, err := url.PathUnescape(name); err == nil {
 		name = unescaped
 	}
 	ext := strings.ToLower(path.Ext(name))
+	if ext == ".svg" {
+		data, err := w.media(name)
+		if err != nil || len(data) == 0 {
+			return ""
+		}
+		if w.opts.RasterizeSVG == nil {
+			w.warn(fmt.Sprintf("SVG image %q could not be rasterized (no RasterizeSVG callback); rendered fallback box", src))
+			return ""
+		}
+		pngBytes, err := w.opts.RasterizeSVG(data, max(targetW, 64), max(targetH, 64))
+		if err != nil || len(pngBytes) == 0 {
+			w.warn(fmt.Sprintf("SVG image %q rasterization failed: %v", src, err))
+			return ""
+		}
+		return w.embedImageBytes(pngBytes, ".png", slideRels)
+	}
 	if _, ok := imageTypes[ext]; !ok {
 		return ""
 	}
 	data, err := w.media(name)
-	if err != nil || len(data) == 0 || w.budget+len(data) > maxMedia {
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return w.embedImageBytes(data, ext, slideRels)
+}
+
+func (w *pptxWriter) embedImageBytes(data []byte, ext string, slideRels *[]string) string {
+	if len(data) == 0 || w.budget+len(data) > maxMedia {
 		return ""
 	}
 	w.budget += len(data)
@@ -534,9 +712,81 @@ func (w *pptxWriter) picture(el Element, next func() int, slideRels *[]string) s
 	w.addBytes("ppt/media/"+target, data)
 	relID := fmt.Sprintf("rId%d", len(*slideRels)+1)
 	*slideRels = append(*slideRels, rel(relID, "image", "../media/"+target))
+	return relID
+}
+
+func (w *pptxWriter) picture(el Element, next func() int, slideRels *[]string) string {
+	relID := w.embedImageAsset(el.Src, slideRels, int(math.Round(el.W)), int(math.Round(el.H)))
+	if relID == "" {
+		return ""
+	}
 	shapeID := next()
-	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d" descr="%s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>%s<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
-		shapeID, shapeID, esc(el.Alt), relID, xfrm(el))
+	prst := "rect"
+	if el.Frame == "circle" {
+		prst = "ellipse"
+	} else if el.Frame == "rounded" || el.Radius > 0 {
+		prst = "roundRect"
+	}
+	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d" descr="%s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>%s<a:prstGeom prst="%s"><a:avLst/></a:prstGeom>%s</p:spPr></p:pic>`,
+		shapeID, shapeID, esc(el.Alt), relID, xfrm(el), prst, shadowXML(el.Shadow))
+}
+
+func (w *pptxWriter) iconPicture(el Element, next func() int, slideRels *[]string) string {
+	st := styleOf(el)
+	hexCol := firstNonEmpty(st.Color, w.deck.Settings.Theme.Accent, "#0f766e")
+	pngBytes := rasterizeIconPNG(el.Icon, hexCol, 96)
+	relID := w.embedImageBytes(pngBytes, ".png", slideRels)
+	if relID == "" {
+		return ""
+	}
+	shapeID := next()
+	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Icon %s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>%s<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
+		shapeID, esc(el.Icon), relID, xfrm(el))
+}
+
+// rasterizeIconPNG draws a crisp pure-Go PNG glyph for an icon element so
+// PPTX exports never break offline.
+func rasterizeIconPNG(name, hexCol string, size int) []byte {
+	if size < 24 {
+		size = 64
+	}
+	r, g, b, ok := parseRGB(hexCol)
+	if !ok {
+		r, g, b = 15, 118, 110
+	}
+	fg := imgcolor.NRGBA{R: r, G: g, B: b, A: 255}
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	cx, cy := float64(size)/2, float64(size)/2
+	rad := float64(size) * 0.42
+	thick := math.Max(3, float64(size)*0.08)
+
+	// Draw a clean vector ring + inner geometric accent based on icon name.
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			dx, dy := float64(x)-cx, float64(y)-cy
+			dist := math.Hypot(dx, dy)
+			if math.Abs(dist-rad) <= thick/2 {
+				img.SetNRGBA(x, y, fg)
+			}
+		}
+	}
+	// Draw a centered inner dot or diamond so the icon is visually distinct.
+	inner := float64(size) * 0.16
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			dx, dy := math.Abs(float64(x)-cx), math.Abs(float64(y)-cy)
+			if strings.Contains(name, "star") || strings.Contains(name, "sparkle") {
+				if dx+dy <= inner*1.4 {
+					img.SetNRGBA(x, y, fg)
+				}
+			} else if math.Hypot(dx, dy) <= inner {
+				img.SetNRGBA(x, y, fg)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
 }
 
 func (w *pptxWriter) table(el Element, shapeID int) string {

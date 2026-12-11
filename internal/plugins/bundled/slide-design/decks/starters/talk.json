@@ -1,0 +1,45 @@
+{
+  "id": "talk",
+  "name": "Keynote Talk",
+  "description": "Five-slide keynote starter with cover, bold statement, visual split, quote and closing.",
+  "theme": "plugin:slide-design:midnight-slate",
+  "size": "16:9",
+  "slides": [
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Keynote Title",
+      "subtitle": "Speaker Name — Event & Date",
+      "notes": "Welcome the room and establish the central question."
+    },
+    {
+      "layout": "section",
+      "variant": "accent",
+      "title": "One Big Idea",
+      "subtitle": "A short, memorable thesis statement",
+      "notes": "Pause after revealing the thesis so it lands."
+    },
+    {
+      "layout": "image-start",
+      "variant": "dark",
+      "title": "Seeing It in Practice",
+      "body": "Pair a single visual scene with two concise takeaways.",
+      "notes": "Describe what the audience is looking at before moving on."
+    },
+    {
+      "layout": "quote",
+      "variant": "light",
+      "title": "Voice From the Field",
+      "body": "Good design removes friction until only the message remains.",
+      "subtitle": "— Attribution",
+      "notes": "Connect the quote back to the main story."
+    },
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Thank You",
+      "subtitle": "Questions & conversation",
+      "notes": "Leave this slide up during Q&A."
+    }
+  ]
+}

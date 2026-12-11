@@ -1,0 +1,57 @@
+{
+  "name": "Coral Horizon",
+  "description": "Clean alabaster paired with deep navy, vibrant coral and clear sky blue.",
+  "background": "#F8F9FB",
+  "text": "#12213A",
+  "accent": "#E85D4A",
+  "accent2": "#2A7DE1",
+  "colors": {
+    "alabaster": "#F8F9FB",
+    "cloud": "#EAEFF5",
+    "navy": "#12213A",
+    "coral": "#E85D4A",
+    "sky": "#2A7DE1",
+    "harbor": "#526582"
+  },
+  "roles": {
+    "surface": "#F8F9FB",
+    "onSurface": "#12213A",
+    "surfaceAlt": "#EAEFF5",
+    "primary": "#E85D4A",
+    "secondary": "#2A7DE1",
+    "emphasis": "#E85D4A",
+    "muted": "#526582",
+    "chart": ["#E85D4A", "#2A7DE1", "#1B3A6B", "#F2994A", "#38BDF8", "#6C63FF"]
+  },
+  "variants": {
+    "dark": {
+      "surface": "#12213A",
+      "onSurface": "#F8F9FB",
+      "surfaceAlt": "#1B3054",
+      "primary": "#FF7A68",
+      "emphasis": "#60A5FA",
+      "muted": "#A3B4CE"
+    },
+    "accent": {
+      "surface": "#E85D4A",
+      "onSurface": "#FFFDFC",
+      "surfaceAlt": "#D14B39",
+      "primary": "#FFFDFC",
+      "emphasis": "#FFE08A",
+      "muted": "#FAD2CC"
+    }
+  },
+  "type": {
+    "heading": { "latin": "", "thaana": "" },
+    "body": { "latin": "", "thaana": "" },
+    "scale": 1.0,
+    "lineHeight": { "latin": 1.3, "thaana": 1.65 }
+  },
+  "motif": {
+    "radius": 16,
+    "shadow": "soft",
+    "imageFrame": "rounded",
+    "card": "tinted",
+    "background": "linear-gradient(135deg, #F8F9FB 0%, #EDF2F8 100%)"
+  }
+}

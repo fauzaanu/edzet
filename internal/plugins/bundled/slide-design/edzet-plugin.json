@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "slide-design",
+  "name": "Slide Design",
+  "version": "1.0.0",
+  "description": "Curated slide deck themes, declarative layouts, starter decks and the presentation-designer Agent Skill.",
+  "author": "Edzet",
+  "icon": "Presentation",
+  "entry": "index.js",
+  "permissions": [],
+  "decks": {
+    "themes": ["decks/themes"],
+    "layouts": ["decks/layouts"],
+    "starters": ["decks/starters"]
+  }
+}

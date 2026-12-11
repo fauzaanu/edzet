@@ -13,6 +13,7 @@ export interface Skill {
     "license"?: string;
     "compatibility"?: string;
     "metadata"?: { [_ in string]?: string } | null;
+    "defaultFor"?: string[] | null;
     "allowedTools"?: string[] | null;
     "hasReferences": boolean;
     "filename"?: string;

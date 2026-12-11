@@ -229,6 +229,7 @@ var coreTools = []string{
 	"edzet_list_folders", "edzet_list_open_folders",
 	"edzet_get_document_design", "edzet_update_document_design",
 	"edzet_create_presentation", "edzet_get_presentation", "edzet_set_slide", "edzet_add_slide",
+	"edzet_update_presentation_theme", "edzet_list_deck_designs", "edzet_check_presentation",
 	"edzet_create_spreadsheet", "edzet_list_sheets", "edzet_read_range", "edzet_write_range",
 	"edzet_read_attachment",
 	"edzet_read_skill", "edzet_read_skill_file",

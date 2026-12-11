@@ -2,9 +2,15 @@
 // without knowing how its canvas is built. There is one bridge per mode:
 // the writing canvas (Docs), the deck (Slides) and the workbook (Sheets).
 
-import type { PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary } from './types'
+import type {
+  PluginDeckDesign, PluginDeckDesignCatalog, PluginDeckDesignPatch,
+  PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary,
+} from './types'
 
-export type { PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary }
+export type {
+  PluginDeckDesign, PluginDeckDesignCatalog, PluginDeckDesignPatch,
+  PluginSheet, PluginSlide, SheetSelection, SlideInput, SlidePatch, StudioMode, WorkbookSummary,
+}
 
 export interface EditorSelection {
   /** Offsets into the document body. */
@@ -44,6 +50,9 @@ export interface SlidesBridge {
   /** Returns the new slide, or null while the deck cannot be edited. */
   insertSlide(slide: SlideInput, position?: number): PluginSlide | null
   updateSlide(slide: number | string, patch: SlidePatch): boolean
+  getDesign?(): PluginDeckDesign | null | Promise<PluginDeckDesign | null>
+  setDesign?(patch: PluginDeckDesignPatch): void | Promise<void>
+  listDesigns?(search?: string): PluginDeckDesignCatalog | Promise<PluginDeckDesignCatalog>
 }
 
 export interface SheetsBridge {

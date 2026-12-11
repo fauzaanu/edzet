@@ -1,6 +1,6 @@
 // The starter decks on the Presentations Home. Each builds a real deck with
 // slides to write over, stored in the same body format as any other deck.
-import { defaultSettings, newSlide, serialize, setPlaceholder, type Deck, type Theme } from './deck'
+import { defaultSettings, newSlide, serialize, setPlaceholder, syncThemeV1, type Deck, type LayoutDef, type Theme } from './deck'
 
 export interface DeckStarter {
   id: string
@@ -69,3 +69,16 @@ export const DECK_STARTERS: DeckStarter[] = [
 
 /** The stored body of a starter deck. */
 export const starterBody = (starter: DeckStarter, title: string) => serialize(starter.build(title))
+
+/** Builds a starter deck upgraded to Design System v2 with a chosen theme/pack. */
+export function starterBodyWithTheme(starter: DeckStarter, title: string, theme: Theme, layouts?: Record<string, LayoutDef>): string {
+  const built = starter.build(title)
+  const nextTheme: Theme = JSON.parse(JSON.stringify(theme))
+  if (nextTheme.roles) syncThemeV1(nextTheme)
+  built.settings.design = 2
+  built.settings.theme = nextTheme
+  if (layouts && Object.keys(layouts).length) {
+    built.settings.layouts = JSON.parse(JSON.stringify(layouts))
+  }
+  return serialize(built)
+}

@@ -35,10 +35,14 @@ type SourceKind string
 // hides all of that and keeps the saved designs.
 const HTMLDesign = "html-design"
 
+// SlideDesign is the built-in plugin that ships curated slide deck themes,
+// declarative layouts, starter decks and the presentation-designer Agent Skill.
+const SlideDesign = "slide-design"
+
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
-	HTMLDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
+	HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
 	"workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
 	"openrouter": true,
 }
@@ -74,6 +78,7 @@ type Plugin struct {
 	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
 	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
 	Theme           *ThemeSpec         `json:"theme,omitempty"`
+	Decks           *DeckPacksSpec     `json:"decks,omitempty"`
 	HeadlessTools   []HeadlessToolSpec `json:"headlessTools,omitempty"`
 	Source          SourceKind         `json:"source"`
 	// Repo is owner/repo for GitHub plugins and empty for local ones.
@@ -523,6 +528,13 @@ func (c cachedManifest) copy() Manifest {
 	manifest.Dependencies = slices.Clone(manifest.Dependencies)
 	manifest.SettingsSchema = slices.Clone(manifest.SettingsSchema)
 	manifest.DocumentKinds = slices.Clone(manifest.DocumentKinds)
+	if manifest.Decks != nil {
+		decks := *manifest.Decks
+		decks.Themes = slices.Clone(decks.Themes)
+		decks.Layouts = slices.Clone(decks.Layouts)
+		decks.Starters = slices.Clone(decks.Starters)
+		manifest.Decks = &decks
+	}
 	manifest.HeadlessTools = slices.Clone(manifest.HeadlessTools)
 	manifest.Warnings = slices.Clone(manifest.Warnings)
 	return manifest
@@ -654,6 +666,7 @@ func (p *Plugin) apply(manifest Manifest) {
 	p.SettingsSchema = manifest.SettingsSchema
 	p.DocumentKinds = manifest.DocumentKinds
 	p.Theme = manifest.Theme
+	p.Decks = manifest.Decks
 	p.HeadlessTools = manifest.HeadlessTools
 	p.Warnings = manifest.Warnings
 }

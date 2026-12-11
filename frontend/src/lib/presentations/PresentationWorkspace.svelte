@@ -1,13 +1,13 @@
 <script lang="ts">
   import {
-    ChartColumn, Copy, Eye, EyeOff, FileDown, Image as ImageIcon, LayoutTemplate, ListOrdered, List, Minus, MonitorPlay,
-    Palette, Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
+    ChartColumn, Copy, Eye, EyeOff, FileDown, Folder, FolderOpen, FolderPlus, Image as ImageIcon, LayoutTemplate, ListOrdered, List, Minus, MonitorPlay,
+    Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
     Trash, Type, Undo2, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import type { Document } from '../api/workspace'
   import { errorMessage } from '../api/errors'
-  import { exportPPTX, importMediaFile, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
+  import { exportPPTX, importMediaFile, listDeckDesigns, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
   import Modal from '../components/Modal.svelte'
   import Popover from '../components/Popover.svelte'
   import ToolbarTabs from '../components/ToolbarTabs.svelte'
@@ -18,7 +18,7 @@
   import { contextMenu } from '../stores/contextMenu.svelte'
   import { editor as documentEditor } from '../stores/editor.svelte'
   import { hooks } from '../plugins/core.svelte'
-  import { editorBridge } from '../plugins/editorBridge'
+  import { editorBridge, type PluginDeckDesign, type PluginDeckDesignCatalog, type PluginDeckDesignPatch } from '../plugins/editorBridge'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { slideIndex } from '../ai/itemFocus'
   import { settings } from '../stores/settings.svelte'
@@ -32,6 +32,9 @@
   import PresentMode, { type ShowView } from './PresentMode.svelte'
   import SlideCanvas from './SlideCanvas.svelte'
   import SlideView from './SlideView.svelte'
+  import DesignPanel from './DesignPanel.svelte'
+  import DesignCheckPopover from './DesignCheckPopover.svelte'
+  import { isV2Archetype } from './layout'
   import type { PrintMode } from './render'
 
   let { document: doc, disabled = false, onsetup, onexported, onreview, mediaVersion = 0 }: {
@@ -64,7 +67,97 @@
 
   // Plugins read and change the open deck through this bridge (api.slides).
   // It honours the same lock as the toolbar, so an AI run keeps the deck.
-  onMount(() => editorBridge.attachSlides(deckEditor.bridge(() => locked)))
+  onMount(() => {
+    const base = deckEditor.bridge(() => locked)
+    return editorBridge.attachSlides({
+      ...base,
+      getDesign(): PluginDeckDesign | null {
+        if (!deckEditor.documentId) return null
+        const s = deckEditor.deck.settings
+        return {
+          design: s.design,
+          size: s.size,
+          theme: JSON.parse(JSON.stringify(s.theme)),
+          sections: s.sections ? JSON.parse(JSON.stringify(s.sections)) : undefined,
+          layouts: s.layouts ? JSON.parse(JSON.stringify(s.layouts)) : undefined,
+        }
+      },
+      async setDesign(patch: PluginDeckDesignPatch) {
+        if (locked || !deckEditor.documentId) return
+        if (patch.themeId) {
+          const catalog = await listDeckDesigns('')
+          const found = catalog.themes.find(t => t.id === patch.themeId || t.name === patch.themeId)
+          if (found) deckEditor.applyTheme(found.theme)
+        }
+        if (patch.theme || patch.sections || patch.layouts) {
+          deckEditor.commit(d => {
+            d.settings.design = 2
+            if (patch.theme) {
+              d.settings.theme = { ...d.settings.theme, ...JSON.parse(JSON.stringify(patch.theme)) }
+            }
+            if (patch.sections) {
+              d.settings.sections = JSON.parse(JSON.stringify(patch.sections))
+            }
+            if (patch.layouts) {
+              d.settings.layouts = { ...(d.settings.layouts ?? {}), ...JSON.parse(JSON.stringify(patch.layouts)) }
+            }
+          })
+        }
+      },
+      async listDesigns(search?: string): Promise<PluginDeckDesignCatalog> {
+        const reg = await listDeckDesigns(search ?? '')
+        return {
+          themes: reg.themes.map(t => ({
+            id: t.id,
+            source: t.source,
+            sourceLabel: t.sourceLabel,
+            name: t.name,
+            description: t.description,
+            background: t.theme.background,
+            text: t.theme.text,
+            accent: t.theme.accent,
+            accent2: t.theme.accent2,
+            colors: t.theme.colors,
+            roles: t.theme.roles,
+            variants: t.theme.variants,
+            type: t.theme.type as PluginDeckDesignCatalog['themes'][number]['type'],
+            motif: t.theme.motif as PluginDeckDesignCatalog['themes'][number]['motif'],
+          })),
+          layouts: reg.layouts.map(l => ({
+            id: l.id,
+            source: l.source,
+            sourceLabel: l.sourceLabel,
+            name: l.name,
+            description: l.description,
+            slots: Object.entries(l.layout.slots ?? {}).map(([name, spec]) => ({
+              name,
+              kind: spec.type,
+              optional: !spec.required,
+            })),
+            regions: (l.layout.regions ?? []).map(r => ({
+              slot: r.slot,
+              start: r.x,
+              top: r.y,
+              width: r.w,
+              height: r.h,
+              align: r.align,
+            })),
+          })),
+          starters: reg.starters.map(s => ({
+            id: s.id,
+            source: s.source,
+            sourceLabel: s.sourceLabel,
+            name: s.name,
+            description: s.description,
+            theme: s.theme,
+            size: s.size,
+            slides: s.slides ?? [],
+          })),
+          warnings: reg.warnings,
+        }
+      },
+    })
+  })
 
   // slide:change and selection:change, for plugins that follow the slide in view.
   let announced = ''
@@ -413,6 +506,10 @@
 
   function setLayout(layout: string) {
     const index = deckEditor.current
+    if (isV2Archetype(layout, deck.settings.layouts)) {
+      deckEditor.setSlideLayout(layout, index)
+      return
+    }
     deckEditor.commit(d => {
       const slide = d.slides[index]
       const master = d.settings.masters[layout]
@@ -424,6 +521,50 @@
         }
       }
     })
+  }
+
+  // ---------- sections in slide rail ----------
+
+  let collapsedSections = $state<Record<string, boolean>>({})
+  let renamingSectionId = $state<string | null>(null)
+  let renamingSectionTitle = $state('')
+
+  function addSection() {
+    if (locked) return
+    const num = (deck.settings.sections?.length ?? 0) + 1
+    const id = deckEditor.addSection(`Section ${num}`)
+    if (deckEditor.slide && !deckEditor.slide.section) {
+      deckEditor.setSlideSection(id, deckEditor.current)
+    }
+  }
+
+  function startRenameSection(id: string, title: string) {
+    if (locked) return
+    renamingSectionId = id
+    renamingSectionTitle = title
+  }
+
+  function commitRenameSection(id: string) {
+    if (renamingSectionId !== id) return
+    deckEditor.renameSection(id, renamingSectionTitle)
+    renamingSectionId = null
+  }
+
+  function toggleSection(id: string) {
+    collapsedSections = { ...collapsedSections, [id]: !collapsedSections[id] }
+  }
+
+  function sectionVariantLabel(variant?: string) {
+    if (!variant || variant === 'default') return 'Light'
+    return variant.charAt(0).toUpperCase() + variant.slice(1)
+  }
+
+  function cycleSectionVariant(id: string, current?: string) {
+    if (locked) return
+    const order = ['default', 'dark', 'accent']
+    const idx = order.indexOf(current || 'default')
+    const next = order[(idx + 1) % order.length]
+    deckEditor.setSectionVariant(id, next === 'default' ? undefined : next)
   }
 
   const masterUsers = $derived(deckEditor.master ? deck.slides.filter(slide => slide.layout === deckEditor.master).length : 0)
@@ -508,12 +649,29 @@
 
   function slideMenu(event: MouseEvent, index: number) {
     deckEditor.go(index)
+    const sections = deck.settings.sections ?? []
+    const slide = deck.slides[index]
+    const sectionItems = sections.length
+      ? [
+          'divider' as const,
+          ...sections.map(sec => ({
+            label: slide?.section === sec.id ? `Section: ${sec.title} ✓` : `Move to ${sec.title}`,
+            icon: Folder,
+            disabled: locked,
+            run: () => deckEditor.setSlideSection(sec.id, index),
+          })),
+          ...(slide?.section
+            ? [{ label: 'Remove from section', icon: X, disabled: locked, run: () => deckEditor.setSlideSection(undefined, index) }]
+            : []),
+        ]
+      : []
     contextMenu.open(event, [
       { label: 'New slide', icon: Plus, shortcut: '⌘M', disabled: locked, run: () => deckEditor.addSlide() },
       { label: 'Duplicate', icon: Copy, shortcut: '⌘D', disabled: locked, run: () => deckEditor.duplicate(index) },
-      { label: deck.slides[index]?.hidden ? 'Show in slide show' : 'Hide in slide show', icon: deck.slides[index]?.hidden ? Eye : EyeOff,
+      { label: slide?.hidden ? 'Show in slide show' : 'Hide in slide show', icon: slide?.hidden ? Eye : EyeOff,
         disabled: locked, run: () => { deckEditor.commit(d => { const s = d.slides[index]; if (s) s.hidden = !s.hidden || undefined }) } },
       { label: 'Present from here', icon: Play, run: () => present('show', index) },
+      ...sectionItems,
       'divider',
       { label: 'Delete', icon: Trash, danger: true, disabled: locked || deck.slides.length <= 1, run: () => deleteSlide(index) },
     ])
@@ -601,6 +759,7 @@
           onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
       {/each}
     </div>
+      <DesignCheckPopover {deck} disabled={locked} onselect={idx => { deckEditor.view = 'edit'; deckEditor.go(idx) }} />
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
         {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="tt-label">Present</span>{/snippet}
         {#snippet children(close)}
@@ -695,9 +854,7 @@
         {/snippet}
       </Popover>
       {:else}
-      <button type="button" class="ghost labelled" title="Theme colours, fonts, slide size and default transition" disabled={locked} onclick={openTheme}>
-        <Palette size={15} strokeWidth={1.75} /><span class="tt-label">Theme</span>
-      </button>
+      <DesignPanel editor={deckEditor} disabled={locked} onreport={report} onopentheme={openTheme} onlayout={setLayout} />
       <Popover label="Masters" title="Edit a layout master: changes apply to every slide using it" triggerClass={deckEditor.master ? 'secondary labelled' : 'ghost labelled'} disabled={locked} width="15rem">
         {#snippet trigger()}<Layers size={15} strokeWidth={1.75} /><span class="tt-label">Masters</span>{/snippet}
         {#snippet children(close)}
@@ -776,19 +933,88 @@
   <div class="deck-body">
     {#if deckEditor.view === 'edit'}
       <aside class="filmstrip-pane" aria-label="Slides">
+        <div class="filmstrip-head">
+          <span class="filmstrip-count">{deck.slides.length} {deck.slides.length === 1 ? 'slide' : 'slides'}</span>
+          <button type="button" class="ghost sm" title="Add a deck section" disabled={locked} onclick={addSection}>
+            <FolderPlus size={13} strokeWidth={1.75} />Section
+          </button>
+        </div>
         <ol class="filmstrip" bind:this={filmstrip} role="listbox" aria-label="Slides" tabindex="0"
           aria-activedescendant={deck.slides[deckEditor.current] ? `slide-${deck.slides[deckEditor.current].id}` : undefined}>
-          {#each deck.slides as slide, index (slide.id)}
-            <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
-              class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
-              class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
-              draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
-              ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
-              onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
-              <span class="number">{index + 1}</span>
-              <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
-            </li>
-          {/each}
+          {#if deck.settings.sections?.length}
+            {@const sections = deck.settings.sections}
+            {@const sectionIds = new Set(sections.map(s => s.id))}
+            {#each sections as sec (sec.id)}
+              {@const collapsed = !!collapsedSections[sec.id]}
+              {@const secSlides = deck.slides.map((s, i) => ({ slide: s, index: i })).filter(item => item.slide.section === sec.id)}
+              <li class="section-group" role="presentation">
+                <div class="section-header">
+                  <button type="button" class="ghost icon xs" aria-label={collapsed ? `Expand ${sec.title}` : `Collapse ${sec.title}`}
+                    title={collapsed ? 'Expand section' : 'Collapse section'} onclick={() => toggleSection(sec.id)}>
+                    {#if collapsed}<Folder size={13} strokeWidth={1.75} />{:else}<FolderOpen size={13} strokeWidth={1.75} />{/if}
+                  </button>
+                  {#if renamingSectionId === sec.id}
+                    <input class="section-rename" dir="auto" aria-label="Section title" bind:value={renamingSectionTitle}
+                      onblur={() => commitRenameSection(sec.id)}
+                      onkeydown={e => { if (e.key === 'Enter') commitRenameSection(sec.id); if (e.key === 'Escape') renamingSectionId = null }} />
+                  {:else}
+                    <button type="button" class="section-title" dir="auto" title="Double-click to rename section"
+                      ondblclick={() => startRenameSection(sec.id, sec.title)}>{sec.title}</button>
+                  {/if}
+                  <button type="button" class="section-variant" title="Cycle section default variant" disabled={locked}
+                    onclick={() => cycleSectionVariant(sec.id, sec.variant)}>{sectionVariantLabel(sec.variant)}</button>
+                  <button type="button" class="ghost icon xs danger" aria-label={`Delete ${sec.title}`} title="Delete section" disabled={locked}
+                    onclick={() => deckEditor.removeSection(sec.id)}><Trash size={12} strokeWidth={1.75} /></button>
+                </div>
+                {#if !collapsed}
+                  <ol class="section-slides">
+                    {#each secSlides as { slide, index } (slide.id)}
+                      <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
+                        class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+                        class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+                        draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+                        ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+                        onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
+                        <span class="number">{index + 1}</span>
+                        <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+                      </li>
+                    {/each}
+                  </ol>
+                {/if}
+              </li>
+            {/each}
+            {@const ungrouped = deck.slides.map((s, i) => ({ slide: s, index: i })).filter(item => !item.slide.section || !sectionIds.has(item.slide.section))}
+            {#if ungrouped.length}
+              <li class="section-group" role="presentation">
+                <div class="ungrouped-label">Ungrouped</div>
+                <ol class="section-slides">
+                  {#each ungrouped as { slide, index } (slide.id)}
+                    <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
+                      class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+                      class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+                      draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+                      ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+                      onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
+                      <span class="number">{index + 1}</span>
+                      <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+                    </li>
+                  {/each}
+                </ol>
+              </li>
+            {/if}
+          {:else}
+            {#each deck.slides as slide, index (slide.id)}
+              <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
+                class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+                class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+                draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+                ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+                onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
+                <span class="number">{index + 1}</span>
+                <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+              </li>
+            {/each}
+          {/if}
         </ol>
       </aside>
       <section class="stage-column">
@@ -1078,8 +1304,25 @@
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .danger { color: var(--danger); }
   .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
-  .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); }
+  .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; }
+  .filmstrip-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; border-block-end: 1px solid var(--line); }
+  .filmstrip-count { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
   .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; }
+  .section-group { display: flex; flex-direction: column; gap: 6px; cursor: default; }
+  .section-header { display: flex; align-items: center; gap: 4px; padding: 2px 0; min-inline-size: 0; }
+  .section-title {
+    flex: 1; min-inline-size: 0; padding: 2px 4px; border: 0; background: transparent; text-align: start;
+    font-size: var(--fs-12); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  }
+  .section-rename { flex: 1; min-inline-size: 0; padding: 1px 4px; font-size: var(--fs-12); }
+  .section-variant {
+    flex: none; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-chip);
+    background: var(--paper); color: var(--muted); font-size: 10px; cursor: pointer;
+  }
+  .section-variant:hover { color: var(--ink); border-color: var(--accent); }
+  .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .ungrouped-label { font-size: 11px; color: var(--muted); padding: 2px 4px; }
+  button.xs { min-block-size: 20px; inline-size: 20px; padding: 0; }
   .filmstrip li, .sorter li { position: relative; display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
   .filmstrip li :global(.slide-view), .sorter li :global(.slide-view) { border-radius: 3px; box-shadow: 0 0 0 1px var(--bezel); }
   .filmstrip li[aria-selected='true'] :global(.slide-view), .sorter li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent); }

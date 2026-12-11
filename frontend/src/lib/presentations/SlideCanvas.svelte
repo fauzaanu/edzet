@@ -39,8 +39,9 @@
   })
   const size = $derived(dimensions(editor.deck.settings.size))
   const scale = $derived(Math.max(0.05, width / size[0]))
-  // Resolved against the view's deck, so master editing sees the master's own geometry.
-  const elements = $derived(view ? resolved(view.deck, view.slide) : [])
+  // Resolved against the view's deck, so master editing sees the master's own geometry,
+  // and v2 declarative slides resolve their slots and layout regions cleanly.
+  const elements = $derived(view ? (editor.master ? resolved(view.deck, view.slide) : editor.resolve(view.slide)) : [])
   const markup = $derived(view ? renderSlide(view.deck, view.slide, { media: 'live', ids: true, mediaVersion }) : '')
   const selected = $derived(elements.find(el => el.id === editor.selected && !el.master))
   const editingElement = $derived(elements.find(el => el.id === editing))

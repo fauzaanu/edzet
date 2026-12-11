@@ -1,0 +1,56 @@
+{
+  "id": "pitch",
+  "name": "Product Pitch",
+  "description": "Six-slide pitch deck covering cover, problem, headline stat, solution cards, traction chart and closing.",
+  "theme": "plugin:slide-design:coral-horizon",
+  "size": "16:9",
+  "slides": [
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Product Name",
+      "subtitle": "One-sentence value proposition for your audience",
+      "notes": "Open with the core promise and who it serves."
+    },
+    {
+      "layout": "section",
+      "variant": "accent",
+      "title": "The Problem",
+      "subtitle": "What slows teams down today and why existing tools miss it",
+      "notes": "Frame the customer pain with one concrete story."
+    },
+    {
+      "layout": "stat",
+      "variant": "light",
+      "title": "Market Signal",
+      "stat": "3.4x",
+      "body": "Faster turnaround when teams move from fragmented docs to one studio.",
+      "notes": "Cite the benchmark or pilot cohort behind this figure."
+    },
+    {
+      "layout": "cards",
+      "variant": "light",
+      "title": "How It Works",
+      "items": [
+        { "icon": "sparkles", "title": "Draft", "body": "Start from structured outlines and tailored themes." },
+        { "icon": "layers", "title": "Compose", "body": "Combine visuals, charts and speaker notes in one place." },
+        { "icon": "send", "title": "Share", "body": "Export clean decks offline with zero formatting drift." }
+      ],
+      "notes": "Walk through each pillar in under thirty seconds."
+    },
+    {
+      "layout": "chart-focus",
+      "variant": "light",
+      "title": "Traction & Growth",
+      "body": "Quarterly active teams over the past four quarters.",
+      "notes": "Highlight the inflection point in Q3."
+    },
+    {
+      "layout": "title",
+      "variant": "dark",
+      "title": "Next Steps",
+      "subtitle": "Pilot with your team this quarter",
+      "notes": "Close with a clear ask and contact details."
+    }
+  ]
+}

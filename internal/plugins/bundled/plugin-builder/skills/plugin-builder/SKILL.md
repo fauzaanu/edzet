@@ -9,9 +9,10 @@ description: Build and run Edzet Plugins 3.0 extensions and AI tools.
 - Run: `edzet_list_plugin_tools`, `edzet_call_plugin_tool`.
 - Trust on enable: an AI-created plugin the user has not confirmed starts disabled with `pendingReview: true`. Tell the user what it does and to review and enable it in Plugins Studio.
 
-## Examples: the 12 bundled plugins
+## Examples: the 13 bundled plugins
 Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the public API.
 - `html-design`: document view (`registerDocumentView`), inline action, `document-designer` skill.
+- `slide-design`: declarative deck design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`) and the `presentation-designer` skill (`metadata: { edzet-default-for: "presentation" }`).
 - `reading-stats`: status item with `replacesCoreSlot`, panel, slash commands, AI tool, settings.
 - `callouts`: `markdown:afterRender`, scoped `injectCSS`, `html:css` for exports.
 - `editorial-theme`: theme pack, `html:css` at priority 5.
@@ -34,11 +35,13 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `settingsSchema[]`: `{key,label,type,description,default,min,max,placeholder,options:[{label,value}]}`; types `string|boolean|number|select|color|multiline|secret` (`secret` is stored with `api.secrets`)
 - `documentKinds[]` (Document subtypes, still `.edzet` Markdown): `{id,label,icon,defaultTemplate,frontmatterDefaults,preferredView}`
 - `theme`: `{label,tokens,lightTokens,darkTokens,fonts}`
+- `decks`: `{themes?,layouts?,starters?}` — declarative JSON-only slide design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`). Auto-discovered from `decks/{themes,layouts,starters}/`, namespaced as `plugin:<id>:<stem>`, zero extra permissions, no CSS, code or remote URLs.
+- `skills/<name>/SKILL.md`: Agent Skills shipped by the plugin. Optional frontmatter `metadata: { edzet-default-for: "presentation" }` (works for any document kind or plugin `documentKind`) turns the skill on by default for chats on that kind.
 - `headlessTools[]` (work in `edzet mcp` without the app): `{name,description,handler,inputSchema}`; handlers `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, `wasm` (with `wasmModule`)
 
 ## Permissions (calls without them throw)
-- `editor:read`: `editor.get*`, `document.getMeta/getAllMeta`, `slides.get*`, `sheets.get*/readRange`
-- `editor:write`: `setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`, `document.setMeta/deleteMeta`, `slides.insertSlide/updateSlide`, `sheets.setCellValues`
+- `editor:read`: `editor.get*`, `document.getMeta/getAllMeta`, `slides.get*` (including `getDesign`), `sheets.get*/readRange`
+- `editor:write`: `setContent`, `replaceSelection`, `insertAtCursor`, `replaceRange`, `openDocument`, `scrollTo*`, `setDecorations`, `registerInputRule`, `registerSuggester`, `registerKeymap`, `document.setMeta/deleteMeta`, `slides.insertSlide/updateSlide/setDesign`, `sheets.setCellValues`
 - `workspace:read`: `workspace.list*` (except media), `getDocument`, `searchDocuments`, `index.*`, `links.*`, `tags.*`, `tasks.*`
 - `workspace:write`: `create*`, `updateDocument`, `deleteDocument`, `duplicateDocument`, `moveDocument`, `renameFolder`, `applyTemplate`, `registerDocumentKind`
 - `media:read` / `media:write`: `listMedia`, `mediaUrl`, `index.listMedia` / `importMedia`, `deleteMedia`
@@ -61,7 +64,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
 - `editor`: `getContent()`, `setContent(text)`, `getSelection()`→`{start,end,text}`, `getSelections()`, `getBlocks()`/`getActiveBlock()`→`{index,type,start,end,text}`, `getStats(text?)`→`{words,characters,charactersNoSpaces,paragraphs,sentences,readingMinutes}`, `replaceSelection(text)`, `insertAtCursor(text)`, `replaceRange(start,end,text)`, `getActiveDocument()`, `openDocument(id)`, `scrollToOffset(n)`, `scrollToHeading(text)`, `setDecorations(group,[{start,end,className,message,severity,fixes}])`, `clearDecorations(group?)`, `registerInputRule({id,match:RegExp,replace(match)})`
   - Writes return `false` while an AI run locks the document.
   - Surface: `registerBlockProcessor(language,{render(source,el,ctx),renderStatic(source,ctx)})` (live fenced blocks; `renderStatic` is the export HTML), `registerSuggester`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`, `registerKeymap`. `registerBlockRenderer` is deprecated.
-- `slides`: `getActiveSlide()`, `getSlides()`, `insertSlide({layout,title,body,notes},position?)`, `updateSlide(indexOrId,{title,body,notes,hidden,text})`
+- `slides`: `getActiveSlide()`, `getSlides()`, `insertSlide({layout,variant,section,slots,title,body,notes},position?)`, `updateSlide(indexOrId,{layout,variant,section,slots,title,body,notes,hidden,text})`, `getDesign()`, `setDesign({themeId,theme,sections,layouts})`, `listDesigns(search?)` (read-only merged catalog)
 - `sheets`: `getWorkbookSummary()`, `getActiveSheet()`, `getSelectionRange()`, `readRange('A1:C9',{sheet,values})`, `setCellValues('A1',rows,{sheet})`
 - `commands`: `registerSlashCommand({id,name,description,run(ctx)})` (`ctx.insert/editor/document`), `registerCommand({id,name,description,category,shortcut:'Mod+Shift+K',when,run})`
 - `ui` (`when({document,kind,selection})`; `modes:['documents','presentations','spreadsheets']` where offered):

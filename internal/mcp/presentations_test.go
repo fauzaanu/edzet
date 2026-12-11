@@ -153,3 +153,140 @@ func TestPresentationToolsSearchAndFullParity(t *testing.T) {
 		t.Fatal("a note exported as PPTX")
 	}
 }
+
+func TestPresentationDesignSystemV2AndReadOnlyGrant(t *testing.T) {
+	vaultDir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
+	dir := t.TempDir()
+	w, exports, _ := testWorkspace(t, dir)
+	if err := w.InitVault(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	loop, err := StartLoopback(w, exports, pm, skills.NewManager(dir, w.OpenVaultPath, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+
+	search := overHTTP(t, loop.URL, loop.Token)
+	decode := func(session *sdk.ClientSession, target any, name string, args any) {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		if err := json.Unmarshal(successful(t, session, name, string(raw)), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. edzet_list_deck_designs is core, stays < 10 KB, and supports search.
+	rawDesigns := successful(t, search, "list_deck_designs", `{}`)
+	if len(rawDesigns) > 10<<10+512 {
+		t.Fatalf("list_deck_designs exceeded budget: %d bytes", len(rawDesigns))
+	}
+	var designs deckDesignListResult
+	if err := json.Unmarshal(rawDesigns, &designs); err != nil {
+		t.Fatal(err)
+	}
+	if len(designs.Themes) == 0 || len(designs.Layouts) == 0 {
+		t.Fatalf("expected themes and layouts, got %+v", designs)
+	}
+
+	// 2. edzet_save_deck_design saves a user pack surfaced in edzet_list_deck_designs.
+	var saved struct{ ID string }
+	decode(search, &saved, "call_tool", map[string]any{
+		"name": "edzet_save_deck_design",
+		"arguments": map[string]any{
+			"kind": "themes",
+			"stem": "reef-night",
+			"pack": map[string]any{
+				"name":       "Reef Night",
+				"background": "#0f172a",
+				"text":       "#f8fafc",
+				"accent":     "#38bdf8",
+			},
+		},
+	})
+	if saved.ID != "user:reef-night" {
+		t.Fatalf("save_deck_design: %+v", saved)
+	}
+	var filtered deckDesignListResult
+	decode(search, &filtered, "list_deck_designs", map[string]any{"search": "reef-night"})
+	if len(filtered.Themes) != 1 || filtered.Themes[0].ID != "user:reef-night" {
+		t.Fatalf("expected user:reef-night in search, got %+v", filtered.Themes)
+	}
+
+	// 3. Unsteered create_presentation picks a non-default theme deterministically.
+	var deck1, deck2 presentationResult
+	decode(search, &deck1, "create_presentation", map[string]any{"title": "Island Energy 2026"})
+	decode(search, &deck2, "create_presentation", map[string]any{"title": "Island Energy 2026"})
+	if deck1.Settings.Design != 2 || deck1.Settings.Theme.Name == "" || strings.EqualFold(deck1.Settings.Theme.Name, "Edzet") {
+		t.Fatalf("expected non-default v2 theme, got %+v", deck1.Settings)
+	}
+	if deck1.Settings.Theme.Name != deck2.Settings.Theme.Name {
+		t.Fatalf("theme pick not deterministic: %q vs %q", deck1.Settings.Theme.Name, deck2.Settings.Theme.Name)
+	}
+	if deck1.Design == nil {
+		t.Fatalf("expected design summary on create_presentation")
+	}
+
+	// 4. add_slide / set_slide validate slots and return design summary.
+	badSlot := call(t, search, "add_slide", `{"id":"`+deck1.ID+`","version":1,"layout":"cover","slots":{"title":"Hi","bogus":"nope"}}`)
+	if !badSlot.IsError || !strings.Contains(badSlot.Content[0].(*sdk.TextContent).Text, "unknown slot") {
+		t.Fatalf("expected unknown slot validation error, got %+v", badSlot)
+	}
+	var added slideResult
+	decode(search, &added, "add_slide", map[string]any{
+		"id": deck1.ID, "version": deck1.Version,
+		"layout": "stat", "variant": "dark",
+		"slots": map[string]any{"value": "94%", "label": "Renewable Share"},
+	})
+	if added.Design == nil || added.Slide.Variant != "dark" {
+		t.Fatalf("add_slide v2: %+v", added)
+	}
+
+	// 5. update_presentation_theme is core and supports themeId + sections.
+	var themed presentationResult
+	decode(search, &themed, "update_presentation_theme", map[string]any{
+		"id": deck1.ID, "version": added.Version,
+		"themeId":  "user:reef-night",
+		"sections": []map[string]any{{"id": "sec-1", "title": "Overview", "variant": "dark"}},
+	})
+	if themed.Settings.Theme.Name != "Reef Night" || len(themed.Settings.Sections) != 1 || themed.Design == nil {
+		t.Fatalf("update_presentation_theme: %+v", themed)
+	}
+
+	// 6. check_presentation is core and read-only.
+	var report struct {
+		Score      int `json:"score"`
+		SlideCount int `json:"slideCount"`
+	}
+	decode(search, &report, "check_presentation", map[string]any{"id": deck1.ID})
+	if report.SlideCount != 2 {
+		t.Fatalf("check_presentation: %+v", report)
+	}
+
+	// 7. Read-only grant allows list_deck_designs, check_presentation, render_slide and blocks writes.
+	access, revoke := loop.Grant(t.Context(), true, nil, nil)
+	defer revoke()
+	ro := overHTTP(t, access.URL, access.Token)
+	roCatalog := catalog(t, ro)
+	for _, want := range []string{"edzet_list_deck_designs", "edzet_check_presentation"} {
+		if roCatalog[want] == "" {
+			t.Errorf("read-only grant missing core read tool %s", want)
+		}
+	}
+	for _, blocked := range []string{"edzet_create_presentation", "edzet_add_slide", "edzet_set_slide", "edzet_update_presentation_theme"} {
+		if roCatalog[blocked] != "" {
+			t.Errorf("read-only grant exposed write tool %s", blocked)
+		}
+	}
+	// check_presentation works under read-only grant.
+	decode(ro, &report, "check_presentation", map[string]any{"id": deck1.ID})
+	// save_deck_design and set_presentation_sections are refused under read-only grant.
+	for _, writeTool := range []string{"edzet_save_deck_design", "edzet_set_presentation_sections"} {
+		res := call(t, ro, "call_tool", `{"name":"`+writeTool+`","arguments":{}}`)
+		if !res.IsError {
+			t.Errorf("read-only grant allowed write tool %s", writeTool)
+		}
+	}
+}
