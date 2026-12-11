@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -474,6 +475,9 @@ func (w *Workspace) SidebarFolder(ctx context.Context, projectID string) (model.
 		return model.OpenFolder{}, hidden
 	}
 	if open, err := w.GetOpenFolder(ctx); err == nil && open.Path != "" && open.Workspace.ID == projectID {
+		if info, err := os.Stat(open.Path); err != nil || !info.IsDir() {
+			return model.OpenFolder{}, hidden
+		}
 		return open, nil
 	}
 	roots, err := w.store.VaultRoots(ctx)
@@ -815,3 +819,20 @@ func selectionBounds(text string, start, end int) (int, int, bool) {
 var textareaNewlines = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
 func textareaText(text string) string { return textareaNewlines.Replace(text) }
+
+// UnboundProject reports whether a project exists in a database that has never registered a vault.
+func (w *Workspace) UnboundProject(ctx context.Context, id string) (bool, error) {
+	roots, err := w.store.VaultRoots(ctx)
+	if err != nil || len(roots) != 0 {
+		return false, err
+	}
+	cards, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey)
+	if err != nil || len(cards) != 0 {
+		return false, err
+	}
+	_, err = w.GetProject(ctx, id)
+	if errors.Is(err, model.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}

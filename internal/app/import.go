@@ -60,9 +60,18 @@ func readImportSource(path string) ([]byte, error) {
 }
 
 func (w *Workspace) ImportDocumentBytes(ctx context.Context, folderID, filename, dataBase64 string) (model.Document, error) {
+	return w.ImportDocumentBytesInProject(ctx, "", folderID, filename, dataBase64)
+}
+
+// ImportDocumentBytesInProject pins a byte import to the intended active
+// project. The import transaction checks the same folder again before writing.
+func (w *Workspace) ImportDocumentBytesInProject(ctx context.Context, projectID, folderID, filename, dataBase64 string) (model.Document, error) {
 	opened, err := w.GetOpenFolder(ctx)
 	if err != nil {
 		return model.Document{}, err
+	}
+	if projectID != "" && (opened.Path == "" || opened.Workspace.ID != projectID) {
+		return model.Document{}, invalid("edzet_import_document only supports the active open folder; switch folders in Edzet or omit projectId after confirming activeFolder via edzet_get_mcp_context")
 	}
 	if len(dataBase64) > base64.StdEncoding.EncodedLen(convert.MaxSourceBytes) {
 		return model.Document{}, invalid("document exceeds 16 MiB")

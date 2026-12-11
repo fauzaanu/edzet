@@ -1,0 +1,190 @@
+# Connect Edzet via MCP
+
+Use Edzet from an external AI harness without opening Edzet's built-in chat. Your harness keeps its own conversation, model, and login while calling Edzet's MCP tools over `stdio` to read, create, edit, organize, and export documents, presentations, and spreadsheets.
+
+## Packaged executable paths
+
+Replace `<edzet>` in the snippets below with the installed Edzet binary for your platform:
+
+- **macOS:** `/Applications/Edzet.app/Contents/MacOS/Edzet`
+- **Linux:** `edzet` (or `/usr/bin/edzet` / the path where you installed the binary)
+- **Windows:** `C:\Program Files\Edzet\Edzet.exe`
+
+## In-app setup and connection check
+
+1. In Edzet desktop, click **MCP** in the top bar (next to **Chat**) to open **Connect via MCP**.
+2. Click **Check connection** to verify that the packaged executable starts, connects over MCP, discovers tools, and sees your active folder.
+3. Copy the setup snippet for your client.
+
+You can also run the same check from a terminal:
+
+```sh
+"/Applications/Edzet.app/Contents/MacOS/Edzet" mcp check
+"/Applications/Edzet.app/Contents/MacOS/Edzet" mcp check --json
+```
+
+Pass `--full` to expose every tool directly instead of the default Search Mode (`edzet_search_tools` + `edzet_call_tool` alongside core tools):
+
+```sh
+"/Applications/Edzet.app/Contents/MacOS/Edzet" mcp --full
+"/Applications/Edzet.app/Contents/MacOS/Edzet" mcp check --full
+```
+
+## Client setup
+
+### Codex
+
+Add via CLI:
+
+```sh
+codex mcp add edzet -- "/Applications/Edzet.app/Contents/MacOS/Edzet" mcp
+```
+
+Or add to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.edzet]
+command = "/Applications/Edzet.app/Contents/MacOS/Edzet"
+args = ["mcp"]
+```
+
+Verify with `codex mcp list`.
+
+### Claude Code
+
+Add via CLI:
+
+```sh
+claude mcp add --scope user edzet -- "/Applications/Edzet.app/Contents/MacOS/Edzet" mcp
+```
+
+Or add to `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "edzet": {
+      "command": "/Applications/Edzet.app/Contents/MacOS/Edzet",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Verify with `claude mcp list`.
+
+### Antigravity (`agy`)
+
+Add to your Antigravity `mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "edzet": {
+      "command": "/Applications/Edzet.app/Contents/MacOS/Edzet",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### T3 Code
+
+In **Settings → MCP Servers**, add a `stdio` server named `edzet`:
+
+- **Command:** `/Applications/Edzet.app/Contents/MacOS/Edzet`
+- **Args:** `["mcp"]`
+
+Or paste as JSON:
+
+```json
+{
+  "mcpServers": {
+    "edzet": {
+      "command": "/Applications/Edzet.app/Contents/MacOS/Edzet",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### OpenCode
+
+Add to `opencode.json`:
+
+```json
+{
+  "mcp": {
+    "edzet": {
+      "type": "local",
+      "command": ["/Applications/Edzet.app/Contents/MacOS/Edzet", "mcp"]
+    }
+  }
+}
+```
+
+### Pi
+
+Add to `~/.pi/agent/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "edzet": {
+      "command": "/Applications/Edzet.app/Contents/MacOS/Edzet",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or register with `mcporter`:
+
+```sh
+mcporter config add edzet --command "/Applications/Edzet.app/Contents/MacOS/Edzet" --args "mcp"
+```
+
+### Generic stdio MCP client
+
+Use the standard `mcpServers` stdio configuration:
+
+```json
+{
+  "mcpServers": {
+    "edzet": {
+      "command": "/Applications/Edzet.app/Contents/MacOS/Edzet",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Add `"--full"` to `args` (`["mcp", "--full"]`) if your client works better with the full tool catalog listed upfront.
+
+## Folder discovery and targeting
+
+Call `edzet_get_mcp_context` (or `edzet_list_open_folders`) at the start of a session to see:
+
+- `mode`: `"desktop"` (proxied to the running desktop app) or `"headless"` (standalone workspace owner)
+- `activeFolder`: the currently open folder (`projectId`, `name`, `path`)
+- `openFolders`: all folders registered in the Edzet sidebar, each with its `projectId`
+- `targetingRules` and `boundaries`
+
+Targeting rules:
+
+- **Omit `projectId`** to target `activeFolder`. If you switch folders in Edzet desktop, subsequent calls without `projectId` follow the new active folder.
+- **Pass `projectId`** from `openFolders` to pin calls to that specific sidebar folder even if you switch folders in Edzet desktop.
+- **Stale or invalid targets are rejected.** Missing, removed, or unregistered `projectId` values return a validation error and are never silently redirected to another folder.
+
+## Desktop open vs. desktop closed
+
+- **Desktop open (`desktop` mode):** `edzet mcp` proxies to the running Edzet desktop app. Edits refresh live in the UI and respect pending unsaved-edit conflict protection.
+- **Desktop closed (`headless` mode):** `edzet mcp` acquires the single-owner workspace lease directly and serves core document, folder, presentation, spreadsheet, export, template, skill, and headless WASM plugin tools without launching a GUI window.
+- **Reconnect and restart recovery:** If Edzet desktop restarts while an MCP session is open, the stdio proxy reconnects automatically to the new desktop owner (retrying read-only calls once, and asking you to confirm the active folder and retry for mutating calls). If Edzet desktop exits, the proxy returns a clear error explaining how to continue headlessly or reopen desktop and retry.
+
+## Availability boundaries
+
+- **No hidden AI runs:** External MCP calls never start an Edzet chat turn, never create a chat thread, and never invoke Edzet's built-in AI harnesses.
+- **Disabled plugins:** Tools from disabled plugins remain unavailable in both desktop and headless modes.
+- **Desktop-only plugin tools:** Webview-only plugin tools require Edzet desktop to be running and return an availability error in headless mode.
+- **Run-scoped in-app chat tools:** `edzet_read_attachment`, `edzet_orchestrator_capabilities`, `edzet_delegate_task`, `edzet_task_status`, and `edzet_task_cancel` belong to in-app Edzet chat turns and are unavailable in external MCP sessions.

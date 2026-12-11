@@ -13,6 +13,10 @@ export function Batch(commands: model$0.Command[] | null): $CancellablePromise<m
     return $Call.ByID(1887810402, commands);
 }
 
+export function CheckMCPConnection(): $CancellablePromise<model$0.MCPCheckResult> {
+    return $Call.ByID(2957798502);
+}
+
 export function CreateFolder(item: model$0.Folder): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(462508442, item);
 }
@@ -30,6 +34,10 @@ export function DeleteMedia(path: string, force: boolean): $CancellablePromise<v
 
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(1269022810, id);
+}
+
+export function GetMCPSetup(): $CancellablePromise<model$0.MCPSetupInfo> {
+    return $Call.ByID(3441194411);
 }
 
 export function GetOpenFolder(): $CancellablePromise<model$0.OpenFolder> {

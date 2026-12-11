@@ -31,6 +31,7 @@ type Workspace struct {
 // FolderCard is one opened vault folder in the sidebar's ordered card list.
 // Only the active card is the open vault; the others are remembered paths.
 type FolderCard struct {
+	ProjectID string `json:"projectId,omitempty"`
 	Path      string `json:"path"`
 	Name      string `json:"name"`
 	Documents int    `json:"documents"`

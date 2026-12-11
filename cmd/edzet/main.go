@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"edzet/internal/mcp"
 	"edzet/internal/store"
@@ -44,6 +49,19 @@ func run(args []string) error {
 		return nil
 	}
 	if args[0] == "mcp" {
+		if len(args) > 1 && args[1] == "check" {
+			dir, err := store.DefaultDirectory()
+			if err != nil {
+				return fmt.Errorf("could not resolve Edzet data directory")
+			}
+			exe, _ := os.Executable()
+			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = resolved
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			return runMCPCheck(ctx, dir, exe, args[2:], os.Stdout)
+		}
 		mode := mcp.ModeSearch
 		for _, arg := range args[1:] {
 			switch arg {
@@ -62,4 +80,51 @@ func run(args []string) error {
 		return mcp.RunStdioWithMode(ctx, dir, mode, &sdk.StdioTransport{})
 	}
 	return fmt.Errorf("unknown command %q", args[0])
+}
+
+func runMCPCheck(ctx context.Context, dir, executablePath string, args []string, out io.Writer) error {
+	mode := mcp.ModeSearch
+	asJSON := false
+	for _, arg := range args {
+		switch arg {
+		case "--full":
+			mode = mcp.ModeFull
+		case "--json":
+			asJSON = true
+		default:
+			return fmt.Errorf("unknown mcp check flag %q", arg)
+		}
+	}
+	result := mcp.CheckConnection(ctx, dir, executablePath, mode)
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(result); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(out, "Status: %s\n", result.Status)
+		if result.Mode != "" {
+			fmt.Fprintf(out, "Mode: %s (%s catalog)\n", result.Mode, result.CatalogMode)
+		}
+		if result.Connected {
+			fmt.Fprintf(out, "Tools: %d listed (%d total)\n", result.ToolCount, result.TotalTools)
+		}
+		if result.ActiveFolder != nil {
+			fmt.Fprintf(out, "Active folder: %s (%s)\n", result.ActiveFolder.Name, result.ActiveFolder.Path)
+		} else {
+			fmt.Fprintln(out, "Active folder: none")
+		}
+		if result.ExecutablePath != "" {
+			fmt.Fprintf(out, "Executable: %s\n", result.ExecutablePath)
+		}
+		fmt.Fprintf(out, "Message: %s\n", result.Message)
+		if result.Guidance != "" {
+			fmt.Fprintf(out, "Guidance: %s\n", result.Guidance)
+		}
+	}
+	if !result.OK {
+		return errors.New(result.Message)
+	}
+	return nil
 }

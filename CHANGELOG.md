@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- First-class MCP-only mode for external AI harnesses:
+  - Added a top-bar `MCP` button near Chat that opens the Connect via MCP dialog with a live `Check connection` test and copy-paste setup commands and configs for Codex, Claude Code, Antigravity (`agy`), T3 Code, OpenCode, Pi, and generic stdio MCP clients (supporting both default Search Mode and `--full` catalog mode).
+  - Added `edzet mcp check [--json] [--full]` on the CLI and the direct `edzet_get_mcp_context` MCP tool for discovering active and sidebar folders, targeting rules, runtime mode (`desktop` or `headless`), and tool boundaries without leaking credentials.
+  - `edzet_list_open_folders` now includes each folder's `projectId`. Explicit `projectId` targeting works reliably across desktop folder switches, and missing, removed, or invalid targets are rejected without silently redirecting writes.
+  - Added resilient desktop-owner disconnect and restart recovery in the `edzet mcp` stdio proxy, plus clear availability boundary errors for desktop-only webview plugin tools and run-scoped in-app chat tools.
+- There is no schema change.
+
 ## 0.3.0
 
 - Rich Documents: word-processor layout in plain Markdown files. Set page size, margins, columns, headers, footers, watermark, numbering and named styles, use different Dhivehi and English fonts per style or selection, and add merged tables, callouts, footnotes, math, a table of contents and form fields.

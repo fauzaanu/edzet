@@ -244,7 +244,7 @@ func (m *Manager) CallTool(ctx context.Context, pluginID, name string, arguments
 			}
 			return res, nil
 		}
-		return nil, failure(model.ErrUnavailable, "plugin tools run in the Edzet desktop app, which is not open")
+		return nil, failure(model.ErrUnavailable, "plugin tool requires the Edzet desktop app to be running; open Edzet desktop or use a headless-capable tool")
 	}
 	defer func() {
 		m.toolMu.Lock()

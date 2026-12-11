@@ -175,7 +175,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		t.Fatalf("desktop could acquire standalone workspace: %v", err)
 	}
 	actual := catalog(t, httpSession)
-	const expected = `get_workspace list_projects list_open_folders get_project update_project
+	const expected = `get_mcp_context get_workspace list_projects list_open_folders get_project update_project
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
  list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document get_document_meta set_document_meta list_document_kinds
  list_templates get_template create_template update_template delete_template apply_template

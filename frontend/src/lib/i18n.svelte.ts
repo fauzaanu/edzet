@@ -25,6 +25,9 @@ const messages = {
   emptyDocument: "Empty document",
 
   chat: "Chat",
+  mcp: "MCP",
+  connectViaMCP: "Connect via MCP",
+  connectViaMCPTitle: "Connect external AI via MCP",
   aiSetup: "AI Setup",
   settings: "Settings",
   increase: "Increase",

@@ -223,6 +223,7 @@ func directory(all []discoveredTool) searchToolsResult {
 // meta-tools. A name the catalog lacks (read-only runs, no attachments, a run
 // in Manual skills mode, a run that may not start sub-agents) is not listed.
 var coreTools = []string{
+	"edzet_get_mcp_context",
 	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",
 	"edzet_update_document_layout", "edzet_edit_document_blocks",
 	"edzet_list_folders", "edzet_list_open_folders",
@@ -376,6 +377,11 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		}
 		if name == searchToolName || name == callToolName {
 			return toolErrorResult(domainError(&model.Error{Code: model.ErrValidation, Message: "cannot invoke search or dispatch meta-tools recursively"}).Error()), nil
+		}
+		if cat.run == nil && (name != "edzet_read_attachment" || cat.byName[name] == nil) {
+			if res := runScopedExternalError(name); res != nil {
+				return res, nil
+			}
 		}
 		if cat.hidden(name) {
 			return cat.hiddenTool(name), nil

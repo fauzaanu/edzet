@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"edzet/internal/app"
 	"edzet/internal/model"
@@ -24,9 +25,9 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 	if errors.Is(err, model.ErrBusy) {
 		owner, readErr := app.ReadOwner(dir)
 		if readErr != nil || owner.URL == "" {
-			return err
+			return fmt.Errorf("Edzet workspace is busy and the desktop MCP owner is unavailable; wait a moment and retry or restart Edzet: %w", err)
 		}
-		proxy, closeProxy, err := ownerProxy(ctx, owner, mode)
+		proxy, closeProxy, err := ownerProxy(ctx, dir, owner, mode)
 		if err != nil {
 			return err
 		}

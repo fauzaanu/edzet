@@ -21,6 +21,7 @@
 <p align="center">
   <a href="https://edzet.com"><strong>edzet.com</strong></a> ·
   <a href="https://github.com/fauzaanu/edzet/releases">Download</a> ·
+  <a href="docs/MCP.md">MCP guide</a> ·
   <a href="docs/PLUGINS.md">Plugin guide</a> ·
   <a href="PLAN.md">Architecture</a>
 </p>
@@ -64,6 +65,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [PLAN
 
 - [edzet.com](https://edzet.com): demo, use cases, benchmarks, FAQ and downloads
 - [Architecture plan](PLAN.md)
+- [MCP guide](docs/MCP.md)
 - [Plugin guide](docs/PLUGINS.md) and [plugin security](docs/PLUGIN_SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)

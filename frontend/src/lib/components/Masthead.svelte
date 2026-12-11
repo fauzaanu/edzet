@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, Plug, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -28,7 +28,7 @@
   import HistoryOptions from '../popovers/HistoryOptions.svelte'
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
-  export type Panel = ToolPanel
+  export type Panel = ToolPanel | 'mcp'
   let { onopen, onreview, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
@@ -291,6 +291,10 @@
       <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
         <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
+      </button>
+      <button id="mcp-toggle" type="button" class="ghost labelled" aria-label={t('connectViaMCP')} aria-haspopup="dialog"
+        title={t('connectViaMCPTitle')} onclick={() => onopen('mcp')}>
+        <Plug size={15} strokeWidth={1.75} /><span class="action-label">{t('mcp')}</span>
       </button>
       <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
         aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>

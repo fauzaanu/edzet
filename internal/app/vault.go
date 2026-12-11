@@ -280,9 +280,17 @@ func (w *Workspace) ListFolderCards(ctx context.Context) ([]model.FolderCard, er
 	if active != "" && !slices.Contains(paths, active) {
 		paths = append(paths, active)
 	}
+	roots, err := w.store.VaultRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]string, len(roots))
+	for id, path := range roots {
+		ids[filepath.Clean(path)] = id
+	}
 	cards := make([]model.FolderCard, 0, len(paths))
 	for _, path := range paths {
-		card := model.FolderCard{Path: path, Name: filepath.Base(path), Active: path == active}
+		card := model.FolderCard{ProjectID: ids[filepath.Clean(path)], Path: path, Name: filepath.Base(path), Active: path == active}
 		disk, err := vault.Open(path)
 		if err != nil {
 			card.Missing = true

@@ -71,23 +71,25 @@ type toolEntry struct {
 }
 
 type toolCatalog struct {
-	readOnly   bool
-	workspace  *app.Workspace
-	plugins    *plugins.Manager
-	entries    []*toolEntry
-	byName     map[string]*toolEntry
-	writeNames map[string]bool
+	readOnly    bool
+	runtimeMode string
+	workspace   *app.Workspace
+	plugins     *plugins.Manager
+	entries     []*toolEntry
+	byName      map[string]*toolEntry
+	writeNames  map[string]bool
 	// run limits one AI run's view of the catalog. Nil leaves it unrestricted.
 	run *ai.GrantOptions
 }
 
 func newToolCatalog(readOnly bool, workspace *app.Workspace, p *plugins.Manager) *toolCatalog {
 	return &toolCatalog{
-		readOnly:   readOnly,
-		workspace:  workspace,
-		plugins:    p,
-		byName:     map[string]*toolEntry{},
-		writeNames: map[string]bool{},
+		readOnly:    readOnly,
+		runtimeMode: RuntimeHeadless,
+		workspace:   workspace,
+		plugins:     p,
+		byName:      map[string]*toolEntry{},
+		writeNames:  map[string]bool{},
 	}
 }
 
@@ -147,7 +149,15 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
+	if mode == "" {
+		mode = ModeSearch
+	}
 	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: version.Version}, nil)
+	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
+			return next(withCatalogMode(ctx, mode), method, request)
+		}
+	})
 	if cat.run != nil {
 		applyRunOptions(server, cat)
 	}

@@ -22,3 +22,11 @@ export async function listTree(projectId: string): Promise<{ folders: Folder[]; 
 export function record() {
   return { id: '', version: 0, createdAt: '', updatedAt: '', deletedAt: null }
 }
+
+export function getMCPSetup() {
+  return WorkspaceService.GetMCPSetup()
+}
+
+export function checkMCPConnection() {
+  return WorkspaceService.CheckMCPConnection()
+}

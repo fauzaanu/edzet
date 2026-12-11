@@ -240,6 +240,7 @@
     settings: lazy(() => import('./lib/modals/Settings.svelte')),
     templates: lazy(() => import('./lib/modals/Templates.svelte')),
     setup: lazy(() => import('./lib/modals/Setup.svelte')),
+    mcp: lazy(() => import('./lib/modals/MCPSetupModal.svelte')),
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
@@ -371,7 +372,7 @@
 
   const titles = $derived({
     settings: t('settings'),
-    templates: t('templates'), setup: t('aiSetup'), conflict: t('reviewChanges'),
+    templates: t('templates'), setup: t('aiSetup'), mcp: t('connectViaMCP'), conflict: t('reviewChanges'),
   })
 
   function savePosition() {
@@ -895,6 +896,7 @@
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
+      {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}

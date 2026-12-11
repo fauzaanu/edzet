@@ -25,7 +25,7 @@ import (
 // attachments or skill restrictions, with HTML Design on.
 var (
 	hybridRead = []string{
-		"edzet_search_tools", "edzet_call_tool",
+		"edzet_search_tools", "edzet_call_tool", "edzet_get_mcp_context",
 		"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_list_folders", "edzet_list_open_folders",
 		"edzet_get_document_design", "edzet_get_presentation", "edzet_list_sheets", "edzet_read_range",
 		"edzet_read_skill", "edzet_read_skill_file",

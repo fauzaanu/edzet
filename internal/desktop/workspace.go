@@ -2,9 +2,14 @@ package desktop
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
 
 	"edzet/internal/app"
 	"edzet/internal/convert"
+	"edzet/internal/mcp"
 	"edzet/internal/model"
 	"edzet/internal/vault"
 )
@@ -242,4 +247,43 @@ func (s *WorkspaceService) Batch(ctx context.Context, commands []model.Command) 
 		return model.WorkspaceChangedEvent{}, err
 	}
 	return s.workspace.Batch(ctx, commands)
+}
+
+func (s *WorkspaceService) GetMCPSetup(ctx context.Context) (model.MCPSetupInfo, error) {
+	if err := s.check(ctx); err != nil {
+		return model.MCPSetupInfo{}, err
+	}
+	exe, _ := os.Executable()
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	active, folders, err := mcp.FolderSummaries(ctx, s.workspace)
+	if err != nil {
+		return model.MCPSetupInfo{}, err
+	}
+	info := model.MCPSetupInfo{
+		ExecutablePath: exe,
+		Packaged:       mcp.IsPackagedExecutable(exe),
+		Platform:       runtime.GOOS,
+		DesktopRunning: true,
+		ActiveFolder:   active,
+		OpenFolders:    folders,
+	}
+	if err := mcp.ValidateExecutable(exe); err != nil {
+		info.Issue = err.Error()
+	}
+	return info, nil
+}
+
+func (s *WorkspaceService) CheckMCPConnection(ctx context.Context) (model.MCPCheckResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.MCPCheckResult{}, err
+	}
+	exe, _ := os.Executable()
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return mcp.CheckExecutableConnection(checkCtx, exe, mcp.ModeSearch), nil
 }

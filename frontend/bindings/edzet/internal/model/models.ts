@@ -225,6 +225,7 @@ export interface Folder {
  * Only the active card is the open vault; the others are remembered paths.
  */
 export interface FolderCard {
+    "projectId"?: string;
     "path": string;
     "name": string;
     "documents": number;
@@ -325,6 +326,53 @@ export enum LetterVariant {
 export interface LinkGraph {
     "nodes": GraphNode[] | null;
     "edges": GraphEdge[] | null;
+}
+
+/**
+ * MCPCheckStatus values:
+ * "ready" | "no_folder" | "executable_unavailable" | "owner_unavailable" | "error"
+ */
+export interface MCPCheckResult {
+    "ok": boolean;
+    "connected": boolean;
+    "status": string;
+
+    /**
+     * "desktop" | "headless"
+     */
+    "mode"?: string;
+
+    /**
+     * "search" | "full"
+     */
+    "catalogMode"?: string;
+    "executablePath"?: string;
+    "packaged": boolean;
+    "toolCount": number;
+    "totalTools": number;
+    "activeFolder"?: MCPFolderSummary | null;
+    "openFolders": MCPFolderSummary[] | null;
+    "message": string;
+    "guidance"?: string;
+}
+
+export interface MCPFolderSummary {
+    "projectId": string;
+    "name": string;
+    "path": string;
+    "active"?: boolean;
+    "documents"?: number;
+    "missing"?: boolean;
+}
+
+export interface MCPSetupInfo {
+    "executablePath": string;
+    "packaged": boolean;
+    "platform": string;
+    "desktopRunning": boolean;
+    "activeFolder"?: MCPFolderSummary | null;
+    "openFolders": MCPFolderSummary[] | null;
+    "issue"?: string;
 }
 
 /**

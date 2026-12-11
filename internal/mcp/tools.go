@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,20 +56,26 @@ func paginate[T any](items []T, p pagination, err error) (page[T], error) {
 func targetProject(ctx context.Context, w *app.Workspace, id string) (string, error) {
 	if id == "" {
 		open, err := w.GetOpenFolder(ctx)
-		if err != nil {
-			return "", &model.Error{Code: model.ErrValidation, Message: "no folder is open in Edzet; pass projectId from edzet_list_projects"}
+		if err == nil && open.Path != "" {
+			if info, err := os.Stat(open.Path); err == nil && info.IsDir() {
+				return open.Workspace.ID, nil
+			}
 		}
-		return open.Workspace.ID, nil
+		return "", &model.Error{Code: model.ErrValidation, Message: "no folder is open in Edzet; open a folder in Edzet or pass an eligible projectId from edzet_get_mcp_context / edzet_list_open_folders"}
 	}
-	if w.OpenVaultPath() == "" {
+	if _, err := w.SidebarFolder(ctx, id); err == nil {
 		return id, nil
-	}
-	if _, err := w.SidebarFolder(ctx, id); errors.Is(err, model.ErrNotFound) {
-		return "", &model.Error{Code: model.ErrValidation, Message: "projectId " + strconv.Quote(id) + " is not a folder in the Edzet sidebar; omit projectId to use the open folder"}
-	} else if err != nil {
+	} else if !errors.Is(err, model.ErrNotFound) {
 		return "", err
 	}
-	return id, nil
+	if w.OpenVaultPath() == "" {
+		if exists, err := w.UnboundProject(ctx, id); err != nil {
+			return "", err
+		} else if exists {
+			return id, nil
+		}
+	}
+	return "", &model.Error{Code: model.ErrValidation, Message: "projectId " + strconv.Quote(id) + " is not a folder in the Edzet sidebar (an eligible open sidebar folder is required)"}
 }
 
 func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugins.Manager, sk *skills.Manager) {
@@ -76,6 +83,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	// of the same category are added per process in buildCatalogFor.
 	defer registerChatThreadTools(cat, w)
 	// workspace
+	registerMCPContext(cat, w, p)
 	tool(cat, "workspace", "get_workspace", "Get workspace readiness and schema version.", func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (model.Workspace, error) {
 		return w.GetWorkspace(ctx)
 	})
@@ -111,9 +119,13 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 	tool(cat, "folders", "list_folders", "List the vault's folders with pagination. Folders are one level deep: each sits directly in the vault root.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
-		ProjectID string `json:"projectId"`
+		ProjectID string `json:"projectId,omitempty"`
 	}) (page[model.Folder], error) {
-		items, err := w.ListFolders(ctx, in.ProjectID, nil)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return page[model.Folder]{}, err
+		}
+		items, err := w.ListFolders(ctx, projectID, nil)
 		return paginate(items, in.pagination, err)
 	})
 	tool(cat, "folders", "create_folder", "Create a folder in the vault root. Folders cannot be nested.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -153,10 +165,14 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 	tool(cat, "documents", "list_documents", "List the documents in the vault root, or in one folder, with pagination.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
-		ProjectID string  `json:"projectId"`
+		ProjectID string  `json:"projectId,omitempty"`
 		FolderID  *string `json:"folderId,omitempty"`
 	}) (page[model.Document], error) {
-		items, err := w.ListDocuments(ctx, in.ProjectID, in.FolderID)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return page[model.Document]{}, err
+		}
+		items, err := w.ListDocuments(ctx, projectID, in.FolderID)
 		return paginate(items, in.pagination, err)
 	})
 	tool(cat, "documents", "search_documents", "Search document titles and Markdown bodies in the open vault, ignoring case. Returns compact matches with snippets, title matches first.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -192,6 +208,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		return w.DuplicateDocument(ctx, in.ID)
 	})
 	tool(cat, "documents", "import_document", "Convert a file of up to 2 MiB to an Edzet note in the open vault. Pass standard base64 for .edzet, .fuse, PDF, DOCX, DOC, RTF, ODT, webarchive, HTML, Markdown, or plain text.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID  string `json:"projectId,omitempty"`
 		FolderID   string `json:"folderId,omitempty" jsonschema:"Direct subfolder ID. Omit for the active vault root."`
 		Filename   string `json:"filename" jsonschema:"Filename with its extension"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Base64-encoded bytes, up to 2 MiB decoded"`
@@ -201,7 +218,11 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 			base64.StdEncoding.DecodedLen(len(in.DataBase64))-(len(in.DataBase64)-len(strings.TrimRight(in.DataBase64, "="))) > limit {
 			return model.Document{}, &model.Error{Code: model.ErrValidation, Message: "MCP document import exceeds 2 MiB"}
 		}
-		return w.ImportDocumentBytes(ctx, in.FolderID, in.Filename, in.DataBase64)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return model.Document{}, err
+		}
+		return w.ImportDocumentBytesInProject(ctx, projectID, in.FolderID, in.Filename, in.DataBase64)
 	})
 	tool(cat, "documents", "update_document", "Update supplied document fields at the expected version. An omitted body is kept. For page layout use edzet_update_document_layout.", func(ctx context.Context, req *sdk.CallToolRequest, in struct {
 		model.VersionedID

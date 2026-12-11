@@ -94,13 +94,17 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 // needs its own, for edzet_read_attachment.
 func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
 	if len(files) != 0 {
-		return buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents)
+		cat := buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents)
+		cat.runtimeMode = RuntimeDesktop
+		return cat
 	}
 	if !readOnly {
 		return l.rootCatalog
 	}
 	l.readOnlyOnce.Do(func() {
-		l.readOnlyCatalog = buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents)
+		cat := buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents)
+		cat.runtimeMode = RuntimeDesktop
+		l.readOnlyCatalog = cat
 	})
 	return l.readOnlyCatalog
 }
@@ -114,6 +118,7 @@ func (l *Loopback) SetSubagents(subagents *app.Subagents) {
 	defer l.mu.Unlock()
 	l.subagents = subagents
 	l.rootCatalog = buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents)
+	l.rootCatalog.runtimeMode = RuntimeDesktop
 	l.root = newModeHandlers(l.rootCatalog, nil)
 }
 
@@ -124,6 +129,7 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	rootCatalog := buildCatalog(w, exports, manager, skillsManager, nil, false)
+	rootCatalog.runtimeMode = RuntimeDesktop
 	l := &Loopback{
 		URL:           "http://" + listener.Addr().String() + "/mcp",
 		Token:         ai.NewToken(),
