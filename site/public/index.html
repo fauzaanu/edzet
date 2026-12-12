@@ -54,7 +54,7 @@
   <main>
     <div class="wrap hero">
       <div class="hero-head">
-        <a class="announcement" href="#mcp">New in Edzet <b>Connect via MCP</b> →</a>
+        <a class="announcement" href="#mcp">AI chat <b>Inside Edzet or in your CLI</b> →</a>
         <h1>AI for documents <br>in <em>Dhivehi</em> and English</h1>
         <p class="lead">Write documents, build slides and explore spreadsheets in one open-source desktop app. Bring your own AI subscription.</p>
         <div class="cta">
@@ -75,16 +75,19 @@
       </figure>
 
       <section id="mcp" aria-labelledby="mcp-heading">
+        <h2 id="mcp-heading">Two ways to use <em>MCP</em></h2>
         <div>
-          <h2 id="mcp-heading">Connect via <em>MCP</em></h2>
-          <p>Use Codex, Claude Code or another Model Context Protocol client to create, edit and export Edzet files from your existing chat.</p>
-          <a href="https://github.com/fauzaanu/edzet/blob/main/docs/MCP.md">Read the setup guide ↗</a>
+          <h3>Chat inside Edzet</h3>
+          <p>Open <strong>Chat</strong> and choose Codex, Claude Code or Antigravity. Edzet runs the CLI you’ve signed in to and shows its work alongside your document.</p>
+          <p>Edzet automatically gives the CLI access to tools for that run over a local HTTP connection (loopback MCP). No manual MCP setup is needed.</p>
+          <a href="#providers">Explore AI providers ↓</a>
         </div>
-        <ol>
-          <li>Open <strong>MCP</strong> in the Edzet toolbar.</li>
-          <li>Choose <strong>Check connection</strong> to verify access to your active folder.</li>
-          <li>Select your client and paste the <strong>Setup prompt</strong> into its chat.</li>
-        </ol>
+        <div>
+          <h3>Chat in your AI client</h3>
+          <p>Stay in your existing conversation and ask your client to create, edit or export Edzet files. The client starts Edzet’s MCP server over standard input and output (stdio).</p>
+          <p>In Edzet, open <strong>MCP</strong>, choose <strong>Check connection</strong>, then select your client and paste the <strong>Setup prompt</strong> into its chat.</p>
+          <a href="https://github.com/fauzaanu/edzet/blob/main/docs/MCP.md">Set up your client ↗</a>
+        </div>
       </section>
 
       <div class="hero-flow" role="group" aria-label="AI providers that run inside Edzet">

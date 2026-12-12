@@ -1751,8 +1751,7 @@ footer .credit a {
 #mcp {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  align-items: center;
-  gap: 6%;
+  gap: 32px 6%;
   margin: 64px auto;
   max-width: 1130px;
   padding: clamp(26px, 5vw, 72px);
@@ -1761,12 +1760,13 @@ footer .credit a {
   color: white;
   scroll-margin-top: 82px;
 }
-#mcp h2 { font-size: clamp(2.5rem, 4.5vw, 4rem); line-height: 1.1; }
-#mcp em, #mcp a, #mcp li::marker { color: #99ffcd; }
+#mcp h2 { grid-column: 1 / -1; font-size: clamp(2.5rem, 4.5vw, 4rem); line-height: 1.1; }
+#mcp em, #mcp a { color: #99ffcd; }
 #mcp p { margin: 18px 0; color: #dcf4ed; }
-#mcp ol { margin: 0; padding-left: 26px; list-style: decimal-leading-zero; }
-#mcp li { padding: 14px 0 14px 10px; }
-#mcp li + li { border-top: 1px solid #ffffff33; }
+#mcp h3 { font: 550 1.3rem/1.3 "Geist", sans-serif; }
+#mcp > div { display: flex; flex-direction: column; border-top: 1px solid #ffffff33; padding-top: 22px; }
+#mcp p + p { margin-top: 0; }
+#mcp a { margin-top: auto; align-self: start; }
 @media (max-width: 800px) {
   #mcp { grid-template-columns: 1fr; gap: 16px; }
 }

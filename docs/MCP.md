@@ -1,5 +1,17 @@
 # Connect Edzet via MCP
 
+Edzet uses the Model Context Protocol (MCP) in two workflows. Choose where you want to chat.
+
+## Chat inside Edzet
+
+Open **Chat** and select an installed CLI you’ve signed in to, such as Codex, Claude Code or Antigravity. Ask it to edit the open document and follow the tool activity in Edzet.
+
+Edzet starts the CLI and gives it an authenticated HTTP connection to Edzet’s MCP tools on the same computer (loopback). Access is scoped to the run and respects its tool permissions and read-only settings. The loopback connection is local. The CLI may still send content to its AI provider.
+
+Edzet configures this connection automatically. The **MCP** toolbar setup and the client instructions below are only for external chat.
+
+## Chat in an external client
+
 Use Edzet from an external AI harness without opening Edzet's built-in chat. Your harness keeps its own conversation, model, and login while calling Edzet's MCP tools over `stdio` to read, create, edit, organize, and export documents, presentations, and spreadsheets.
 
 ## Packaged executable paths
