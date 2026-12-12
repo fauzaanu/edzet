@@ -164,7 +164,6 @@ main {
 }
 
 /* Frosted glass, shared by frames, buttons, medallions and strips. */
-.shot,
 .btn,
 pre,
 .medal,
@@ -441,7 +440,7 @@ h1 em,
   color: var(--muted);
 }
 
-/* Hero: centred statement, provider medallions wired into the first capture, the first capture straight under the button. */
+/* Hero: centred statement, provider medallions wired into the examples section, text examples below. */
 .hero {
   padding-block: 44px 0;
 }
@@ -505,17 +504,13 @@ h1 em,
   }
 }
 
-/* Provider flow: four upright medallions whose hairlines converge on the top edge of the first capture. */
+/* Provider flow: four upright medallions whose hairlines converge on the top edge of the examples section. */
 .hero-flow {
   --cycle: 4.4s;
   --wire-h: 56px;
   position: relative;
   width: min(640px, 100%);
   margin: 28px auto 0;
-}
-
-.hero-flow + .flow {
-  margin-top: 0;
 }
 
 .medals {
@@ -704,114 +699,40 @@ h1 em,
   }
 }
 
-/* Capture frames */
-.shot {
-  position: relative;
-  margin: 0;
-  padding: 6px;
-  border-radius: calc(var(--radius) + 6px);
-}
-
-.shot img {
-  position: relative;
-  width: 100%;
-  height: auto;
-  border-radius: var(--radius);
+/* Text examples and benchmark leaders */
+#examples {
+  padding: clamp(24px, 4vw, 56px);
+  background: white;
   border: 1px solid var(--line);
-  box-shadow: var(--shot-shadow);
-  background: var(--bg);
-  transition: opacity 0.18s ease;
+  border-radius: 24px;
 }
-
-.shot.is-swapping img {
-  opacity: 0.55;
-}
-
-/* The light behind each frame. It sits under the glass, so the frame edge frosts it. */
-.shot::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 6% 3% -4%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, var(--glow-soft), transparent);
-  filter: blur(40px);
-  pointer-events: none;
-}
-
-.hero-shot::before {
-  inset: -7% 2% -9%;
-  background:
-    radial-gradient(46% 60% at 30% 58%, var(--glow), transparent 72%),
-    radial-gradient(42% 56% at 74% 46%, var(--glow-lime), transparent 72%);
-  filter: blur(56px);
-  will-change: transform, opacity;
-  animation: glow-breathe 9s ease-in-out infinite alternate;
-}
-
-/* Examples: frame, optional view switcher, caption. Nothing is boxed but the capture itself. */
-.flow {
+#examples, #examples article { scroll-margin-top: 80px; }
+.features, .leaders {
   display: grid;
-  gap: clamp(84px, 11vw, 152px);
-  margin-top: 44px;
-  min-width: 0;
+  gap: 26px 5%;
+  margin-top: 32px;
 }
-
-.ex {
-  display: grid;
-  justify-items: center;
-  min-width: 0;
-  scroll-margin-top: 84px;
+.features article, .leaders div {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
 }
-
-.ex .shot {
-  width: 100%;
-}
-
-.ex-cap {
-  display: grid;
-  justify-items: center;
-  max-width: 800px;
-  margin-top: 30px;
-  text-align: center;
-}
-
-.shot-views + .ex-cap {
-  margin-top: 26px;
-}
-
-.eyebrow {
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+.features h3, .leaders dt { font: 600 1.05rem/1.4 "Geist", sans-serif; }
+.features p, .leaders dd { margin: 6px 0 0; color: var(--muted); }
+.leaders dd:first-of-type { font: 400 2.6rem/1.1 var(--display); color: var(--accent); }
+#benchmarks summary {
+  width: fit-content;
+  margin-top: 24px;
+  font-weight: 600;
   color: var(--accent);
+  cursor: pointer;
+}
+#benchmarks summary:hover { text-decoration: underline; }
+@media (min-width: 720px) {
+  .features { grid-template-columns: 1fr 1fr; }
+  .leaders { grid-template-columns: repeat(3, 1fr); }
 }
 
-.ex-cap h2 {
-  margin-top: 12px;
-  font-size: clamp(2rem, 4vw, 3.25rem);
-  line-height: 1.05;
-  letter-spacing: -0.015em;
-}
-
-.ex-cap h2 + p {
-  margin-top: 14px;
-  max-width: 60ch;
-  color: var(--muted);
-  font-size: clamp(1rem, 0.94rem + 0.3vw, 1.12rem);
-  text-wrap: pretty;
-}
-
-/* View switcher under a frame: several real results in the same slot. */
-.shot-views {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 16px;
-}
-
+/* Benchmark tabs */
 .shot-view {
   display: inline-flex;
   align-items: center;
@@ -846,94 +767,6 @@ h1 em,
   background: var(--sunk);
   border-color: var(--accent);
   color: var(--accent-strong);
-}
-
-/* Click-to-play demo video: only the local poster loads until a click. */
-.video-trigger {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.video-trigger::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius);
-  background: rgba(8, 20, 16, 0.06);
-  transition: background 0.2s ease;
-  pointer-events: none;
-}
-
-.video-trigger:hover::after,
-.video-trigger:focus-visible::after {
-  background: rgba(8, 20, 16, 0.28);
-}
-
-.video-trigger:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-}
-
-.video-play {
-  position: absolute;
-  z-index: 1;
-  top: 50%;
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 20px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  color: #10201a;
-  font-weight: 600;
-  font-size: 0.97rem;
-  white-space: nowrap;
-  box-shadow: 0 10px 30px -8px rgba(8, 20, 16, 0.45);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
-  backdrop-filter: blur(12px) saturate(1.4);
-  transform: translate(-50%, -50%);
-  transition: transform 0.2s ease, background 0.2s ease;
-}
-
-.video-trigger:hover .video-play,
-.video-trigger:focus-visible .video-play {
-  background: #fff;
-  transform: translate(-50%, -50%) scale(1.05);
-}
-
-.video-fallback {
-  display: block;
-  padding: 10px 6px 4px;
-  color: var(--accent);
-  font-weight: 600;
-  text-align: center;
-}
-
-.video-shot.is-playing video {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  border: 0;
-  border-radius: var(--radius);
-  background: #0c1210;
-}
-
-@media (max-width: 479px) {
-  .video-play {
-    padding: 9px 14px;
-    font-size: 0.85rem;
-  }
 }
 
 /* Sections */
@@ -1091,101 +924,6 @@ a.strip-cell:focus-visible {
 .checks svg {
   flex: none;
   color: var(--accent);
-}
-
-/* Benchmarks: picks strip, then three leaderboards behind a tab switcher. Numbers only, no status dots. */
-.bm-picks-title {
-  margin-top: 36px;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.bm-picks {
-  margin-top: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.bm-pick {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  padding: 20px 20px 22px;
-}
-
-.bm-pick-for {
-  font-size: 1.02rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.bm-pick-model {
-  font-size: 0.92rem;
-  font-weight: 550;
-}
-
-.bm-pick-why {
-  color: var(--muted);
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-
-.bm-pick-facts {
-  display: grid;
-  gap: 5px;
-  margin: 6px 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  font-size: 0.82rem;
-  line-height: 1.45;
-}
-
-.bm-pick-facts div {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: 10px;
-}
-
-.bm-pick-facts dt {
-  padding-top: 2px;
-  font-family: var(--mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.bm-pick-facts dd {
-  margin: 0;
-}
-
-@media (min-width: 760px) {
-  .bm-picks {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .bm-picks .bm-pick:nth-child(2) {
-    border-top: 0;
-  }
-
-  .bm-picks .bm-pick:nth-child(even) {
-    border-inline-start: 1px solid var(--line);
-  }
-}
-
-.bm-picks-note {
-  margin-top: 14px;
-  max-width: 78ch;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.bm-picks-note strong {
-  color: var(--ink);
-  font-weight: 600;
 }
 
 .bm-tabs {
@@ -1675,10 +1413,6 @@ footer .credit a {
     animation: none !important;
   }
 
-  .video-trigger:hover .video-play,
-  .video-trigger:focus-visible .video-play {
-    transform: translate(-50%, -50%);
-  }
 }
 
 /* Landing page */
