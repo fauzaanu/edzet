@@ -10,6 +10,7 @@
     LoaderCircle,
     Plug,
     RefreshCw,
+    Sparkles,
     Terminal,
   } from '@lucide/svelte'
   import { Clipboard } from '@wailsio/runtime'
@@ -46,6 +47,7 @@
 
   let catalogMode = $state<MCPCatalogMode>('search')
   let activeClient = $state<MCPClientId>('codex')
+  let setupMethod = $state<'prompt' | 'manual'>('prompt')
 
   let copiedKey = $state('')
   let copyAnnouncement = $state('')
@@ -302,34 +304,84 @@
       role="tabpanel"
       aria-labelledby={`mcp-tab-${guide.id}`}
     >
-      <ol class="steps">
-        {#each guide.steps as step, idx (idx)}
-          <li>{step}</li>
-        {/each}
-      </ol>
-
-      <div class="blocks">
-        {#each guide.blocks as block (block.id)}
-          <div class="code-card">
-            <div class="code-head">
-              <span class="code-label">{block.label}</span>
-              <button
-                type="button"
-                class="ghost sm copy-btn"
-                aria-label={`Copy ${block.label}`}
-                onclick={() => void copyText(block.id, block.code, block.label)}
-              >
-                {#if copiedKey === block.id}
-                  <Check size={13} strokeWidth={2} />Copied
-                {:else}
-                  <Copy size={13} strokeWidth={1.75} />Copy
-                {/if}
-              </button>
-            </div>
-            <pre class="code-pre"><code>{block.code}</code></pre>
-          </div>
-        {/each}
+      <div class="method-row">
+        <span class="method-instruction">
+          {setupMethod === 'prompt'
+            ? guide.promptInstruction
+            : 'Run or paste the configuration snippets below.'}
+        </span>
+        <div class="segmented" role="group" aria-label="Setup method">
+          <button
+            type="button"
+            class="seg-btn"
+            aria-pressed={setupMethod === 'prompt'}
+            onclick={() => { setupMethod = 'prompt' }}
+          >
+            Prompt
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            aria-pressed={setupMethod === 'manual'}
+            onclick={() => { setupMethod = 'manual' }}
+          >
+            Manual
+          </button>
+        </div>
       </div>
+
+      {#if setupMethod === 'prompt'}
+        <div class="prompt-card">
+          <div class="prompt-head">
+            <span class="prompt-label">
+              <Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />
+              Setup prompt
+            </span>
+            <button
+              type="button"
+              class="primary sm copy-btn"
+              aria-label={`Copy ${guide.label} setup prompt`}
+              onclick={() => void copyText(`prompt-${guide.id}`, guide.prompt, `${guide.label} setup prompt`)}
+            >
+              {#if copiedKey === `prompt-${guide.id}`}
+                <Check size={13} strokeWidth={2} />Copied
+              {:else}
+                <Copy size={13} strokeWidth={1.75} />Copy prompt
+              {/if}
+            </button>
+          </div>
+          <pre class="prompt-body" dir="ltr">{guide.prompt}</pre>
+        </div>
+      {:else}
+        <ol class="steps">
+          {#each guide.steps as step, idx (idx)}
+            <li>{step}</li>
+          {/each}
+        </ol>
+
+        <div class="blocks">
+          {#each guide.blocks as block (block.id)}
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-label">{block.label}</span>
+                <button
+                  type="button"
+                  class="ghost sm copy-btn"
+                  aria-label={`Copy ${block.label}`}
+                  onclick={() => void copyText(block.id, block.code, block.label)}
+                >
+                  {#if copiedKey === block.id}
+                    <Check size={13} strokeWidth={2} />Copied
+                  {:else}
+                    <Copy size={13} strokeWidth={1.75} />Copy
+                  {/if}
+                </button>
+              </div>
+              <pre class="code-pre"><code>{block.code}</code></pre>
+            </div>
+          {/each}
+        </div>
+      {/if}
 
       {#if guide.note}
         <p class="guide-note">{guide.note}</p>
@@ -587,6 +639,57 @@
     gap: 12px;
   }
 
+  .method-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .method-instruction {
+    color: var(--ink);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+  }
+
+  .prompt-card {
+    display: grid;
+    border-radius: var(--r-control);
+    background: var(--chrome);
+    box-shadow: inset 0 0 0 1px var(--line);
+    overflow: hidden;
+  }
+
+  .prompt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px 6px 12px;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .prompt-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 600;
+  }
+
+  .prompt-body {
+    margin: 0;
+    padding: 12px;
+    color: var(--ink);
+    font-family: var(--ui-font);
+    font-size: var(--fs-13);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .steps {
     margin: 0;
     padding-inline-start: 18px;
@@ -628,9 +731,9 @@
   .copy-btn {
     flex: none;
     gap: 5px;
-    color: var(--muted);
   }
-  .copy-btn:hover:not(:disabled) { color: var(--ink); }
+  .ghost.copy-btn { color: var(--muted); }
+  .ghost.copy-btn:hover:not(:disabled) { color: var(--ink); }
 
   .code-pre {
     margin: 0;

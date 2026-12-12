@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 import {
   buildAllClientGuides,
   buildClientGuide,
+  buildClientPrompt,
   escapeTomlString,
   fallbackExecutablePath,
   formatCodexToml,
@@ -109,5 +110,55 @@ describe('MCP snippet generator', () => {
     const generic = buildClientGuide('generic', { executablePath: exe, platform: 'darwin', catalogMode: 'full' })
     assert.equal(generic.blocks[1].code, `"${exe}" mcp check --full`)
     assert.ok(generic.note?.includes('--full'))
+  })
+
+  it('generates tailored setup prompts for all 7 clients in search and full modes', () => {
+    const exe = '/Applications/My Edzet.app/Contents/MacOS/Edzet'
+    const guides = buildAllClientGuides({ executablePath: exe, platform: 'darwin', catalogMode: 'search' })
+
+    for (const client of MCP_CLIENTS) {
+      const guide = guides[client.id]
+      assert.ok(guide.promptInstruction.length > 0)
+      assert.equal(guide.prompt, buildClientPrompt(client.id, { executablePath: exe, platform: 'darwin', catalogMode: 'search' }))
+      assert.ok(guide.prompt.includes('edzet'))
+      assert.ok(guide.prompt.includes('stdio'))
+      assert.ok(guide.prompt.includes(exe))
+      if (client.id === 'opencode') {
+        assert.ok(guide.prompt.includes(JSON.stringify([exe, 'mcp'])))
+      } else {
+        assert.ok(guide.prompt.includes('["mcp"]'))
+      }
+      assert.ok(guide.prompt.includes('Preserve all existing MCP servers and unrelated settings'))
+      assert.ok(guide.prompt.includes('edzet_get_mcp_context'))
+      assert.ok(guide.prompt.includes(`"${exe}" mcp check`))
+    }
+
+    assert.ok(guides.codex.prompt.includes(`codex mcp add edzet -- "${exe}" mcp`))
+    assert.ok(guides.codex.prompt.includes('codex mcp list'))
+    assert.ok(guides.claude.prompt.includes(`claude mcp add --scope user edzet -- "${exe}" mcp`))
+    assert.ok(guides.claude.prompt.includes('claude mcp list'))
+    assert.ok(guides.antigravity.prompt.includes('mcp_config.json'))
+    assert.ok(guides.t3code.prompt.includes('t3_mcp_server_update'))
+    assert.ok(guides.t3code.prompt.includes('do NOT edit `settings.json` directly'))
+    assert.ok(guides.opencode.prompt.includes('opencode.json'))
+    assert.ok(guides.opencode.prompt.includes('"type": "local"') || guides.opencode.prompt.includes('type: "local"'))
+    assert.ok(guides.pi.prompt.includes('~/.pi/agent/mcp.json'))
+    assert.ok(guides.pi.prompt.includes('mcporter config add edzet --stdio'))
+    assert.ok(guides.generic.prompt.includes('standard MCP configuration'))
+
+    const fullT3 = buildClientPrompt('t3code', { executablePath: exe, platform: 'darwin', catalogMode: 'full' })
+    assert.ok(fullT3.includes('["mcp","--full"]'))
+    assert.ok(fullT3.includes(`"${exe}" mcp check --full`))
+  })
+
+  it('quotes Windows paths with spaces in client prompts', () => {
+    const winExe = 'C:\\Program Files\\Edzet\\Edzet.exe'
+    const codexPrompt = buildClientPrompt('codex', { executablePath: winExe, platform: 'windows', catalogMode: 'full' })
+    assert.ok(codexPrompt.includes(`codex mcp add edzet -- "${winExe}" mcp --full`))
+    assert.ok(codexPrompt.includes(`"${winExe}" mcp check --full`))
+
+    const t3Prompt = buildClientPrompt('t3code', { executablePath: winExe, platform: 'windows', catalogMode: 'search' })
+    assert.ok(t3Prompt.includes(winExe))
+    assert.ok(t3Prompt.includes('["mcp"]'))
   })
 })

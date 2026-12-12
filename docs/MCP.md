@@ -26,7 +26,7 @@ Replace `<edzet>` in the snippets below with the installed Edzet binary for your
 
 1. In Edzet desktop, click **MCP** in the top bar (next to **Chat**) to open **Connect via MCP**.
 2. Click **Check connection** to verify that the packaged executable starts, connects over MCP, discovers tools, and sees your active folder.
-3. Copy the setup snippet for your client.
+3. Select your client and copy the tailored **Setup prompt** (default) to let your AI harness configure Edzet automatically, or switch to **Manual** for raw CLI, JSON, and TOML snippets.
 
 You can also run the same check from a terminal:
 

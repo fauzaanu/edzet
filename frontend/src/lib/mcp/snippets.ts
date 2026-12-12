@@ -14,6 +14,8 @@ export interface MCPClientGuide {
   id: MCPClientId
   label: string
   shortLabel: string
+  promptInstruction: string
+  prompt: string
   steps: string[]
   blocks: MCPSnippetBlock[]
   note?: string
@@ -133,6 +135,86 @@ export function formatOpenCodeJson(executablePath: string, args: string[]): stri
   )
 }
 
+export function buildClientPrompt(client: MCPClientId, options: MCPGuideOptions): string {
+  const exe = resolveExecutablePath(options.executablePath, options.platform)
+  const args = mcpArgs(options.catalogMode)
+  const quotedExe = quoteForShell(exe, options.platform)
+  const argsStr = args.join(' ')
+  const argsJson = JSON.stringify(args)
+  const checkCmd = `${quotedExe} mcp check${options.catalogMode === 'full' ? ' --full' : ''}`
+  const preserve = 'Preserve all existing MCP servers and unrelated settings (merge, never overwrite).'
+  const verifyOutro =
+    'Confirm whether a reload, restart, or new session is needed, then call edzet_get_mcp_context once connected to verify the active Edzet folder is visible.'
+
+  switch (client) {
+    case 'codex':
+      return [
+        'Configure the "edzet" stdio MCP server in Codex.',
+        `- Command: ${exe}`,
+        `- Args: ${argsJson}`,
+        `- Run \`codex mcp add edzet -- ${quotedExe} ${argsStr}\` (or merge \`[mcp_servers.edzet]\` in \`~/.codex/config.toml\`). ${preserve}`,
+        `- Verify with \`codex mcp list\` and \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 'claude':
+      return [
+        'Configure the "edzet" stdio MCP server in Claude Code.',
+        `- Command: ${exe}`,
+        `- Args: ${argsJson}`,
+        `- Run \`claude mcp add --scope user edzet -- ${quotedExe} ${argsStr}\` (or merge into project \`.mcp.json\` if project scope is preferred). ${preserve}`,
+        `- Verify with \`claude mcp list\` and \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 'antigravity':
+      return [
+        'Configure the "edzet" stdio MCP server in Antigravity.',
+        `- Command: ${exe}`,
+        `- Args: ${argsJson}`,
+        `- Merge the \`edzet\` stdio entry under \`mcpServers\` in Antigravity's \`mcp_config.json\`. ${preserve}`,
+        `- Verify with \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 't3code':
+      return [
+        'Configure the "edzet" stdio MCP server in T3 Code.',
+        '- Use T3 Code\'s `t3_mcp_server_update` tool (do NOT edit `settings.json` directly).',
+        `- Register stdio server \`edzet\` with command \`${exe}\` and args \`${argsJson}\`. ${preserve}`,
+        `- Verify with \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 'opencode':
+      return [
+        'Configure the "edzet" stdio MCP server in OpenCode.',
+        `- Merge \`mcp.edzet\` (\`type: "local"\`, \`command: ${JSON.stringify([exe, ...args])}\`, \`enabled: true\`) into \`~/.config/opencode/opencode.json\` (or project \`opencode.json\`). ${preserve}`,
+        `- Verify with \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 'pi':
+      return [
+        'Configure the "edzet" stdio MCP server in Pi.',
+        `- Command: ${exe}`,
+        `- Args: ${argsJson}`,
+        `- Merge the \`edzet\` stdio entry under \`mcpServers\` in \`~/.pi/agent/mcp.json\` (or run \`mcporter config add edzet --stdio ${quoteForShell(`${exe} ${argsStr}`, options.platform)}\`). ${preserve}`,
+        `- Verify with \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+
+    case 'generic':
+      return [
+        'Configure the "edzet" stdio MCP server in this client.',
+        `- Server name: \`edzet\`, transport: \`stdio\`, command: \`${exe}\`, args: \`${argsJson}\`.`,
+        `- Register it using this client's standard MCP configuration. ${preserve}`,
+        `- Verify with \`${checkCmd}\`.`,
+        verifyOutro,
+      ].join('\n')
+  }
+}
+
 export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions): MCPClientGuide {
   const exe = resolveExecutablePath(options.executablePath, options.platform)
   const args = mcpArgs(options.catalogMode)
@@ -140,6 +222,7 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
   const argsStr = args.join(' ')
   const mcpServersJson = formatMcpServersJson(exe, args)
   const checkCmd = `${quotedExe} mcp check${options.catalogMode === 'full' ? ' --full' : ''}`
+  const prompt = buildClientPrompt(client, options)
 
   switch (client) {
     case 'codex':
@@ -147,6 +230,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'codex',
         label: 'Codex',
         shortLabel: 'Codex',
+        promptInstruction: 'Paste this prompt into Codex to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Register Edzet with the Codex CLI, or add the TOML block to ~/.codex/config.toml.',
           'Run codex mcp list to confirm edzet is registered.',
@@ -178,6 +263,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'claude',
         label: 'Claude Code',
         shortLabel: 'Claude',
+        promptInstruction: 'Paste this prompt into Claude Code to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Add Edzet globally with the Claude Code CLI, or drop .mcp.json into a project folder.',
           'Run claude mcp list to confirm edzet is connected.',
@@ -209,6 +296,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'antigravity',
         label: 'Antigravity (agy)',
         shortLabel: 'Antigravity',
+        promptInstruction: 'Paste this prompt into Antigravity to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Open Antigravity MCP configuration (mcp_config.json) from the MCP Servers menu.',
           'Add the edzet server entry under mcpServers and reload MCP servers.',
@@ -228,6 +317,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 't3code',
         label: 'T3 Code',
         shortLabel: 'T3 Code',
+        promptInstruction: 'Paste this prompt into T3 Code to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Open Settings → MCP Servers → Add server.',
           `Set Transport to stdio, Name to edzet, Command to ${exe}, and Args to ${argsStr}.`,
@@ -248,6 +339,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'opencode',
         label: 'OpenCode',
         shortLabel: 'OpenCode',
+        promptInstruction: 'Paste this prompt into OpenCode to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Add the edzet entry to ~/.config/opencode/opencode.json or your project opencode.json.',
           'Restart OpenCode or reload MCP servers so edzet tools appear.',
@@ -267,6 +360,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'pi',
         label: 'Pi',
         shortLabel: 'Pi',
+        promptInstruction: 'Paste this prompt into Pi to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Add Edzet to ~/.pi/agent/mcp.json, or register it via mcporter.',
           'Start a new Pi session to load Edzet tools.',
@@ -292,6 +387,8 @@ export function buildClientGuide(client: MCPClientId, options: MCPGuideOptions):
         id: 'generic',
         label: 'Generic',
         shortLabel: 'Generic',
+        promptInstruction: 'Paste this prompt into your AI client to configure Edzet MCP automatically.',
+        prompt,
         steps: [
           'Add this stdio server entry to any MCP-compatible client configuration.',
           'Run the terminal check command to verify Edzet launches and responds over MCP.',
