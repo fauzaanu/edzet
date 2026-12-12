@@ -601,12 +601,14 @@
   /* Trigger: 28px surface pill in the composer row. */
   .picker-trigger {
     display: inline-flex;
+    flex: 0 1 auto;
     align-items: center;
     gap: 6px;
     min-block-size: 28px;
     block-size: 28px;
     min-inline-size: 0;
     max-inline-size: min(19rem, 62vw, 100%);
+    overflow: hidden;
     padding: 0 8px 0 9px;
     border: 1px solid transparent;
     border-radius: 999px;
@@ -615,6 +617,9 @@
     font-size: var(--fs-13);
     font-weight: 500;
     line-height: 1.25;
+  }
+  @container (max-inline-size: 489px) {
+    .picker-trigger:not(.slip) .trigger-fit { display: none; }
   }
   .picker-trigger.slip {
     flex: 0 1 auto;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, History, Image as ImageIcon, MessageSquarePlus, Paperclip, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, History, Image as ImageIcon, MessageSquarePlus, Paperclip, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -7,10 +7,11 @@
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
   import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
+  import ChatOptionsModal from '../components/ChatOptionsModal.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import SkillsManager from '../components/SkillsManager.svelte'
-  import { normalizeSkillMode, skillsRequest, type SkillMode, type SkillSelection } from './skillsManager'
+  import { loadedSkills, normalizeSkillMode, skillsRequest, type SkillMode, type SkillSelection } from './skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant } from '../stores/assistant.svelte'
@@ -74,6 +75,9 @@
 
   let conversations = $state<Record<string, Composer>>({})
   let historyOpen = $state(false)
+  let optionsOpen = $state(false)
+  let composerWidth = $state(0)
+  const compactComposer = $derived(composerWidth < 490)
   /** Provider sessions of chats that have no folder to be stored in. */
   const localSessions = new Map<string, string>()
   // While the app follows a chat run to an item it created or changed, chat
@@ -94,6 +98,14 @@
   const threadMessages = $derived(threadId ? chatThreads.messages[threadId] : undefined)
   const entries = $derived(threadMessages?.items ?? [])
   const settings = $derived(chatThreads.settings(scope))
+  const skillSummary = $derived(settings.skillMode === 'auto'
+    ? 'Auto'
+    : skillsManager.available.length
+      ? `${loadedSkills(skillsManager.available, settings.skills ?? []).length}/${skillsManager.available.length}`
+      : 'None')
+  const optionsTitle = $derived(scope.projectId
+    ? `Chat options — Skills ${skillSummary} · Sub-agents ${settings.subagentsEnabled ? 'On' : 'Off'}`
+    : `Chat options — Skills ${skillSummary}`)
   const tasksByRun = $derived(groupByParentRun(threadId ? chatThreads.subagents[threadId] ?? [] : []))
   const runId = $derived(threadId ? chatThreads.runs[threadId] ?? '' : '')
   const liveRun = $derived(runId ? assistant.runs[runId] : undefined)
@@ -718,7 +730,7 @@
   </div>
 
   {#if conversation}
-    <form class="composer" class:dragging onsubmit={event => { event.preventDefault(); void send() }}
+    <form class="composer" class:dragging bind:clientWidth={composerWidth} onsubmit={event => { event.preventDefault(); void send() }}
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
       }}>
@@ -783,10 +795,18 @@
             </button>
           {/if}
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!runId} {onsetup} />
-          <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!runId}
-            onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
-          {#if scope.projectId}
-            <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!runId} onchange={setSubagents} />
+          {#if compactComposer}
+            <button class="ghost sm icon options-trigger" type="button" aria-label="Chat options" aria-haspopup="dialog"
+              title={optionsTitle} disabled={conversation.pending || !!runId}
+              onclick={() => { optionsOpen = true }}>
+              <SlidersHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          {:else}
+            <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!runId}
+              onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
+            {#if scope.projectId}
+              <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!runId} onchange={setSubagents} />
+            {/if}
           {/if}
         </div>
         {#if run}
@@ -808,6 +828,20 @@
 {#if historyOpen}
   <ChatHistory {scope} activeThreadId={threadId} onclose={() => { historyOpen = false }}
     onopen={next => void openThread(next)} onnew={newChat} />
+{/if}
+
+{#if optionsOpen}
+  <ChatOptionsModal
+    mode={settings.skillMode}
+    selection={settings.skills}
+    subagentsEnabled={settings.subagentsEnabled}
+    showSubagents={!!scope.projectId}
+    disabled={conversation?.pending || !!runId}
+    onskillschange={setSkills}
+    onskillmodechange={setSkillMode}
+    onsubagentschange={setSubagents}
+    onclose={() => { optionsOpen = false }}
+  />
 {/if}
 
 {#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined, woke: boolean)}
@@ -1028,7 +1062,7 @@
     justify-self: center;
     container-type: inline-size;
     display: grid;
-    gap: 2px;
+    gap: 6px;
     padding: 8px 8px 8px 12px;
     border-radius: var(--r-card);
     border: 1px solid var(--bezel);
@@ -1043,8 +1077,8 @@
   .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
   .grow { position: relative; min-inline-size: 0; }
   .grow div, .grow textarea {
-    padding: 4px 2px 2px;
-    min-block-size: 2.1rem;
+    padding: 4px 2px 6px;
+    min-block-size: max(3.25rem, 56px);
     max-block-size: 12rem;
     font: inherit;
     font-size: 14.5px;
@@ -1070,23 +1104,26 @@
   .composer-actions {
     display: flex;
     flex-wrap: nowrap;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 6px;
     min-inline-size: 0;
-    min-block-size: 32px;
+    block-size: 32px;
   }
   .composer-tools {
     display: flex;
     flex: 1 1 0;
+    flex-wrap: nowrap;
     min-inline-size: 0;
-    flex-wrap: wrap;
+    overflow: hidden;
     align-items: center;
     justify-content: flex-start;
     gap: 6px;
   }
-  .attach { margin-inline-start: -4px; color: var(--muted); }
+  .attach { flex: none; margin-inline-start: -4px; color: var(--muted); }
   .attach:hover:not(:disabled) { color: var(--ink); }
+  .options-trigger { flex: none; color: var(--muted); }
+  .options-trigger:hover:not(:disabled) { color: var(--ink); }
   .send {
     flex: none;
     align-self: flex-end;
