@@ -11,6 +11,7 @@
     slideCount: number
     hint: string
     body: (title: string) => string
+    registryStarterId?: string
   }
 
   export interface RegistryStarterItem {
@@ -47,13 +48,13 @@
   export function mergeStarterChoices(remote: RegistryStarterItem[] | null | undefined): DeckStarterChoice[] {
     const base = coreStarterChoices()
     if (!remote?.length) return base
-    const seen = new Set(base.map(item => item.id))
-    const merged = [...base]
+    const fallback = base[0]
+    const seen = new Set<string>()
+    const mapped: DeckStarterChoice[] = []
     for (const item of remote) {
       if (!item?.id || seen.has(item.id)) continue
       seen.add(item.id)
-      const fallback = base[0]
-      merged.push({
+      mapped.push({
         id: item.id,
         name: item.name || item.id,
         title: item.name || 'Untitled presentation',
@@ -61,9 +62,14 @@
         slideCount: item.slideCount && item.slideCount > 0 ? item.slideCount : 1,
         hint: item.description || `Create a presentation from ${item.name || item.id}`,
         body: title => item.body ? item.body : fallback.body(title),
+        registryStarterId: item.id,
       })
     }
-    return merged
+    if (!mapped.length) return base
+    const isBlank = (id: string) => id === 'blank' || id.endsWith(':blank')
+    const blanks = mapped.filter(item => isBlank(item.id))
+    const rest = mapped.filter(item => !isBlank(item.id))
+    return [...blanks, ...rest]
   }
 </script>
 
@@ -153,6 +159,7 @@
         <span class="starter-name" dir="auto">{starter.name}</span>
         <span class="starter-meta">
           <span>{starter.source}</span>
+          <span aria-hidden="true">·</span>
           <span>{starter.slideCount} {starter.slideCount === 1 ? 'slide' : 'slides'}</span>
         </span>
       </button>
@@ -162,23 +169,31 @@
 
 <style>
   .starter-popover {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 4px;
-    min-inline-size: 12rem;
+    inline-size: 100%;
+    min-inline-size: 0;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
   }
   .starter-head {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 4px 4px;
+    padding: 2px 4px 6px;
     border-bottom: 1px solid var(--line);
+    min-inline-size: 0;
   }
   .starter-back {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    inline-size: 22px;
-    block-size: 22px;
+    flex: none;
+    inline-size: 24px;
+    block-size: 24px;
+    min-block-size: 0;
     padding: 0;
     border: 0;
     border-radius: var(--r-control);
@@ -192,36 +207,59 @@
     color: var(--ink);
   }
   .starter-list {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 2px;
-    max-block-size: 260px;
+    max-block-size: 280px;
     overflow-y: auto;
+    overflow-x: hidden;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 2px;
+    box-sizing: border-box;
   }
   .starter-row {
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
     gap: 2px;
     inline-size: 100%;
-    padding: 6px 8px;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding: 7px 9px;
     border: 0;
     border-radius: var(--r-control);
     background: transparent;
     color: var(--ink);
     text-align: start;
+    white-space: normal;
+    box-sizing: border-box;
   }
   .starter-row:hover,
   .starter-row:focus-visible {
-    background: var(--surface);
+    background: var(--hover);
+    outline: none;
   }
   .starter-name {
+    display: block;
+    inline-size: 100%;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--fs-13);
     font-weight: 500;
-    line-height: 1.25;
+    line-height: 1.3;
+    color: var(--ink);
+    text-align: start;
   }
   .starter-meta {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     font-size: 11px;
     color: var(--muted);
+    line-height: 1.25;
   }
 </style>

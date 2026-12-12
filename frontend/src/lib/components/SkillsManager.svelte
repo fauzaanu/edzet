@@ -281,6 +281,8 @@
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
     direction: ltr;
+    user-select: none;
+    -webkit-user-select: none;
   }
   header {
     display: flex;
@@ -308,6 +310,7 @@
   }
   .mode {
     block-size: 22px;
+    min-block-size: 0;
     padding: 0 10px;
     border: 0;
     border-radius: 999px;
@@ -330,7 +333,7 @@
     border-radius: var(--r-chip);
     color: var(--quiet);
   }
-  .search:focus-within { border-color: var(--accent); }
+  .search:focus-within { border-color: color-mix(in srgb, var(--ink) 28%, transparent); }
   .search input {
     flex: 1;
     min-inline-size: 0;
@@ -341,20 +344,25 @@
     font-size: var(--fs-13);
     outline: none;
   }
-  ul { margin: 0; padding: 2px 6px 8px; list-style: none; overflow-y: auto; }
+  ul { margin: 0; padding: 2px 6px 8px; list-style: none; overflow-y: auto; overflow-x: hidden; }
   .row {
     display: flex;
     align-items: flex-start;
+    justify-content: flex-start;
     gap: 8px;
     inline-size: 100%;
+    min-inline-size: 0;
+    min-block-size: 0;
     padding: 7px 8px;
     border: 0;
     border-radius: var(--r-chip);
     background: transparent;
     color: inherit;
     text-align: start;
+    white-space: normal;
+    box-sizing: border-box;
   }
-  .row:hover, .row:focus-visible { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .row:hover, .row:focus-visible { background: var(--hover); outline: none; }
   .row.off .name, .row.off .description { color: var(--muted); }
   .check {
     display: inline-flex;
@@ -368,8 +376,8 @@
     border-radius: 4px;
     color: var(--accent);
   }
-  .text { display: grid; gap: 2px; min-inline-size: 0; }
-  .line { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  .text { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-inline-size: 0; }
+  .line { display: flex; align-items: baseline; justify-content: flex-start; gap: 8px; min-inline-size: 0; inline-size: 100%; }
   .name { font-size: var(--fs-13); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .source { flex: none; color: var(--quiet); font-size: var(--fs-11); }
   .description {
@@ -381,11 +389,15 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .empty { margin: 0; padding: 8px 14px 14px; color: var(--muted); font-size: var(--fs-12); }
   .default-for {
     font-size: 11px;
     color: var(--muted);
     line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

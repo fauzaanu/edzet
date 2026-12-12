@@ -770,34 +770,34 @@
       </div>
       {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       <div class="composer-actions">
-        <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
-          disabled={busy} onclick={pickFiles}>
-          <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
-        </button>
-        {#if plugins.contextProviders.length}
-          <button class="ghost sm icon attach" type="button" aria-label="Add context" title="Add plugin context (@)"
-            aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
-            onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
-            <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
+        <div class="composer-tools">
+          <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
+            disabled={busy} onclick={pickFiles}>
+            <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
-        {/if}
-        <div class="send-actions">
+          {#if plugins.contextProviders.length}
+            <button class="ghost sm icon attach" type="button" aria-label="Add context" title="Add plugin context (@)"
+              aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
+              onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
+              <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          {/if}
           <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!runId} {onsetup} />
           <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!runId}
             onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
           {#if scope.projectId}
             <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!runId} onchange={setSubagents} />
           {/if}
-          {#if run}
-            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
-              onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
-          {:else}
-            <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-              disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
-              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
-            </button>
-          {/if}
         </div>
+        {#if run}
+          <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
+            onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
+        {:else}
+          <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
+            disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
+            <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
+          </button>
+        {/if}
       </div>
     </form>
   {/if}
@@ -918,7 +918,7 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .heading, .header-actions, .scope, .identity, .composer-actions, .send-actions, .file-chip, .file-label {
+  .heading, .header-actions, .scope, .identity, .file-chip, .file-label {
     display: flex;
     align-items: center;
   }
@@ -1037,8 +1037,8 @@
     transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
   .composer:focus-within {
-    border-color: var(--accent-solid);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-solid) 20%, transparent), var(--raise-1);
+    border-color: var(--field-line);
+    box-shadow: var(--raise-1);
   }
   .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
   .grow { position: relative; min-inline-size: 0; }
@@ -1067,12 +1067,29 @@
   .grow textarea:dir(rtl) { font-family: var(--writing-font); }
   .grow textarea:hover { border-color: transparent; }
   .grow textarea:focus-visible { outline: none; }
-  .composer-actions { flex-wrap: wrap; justify-content: space-between; min-inline-size: 0; min-block-size: 32px; gap: 8px; }
+  .composer-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 6px;
+    min-inline-size: 0;
+    min-block-size: 32px;
+  }
+  .composer-tools {
+    display: flex;
+    flex: 1 1 0;
+    min-inline-size: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+  }
   .attach { margin-inline-start: -4px; color: var(--muted); }
   .attach:hover:not(:disabled) { color: var(--ink); }
-  .send-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 6px; min-inline-size: 0; }
   .send {
     flex: none;
+    align-self: flex-end;
     inline-size: 32px;
     block-size: 32px;
     min-block-size: 0;

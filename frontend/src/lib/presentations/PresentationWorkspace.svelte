@@ -1306,23 +1306,25 @@
   .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
   .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; }
   .filmstrip-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; border-block-end: 1px solid var(--line); }
+  .filmstrip-head button.sm { min-block-size: 24px; padding: 2px 7px; font-size: var(--fs-12); }
   .filmstrip-count { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
-  .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; }
-  .section-group { display: flex; flex-direction: column; gap: 6px; cursor: default; }
+  .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; overflow-x: hidden; }
+  .section-group { display: flex; flex-direction: column; gap: 6px; cursor: default; min-inline-size: 0; }
   .section-header { display: flex; align-items: center; gap: 4px; padding: 2px 0; min-inline-size: 0; }
   .section-title {
-    flex: 1; min-inline-size: 0; padding: 2px 4px; border: 0; background: transparent; text-align: start;
+    flex: 1 1 auto; justify-content: flex-start; min-inline-size: 0; min-block-size: 0; padding: 2px 4px;
+    border: 0; background: transparent; text-align: start;
     font-size: var(--fs-12); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
   }
-  .section-rename { flex: 1; min-inline-size: 0; padding: 1px 4px; font-size: var(--fs-12); }
+  .section-rename { flex: 1; min-inline-size: 0; min-block-size: 22px; padding: 1px 4px; font-size: var(--fs-12); }
   .section-variant {
-    flex: none; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-chip);
+    flex: none; min-block-size: 20px; padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-chip);
     background: var(--paper); color: var(--muted); font-size: 10px; cursor: pointer;
   }
   .section-variant:hover { color: var(--ink); border-color: var(--accent); }
   .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .ungrouped-label { font-size: 11px; color: var(--muted); padding: 2px 4px; }
-  button.xs { min-block-size: 20px; inline-size: 20px; padding: 0; }
+  button.xs { min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
   .filmstrip li, .sorter li { position: relative; display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
   .filmstrip li :global(.slide-view), .sorter li :global(.slide-view) { border-radius: 3px; box-shadow: 0 0 0 1px var(--bezel); }
   .filmstrip li[aria-selected='true'] :global(.slide-view), .sorter li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent); }

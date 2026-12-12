@@ -1,0 +1,80 @@
+# Desktop UI Guide
+
+Rules for Edzet's Svelte 5 desktop UI, layout, typography, editor chrome, sidebars, popovers, modals, and visual verification.
+
+## Visual verification (mandatory for every UI change)
+
+- Whenever any new UI surface, component, popover, modal, layout, or CSS change is added or modified, render it **headlessly** (e.g. headless Chromium / Playwright against the Vite dev or preview build — strictly headless, never launching a visible GUI window) and capture and visually inspect real screenshots of every affected state (including open popovers and modals, narrow and normal panel widths, and RTL/Dhivehi text where relevant) before reporting done or committing.
+- **Always mount components inside `<div class="app" style="color-scheme: light">` (matching `App.svelte` / `app.css`)** when capturing headless screenshots, because Edzet's design tokens (`--surface`, `--pill`, `--paper`, `--line`, `--bezel`, `--elevated`, `--muted`, `--accent`, `--r-control`, etc.) are scoped to `.app` — never inspect screenshots rendered without `.app` tokens!
+- Inspect every screenshot for:
+  - alignment, text wrapping, and ellipsis
+  - unwanted horizontal scrollbars
+  - global `app.css` `button` defaults (`justify-content: center`, `white-space: nowrap`, `min-block-size`)
+  - clipping, spacing, and duplicate items
+- Save temporary verification screenshots under `agentdocs/` (never in the repo root).
+
+## Language, direction, and typography
+
+- Keep the desktop UI chrome English-only and left to right (`lang="en"`, `dir="ltr"`).
+- Use `dir="auto"` for document content, titles, chat paragraphs, and user-entered metadata so Dhivehi/Thaana (`RTL`), English (`LTR`), and mixed-script paragraphs flow naturally. Keep code blocks LTR.
+- Preserve native typing, IME composition, selection, clipboard, and punctuation handling.
+- Do not package or bundle Dhivehi fonts inside the application; use fonts installed on the user's system. Provide searchable system-font dropdown pickers in Settings for Dhivehi (`dhivehiFontFamily`), English (`englishFontFamily`), and interface (`uiFontFamily`) fonts alongside font size and line-height, falling back cleanly to system defaults when set to Automatic.
+
+## Layout, chrome, and controls
+
+- Keep the writing canvas dominant and use a compact single-row masthead. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
+- There is no Home screen. The workspace opens directly into Docs, Slides, or Sheets, reopening the item last opened per folder and mode, or showing a minimal blank canvas (`modeOpen.ts`, `EmptyCanvas.svelte`).
+- The Files sidebar and the Chat sidebar run the full window height; the top bar spans only the centre column. Keep the mode tabs at the top of the Files sidebar and the active file name centred in the top bar in every mode, with no folder or vault name there. The Files sidebar collapse button lives in the Files header; while collapsed, a single reopen button and a compact icon-only mode switch show in the top bar (`Cmd/Ctrl+\` toggles).
+- **Never use coloured dots as status indicators**, green dots least of all. Show state with text, dimming, or a proper meaningful icon: `ProviderIcon.svelte` brand logos for AI providers and a fitting `@lucide/svelte` icon per plugin. Drop an indicator that repeats a control already showing the state, such as an enabled toggle.
+- Put settings (including typography, vault media, and Agent Skills), templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid permanent configuration walls and disclosure chevrons `▸` and `▼`. Use functional copy and preserve keyboard focus, modal dismissal, and focus return.
+- **Native desktop chrome polish:** UI chrome uses `user-select: none` (enabling text selection only on editable/readable content such as inputs, document previews, chat replies, and code blocks) and subtle surface/border cues instead of loud browser blue focus rings or outlines.
+- **Never draw a focus box around document text.** Focusable blocks show keyboard focus as a rule in the margin, and fields inside the inline slip show it on their container. Keep focus cues subtle and native.
+
+## Hybrid rich document editor
+
+- Edit rich documents in the hybrid editor: blocks render in place on `PageSheet`, with `FormatPopover` for block and selection formatting, the `PageStyles` dialog for page setup, type, styles, headers, and numbering, `TableEditor` for tables, and a read-only `PagePreview` of the exact pages.
+- `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
+
+## Files sidebar (folder cards & quota footer)
+
+- Show each opened folder as a card in the Files sidebar, in the order added.
+- Only the active folder's card is expanded and lists every file (subfolder files slightly indented, names on the card's content edge, `dir="auto"`, no per-file icons, a compact trailing `doc`, `ppt`, or `sheet` badge); the others stay collapsed with a file count at the side.
+- Clicking a collapsed card switches the one active vault after saving unsaved edits and keeps chat turns alive.
+- Each card has a `+` that creates a document, presentation, spreadsheet, folder, or import in that card's folder (switching to it first); there is no separate New button. One always-visible Add folder in the Files header appends a card; Remove from sidebar never deletes files.
+- Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
+
+## Right sidebar, Chat, and Sub-agents UI
+
+- Show chat as a resizable, full-height right sidebar, open by default, with its composer pinned at the bottom, beside the Plugins view; in narrow windows it starts closed and overlays the workspace.
+- There is only ever **one right sidebar**: right-docked plugin panels and Outline show in it in place of Chat at the same width (Chat stays mounted, hidden, and inert), switched from a slim far-right icon rail (Chat first, then each right panel) that shows only while a right-side panel exists. Clicking the active rail button collapses the sidebar.
+- Give the Chat header two compact icon triggers: Chat history (`History`) and New chat (`MessageSquarePlus`). Chat history is a `Modal.svelte` switcher (`ChatHistory.svelte`) with search, This document or All in folder, Show archived, inline rename, archive and unarchive, and delete behind a confirmation that names the messages and sub-agent threads going with it. A new chat's thread is created with its first message.
+- Render chat messages as safe formatted Markdown with `dir="auto"`. Keep active turns and event subscriptions alive across navigation, thread switches, and chat collapse.
+- Show live Thinking and MCP activity in the chat. Use exact `edzet_*` names (resolving inner tool names dispatched through `edzet_call_tool`), formatted redacted arguments, and `Running`, `Done`, and `Failed` status.
+- Provide a per-chat Skills Manager (`SkillsManager.svelte`) beside `ModelPicker` in the chat composer, and a `SubagentToggle.svelte` (`Workflow` icon, state in words) to switch sub-agents on/off per thread.
+- Show each sub-agent as a card inside the assistant turn that started it (`SubagentCard.svelte`): provider logo, role icon, title, model, status in words with a Lucide icon (`Clock`, `Loader`, `Check`, `CircleX`, `Ban`), a short result or error, Open thread, and, while it runs, Cancel task.
+- Open thread shows the sub-agent's own thread read-only inside the Chat sidebar (`SubagentInspector.svelte`, Back to chat), streaming live while it runs; it is never a second right sidebar. The wake-up turn streams in the parent chat like any other turn.
+
+## ModelPicker and `dhivehiFit`
+
+- Build `ModelPicker.svelte` around the writer, not a provider rail: one single-column sheet used by both the chat composer and the inline action slip, matching the chat sidebar's width in chat and compact in the slip, with filter chips for `All`, `Picks`, `Dhivehi`, `Pinned`, and each provider.
+- It opens on the writer's picks — `Best Dhivehi`, `Cheapest good`, and `Most quota left` — each naming the model and provider it resolves to (the tested `writerPicks`, which follows `dhivehiFit`, passes over a provider that is nearly out of quota, and names the providers to set up when none offers a pick).
+- Below come pinned models, then every provider under its brand logo with quota left in words and its models, including `Default`; a long list is shortened until opened and search covers every provider's whole list and words such as `dhivehi` or `cheapest`, so every model stays reachable (`pickerSections`).
+- Thinking Level is one row for the model in use or under the keyboard (hide the control for models without reported levels). Keep one shared choice for chat and slip, arrow keys, Enter, Escape, and `Cmd/Ctrl+1` to `9`, and a layout that works in narrow windows.
+- In `ModelPicker`, mark every Gemini and Claude model from any provider (including OpenRouter, and all Claude Code models) as great at Dhivehi with the `Languages` icon and a title, mark Claude Haiku `Cheapest`, and mark Gemini Hydrogen `Best` (picking it uses Low thinking). Keep the rule in the one tested `dhivehiFit` function.
+
+## AI presence glow and document lock
+
+- Show where the AI works on the open document: map each Edzet MCP call of any chat or inline run (all four providers) to its paragraphs from the tool name and arguments, or from the before and after text, and give them a rounded emerald gradient glow — a softer sweep for reads and a gradient rim for writes — held long enough that even an instant call shows. Glow the page when no paragraph can be named.
+- Lock human editing of the document a chat run is scoped to or writes, save pending edits first, show the state with an emerald glow across the whole top bar and a single square (not rounded) indicator there holding the working provider's animated logo, with no Stop (runs stop from the chat composer or the inline slip) and no "AI working" words, lit for the whole run (between tool calls, on a blank canvas, and after following an item it created), and unlock on done, failure, cancel, Stop, and lost connection.
+- Sub-agent runs hold and glow the documents they work on like chat runs, while the delegation, status, cancel, and chat-thread tools themselves never glow or lock a document.
+- Respect reduced motion, and never print or export the glow.
+
+## Inline Action Slip (`InlineSlip.svelte`)
+
+- Offer inline Draft, Rewrite/Polish, Translate, Grammar/Spelling/Flow, Continue, Insert, HTML Design (while its plugin is enabled), and Image Generation through one surface, the compact action slip (`InlineSlip.svelte`).
+- Give every block a margin mark that moves beside a selection and fills in. Open the slip from the mark, `Cmd/Ctrl+K`, or `/` on an empty line, never mid-sentence or during IME composition.
+- Keep the slip in the page flow under its text, joined by a rule in the margin, so it never covers the selection.
+- Its ask line filters actions, takes a free instruction, and repeats the last action with Again. It dismisses itself after an accepted apply, and after a short beat when there are no changes.
+- Show live Thinking with Stop, then the diff in the page with each change kept or reverted on its own, or an editable preview. Errors keep the instruction and offer Retry or another AI.
+- Apply only on explicit review confirmation and against the revision reviewed by the user. Keep Edzet's MCP server read-only for inline runs until apply; the model's native tools stay unrestricted.
+- Margin marks follow the document direction and never print or export.

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { type Snippet } from 'svelte'
 
-  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', trigger, children }: {
+  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', onclose, trigger, children }: {
     label: string
     title?: string
     triggerClass?: string
     disabled?: boolean
     width?: string
+    onclose?: () => void
     trigger: Snippet
     children: Snippet<[close: () => void]>
   } = $props()
@@ -20,6 +21,7 @@
     if (!open) return
     open = false
     surface?.hidePopover()
+    onclose?.()
     if (restoreFocus) anchor.focus({ preventScroll: true })
   }
 

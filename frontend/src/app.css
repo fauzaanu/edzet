@@ -109,6 +109,13 @@ body { margin: 0; }
   /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.app :is(input, textarea, [contenteditable], .writing-preview, .writing-input, .markdown-content, .reply, .bubble, .notes, .slide-text, code, pre) {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .app[data-theme="dark"] { color-scheme: dark; }
@@ -179,10 +186,9 @@ button.ghost:disabled { background: transparent; }
 :is(input, select, textarea):disabled { color: var(--quiet); cursor: default; }
 :is(input, select, textarea):disabled::placeholder { color: color-mix(in srgb, var(--quiet) 70%, transparent); }
 
-/* Focus rings appear for keyboard navigation only, never on click. */
-:focus { outline: none; }
-:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-:is(input, textarea, select):focus-visible { outline: none; border-color: var(--accent-solid); box-shadow: var(--ring); }
+/* Native desktop focus: no browser blue outlines; subtle surface/border cues only. */
+:focus, :focus-visible { outline: none; }
+:is(input, textarea, select):focus-visible { outline: none; border-color: var(--field-line); box-shadow: none; }
 /* Borderless fields whose container shows focus instead. */
 :is(.writing-input > textarea, .grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
@@ -523,7 +529,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .popover-row[aria-pressed="true"]::after { content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: .75rem; }
 .popover-divider { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 .popover-note { padding: 4px 8px; font-size: var(--fs-13); overflow-wrap: anywhere; }
-[popover] :focus-visible { outline-offset: -2px; }
 
 /* ==========================================================================
    Status strip: 28px, pinned under the desk, never over the paper.

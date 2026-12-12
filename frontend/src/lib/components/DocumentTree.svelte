@@ -64,6 +64,7 @@
   import { workspaceMode } from '../stores/mode.svelte'
   import { kindBadge, kindName, newItemLabels } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
+  import { createFromStarter } from '../api/presentations'
   import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
@@ -232,6 +233,44 @@
     const item = result.item
     if (!item || studio.projectId !== projectId) return
     await beginRename(item)
+  }
+
+  /** Creates a presentation from a registry starter when available, falling back to local starter creation. */
+  async function createStarterDeck(starter: DeckStarterChoice) {
+    const projectId = studio.projectId
+    if (!projectId) return
+    if (!starter.registryStarterId) {
+      await createInTree('presentation', null, { base: starter.title, body: starter.body })
+      return
+    }
+    query = ''
+    let created: Document | null = null
+    let fellBack = false
+    await run(async () => {
+      if (projectId !== studio.projectId) return false
+      try {
+        const siblings = studio.documents.filter(item => item.folderId === null)
+        const title = uniqueName(starter.title, siblings.map(item => item.title))
+        const row = await createFromStarter(projectId, title, starter.registryStarterId, '')
+        if (row?.id) {
+          created = row
+          await studio.refresh()
+          await studio.selectDocument(row.id)
+          return
+        }
+      } catch {
+        // Offline or test environment: fall back to local starter creation.
+      }
+      fellBack = true
+      return false
+    })
+    if (fellBack) {
+      await createInTree('presentation', null, { base: starter.title, body: starter.body })
+      return
+    }
+    if (created && studio.projectId === projectId) {
+      await beginRename({ type: 'document', row: created })
+    }
   }
 
   /** Creates a document of a plugin's subtype, with that kind's template and frontmatter defaults. */
@@ -714,8 +753,9 @@
             <span class="card-count" class:active={card.active} aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
             <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
           </span>
-          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width="14rem"
-            disabled={studio.switching || card.missing || busy}>
+          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+            disabled={studio.switching || card.missing || busy}
+            onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
             {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
             {#snippet children(close)}
               {#if starterCardId === card.path}
@@ -724,7 +764,7 @@
                   onselect={(starter: DeckStarterChoice) => {
                     starterCardId = null
                     close()
-                    void inCard(card, () => createInTree('presentation', null, { base: starter.title, body: starter.body }))
+                    void inCard(card, () => createStarterDeck(starter))
                   }}
                 />
               {:else}

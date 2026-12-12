@@ -70,6 +70,7 @@
     return {
       surface: rt.roles.surface,
       onSurface: rt.roles.onSurface,
+      muted: rt.roles.muted,
       primary: rt.roles.primary,
       secondary: rt.roles.secondary,
       emphasis: rt.roles.emphasis,
@@ -273,7 +274,7 @@
 </script>
 
 <div class="design-controls" dir="ltr">
-  <Popover label="Themes" title="Browse and apply deck themes" triggerClass="ghost labelled" {disabled} width="23rem">
+  <Popover label="Themes" title="Browse and apply deck themes" triggerClass="ghost labelled" {disabled} width="25rem">
     {#snippet trigger()}<Palette size={15} strokeWidth={1.75} /><span class="tt-label">Themes</span>{/snippet}
     {#snippet children(close)}
       <div class="gallery-pop">
@@ -282,7 +283,7 @@
             <Search size={13} strokeWidth={1.75} />
             <input type="search" placeholder="Filter themes" aria-label="Filter themes" dir="auto" bind:value={themeSearch} />
           </div>
-          <button type="button" class="ghost sm" title="Save current theme as a reusable pack" onclick={() => { close(); openSaveTheme() }}>
+          <button type="button" class="secondary sm" title="Save current theme as a reusable pack" onclick={() => { close(); openSaveTheme() }}>
             <BookmarkPlus size={14} strokeWidth={1.75} />Save theme
           </button>
         </div>
@@ -294,7 +295,10 @@
               onclick={() => applyThemeEntry(entry, close)}>
               <div class="thumb" style:background={p.surface} style:color={p.onSurface}>
                 <div class="thumb-bar" style:background={p.primary}></div>
-                <div class="thumb-title" dir="auto">{entry.name}</div>
+                <div class="thumb-lines" aria-hidden="true">
+                  <span class="thumb-line heading" style:background={p.onSurface}></span>
+                  <span class="thumb-line body" style:background={p.muted}></span>
+                </div>
                 <div class="thumb-swatches" aria-hidden="true">
                   <span style:background={p.surface}></span>
                   <span style:background={p.primary}></span>
@@ -422,7 +426,7 @@
       {/snippet}
     </Popover>
 
-    <Popover label="Layout" title="Switch slide layout" triggerClass="ghost labelled" {disabled} width="24rem">
+    <Popover label="Layout" title="Switch slide layout" triggerClass="ghost labelled" {disabled} width="26.5rem">
       {#snippet trigger()}<LayoutTemplate size={15} strokeWidth={1.75} /><span class="tt-label">Layout</span>{/snippet}
       {#snippet children(close)}
         <div class="layout-pop">
@@ -431,9 +435,122 @@
               <button type="button" class="layout-card" class:active={slide.layout === opt.id} title={opt.description}
                 onclick={() => { onlayout(opt.id); close() }}>
                 <div class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
-                  <span class="mini-bar" style:background={resolved.roles.primary}></span>
-                  <span class="mini-line" style:background={resolved.roles.onSurface}></span>
-                  <span class="mini-line short" style:background={resolved.roles.muted}></span>
+                  <svg viewBox="0 0 80 45" aria-hidden="true">
+                    {#if opt.id === 'cover' || opt.id === 'title'}
+                      <rect x="28" y="12" width="24" height="3" rx="1.5" fill={resolved.roles.primary} />
+                      <rect x="16" y="19" width="48" height="4.5" rx="1.5" fill={resolved.roles.onSurface} opacity="0.85" />
+                      <rect x="24" y="27" width="32" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.7" />
+                    {:else if opt.id === 'title-content'}
+                      <rect x="8" y="7" width="32" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="8" y="15" width="64" height="2.5" rx="1" fill={resolved.roles.onSurface} opacity="0.75" />
+                      <rect x="8" y="21" width="58" height="2.5" rx="1" fill={resolved.roles.onSurface} opacity="0.6" />
+                      <rect x="8" y="27" width="62" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                      <rect x="8" y="33" width="44" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.45" />
+                    {:else if opt.id === 'two-column'}
+                      <rect x="8" y="7" width="30" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="8" y="15" width="29" height="22" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.6" opacity="0.85" />
+                      <rect x="43" y="15" width="29" height="22" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.6" opacity="0.85" />
+                    {:else if opt.id === 'section'}
+                      <rect x="0" y="0" width="80" height="45" fill={resolved.roles.primary} opacity="0.16" />
+                      <rect x="0" y="0" width="8" height="45" fill={resolved.roles.primary} />
+                      <rect x="15" y="18" width="42" height="4.5" rx="1.5" fill={resolved.roles.onSurface} opacity="0.85" />
+                      <rect x="15" y="26" width="26" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.7" />
+                    {:else if opt.id === 'blank'}
+                      <rect x="6" y="6" width="68" height="33" rx="2" fill="none" stroke={resolved.roles.muted} stroke-width="0.8" stroke-dasharray="2.5 2" opacity="0.55" />
+                    {:else if opt.id === 'agenda'}
+                      <rect x="8" y="7" width="28" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <circle cx="11" cy="17" r="2" fill={resolved.roles.primary} />
+                      <rect x="17" y="15.8" width="48" height="2.4" rx="1" fill={resolved.roles.onSurface} opacity="0.75" />
+                      <circle cx="11" cy="25" r="2" fill={resolved.roles.primary} />
+                      <rect x="17" y="23.8" width="42" height="2.4" rx="1" fill={resolved.roles.onSurface} opacity="0.65" />
+                      <circle cx="11" cy="33" r="2" fill={resolved.roles.primary} />
+                      <rect x="17" y="31.8" width="36" height="2.4" rx="1" fill={resolved.roles.muted} opacity="0.65" />
+                    {:else if opt.id === 'statement'}
+                      <rect x="12" y="15" width="56" height="5" rx="1.5" fill={resolved.roles.onSurface} opacity="0.85" />
+                      <rect x="20" y="23" width="40" height="4" rx="1.5" fill={resolved.roles.primary} opacity="0.85" />
+                      <rect x="30" y="31" width="20" height="2" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                    {:else if opt.id === 'stat'}
+                      <rect x="7" y="12" width="20" height="22" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <rect x="11" y="17" width="12" height="5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="11" y="26" width="12" height="2" rx="1" fill={resolved.roles.muted} />
+                      <rect x="30" y="12" width="20" height="22" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <rect x="34" y="17" width="12" height="5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="34" y="26" width="12" height="2" rx="1" fill={resolved.roles.muted} />
+                      <rect x="53" y="12" width="20" height="22" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <rect x="57" y="17" width="12" height="5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="57" y="26" width="12" height="2" rx="1" fill={resolved.roles.muted} />
+                    {:else if opt.id === 'quote'}
+                      <rect x="10" y="10" width="6" height="6" rx="1.5" fill={resolved.roles.primary} opacity="0.85" />
+                      <rect x="10" y="19" width="58" height="3" rx="1" fill={resolved.roles.onSurface} opacity="0.8" />
+                      <rect x="10" y="25" width="48" height="3" rx="1" fill={resolved.roles.onSurface} opacity="0.65" />
+                      <rect x="10" y="33" width="22" height="2" rx="1" fill={resolved.roles.muted} opacity="0.7" />
+                    {:else if opt.id === 'image-start'}
+                      <rect x="6" y="7" width="32" height="31" rx="2" fill={resolved.roles.primary} opacity="0.22" stroke={resolved.roles.primary} stroke-width="0.6" />
+                      <rect x="43" y="11" width="28" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="43" y="18" width="30" height="2.5" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="43" y="24" width="25" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.65" />
+                      <rect x="43" y="30" width="20" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.5" />
+                    {:else if opt.id === 'image-end'}
+                      <rect x="7" y="11" width="28" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="7" y="18" width="30" height="2.5" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="7" y="24" width="25" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.65" />
+                      <rect x="7" y="30" width="20" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.5" />
+                      <rect x="42" y="7" width="32" height="31" rx="2" fill={resolved.roles.primary} opacity="0.22" stroke={resolved.roles.primary} stroke-width="0.6" />
+                    {:else if opt.id === 'image-full'}
+                      <rect x="0" y="0" width="80" height="45" fill={resolved.roles.primary} opacity="0.22" />
+                      <rect x="0" y="31" width="80" height="14" fill={resolved.roles.onSurface} opacity="0.55" />
+                      <rect x="8" y="35.5" width="38" height="3" rx="1" fill={resolved.roles.surface} />
+                    {:else if opt.id === 'cards'}
+                      <rect x="7" y="7" width="28" height="3" rx="1" fill={resolved.roles.primary} />
+                      <rect x="7" y="14" width="20" height="24" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <circle cx="13" cy="20" r="2.2" fill={resolved.roles.primary} />
+                      <rect x="10" y="26" width="14" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="10" y="31" width="10" height="2" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                      <rect x="30" y="14" width="20" height="24" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <circle cx="36" cy="20" r="2.2" fill={resolved.roles.primary} />
+                      <rect x="33" y="26" width="14" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="33" y="31" width="10" height="2" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                      <rect x="53" y="14" width="20" height="24" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.muted} stroke-width="0.5" />
+                      <circle cx="59" cy="20" r="2.2" fill={resolved.roles.primary} />
+                      <rect x="56" y="26" width="14" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="56" y="31" width="10" height="2" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                    {:else if opt.id === 'comparison'}
+                      <rect x="8" y="7" width="28" height="3" rx="1" fill={resolved.roles.primary} />
+                      <rect x="8" y="14" width="30" height="24" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.primary} stroke-width="0.7" />
+                      <rect x="42" y="14" width="30" height="24" rx="2" fill={resolved.roles.surfaceAlt} stroke={resolved.roles.secondary} stroke-width="0.7" />
+                    {:else if opt.id === 'timeline'}
+                      <rect x="8" y="7" width="28" height="3" rx="1" fill={resolved.roles.primary} />
+                      <line x1="14" y1="24" x2="66" y2="24" stroke={resolved.roles.muted} stroke-width="1.2" />
+                      <circle cx="16" cy="24" r="3.2" fill={resolved.roles.primary} />
+                      <circle cx="40" cy="24" r="3.2" fill={resolved.roles.primary} />
+                      <circle cx="64" cy="24" r="3.2" fill={resolved.roles.primary} />
+                      <rect x="10" y="31" width="12" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.65" />
+                      <rect x="34" y="31" width="12" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.65" />
+                      <rect x="58" y="31" width="12" height="2" rx="1" fill={resolved.roles.onSurface} opacity="0.65" />
+                    {:else if opt.id === 'chart-focus'}
+                      <rect x="8" y="7" width="28" height="3" rx="1" fill={resolved.roles.primary} />
+                      <rect x="12" y="25" width="9" height="12" rx="1" fill={resolved.roles.primary} opacity="0.55" />
+                      <rect x="26" y="18" width="9" height="19" rx="1" fill={resolved.roles.primary} opacity="0.8" />
+                      <rect x="40" y="22" width="9" height="15" rx="1" fill={resolved.roles.secondary} opacity="0.75" />
+                      <rect x="54" y="14" width="9" height="23" rx="1" fill={resolved.roles.primary} />
+                    {:else if opt.id === 'table'}
+                      <rect x="8" y="7" width="28" height="3" rx="1" fill={resolved.roles.primary} />
+                      <rect x="8" y="14" width="64" height="6" rx="1" fill={resolved.roles.primary} opacity="0.28" />
+                      <rect x="8" y="22" width="64" height="5" rx="1" fill={resolved.roles.surfaceAlt} />
+                      <rect x="8" y="29" width="64" height="5" rx="1" fill={resolved.roles.surfaceAlt} />
+                      <line x1="30" y1="14" x2="30" y2="34" stroke={resolved.roles.muted} stroke-width="0.6" opacity="0.55" />
+                      <line x1="52" y1="14" x2="52" y2="34" stroke={resolved.roles.muted} stroke-width="0.6" opacity="0.55" />
+                    {:else if opt.id === 'closing'}
+                      <rect x="24" y="14" width="32" height="17" rx="3" fill={resolved.roles.primary} opacity="0.16" stroke={resolved.roles.primary} stroke-width="0.8" />
+                      <rect x="30" y="20" width="20" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="33" y="26" width="14" height="2" rx="1" fill={resolved.roles.muted} />
+                    {:else}
+                      <rect x="8" y="8" width="28" height="3.5" rx="1" fill={resolved.roles.primary} />
+                      <rect x="8" y="16" width="64" height="2.5" rx="1" fill={resolved.roles.onSurface} opacity="0.7" />
+                      <rect x="8" y="22" width="52" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.6" />
+                      <rect x="8" y="28" width="38" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.45" />
+                    {/if}
+                  </svg>
                 </div>
                 <span class="layout-name">{opt.name}</span>
               </button>
@@ -464,47 +581,57 @@
 
 <style>
   .design-controls { display: inline-flex; align-items: center; gap: 4px; }
-  .variant-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
-  .variant-seg button.ghost { min-block-size: 24px; padding: 0 8px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); }
+  .design-controls :global(button.ghost.labelled:hover) { background: var(--pill); color: var(--ink); }
+  .design-controls :global(button.ghost.labelled[aria-expanded='true']) { background: var(--selection); color: var(--accent); }
+  .variant-seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--pill); }
+  .variant-seg button.ghost { min-block-size: 24px; padding: 0 7px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
   .variant-seg button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
 
-  .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+  .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 6px; min-inline-size: 0; overflow: hidden; }
   .gallery-head { display: flex; align-items: center; gap: 6px; }
   .search-box {
     flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px;
-    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--muted);
+    border: 1px solid var(--field-line); border-radius: var(--r-control); background: var(--paper); color: var(--muted);
   }
+  .search-box:focus-within { border-color: color-mix(in srgb, var(--ink) 28%, transparent); box-shadow: none; }
   .search-box input { flex: 1; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
-  .search-box input:focus { outline: none; }
+  .search-box input:focus, .search-box input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
-  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-block-size: 22rem; overflow-y: auto; }
+  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; padding: 1px; }
   .theme-card {
-    display: flex; flex-direction: column; gap: 5px; padding: 6px; border: 1px solid var(--line);
-    border-radius: var(--r-control); background: var(--paper); text-align: start; cursor: pointer;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px;
+    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 6px; border: 1px solid var(--bezel);
+    border-radius: var(--r-control); background: var(--paper); text-align: start; white-space: normal;
+    overflow: hidden; box-sizing: border-box; cursor: pointer;
   }
-  .theme-card:hover { border-color: var(--accent); }
-  .theme-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .theme-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
+  .theme-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
   .thumb {
     display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+    inline-size: 100%; min-inline-size: 0; box-sizing: border-box;
     padding: 8px; border-radius: 4px; aspect-ratio: 16 / 9; border: 1px solid var(--bezel);
   }
   .thumb-bar { inline-size: 40%; block-size: 4px; border-radius: 2px; }
-  .thumb-title { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thumb-lines { display: flex; flex-direction: column; gap: 4px; }
+  .thumb-line { display: block; border-radius: 2px; }
+  .thumb-line.heading { inline-size: 72%; block-size: 4px; opacity: 0.8; }
+  .thumb-line.body { inline-size: 52%; block-size: 3px; opacity: 0.55; }
   .thumb-swatches { display: flex; gap: 4px; }
   .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); }
-  .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: var(--fs-12); }
+  .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; inline-size: 100%; min-inline-size: 0; font-size: var(--fs-12); }
   .card-name { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-source { color: var(--muted); flex: none; font-size: 11px; }
 
-  .bg-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--pill); }
-  .bg-modes button.ghost { min-block-size: 24px; padding: 0 6px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); }
+  .bg-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px; gap: 2px; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--pill); }
+  .bg-modes button.ghost { min-block-size: 24px; padding: 0 7px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
   .bg-modes button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .role-row { display: flex; flex-wrap: wrap; gap: 4px; }
   .role-chip {
-    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; font-size: var(--fs-12);
+    display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px;
+    min-block-size: 26px; padding: 3px 8px; font-size: var(--fs-12);
     border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); color: var(--ink); cursor: pointer;
   }
-  .role-chip.active { border-color: var(--accent); }
+  .role-chip.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); }
   .chip-swatch { inline-size: 10px; block-size: 10px; border-radius: 2px; border: 1px solid rgba(128, 128, 128, 0.3); }
   .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
   .stops { display: flex; flex-direction: column; gap: 6px; }
@@ -512,21 +639,24 @@
   .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
   .wide { inline-size: 100%; justify-content: flex-start; text-align: start; }
 
-  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-block-size: 22rem; overflow-y: auto; }
+  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; padding: 1px; }
   .layout-card {
-    display: flex; flex-direction: column; gap: 4px; padding: 5px; border: 1px solid var(--line);
-    border-radius: var(--r-control); background: var(--paper); text-align: start; cursor: pointer;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px;
+    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 5px; border: 1px solid var(--bezel);
+    border-radius: var(--r-control); background: var(--paper); text-align: start; white-space: normal;
+    overflow: hidden; box-sizing: border-box; cursor: pointer;
   }
-  .layout-card:hover { border-color: var(--accent); }
-  .layout-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .layout-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
+  .layout-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
   .layout-mini {
-    display: flex; flex-direction: column; gap: 4px; padding: 6px;
-    border-radius: 3px; aspect-ratio: 16 / 9; border: 1px solid var(--bezel);
+    inline-size: 100%; min-inline-size: 0; aspect-ratio: 16 / 9;
+    border-radius: 3px; border: 1px solid var(--bezel); overflow: hidden; box-sizing: border-box;
   }
-  .mini-bar { inline-size: 38%; block-size: 3px; border-radius: 1px; }
-  .mini-line { inline-size: 80%; block-size: 2px; border-radius: 1px; opacity: 0.7; }
-  .mini-line.short { inline-size: 55%; opacity: 0.45; }
-  .layout-name { font-size: 11px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .layout-mini svg { display: block; inline-size: 100%; block-size: 100%; }
+  .layout-name {
+    display: block; inline-size: 100%; min-inline-size: 0;
+    font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
+  }
 
   .save-form { display: flex; flex-direction: column; gap: 10px; }
   .save-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-13); color: var(--muted); }
