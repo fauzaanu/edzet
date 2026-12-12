@@ -446,7 +446,13 @@ func scanTokens(text string, tokens []runeToken, checkPunctuation bool) []Issue 
 
 		if IsThaanaConsonant(r) {
 			next := at(i + 1)
-			valid := IsFili(next) || ((r == 'ނ' || r == 'ޱ') && IsThaanaConsonant(next) && IsFili(at(i+2)))
+			// Bare prenasalized noon/naa (ނ / ޱ) before another Thaana consonant is valid;
+			// if the following consonant itself lacks a fili, that consonant is flagged instead.
+			// Also allow modern Dhivehi "-ing" loanword endings (...ިންގ / ...ިނގ) where
+			// word-final ގ omits sukun.
+			valid := IsFili(next) ||
+				((r == 'ނ' || r == 'ޱ') && IsThaanaConsonant(next)) ||
+				isLoanwordIngEnding(at, i)
 			if !valid {
 				ws, we := wordBoundsAt(i, IsThaanaLetter)
 				if we > flaggedWordEnd {
@@ -520,6 +526,19 @@ func extractThaanaWords(text string, tokens []runeToken) []wordToken {
 		})
 	}
 	return words
+}
+
+func isLoanwordIngEnding(at func(int) rune, i int) bool {
+	if at(i) != 'ގ' || IsThaanaLetter(at(i+1)) {
+		return false
+	}
+	if at(i-1) == 'ް' && at(i-2) == 'ނ' && at(i-3) == 'ި' {
+		return true
+	}
+	if at(i-1) == 'ނ' && at(i-2) == 'ި' {
+		return true
+	}
+	return false
 }
 
 // CleanWord trims surrounding whitespace and common punctuation from a lookup word.

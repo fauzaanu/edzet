@@ -7,9 +7,15 @@ import type {
   CustomWord,
   DatasetInfo,
   Entry,
+  ExplainWordRequest,
+  ExplainWordResult,
   Fix,
   Issue,
   LookupResult,
+  PhraseAlternative,
+  ReviewSuggestion,
+  ReviewTextRequest,
+  ReviewTextResult,
   Status,
 } from '../../../bindings/edzet/internal/dhivehi/models'
 
@@ -21,9 +27,15 @@ export type {
   CustomWord,
   DatasetInfo,
   Entry,
+  ExplainWordRequest,
+  ExplainWordResult,
   Fix,
   Issue,
   LookupResult,
+  PhraseAlternative,
+  ReviewSuggestion,
+  ReviewTextRequest,
+  ReviewTextResult,
   Status,
 }
 
@@ -112,6 +124,41 @@ export async function addCustomWord(
 
 export async function removeCustomWord(scope: 'personal' | 'vault', projectId: string, word: string): Promise<void> {
   await service.RemoveCustomWord(scope, projectId, word)
+}
+
+function normalizeExplainResult(result: ExplainWordResult): ExplainWordResult {
+  return {
+    ...result,
+    alternatives: result.alternatives ?? [],
+  }
+}
+
+function normalizeReviewResult(result: ReviewTextResult): ReviewTextResult {
+  return {
+    ...result,
+    suggestions: result.suggestions ?? [],
+  }
+}
+
+/** Pure local read of previously cached AI explanation (zero AI call). */
+export async function getCachedWordAI(word: string, sentence = '', model = ''): Promise<ExplainWordResult | null> {
+  const res = await service.GetCachedWordAI(word, sentence, model)
+  return res ? normalizeExplainResult(res) : null
+}
+
+/** Explicit on-demand AI contextual word explanation. */
+export async function explainWordAI(req: ExplainWordRequest): Promise<ExplainWordResult> {
+  return normalizeExplainResult(await service.ExplainWordAI(req))
+}
+
+/** Explicit on-demand AI language review of Dhivehi text. */
+export async function reviewTextAI(req: ReviewTextRequest): Promise<ReviewTextResult> {
+  return normalizeReviewResult(await service.ReviewTextAI(req))
+}
+
+/** Cancels an in-flight Dhivehi AI run (or all active runs if runId is empty). */
+export async function cancelAIRun(runId = ''): Promise<void> {
+  await service.CancelAIRun(runId)
 }
 
 export function onDhivehiProgress(listener: (event: DhivehiProgressEvent) => void): () => void {

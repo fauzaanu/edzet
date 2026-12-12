@@ -137,3 +137,85 @@ type LookupResult struct {
 	Suggestions     []string `json:"suggestions,omitempty"`
 	DictionaryReady bool     `json:"dictionaryReady"`
 }
+
+// AITarget selects the AI harness, model, and reasoning effort for an explicit
+// on-demand Dhivehi AI request.
+type AITarget struct {
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+}
+
+// ExplainWordRequest configures an explicit on-demand AI contextual explanation
+// of a Dhivehi word in its surrounding sentence.
+type ExplainWordRequest struct {
+	Word          string `json:"word"`
+	Sentence      string `json:"sentence,omitempty"`
+	DocumentTitle string `json:"documentTitle,omitempty"`
+	ProjectID     string `json:"projectId,omitempty"`
+	Register      string `json:"register,omitempty"`
+	Harness       string `json:"harness,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	SkipCache     bool   `json:"skipCache,omitempty"`
+	RunID         string `json:"runId,omitempty"`
+}
+
+// PhraseAlternative is a full-phrase alternative suggestion grounded verbatim
+// in the surrounding sentence.
+type PhraseAlternative struct {
+	Original    string `json:"original"`
+	Replacement string `json:"replacement"`
+	Register    string `json:"register,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// ExplainWordResult is returned by ExplainWordAI and GetCachedWordAI.
+type ExplainWordResult struct {
+	Word         string              `json:"word"`
+	Phrase       string              `json:"phrase"`
+	Root         string              `json:"root,omitempty"`
+	Category     string              `json:"category"` // "dhivehi" | "inflected" | "loanword" | "proper_noun" | "typo"
+	MeaningDV    string              `json:"meaningDv"`
+	MeaningEN    string              `json:"meaningEn"`
+	Register     string              `json:"register,omitempty"`
+	Verdict      string              `json:"verdict"` // "keep" | "optional_alternative" | "fix_error"
+	Note         string              `json:"note,omitempty"`
+	Example      string              `json:"example,omitempty"`
+	Alternatives []PhraseAlternative `json:"alternatives"`
+	Cached       bool                `json:"cached"`
+	Model        string              `json:"model,omitempty"`
+}
+
+// ReviewTextRequest configures an explicit on-demand AI language review of a
+// Dhivehi document or selection.
+type ReviewTextRequest struct {
+	Text      string `json:"text"`
+	ProjectID string `json:"projectId,omitempty"`
+	Register  string `json:"register,omitempty"`
+	Focus     string `json:"focus,omitempty"` // "all" | "spelling" | "phrasing" | "register"
+	Harness   string `json:"harness,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	RunID     string `json:"runId,omitempty"`
+}
+
+// ReviewSuggestion is a single UTF-16 anchored AI review finding.
+type ReviewSuggestion struct {
+	ID          string `json:"id"`
+	Category    string `json:"category"` // "spelling" | "grammar" | "phrasing" | "register" | "clarity"
+	Severity    string `json:"severity"` // "error" | "suggestion"
+	Start       int    `json:"start"`    // UTF-16 code-unit offset in req.Text
+	End         int    `json:"end"`      // UTF-16 code-unit offset in req.Text
+	Original    string `json:"original"`
+	Replacement string `json:"replacement"`
+	Reason      string `json:"reason"`
+}
+
+// ReviewTextResult is returned by ReviewTextAI.
+type ReviewTextResult struct {
+	DetectedRegister string             `json:"detectedRegister,omitempty"`
+	Summary          string             `json:"summary"`
+	Suggestions      []ReviewSuggestion `json:"suggestions"`
+	Model            string             `json:"model,omitempty"`
+}

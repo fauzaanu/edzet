@@ -72,6 +72,50 @@ export interface Entry {
 }
 
 /**
+ * ExplainWordRequest configures an explicit on-demand AI contextual explanation
+ * of a Dhivehi word in its surrounding sentence.
+ */
+export interface ExplainWordRequest {
+    "word": string;
+    "sentence"?: string;
+    "documentTitle"?: string;
+    "projectId"?: string;
+    "register"?: string;
+    "harness"?: string;
+    "model"?: string;
+    "effort"?: string;
+    "skipCache"?: boolean;
+    "runId"?: string;
+}
+
+/**
+ * ExplainWordResult is returned by ExplainWordAI and GetCachedWordAI.
+ */
+export interface ExplainWordResult {
+    "word": string;
+    "phrase": string;
+    "root"?: string;
+
+    /**
+     * "dhivehi" | "inflected" | "loanword" | "proper_noun" | "typo"
+     */
+    "category": string;
+    "meaningDv": string;
+    "meaningEn": string;
+    "register"?: string;
+
+    /**
+     * "keep" | "optional_alternative" | "fix_error"
+     */
+    "verdict": string;
+    "note"?: string;
+    "example"?: string;
+    "alternatives": PhraseAlternative[] | null;
+    "cached": boolean;
+    "model"?: string;
+}
+
+/**
  * Fix is a one-click replacement for an Issue's [Start, End) UTF-16 range.
  */
 export interface Fix {
@@ -123,6 +167,76 @@ export interface LookupResult {
     "issues"?: Issue[] | null;
     "suggestions"?: string[] | null;
     "dictionaryReady": boolean;
+}
+
+/**
+ * PhraseAlternative is a full-phrase alternative suggestion grounded verbatim
+ * in the surrounding sentence.
+ */
+export interface PhraseAlternative {
+    "original": string;
+    "replacement": string;
+    "register"?: string;
+    "reason"?: string;
+}
+
+/**
+ * ReviewSuggestion is a single UTF-16 anchored AI review finding.
+ */
+export interface ReviewSuggestion {
+    "id": string;
+
+    /**
+     * "spelling" | "grammar" | "phrasing" | "register" | "clarity"
+     */
+    "category": string;
+
+    /**
+     * "error" | "suggestion"
+     */
+    "severity": string;
+
+    /**
+     * UTF-16 code-unit offset in req.Text
+     */
+    "start": number;
+
+    /**
+     * UTF-16 code-unit offset in req.Text
+     */
+    "end": number;
+    "original": string;
+    "replacement": string;
+    "reason": string;
+}
+
+/**
+ * ReviewTextRequest configures an explicit on-demand AI language review of a
+ * Dhivehi document or selection.
+ */
+export interface ReviewTextRequest {
+    "text": string;
+    "projectId"?: string;
+    "register"?: string;
+
+    /**
+     * "all" | "spelling" | "phrasing" | "register"
+     */
+    "focus"?: string;
+    "harness"?: string;
+    "model"?: string;
+    "effort"?: string;
+    "runId"?: string;
+}
+
+/**
+ * ReviewTextResult is returned by ReviewTextAI.
+ */
+export interface ReviewTextResult {
+    "detectedRegister"?: string;
+    "summary": string;
+    "suggestions": ReviewSuggestion[] | null;
+    "model"?: string;
 }
 
 /**

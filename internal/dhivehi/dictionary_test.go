@@ -3,16 +3,12 @@ package dhivehi
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
 func TestManagerPacksLookupSearchAndCheck(t *testing.T) {
@@ -154,36 +150,27 @@ func TestManagerPacksLookupSearchAndCheck(t *testing.T) {
 
 func TestDownloadRadheefAndWiktionary(t *testing.T) {
 	ctx := context.Background()
-	tmp := t.TempDir()
 
-	// Build a tiny SQLite file matching mismaah/dhivehi_nlp's radheef table.
-	srcDBPath := filepath.Join(tmp, "dhivehi_nlp.db")
-	srcDB, err := sql.Open("sqlite", srcDBPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := srcDB.Exec(`CREATE TABLE radheef (word text, definition text, part_of_speech TEXT);
-		INSERT INTO radheef VALUES ('ބަސް', '1. ވާހަކަ.', 'ނަން');
-		INSERT INTO radheef VALUES ('ރަށް', '1. ކަނޑުގައި އޮންނަ ބިން.', 'ނަން');`); err != nil {
-		t.Fatal(err)
-	}
-	_ = srcDB.Close()
-
-	dbBytes, err := os.ReadFile(srcDBPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(dbBytes)
+	// Build a tiny JSONL payload matching alee-ibrahim/dhivehi-rules lexicon/radheef.jsonl.
+	radheefJSONL := strings.Join([]string{
+		`{"id":1,"headword":"ބަސް","wordclass":"ނ","senses":["ވާހަކަ.","ބަހުރުވަ."]}`,
+		`{"id":2,"headword":"ރަށް","wordclass":"ނ","senses":["ކަނޑުގައި އޮންނަ ބިން."]}`,
+		`{"id":3,"headword":"ލިޔުން","wordclass":"މ","senses":["އަކުރު ޖެހުން.",""]}`,
+		`{"id":4,"headword":"ބޮޑު","wordclass":"ނއ","senses":["ކުޑަ ނޫން."]}`,
+		`{"id":5,"headword":"އެހެން","wordclass":"ނއނ","senses":["އިތުރު."]}`,
+	}, "\n") + "\n"
+	radheefBytes := []byte(radheefJSONL)
+	sum := sha256.Sum256(radheefBytes)
 	wantSHA := hex.EncodeToString(sum[:])
 
-	jsonl := `{"word":"ބަސް","pos":"noun","senses":[{"glosses":["language","word"]}],"forms":[{"form":"ބަހެއް"}]}` + "\n"
+	wikiJSONL := `{"word":"ބަސް","pos":"noun","senses":[{"glosses":["language","word"]}],"forms":[{"form":"ބަހެއް"}]}` + "\n"
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/radheef.db":
-			_, _ = w.Write(dbBytes)
+		case "/radheef.jsonl":
+			_, _ = w.Write(radheefBytes)
 		case "/wiktionary.jsonl":
-			_, _ = w.Write([]byte(jsonl))
+			_, _ = w.Write([]byte(wikiJSONL))
 		default:
 			http.NotFound(w, r)
 		}
@@ -201,16 +188,59 @@ func TestDownloadRadheefAndWiktionary(t *testing.T) {
 	defer mgr.Close()
 
 	mgr.client = srv.Client()
-	mgr.radheefURL = srv.URL + "/radheef.db"
-	mgr.radheefSHA256 = wantSHA
+	mgr.radheefURL = srv.URL + "/radheef.jsonl"
 	mgr.wiktionaryURL = srv.URL + "/wiktionary.jsonl"
 
+	// Verify SHA-256 mismatch is rejected before committing.
+	mgr.radheefSHA256 = "0000000000000000000000000000000000000000000000000000000000000000"
+	if _, err := mgr.DownloadRadheef(ctx); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("expected checksum mismatch error, got %v", err)
+	}
+	if st := mgr.Status(""); st.Radheef.Installed || st.TotalEntries != 0 {
+		t.Fatalf("expected no entries committed on checksum mismatch, got %+v", st)
+	}
+
+	// Now set expected SHA-256 and download.
+	mgr.radheefSHA256 = wantSHA
 	st, err := mgr.DownloadRadheef(ctx)
 	if err != nil {
 		t.Fatalf("DownloadRadheef: %v", err)
 	}
-	if !st.Radheef.Installed || st.Radheef.EntryCount != 2 {
+	if !st.Radheef.Installed || st.Radheef.EntryCount != 5 {
 		t.Fatalf("unexpected radheef status: %+v", st.Radheef)
+	}
+
+	// Verify multi-sense joining and POS mapping.
+	basRes, err := mgr.LookupWord(ctx, "ބަސް", "")
+	if err != nil || !basRes.Found || len(basRes.Entries) != 1 {
+		t.Fatalf("LookupWord(ބަސް) = %+v, err=%v", basRes, err)
+	}
+	if basRes.Entries[0].POS != "ނަން" {
+		t.Fatalf("expected POS ނަން for code ނ, got %q", basRes.Entries[0].POS)
+	}
+	if basRes.Entries[0].DefDV != "1. ވާހަކަ. 2. ބަހުރުވަ." {
+		t.Fatalf("unexpected multi-sense DefDV: %q", basRes.Entries[0].DefDV)
+	}
+
+	// Single sense (with trailing empty sense filtered out) + masdar POS mapping.
+	liyunRes, err := mgr.LookupWord(ctx, "ލިޔުން", "")
+	if err != nil || !liyunRes.Found || len(liyunRes.Entries) != 1 {
+		t.Fatalf("LookupWord(ލިޔުން) = %+v, err=%v", liyunRes, err)
+	}
+	if liyunRes.Entries[0].POS != "މަޞްދަރު" || liyunRes.Entries[0].DefDV != "އަކުރު ޖެހުން." {
+		t.Fatalf("unexpected ލިޔުން entry: %+v", liyunRes.Entries[0])
+	}
+
+	// Adjective POS mapping.
+	boduRes, err := mgr.LookupWord(ctx, "ބޮޑު", "")
+	if err != nil || !boduRes.Found || boduRes.Entries[0].POS != "ނަން އިތުރު" {
+		t.Fatalf("expected POS ނަން އިތުރު for code ނއ, got %+v, err=%v", boduRes, err)
+	}
+
+	// Unknown wordclass code falls back cleanly to raw code.
+	ehenRes, err := mgr.LookupWord(ctx, "އެހެން", "")
+	if err != nil || !ehenRes.Found || ehenRes.Entries[0].POS != "ނއނ" {
+		t.Fatalf("expected raw fallback POS ނއނ, got %+v, err=%v", ehenRes, err)
 	}
 
 	st, err = mgr.DownloadWiktionary(ctx)
@@ -230,5 +260,19 @@ func TestDownloadRadheefAndWiktionary(t *testing.T) {
 	}
 	if !slices.Contains(stages, "radheef:completed") || !slices.Contains(stages, "wiktionary:completed") {
 		t.Fatalf("missing completion progress events: %v", stages)
+	}
+
+	// Verify ImportPack also supports .jsonl files cleanly.
+	customJSONL := `{"id":99,"headword":"މަސް","wordclass":"ނ","senses":["ކަނޑުގައި އުޅޭ ދިރޭއެއްޗެއް."]}` + "\n"
+	st, err = mgr.ImportPack(ctx, "radheef.jsonl", []byte(customJSONL))
+	if err != nil {
+		t.Fatalf("ImportPack jsonl: %v", err)
+	}
+	if st.CustomPackCount != 1 {
+		t.Fatalf("expected 1 custom pack after jsonl import, got %+v", st)
+	}
+	masRes, err := mgr.LookupWord(ctx, "މަސް", "")
+	if err != nil || !masRes.Found || masRes.Entries[0].POS != "ނަން" {
+		t.Fatalf("LookupWord(މަސް) = %+v, err=%v", masRes, err)
 	}
 }

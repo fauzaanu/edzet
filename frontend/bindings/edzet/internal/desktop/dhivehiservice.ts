@@ -19,6 +19,10 @@ export function AddCustomWord(scope: string, projectID: string, word: string, de
     return $Call.ByID(3280864362, scope, projectID, word, definition, note);
 }
 
+export function CancelAIRun(runID: string): $CancellablePromise<void> {
+    return $Call.ByID(691656539, runID);
+}
+
 export function CheckText(text: string, projectID: string, opts: dhivehi$0.CheckOptions): $CancellablePromise<dhivehi$0.CheckResult> {
     return $Call.ByID(1272839237, text, projectID, opts);
 }
@@ -33,6 +37,14 @@ export function DownloadRadheef(): $CancellablePromise<dhivehi$0.Status> {
 
 export function DownloadWiktionary(): $CancellablePromise<dhivehi$0.Status> {
     return $Call.ByID(3299943253);
+}
+
+export function ExplainWordAI(req: dhivehi$0.ExplainWordRequest): $CancellablePromise<dhivehi$0.ExplainWordResult> {
+    return $Call.ByID(3266195367, req);
+}
+
+export function GetCachedWordAI(word: string, sentence: string, model: string): $CancellablePromise<dhivehi$0.ExplainWordResult | null> {
+    return $Call.ByID(566624466, word, sentence, model);
 }
 
 export function GetStatus(projectID: string): $CancellablePromise<dhivehi$0.Status> {
@@ -57,6 +69,10 @@ export function PickAndImportPack(): $CancellablePromise<dhivehi$0.Status> {
 
 export function RemoveCustomWord(scope: string, projectID: string, word: string): $CancellablePromise<void> {
     return $Call.ByID(3387532649, scope, projectID, word);
+}
+
+export function ReviewTextAI(req: dhivehi$0.ReviewTextRequest): $CancellablePromise<dhivehi$0.ReviewTextResult> {
+    return $Call.ByID(467673511, req);
 }
 
 export function SearchDictionary(query: string, projectID: string, limit: number): $CancellablePromise<dhivehi$0.Entry[] | null> {

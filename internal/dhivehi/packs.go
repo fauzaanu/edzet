@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -19,18 +18,21 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	_ "modernc.org/sqlite"
 )
 
 const (
 	PackRadheef    = "radheef"
 	PackWiktionary = "wiktionary"
 
-	radheefURL         = "https://raw.githubusercontent.com/mismaah/dhivehi_nlp/main/dhivehi_nlp/data/dhivehi_nlp.db"
-	radheefSHA256      = "f51be4b2735e93e3b6e3b7eba43ae12ac167ed6ff73d54a3f5135cbe134b8a46"
-	radheefSourceURL   = "https://github.com/mismaah/dhivehi_nlp"
-	radheefAttribution = "Dhivehi Radheef dataset from mismaah/dhivehi_nlp (MIT License)."
+	radheefDownloadURL    = "https://raw.githubusercontent.com/alee-ibrahim/dhivehi-rules/main/lexicon/radheef.jsonl"
+	radheefSourceURL      = "https://github.com/alee-ibrahim/dhivehi-rules"
+	radheefExpectedSHA256 = "05fb8b7fff3d86ce57658df2bd446e88f92d6ea897be3aafe79cd5136a2f0ef0"
+	radheefLicense        = "MIT"
+	radheefAttribution    = "Dhivehi Radheef dataset from alee-ibrahim/dhivehi-rules (MIT License; sourced from Dhivehi Academy Radheef v2.1.6)."
+	radheefSizeHint       = "~8.1 MB · ~38.8k entries"
+
+	radheefURL    = radheefDownloadURL
+	radheefSHA256 = radheefExpectedSHA256
 
 	wiktionaryURL         = "https://kaikki.org/dictionary/Dhivehi/kaikki.org-dictionary-Dhivehi.jsonl"
 	wiktionarySourceURL   = "https://kaikki.org/dictionary/Dhivehi/"
@@ -40,6 +42,52 @@ const (
 	maxWiktionaryBytes = 16 << 20
 	maxCustomPackBytes = 32 << 20
 )
+
+// radheefWordclassLabels maps abbreviated Dhivehi Radheef wordclass codes from
+// alee-ibrahim/dhivehi-rules (lexicon/wordclass_labels.json) to full Dhivehi labels.
+var radheefWordclassLabels = map[string]string{
+	"ނ":  "ނަން",
+	"މ":  "މަޞްދަރު",
+	"ނއ": "ނަން އިތުރު",
+	"ކއ": "ކަން އިތުރު",
+	"ބދ": "ބަހުރުވަ",
+}
+
+func mapRadheefWordclass(code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return ""
+	}
+	if label, ok := radheefWordclassLabels[code]; ok {
+		return label
+	}
+	return code
+}
+
+func formatRadheefSenses(senses []string) string {
+	clean := make([]string, 0, len(senses))
+	for _, s := range senses {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			clean = append(clean, s)
+		}
+	}
+	switch len(clean) {
+	case 0:
+		return ""
+	case 1:
+		return clean[0]
+	default:
+		var b strings.Builder
+		for i, s := range clean {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			fmt.Fprintf(&b, "%d. %s", i+1, s)
+		}
+		return b.String()
+	}
+}
 
 type packRecord struct {
 	ID          string `json:"id"`
@@ -187,8 +235,49 @@ func (m *Manager) downloadToTemp(ctx context.Context, packID, rawURL string, max
 	return tmpPath, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// DownloadRadheef downloads and imports the MIT-licensed mismaah/dhivehi_nlp
-// Radheef SQLite database after verifying its SHA-256 checksum.
+type radheefJSONLRow struct {
+	ID        any      `json:"id"`
+	Headword  string   `json:"headword"`
+	Wordclass string   `json:"wordclass"`
+	Senses    []string `json:"senses"`
+}
+
+func parseRadheefJSONL(r io.Reader, sourceID string) ([]Entry, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	var entries []Entry
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var row radheefJSONLRow
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			return nil, fmt.Errorf("invalid Radheef JSONL: %w", err)
+		}
+		w := strings.TrimSpace(row.Headword)
+		if w == "" {
+			continue
+		}
+		entries = append(entries, Entry{
+			Word:     w,
+			NormWord: NormalizeDotted(w),
+			POS:      mapRadheefWordclass(row.Wordclass),
+			DefDV:    formatRadheefSenses(row.Senses),
+			Source:   sourceID,
+		})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, errors.New("radheef dataset contained no entries")
+	}
+	return entries, nil
+}
+
+// DownloadRadheef downloads and imports the MIT-licensed alee-ibrahim/dhivehi-rules
+// Radheef JSONL dataset after verifying its SHA-256 checksum.
 func (m *Manager) DownloadRadheef(ctx context.Context) (Status, error) {
 	m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "started"})
 
@@ -207,45 +296,15 @@ func (m *Manager) DownloadRadheef(ctx context.Context) (Status, error) {
 
 	m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "importing", Percent: 95})
 
-	srcDB, err := sql.Open("sqlite", tmpPath+"?mode=ro")
+	f, err := os.Open(tmpPath)
 	if err != nil {
 		m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
 		return Status{}, err
 	}
-	defer srcDB.Close()
+	defer f.Close()
 
-	rows, err := srcDB.QueryContext(ctx, `SELECT word, COALESCE(definition, ''), COALESCE(part_of_speech, '') FROM radheef`)
+	entries, err := parseRadheefJSONL(f, PackRadheef)
 	if err != nil {
-		m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
-		return Status{}, err
-	}
-	defer rows.Close()
-
-	var entries []Entry
-	for rows.Next() {
-		var w, def, pos string
-		if err := rows.Scan(&w, &def, &pos); err != nil {
-			m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
-			return Status{}, err
-		}
-		w = strings.TrimSpace(w)
-		if w == "" {
-			continue
-		}
-		entries = append(entries, Entry{
-			Word:     w,
-			NormWord: NormalizeDotted(w),
-			POS:      strings.TrimSpace(pos),
-			DefDV:    strings.TrimSpace(def),
-			Source:   PackRadheef,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
-		return Status{}, err
-	}
-	if len(entries) == 0 {
-		err := errors.New("radheef database contained no entries")
 		m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
 		return Status{}, err
 	}
@@ -257,13 +316,13 @@ func (m *Manager) DownloadRadheef(ctx context.Context) (Status, error) {
 
 	if err := m.recordPack(packRecord{
 		ID:          PackRadheef,
-		Name:        "Dhivehi Radheef (mismaah/dhivehi_nlp)",
+		Name:        "Dhivehi Radheef (alee-ibrahim/dhivehi-rules)",
 		FetchedAt:   time.Now().UTC().Format(time.RFC3339),
 		SHA256:      sum,
 		EntryCount:  len(entries),
 		Attribution: radheefAttribution,
 		SourceURL:   radheefSourceURL,
-		License:     "MIT",
+		License:     radheefLicense,
 	}); err != nil {
 		m.emitProgress(ProgressEvent{PackID: PackRadheef, Stage: "failed", Error: err.Error()})
 		return Status{}, err
@@ -429,7 +488,7 @@ func sanitizePackName(filename string) string {
 	return out
 }
 
-// ImportPack imports a user-provided .json, .csv, or Apple Dictionary .xml
+// ImportPack imports a user-provided .json, .jsonl, .csv, or Apple Dictionary .xml
 // pack into edzet_radheef.db under source = "custom:<name>".
 func (m *Manager) ImportPack(ctx context.Context, filename string, data []byte) (Status, error) {
 	if len(data) == 0 {
@@ -447,12 +506,14 @@ func (m *Manager) ImportPack(ctx context.Context, filename string, data []byte) 
 	switch ext {
 	case ".json":
 		entries, err = parseCustomJSON(data, sourceID)
+	case ".jsonl":
+		entries, err = parseRadheefJSONL(bytes.NewReader(data), sourceID)
 	case ".csv":
 		entries, err = parseCustomCSV(data, sourceID)
 	case ".xml":
 		entries, err = parseCustomAppleXML(data, sourceID)
 	default:
-		return Status{}, fmt.Errorf("unsupported pack format %q (expected .json, .csv, or .xml)", ext)
+		return Status{}, fmt.Errorf("unsupported pack format %q (expected .json, .jsonl, .csv, or .xml)", ext)
 	}
 	if err != nil {
 		return Status{}, err

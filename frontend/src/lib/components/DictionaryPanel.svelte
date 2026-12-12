@@ -1,20 +1,46 @@
 <script lang="ts">
-  import { BookOpen, Copy, Download, Plus, Search, Trash2, Upload } from '@lucide/svelte'
+  import { BookOpen, Check, Copy, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import type { CustomWord, Entry, Issue } from '../api/dhivehi'
+  import type { CustomWord, Entry, ExplainWordResult, Issue, ReviewSuggestion } from '../api/dhivehi'
   import { editorBridge } from '../plugins/editorBridge'
-  import { dhivehi, type DhivehiPanelTab } from '../stores/dhivehi.svelte'
+  import {
+    containsThaana,
+    dhivehi,
+    locatePhraseSpan,
+    resolveActiveAITarget,
+    type ActiveAITarget,
+    type DhivehiPanelTab,
+    type ReviewFocus,
+  } from '../stores/dhivehi.svelte'
+  import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
   let {
     store = dhivehi,
     projectIdOverride,
+    docIdOverride,
+    docBodyOverride,
+    activeTargetOverride,
   }: {
     store?: typeof dhivehi
     projectIdOverride?: string
+    docIdOverride?: string
+    docBodyOverride?: string
+    activeTargetOverride?: ActiveAITarget
   } = $props()
 
   const projectId = $derived(projectIdOverride ?? studio.project?.id ?? '')
+  const docId = $derived(docIdOverride ?? editor.draft?.document.id ?? '')
+  const docBody = $derived(docBodyOverride ?? editor.draft?.document.body ?? '')
+  const hasThaanaDoc = $derived(Boolean(docBody && containsThaana(docBody)))
+  const activeTarget = $derived(activeTargetOverride ?? resolveActiveAITarget())
+
+  const focusOptions: Array<{ id: ReviewFocus; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'spelling', label: 'Spelling' },
+    { id: 'phrasing', label: 'Phrasing' },
+    { id: 'register', label: 'Register' },
+  ]
 
   let results = $state.raw<Entry[]>([])
   let searching = $state(false)
@@ -27,18 +53,22 @@
   let newNote = $state('')
   let addingWord = $state(false)
   let copiedKey = $state('')
+  let savedAIKey = $state('')
 
-  const issueCounts = $derived.by(() => {
-    let errors = 0
-    let unknown = 0
-    let punctuation = 0
-    for (const issue of store.issues) {
-      if (issue.kind === 'unknown_word') unknown++
-      else if (issue.kind === 'ascii_punctuation' || issue.kind === 'invisible_bidi') punctuation++
-      else errors++
+  const reviewSuggestions = $derived(
+    !docId || !store.reviewDocId || store.reviewDocId === docId ? store.activeReviewSuggestions : [],
+  )
+
+  const reviewCategoryCounts = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const item of reviewSuggestions) {
+      const key = formatCategory(item.category)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
     }
-    return { errors, unknown, punctuation }
+    return [...counts.entries()]
   })
+
+  const reviewBadgeCount = $derived(reviewSuggestions.length + store.issues.length)
 
   const radheefProgress = $derived(
     store.progress?.packId === 'radheef' &&
@@ -98,6 +128,90 @@
     store.activeTab = tab
   }
 
+  function formatCategory(category: string): string {
+    switch (category) {
+      case 'dhivehi': return 'Dhivehi'
+      case 'inflected': return 'Inflected'
+      case 'loanword': return 'Loanword'
+      case 'proper_noun': return 'Proper noun'
+      case 'typo': return 'Typo'
+      case 'spelling': return 'Spelling'
+      case 'grammar': return 'Grammar'
+      case 'phrasing': return 'Phrasing'
+      case 'register': return 'Register'
+      case 'clarity': return 'Clarity'
+      default: return category ? category.charAt(0).toUpperCase() + category.slice(1) : 'Note'
+    }
+  }
+
+  function formatVerdict(verdict: string): string {
+    switch (verdict) {
+      case 'keep': return 'Keep as-is'
+      case 'optional_alternative': return 'Alternative available'
+      case 'fix_error': return 'Fix suggested'
+      default: return ''
+    }
+  }
+
+  function categoryTone(category: string, severity?: string): 'danger' | 'warn' | 'accent' | 'neutral' {
+    if (severity === 'error' || category === 'spelling' || category === 'typo') return 'danger'
+    if (category === 'register' || category === 'grammar') return 'warn'
+    if (category === 'phrasing' || category === 'clarity' || category === 'loanword') return 'accent'
+    return 'neutral'
+  }
+
+  function handleRunOrStopReview() {
+    if (store.reviewRunning) {
+      void store.cancelReview()
+      return
+    }
+    if (!hasThaanaDoc) return
+    void store.runReview(docBody, docId, projectId, activeTarget)
+  }
+
+  function jumpToSuggestion(suggestion: ReviewSuggestion) {
+    const span = locatePhraseSpan(docBody, suggestion.start, suggestion.original, suggestion.end)
+    editorBridge.current?.scrollToOffset?.(span?.start ?? suggestion.start)
+  }
+
+  function applySuggestion(suggestion: ReviewSuggestion) {
+    const span = locatePhraseSpan(docBody, suggestion.start, suggestion.original, suggestion.end)
+    if (!span) return
+    const applied = editorBridge.current?.replaceRange(span.start, span.end, suggestion.replacement)
+    if (applied !== false) {
+      store.dismissSuggestion(suggestion.id)
+    }
+  }
+
+  function handleAskOrStopLookupAI() {
+    if (store.lookupAIRunning) {
+      void store.cancelLookupAI()
+      return
+    }
+    const q = store.searchQuery.trim()
+    if (!q) return
+    savedAIKey = ''
+    void store.askLookupAI(q, projectId, activeTarget)
+  }
+
+  async function saveAIResult(res: ExplainWordResult, scope: 'personal' | 'vault') {
+    const term = res.phrase || res.word || store.searchQuery.trim()
+    if (!term) return
+    const targetScope = scope === 'vault' && projectId ? 'vault' : 'personal'
+    await store.addCustomWord(targetScope, projectId, term, res.meaningDv || res.meaningEn, res.meaningEn)
+    savedAIKey = `${targetScope}:${term}`
+    await loadCustomLists()
+  }
+
+  function copyAIResult(res: ExplainWordResult) {
+    const text = [res.phrase || res.word, res.meaningDv, res.meaningEn, res.note].filter(Boolean).join('\n')
+    void navigator.clipboard?.writeText(text)
+    copiedKey = 'ai:' + (res.phrase || res.word)
+    setTimeout(() => {
+      if (copiedKey === 'ai:' + (res.phrase || res.word)) copiedKey = ''
+    }, 1500)
+  }
+
   function copyEntry(entry: Entry, idx: number) {
     const text = [entry.word, entry.defDv, entry.defEn].filter(Boolean).join('\n')
     void navigator.clipboard?.writeText(text)
@@ -153,7 +267,19 @@
 </script>
 
 <div class="dict-panel" dir="ltr" lang="en">
-  <div class="dict-tabs" role="tablist" aria-label="Dhivehi Dictionary sections">
+  <div class="dict-tabs" role="tablist" aria-label="Dhivehi language tools">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={store.activeTab === 'review'}
+      class:active={store.activeTab === 'review'}
+      onclick={() => switchTab('review')}
+    >
+      <span>Review</span>
+      {#if reviewBadgeCount > 0}
+        <span class="tab-count">{reviewBadgeCount}</span>
+      {/if}
+    </button>
     <button
       type="button"
       role="tab"
@@ -162,18 +288,6 @@
       onclick={() => switchTab('lookup')}
     >
       Lookup
-    </button>
-    <button
-      type="button"
-      role="tab"
-      aria-selected={store.activeTab === 'issues'}
-      class:active={store.activeTab === 'issues'}
-      onclick={() => switchTab('issues')}
-    >
-      <span>Issues</span>
-      {#if store.issues.length > 0}
-        <span class="tab-count">{store.issues.length}</span>
-      {/if}
     </button>
     <button
       type="button"
@@ -190,43 +304,314 @@
     <p class="dict-error" role="alert">{store.error}</p>
   {/if}
 
-  {#if store.activeTab === 'lookup'}
+  {#if store.activeTab === 'review'}
+    <div class="dict-pane" role="tabpanel" aria-label="Review">
+      <section class="review-bar" aria-label="AI Language Review">
+        <div class="review-bar-head">
+          <span class="model-pill" class:muted={!activeTarget.configured} title={activeTarget.configured ? `Active AI model: ${activeTarget.label}` : 'Configure an AI provider in AI Setup'}>
+            <Sparkles size={12} strokeWidth={1.9} />
+            <span class="model-name">{activeTarget.configured ? activeTarget.label : 'No AI configured'}</span>
+          </span>
+          <button
+            type="button"
+            class="review-cta"
+            class:primary={!store.reviewRunning}
+            disabled={!store.reviewRunning && (!hasThaanaDoc || !activeTarget.configured)}
+            title={!activeTarget.configured
+              ? 'Configure an AI provider to run language review'
+              : !hasThaanaDoc
+                ? 'Open a document with Dhivehi text to review'
+                : store.reviewRunning
+                  ? 'Stop AI review'
+                  : 'Run on-demand AI Dhivehi review'}
+            onclick={handleRunOrStopReview}
+          >
+            {#if store.reviewRunning}
+              <LoaderCircle size={13} strokeWidth={2} class="spin-icon" />
+              <span>Stop</span>
+            {:else}
+              <span>Review</span>
+            {/if}
+          </button>
+        </div>
+
+        <div class="focus-chips" role="group" aria-label="Review focus">
+          {#each focusOptions as opt (opt.id)}
+            <button
+              type="button"
+              class="focus-chip"
+              class:active={store.reviewFocus === opt.id}
+              aria-pressed={store.reviewFocus === opt.id}
+              disabled={store.reviewRunning}
+              onclick={() => { store.reviewFocus = opt.id }}
+            >
+              {opt.label}
+            </button>
+          {/each}
+        </div>
+
+        {#if !hasThaanaDoc}
+          <p class="review-hint">Open a document with Dhivehi text to run an on-demand AI review.</p>
+        {/if}
+      </section>
+
+      {#if store.reviewError}
+        <p class="dict-error" role="alert">{store.reviewError}</p>
+      {/if}
+
+      <div class="scroll-list">
+        {#if store.reviewResult && (!docId || !store.reviewDocId || store.reviewDocId === docId)}
+          <section class="review-summary-card">
+            <div class="review-summary-head">
+              <div class="summary-badges">
+                {#if store.reviewResult.detectedRegister}
+                  <span class="badge accent">{store.reviewResult.detectedRegister}</span>
+                {/if}
+                {#each reviewCategoryCounts as [cat, count] (cat)}
+                  <span class="badge">{cat}: {count}</span>
+                {/each}
+              </div>
+              <button type="button" class="ghost xs clear-btn" onclick={() => store.clearReview()}>
+                <X size={12} strokeWidth={2} />Clear
+              </button>
+            </div>
+            {#if store.reviewResult.summary}
+              <p class="review-summary-text" dir="auto">{store.reviewResult.summary}</p>
+            {/if}
+          </section>
+
+          {#if reviewSuggestions.length > 0}
+            {#each reviewSuggestions as item (item.id)}
+              {@const rtlDiff = containsThaana(item.original) || containsThaana(item.replacement)}
+              <article class="finding-card">
+                <button type="button" class="finding-jump" onclick={() => jumpToSuggestion(item)}>
+                  <span class="finding-top">
+                    <span class="badge" data-tone={categoryTone(item.category, item.severity)}>
+                      {formatCategory(item.category)}
+                    </span>
+                    {#if item.severity === 'error'}
+                      <span class="badge danger">Fix</span>
+                    {/if}
+                  </span>
+                  <span class="finding-diff" dir={rtlDiff ? 'rtl' : 'ltr'}>
+                    <del dir="auto">{item.original}</del>
+                    <span class="diff-arrow" dir="ltr" aria-hidden="true">{rtlDiff ? '←' : '→'}</span>
+                    <ins dir="auto">{item.replacement}</ins>
+                  </span>
+                  {#if item.reason}
+                    <span class="finding-reason" dir="auto">{item.reason}</span>
+                  {/if}
+                </button>
+                <div class="finding-actions">
+                  <button type="button" class="pill-btn primary" onclick={() => applySuggestion(item)}>
+                    Apply
+                  </button>
+                  <button type="button" class="pill-btn" onclick={() => store.dismissSuggestion(item.id)}>
+                    Dismiss
+                  </button>
+                </div>
+              </article>
+            {/each}
+          {:else}
+            <p class="muted-note">No remaining AI review suggestions.</p>
+          {/if}
+        {:else if !store.reviewRunning && hasThaanaDoc}
+          <p class="muted-note">Click Review to check Dhivehi spelling, phrasing, and register on demand.</p>
+        {/if}
+
+        <section class="hygiene-section" aria-label="Script Hygiene">
+          <div class="hygiene-head">
+            <h3>Script Hygiene</h3>
+            {#if store.issues.length > 0}
+              <span class="badge">{store.issues.length}</span>
+            {:else}
+              <span class="quiet-label">No script issues</span>
+            {/if}
+          </div>
+
+          {#if store.issues.length > 0}
+            {#each store.issues as issue, idx (issue.start + ':' + issue.end + ':' + issue.kind + ':' + idx)}
+              <article class="issue-card">
+                <button type="button" class="issue-jump" onclick={() => jumpToIssue(issue)}>
+                  <span class="issue-top">
+                    <strong class="issue-word" dir="auto">{issue.word || 'Selection'}</strong>
+                    <span class="badge" class:danger={issue.severity === 'error'} class:warn={issue.severity === 'warning'}>
+                      {issueKindLabel(issue)}
+                    </span>
+                  </span>
+                  <span class="issue-msg" dir="auto">{issue.message}</span>
+                </button>
+                <div class="issue-actions">
+                  {#each (issue.fixes ?? []).slice(0, 3) as fix}
+                    <button type="button" class="pill-btn primary" onclick={() => applyIssueFix(issue, fix.text)}>
+                      {fix.label}
+                    </button>
+                  {/each}
+                  {#if issue.word && store.containsThaana(issue.word)}
+                    <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('personal', projectId, issue.word ?? '')}>
+                      + Personal
+                    </button>
+                    {#if projectId}
+                      <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('vault', projectId, issue.word ?? '')}>
+                        + Vault
+                      </button>
+                    {/if}
+                    <button type="button" class="pill-btn" onclick={() => store.ignoreWord(issue.word ?? '')}>
+                      Ignore
+                    </button>
+                  {/if}
+                </div>
+              </article>
+            {/each}
+          {/if}
+        </section>
+      </div>
+    </div>
+  {:else if store.activeTab === 'lookup'}
     <div class="dict-pane" role="tabpanel" aria-label="Lookup">
-      <div class="search-box">
-        <Search size={14} strokeWidth={1.8} />
-        <input
-          type="search"
-          bind:value={store.searchQuery}
-          dir="auto"
-          placeholder="Search Dhivehi or English…"
-          aria-label="Search dictionary"
-        />
+      <div class="lookup-bar">
+        <div class="search-box">
+          <Search size={14} strokeWidth={1.8} />
+          <input
+            type="search"
+            bind:value={store.searchQuery}
+            dir="auto"
+            placeholder="Search Dhivehi or English…"
+            aria-label="Search dictionary"
+            oninput={() => { if (!store.searchQuery.trim()) store.clearLookupAI() }}
+          />
+        </div>
+        <button
+          type="button"
+          class="ask-ai-btn"
+          class:primary={!store.lookupAIRunning}
+          disabled={!store.lookupAIRunning && (!store.searchQuery.trim() || !activeTarget.configured)}
+          title={!activeTarget.configured
+            ? 'Configure an AI provider to ask AI'
+            : store.lookupAIRunning
+              ? 'Stop AI lookup'
+              : 'Explain this word with AI'}
+          onclick={handleAskOrStopLookupAI}
+        >
+          {#if store.lookupAIRunning}
+            <LoaderCircle size={13} strokeWidth={2} class="spin-icon" />
+            <span>Stop</span>
+          {:else}
+            <Sparkles size={13} strokeWidth={1.9} />
+            <span>Ask AI</span>
+          {/if}
+        </button>
       </div>
 
-      {#if !store.dictionaryReady && !store.searchQuery.trim()}
-        <div class="empty-card">
-          <BookOpen size={20} strokeWidth={1.7} />
-          <p class="empty-title">Radheef offline dictionary</p>
-          <p class="empty-copy">Install the offline Radheef pack (~29.8k entries, 14.6 MB) for instant Dhivehi definitions and spell check.</p>
-          {#if radheefProgress}
-            <div class="progress-wrap">
-              <div class="progress-bar"><div class="progress-fill" style:width={`${radheefProgress.percent}%`}></div></div>
-              <span class="progress-label">{radheefProgress.percent}%</span>
-            </div>
-          {:else}
-            <button type="button" class="primary sm" disabled={store.busy} onclick={() => void store.downloadRadheef()}>
-              <Download size={14} strokeWidth={1.8} />Install Radheef
+      {#if store.lookupAIError}
+        <p class="dict-error" role="alert">{store.lookupAIError}</p>
+      {/if}
+
+      <div class="scroll-list">
+        {#if store.lookupAIResult}
+          {@const aiRes = store.lookupAIResult}
+          <article class="ai-dict-card">
+            <header class="entry-head">
+              <div class="ai-title-wrap">
+                <strong class="entry-word" dir="auto">{aiRes.phrase || aiRes.word}</strong>
+                {#if aiRes.root}
+                  <span class="ai-root" dir="auto">← {aiRes.root}</span>
+                {/if}
+              </div>
+              <div class="entry-badges">
+                <span class="badge accent">AI</span>
+                {#if aiRes.category}
+                  <span class="badge" data-tone={categoryTone(aiRes.category)}>{formatCategory(aiRes.category)}</span>
+                {/if}
+                {#if aiRes.register}
+                  <span class="badge">{aiRes.register}</span>
+                {/if}
+                {#if formatVerdict(aiRes.verdict)}
+                  <span class="badge" class:success={aiRes.verdict === 'keep'}>{formatVerdict(aiRes.verdict)}</span>
+                {/if}
+              </div>
+            </header>
+            {#if aiRes.meaningDv}
+              <p class="entry-dv" dir="rtl">{aiRes.meaningDv}</p>
+            {/if}
+            {#if aiRes.meaningEn}
+              <p class="entry-en" dir="ltr">{aiRes.meaningEn}</p>
+            {/if}
+            {#if aiRes.note}
+              <p class="ai-note" dir="auto">{aiRes.note}</p>
+            {/if}
+            {#if aiRes.example}
+              <p class="ai-example" dir="auto">{aiRes.example}</p>
+            {/if}
+            {#if aiRes.alternatives?.length}
+              <div class="ai-alts">
+                {#each aiRes.alternatives.slice(0, 3) as alt, idx (alt.original + ':' + alt.replacement + ':' + idx)}
+                  {@const rtlAlt = containsThaana(alt.original) || containsThaana(alt.replacement)}
+                  <div class="ai-alt-row" dir={rtlAlt ? 'rtl' : 'ltr'}>
+                    <span class="alt-orig" dir="auto">{alt.original}</span>
+                    <span class="diff-arrow" dir="ltr" aria-hidden="true">{rtlAlt ? '←' : '→'}</span>
+                    <strong class="alt-repl" dir="auto">{alt.replacement}</strong>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            <footer class="entry-actions">
+              {#if projectId}
+                <button type="button" class="pill-btn primary" onclick={() => void saveAIResult(aiRes, 'vault')}>
+                  {#if savedAIKey === `vault:${aiRes.phrase || aiRes.word}`}
+                    <Check size={12} strokeWidth={2} />Saved
+                  {:else}
+                    + Vault
+                  {/if}
+                </button>
+              {/if}
+              <button type="button" class="pill-btn" onclick={() => void saveAIResult(aiRes, 'personal')}>
+                {#if savedAIKey === `personal:${aiRes.phrase || aiRes.word}`}
+                  <Check size={12} strokeWidth={2} />Saved
+                {:else}
+                  + Personal
+                {/if}
+              </button>
+              <button type="button" class="ghost xs" onclick={() => copyAIResult(aiRes)}>
+                <Copy size={12} strokeWidth={1.8} />{copiedKey === 'ai:' + (aiRes.phrase || aiRes.word) ? 'Copied' : 'Copy'}
+              </button>
+            </footer>
+          </article>
+        {/if}
+
+        {#if !store.dictionaryReady && !store.searchQuery.trim() && !store.lookupAIResult}
+          <div class="empty-card">
+            <BookOpen size={20} strokeWidth={1.7} />
+            <p class="empty-title">Radheef offline dictionary</p>
+            <p class="empty-copy">Install the offline Radheef pack (~29.8k entries, 14.6 MB) for instant Dhivehi definitions, or use Ask AI above.</p>
+            {#if radheefProgress}
+              <div class="progress-wrap">
+                <div class="progress-bar"><div class="progress-fill" style:width={`${radheefProgress.percent}%`}></div></div>
+                <span class="progress-label">{radheefProgress.percent}%</span>
+              </div>
+            {:else}
+              <button type="button" class="primary sm" disabled={store.busy} onclick={() => void store.downloadRadheef()}>
+                <Download size={14} strokeWidth={1.8} />Install Radheef
+              </button>
+            {/if}
+          </div>
+        {:else if searching && !results.length}
+          <p class="muted-note">Searching offline Radheef…</p>
+        {:else if store.searchQuery.trim() && !results.length && !store.lookupAIResult && !store.lookupAIRunning}
+          <div class="empty-card">
+            <p class="empty-copy">No offline entries found for “{store.searchQuery.trim()}”.</p>
+            <button
+              type="button"
+              class="primary sm"
+              disabled={!activeTarget.configured}
+              onclick={handleAskOrStopLookupAI}
+            >
+              <Sparkles size={13} strokeWidth={1.9} />Ask AI
             </button>
-          {/if}
-        </div>
-      {:else if searching && !results.length}
-        <p class="muted-note">Searching…</p>
-      {:else if store.searchQuery.trim() && !results.length}
-        <p class="muted-note">No entries found for “{store.searchQuery.trim()}”.</p>
-      {:else if !store.searchQuery.trim()}
-        <p class="muted-note">Type a Dhivehi or English word to look up definitions.</p>
-      {:else}
-        <div class="scroll-list">
+          </div>
+        {:else if !store.searchQuery.trim() && !store.lookupAIResult}
+          <p class="muted-note">Type a Dhivehi or English word for offline Radheef definitions, or click Ask AI.</p>
+        {:else if results.length > 0}
           {#each results as entry, idx (entry.word + ':' + entry.source + ':' + idx)}
             <article class="entry-card">
               <header class="entry-head">
@@ -254,56 +639,8 @@
               </footer>
             </article>
           {/each}
-        </div>
-      {/if}
-    </div>
-  {:else if store.activeTab === 'issues'}
-    <div class="dict-pane" role="tabpanel" aria-label="Issues">
-      <div class="summary-strip">
-        <span class="summary-pill">Errors: <strong>{issueCounts.errors}</strong></span>
-        <span class="summary-pill">Unknown: <strong>{issueCounts.unknown}</strong></span>
-        <span class="summary-pill">Punctuation: <strong>{issueCounts.punctuation}</strong></span>
+        {/if}
       </div>
-
-      {#if !store.issues.length}
-        <p class="muted-note">No Thaana issues in the active document.</p>
-      {:else}
-        <div class="scroll-list">
-          {#each store.issues as issue, idx (issue.start + ':' + issue.end + ':' + issue.kind + ':' + idx)}
-            <article class="issue-card">
-              <button type="button" class="issue-jump" onclick={() => jumpToIssue(issue)}>
-                <span class="issue-top">
-                  <strong class="issue-word" dir="auto">{issue.word || 'Selection'}</strong>
-                  <span class="badge" class:danger={issue.severity === 'error'} class:warn={issue.severity === 'warning'}>
-                    {issueKindLabel(issue)}
-                  </span>
-                </span>
-                <span class="issue-msg" dir="auto">{issue.message}</span>
-              </button>
-              <div class="issue-actions">
-                {#each (issue.fixes ?? []).slice(0, 3) as fix}
-                  <button type="button" class="pill-btn primary" onclick={() => applyIssueFix(issue, fix.text)}>
-                    {fix.label}
-                  </button>
-                {/each}
-                {#if issue.word && store.containsThaana(issue.word)}
-                  <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('personal', projectId, issue.word ?? '')}>
-                    + Personal
-                  </button>
-                  {#if projectId}
-                    <button type="button" class="pill-btn" onclick={() => void store.addCustomWord('vault', projectId, issue.word ?? '')}>
-                      + Vault
-                    </button>
-                  {/if}
-                  <button type="button" class="pill-btn" onclick={() => store.ignoreWord(issue.word ?? '')}>
-                    Ignore
-                  </button>
-                {/if}
-              </div>
-            </article>
-          {/each}
-        </div>
-      {/if}
     </div>
   {:else}
     <div class="dict-pane scroll-pane" role="tabpanel" aria-label="Manage">
@@ -315,7 +652,10 @@
         </label>
         <label class="toggle-row">
           <input type="checkbox" checked={store.prefs.highlightUnknownWords} onchange={e => store.setPref('highlightUnknownWords', e.currentTarget.checked)} />
-          <span>Unknown-word highlighting</span>
+          <span class="toggle-text">
+            <span>Strict unknown-word underlines</span>
+            <small>Opt-in · flags words absent from offline Radheef</small>
+          </span>
         </label>
         <label class="toggle-row">
           <input type="checkbox" checked={store.prefs.checkPunctuation} onchange={e => store.setPref('checkPunctuation', e.currentTarget.checked)} />
@@ -500,7 +840,7 @@
     margin: 0;
     padding: 6px 8px;
     border-radius: var(--r-control);
-    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    background: var(--danger-tint);
     color: var(--danger);
     font-size: var(--fs-12);
     flex: none;
@@ -527,7 +867,237 @@
     padding-inline-end: 2px;
   }
 
+  .review-bar {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--surface);
+  }
+  .review-bar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-inline-size: 0;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--pill);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .model-pill.muted {
+    color: var(--muted);
+  }
+  .model-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .review-cta {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 28px;
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--pill);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+  }
+  .review-cta.primary {
+    background: var(--primary, var(--accent-solid));
+    border-color: var(--primary, var(--accent-solid));
+    color: var(--on-accent, #fff);
+  }
+  .review-cta:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .focus-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .focus-chip {
+    min-block-size: 24px;
+    padding: 2px 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--paper);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+  }
+  .focus-chip.active {
+    background: var(--accent-tint);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .review-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .review-summary-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--paper);
+  }
+  .review-summary-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .summary-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-inline-size: 0;
+  }
+  .clear-btn {
+    flex: none;
+  }
+  .review-summary-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.45;
+    user-select: text;
+  }
+
+  .finding-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--surface);
+  }
+  .finding-jump {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+    outline: none;
+    min-block-size: auto;
+    white-space: normal;
+  }
+  .finding-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .finding-diff {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: var(--r-control);
+    background: var(--paper);
+    font-size: var(--fs-13);
+    line-height: 1.5;
+    user-select: text;
+  }
+  .finding-diff del {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  .finding-diff ins {
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: none;
+    background: var(--accent-tint);
+    padding: 0 4px;
+    border-radius: 4px;
+  }
+  .diff-arrow {
+    color: var(--quiet);
+    font-size: var(--fs-12);
+  }
+  .finding-reason {
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.45;
+    user-select: text;
+  }
+  .finding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .hygiene-section {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-block-start: 8px;
+    border-block-start: 1px solid var(--line);
+  }
+  .hygiene-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .hygiene-head h3 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .quiet-label {
+    font-size: 11px;
+    color: var(--quiet);
+  }
+
+  .lookup-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
   .search-box {
+    flex: 1;
+    min-inline-size: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -537,7 +1107,6 @@
     border-radius: var(--r-control);
     background: var(--paper);
     color: var(--muted);
-    flex: none;
   }
   .search-box:focus-within {
     border-color: var(--muted);
@@ -551,8 +1120,45 @@
     font-size: var(--fs-13);
     outline: none;
   }
+  .ask-ai-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--pill);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+  }
+  .ask-ai-btn.primary {
+    background: var(--primary, var(--accent-solid));
+    border-color: var(--primary, var(--accent-solid));
+    color: var(--on-accent, #fff);
+  }
+  .ask-ai-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .dict-panel :global(.spin-icon) {
+    animation: dict-spin 1s linear infinite;
+  }
+  @keyframes dict-spin {
+    to { transform: rotate(360deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dict-panel :global(.spin-icon) { animation: none; }
+  }
 
   .empty-card {
+    flex: none;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -575,12 +1181,13 @@
   }
   .muted-note {
     margin: 0;
-    padding: 8px 4px;
+    padding: 6px 4px;
     color: var(--quiet);
     font-size: var(--fs-12);
   }
 
   .entry-card,
+  .ai-dict-card,
   .issue-card,
   .dataset-card {
     flex: none;
@@ -592,11 +1199,27 @@
     border-radius: var(--r-card);
     background: var(--surface);
   }
+  .ai-dict-card {
+    background: var(--paper);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  }
   .entry-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ai-title-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+  }
+  .ai-root {
+    color: var(--muted);
+    font-size: var(--fs-12);
   }
   .entry-word {
     font-size: 15px;
@@ -617,13 +1240,24 @@
     font-size: 11px;
     font-weight: 500;
   }
-  .badge.danger {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 12%, var(--pill));
+  .badge.accent,
+  .badge[data-tone='accent'] {
+    color: var(--accent);
+    background: var(--accent-tint);
   }
-  .badge.warn {
-    color: var(--warning, #c8891a);
-    background: color-mix(in srgb, var(--warning, #c8891a) 12%, var(--pill));
+  .badge.success {
+    color: var(--success);
+    background: var(--success-tint);
+  }
+  .badge.danger,
+  .badge[data-tone='danger'] {
+    color: var(--danger);
+    background: var(--danger-tint);
+  }
+  .badge.warn,
+  .badge[data-tone='warn'] {
+    color: var(--warning);
+    background: var(--warning-tint);
   }
   .entry-dv {
     margin: 0;
@@ -639,27 +1273,50 @@
     text-align: start;
     user-select: text;
   }
-  .entry-actions {
-    display: flex;
-    gap: 6px;
-    justify-content: flex-end;
+  .ai-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.45;
+    user-select: text;
   }
-
-  .summary-strip {
+  .ai-example {
+    margin: 0;
+    padding: 4px 8px;
+    border-inline-start: 2px solid var(--line);
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    user-select: text;
+  }
+  .ai-alts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ai-alt-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+    padding: 4px 7px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    font-size: var(--fs-12);
+    user-select: text;
+  }
+  .alt-orig {
+    color: var(--muted);
+  }
+  .alt-repl {
+    color: var(--ink);
+  }
+  .entry-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    flex: none;
-  }
-  .summary-pill {
-    padding: 3px 8px;
-    border-radius: 999px;
-    background: var(--pill);
-    color: var(--muted);
-    font-size: var(--fs-12);
-  }
-  .summary-pill strong {
-    color: var(--ink);
+    justify-content: flex-end;
+    align-items: center;
   }
 
   .issue-jump {
@@ -698,6 +1355,9 @@
     gap: 5px;
   }
   .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     min-block-size: 24px;
     padding: 2px 8px;
     border: 1px solid var(--line);
@@ -736,10 +1396,23 @@
   }
   .toggle-row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
     font-size: var(--fs-13);
     cursor: pointer;
+  }
+  .toggle-row input {
+    margin-block-start: 3px;
+  }
+  .toggle-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .toggle-text small {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.35;
   }
 
   .dataset-head {

@@ -52,6 +52,12 @@ type Manager struct {
 	byLen    map[int][]string
 	personal map[string]CustomWord
 	vaults   map[string]map[string]CustomWord
+
+	aiMu        sync.Mutex
+	completer   TextCompleter
+	aiRuns      map[string]aiRunEntry
+	aiCachePath string
+	aiCache     []aiCacheEntry
 }
 
 // NewManager opens (or creates) <appData>/dhivehi/edzet_radheef.db and loads
@@ -92,7 +98,10 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		byLen:         map[int][]string{},
 		personal:      map[string]CustomWord{},
 		vaults:        map[string]map[string]CustomWord{},
+		aiRuns:        map[string]aiRunEntry{},
+		aiCachePath:   filepath.Join(dir, "ai-cache.json"),
 	}
+	m.loadAICache()
 	if err := m.loadPersonal(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -104,8 +113,9 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 	return m, nil
 }
 
-// Close closes the underlying SQLite database.
+// Close cancels any active AI runs and closes the underlying SQLite database.
 func (m *Manager) Close() error {
+	m.CancelAIRun("")
 	m.dbMu.Lock()
 	defer m.dbMu.Unlock()
 	if m.db != nil {
@@ -988,4 +998,195 @@ func runeLevenshteinBounded(a, b []rune, maxDist int) int {
 		return maxDist + 1
 	}
 	return prev[lb]
+}
+
+const aiCacheMaxEntries = 500
+
+type aiCacheEntry struct {
+	Key       string            `json:"key"`
+	Word      string            `json:"word"`
+	Sentence  string            `json:"sentence"`
+	Model     string            `json:"model"`
+	Result    ExplainWordResult `json:"result"`
+	UpdatedAt string            `json:"updatedAt"`
+}
+
+func normalizeSentenceKey(sentence string) string {
+	fields := strings.Fields(strings.TrimSpace(sentence))
+	return strings.Join(fields, " ")
+}
+
+func makeAICacheKey(word, sentence, model string) string {
+	return CleanWord(word) + "\x00" + normalizeSentenceKey(sentence) + "\x00" + strings.TrimSpace(model)
+}
+
+func (m *Manager) loadAICache() {
+	if m.aiCachePath == "" {
+		return
+	}
+	data, err := os.ReadFile(m.aiCachePath)
+	if err != nil {
+		return
+	}
+	var entries []aiCacheEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return
+	}
+	if len(entries) > aiCacheMaxEntries {
+		entries = entries[len(entries)-aiCacheMaxEntries:]
+	}
+	m.aiMu.Lock()
+	m.aiCache = entries
+	m.aiMu.Unlock()
+}
+
+func (m *Manager) saveAICacheLocked() {
+	if m.aiCachePath == "" {
+		return
+	}
+	data, err := json.MarshalIndent(m.aiCache, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = writeAtomic(m.aiCachePath, data, 0o600)
+}
+
+func cloneExplainResult(res ExplainWordResult, cached bool) *ExplainWordResult {
+	cp := res
+	cp.Cached = cached
+	if len(res.Alternatives) > 0 {
+		cp.Alternatives = append([]PhraseAlternative(nil), res.Alternatives...)
+	} else {
+		cp.Alternatives = []PhraseAlternative{}
+	}
+	return &cp
+}
+
+// GetCachedWordAI returns a previously cached AI explanation for (word, sentence, model)
+// without ever invoking an AI provider.
+func (m *Manager) GetCachedWordAI(word, sentence, model string) *ExplainWordResult {
+	cleaned := CleanWord(word)
+	if cleaned == "" {
+		return nil
+	}
+	normSent := normalizeSentenceKey(sentence)
+	normModel := strings.TrimSpace(model)
+	exactKey := cleaned + "\x00" + normSent + "\x00" + normModel
+
+	m.aiMu.Lock()
+	defer m.aiMu.Unlock()
+
+	for i := len(m.aiCache) - 1; i >= 0; i-- {
+		if m.aiCache[i].Key == exactKey {
+			entry := m.aiCache[i]
+			// Promote to most-recently-used position.
+			m.aiCache = append(m.aiCache[:i], m.aiCache[i+1:]...)
+			m.aiCache = append(m.aiCache, entry)
+			return cloneExplainResult(entry.Result, true)
+		}
+	}
+	// If caller did not specify a model, fall back to the most recent cached
+	// explanation for the same (word, normalizedSentence).
+	if normModel == "" {
+		for i := len(m.aiCache) - 1; i >= 0; i-- {
+			if m.aiCache[i].Word == cleaned && m.aiCache[i].Sentence == normSent {
+				entry := m.aiCache[i]
+				m.aiCache = append(m.aiCache[:i], m.aiCache[i+1:]...)
+				m.aiCache = append(m.aiCache, entry)
+				return cloneExplainResult(entry.Result, true)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) putCachedWordAI(word, sentence, model string, res ExplainWordResult) {
+	cleaned := CleanWord(word)
+	if cleaned == "" {
+		return
+	}
+	normSent := normalizeSentenceKey(sentence)
+	normModel := strings.TrimSpace(model)
+	key := cleaned + "\x00" + normSent + "\x00" + normModel
+
+	stored := *cloneExplainResult(res, false)
+	entry := aiCacheEntry{
+		Key:       key,
+		Word:      cleaned,
+		Sentence:  normSent,
+		Model:     normModel,
+		Result:    stored,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+
+	m.aiMu.Lock()
+	defer m.aiMu.Unlock()
+
+	for i := range m.aiCache {
+		if m.aiCache[i].Key == key {
+			m.aiCache = append(m.aiCache[:i], m.aiCache[i+1:]...)
+			break
+		}
+	}
+	m.aiCache = append(m.aiCache, entry)
+	if len(m.aiCache) > aiCacheMaxEntries {
+		m.aiCache = m.aiCache[len(m.aiCache)-aiCacheMaxEntries:]
+	}
+	m.saveAICacheLocked()
+}
+
+// lookupGroundingContext formats top local Radheef/Wiktionary/glossary entries
+// for word so AI prompts remain grounded in authoritative local definitions.
+func (m *Manager) lookupGroundingContext(ctx context.Context, word, projectID string) string {
+	lookup, err := m.LookupWord(ctx, word, projectID)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	if lookup.Found && len(lookup.Entries) > 0 {
+		b.WriteString("Local dictionary reference (Radheef/glossary):\n")
+		if lookup.MatchedLemma != "" && lookup.MatchedLemma != lookup.Word {
+			fmt.Fprintf(&b, "- Matched lemma: %s\n", lookup.MatchedLemma)
+		}
+		limit := min(len(lookup.Entries), 3)
+		for i := 0; i < limit; i++ {
+			e := lookup.Entries[i]
+			fmt.Fprintf(&b, "- [%s] %s", e.Source, e.Word)
+			if e.POS != "" {
+				fmt.Fprintf(&b, " (%s)", e.POS)
+			}
+			if e.Register != "" {
+				fmt.Fprintf(&b, " [%s]", e.Register)
+			}
+			if e.DefDV != "" {
+				fmt.Fprintf(&b, " — DV: %s", truncateRunes(e.DefDV, 240))
+			}
+			if e.DefEN != "" {
+				fmt.Fprintf(&b, " — EN: %s", truncateRunes(e.DefEN, 200))
+			}
+			b.WriteByte('\n')
+		}
+	} else if lookup.DictionaryReady {
+		b.WriteString("Local dictionary reference: not found in installed Radheef/glossary.\n")
+	}
+	if len(lookup.Issues) > 0 {
+		b.WriteString("Local Thaana orthography check flagged: ")
+		for i, iss := range lookup.Issues {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			b.WriteString(iss.Message)
+		}
+		b.WriteByte('\n')
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:maxRunes]) + "…"
 }

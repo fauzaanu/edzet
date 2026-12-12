@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"edzet/internal/ai"
 	"edzet/internal/dhivehi"
 )
 
@@ -126,4 +128,86 @@ func (s *DhivehiService) RemoveCustomWord(ctx context.Context, scope, projectID,
 		return err
 	}
 	return s.manager.RemoveCustomWord(scope, projectID, word)
+}
+
+func (s *DhivehiService) GetCachedWordAI(ctx context.Context, word, sentence, model string) (*dhivehi.ExplainWordResult, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.manager.GetCachedWordAI(word, sentence, model), nil
+}
+
+func (s *DhivehiService) ExplainWordAI(ctx context.Context, req dhivehi.ExplainWordRequest) (dhivehi.ExplainWordResult, error) {
+	if err := s.check(ctx); err != nil {
+		return dhivehi.ExplainWordResult{}, err
+	}
+	return s.manager.ExplainWordAI(ctx, req)
+}
+
+func (s *DhivehiService) ReviewTextAI(ctx context.Context, req dhivehi.ReviewTextRequest) (dhivehi.ReviewTextResult, error) {
+	if err := s.check(ctx); err != nil {
+		return dhivehi.ReviewTextResult{}, err
+	}
+	return s.manager.ReviewTextAI(ctx, req)
+}
+
+func (s *DhivehiService) CancelAIRun(ctx context.Context, runID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	s.manager.CancelAIRun(runID)
+	return nil
+}
+
+// dhivehiCompleter runs explicit on-demand Dhivehi AI prompts as silent,
+// read-only turns of the AI runner with no skills or vault writes.
+type dhivehiCompleter struct{ runner *ai.Runner }
+
+// NewDhivehiCompleter connects internal/dhivehi's on-demand AI methods to
+// Edzet's AI runner.
+func NewDhivehiCompleter(runner *ai.Runner) dhivehi.TextCompleter {
+	return dhivehiCompleter{runner: runner}
+}
+
+func (c dhivehiCompleter) Complete(ctx context.Context, target dhivehi.AITarget, system, prompt string) (string, error) {
+	if c.runner == nil {
+		return "", errors.New("AI runner is unavailable")
+	}
+	harness := strings.TrimSpace(target.Harness)
+	if harness == "" {
+		for _, h := range c.runner.ListHarnesses() {
+			if h.Available {
+				harness = h.ID
+				break
+			}
+		}
+		if harness == "" {
+			return "", errors.New("No AI provider is available. Configure an AI provider in Settings to use Dhivehi AI tools.")
+		}
+	}
+	// Manual skills mode with nothing selected keeps skills and tools out of the run.
+	request := ai.Request{
+		Harness:   harness,
+		Model:     strings.TrimSpace(target.Model),
+		Effort:    strings.TrimSpace(target.Effort),
+		Prompt:    system + "\n\n" + prompt,
+		SkillMode: ai.SkillModeManual,
+	}
+	run, err := c.runner.RunSync(ctx, request)
+	if err != nil {
+		return "", err
+	}
+	if run.Status != "done" {
+		// The runner has already redacted and bounded the provider's error.
+		for i := len(run.Events) - 1; i >= 0; i-- {
+			if event := run.Events[i]; event.Kind == "status" && event.Text != "" {
+				return "", errors.New(event.Text)
+			}
+		}
+		return "", errors.New("The AI run " + run.Status)
+	}
+	if strings.TrimSpace(run.Text) == "" {
+		return "", errors.New("The model returned an empty reply")
+	}
+	return run.Text, nil
 }

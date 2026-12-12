@@ -33,18 +33,18 @@
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { alignSourceToText, diffEdit, locateInNodes, remapRanges, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
   import PluginSuggester from './PluginSuggester.svelte'
-  import PluginHoverCard from './PluginHoverCard.svelte'
+  import PluginHoverCard, { type HoverCardBadge, type HoverCardData, type HoverCardPhraseAlt } from './PluginHoverCard.svelte'
   import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
   import { hooks } from '../plugins/core.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import type { Decoration, SuggesterContext, SuggesterMatch, SuggestionItem } from '../plugins/types'
-  import { plugins, type PlacedFold, type PlacedGutterMarker, type PlacedHoverCard, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
+  import { plugins, type PlacedFold, type PlacedGutterMarker, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
   import { blockKey as aiBlockKey } from '../ai/presence'
-  import { dhivehi, containsThaana } from '../stores/dhivehi.svelte'
+  import type { ExplainWordResult, ReviewSuggestion } from '../api/dhivehi'
+  import { dhivehi, containsThaana, extractSentenceAt, locatePhraseSpan, resolveActiveAITarget } from '../stores/dhivehi.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
-  import { sanitizePluginHTML } from '../plugins/sanitize'
 
   let { documentId, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
@@ -1529,7 +1529,13 @@
       scrollToOffset,
       scrollToHeading,
     })
-    const scrolled = () => { queuePosition(); dismissHover(); closeSuggester() }
+    const scrolled = (event: Event) => {
+      queuePosition()
+      if (!(event.target instanceof Element && event.target.closest('.plugin-hover-card'))) {
+        dismissHover()
+      }
+      closeSuggester()
+    }
     window.addEventListener('scroll', scrolled, true)
     return () => {
       window.removeEventListener('scroll', scrolled, true)
@@ -1538,24 +1544,35 @@
       cancelAnimationFrame(frame)
       clearTimeout(selectionTimer)
       clearTimeout(hoverTimer)
+      clearTimeout(hoverLeaveTimer)
+      cancelHoverAI()
       clearHighlights()
     }
   })
 
   // Plugin hover cards: the pointer rests on rendered text for a moment and
   // the first provider with something to say shows a card. Scrolling, typing,
-  // Escape and moving on all dismiss it.
-  let hover = $state.raw<{ card: PlacedHoverCard; x: number; y: number } | null>(null)
+  // Escape and moving on all dismiss it (unless pinned by an explicit AI action).
+  let hover = $state.raw<{ card: HoverCardData; x: number; y: number } | null>(null)
   let hoverTimer = 0
   let hoverRequest = 0
   let hoverAt: { x: number; y: number } | null = null
   let hoverInsideCard = false
   let hoverLeaveTimer = 0
+  let hoverAIRunId = ''
   const hoverId = 'plugin-hover-' + Math.random().toString(36).slice(2, 8)
+
+  function cancelHoverAI() {
+    if (!hoverAIRunId) return
+    const id = hoverAIRunId
+    hoverAIRunId = ''
+    void dhivehi.cancelAIRun(id)
+  }
 
   function dismissHover() {
     clearTimeout(hoverTimer)
     clearTimeout(hoverLeaveTimer)
+    cancelHoverAI()
     hoverInsideCard = false
     hoverRequest++
     hoverAt = null
@@ -1563,14 +1580,59 @@
   }
 
   function scheduleHoverDismiss(delay = 140) {
+    if (hover?.card.pinned || hover?.card.busy) return
     clearTimeout(hoverLeaveTimer)
     hoverLeaveTimer = window.setTimeout(() => {
-      if (!hoverInsideCard) dismissHover()
+      if (!hoverInsideCard && !hover?.card.pinned && !hover?.card.busy) dismissHover()
     }, delay)
   }
 
-  function escapeHoverHtml(text: string): string {
-    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  function formatCategoryLabel(category: string): string {
+    switch (category) {
+      case 'dhivehi': return 'Dhivehi'
+      case 'inflected': return 'Inflected'
+      case 'loanword': return 'Loanword'
+      case 'proper_noun': return 'Proper noun'
+      case 'typo': return 'Typo'
+      case 'spelling': return 'Spelling'
+      case 'grammar': return 'Grammar'
+      case 'phrasing': return 'Phrasing'
+      case 'register': return 'Register'
+      case 'clarity': return 'Clarity'
+      default: return category ? category.charAt(0).toUpperCase() + category.slice(1) : ''
+    }
+  }
+
+  function formatVerdictBadge(verdict: string): HoverCardBadge | null {
+    switch (verdict) {
+      case 'keep': return { label: 'Keep as-is', tone: 'success' }
+      case 'optional_alternative': return { label: 'Alternative available', tone: 'accent' }
+      case 'fix_error': return { label: 'Fix suggested', tone: 'danger' }
+      default: return null
+    }
+  }
+
+  function categoryTone(category: string): HoverCardBadge['tone'] {
+    if (category === 'typo' || category === 'spelling') return 'danger'
+    if (category === 'loanword' || category === 'phrasing') return 'accent'
+    if (category === 'register' || category === 'grammar') return 'warn'
+    return 'neutral'
+  }
+
+  function applyReviewSuggestion(suggestion: ReviewSuggestion) {
+    const span = locatePhraseSpan(body, suggestion.start, suggestion.original, suggestion.end)
+    if (span && pluginReplace(span.start, span.end, suggestion.replacement)) {
+      dhivehi.dismissSuggestion(suggestion.id)
+    }
+    dismissHover()
+  }
+
+  function applyPhraseReplacement(hintOffset: number, original: string, replacement: string) {
+    const span = locatePhraseSpan(body, hintOffset, original)
+    if (span) {
+      pluginReplace(span.start, span.end, replacement)
+    }
+    dismissHover()
   }
 
   /** The text nodes a block shows, without what plugins drew into it. */
@@ -1590,8 +1652,9 @@
   }
 
   function pointerMoved(event: PointerEvent) {
-    if (hoverInsideCard) return
-    if (!plugins.hoverProviders.length && !dhivehi.prefs.hoverLookup && !dhivehiDecorations.length) return
+    if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
+    const hasAIReview = dhivehi.reviewDocId === documentId && dhivehi.activeReviewSuggestions.length > 0
+    if (!plugins.hoverProviders.length && !dhivehi.prefs.hoverLookup && !dhivehiDecorations.length && !hasAIReview) return
     const { clientX: x, clientY: y } = event
     // A small tremor of the hand is still resting.
     if (hoverAt && Math.abs(hoverAt.x - x) < 4 && Math.abs(hoverAt.y - y) < 4) return
@@ -1610,13 +1673,130 @@
     hoverTimer = window.setTimeout(() => void showHover(element, x, y, link), 300)
   }
 
+  function buildAIExplainedHoverCard(
+    word: string,
+    offset: number,
+    projectId: string,
+    aiResult: ExplainWordResult,
+    onRecheck: () => void,
+    pinned: boolean,
+  ): HoverCardData {
+    const badges: HoverCardBadge[] = []
+    if (aiResult.category) {
+      badges.push({ label: formatCategoryLabel(aiResult.category), tone: categoryTone(aiResult.category) })
+    }
+    if (aiResult.register) {
+      badges.push({ label: aiResult.register, tone: 'neutral' })
+    }
+    const verdict = formatVerdictBadge(aiResult.verdict)
+    if (verdict) badges.push(verdict)
+    if (aiResult.cached) badges.push({ label: 'Cached', tone: 'neutral' })
+
+    const alternatives: HoverCardPhraseAlt[] = (aiResult.alternatives ?? [])
+      .filter(alt => alt.original && alt.replacement && alt.original !== alt.replacement)
+      .slice(0, 4)
+      .map(alt => ({
+        original: alt.original,
+        replacement: alt.replacement,
+        register: alt.register,
+        reason: alt.reason,
+        run: () => applyPhraseReplacement(offset, alt.original, alt.replacement),
+      }))
+
+    const saveTerm = aiResult.phrase || aiResult.word || word
+    const saveDef = [aiResult.meaningDv, aiResult.meaningEn].filter(Boolean).join(' — ')
+    const actions: HoverCardData['actions'] = [
+      {
+        label: projectId ? 'Save to Vault' : '+ Personal',
+        kind: 'primary',
+        run: async () => {
+          await dhivehi.addCustomWord(projectId ? 'vault' : 'personal', projectId, saveTerm, aiResult.meaningDv || aiResult.meaningEn, aiResult.meaningEn)
+          dismissHover()
+        },
+      },
+      {
+        label: 'Copy',
+        kind: 'secondary',
+        run: () => {
+          const clip = [saveTerm, saveDef, aiResult.note].filter(Boolean).join('\n')
+          void navigator.clipboard?.writeText(clip)
+          dismissHover()
+        },
+      },
+      {
+        label: 'Re-check',
+        kind: 'secondary',
+        run: () => onRecheck(),
+      },
+    ]
+
+    return {
+      pluginId: '__edzet_dhivehi__',
+      title: aiResult.phrase || aiResult.word || word,
+      subtitle: aiResult.root ? `← ${aiResult.root}` : undefined,
+      badges,
+      meaningDv: aiResult.meaningDv || undefined,
+      meaningEn: aiResult.meaningEn || undefined,
+      note: aiResult.note || undefined,
+      example: aiResult.example || undefined,
+      alternatives: alternatives.length ? alternatives : undefined,
+      text: '',
+      html: '',
+      pinned,
+      actions,
+    }
+  }
+
   function buildDhivehiHoverCard(
     word: string,
     offset: number,
     block: { start: number; end: number; raw: string },
     lookup: Awaited<ReturnType<typeof dhivehi.lookupWord>>,
+    cachedAI: ExplainWordResult | null,
+    sentence: string,
     projectId: string,
-  ): PlacedHoverCard | null {
+    x: number,
+    y: number,
+  ): HoverCardData | null {
+    // Priority 1: Active AI Review finding covering the hovered offset.
+    if (dhivehi.reviewDocId === documentId) {
+      const reviewHit = dhivehi.activeReviewSuggestions.find(s => {
+        const span = locatePhraseSpan(body, s.start, s.original, s.end)
+        return span ? offset >= span.start && offset <= span.end : offset >= s.start && offset <= s.end
+      })
+      if (reviewHit) {
+        return {
+          pluginId: '__edzet_dhivehi__',
+          title: 'AI Review',
+          badges: [
+            {
+              label: formatCategoryLabel(reviewHit.category) || 'Suggestion',
+              tone: reviewHit.severity === 'error' ? 'danger' : 'accent',
+            },
+          ],
+          diff: { original: reviewHit.original, replacement: reviewHit.replacement },
+          note: reviewHit.reason,
+          text: '',
+          html: '',
+          actions: [
+            {
+              label: 'Apply',
+              kind: 'primary',
+              run: () => applyReviewSuggestion(reviewHit),
+            },
+            {
+              label: 'Dismiss',
+              kind: 'secondary',
+              run: () => {
+                dhivehi.dismissSuggestion(reviewHit.id)
+                dismissHover()
+              },
+            },
+          ],
+        }
+      }
+    }
+
     const overlapping = dhivehiDecorations.filter(item =>
       item.start === item.end ? item.start === offset : offset >= item.start && offset <= item.end,
     )
@@ -1625,7 +1805,7 @@
     const hasOrthographyIssue =
       overlapping.some(d => d.severity === 'error') ||
       lookupIssues.some(i => i.severity === 'error' && i.kind !== 'unknown_word')
-    const hasAnyIssue = overlapping.length > 0 || lookupIssues.length > 0
+    const hasPunctuationIssue = overlapping.some(d => d.severity === 'info')
 
     // Determine replacement range in document source for quick fixes.
     let replaceStart = primaryDec?.start ?? -1
@@ -1649,55 +1829,88 @@
       dismissHover()
     }
 
-    // Case 1: Found in dictionary and no orthography/lint issue on this word.
-    if (lookup?.found && lookup.entries?.length && !hasAnyIssue) {
-      const entries = lookup.entries.slice(0, 3)
-      const primary = entries[0]
-      const subtitle = lookup.matchedLemma && lookup.matchedLemma !== primary.word
-        ? ` ← ${lookup.matchedLemma}`
-        : ''
-      const badgeParts = [primary.pos, primary.source].filter((p): p is string => Boolean(p))
-      const badgeHtml = badgeParts.length
-        ? `<div style="font-size:11px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap" dir="ltr">${badgeParts.map(p => `<span>${escapeHoverHtml(p)}</span>`).join(' · ')}</div>`
-        : ''
-      const sensesHtml = entries.map(entry => {
-        const parts: string[] = []
-        if (entry.defDv) parts.push(`<div dir="rtl" style="text-align:start">${escapeHoverHtml(entry.defDv)}</div>`)
-        if (entry.defEn) parts.push(`<div dir="ltr" style="color:var(--muted);text-align:start">${escapeHoverHtml(entry.defEn)}</div>`)
-        return parts.join('')
-      }).join('<hr style="border:0;border-top:1px solid var(--line);margin:4px 0">')
-
-      return {
-        pluginId: '__edzet_dhivehi__',
-        title: primary.word + subtitle,
-        text: '',
-        html: sanitizePluginHTML(badgeHtml + sensesHtml),
-        actions: [
-          {
-            label: 'Copy',
-            kind: 'secondary',
-            run: () => {
-              const clip = [primary.word, primary.defDv, primary.defEn].filter(Boolean).join('\n')
-              void navigator.clipboard?.writeText(clip)
-              dismissHover()
-            },
+    // Explicit on-demand AI explanation handler (NEVER called automatically!).
+    const triggerExplainAI = (skipCache = false) => {
+      if (!word || !containsThaana(word)) return
+      cancelHoverAI()
+      const runId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `hover-${Date.now().toString(36)}`
+      hoverAIRunId = runId
+      const target = resolveActiveAITarget()
+      const prevCard = hover?.card
+      hover = {
+        x,
+        y,
+        card: {
+          ...(prevCard ?? { pluginId: '__edzet_dhivehi__', title: word, text: '', html: '' }),
+          pinned: true,
+          busy: true,
+          busyLabel: target.label ? `Explaining with ${target.label}…` : 'Explaining with AI…',
+          error: undefined,
+          onStop: () => {
+            cancelHoverAI()
+            if (hover) {
+              hover = {
+                ...hover,
+                card: { ...hover.card, busy: false, onStop: undefined },
+              }
+            }
           },
-          {
-            label: 'Open',
-            kind: 'primary',
-            run: () => {
-              dhivehi.openLookup(primary.word)
-              workspaceLayout.open('dictionary')
-              dismissHover()
-            },
-          },
-        ],
+        },
       }
+      void dhivehi.explainWord({
+        word,
+        sentence,
+        documentTitle: title,
+        projectId,
+        harness: target.harness || undefined,
+        model: target.model || undefined,
+        effort: target.effort || undefined,
+        skipCache,
+        runId,
+      }).then(res => {
+        if (hoverAIRunId !== runId) return
+        hoverAIRunId = ''
+        hover = {
+          x,
+          y,
+          card: buildAIExplainedHoverCard(word, offset, projectId, res, () => triggerExplainAI(true), true),
+        }
+      }).catch(err => {
+        if (hoverAIRunId !== runId) return
+        hoverAIRunId = ''
+        const message = err instanceof Error ? err.message : String(err)
+        if (hover) {
+          hover = {
+            ...hover,
+            card: {
+              ...hover.card,
+              busy: false,
+              pinned: true,
+              onStop: undefined,
+              error: message,
+              actions: [
+                {
+                  label: 'Retry',
+                  kind: 'primary',
+                  run: () => triggerExplainAI(skipCache),
+                },
+                {
+                  label: 'Close',
+                  kind: 'secondary',
+                  run: () => dismissHover(),
+                },
+              ],
+            },
+          }
+        }
+      })
     }
 
-    // Case 2: Orthography issue or unknown word (when dictionary is ready).
-    if (hasAnyIssue || (lookup && lookup.dictionaryReady && !lookup.found)) {
-      const statusLabel = hasOrthographyIssue ? 'Thaana issue' : 'Not in Radheef'
+    // Case 1: Deterministic Thaana orthography error or punctuation lint issue.
+    if (hasOrthographyIssue || (hasPunctuationIssue && !lookup?.found)) {
+      const statusLabel = hasOrthographyIssue ? 'Thaana issue' : 'Punctuation hint'
       const messages = Array.from(new Set([
         ...overlapping.map(d => d.message).filter((m): m is string => Boolean(m)),
         ...lookupIssues.map(i => i.message).filter((m): m is string => Boolean(m)),
@@ -1720,7 +1933,7 @@
         }
       }
 
-      const actions: PlacedHoverCard['actions'] = []
+      const actions: HoverCardData['actions'] = []
       for (const fix of fixCandidates.slice(0, 3)) {
         actions.push({
           label: fix.label,
@@ -1729,6 +1942,11 @@
         })
       }
       if (word && containsThaana(word)) {
+        actions.push({
+          label: 'Explain with AI',
+          kind: fixCandidates.length ? 'secondary' : 'primary',
+          run: () => triggerExplainAI(false),
+        })
         actions.push({
           label: '+ Personal',
           kind: 'secondary',
@@ -1757,39 +1975,122 @@
         })
       }
 
-      const bodyHtml =
-        `<div style="font-size:11px;color:var(--muted)" dir="ltr">${escapeHoverHtml(statusLabel)}</div>` +
-        (messages.length
-          ? messages.map(m => `<div dir="auto">${escapeHoverHtml(m)}</div>`).join('')
-          : `<div dir="ltr">No matching entry found in offline dictionaries.</div>`)
-
       return {
         pluginId: '__edzet_dhivehi__',
         title: word || statusLabel,
+        badges: [{ label: statusLabel, tone: hasOrthographyIssue ? 'danger' : 'neutral' }],
+        note: messages.join('\n') || undefined,
         text: '',
-        html: sanitizePluginHTML(bodyHtml),
+        html: '',
         actions,
       }
     }
 
-    // Case 3: Radheef not installed yet and no orthography errors.
-    if (lookup && !lookup.dictionaryReady && word && containsThaana(word)) {
+    // Case 2: Found in offline Radheef / Vault / Personal dictionary.
+    if (lookup?.found && lookup.entries?.length) {
+      const entries = lookup.entries.slice(0, 3)
+      const primary = entries[0]
+      const subtitle = lookup.matchedLemma && lookup.matchedLemma !== primary.word
+        ? `← ${lookup.matchedLemma}`
+        : undefined
+      const badges: HoverCardBadge[] = []
+      if (primary.pos) badges.push({ label: primary.pos, tone: 'neutral' })
+      if (primary.source) badges.push({ label: primary.source, tone: 'neutral' })
+      if (cachedAI?.category) badges.push({ label: formatCategoryLabel(cachedAI.category), tone: categoryTone(cachedAI.category) })
+
+      const cachedAlts: HoverCardPhraseAlt[] = (cachedAI?.alternatives ?? [])
+        .filter(alt => alt.original && alt.replacement && alt.original !== alt.replacement)
+        .slice(0, 3)
+        .map(alt => ({
+          original: alt.original,
+          replacement: alt.replacement,
+          register: alt.register,
+          reason: alt.reason,
+          run: () => applyPhraseReplacement(offset, alt.original, alt.replacement),
+        }))
+
       return {
         pluginId: '__edzet_dhivehi__',
-        title: word,
-        text: 'Radheef dictionary not installed.',
+        title: primary.word,
+        subtitle,
+        badges: badges.length ? badges : undefined,
+        meaningDv: entries.map(e => e.defDv).filter(Boolean).join(' · ') || cachedAI?.meaningDv || undefined,
+        meaningEn: entries.map(e => e.defEn).filter(Boolean).join(' · ') || cachedAI?.meaningEn || undefined,
+        note: cachedAI?.note || undefined,
+        alternatives: cachedAlts.length ? cachedAlts : undefined,
+        text: '',
         html: '',
         actions: [
           {
-            label: 'Install Radheef',
+            label: cachedAI ? 'Re-check AI' : 'Explain with AI',
             kind: 'primary',
+            run: () => triggerExplainAI(Boolean(cachedAI)),
+          },
+          {
+            label: 'Copy',
+            kind: 'secondary',
             run: () => {
-              dhivehi.openTab('manage')
+              const clip = [primary.word, primary.defDv, primary.defEn].filter(Boolean).join('\n')
+              void navigator.clipboard?.writeText(clip)
+              dismissHover()
+            },
+          },
+          {
+            label: 'Open',
+            kind: 'secondary',
+            run: () => {
+              dhivehi.openLookup(primary.word)
               workspaceLayout.open('dictionary')
               dismissHover()
             },
           },
         ],
+      }
+    }
+
+    // Case 3: Not in Radheef & no orthography error -> cached AI if available, else calm neutral card.
+    if (word && containsThaana(word)) {
+      if (cachedAI) {
+        return buildAIExplainedHoverCard(word, offset, projectId, cachedAI, () => triggerExplainAI(true), false)
+      }
+      const actions: HoverCardData['actions'] = [
+        {
+          label: 'Explain with AI',
+          kind: 'primary',
+          run: () => triggerExplainAI(false),
+        },
+        {
+          label: '+ Personal',
+          kind: 'secondary',
+          run: async () => {
+            await dhivehi.addCustomWord('personal', projectId, word)
+            dismissHover()
+          },
+        },
+      ]
+      if (projectId) {
+        actions.push({
+          label: '+ Vault',
+          kind: 'secondary',
+          run: async () => {
+            await dhivehi.addCustomWord('vault', projectId, word)
+            dismissHover()
+          },
+        })
+      }
+      return {
+        pluginId: '__edzet_dhivehi__',
+        title: word,
+        badges: [
+          {
+            label: lookup?.dictionaryReady === false ? 'Offline Radheef not installed' : 'Not in Radheef',
+            tone: 'neutral',
+          },
+        ],
+        note: 'Ask AI for contextual meaning, root, and Dhivehi phrasing.',
+        text: '',
+        html: '',
+        actions,
       }
     }
 
@@ -1821,11 +2122,23 @@
     const hasDhivehiDec = dhivehiDecorations.some(item =>
       item.start === item.end ? item.start === offset : offset >= item.start && offset <= item.end,
     )
-    if ((containsThaana(word) && dhivehi.prefs.hoverLookup) || hasDhivehiDec) {
+    const hasReviewHit = dhivehi.reviewDocId === documentId && dhivehi.activeReviewSuggestions.some(s => {
+      const span = locatePhraseSpan(body, s.start, s.original, s.end)
+      return span ? offset >= span.start && offset <= span.end : offset >= s.start && offset <= s.end
+    })
+    if ((containsThaana(word) && dhivehi.prefs.hoverLookup) || hasDhivehiDec || hasReviewHit) {
       const projectId = studio.project?.id ?? ''
-      const lookup = word && containsThaana(word) ? await dhivehi.lookupWord(word, projectId) : null
+      const sentence = extractSentenceAt(body, offset)
+      const activeTarget = resolveActiveAITarget()
+      // Pure local reads ONLY (zero auto AI calls!).
+      const [lookup, cachedAI] = word && containsThaana(word)
+        ? await Promise.all([
+            dhivehi.lookupWord(word, projectId),
+            dhivehi.getCachedWord(word, sentence, activeTarget.model),
+          ])
+        : [null, null]
       if (request !== hoverRequest || composing || slip) return
-      const dhivehiCard = buildDhivehiHoverCard(word, offset, block, lookup, projectId)
+      const dhivehiCard = buildDhivehiHoverCard(word, offset, block, lookup, cachedAI, sentence, projectId, x, y)
       if (dhivehiCard) {
         hover = { card: dhivehiCard, x, y }
         return
@@ -1893,6 +2206,10 @@
   type PlacedDecoration = Decoration & { severity: Severity; id: string }
   const severityRank: Record<Severity, number> = { info: 0, warning: 1, error: 2 }
   const severityLabel: Record<Severity, string> = { info: 'Info', warning: 'Warning', error: 'Error' }
+  $effect(() => {
+    dhivehi.setActiveDocument(documentId)
+  })
+
   let dhivehiDecorations = $state.raw<Decoration[]>([])
   let dhivehiCheckSeq = 0
   $effect(() => {
@@ -1937,6 +2254,21 @@
       const severity: Severity = item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info'
       return [{ ...item, severity, id: '__edzet_dhivehi__:' + index }]
     }),
+    ...(dhivehi.reviewDocId === documentId
+      ? dhivehi.activeReviewSuggestions.flatMap(item => {
+          const span = locatePhraseSpan(body, item.start, item.original, item.end)
+          if (!span) return []
+          const severity: Severity = item.severity === 'error' ? 'error' : 'info'
+          return [{
+            start: span.start,
+            end: span.end,
+            severity,
+            message: item.reason,
+            fixes: [{ label: `${item.original} → ${item.replacement}`, text: item.replacement }],
+            id: '__edzet_dhivehi_ai__:' + item.id,
+          }]
+        })
+      : []),
   ])
   let diagnostic = $state<number | null>(null)
 
@@ -1958,6 +2290,9 @@
     if (pluginReplace(start, end, fix.text)) {
       plugins.removeDecorations(documentId, start, start + fix.text.length)
       dhivehiDecorations = dhivehiDecorations.filter(d => d.end <= start || d.start >= end)
+      if (item.id.startsWith('__edzet_dhivehi_ai__:')) {
+        dhivehi.dismissSuggestion(item.id.slice('__edzet_dhivehi_ai__:'.length))
+      }
     }
   }
 

@@ -43,10 +43,52 @@ func TestOrthographyRules(t *testing.T) {
 		}
 	})
 
-	t.Run("missing fili flagged", func(t *testing.T) {
-		issues := ScanOrthography("ދވެހި", false)
+	t.Run("modern journalism words and -ing loanwords not flagged", func(t *testing.T) {
+		for _, w := range []string{
+			"ބްލެކް",
+			"މާކެޓް",
+			"އިކޮނޮމިސްޓުން",
+			"ރިޕޯޓުގައި",
+			"ހުރި",
+			"ބޭންކް",
+			"ބޭންކިންގ",
+			"ޕްލޭނިންގ",
+			"ޕްލޭނިންގް",
+			"ޕްލޭނިނގ",
+			"މާކެޓިންގ",
+		} {
+			if issues := ScanOrthography(w, false); len(issues) != 0 {
+				t.Fatalf("unexpected issues for %q: %+v", w, issues)
+			}
+		}
+	})
+
+	t.Run("bare noon before unvoweled consonant flags the unvoweled consonant not noon", func(t *testing.T) {
+		issues := ScanOrthography("ކަނދ", false)
 		if len(issues) != 1 || issues[0].Kind != IssueMissingFili {
 			t.Fatalf("got %+v, want single missing_fili", issues)
+		}
+		if !strings.Contains(issues[0].Message, `"ދ"`) {
+			t.Fatalf("expected missing fili on ދ, got %q", issues[0].Message)
+		}
+	})
+
+	t.Run("word-final bare noon still flagged", func(t *testing.T) {
+		issues := ScanOrthography("ދިވެހިނ", false)
+		if len(issues) != 1 || issues[0].Kind != IssueMissingFili {
+			t.Fatalf("got %+v, want single missing_fili", issues)
+		}
+		if !strings.Contains(issues[0].Message, `"ނ"`) {
+			t.Fatalf("expected missing fili on word-final ނ, got %q", issues[0].Message)
+		}
+	})
+
+	t.Run("missing fili flagged", func(t *testing.T) {
+		for _, w := range []string{"ދވެހި", "ދިވހި"} {
+			issues := ScanOrthography(w, false)
+			if len(issues) != 1 || issues[0].Kind != IssueMissingFili {
+				t.Fatalf("for %q got %+v, want single missing_fili", w, issues)
+			}
 		}
 	})
 

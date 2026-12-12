@@ -13,8 +13,14 @@ export type {
     CustomWord,
     DatasetInfo,
     Entry,
+    ExplainWordRequest,
+    ExplainWordResult,
     Fix,
     Issue,
     LookupResult,
+    PhraseAlternative,
+    ReviewSuggestion,
+    ReviewTextRequest,
+    ReviewTextResult,
     Status
 } from "./models.js";

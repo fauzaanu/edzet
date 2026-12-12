@@ -267,6 +267,7 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	dhivehiMgr.SetCompleter(desktop.NewDhivehiCompleter(runner))
 	loopback.SetDhivehi(dhivehiMgr)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
