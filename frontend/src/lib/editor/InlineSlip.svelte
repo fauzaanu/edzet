@@ -23,11 +23,13 @@
 
 <script lang="ts">
   import {
-    ArrowLeftRight, ArrowRight, Check, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
+    ArrowLeftRight, ArrowRight, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
     Repeat, RotateCcw, Sparkles, SpellCheck, Square, TextCursorInput, TriangleAlert, X,
   } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
+  import { dhivehi, containsThaana } from '../stores/dhivehi.svelte'
+  import { studio } from '../stores/workspace.svelte'
   import { ai, type InlineRequest } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { imageProviders, providers, type HarnessId } from '../ai/providers'
@@ -85,6 +87,74 @@
   let failure = $state.raw<{ title: string; message: string; stale?: boolean } | null>(null)
   let previewKind = $state<'replace' | 'insert' | 'image'>('replace')
   let proposed = $state('')
+  type ReviewWarning = { word?: string; message: string; severity?: 'error' | 'warning' | 'info' }
+  let reviewWarnings = $state.raw<ReviewWarning[]>([])
+  let reviewWarningsSummary = $state('')
+  let warningsOpen = $state(false)
+  let warningCheckSeq = 0
+
+  function formatReviewSummary(issues: ReviewWarning[], orthographyCount: number, unknownCount: number, extraCount: number): string {
+    const parts: string[] = []
+    const thaanaCount = orthographyCount + extraCount
+    if (thaanaCount > 0) parts.push(`${thaanaCount} Thaana ${thaanaCount === 1 ? 'issue' : 'issues'}`)
+    if (unknownCount > 0) parts.push(`${unknownCount} unknown ${unknownCount === 1 ? 'word' : 'words'}`)
+    if (!parts.length && issues.length > 0) parts.push(`${issues.length} ${issues.length === 1 ? 'warning' : 'warnings'}`)
+    return parts.join(' · ')
+  }
+
+  $effect(() => {
+    if (!dhivehi.prefs.checkAIOutput || (mode !== 'preview' && mode !== 'review') || (mode === 'preview' && previewKind === 'image')) {
+      reviewWarnings = []
+      reviewWarningsSummary = ''
+      warningsOpen = false
+      return
+    }
+    const textToCheck = mode === 'review' && review ? resultText(review.segments, review.kept) : proposed
+    if (!textToCheck || !containsThaana(textToCheck)) {
+      reviewWarnings = []
+      reviewWarningsSummary = ''
+      warningsOpen = false
+      return
+    }
+    const seq = ++warningCheckSeq
+    const projectId = studio.project?.id ?? ''
+    const action = job?.action ?? 'ask'
+    const harness = request?.harness ?? ''
+    void (async () => {
+      const result = await dhivehi.checkText(textToCheck, projectId)
+      if (seq !== warningCheckSeq) return
+      const items: ReviewWarning[] = (result.issues ?? []).map(issue => ({
+        word: issue.word,
+        message: issue.message,
+        severity: issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'info',
+      }))
+      let extraCount = 0
+      if (hooks.hasFilter('ai:reviewWarnings')) {
+        const extra = await hooks.applyFilters('ai:reviewWarnings', [], { text: textToCheck, action, harness })
+        if (seq !== warningCheckSeq) return
+        if (Array.isArray(extra)) {
+          for (const item of extra) {
+            if (item && typeof item === 'object' && typeof (item as ReviewWarning).message === 'string') {
+              items.push({
+                word: typeof (item as ReviewWarning).word === 'string' ? (item as ReviewWarning).word : undefined,
+                message: (item as ReviewWarning).message,
+                severity: (item as ReviewWarning).severity ?? 'warning',
+              })
+              extraCount++
+            }
+          }
+        }
+      }
+      reviewWarnings = items
+      reviewWarningsSummary = formatReviewSummary(
+        items,
+        result.summary.orthographyIssues,
+        result.summary.unknownWords,
+        extraCount,
+      )
+      if (!items.length) warningsOpen = false
+    })()
+  })
   let refine = $state('')
   let request: InlineRequest | undefined
   let localAbort: AbortController | undefined
@@ -593,6 +663,9 @@
         </button>
       </div>
     {:else if mode === 'review' && review}
+      {#if reviewWarnings.length}
+        {@render warningBanner()}
+      {/if}
       {@render bar(kept + '/' + review.kept.length + ' kept')}
     {:else if mode === 'preview'}
       {#if previewKind === 'image'}
@@ -602,6 +675,9 @@
           <div class="text-measure" aria-hidden="true">{proposed + '​'}</div>
           <textarea bind:value={proposed} dir="auto" spellcheck="false" aria-label="Proposed text" disabled={applying}></textarea>
         </div>
+        {#if reviewWarnings.length}
+          {@render warningBanner()}
+        {/if}
       {/if}
       {@render bar(previewNote)}
     {:else if mode === 'none'}
@@ -629,6 +705,35 @@
     {/if}
   </div>
 </section>
+
+{#snippet warningBanner()}
+  <div class="dhivehi-warnings">
+    <button
+      type="button"
+      class="dhivehi-warn-pill"
+      aria-expanded={warningsOpen}
+      onclick={() => { warningsOpen = !warningsOpen }}
+    >
+      <TriangleAlert size={13} strokeWidth={2} />
+      <span>{reviewWarningsSummary}</span>
+      {#if warningsOpen}
+        <ChevronUp size={13} strokeWidth={2} />
+      {:else}
+        <ChevronDown size={13} strokeWidth={2} />
+      {/if}
+    </button>
+    {#if warningsOpen}
+      <ul class="dhivehi-warn-list">
+        {#each reviewWarnings as item}
+          <li>
+            {#if item.word}<strong dir="auto">{item.word}</strong>{/if}
+            <span dir="auto">{item.message}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
   /* The slip sits in the page flow under the text it works on, joined to it by
@@ -762,6 +867,61 @@
   .proposed textarea, .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
   .proposed textarea { overflow: hidden; border-radius: 7px; background: transparent; color: var(--ink); }
   .proposed textarea:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
+
+  .dhivehi-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 4px 2px 2px;
+  }
+  .dhivehi-warn-pill {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-block-size: 24px;
+    padding: 3px 9px;
+    border: 1px solid color-mix(in srgb, var(--warning, #c8891a) 35%, var(--line));
+    border-radius: var(--r-pill, 999px);
+    background: color-mix(in srgb, var(--warning, #c8891a) 10%, var(--surface));
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+  }
+  .dhivehi-warn-pill:hover {
+    background: color-mix(in srgb, var(--warning, #c8891a) 16%, var(--surface));
+  }
+  .dhivehi-warn-pill:focus-visible {
+    box-shadow: 0 0 0 2px var(--line);
+  }
+  .dhivehi-warn-list {
+    margin: 0;
+    padding: 6px 10px;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-block-size: 140px;
+    overflow-y: auto;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .dhivehi-warn-list li {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .dhivehi-warn-list strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .bar::before { animation: none; inline-size: 100%; opacity: .5; }

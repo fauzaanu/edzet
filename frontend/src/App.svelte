@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
+  import { BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
@@ -17,6 +17,7 @@
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
+  import DictionaryPanel from './lib/components/DictionaryPanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
@@ -45,12 +46,20 @@
   import { leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
 
   const RAIL_WIDTH = 40
+  layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function railLabel(id: PanelId) {
-    return id === 'outline' ? t('outlinePanel') : plugins.panels.find(panel => panel.dockId === id)?.title ?? id
+    if (id === 'outline') return t('outlinePanel')
+    if (id === 'dictionary') return t('dhivehiDictionary')
+    return plugins.panels.find(panel => panel.dockId === id)?.title ?? id
+  }
+  function railTooltip(id: PanelId) {
+    return id === 'dictionary' ? 'Radheef & Spell Check' : railLabel(id)
   }
   function railIcon(id: PanelId) {
-    return id === 'outline' ? ListTree : resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
+    if (id === 'outline') return ListTree
+    if (id === 'dictionary') return BookOpen
+    return resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
   }
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
@@ -606,6 +615,11 @@
       if (!event.repeat) toggleStudio('benchmark')
       return
     }
+    if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'd' || event.code === 'KeyD')) {
+      event.preventDefault()
+      if (!event.repeat) layout.selectRight('dictionary')
+      return
+    }
     if (event.key.toLowerCase() === 'l' && (event.metaKey || event.ctrlKey) && !event.shiftKey &&
         !event.altKey && !event.isComposing && !panel) {
       event.preventDefault()
@@ -857,7 +871,7 @@
         </button>
         {#each railPanels as item (item.id)}
           {@const Icon = railIcon(item.id)}
-          <button type="button" class="rail-button" title={railLabel(item.id)} aria-label={railLabel(item.id)}
+          <button type="button" class="rail-button" title={railTooltip(item.id)} aria-label={railLabel(item.id)}
             aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
             <Icon size={17} strokeWidth={1.75} />
           </button>
@@ -869,6 +883,8 @@
   {#snippet rightView()}
     {#if rightPanel?.id === 'outline'}
       <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+    {:else if rightPanel?.id === 'dictionary'}
+      <DictionaryPanel />
     {:else if rightPluginPanel}
       {#key rightPluginPanel}<PluginPanel panel={rightPluginPanel} />{/key}
     {/if}
@@ -880,7 +896,7 @@
   <ContextMenu />
 
   <PluginModalHost />
-  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} onopenbenchmark={() => toggleStudio('benchmark')} />
+  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} onopenbenchmark={() => toggleStudio('benchmark')} onopendictionary={() => layout.open('dictionary')} />
 
   {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
     <PageStyles open initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}

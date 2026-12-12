@@ -6,13 +6,22 @@
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
-  let { open, onclose, onopenbenchmark }: { open: boolean; onclose: () => void; onopenbenchmark?: () => void } = $props()
+  let { open, onclose, onopenbenchmark, onopendictionary }: {
+    open: boolean
+    onclose: () => void
+    onopenbenchmark?: () => void
+    onopendictionary?: () => void
+  } = $props()
 
   /** Edzet's own commands, listed before plugin commands. */
   type CoreCommand = { key: string; name: string; description: string; chord: string; run: () => void }
-  const core = $derived<CoreCommand[]>(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
-    description: 'Compare AI models on Dhivehi tasks (dv-bench)', chord: 'Mod+Shift+B', run: onopenbenchmark }] : [])
-  const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' benchmark', query) >= 0) : [])
+  const core = $derived<CoreCommand[]>([
+    ...(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
+      description: 'Compare AI models on Dhivehi tasks (dv-bench)', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
+    ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
+      description: 'Search Radheef, check Thaana issues, and manage offline packs', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
+  ])
+  const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' benchmark dictionary radheef', query) >= 0) : [])
 
   let query = $state('')
   let active = $state(0)

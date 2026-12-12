@@ -202,8 +202,15 @@ export interface HoverContext {
   coords: { x: number; y: number }
 }
 
+/** An interactive action button shown at the bottom of a hover card. */
+export interface HoverCardAction {
+  label: string
+  kind?: 'primary' | 'secondary'
+  run: () => void | Promise<void>
+}
+
 /** What a hover shows. HTML is sanitized. Give html, or a title and text. */
-export interface HoverCard { title?: string; text?: string; html?: string }
+export interface HoverCard { title?: string; text?: string; html?: string; actions?: HoverCardAction[] }
 
 /** Shows a card when the pointer rests on rendered text for a moment. */
 export interface HoverProvider {

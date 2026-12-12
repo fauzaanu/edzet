@@ -10,6 +10,7 @@ Write in Dhivehi (Thaana).
 - Give Thaana line height 1.75–2.0.
 - Wrap English references, numbers with slashes and email addresses as `[…]{dir=ltr}`.
 - Number lists with `{list=thaana}` or `{list=arabic-indic}` when asked.
+- Verify Dhivehi vocabulary, inflections, and Thaana orthography with `edzet_lookup_dhivehi`, `edzet_search_dhivehi_dictionary`, and `edzet_check_dhivehi`.
 
 ```markdown
 {align=start}

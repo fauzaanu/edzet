@@ -31,7 +31,7 @@
   import { resolve } from '../docmodel/resolve'
   import { parse } from '../docmodel/parse'
   import { showInTopLayer, type CaretAnchor } from './slash'
-  import { alignSourceToText, diffEdit, locateInNodes, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
+  import { alignSourceToText, diffEdit, locateInNodes, remapRanges, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
   import PluginSuggester from './PluginSuggester.svelte'
   import PluginHoverCard from './PluginHoverCard.svelte'
   import { editorBridge, type EditorBlock, type EditorSelection } from '../plugins/editorBridge'
@@ -41,6 +41,10 @@
   import { plugins, type PlacedFold, type PlacedGutterMarker, type PlacedHoverCard, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
   import { blockKey as aiBlockKey } from '../ai/presence'
+  import { dhivehi, containsThaana } from '../stores/dhivehi.svelte'
+  import { studio } from '../stores/workspace.svelte'
+  import { layout as workspaceLayout } from '../stores/layout.svelte'
+  import { sanitizePluginHTML } from '../plugins/sanitize'
 
   let { documentId, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
@@ -297,11 +301,12 @@
     oninput(text)
   }
 
-  // Plugin decorations keep to their words across every edit, until the
-  // plugin that made them computes them again.
+  // Plugin and Dhivehi decorations keep to their words across every edit, until
+  // recomputed.
   function moveDecorations(before: string, after: string) {
-    if (!plugins.decorations.length) return
-    plugins.remapDecorations(documentId, diffEdit(before.replace(/\r\n?/g, '\n'), after.replace(/\r\n?/g, '\n')))
+    const edit = diffEdit(before.replace(/\r\n?/g, '\n'), after.replace(/\r\n?/g, '\n'))
+    if (plugins.decorations.length) plugins.remapDecorations(documentId, edit)
+    if (dhivehiDecorations.length) dhivehiDecorations = remapRanges(dhivehiDecorations, edit)
   }
 
   /** Writes a new source into the fenced block a plugin draws. */
@@ -1544,13 +1549,28 @@
   let hoverTimer = 0
   let hoverRequest = 0
   let hoverAt: { x: number; y: number } | null = null
+  let hoverInsideCard = false
+  let hoverLeaveTimer = 0
   const hoverId = 'plugin-hover-' + Math.random().toString(36).slice(2, 8)
 
   function dismissHover() {
     clearTimeout(hoverTimer)
+    clearTimeout(hoverLeaveTimer)
+    hoverInsideCard = false
     hoverRequest++
     hoverAt = null
     if (hover) hover = null
+  }
+
+  function scheduleHoverDismiss(delay = 140) {
+    clearTimeout(hoverLeaveTimer)
+    hoverLeaveTimer = window.setTimeout(() => {
+      if (!hoverInsideCard) dismissHover()
+    }, delay)
+  }
+
+  function escapeHoverHtml(text: string): string {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   }
 
   /** The text nodes a block shows, without what plugins drew into it. */
@@ -1570,10 +1590,17 @@
   }
 
   function pointerMoved(event: PointerEvent) {
-    if (!plugins.hoverProviders.length) return
+    if (hoverInsideCard) return
+    if (!plugins.hoverProviders.length && !dhivehi.prefs.hoverLookup && !dhivehiDecorations.length) return
     const { clientX: x, clientY: y } = event
     // A small tremor of the hand is still resting.
     if (hoverAt && Math.abs(hoverAt.x - x) < 4 && Math.abs(hoverAt.y - y) < 4) return
+    // Keep interactive hover cards open briefly while the pointer glides toward them.
+    if (hover?.card.actions?.length && hoverAt && Math.hypot(x - hoverAt.x, y - hoverAt.y) < 180) {
+      clearTimeout(hoverTimer)
+      scheduleHoverDismiss(220)
+      return
+    }
     dismissHover()
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>('.writing-preview[data-block-start]') : null
     if (!element || event.buttons || slip || composing || element.closest('.writing-target') ||
@@ -1581,6 +1608,192 @@
     hoverAt = { x, y }
     const link = (event.target as Element).closest('a')?.getAttribute('href') ?? undefined
     hoverTimer = window.setTimeout(() => void showHover(element, x, y, link), 300)
+  }
+
+  function buildDhivehiHoverCard(
+    word: string,
+    offset: number,
+    block: { start: number; end: number; raw: string },
+    lookup: Awaited<ReturnType<typeof dhivehi.lookupWord>>,
+    projectId: string,
+  ): PlacedHoverCard | null {
+    const overlapping = dhivehiDecorations.filter(item =>
+      item.start === item.end ? item.start === offset : offset >= item.start && offset <= item.end,
+    )
+    const primaryDec = overlapping[0]
+    const lookupIssues = lookup?.issues ?? []
+    const hasOrthographyIssue =
+      overlapping.some(d => d.severity === 'error') ||
+      lookupIssues.some(i => i.severity === 'error' && i.kind !== 'unknown_word')
+    const hasAnyIssue = overlapping.length > 0 || lookupIssues.length > 0
+
+    // Determine replacement range in document source for quick fixes.
+    let replaceStart = primaryDec?.start ?? -1
+    let replaceEnd = primaryDec?.end ?? -1
+    if (replaceStart < 0 && word) {
+      const localOffset = Math.max(0, offset - block.start)
+      const searchFrom = Math.max(0, localOffset - word.length)
+      const idx = block.raw.indexOf(word, searchFrom)
+      if (idx >= 0 && idx <= localOffset + word.length) {
+        replaceStart = block.start + idx
+        replaceEnd = replaceStart + word.length
+      }
+    }
+
+    const applyWordFix = (nextText: string) => {
+      if (replaceStart >= 0 && replaceEnd >= replaceStart && replaceEnd <= body.length) {
+        if (pluginReplace(replaceStart, replaceEnd, nextText)) {
+          dhivehiDecorations = dhivehiDecorations.filter(d => d.end <= replaceStart || d.start >= replaceEnd)
+        }
+      }
+      dismissHover()
+    }
+
+    // Case 1: Found in dictionary and no orthography/lint issue on this word.
+    if (lookup?.found && lookup.entries?.length && !hasAnyIssue) {
+      const entries = lookup.entries.slice(0, 3)
+      const primary = entries[0]
+      const subtitle = lookup.matchedLemma && lookup.matchedLemma !== primary.word
+        ? ` ← ${lookup.matchedLemma}`
+        : ''
+      const badgeParts = [primary.pos, primary.source].filter((p): p is string => Boolean(p))
+      const badgeHtml = badgeParts.length
+        ? `<div style="font-size:11px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap" dir="ltr">${badgeParts.map(p => `<span>${escapeHoverHtml(p)}</span>`).join(' · ')}</div>`
+        : ''
+      const sensesHtml = entries.map(entry => {
+        const parts: string[] = []
+        if (entry.defDv) parts.push(`<div dir="rtl" style="text-align:start">${escapeHoverHtml(entry.defDv)}</div>`)
+        if (entry.defEn) parts.push(`<div dir="ltr" style="color:var(--muted);text-align:start">${escapeHoverHtml(entry.defEn)}</div>`)
+        return parts.join('')
+      }).join('<hr style="border:0;border-top:1px solid var(--line);margin:4px 0">')
+
+      return {
+        pluginId: '__edzet_dhivehi__',
+        title: primary.word + subtitle,
+        text: '',
+        html: sanitizePluginHTML(badgeHtml + sensesHtml),
+        actions: [
+          {
+            label: 'Copy',
+            kind: 'secondary',
+            run: () => {
+              const clip = [primary.word, primary.defDv, primary.defEn].filter(Boolean).join('\n')
+              void navigator.clipboard?.writeText(clip)
+              dismissHover()
+            },
+          },
+          {
+            label: 'Open',
+            kind: 'primary',
+            run: () => {
+              dhivehi.openLookup(primary.word)
+              workspaceLayout.open('dictionary')
+              dismissHover()
+            },
+          },
+        ],
+      }
+    }
+
+    // Case 2: Orthography issue or unknown word (when dictionary is ready).
+    if (hasAnyIssue || (lookup && lookup.dictionaryReady && !lookup.found)) {
+      const statusLabel = hasOrthographyIssue ? 'Thaana issue' : 'Not in Radheef'
+      const messages = Array.from(new Set([
+        ...overlapping.map(d => d.message).filter((m): m is string => Boolean(m)),
+        ...lookupIssues.map(i => i.message).filter((m): m is string => Boolean(m)),
+      ])).slice(0, 3)
+
+      const fixCandidates: Array<{ label: string; text: string }> = []
+      const seenFix = new Set<string>()
+      for (const dec of overlapping) {
+        for (const f of dec.fixes ?? []) {
+          if (f.label && !seenFix.has(f.text)) {
+            seenFix.add(f.text)
+            fixCandidates.push({ label: f.label, text: f.text })
+          }
+        }
+      }
+      for (const sug of lookup?.suggestions ?? []) {
+        if (sug && !seenFix.has(sug)) {
+          seenFix.add(sug)
+          fixCandidates.push({ label: sug, text: sug })
+        }
+      }
+
+      const actions: PlacedHoverCard['actions'] = []
+      for (const fix of fixCandidates.slice(0, 3)) {
+        actions.push({
+          label: fix.label,
+          kind: 'primary',
+          run: () => applyWordFix(fix.text),
+        })
+      }
+      if (word && containsThaana(word)) {
+        actions.push({
+          label: '+ Personal',
+          kind: 'secondary',
+          run: async () => {
+            await dhivehi.addCustomWord('personal', projectId, word)
+            dismissHover()
+          },
+        })
+        if (projectId) {
+          actions.push({
+            label: '+ Vault',
+            kind: 'secondary',
+            run: async () => {
+              await dhivehi.addCustomWord('vault', projectId, word)
+              dismissHover()
+            },
+          })
+        }
+        actions.push({
+          label: 'Ignore',
+          kind: 'secondary',
+          run: () => {
+            dhivehi.ignoreWord(word)
+            dismissHover()
+          },
+        })
+      }
+
+      const bodyHtml =
+        `<div style="font-size:11px;color:var(--muted)" dir="ltr">${escapeHoverHtml(statusLabel)}</div>` +
+        (messages.length
+          ? messages.map(m => `<div dir="auto">${escapeHoverHtml(m)}</div>`).join('')
+          : `<div dir="ltr">No matching entry found in offline dictionaries.</div>`)
+
+      return {
+        pluginId: '__edzet_dhivehi__',
+        title: word || statusLabel,
+        text: '',
+        html: sanitizePluginHTML(bodyHtml),
+        actions,
+      }
+    }
+
+    // Case 3: Radheef not installed yet and no orthography errors.
+    if (lookup && !lookup.dictionaryReady && word && containsThaana(word)) {
+      return {
+        pluginId: '__edzet_dhivehi__',
+        title: word,
+        text: 'Radheef dictionary not installed.',
+        html: '',
+        actions: [
+          {
+            label: 'Install Radheef',
+            kind: 'primary',
+            run: () => {
+              dhivehi.openTab('manage')
+              workspaceLayout.open('dictionary')
+              dismissHover()
+            },
+          },
+        ],
+      }
+    }
+
+    return null
   }
 
   async function showHover(element: HTMLElement, x: number, y: number, linkTarget?: string) {
@@ -1605,6 +1818,20 @@
       word = node.data.slice(from, to)
     }
     const request = ++hoverRequest
+    const hasDhivehiDec = dhivehiDecorations.some(item =>
+      item.start === item.end ? item.start === offset : offset >= item.start && offset <= item.end,
+    )
+    if ((containsThaana(word) && dhivehi.prefs.hoverLookup) || hasDhivehiDec) {
+      const projectId = studio.project?.id ?? ''
+      const lookup = word && containsThaana(word) ? await dhivehi.lookupWord(word, projectId) : null
+      if (request !== hoverRequest || composing || slip) return
+      const dhivehiCard = buildDhivehiHoverCard(word, offset, block, lookup, projectId)
+      if (dhivehiCard) {
+        hover = { card: dhivehiCard, x, y }
+        return
+      }
+    }
+    if (!plugins.hoverProviders.length) return
     const card = await plugins.provideHover({ documentId, offset, word, linkTarget, coords: { x, y } })
     if (request === hoverRequest && card && !composing && !slip) hover = { card, x, y }
   }
@@ -1666,12 +1893,51 @@
   type PlacedDecoration = Decoration & { severity: Severity; id: string }
   const severityRank: Record<Severity, number> = { info: 0, warning: 1, error: 2 }
   const severityLabel: Record<Severity, string> = { info: 'Info', warning: 'Warning', error: 'Error' }
-  let decorations = $derived(plugins.decorations.filter(entry => entry.documentId === documentId).flatMap(entry =>
-    entry.decorations.flatMap((item, index) => {
+  let dhivehiDecorations = $state.raw<Decoration[]>([])
+  let dhivehiCheckSeq = 0
+  $effect(() => {
+    const currentBody = body
+    const currentDoc = documentId
+    const projectId = studio.project?.id ?? ''
+    const rev = dhivehi.revision
+    const wantCheck = dhivehi.prefs.lintOrthography || dhivehi.prefs.highlightUnknownWords || dhivehi.prefs.checkPunctuation
+    void rev
+    if (disabled || !currentBody || !wantCheck || !containsThaana(currentBody)) {
+      dhivehiDecorations = []
+      if (!currentBody || !wantCheck || !containsThaana(currentBody)) dhivehi.clearDocumentIssues()
+      return
+    }
+    if (composing || slip) return
+    const timer = setTimeout(() => {
+      if (composing || slip) return
+      const seq = ++dhivehiCheckSeq
+      void dhivehi.checkDocument(currentBody, projectId).then(res => {
+        if (seq !== dhivehiCheckSeq || documentId !== currentDoc || body !== currentBody) return
+        dhivehiDecorations = (res.issues ?? []).map(issue => ({
+          start: issue.start,
+          end: issue.end,
+          severity: issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'info',
+          message: issue.message,
+          fixes: issue.fixes?.map(f => ({ label: f.label, text: f.text })) ?? [],
+        }))
+      })
+    }, 250)
+    return () => clearTimeout(timer)
+  })
+
+  let decorations = $derived([
+    ...plugins.decorations.filter(entry => entry.documentId === documentId).flatMap(entry =>
+      entry.decorations.flatMap((item, index) => {
+        if (!item || !Number.isInteger(item.start) || !Number.isInteger(item.end) || item.start < 0 || item.end < item.start) return []
+        const severity: Severity = item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info'
+        return [{ ...item, severity, id: entry.key + ':' + index }]
+      })),
+    ...dhivehiDecorations.flatMap((item, index) => {
       if (!item || !Number.isInteger(item.start) || !Number.isInteger(item.end) || item.start < 0 || item.end < item.start) return []
       const severity: Severity = item.severity === 'error' || item.severity === 'warning' ? item.severity : 'info'
-      return [{ ...item, severity, id: entry.key + ':' + index }]
-    })))
+      return [{ ...item, severity, id: '__edzet_dhivehi__:' + index }]
+    }),
+  ])
   let diagnostic = $state<number | null>(null)
 
   function blockDecorations(block: BlockRange): PlacedDecoration[] {
@@ -1688,8 +1954,11 @@
     diagnostic = null
     if (typeof fix?.text !== 'string' || item.end > body.length) return
     const { start, end } = item
-    // The fixed words lose their note at once; the plugin decides the rest when it checks again.
-    if (pluginReplace(start, end, fix.text)) plugins.removeDecorations(documentId, start, start + fix.text.length)
+    // The fixed words lose their note at once; the plugin or Dhivehi linter decides the rest when it checks again.
+    if (pluginReplace(start, end, fix.text)) {
+      plugins.removeDecorations(documentId, start, start + fix.text.length)
+      dhivehiDecorations = dhivehiDecorations.filter(d => d.end <= start || d.start >= end)
+    }
   }
 
   function closeDiagnostic(event: Event) {
@@ -1778,7 +2047,10 @@
 </script>
 
 <svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event); dismissHover() }}
-  onpointerdown={event => { closeDiagnostic(event); dismissHover() }} />
+  onpointerdown={event => {
+    closeDiagnostic(event)
+    if (!(event.target instanceof Element && event.target.closest('.plugin-hover-card'))) dismissHover()
+  }} />
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={event => { actionsShortcut(event); documentShortcut(event) }} />
 
 
@@ -2029,7 +2301,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
 <div class="writing-body" class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
   lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
-  onpointermove={pointerMoved} onpointerleave={dismissHover} aria-describedby={hintId}>
+  onpointermove={pointerMoved} onpointerleave={() => scheduleHoverDismiss()} aria-describedby={hintId}>
   {#if richPage}
     {#each richPage.tree as node, index (index)}
       <BlockView {node} parsed={richPage} unit={richUnit} empty={emptyWrapper} />
@@ -2066,7 +2338,16 @@
   onUpdateStyle={name => saveStyle(name, false)} onCreateStyle={name => saveStyle(name, true)}
   onClose={() => { format = null }} />
 
-{#if hover}<PluginHoverCard id={hoverId} card={hover.card} x={hover.x} y={hover.y} />{/if}
+{#if hover}
+  <PluginHoverCard
+    id={hoverId}
+    card={hover.card}
+    x={hover.x}
+    y={hover.y}
+    onpointerenter={() => { hoverInsideCard = true; clearTimeout(hoverLeaveTimer) }}
+    onpointerleave={() => { hoverInsideCard = false; scheduleHoverDismiss() }}
+  />
+{/if}
 
 {#if mediaError}<p class="error" role="alert">{t(mediaError)}</p>{/if}
 

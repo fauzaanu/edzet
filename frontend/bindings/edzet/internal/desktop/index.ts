@@ -4,6 +4,7 @@
 import * as AIService from "./aiservice.js";
 import * as BenchmarkService from "./benchmarkservice.js";
 import * as ChatService from "./chatservice.js";
+import * as DhivehiService from "./dhivehiservice.js";
 import * as ExportService from "./exportservice.js";
 import * as LibraryService from "./libraryservice.js";
 import * as PluginHostService from "./pluginhostservice.js";
@@ -18,6 +19,7 @@ export {
     AIService,
     BenchmarkService,
     ChatService,
+    DhivehiService,
     ExportService,
     LibraryService,
     PluginHostService,

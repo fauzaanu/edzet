@@ -10,6 +10,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/dhivehi"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
@@ -50,6 +51,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "updates", Description: "Edzet version and available releases (read-only)"},
 	{Name: "attachments", Description: "run-scoped chat attachments"},
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
+	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
 }
 
 type toolEntry struct {
@@ -75,6 +77,7 @@ type toolCatalog struct {
 	runtimeMode string
 	workspace   *app.Workspace
 	plugins     *plugins.Manager
+	dhivehi     *dhivehi.Manager
 	entries     []*toolEntry
 	byName      map[string]*toolEntry
 	writeNames  map[string]bool
@@ -126,8 +129,14 @@ func buildCatalog(workspace *app.Workspace, exports *app.Exports, manager *plugi
 // buildCatalogFor also registers the sub-agent tools when the process has a
 // sub-agent runtime. Each run still sees them only through its own grant.
 func buildCatalogFor(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents) *toolCatalog {
+	return buildCatalogWithDhivehi(workspace, exports, manager, skillsManager, files, readOnly, subagents, nil)
+}
+
+func buildCatalogWithDhivehi(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager) *toolCatalog {
 	cat := newToolCatalog(readOnly, workspace, manager)
+	cat.dhivehi = dhivehiMgr
 	registerTools(cat, workspace, exports, manager, skillsManager)
+	registerDhivehiTools(cat)
 	registerAttachments(cat, files)
 	registerDelegationTools(cat, subagents)
 	return cat
@@ -141,6 +150,11 @@ func NewServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 // NewServerWithMode constructs a read-write MCP server in the requested mode.
 func NewServerWithMode(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, mode CatalogMode) *sdk.Server {
 	return newServer(workspace, exports, manager, skillsManager, nil, false, mode)
+}
+
+func newServerWithDhivehi(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, dhivehiMgr *dhivehi.Manager, mode CatalogMode) *sdk.Server {
+	cat := buildCatalogWithDhivehi(workspace, exports, manager, skillsManager, nil, false, nil, dhivehiMgr)
+	return serverFromCatalog(cat, mode)
 }
 
 func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, mode CatalogMode) *sdk.Server {
@@ -197,8 +211,10 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 
 func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
-	// reads change no document.
-	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" || strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
+	// reads change no document. Dhivehi lookup/check are pure reads.
+	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
+		name == "lookup_dhivehi" || name == "check_dhivehi" ||
+		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
 }
 
 func domainError(err error) error {

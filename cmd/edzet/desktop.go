@@ -23,6 +23,7 @@ import (
 	"edzet/internal/benchmark"
 	"edzet/internal/chat"
 	"edzet/internal/desktop"
+	"edzet/internal/dhivehi"
 	"edzet/internal/export"
 	"edzet/internal/mcp"
 	"edzet/internal/model"
@@ -51,6 +52,7 @@ func init() {
 	application.RegisterEvent[skills.ChangedEvent](skills.Changed)
 	application.RegisterEvent[updater.Progress](updater.ProgressEvent)
 	application.RegisterEvent[benchmark.ProgressEvent](benchmark.ProgressEventName)
+	application.RegisterEvent[dhivehi.ProgressEvent](dhivehi.ProgressEventName)
 	application.RegisterEvent[chat.Changed](chat.ChangedEvent)
 	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
 }
@@ -254,6 +256,18 @@ func runDesktop() error {
 			desktopApp.Event.Emit(benchmark.ProgressEventName, event)
 		}
 	})
+	dhivehiMgr, err := dhivehi.NewManager(dir, func(event dhivehi.ProgressEvent) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(dhivehi.ProgressEventName, event)
+		}
+	})
+	if err != nil {
+		_ = loopback.Close()
+		_ = workspace.Close()
+		_ = lease.Close()
+		return err
+	}
+	loopback.SetDhivehi(dhivehiMgr)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
@@ -263,6 +277,7 @@ func runDesktop() error {
 		stopWatching()
 		<-watchDone
 		benchManager.Close()
+		_ = dhivehiMgr.Close()
 		runner.Close()
 		_ = loopback.Close()
 		_ = workspace.Close()
@@ -302,6 +317,10 @@ func runDesktop() error {
 			application.NewService(desktop.NewBenchmarkService(coreGate, benchManager, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Images", "*.png;*.jpg;*.jpeg;*.webp").AttachToWindow(window).PromptForSingleSelection()
+			})),
+			application.NewService(desktop.NewDhivehiService(coreGate, dhivehiMgr, func() (string, error) {
+				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+					AddFilter("Dictionary packs", "*.json;*.csv;*.xml").AttachToWindow(window).PromptForSingleSelection()
 			})),
 			application.NewService(desktop.NewWritingService(coreGate, domain)),
 			application.NewService(desktop.NewLibraryService(coreGate, domain)),

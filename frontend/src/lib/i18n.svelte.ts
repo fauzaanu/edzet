@@ -14,6 +14,7 @@ const messages = {
   benchmarkTitle: "Benchmark",
   benchmarkOpenTitle: "Run Dhivehi benchmarks (FENVARU, Writing Arena) across your models (Cmd/Ctrl+Shift+B)",
   outlinePanel: "Outline",
+  dhivehiDictionary: "Dhivehi Dictionary",
   dockLeft: "Move left",
   dockRight: "Move right",
   closePanel: "Close panel",

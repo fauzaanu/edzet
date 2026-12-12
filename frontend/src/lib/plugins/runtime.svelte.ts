@@ -35,7 +35,7 @@ import { notifyProvidersSynced } from '../ai/providers'
 import { Events } from '@wailsio/runtime'
 import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
 import type {
-  BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,
+  BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverCardAction, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,
   Keymap, KeymapContext, Suggester, SuggesterContext, SuggesterMatch, SuggestionItem,
   AIProviderDefinition, AIToolDefinition, BlockRenderer, DataEntry, DataScope, DownloadToDataOptions, DownloadToDataResult, ChatCommandDefinition, ChatMessageInfo, ConfirmOptions, ContextMenuContext, ContextMenuItem,
   ContextMenuTarget, ContextProviderDefinition, CoreStatusSlot, Decoration, Dispose, DocumentKindDefinition, DocumentViewDefinition,
@@ -118,7 +118,13 @@ export interface PlacedGutterMarker {
 /** A fold range of a fold provider, snapped to the blocks it covers. */
 export interface PlacedFold { key: string; pluginId: string; headStart: number; end: number; label: string }
 /** A hover card ready to show: its HTML is already sanitized. */
-export interface PlacedHoverCard { pluginId: string; title: string; text: string; html: string }
+export interface PlacedHoverCard {
+  pluginId: string
+  title: string
+  text: string
+  html: string
+  actions?: HoverCardAction[]
+}
 /** What a live block is mounted with. */
 export interface BlockMountParams {
   language: string
@@ -1627,9 +1633,21 @@ class PluginRuntime {
       try {
         const card = await withTimeout(entry.provideHover(context), 3000, 'The hover provider')
         if (!card || typeof card !== 'object') continue
-        const placed = { pluginId: entry.pluginId, title: optionalText(card.title, 120), text: optionalText(card.text, 2000),
-          html: typeof card.html === 'string' ? sanitizePluginHTML(card.html.slice(0, 20000)) : '' }
-        if (placed.title || placed.text || placed.html) return placed
+        const actions = Array.isArray(card.actions)
+          ? card.actions
+              .filter(a => a && typeof a.label === 'string' && typeof a.run === 'function')
+              .slice(0, 6)
+              .map(a => ({ label: optionalText(a.label, 32), kind: a.kind === 'primary' ? 'primary' as const : 'secondary' as const, run: a.run }))
+              .filter(a => a.label)
+          : undefined
+        const placed: PlacedHoverCard = {
+          pluginId: entry.pluginId,
+          title: optionalText(card.title, 120),
+          text: optionalText(card.text, 2000),
+          html: typeof card.html === 'string' ? sanitizePluginHTML(card.html.slice(0, 20000)) : '',
+          ...(actions?.length ? { actions } : {}),
+        }
+        if (placed.title || placed.text || placed.html || placed.actions?.length) return placed
       } catch (cause) {
         this.log(entry.pluginId, 'error', 'hover', message(cause))
       }

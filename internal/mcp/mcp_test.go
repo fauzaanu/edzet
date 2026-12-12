@@ -189,7 +189,8 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill
- get_update_status check_updates`
+ get_update_status check_updates
+ lookup_dhivehi search_dhivehi_dictionary check_dhivehi`
 	for _, removed := range []string{"create_project", "delete_project", "get_letter", "update_outline", "list_sections",
 		"create_glossary_entry", "list_styles", "get_style", "create_style", "update_style", "delete_style", "list_references", "create_content_type", "reorder_sections"} {
 		if _, ok := actual["edzet_"+removed]; ok {

@@ -12,6 +12,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/dhivehi"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -60,6 +61,7 @@ type Loopback struct {
 	// subagents is the sub-agent runtime behind the delegation tools. See
 	// SetSubagents.
 	subagents *app.Subagents
+	dhivehi   *dhivehi.Manager
 	root      *modeHandlers
 	// rootCatalog serves the owner token. rootPluginRev tracks
 	// plugins.ToolsRevision() so any plugin enable/disable/reload/remove/tool
@@ -94,7 +96,7 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 // needs its own, for edzet_read_attachment.
 func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
 	if len(files) != 0 {
-		cat := buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents)
+		cat := buildCatalogWithDhivehi(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi)
 		cat.runtimeMode = RuntimeDesktop
 		return cat
 	}
@@ -102,11 +104,24 @@ func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatal
 		return l.rootCatalog
 	}
 	l.readOnlyOnce.Do(func() {
-		cat := buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents)
+		cat := buildCatalogWithDhivehi(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents, l.dhivehi)
 		cat.runtimeMode = RuntimeDesktop
 		l.readOnlyCatalog = cat
 	})
 	return l.readOnlyCatalog
+}
+
+// SetDhivehi attaches the Dhivehi dictionary and orthography manager to the
+// loopback MCP server. Call at startup before any run is granted.
+func (l *Loopback) SetDhivehi(mgr *dhivehi.Manager) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dhivehi = mgr
+	l.rootCatalog = buildCatalogWithDhivehi(l.workspace, l.exports, l.plugins, l.skills, nil, false, l.subagents, mgr)
+	l.rootCatalog.runtimeMode = RuntimeDesktop
+	l.root = newModeHandlers(l.rootCatalog, nil)
+	l.readOnlyOnce = sync.Once{}
+	l.readOnlyCatalog = nil
 }
 
 // SetSubagents gives the server the sub-agent runtime, which is built after
@@ -117,7 +132,7 @@ func (l *Loopback) SetSubagents(subagents *app.Subagents) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.subagents = subagents
-	l.rootCatalog = buildCatalogFor(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents)
+	l.rootCatalog = buildCatalogWithDhivehi(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents, l.dhivehi)
 	l.rootCatalog.runtimeMode = RuntimeDesktop
 	l.root = newModeHandlers(l.rootCatalog, nil)
 }

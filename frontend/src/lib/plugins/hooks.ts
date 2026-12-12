@@ -30,7 +30,7 @@ export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
   'app:ready', 'vault:open', 'vault:close', 'document:beforeOpen', 'document:open', 'document:change', 'document:close',
   'document:create', 'document:delete', 'document:beforeSave', 'document:afterSave', 'selection:change', 'editor:paste',
   'editor:drop', 'markdown:beforeRender', 'markdown:afterRender', 'html:css', 'html:head', 'export:before', 'export:after',
-  'media:beforeImport', 'media:afterImport', 'theme:change', 'ai:prompt', 'ai:response', 'ai:runStart', 'ai:toolCall',
+  'media:beforeImport', 'media:afterImport', 'theme:change', 'ai:prompt', 'ai:response', 'ai:reviewWarnings', 'ai:runStart', 'ai:toolCall',
   'ai:chatResponse', 'ai:runEnd',
   // Fired from the typed changes of workspace:changed, for any document of the open vault, open or not.
   'document:update', 'document:rename', 'document:move', 'document:metaChange', 'folder:change', 'media:change',

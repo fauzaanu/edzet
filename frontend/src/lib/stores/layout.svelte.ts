@@ -1,4 +1,4 @@
-export const panelIds = ['files', 'outline'] as const
+export const panelIds = ['files', 'outline', 'dictionary'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
@@ -6,13 +6,14 @@ export type PanelId = BuiltinPanelId | PluginPanelId
 export type DockSide = 'left' | 'right'
 type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
 
-export const panelLabels = { files: 'files', outline: 'outlinePanel' } as const
+export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary' } as const
 export const minPanelWidth = 200
 export const maxPanelWidth = 480
 
 const defaults: readonly Dock[] = [
   { id: 'files', side: 'left', width: 244, visible: true },
   { id: 'outline', side: 'right', width: 224, visible: false },
+  { id: 'dictionary', side: 'right', width: 296, visible: false },
 ]
 const key = 'edzet.workspace-layout'
 const comfortableKey = 'edzet.comfortable-width'
@@ -35,7 +36,7 @@ function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
 
     const panels: Dock[] = []
     for (const item of stored.active) {
-      const builtin = item?.id === 'files' || item?.id === 'outline'
+      const builtin = item?.id === 'files' || item?.id === 'outline' || item?.id === 'dictionary'
       if (!builtin && !isPluginPanel(item?.id)) continue
       if ((item.side !== 'left' && item.side !== 'right') || typeof item.visible !== 'boolean' ||
           !Number.isFinite(item.width) || panels.some(panel => panel.id === item.id)) continue
@@ -62,6 +63,11 @@ class WorkspaceLayout {
   rightActive = $state<RightView>('chat')
   /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
   comfortable = $state(savedComfortable())
+  private dictionaryRail = $state(false)
+
+  enableDictionaryRail() {
+    this.dictionaryRail = true
+  }
 
   constructor() {
     const stored = load()
@@ -91,9 +97,14 @@ class WorkspaceLayout {
     return this.panels.some(panel => panel.id === id && panel.side === 'right')
   }
 
-  /** Right-side panels with an icon on the rail: every plugin panel, and Outline while it is open. */
+  /** Right-side panels with an icon on the rail: every plugin panel, Outline while open, and Dictionary when enabled. */
   get railPanels() {
-    return this.panels.filter(panel => panel.side === 'right' && (panel.id !== 'outline' || panel.visible))
+    return this.panels.filter(
+      panel =>
+        panel.side === 'right' &&
+        (panel.id !== 'outline' || panel.visible) &&
+        (panel.id !== 'dictionary' || this.dictionaryRail || panel.visible),
+    )
   }
 
   /** A right-side panel is visible only while it is the open right sidebar view. */
@@ -106,7 +117,9 @@ class WorkspaceLayout {
   selectRight(view: RightView) {
     if (view !== 'chat' && !this.isRight(view)) return
     if (this.rightOpen && this.rightActive === view) { this.rightOpen = false; return }
-    if (view === 'outline') this.panels = this.panels.map(panel => panel.id === 'outline' ? { ...panel, visible: true } : panel)
+    if (view === 'outline' || view === 'dictionary') {
+      this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
+    }
     this.rightActive = view
     this.rightOpen = true
     if (view !== 'chat') this.persist()
@@ -142,8 +155,8 @@ class WorkspaceLayout {
         return
       }
       if (this.rightActive === id) { this.rightActive = 'chat'; this.rightOpen = false }
-      // Closing Outline also takes it off the rail; plugin panels stay there while their plugin runs.
-      if (id === 'outline') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
+      // Closing Outline or Dictionary also updates its visible flag; plugin panels stay on the rail while their plugin runs.
+      if (id === 'outline' || id === 'dictionary') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
       this.persist()
       return
     }

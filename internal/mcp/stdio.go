@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"edzet/internal/app"
+	"edzet/internal/dhivehi"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
@@ -60,7 +61,11 @@ func RunStdioWithMode(ctx context.Context, dir string, mode CatalogMode, transpo
 	skillsManager := skills.NewManager(dir, workspace.OpenVaultPath, nil)
 	pluginManager := plugins.NewManager(dir, nil)
 	WirePlugins(workspace, pluginManager, skillsManager)
-	return runProtocol(ctx, NewServerWithMode(workspace, app.NewExports(workspace, dir), pluginManager, skillsManager, mode), transport)
+	dhivehiMgr, dhivehiErr := dhivehi.NewManager(dir, nil)
+	if dhivehiErr == nil {
+		defer dhivehiMgr.Close()
+	}
+	return runProtocol(ctx, newServerWithDhivehi(workspace, app.NewExports(workspace, dir), pluginManager, skillsManager, dhivehiMgr, mode), transport)
 }
 
 // WirePlugins connects a workspace, its plugin registry and its skills, the
