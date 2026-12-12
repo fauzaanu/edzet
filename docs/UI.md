@@ -13,6 +13,14 @@ Rules for Edzet's Svelte 5 desktop UI, layout, typography, editor chrome, sideba
   - clipping, spacing, and duplicate items
 - Save temporary verification screenshots under `agentdocs/` (never in the repo root).
 
+## WebKit / WKWebView CSS rules
+
+macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules in every popover, modal, and scrollable list or grid:
+
+- Never put `max-block-size` and `overflow-y: auto` directly on a `display: grid` container — wrap the grid in a dedicated scroll container and set `align-content: start; grid-auto-rows: max-content;` on the grid so WebKit scrolls instead of compressing grid tracks.
+- Never rely on `aspect-ratio` alone inside a `<button>` flex column — use `display: block` on `<button>` with an inner flex `<span>` wrapper and an explicit `block-size` on thumbnails.
+- Never put `overflow: hidden` on card `<button>` elements where it can clip text labels, and set `flex: none` on scrollable list rows and `<li>` items so WebKit never squishes them.
+
 ## Language, direction, and typography
 
 - Keep the desktop UI chrome English-only and left to right (`lang="en"`, `dir="ltr"`).

@@ -156,11 +156,13 @@
         onfocus={() => { active = index }}
         onclick={() => onselect(starter)}
       >
-        <span class="starter-name" dir="auto">{starter.name}</span>
-        <span class="starter-meta">
-          <span>{starter.source}</span>
-          <span aria-hidden="true">·</span>
-          <span>{starter.slideCount} {starter.slideCount === 1 ? 'slide' : 'slides'}</span>
+        <span class="starter-row-inner">
+          <span class="starter-name" dir="auto">{starter.name}</span>
+          <span class="starter-meta">
+            <span>{starter.source}</span>
+            <span aria-hidden="true">·</span>
+            <span>{starter.slideCount} {starter.slideCount === 1 ? 'slide' : 'slides'}</span>
+          </span>
         </span>
       </button>
     {/each}
@@ -219,11 +221,8 @@
     box-sizing: border-box;
   }
   .starter-row {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: 2px;
+    display: block;
+    flex: none;
     inline-size: 100%;
     min-inline-size: 0;
     min-block-size: 0;
@@ -235,6 +234,12 @@
     text-align: start;
     white-space: normal;
     box-sizing: border-box;
+  }
+  .starter-row-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    inline-size: 100%;
   }
   .starter-row:hover,
   .starter-row:focus-visible {

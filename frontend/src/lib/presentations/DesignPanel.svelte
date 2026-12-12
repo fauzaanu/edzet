@@ -287,31 +287,35 @@
             <BookmarkPlus size={14} strokeWidth={1.75} />Save theme
           </button>
         </div>
-        <div class="theme-grid">
-          {#each filteredThemes as entry (entry.id)}
-            {@const p = themePreview(entry.theme)}
-            {@const active = deck.settings.theme.name === entry.name}
-            <button type="button" class="theme-card" class:active title={entry.description || entry.name}
-              onclick={() => applyThemeEntry(entry, close)}>
-              <div class="thumb" style:background={p.surface} style:color={p.onSurface}>
-                <div class="thumb-bar" style:background={p.primary}></div>
-                <div class="thumb-lines" aria-hidden="true">
-                  <span class="thumb-line heading" style:background={p.onSurface}></span>
-                  <span class="thumb-line body" style:background={p.muted}></span>
-                </div>
-                <div class="thumb-swatches" aria-hidden="true">
-                  <span style:background={p.surface}></span>
-                  <span style:background={p.primary}></span>
-                  <span style:background={p.emphasis}></span>
-                  <span style:background={p.secondary}></span>
-                </div>
-              </div>
-              <div class="card-meta">
-                <span class="card-name" dir="auto">{entry.name}</span>
-                <span class="card-source">{sourceWord(entry.source)}</span>
-              </div>
-            </button>
-          {/each}
+        <div class="theme-scroll">
+          <div class="theme-grid">
+            {#each filteredThemes as entry (entry.id)}
+              {@const p = themePreview(entry.theme)}
+              {@const active = deck.settings.theme.name === entry.name}
+              <button type="button" class="theme-card" class:active title={entry.description || entry.name}
+                onclick={() => applyThemeEntry(entry, close)}>
+                <span class="theme-card-inner">
+                  <span class="thumb" style:background={p.surface} style:color={p.onSurface}>
+                    <span class="thumb-bar" style:background={p.primary}></span>
+                    <span class="thumb-lines" aria-hidden="true">
+                      <span class="thumb-line heading" style:background={p.onSurface}></span>
+                      <span class="thumb-line body" style:background={p.muted}></span>
+                    </span>
+                    <span class="thumb-swatches" aria-hidden="true">
+                      <span style:background={p.surface}></span>
+                      <span style:background={p.primary}></span>
+                      <span style:background={p.emphasis}></span>
+                      <span style:background={p.secondary}></span>
+                    </span>
+                  </span>
+                  <span class="card-meta">
+                    <span class="card-name" dir="auto">{entry.name}</span>
+                    <span class="card-source">{sourceWord(entry.source)}</span>
+                  </span>
+                </span>
+              </button>
+            {/each}
+          </div>
         </div>
       </div>
     {/snippet}
@@ -430,12 +434,14 @@
       {#snippet trigger()}<LayoutTemplate size={15} strokeWidth={1.75} /><span class="tt-label">Layout</span>{/snippet}
       {#snippet children(close)}
         <div class="layout-pop">
-          <div class="layout-grid">
-            {#each layoutOptions as opt (opt.id)}
-              <button type="button" class="layout-card" class:active={slide.layout === opt.id} title={opt.description}
-                onclick={() => { onlayout(opt.id); close() }}>
-                <div class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
-                  <svg viewBox="0 0 80 45" aria-hidden="true">
+          <div class="layout-scroll">
+            <div class="layout-grid">
+              {#each layoutOptions as opt (opt.id)}
+                <button type="button" class="layout-card" class:active={slide.layout === opt.id} title={opt.description}
+                  onclick={() => { onlayout(opt.id); close() }}>
+                  <span class="layout-card-inner">
+                    <span class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
+                      <svg width="100%" height="100%" viewBox="0 0 80 45" aria-hidden="true">
                     {#if opt.id === 'cover' || opt.id === 'title'}
                       <rect x="28" y="12" width="24" height="3" rx="1.5" fill={resolved.roles.primary} />
                       <rect x="16" y="19" width="48" height="4.5" rx="1.5" fill={resolved.roles.onSurface} opacity="0.85" />
@@ -550,11 +556,13 @@
                       <rect x="8" y="22" width="52" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.6" />
                       <rect x="8" y="28" width="38" height="2.5" rx="1" fill={resolved.roles.muted} opacity="0.45" />
                     {/if}
-                  </svg>
-                </div>
-                <span class="layout-name">{opt.name}</span>
-              </button>
-            {/each}
+                      </svg>
+                    </span>
+                    <span class="layout-name">{opt.name}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
           </div>
         </div>
       {/snippet}
@@ -597,28 +605,29 @@
   .search-box input { flex: 1; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
   .search-box input:focus, .search-box input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
-  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; padding: 1px; }
+  .theme-scroll { max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; }
+  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 2px; }
   .theme-card {
-    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px;
-    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 6px; border: 1px solid var(--bezel);
-    border-radius: var(--r-control); background: var(--paper); text-align: start; white-space: normal;
-    overflow: hidden; box-sizing: border-box; cursor: pointer;
+    display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; height: auto;
+    padding: 6px; border: 1px solid var(--bezel); border-radius: var(--r-control);
+    background: var(--paper); text-align: start; white-space: normal; box-sizing: border-box; cursor: pointer;
   }
   .theme-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
   .theme-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
+  .theme-card-inner { display: flex; flex-direction: column; gap: 6px; inline-size: 100%; }
   .thumb {
+    inline-size: 100%; block-size: 86px; flex: none;
     display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
-    inline-size: 100%; min-inline-size: 0; box-sizing: border-box;
-    padding: 8px; border-radius: 4px; aspect-ratio: 16 / 9; border: 1px solid var(--bezel);
+    padding: 8px; border-radius: 4px; border: 1px solid var(--bezel); box-sizing: border-box; overflow: hidden;
   }
-  .thumb-bar { inline-size: 40%; block-size: 4px; border-radius: 2px; }
+  .thumb-bar { display: block; inline-size: 40%; block-size: 4px; border-radius: 2px; }
   .thumb-lines { display: flex; flex-direction: column; gap: 4px; }
   .thumb-line { display: block; border-radius: 2px; }
   .thumb-line.heading { inline-size: 72%; block-size: 4px; opacity: 0.8; }
   .thumb-line.body { inline-size: 52%; block-size: 3px; opacity: 0.55; }
   .thumb-swatches { display: flex; gap: 4px; }
   .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); }
-  .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 4px; inline-size: 100%; min-inline-size: 0; font-size: var(--fs-12); }
+  .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; inline-size: 100%; min-inline-size: 0; flex: none; line-height: 1.3; font-size: var(--fs-12); }
   .card-name { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-source { color: var(--muted); flex: none; font-size: 11px; }
 
@@ -639,23 +648,24 @@
   .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
   .wide { inline-size: 100%; justify-content: flex-start; text-align: start; }
 
-  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; padding: 1px; }
+  .layout-scroll { max-block-size: 24rem; overflow-y: auto; overflow-x: hidden; }
+  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-content: start; grid-auto-rows: max-content; padding: 2px; }
   .layout-card {
-    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px;
-    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 5px; border: 1px solid var(--bezel);
-    border-radius: var(--r-control); background: var(--paper); text-align: start; white-space: normal;
-    overflow: hidden; box-sizing: border-box; cursor: pointer;
+    display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; height: auto;
+    padding: 5px; border: 1px solid var(--bezel); border-radius: var(--r-control);
+    background: var(--paper); text-align: start; white-space: normal; box-sizing: border-box; cursor: pointer;
   }
   .layout-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
   .layout-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
+  .layout-card-inner { display: flex; flex-direction: column; gap: 5px; inline-size: 100%; }
   .layout-mini {
-    inline-size: 100%; min-inline-size: 0; aspect-ratio: 16 / 9;
+    display: block; inline-size: 100%; block-size: 62px; flex: none;
     border-radius: 3px; border: 1px solid var(--bezel); overflow: hidden; box-sizing: border-box;
   }
-  .layout-mini svg { display: block; inline-size: 100%; block-size: 100%; }
+  .layout-mini svg { display: block; width: 100%; height: 100%; }
   .layout-name {
-    display: block; inline-size: 100%; min-inline-size: 0;
-    font-size: 11.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
+    display: block; inline-size: 100%; min-inline-size: 0; flex: none;
+    font-size: 11.5px; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
   }
 
   .save-form { display: flex; flex-direction: column; gap: 10px; }

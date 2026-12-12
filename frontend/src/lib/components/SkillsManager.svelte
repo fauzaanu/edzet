@@ -345,8 +345,10 @@
     outline: none;
   }
   ul { margin: 0; padding: 2px 6px 8px; list-style: none; overflow-y: auto; overflow-x: hidden; }
+  li { flex: none; }
   .row {
     display: flex;
+    flex: none;
     align-items: flex-start;
     justify-content: flex-start;
     gap: 8px;

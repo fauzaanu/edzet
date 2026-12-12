@@ -163,8 +163,9 @@
   .group { display: flex; flex-direction: column; gap: 4px; }
   .group-title { margin: 0; font-size: var(--fs-12); font-weight: 600; color: var(--muted); }
   .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .findings li { flex: none; }
   .finding-btn, .finding-row {
-    display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px;
+    display: flex; flex: none; align-items: flex-start; justify-content: flex-start; gap: 8px;
     inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 6px 8px;
     border-radius: var(--r-control); text-align: start; white-space: normal; font-size: var(--fs-12);
     background: transparent; border: 0; color: var(--ink); box-sizing: border-box;
