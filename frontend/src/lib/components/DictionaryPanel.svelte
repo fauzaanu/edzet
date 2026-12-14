@@ -14,6 +14,9 @@
   } from '../stores/dhivehi.svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { hoverLookupHotkeyLabel } from '../editor/hoverLookup'
+
+  const hoverHotkey = hoverLookupHotkeyLabel()
 
   let {
     store = dhivehi,
@@ -663,7 +666,10 @@
         </label>
         <label class="toggle-row">
           <input type="checkbox" checked={store.prefs.hoverLookup} onchange={e => store.setPref('hoverLookup', e.currentTarget.checked)} />
-          <span>Hover dictionary</span>
+          <span class="toggle-text">
+            <span>Hover dictionary</span>
+            <small>Hold {hoverHotkey} while hovering a word</small>
+          </span>
         </label>
         <label class="toggle-row">
           <input type="checkbox" checked={store.prefs.checkAIOutput} onchange={e => store.setPref('checkAIOutput', e.currentTarget.checked)} />

@@ -43,6 +43,7 @@
   import { blockKey as aiBlockKey } from '../ai/presence'
   import type { ExplainWordResult, ReviewSuggestion } from '../api/dhivehi'
   import { dhivehi, containsThaana, extractSentenceAt, locatePhraseSpan, resolveActiveAITarget } from '../stores/dhivehi.svelte'
+  import { hasHoverLookupModifier, isAltKeyEvent, isHoverLookupHotkey, resolveDhivehiHoverMode, shouldDismissHoverOnKeydown } from './hoverLookup'
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
 
@@ -875,7 +876,7 @@
   function keydown(event: KeyboardEvent) {
     if (event.isComposing || composing) return
     if (suggesterKey(event)) return
-    dismissHover()
+    if (shouldDismissHoverOnKeydown(event)) dismissHover()
     // Plugin keymaps come before Edzet's block keys, never during IME
     // composition or while editing is paused, and never for Edzet's own chords.
     if (plugins.keymaps.length && !disabled && plugins.runKeymaps(event, {
@@ -1532,6 +1533,7 @@
     const scrolled = (event: Event) => {
       queuePosition()
       if (!(event.target instanceof Element && event.target.closest('.plugin-hover-card'))) {
+        pointerPos = null
         dismissHover()
       }
       closeSuggester()
@@ -1544,19 +1546,21 @@
       cancelAnimationFrame(frame)
       clearTimeout(selectionTimer)
       clearTimeout(hoverTimer)
+      clearTimeout(hoverHotkeyTimer)
       clearTimeout(hoverLeaveTimer)
       cancelHoverAI()
       clearHighlights()
     }
   })
 
-  // Plugin hover cards: the pointer rests on rendered text for a moment and
-  // the first provider with something to say shows a card. Scrolling, typing,
-  // Escape and moving on all dismiss it (unless pinned by an explicit AI action).
+  // Plugin & Dhivehi hover cards: diagnostics, AI review hits, and plugins show
+  // on hover, while dictionary definitions require holding/pressing Option/Alt.
   let hover = $state.raw<{ card: HoverCardData; x: number; y: number } | null>(null)
   let hoverTimer = 0
+  let hoverHotkeyTimer = 0
   let hoverRequest = 0
   let hoverAt: { x: number; y: number } | null = null
+  let pointerPos: { element: HTMLElement; x: number; y: number; link?: string } | null = null
   let hoverInsideCard = false
   let hoverLeaveTimer = 0
   let hoverAIRunId = ''
@@ -1571,6 +1575,8 @@
 
   function dismissHover() {
     clearTimeout(hoverTimer)
+    clearTimeout(hoverHotkeyTimer)
+    hoverHotkeyTimer = 0
     clearTimeout(hoverLeaveTimer)
     cancelHoverAI()
     hoverInsideCard = false
@@ -1652,25 +1658,72 @@
   }
 
   function pointerMoved(event: PointerEvent) {
-    if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
-    const hasAIReview = dhivehi.reviewDocId === documentId && dhivehi.activeReviewSuggestions.length > 0
-    if (!plugins.hoverProviders.length && !dhivehi.prefs.hoverLookup && !dhivehiDecorations.length && !hasAIReview) return
     const { clientX: x, clientY: y } = event
+    const target = event.target instanceof Element ? event.target : null
+    const element = target?.closest<HTMLElement>('.writing-preview[data-block-start]') ?? null
+    const validTarget = Boolean(
+      element && !event.buttons && !slip && !composing && !element.closest('.writing-target') &&
+      !target?.closest('.margin-mark, .margin-note, .plugin-gutter, .diagnostic, .plugin-block'),
+    )
+    const link = validTarget ? target?.closest('a')?.getAttribute('href') ?? undefined : undefined
+    pointerPos = validTarget && element ? { element, x, y, link } : null
+
+    if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
+    const lookupRequested = dhivehi.prefs.hoverLookup && hasHoverLookupModifier(event)
+    const hasAIReview = dhivehi.reviewDocId === documentId && dhivehi.activeReviewSuggestions.length > 0
     // A small tremor of the hand is still resting.
     if (hoverAt && Math.abs(hoverAt.x - x) < 4 && Math.abs(hoverAt.y - y) < 4) return
-    // Keep interactive hover cards open briefly while the pointer glides toward them.
-    if (hover?.card.actions?.length && hoverAt && Math.hypot(x - hoverAt.x, y - hoverAt.y) < 180) {
+    // Keep interactive hover cards open briefly while the pointer glides toward them,
+    // unless Option/Alt is held to inspect another word.
+    if (!lookupRequested && hover?.card.actions?.length && hoverAt && Math.hypot(x - hoverAt.x, y - hoverAt.y) < 180) {
       clearTimeout(hoverTimer)
       scheduleHoverDismiss(220)
       return
     }
     dismissHover()
-    const element = event.target instanceof Element ? event.target.closest<HTMLElement>('.writing-preview[data-block-start]') : null
-    if (!element || event.buttons || slip || composing || element.closest('.writing-target') ||
-        (event.target as Element).closest('.margin-mark, .margin-note, .plugin-gutter, .diagnostic, .plugin-block')) return
+    if (!plugins.hoverProviders.length && !lookupRequested && !dhivehiDecorations.length && !hasAIReview) return
+    if (!validTarget || !element) return
     hoverAt = { x, y }
-    const link = (event.target as Element).closest('a')?.getAttribute('href') ?? undefined
-    hoverTimer = window.setTimeout(() => void showHover(element, x, y, link), 300)
+    hoverTimer = window.setTimeout(() => void showHover(element, x, y, link, lookupRequested), lookupRequested ? 120 : 300)
+  }
+
+  function hoverLookupShortcut(event: KeyboardEvent) {
+    if (!isHoverLookupHotkey(event) || event.defaultPrevented || !dhivehi.prefs.hoverLookup) return
+    if (composing || slip || !writingBody?.offsetParent) return
+    if (hoverInsideCard || hover?.card.pinned || hover?.card.busy) return
+    const pos = pointerPos
+    if (!pos || !pos.element.isConnected || pos.element.closest('.writing-target')) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('dialog, [popover], .context-menu')) return
+    const field = target?.closest('input, textarea, select, [contenteditable]')
+    if (field && field !== canvas) return
+
+    clearTimeout(hoverTimer)
+    clearTimeout(hoverHotkeyTimer)
+    clearTimeout(hoverLeaveTimer)
+    hoverAt = { x: pos.x, y: pos.y }
+
+    if (field === canvas) {
+      // While editing a block, require a brief hold so Option+Backspace / Option+Arrow never flashes a card.
+      hoverHotkeyTimer = window.setTimeout(() => {
+        hoverHotkeyTimer = 0
+        const current = pointerPos
+        if (!current || !current.element.isConnected || current.element.closest('.writing-target')) return
+        hoverAt = { x: current.x, y: current.y }
+        void showHover(current.element, current.x, current.y, current.link, true)
+      }, 180)
+      return
+    }
+
+    event.preventDefault()
+    void showHover(pos.element, pos.x, pos.y, pos.link, true)
+  }
+
+  function hoverLookupKeyup(event: KeyboardEvent) {
+    if (isAltKeyEvent(event) && hoverHotkeyTimer) {
+      clearTimeout(hoverHotkeyTimer)
+      hoverHotkeyTimer = 0
+    }
   }
 
   function buildAIExplainedHoverCard(
@@ -1757,6 +1810,7 @@
     projectId: string,
     x: number,
     y: number,
+    includeDictionary: boolean,
   ): HoverCardData | null {
     // Priority 1: Active AI Review finding covering the hovered offset.
     if (dhivehi.reviewDocId === documentId) {
@@ -1909,7 +1963,7 @@
     }
 
     // Case 1: Deterministic Thaana orthography error or punctuation lint issue.
-    if (hasOrthographyIssue || (hasPunctuationIssue && !lookup?.found)) {
+    if (hasOrthographyIssue || (hasPunctuationIssue && (!includeDictionary || !lookup?.found))) {
       const statusLabel = hasOrthographyIssue ? 'Thaana issue' : 'Punctuation hint'
       const messages = Array.from(new Set([
         ...overlapping.map(d => d.message).filter((m): m is string => Boolean(m)),
@@ -1986,8 +2040,8 @@
       }
     }
 
-    // Case 2: Found in offline Radheef / Vault / Personal dictionary.
-    if (lookup?.found && lookup.entries?.length) {
+    // Case 2: Found in offline Radheef / Vault / Personal dictionary (requires hotkey).
+    if (includeDictionary && lookup?.found && lookup.entries?.length) {
       const entries = lookup.entries.slice(0, 3)
       const primary = entries[0]
       const subtitle = lookup.matchedLemma && lookup.matchedLemma !== primary.word
@@ -2048,8 +2102,8 @@
       }
     }
 
-    // Case 3: Not in Radheef & no orthography error -> cached AI if available, else calm neutral card.
-    if (word && containsThaana(word)) {
+    // Case 3: Not in Radheef & no orthography error -> only on explicit hotkey or opt-in unknown-word underline.
+    if ((includeDictionary || overlapping.length > 0) && word && containsThaana(word)) {
       if (cachedAI) {
         return buildAIExplainedHoverCard(word, offset, projectId, cachedAI, () => triggerExplainAI(true), false)
       }
@@ -2097,7 +2151,7 @@
     return null
   }
 
-  async function showHover(element: HTMLElement, x: number, y: number, linkTarget?: string) {
+  async function showHover(element: HTMLElement, x: number, y: number, linkTarget?: string, dictionaryLookup = false) {
     const block = blocks.find(item => item?.start === Number(element.dataset.blockStart))
     if (!block || !element.isConnected) return
     let offset = block.start
@@ -2126,19 +2180,29 @@
       const span = locatePhraseSpan(body, s.start, s.original, s.end)
       return span ? offset >= span.start && offset <= span.end : offset >= s.start && offset <= s.end
     })
-    if ((containsThaana(word) && dhivehi.prefs.hoverLookup) || hasDhivehiDec || hasReviewHit) {
+    const hoverMode = resolveDhivehiHoverMode({
+      containsThaana: containsThaana(word),
+      hoverLookupEnabled: dhivehi.prefs.hoverLookup,
+      hotkeyActive: dictionaryLookup,
+      hasDhivehiDecoration: hasDhivehiDec,
+      hasReviewHit,
+    })
+    if (hoverMode.shouldInspectDhivehi) {
       const projectId = studio.project?.id ?? ''
       const sentence = extractSentenceAt(body, offset)
       const activeTarget = resolveActiveAITarget()
       // Pure local reads ONLY (zero auto AI calls!).
-      const [lookup, cachedAI] = word && containsThaana(word)
+      const shouldFetchWord = Boolean(word && containsThaana(word) && (hoverMode.includeDictionary || hasDhivehiDec))
+      const [lookup, cachedAI] = shouldFetchWord
         ? await Promise.all([
             dhivehi.lookupWord(word, projectId),
-            dhivehi.getCachedWord(word, sentence, activeTarget.model),
+            hoverMode.includeDictionary ? dhivehi.getCachedWord(word, sentence, activeTarget.model) : Promise.resolve(null),
           ])
         : [null, null]
       if (request !== hoverRequest || composing || slip) return
-      const dhivehiCard = buildDhivehiHoverCard(word, offset, block, lookup, cachedAI, sentence, projectId, x, y)
+      const dhivehiCard = buildDhivehiHoverCard(
+        word, offset, block, lookup, cachedAI, sentence, projectId, x, y, hoverMode.includeDictionary,
+      )
       if (dhivehiCard) {
         hover = { card: dhivehiCard, x, y }
         return
@@ -2381,12 +2445,18 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={event => { bubbleEscape(event); closeDiagnostic(event); dismissHover() }}
+<svelte:document onselectionchange={queuePosition} onkeydown={event => {
+  bubbleEscape(event)
+  closeDiagnostic(event)
+  if (shouldDismissHoverOnKeydown(event)) dismissHover()
+}}
   onpointerdown={event => {
     closeDiagnostic(event)
     if (!(event.target instanceof Element && event.target.closest('.plugin-hover-card'))) dismissHover()
   }} />
-<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} onkeydown={event => { actionsShortcut(event); documentShortcut(event) }} />
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight}
+  onkeydown={event => { actionsShortcut(event); documentShortcut(event); hoverLookupShortcut(event) }}
+  onkeyup={hoverLookupKeyup} />
 
 
 {#snippet mark(selected: boolean, top: number | null, line: boolean, open: () => void)}
@@ -2637,7 +2707,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
 <div class="writing-body" class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
   lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
-  onpointermove={pointerMoved} onpointerleave={() => scheduleHoverDismiss()} aria-describedby={hintId}>
+  onpointermove={pointerMoved} onpointerleave={() => { pointerPos = null; scheduleHoverDismiss() }} aria-describedby={hintId}>
   {#if richPage}
     {#each richPage.tree as node, index (index)}
       <BlockView {node} parsed={richPage} unit={richUnit} empty={emptyWrapper} />
