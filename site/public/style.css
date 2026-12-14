@@ -1552,6 +1552,19 @@ footer .credit a {
   text-decoration: underline;
   text-underline-offset: .18em;
 }
+.demo-note {
+  margin-top: 10px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.demo-note-center {
+  text-align: center;
+  margin-top: 6px;
+}
+#workspace .demo-note {
+  margin-inline: clamp(4px, 1vw, 10px);
+}
 
 /* Use cases */
 #workspace {
