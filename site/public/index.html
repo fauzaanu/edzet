@@ -42,7 +42,7 @@
       </a>
       <nav aria-label="Primary">
         <a href="#mcp">MCP</a>
-        <a class="opt" href="/#examples">Examples</a>
+        <a class="opt" href="/#workspace">Use cases</a>
         <a class="opt opt-wide" href="/#providers">Providers</a>
         <a class="opt opt-wide" href="/#benchmarks">Benchmarks</a>
         <a class="opt" href="/#faq">FAQ</a>
@@ -54,25 +54,128 @@
   <main>
     <div class="wrap hero">
       <div class="hero-head">
-        <a class="announcement" href="#mcp">AI chat <b>Inside Edzet or in your CLI</b> →</a>
         <h1>The open, <em>generative</em> studio for Dhivehi.</h1>
         <p class="lead">Write documents, build slides and explore spreadsheets in one open-source desktop app. Bring your own AI subscription.</p>
         <div class="cta">
           <a class="btn primary dl-btn" id="dl-hero" data-dl href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">Download for macOS</a>
-          <p class="dl-meta" id="dl-meta" data-dl-meta>Apple Silicon · .dmg</p>
-          <p class="cta-links">
-            <a href="#examples">See features ↓</a>
-          </p>
         </div>
       </div>
 
       <figure class="review">
-        <a href="/img/dhivehi-review.png" aria-label="View the full-size Dhivehi review screenshot">
-          <img src="/img/dhivehi-review.png" width="1920" height="1050" fetchpriority="high"
-               alt="Edzet’s Dhivehi Dictionary suggests more natural phrasing alongside a Thaana document.">
+        <a href="#workspace" aria-label="View use case: Study Decisions">
+          <img src="/img/story-06.webp" width="1440" height="900" loading="eager" fetchpriority="high"
+               alt="A Dhivehi family briefing with university costs converted to rufiyaa.">
         </a>
-        <figcaption>Review Dhivehi spelling, phrasing and register. Apply or dismiss each suggestion.</figcaption>
+        <figcaption>Study Decisions ↓</figcaption>
       </figure>
+
+      <section id="workspace" aria-labelledby="workspace-title">
+        <h2 id="workspace-title">What can you do with <em>Edzet?</em></h2>
+        <div class="workspace-controls" hidden>
+          <button type="button" aria-label="Previous use case" class="workspace-prev">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>
+          </button>
+          <div class="workspace-shell">
+            <div class="workspace-rail" role="group" aria-label="Choose a use case"></div>
+          </div>
+          <button type="button" aria-label="Next use case" class="workspace-next">
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
+          </button>
+          <div class="workspace-progress" aria-hidden="true"><span></span></div>
+        </div>
+
+        <figure class="workspace-story">
+          <a class="workspace-stage" href="/img/story-01.webp">
+            <img class="story-img" src="/img/story-01.webp" width="1440" height="900" loading="eager"
+                 alt="A Dhivehi solar microgrid report beside three research tasks in Edzet Chat.">
+          </a>
+          <figcaption aria-atomic="true">
+            <div class="story-meta">
+              <span class="story-category">Research · Bilingual</span>
+              <span class="story-count">01 / 25</span>
+            </div>
+            <h3>Deep Research</h3>
+            <p>Edzet combines three agents’ research on solar microgrid costs into a Dhivehi report with numbered citations.</p>
+          </figcaption>
+        </figure>
+
+        <!-- Each full-size link becomes a pill when the carousel is available. -->
+        <ol class="workspace-list">
+          <li><a href="/img/story-01.webp">Deep Research</a></li>
+          <li><a href="/img/story-18.webp" data-category="Literature · Dhivehi"
+                 data-alt="A sunset dhoni illustration and right-to-left Thaana text on the opening slide."
+                 data-caption="From one prompt, Edzet illustrates ދޮންހިޔަލަ އާއި އަލިފުޅު and lays out the slides right to left."><bdi lang="dv" dir="rtl">ދޮންހިޔަލަ</bdi> Slides</a></li>
+          <li><a href="/img/story-12.webp" data-category="Business · English"
+                 data-alt="The TaxInvoices sheet flags a missing TIN in row 8 beside the output tax summary."
+                 data-caption="Edzet splits sales into TaxInvoices and OtherTransactions, calculates 8% GST and flags a missing TIN.">MIRA 205 GST</a></li>
+          <li><a href="/img/story-17.webp" data-category="Poetry · Dhivehi"
+                 data-alt="Green and red marks show suggested word changes in a Dhivehi stanza."
+                 data-caption="Inline AI suggests changes to the rhythm of a Dhivehi poem, one word at a time.">Raivaru &amp; Lhen</a></li>
+          <li><a href="/img/story-02.webp" data-category="Explainers · Bilingual"
+                 data-alt="A side-by-side comparison and worked example in a Dhivehi banking guide."
+                 data-caption="Edzet turns bank terms into a visual guide comparing Murabaha and conventional loans in plain Dhivehi.">Plain Explainers</a></li>
+          <li><a href="/img/story-22.webp" data-category="Students · English"
+                 data-alt="Three research tasks alongside an essay about climate resilience and the blue economy."
+                 data-caption="Three agents research climate finance in parallel and combine their findings in a cited university essay.">Student Research</a></li>
+          <li><a href="/img/story-07.webp" data-category="Public Office · Dhivehi"
+                 data-alt="An emerald highlight marks the paragraph being edited in a formal council letter."
+                 data-caption="Edzet drafts a council letter in the އެންމެ މާތް register and highlights each passage as it edits.">Official Letters</a></li>
+          <li><a href="/img/story-19.webp" data-category="Heritage · Dhivehi"
+                 data-alt="An illustrated sailing vessel above a historical timeline in the Dhivehi publication."
+                 data-caption="Edzet uses HTML Design to tell the story of ބޮޑުތަކުރުފާނު with an illustrated ship and a timeline."><bdi lang="dv" dir="rtl">ކަޅުއޮއްފުންމި</bdi></a></li>
+          <li><a href="/img/story-03.webp" data-category="Explainers · English"
+                 data-alt="A network diagram connects a device in Malé to a DNS resolver and an edge server."
+                 data-caption="Edzet draws an SVG diagram to show how subsea cables, DNS and CDNs affect internet speed in the Maldives.">SVG Explainers</a></li>
+          <li><a href="/img/story-08.webp" data-category="Public Office · Dhivehi"
+                 data-alt="Dhivehi meeting minutes with an attendance table and recorded votes."
+                 data-caption="Edzet turns rough notes into a formal ޔައުމިއްޔާ with attendance, votes and assigned follow-up tasks.">Meeting Minutes</a></li>
+          <li><a href="/img/story-14.webp" data-category="Business · English"
+                 data-alt="A supplier directory with contact details, verification status and parallel searches in Chat."
+                 data-caption="Agents check supplier listings across Malé, Hulhumalé and Addu and record verified contacts in a spreadsheet.">Supplier Search</a></li>
+          <li><a href="/img/story-16.webp" data-category="Corporate · Bilingual"
+                 data-alt="Word-level edits in a mobile banking notice above its English version."
+                 data-caption="Inline AI replaces literal English phrasing in a Dhivehi banking notice with wording customers would use.">Tone &amp; Calques</a></li>
+          <li><a href="/img/story-15.webp" data-category="Business · English"
+                 data-alt="A ferry booking pitch with a revenue chart, speaker notes and a linked financial model."
+                 data-caption="Edzet builds a ten-slide investor deck with custom artwork, speaker notes and a matching revenue model.">Pitch Decks</a></li>
+          <li><a href="/img/story-20.webp" data-category="Media · Dhivehi"
+                 data-alt="Dhivehi Review cards next to a long-form feature article."
+                 data-caption="Dhivehi Review flags awkward phrases in a feature story so an editor can weigh each suggestion in context.">Journalism Review</a></li>
+          <li><a href="/img/story-04.webp" data-category="Research · English"
+                 data-alt="Espresso machine suppliers ranked by price, warranty and a weighted score."
+                 data-caption="Agents research espresso machine distributors and build a spreadsheet that ranks offers with weighted formulas.">Vendor Matrix</a></li>
+          <li><a href="/img/story-09.webp" data-category="Public Office · Bilingual"
+                 data-alt="A print layout for a harbour closure notice with a companion English file."
+                 data-caption="Edzet lays out a Dhivehi އިޢުލާން for print and writes an English version for visiting captains.">Public Circulars</a></li>
+          <li><a href="/img/story-23.webp" data-category="Students · Bilingual"
+                 data-alt="Demand curves and bilingual definitions in a microeconomics study guide."
+                 data-caption="Edzet turns lecture notes into diagrams, Dhivehi explanations and a flashcard sheet that tracks scores.">Exam Revision</a></li>
+          <li><a href="/img/story-10.webp" data-category="Public Office · English"
+                 data-alt="A laptop procurement sheet ranks four quotes and highlights the recommended bid."
+                 data-caption="Edzet scores four PDF quotes on price (60%) and technical merit (40%), then drafts a committee memo.">Bid Evaluation</a></li>
+          <li><a href="/img/story-13.webp" data-category="Tourism · English"
+                 data-alt="An illustrated island welcome guide beside the guesthouse pricing workbook in Files."
+                 data-caption="Edzet pairs a printable welcome guide with a room rate calculator that includes 17% TGST in USD and MVR.">Guesthouse Ops</a></li>
+          <li><a href="/img/story-05.webp" data-category="Research · Bilingual"
+                 data-alt="A Dhivehi policy brief with a table of claims to verify against online sources."
+                 data-caption="Edzet checks claims from a 25-page policy PDF against web sources and flags open questions in Dhivehi.">PDF Fact-Check</a></li>
+          <li><a href="/img/story-11.webp" data-category="Office Ops · English"
+                 data-alt="A colour-coded monthly rota with weekly totals and a handover procedure in Files."
+                 data-caption="Edzet rotates shifts, adds formulas to flag weeks over 48 hours and writes a handover procedure.">Shift Rosters</a></li>
+          <li><a href="/img/story-21.webp" data-category="Public Speaking · Dhivehi"
+                 data-alt="A formal Dhivehi speech with timestamps and an emerald highlight on the current passage."
+                 data-caption="Edzet marks pauses in a ceremonial ޚިޠާބު and prepares backdrop slides for the stage.">Keynote Speech</a></li>
+          <li><a href="/img/story-06.webp" data-category="Research · Bilingual"
+                 data-alt="A Dhivehi family briefing with university costs converted to rufiyaa."
+                 data-caption="Agents compare overseas degrees in MVR and write a Dhivehi summary for the student’s parents.">Study Decisions</a></li>
+          <li><a href="/img/story-24.webp" data-category="Teaching · Bilingual"
+                 data-alt="A bilingual coral reef workshop guide with a timed agenda and an illustrated reef."
+                 data-caption="Edzet turns a coral reef workshop outline into a bilingual facilitator’s guide and eight slides.">Workshop Kits</a></li>
+          <li><a href="/img/story-25.webp" data-category="Archives · Bilingual"
+                 data-alt="A scanned 1994 island bulletin, its editable transcript and the Best Dhivehi model selection."
+                 data-caption="Edzet’s “Best Dhivehi” model transcribes a scanned island bulletin and adds an English summary.">Thaana OCR</a></li>
+        </ol>
+      </section>
 
       <section id="mcp" aria-labelledby="mcp-heading">
         <h2 id="mcp-heading">Two ways to use <em>MCP</em></h2>
@@ -119,20 +222,6 @@
           </g>
         </svg>
       </div>
-
-      <section id="examples" aria-labelledby="features-title">
-        <h2 id="features-title">What you can make in Edzet</h2>
-        <div class="features">
-          <article id="ex-letters"><h3>Dhivehi letters</h3><p>Choose a formal or literary register, use your own Thaana fonts and export a print-ready A4 PDF.</p></article>
-          <article id="ex-research"><h3>Research reports</h3><p>Search the web and link claims to numbered sources so readers can check them.</p></article>
-          <article id="ex-pitch"><h3>Pitch decks</h3><p>Create illustrated slides with speaker notes and a revenue forecast in a companion spreadsheet.</p></article>
-          <article id="ex-worksheets"><h3>Bilingual worksheets</h3><p>Pair Dhivehi and English passages with questions, labelled diagrams and lesson slides.</p></article>
-          <article id="ex-leads"><h3>Business directories</h3><p>Find local suppliers online and add each business to a spreadsheet for follow-up.</p></article>
-          <article id="ex-gst"><h3>Sales registers</h3><p>Separate zero-rated invoices, calculate GST and summarise monthly totals on a second sheet.</p></article>
-          <article id="ex-ops"><h3>Staff schedules</h3><p>Turn shift notes into a monthly roster and draft a leave policy in the same folder.</p></article>
-          <article id="ex-plugins"><h3>Custom tools</h3><p>Build plugins and agent skills in chat or install them from GitHub or a local folder.</p></article>
-        </div>
-      </section>
     </div>
 
     <section id="providers" aria-labelledby="providers-title">
@@ -168,24 +257,30 @@
     <section id="benchmarks" aria-labelledby="benchmarks-title">
       <div class="wrap">
         <h2 id="benchmarks-title">Dhivehi benchmarks</h2>
-        <p class="section-intro">15 models · Quick tests on 10 December 2026</p>
-        <dl class="leaders">
-          <div><dt>Translation</dt><dd>Opus</dd><dd>61.2 chrF++ on 5 translations</dd></div>
-          <div><dt>Thaana OCR</dt><dd>Sonnet</dd><dd>100% character accuracy on 3 images</dd></div>
-          <div><dt>Writing</dt><dd>Fable</dd><dd>4 wins, 2 ties and 0 losses in blind voting</dd></div>
-        </dl>
-        <p class="bm-foot">All three leaders ran in Claude Code at low effort. Samples are small. Test your own models in Edzet’s Benchmark view.</p>
-        <details>
-          <summary>Compare all 15 models</summary>
-          <div class="bm-tabs" role="tablist" aria-label="Benchmark" hidden>
-            <button type="button" class="shot-view" role="tab" id="bm-tab-fenvaru" aria-controls="bm-panel-fenvaru" aria-selected="true">FENVARU · Dhivehi NLP</button>
-            <button type="button" class="shot-view" role="tab" id="bm-tab-ocr" aria-controls="bm-panel-ocr" aria-selected="false" tabindex="-1">Dhivehi OCR</button>
-            <button type="button" class="shot-view" role="tab" id="bm-tab-arena" aria-controls="bm-panel-arena" aria-selected="false" tabindex="-1">Blind Writing Arena</button>
+        <div class="bm-tabs" role="tablist" aria-label="Benchmark" hidden>
+          <div class="bm-card">
+            <button type="button" class="bm-card-btn" role="tab" id="bm-tab-fenvaru" aria-controls="bm-panel-fenvaru" aria-selected="true">
+              <span class="bm-card-title">FENVARU · Dhivehi NLP</span>
+              <span class="bm-card-by">by Mohamed Jailam</span>
+            </button>
+            <a class="bm-card-link" href="https://github.com/muhammedjailam/fenvaru" target="_blank" rel="noopener">github.com/muhammedjailam/fenvaru ↗</a>
           </div>
+          <div class="bm-card">
+            <button type="button" class="bm-card-btn" role="tab" id="bm-tab-ocr" aria-controls="bm-panel-ocr" aria-selected="false" tabindex="-1">
+              <span class="bm-card-title">Dhivehi OCR</span>
+              <span class="bm-card-by">Thaana image transcription</span>
+            </button>
+          </div>
+          <div class="bm-card">
+            <button type="button" class="bm-card-btn" role="tab" id="bm-tab-arena" aria-controls="bm-panel-arena" aria-selected="false" tabindex="-1">
+              <span class="bm-card-title">Blind Writing Arena</span>
+              <span class="bm-card-by">Blind A/B Dhivehi Elo</span>
+            </button>
+          </div>
+        </div>
 
-          <div class="bm-panel" id="bm-panel-fenvaru" role="tabpanel" aria-labelledby="bm-tab-fenvaru">
-            <p class="bm-meta">FENVARU · Quick · 5 items per task · 15 models · Dec 10, 2026</p>
-            <div class="bm-scroll" role="region" aria-label="FENVARU leaderboard" tabindex="0">
+        <div class="bm-panel" id="bm-panel-fenvaru" role="tabpanel" aria-labelledby="bm-tab-fenvaru">
+          <div class="bm-scroll" role="region" aria-label="FENVARU leaderboard" tabindex="0">
               <table class="bm-table">
                 <thead>
                   <tr><th scope="col">#</th><th scope="col">Model</th><th scope="col" title="Mean of the measured FENVARU scores">Overall</th><th scope="col" title="Translation, chrF++">MT</th><th scope="col" title="Classification, weighted F1">Class</th><th scope="col" title="Named entities, F1">NER</th><th scope="col" title="Question answering, token F1">QA</th><th scope="col" title="Thaana hygiene, %">Thaana</th><th scope="col" title="Average latency per item">Latency</th><th scope="col" title="Characters per second">Speed</th><th scope="col" title="Failed items, left out of scores">Failed</th></tr>
@@ -201,27 +296,19 @@
                 <tr><td class="bm-rank">8</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Fable</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.7%">73.7</td><td>48.0</td><td>80.0</td><td>90.9</td><td>76.0</td><td>99.5</td><td>9.9s</td><td>22 ch/s</td><td>–</td></tr>
                 <tr><td class="bm-rank">9</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.7%">73.7</td><td>48.0</td><td>80.0</td><td>90.9</td><td>76.0</td><td>99.4</td><td>8.7s</td><td>17 ch/s</td><td>–</td></tr>
                 <tr><td class="bm-rank">10</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.6%">73.6</td><td>47.4</td><td>80.0</td><td>90.9</td><td>76.0</td><td>99.4</td><td>8.7s</td><td>17 ch/s</td><td>–</td></tr>
-                <tr><td class="bm-rank">11</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.2%">73.2</td><td>45.9</td><td>80.0</td><td>90.9</td><td>76.0</td><td>99.5</td><td>11.7s</td><td>12 ch/s</td><td>–</td></tr>
-                <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Sonnet</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:72.4%">72.4</td><td>56.3</td><td>80.0</td><td>77.3</td><td>76.0</td><td>99.6</td><td>4.6s</td><td>45 ch/s</td><td>–</td></tr>
-                <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:66.1%">66.1</td><td>34.8</td><td>80.0</td><td>63.4</td><td>86.0</td><td>95.6</td><td>8.1s</td><td>18 ch/s</td><td>–</td></tr>
-                <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:63.3%">63.3</td><td>33.5</td><td>60.0</td><td>83.7</td><td>76.0</td><td>100.0</td><td>8.5s</td><td>18 ch/s</td><td>–</td></tr>
-                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-5.6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:60.4%">60.4</td><td>34.2</td><td>80.0</td><td>60.5</td><td>66.9</td><td>97.1</td><td>10.4s</td><td>13 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">11</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.3-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.3%">73.3</td><td>46.2</td><td>80.0</td><td>90.9</td><td>76.0</td><td>100.0</td><td>6.7s</td><td>12 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:73.2%">73.2</td><td>45.9</td><td>80.0</td><td>90.9</td><td>76.0</td><td>99.5</td><td>11.7s</td><td>12 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Sonnet</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:72.4%">72.4</td><td>56.3</td><td>80.0</td><td>77.3</td><td>76.0</td><td>99.6</td><td>4.6s</td><td>45 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:66.1%">66.1</td><td>34.8</td><td>80.0</td><td>63.4</td><td>86.0</td><td>95.6</td><td>8.1s</td><td>18 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:63.3%">63.3</td><td>33.5</td><td>60.0</td><td>83.7</td><td>76.0</td><td>100.0</td><td>8.5s</td><td>18 ch/s</td><td>–</td></tr>
+                <tr><td class="bm-rank">16</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-5.6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:60.4%">60.4</td><td>34.2</td><td>80.0</td><td>60.5</td><td>66.9</td><td>97.1</td><td>10.4s</td><td>13 ch/s</td><td>–</td></tr>
                 </tbody>
               </table>
             </div>
             <p class="bm-swipe">Swipe the table sideways for every column.</p>
-            <ul class="bm-notes">
-              <li>Gemini 4 Carbon lost 1 of its 24 items: Antigravity could not start a session for one translation. Failed items are left out of scores, so its MT covers 4 items.</li>
-              <li>Thaana, Latency and Speed cover all 24 items each model answered, including 4 writing prompts that carry no score here.</li>
-            </ul>
-            <div class="bm-credit">
-              <p><strong>FENVARU by Mohamed Jailam.</strong> The four Dhivehi NLP datasets (Machine Translation, Text Classification, Named Entity Recognition and Extractive QA) and the methodology come from FENVARU. Edzet ports the scoring to Go: MT uses chrF++, Classification weighted F1, NER non-O entity F1 and QA multiset token F1 with FENVARU's Thaana normalization, plus a Thaana script hygiene check.</p>
-              <p><a href="https://github.com/muhammedjailam/fenvaru" rel="noopener">github.com/muhammedjailam/fenvaru</a></p>
-            </div>
           </div>
 
           <div class="bm-panel" id="bm-panel-ocr" role="tabpanel" aria-labelledby="bm-tab-ocr">
-            <p class="bm-meta">Dhivehi OCR · Quick · 3 Thaana images · 15 models · Dec 10, 2026</p>
             <div class="bm-scroll" role="region" aria-label="Dhivehi OCR leaderboard" tabindex="0">
               <table class="bm-table">
                 <thead>
@@ -232,32 +319,25 @@
                 <tr><td class="bm-rank">2</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Fable</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:98.4%">98.4</td><td>98.4</td><td>91.7</td><td>100.0</td><td>23.9s</td><td>9.7 ch/s</td></tr>
                 <tr><td class="bm-rank">3</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Neon</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:92.4%">92.4</td><td>92.4</td><td>76.5</td><td>100.0</td><td>42.2s</td><td>5.5 ch/s</td></tr>
                 <tr><td class="bm-rank">4</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Hydrogen</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:92.2%">92.2</td><td>92.2</td><td>77.9</td><td>100.0</td><td>15.3s</td><td>15 ch/s</td></tr>
-                <tr><td class="bm-rank">5</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Opus</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:76.3%">76.3</td><td>76.3</td><td>55.0</td><td>100.0</td><td>25.3s</td><td>9.2 ch/s</td></tr>
-                <tr><td class="bm-rank">6</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:63.5%">63.5</td><td>63.7</td><td>20.8</td><td>100.0</td><td>55.2s</td><td>4.1 ch/s</td></tr>
-                <tr><td class="bm-rank">7</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Carbon</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:60.8%">60.8</td><td>60.8</td><td>44.4</td><td>73.8</td><td>19.8s</td><td>13 ch/s</td></tr>
-                <tr><td class="bm-rank">8</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:38.3%">38.3</td><td>38.3</td><td>1.3</td><td>100.0</td><td>27.3s</td><td>8.3 ch/s</td></tr>
-                <tr><td class="bm-rank">9</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:34.6%">34.6</td><td>34.6</td><td>2.7</td><td>100.0</td><td>18.4s</td><td>11 ch/s</td></tr>
-                <tr><td class="bm-rank">10</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:31.5%">31.5</td><td>31.7</td><td>1.3</td><td>100.0</td><td>39.3s</td><td>5.3 ch/s</td></tr>
-                <tr><td class="bm-rank">11</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:31.3%">31.3</td><td>31.4</td><td>1.4</td><td>100.0</td><td>29.1s</td><td>7.8 ch/s</td></tr>
-                <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:26.0%">26.0</td><td>26.0</td><td>0.0</td><td>100.0</td><td>17.7s</td><td>12 ch/s</td></tr>
-                <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-5.6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:24.9%">24.9</td><td>24.9</td><td>0.0</td><td>100.0</td><td>46.7s</td><td>4.2 ch/s</td></tr>
-                <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:15.4%">15.4</td><td>15.4</td><td>0.0</td><td>100.0</td><td>13.0s</td><td>19 ch/s</td></tr>
-                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:0.0%">0.0</td><td>0.0</td><td>0.0</td><td>0.6</td><td>15.7s</td><td>30 ch/s</td></tr>
+                <tr><td class="bm-rank">5</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.3-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:82.8%">82.8</td><td>82.8</td><td>61.2</td><td>100.0</td><td>51.3s</td><td>4.5 ch/s</td></tr>
+                <tr><td class="bm-rank">6</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Opus</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:76.3%">76.3</td><td>76.3</td><td>55.0</td><td>100.0</td><td>25.3s</td><td>9.2 ch/s</td></tr>
+                <tr><td class="bm-rank">7</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:63.5%">63.5</td><td>63.7</td><td>20.8</td><td>100.0</td><td>55.2s</td><td>4.1 ch/s</td></tr>
+                <tr><td class="bm-rank">8</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Antigravity"><title>Antigravity</title><use href="#i-antigravity"/></svg><span>Gemini 4 Carbon</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:60.8%">60.8</td><td>60.8</td><td>44.4</td><td>73.8</td><td>19.8s</td><td>13 ch/s</td></tr>
+                <tr><td class="bm-rank">9</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:38.3%">38.3</td><td>38.3</td><td>1.3</td><td>100.0</td><td>27.3s</td><td>8.3 ch/s</td></tr>
+                <tr><td class="bm-rank">10</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:34.6%">34.6</td><td>34.6</td><td>2.7</td><td>100.0</td><td>18.4s</td><td>11 ch/s</td></tr>
+                <tr><td class="bm-rank">11</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:31.5%">31.5</td><td>31.7</td><td>1.3</td><td>100.0</td><td>39.3s</td><td>5.3 ch/s</td></tr>
+                <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:31.3%">31.3</td><td>31.4</td><td>1.4</td><td>100.0</td><td>29.1s</td><td>7.8 ch/s</td></tr>
+                <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Sol</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:26.0%">26.0</td><td>26.0</td><td>0.0</td><td>100.0</td><td>17.7s</td><td>12 ch/s</td></tr>
+                <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-5.6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:24.9%">24.9</td><td>24.9</td><td>0.0</td><td>100.0</td><td>46.7s</td><td>4.2 ch/s</td></tr>
+                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:15.4%">15.4</td><td>15.4</td><td>0.0</td><td>100.0</td><td>13.0s</td><td>19 ch/s</td></tr>
+                <tr><td class="bm-rank">16</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:0.0%">0.0</td><td>0.0</td><td>0.0</td><td>0.6</td><td>15.7s</td><td>30 ch/s</td></tr>
                 </tbody>
               </table>
             </div>
             <p class="bm-swipe">Swipe the table sideways for every column.</p>
-            <ul class="bm-notes">
-              <li>No item failed: every model answered all 3 images.</li>
-              <li>Haiku declined two images and scored 0 on the third.</li>
-            </ul>
-            <div class="bm-credit">
-              <p><strong>Dhivehi OCR is Edzet's own benchmark.</strong> Each model transcribes synthetic images of Thaana text rendered by Edzet: a clean print, a calligraphic face and a degraded scan in Quick mode. Scores are character accuracy (100 − CER), the same ignoring dotted letters and punctuation style, word accuracy (100 − WER) and Thaana script hygiene.</p>
-            </div>
           </div>
 
           <div class="bm-panel" id="bm-panel-arena" role="tabpanel" aria-labelledby="bm-tab-arena">
-            <p class="bm-meta">Writing Arena · 4 Dhivehi prompts · 30 blind human votes · 15 models · Dec 10, 2026</p>
             <div class="bm-scroll" role="region" aria-label="Blind Writing Arena leaderboard" tabindex="0">
               <table class="bm-table">
                 <thead>
@@ -278,22 +358,13 @@
                 <tr><td class="bm-rank">12</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6-Luna</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">983</td><td>0.0</td><td>0–1–0–0</td><td>99.4</td><td>8.1s</td><td>18 ch/s</td></tr>
                 <tr><td class="bm-rank">13</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Claude Code"><title>Claude Code</title><use href="#i-claude"/></svg><span>Haiku</span></span></th><td class="bm-lead" style="--v:0%">969</td><td>16.7</td><td>1–3–0–2</td><td>100.0</td><td>8.5s</td><td>18 ch/s</td></tr>
                 <tr><td class="bm-rank">14</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.2-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">958</td><td>16.7</td><td>1–4–1–0</td><td>99.4</td><td>11.7s</td><td>12 ch/s</td></tr>
-                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">957</td><td>0.0</td><td>0–3–0–1</td><td>100.0</td><td>8.7s</td><td>17 ch/s</td></tr>
+                <tr><td class="bm-rank">15</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.3-Astra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">957</td><td>0.0</td><td>0–3–1–0</td><td>99.1</td><td>28.3s</td><td>17 ch/s</td></tr>
+                <tr><td class="bm-rank">16</td><th scope="row"><span class="bm-model"><svg viewBox="0 0 24 24" role="img" aria-label="Codex"><title>Codex</title><use href="#i-codex"/></svg><span>GPT-6.1 Terra</span><span class="bm-effort" title="Thinking level">Low</span></span></th><td class="bm-lead" style="--v:0%">957</td><td>0.0</td><td>0–3–0–1</td><td>100.0</td><td>8.7s</td><td>17 ch/s</td></tr>
                 </tbody>
               </table>
             </div>
             <p class="bm-swipe">Swipe the table sideways for every column.</p>
-            <ul class="bm-notes">
-              <li>This is a small sample: 30 votes over 4 prompts, so each model had 1 to 6 blind matchups. One vote can move a rating by 16 points or more. Read it as an early signal.</li>
-              <li>Win % is wins as a share of all a model's matchups. 9 of the 30 votes were Both bad, which counts as a matchup but moves no rating.</li>
-              <li>Thaana covers the 4 writing answers. Latency and Speed cover all 24 items each model answered in the FENVARU run.</li>
-            </ul>
-            <div class="bm-credit">
-              <p><strong>Blind Writing Arena is Edzet's own benchmark.</strong> Each model answers 4 Dhivehi writing prompts: a formal council request letter, a welcome address in the highest register, an everyday explainer and a literary piece. Edzet shows two answers side by side with the models hidden. A person votes A, B, Tie or Both bad, and the names appear only after the vote. Edzet computes Elo from 1000 with K = 32, replaying the votes in the order cast.</p>
-            </div>
           </div>
-
-        </details>
       </div>
     </section>
 
@@ -306,7 +377,6 @@
             <a class="btn primary dl-btn" id="dl-main" data-dl href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">Download for macOS</a>
             <a class="btn" href="#platforms">All platforms</a>
           </div>
-          <p class="dl-meta" data-dl-meta>Apple Silicon · .dmg</p>
         </div>
 
         <div class="strip strip-3" id="platforms" role="group" aria-label="All platforms">
@@ -411,6 +481,265 @@
   t.forEach(function(b,k){b.addEventListener("click",function(){pick(k)})});
   l.addEventListener("keydown",function(e){if(e.altKey||e.ctrlKey||e.metaKey)return;var i=t.indexOf(e.target.closest('[role="tab"]')),m=t.length,k=e.key;if(i<0)return;var j=k=="ArrowRight"?(i+1)%m:k=="ArrowLeft"?(i+m-1)%m:k=="Home"?0:k=="End"?m-1:null;if(j===null)return;e.preventDefault();pick(j,true)});
   l.hidden=false;pick(0)})();</script>
+  <script type="module">
+    const workspace = document.querySelector('#workspace')
+    const controls = workspace.querySelector('.workspace-controls')
+    const rail = controls.querySelector('.workspace-rail')
+    const stage = workspace.querySelector('.workspace-stage')
+    const caption = workspace.querySelector('figcaption')
+    const category = caption.querySelector('.story-category')
+    const count = caption.querySelector('.story-count')
+    const title = caption.querySelector('h3')
+    const description = caption.querySelector('p')
+    const list = workspace.querySelector('.workspace-list')
+    const stories = Array.from(list.querySelectorAll('a'), (link, index) => {
+      const pill = document.createElement('button')
+      pill.type = 'button'
+      pill.append(...link.childNodes)
+      pill.addEventListener('click', () => select(index))
+      rail.append(pill)
+      return { pill, src: link.href, ...link.dataset }
+    })
+    Object.assign(stories[0], {
+      category: category.textContent, caption: description.textContent, alt: stage.firstElementChild.alt
+    })
+
+    const total = stories.length
+    const wrap = index => (index + total) % total
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+    let current = 0
+    let pendingImage
+    let workspacePlaying = false
+
+    function watchPlayback(element, threshold, update) {
+      let visible = false
+      let hovering = false
+      function sync() {
+        const focused = element.matches(':focus-within')
+        update(visible && !document.hidden && !reducedMotion.matches && !hovering && !focused, focused)
+      }
+      element.addEventListener('pointerenter', event => {
+        hovering = event.pointerType !== 'touch'
+        sync()
+      })
+      element.addEventListener('pointerleave', () => {
+        hovering = false
+        sync()
+      })
+      element.addEventListener('focusin', sync)
+      element.addEventListener('focusout', () => queueMicrotask(sync))
+      document.addEventListener('visibilitychange', sync)
+      reducedMotion.addEventListener('change', sync)
+      new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting && entry.intersectionRatio >= threshold
+        sync()
+      }, { threshold }).observe(element)
+    }
+
+    // Only fade the outgoing layer. The decoded image underneath stays opaque.
+    function showImage(container, image, duration) {
+      const previous = container.firstElementChild
+      container.replaceChildren(image)
+      if (reducedMotion.matches || previous.src === image.src || !image.naturalWidth) return
+      previous.alt = ''
+      container.append(previous)
+      const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: 'forwards' })
+      fade.onfinish = () => previous.remove()
+    }
+
+    const hero = document.querySelector('.review')
+    const link = hero.querySelector('a')
+    const label = hero.querySelector('figcaption')
+    const opening = link.firstElementChild
+    // Lead with Study Decisions, then slides, a spreadsheet and deep research.
+    const lead = stories.find(story => story.src === opening.src)
+    const [research, slides, sheet, ...rest] = stories.filter(story => story !== lead)
+    const reel = [lead, slides, sheet, research, ...rest]
+    let frame = 0
+    let timer
+    let nextImage
+
+    function showFrame(index, image) {
+      frame = index
+      const story = reel[frame]
+      image.alt = story.alt
+      showImage(link, image, 300)
+      label.replaceChildren(...story.pill.cloneNode(true).childNodes, ' ↓')
+      link.setAttribute('aria-label', 'View use case: ' + story.pill.textContent)
+    }
+
+    function queueFrame(index) {
+      const image = new Image(1440, 900)
+      image.fetchPriority = 'low'
+      image.src = reel[index].src
+      nextImage = image
+      timer = setTimeout(async () => {
+        try {
+          await image.decode()
+        } catch {
+          // Keep the current frame if a download fails and try the following story.
+          if (nextImage === image) queueFrame(wrap(index + 1))
+          return
+        }
+        if (nextImage !== image) return
+        showFrame(index, image)
+        queueFrame(wrap(index + 1))
+      }, 2300)
+    }
+
+    watchPlayback(hero, 0, playing => {
+      if (!playing) {
+        clearTimeout(timer)
+        nextImage = null
+        if (reducedMotion.matches && frame !== 0) showFrame(0, opening.cloneNode())
+      } else if (!nextImage) {
+        queueFrame(wrap(frame + 1))
+      }
+    })
+    link.addEventListener('click', () => select(stories.indexOf(reel[frame])))
+
+    // Keep one accessible button per story. Move distant pills across the seam
+    // without shifting the visible ones, even when scrolling the rail by hand.
+    function arrange(index) {
+      const anchor = stories[index].pill
+      const before = anchor.offsetLeft
+      const middle = Math.floor(total / 2)
+      stories.forEach(({ pill }, i) => {
+        pill.style.order = wrap(i - index + middle) - middle
+      })
+      rail.scrollLeft += anchor.offsetLeft - before
+    }
+
+    function center(smooth = false) {
+      const { pill } = stories[current]
+      rail.scrollTo({
+        left: pill.offsetLeft + (pill.offsetWidth - rail.clientWidth) / 2,
+        behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant'
+      })
+    }
+
+    rail.addEventListener('scroll', () => {
+      if (rail.scrollLeft < 100 || rail.scrollLeft + rail.clientWidth > rail.scrollWidth - 100) {
+        const midpoint = rail.scrollLeft + rail.clientWidth / 2
+        const index = stories.findIndex(({ pill }) =>
+          pill.offsetLeft <= midpoint && pill.offsetLeft + pill.offsetWidth + 4 > midpoint)
+        if (index >= 0) arrange(index)
+      }
+    })
+
+    // The progress animation is the clock, so pauses preserve the time remaining.
+    const progress = controls.querySelector('.workspace-progress span').animate(
+      [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
+      { duration: 6000, fill: 'both' }
+    )
+    function updatePlayback() {
+      if (pendingImage || !workspacePlaying) {
+        progress.pause()
+      } else {
+        progress.play()
+      }
+    }
+
+    function preloadNeighbors() {
+      for (const step of [-1, 1]) {
+        const image = new Image()
+        image.fetchPriority = 'low'
+        image.src = stories[wrap(current + step)].src
+      }
+    }
+
+    function highlight(index, smooth) {
+      current = wrap(index)
+      stories.forEach(({ pill }, i) => {
+        pill.tabIndex = i === current ? 0 : -1
+        pill.setAttribute('aria-pressed', i === current)
+      })
+      arrange(current)
+      center(smooth)
+    }
+
+    async function select(index) {
+      highlight(index, true)
+      progress.currentTime = 0
+
+      // Keep the previous screenshot visible until the latest selection is decoded.
+      const story = stories[current]
+      const image = new Image(1440, 900)
+      image.className = 'story-img'
+      image.alt = story.alt
+      image.src = story.src
+      pendingImage = image
+      updatePlayback()
+      try {
+        await image.decode()
+      } catch {
+        // Leave the image's descriptive alt text available if the request fails.
+      }
+      if (pendingImage !== image) return
+      pendingImage = null
+      stage.href = story.src
+      showImage(stage, image, 240)
+      category.textContent = story.category
+      count.textContent = String(current + 1).padStart(2, '0') + ' / ' + total
+      title.replaceChildren(...story.pill.cloneNode(true).childNodes)
+      description.replaceChildren(...story.caption.split(/([\u0780-\u07bf]+(?: [\u0780-\u07bf]+)*)/).map((text, i) => {
+        if (i % 2 === 0) return text
+        const phrase = document.createElement('bdi')
+        phrase.lang = 'dv'
+        phrase.dir = 'rtl'
+        phrase.textContent = text
+        return phrase
+      }))
+      updatePlayback()
+      preloadNeighbors()
+    }
+
+    progress.onfinish = () => select(current + 1)
+    controls.querySelector('.workspace-prev').addEventListener('click', () => select(current - 1))
+    controls.querySelector('.workspace-next').addEventListener('click', () => select(current + 1))
+    workspace.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return
+      const next = {
+        ArrowRight: current + 1,
+        ArrowLeft: current - 1,
+        Home: 0,
+        End: total - 1
+      }[event.key]
+      if (next === undefined) return
+      event.preventDefault()
+      select(next)
+      if (rail.contains(event.target)) stories[current].pill.focus({ preventScroll: true })
+    })
+
+    let start
+    stage.addEventListener('touchstart', event => {
+      start = event.touches.length === 1 ? event.touches[0] : null
+    }, { passive: true })
+    stage.addEventListener('touchend', event => {
+      if (!start) return
+      const dx = event.changedTouches[0].clientX - start.clientX
+      const dy = event.changedTouches[0].clientY - start.clientY
+      if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (event.cancelable) event.preventDefault()
+        select(current - Math.sign(dx))
+      }
+    })
+
+    watchPlayback(workspace, 0.2, (playing, focused) => {
+      workspacePlaying = playing
+      caption.setAttribute('aria-live', focused ? 'polite' : 'off')
+      updatePlayback()
+    })
+
+    list.remove()
+    controls.hidden = false
+    workspace.setAttribute('aria-roledescription', 'carousel')
+    new ResizeObserver(() => center()).observe(rail)
+    document.fonts.ready.then(() => center())
+    highlight(0, false)
+    updatePlayback()
+    preloadNeighbors()
+  </script>
   <script>
     const waves = document.querySelector('.tide svg')
     for (let i = 0; i < 44; i++) {
