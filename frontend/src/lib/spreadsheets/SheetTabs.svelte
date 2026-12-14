@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeftRight, Plus } from '@lucide/svelte'
+  import { ArrowLeftRight, Ellipsis, Plus } from '@lucide/svelte'
   import { tick } from 'svelte'
   import Modal from '../components/Modal.svelte'
   import Popover from '../components/Popover.svelte'
@@ -12,7 +12,13 @@
   let problem = $state('')
   let dragFrom = $state<number | null>(null)
   let field = $state<HTMLInputElement>()
+  let tabs = $state<HTMLDivElement>()
   let deleting = $state<number | null>(null)
+
+  $effect(() => {
+    const selector = renaming === null ? `[data-tab="${ctl.sheetIndex}"]` : '.rename'
+    void tick().then(() => tabs?.querySelector(selector)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
+  })
 
   async function startRename(index: number) {
     if (ctl.locked) return
@@ -52,11 +58,22 @@
   }
 </script>
 
-<div class="sheet-tabs" dir={ctl.rtl ? 'rtl' : 'ltr'}>
-  <button type="button" class="icon ghost" title="Add sheet" aria-label="Add sheet" disabled={ctl.locked} onclick={() => { ctl.addSheet(); onselect() }}>
-    <Plus size={14} strokeWidth={1.75} />
-  </button>
-  <div class="tabs" role="tablist" aria-label="Sheets">
+<div class="sheet-tabs" dir="ltr">
+  <Popover label="Sheet actions" title="Sheet actions" triggerClass="icon ghost sheet-menu" width="14rem">
+    {#snippet trigger()}<Ellipsis size={15} strokeWidth={2} />{/snippet}
+    {#snippet children(close)}
+      {@const index = ctl.sheetIndex}
+      <div class="menu">
+        <button type="button" class="popover-row" disabled={ctl.locked} onclick={() => { close(); void startRename(index) }}>Rename</button>
+        <button type="button" class="popover-row" disabled={ctl.locked || index === 0} onclick={() => { close(); ctl.moveSheet(index, index - 1) }}>Move earlier</button>
+        <button type="button" class="popover-row" disabled={ctl.locked || index === ctl.sheets.length - 1} onclick={() => { close(); ctl.moveSheet(index, index + 1) }}>Move later</button>
+        <button type="button" class="popover-row" disabled={ctl.locked} onclick={() => { close(); ctl.setRTL(!ctl.rtl) }}>{ctl.rtl ? 'Left to right' : 'Right to left'}</button>
+        <button type="button" class="popover-row danger" disabled={ctl.locked || ctl.sheets.length <= 1}
+          onclick={() => { close(); deleting = index }}>Delete</button>
+      </div>
+    {/snippet}
+  </Popover>
+  <div bind:this={tabs} class="tabs" dir={ctl.rtl ? 'rtl' : 'ltr'} role="tablist" aria-label="Sheets">
     {#each ctl.sheets as sheet, index (index + '\u0000' + sheet.name)}
       {#if renaming === index}
         <input bind:this={field} class="rename" dir="auto" bind:value={draft} aria-label="Sheet name" aria-invalid={!!problem}
@@ -76,21 +93,10 @@
       {/if}
     {/each}
   </div>
+  <button type="button" class="icon ghost" title="Add sheet" aria-label="Add sheet" disabled={ctl.locked} onclick={() => { ctl.addSheet(); onselect() }}>
+    <Plus size={14} strokeWidth={1.75} />
+  </button>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  <Popover label="Sheet actions" title="Sheet actions" triggerClass="ghost sheet-menu" width="14rem">
-    {#snippet trigger()}<span>Sheet</span>{/snippet}
-    {#snippet children(close)}
-      {@const index = ctl.sheetIndex}
-      <div class="menu">
-        <button type="button" class="ghost" disabled={ctl.locked} onclick={() => { close(); void startRename(index) }}>Rename</button>
-        <button type="button" class="ghost" disabled={ctl.locked || index === 0} onclick={() => { close(); ctl.moveSheet(index, index - 1) }}>Move earlier</button>
-        <button type="button" class="ghost" disabled={ctl.locked || index === ctl.sheets.length - 1} onclick={() => { close(); ctl.moveSheet(index, index + 1) }}>Move later</button>
-        <button type="button" class="ghost" disabled={ctl.locked} onclick={() => { close(); ctl.setRTL(!ctl.rtl) }}>{ctl.rtl ? 'Left to right' : 'Right to left'}</button>
-        <button type="button" class="ghost danger" disabled={ctl.locked || ctl.sheets.length <= 1}
-          onclick={() => { close(); deleting = index }}>Delete</button>
-      </div>
-    {/snippet}
-  </Popover>
 </div>
 
 {#if deleting !== null}
@@ -108,26 +114,31 @@
   .sheet-tabs {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding-inline: 8px;
-    min-inline-size: 0;
+    flex: 0 1 auto;
+    gap: 2px;
+    padding-inline: 5px;
+    min-inline-size: min(9rem, 42%);
     color: var(--muted);
     font-size: var(--fs-12);
   }
   /* Quiet controls sized for the 28px status strip, like Status.svelte's. */
-  .sheet-tabs > :global(button) { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
+  .sheet-tabs > :global(button) { flex: none; min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
   .sheet-tabs > :global(button.icon) { inline-size: 22px; padding: 0; }
   .sheet-tabs > :global(button:not(:disabled):hover) { background: var(--pill); color: var(--ink); }
   .sheet-tabs > :global(button[aria-expanded="true"]) { background: var(--tree-active); color: var(--ink); }
   .sheet-tabs > :global(button:disabled) { color: var(--quiet); }
-  .tabs { display: flex; align-items: center; gap: 2px; padding: 3px 2px; overflow-x: auto; min-inline-size: 0; flex: 1; scrollbar-width: none; }
+  .tabs { display: flex; align-items: center; gap: 2px; padding: 2px; overflow-x: auto; min-inline-size: 0; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
   .tab {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     flex: none;
-    max-inline-size: 14rem;
-    min-block-size: 22px;
+    max-inline-size: min(14rem, 100%);
+    block-size: 23px;
+    min-block-size: 0;
+    border: 0;
+    border-block-end: 2px solid transparent;
     padding: 0 10px;
     border-radius: var(--r-chip);
     background: transparent;
@@ -135,6 +146,8 @@
     font-family: var(--writing-font, var(--ui-font));
     font-size: var(--fs-13);
   }
+  .tab[aria-selected="true"] { background: var(--paper); border-block-end-color: var(--accent-solid); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
+  .tab :global(svg) { color: var(--muted); }
   /* AI presence on the touched tab: a soft emerald sweep for reads, a gradient rim for writes. */
   .tab.ai-glow { box-shadow: 0 0 0 1px rgb(16 185 129 / 45%), 0 0 14px rgb(16 185 129 / 30%); }
   .tab.ai-glow[data-ai='read'] { animation: tab-read 1.4s ease-in-out infinite alternate; }
@@ -144,11 +157,9 @@
   @media print { .tab.ai-glow { box-shadow: none; } }
   .tab bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab:hover:not([aria-selected="true"]) { background: var(--pill); color: var(--ink); }
-  .tab[aria-selected="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
-  .rename { inline-size: 10rem; min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
+  .rename { flex: none; inline-size: min(10rem, 100%); min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
   .rename[aria-invalid="true"] { outline: 2px solid var(--danger); }
   .problem { margin: 0; color: var(--danger); font-size: var(--fs-12); }
-  .menu { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
-  .menu button { justify-content: flex-start; text-align: start; padding-inline: 10px; }
+  .menu { display: flex; flex-direction: column; }
   @media print { .sheet-tabs { display: none; } }
 </style>

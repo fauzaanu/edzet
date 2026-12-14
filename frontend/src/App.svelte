@@ -930,15 +930,45 @@
     .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); box-shadow: var(--raise-popover); }
   }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
-  .right-rail { flex: none; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 4px;
-    inline-size: 40px; block-size: 100%; padding-block: 6px; background: var(--chrome); border-inline-start: 1px solid var(--line); }
-  .rail-button { position: relative; display: grid; place-items: center; inline-size: 32px; block-size: 32px; padding: 0;
-    border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; }
-  .rail-button:hover { background: var(--hover, var(--selection)); color: var(--text, inherit); }
+  .right-rail {
+    flex: none;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    inline-size: 40px;
+    block-size: 100%;
+    padding-block: 6px;
+    background: var(--chrome);
+    border-inline-start: 1px solid var(--line);
+  }
+  .rail-button {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    inline-size: var(--h-control);
+    block-size: var(--h-control);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--muted);
+  }
+  .rail-button:hover { background: var(--hover); color: var(--ink); }
   .rail-button[aria-pressed='true'] { background: var(--selection); color: var(--accent); }
-  .rail-button[aria-pressed='true']::before { content: ''; position: absolute; inset-block: 6px; inset-inline-start: -4px;
-    inline-size: 2px; border-radius: 1px; background: var(--accent); }
-  .rail-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+  .rail-button[aria-pressed='true']:hover { background: color-mix(in srgb, var(--selection), var(--accent) 6%); }
+  .rail-button:active { background: var(--pressed); }
+  .rail-button[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    inset-block: 7px;
+    inset-inline-start: -4px;
+    inline-size: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
   @media print { .right-rail { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
 

@@ -55,51 +55,91 @@
 
 <div class="table-editor" bind:this={root}>
   <div class="tools" role="toolbar" aria-label="Table" dir="ltr" lang="en">
-    <button type="button" class="ghost sm" {disabled} title="Add a row below" onclick={() => change(addRow(model, at.r))}><Rows3 size={14} />Row</button>
-    <button type="button" class="ghost sm" {disabled} title="Add a column after" onclick={() => change(addColumn(model, at.c))}><Columns3 size={14} />Column</button>
-    <button type="button" class="ghost sm icon" {disabled} aria-label="Merge with previous cell" title="Merge with previous cell"
-      onclick={() => change(merge(model, at.r, at.c, '<'))}><ArrowLeftToLine size={14} /></button>
-    <button type="button" class="ghost sm icon" {disabled} aria-label="Merge with cell above" title="Merge with cell above"
-      onclick={() => change(merge(model, at.r, at.c, '^'))}><ArrowUpToLine size={14} /></button>
-    <button type="button" class="ghost sm icon" {disabled} aria-label="Split cell" title="Split cell"
-      onclick={() => change(split(model, at.r, at.c))}><SquareSplitHorizontal size={14} /></button>
+    <div class="group">
+      <button type="button" class="ghost sm" {disabled} title="Add a row below" aria-label="Add row" onclick={() => change(addRow(model, at.r))}><Rows3 size={14} />Row</button>
+      <button type="button" class="ghost sm" {disabled} title="Add a column after" aria-label="Add column after" onclick={() => change(addColumn(model, at.c))}><Columns3 size={14} />Column</button>
+    </div>
+    <div class="group">
+      <button type="button" class="ghost sm icon previous" disabled={disabled || !at.c} aria-label="Merge with previous cell" title="Merge with previous cell"
+        onclick={() => change(merge(model, at.r, at.c, '<'))}><ArrowLeftToLine size={14} /></button>
+      <button type="button" class="ghost sm icon" disabled={disabled || !at.r} aria-label="Merge with cell above" title="Merge with cell above"
+        onclick={() => change(merge(model, at.r, at.c, '^'))}><ArrowUpToLine size={14} /></button>
+      <button type="button" class="ghost sm icon" disabled={disabled || !['<', '^'].includes(model.rows[at.r]?.[at.c] ?? '')} aria-label="Split cell" title="Split cell"
+        onclick={() => change(split(model, at.r, at.c))}><SquareSplitHorizontal size={14} /></button>
+    </div>
     <label class="width">Width
-      <input type="number" min="5" max="95" step="5" {disabled} value={sizes[at.c]}
+      <input type="number" min="5" max="95" step="5" aria-label="Column width in percent" {disabled} value={sizes[at.c]}
         onchange={event => write(setWidth(model, at.c, Number(event.currentTarget.value)))} />%
     </label>
-    <button type="button" class="ghost sm" {disabled} title="Delete this row" onclick={() => change(removeRow(model, at.r))}><Trash2 size={14} />Row</button>
-    <button type="button" class="ghost sm" {disabled} title="Delete this column" onclick={() => change(removeColumn(model, at.c))}><Trash2 size={14} />Column</button>
-    <button type="button" class="ghost sm" title="Finish editing the table (Escape)" onclick={onexit}><Check size={14} />Done</button>
+    <div class="group remove">
+      <button type="button" class="ghost sm" disabled={disabled || !at.r} aria-label="Delete row" title="Delete this row" onclick={() => change(removeRow(model, at.r))}><Trash2 size={14} />Row</button>
+      <button type="button" class="ghost sm" disabled={disabled || model.align.length === 1} aria-label="Delete column" title="Delete this column" onclick={() => change(removeColumn(model, at.c))}><Trash2 size={14} />Column</button>
+    </div>
+    <button type="button" class="ghost sm done" title="Finish editing the table (Escape)" onclick={onexit}><Check size={14} />Done</button>
   </div>
-  <table>
-    <colgroup>{#each sizes as size}<col style:width="{size}%" />{/each}</colgroup>
-    <tbody>
-      {#each model.rows as row, r}
-        <tr>
-          {#each row as value, c}
-            <td>
-              <input type="text" dir="auto" data-cell="{r}:{c}" {disabled} {value}
-                aria-label="Row {r + 1}, column {c + 1}{value === '<' ? ', merged with previous' : value === '^' ? ', merged with above' : ''}"
-                onfocus={() => { at = { r, c } }} onkeydown={event => keydown(event, r, c)}
-                oncompositionstart={() => { composing = true }}
-                oncompositionend={event => { composing = false; write(setCell(model, r, c, event.currentTarget.value)) }}
-                oninput={event => { if (!composing && !(event as unknown as InputEvent).isComposing) write(setCell(model, r, c, event.currentTarget.value)) }} />
-            </td>
-          {/each}
-        </tr>
-      {/each}
-    </tbody>
-  </table>
+  <div class="cells">
+    <table style:min-inline-size="{model.align.length * 72}px">
+      <colgroup>{#each sizes as size}<col style:width="{size}%" />{/each}</colgroup>
+      <tbody>
+        {#each model.rows as row, r}
+          <tr>
+            {#each row as value, c}
+              <td>
+                <input type="text" dir="auto" data-cell="{r}:{c}" {disabled} {value}
+                  aria-label="Row {r + 1}, column {c + 1}{value === '<' ? ', merged with previous' : value === '^' ? ', merged with above' : ''}"
+                  onfocus={() => { at = { r, c } }} onkeydown={event => keydown(event, r, c)}
+                  oncompositionstart={() => { composing = true }}
+                  oncompositionend={event => { composing = false; write(setCell(model, r, c, event.currentTarget.value)) }}
+                  oninput={event => { if (!composing && !(event as unknown as InputEvent).isComposing) write(setCell(model, r, c, event.currentTarget.value)) }} />
+              </td>
+            {/each}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 </div>
 
 <style>
-  .table-editor { display: grid; gap: 4px; }
-  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-family: var(--ui-font, inherit); font-size: var(--fs-12); }
-  .width { display: inline-flex; align-items: center; gap: 4px; padding-inline: 4px; color: var(--muted); }
-  .width input { inline-size: 56px; }
+  .table-editor { min-inline-size: 0; margin-inline: 8px; container: table-editor / inline-size; }
+  .tools {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px;
+    margin-block-end: 6px; padding: 4px; border-radius: var(--r-control);
+    background: var(--chrome); box-shadow: inset 0 0 0 1px var(--line);
+    font: var(--fs-12)/1.35 var(--ui-font); color: var(--muted); user-select: none;
+  }
+  .group { display: inline-flex; align-items: center; gap: 1px; }
+  .group + .group, .remove { padding-inline-start: 4px; border-inline-start: 1px solid var(--line); }
+  .tools button.sm { padding-inline: 4px; gap: 3px; font-size: var(--fs-12); }
+  .tools button.icon { inline-size: 24px; padding: 0; }
+  .tools button:hover:enabled { color: var(--ink); }
+  .tools button:disabled { opacity: .55; }
+  .tools .remove button:hover:enabled { color: var(--danger); background: var(--danger-tint); }
+  .tools .done { margin-inline-start: auto; color: var(--accent); background: var(--accent-tint); }
+  .table-editor:dir(rtl) .previous :global(svg) { transform: scaleX(-1); }
+  .width { display: inline-flex; align-items: center; gap: 3px; padding-inline: 0; color: var(--muted); }
+  .width input {
+    inline-size: 56px; min-block-size: var(--h-compact); padding: 2px 5px;
+    border-radius: var(--r-chip); font: inherit; font-variant-numeric: tabular-nums; color: var(--ink);
+  }
+  @container table-editor (max-width: 520px) {
+    .tools { display: grid; grid-template-columns: auto 1fr auto; }
+    .remove { grid-column: 1 / 3; padding-inline-start: 0; border: 0; }
+    .width { justify-self: end; }
+  }
+  @container table-editor (max-width: 332px) {
+    .tools { display: flex; }
+  }
+  :global(.paged) .cells { color-scheme: light; }
+  .cells { overflow-x: auto; scrollbar-width: thin; }
   table { inline-size: 100%; border-collapse: collapse; table-layout: fixed; }
-  td { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); padding: 0; }
-  td input { inline-size: 100%; min-inline-size: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; padding: 4px 6px; }
-  /* Focus is a rule under the words, never a box around them. */
-  td input:is(:focus, :focus-visible) { outline: none; box-shadow: inset 0 -2px 0 var(--focus-ring); }
+  td { border: 1px solid var(--field-line); padding: 0; }
+  tr:first-child td { background: var(--hover); font-weight: 600; border-block-end-color: color-mix(in srgb, currentColor 28%, transparent); }
+  td:hover { background: var(--hover); }
+  tr td:focus-within { background: var(--accent-tint); box-shadow: inset 0 -2px var(--accent-solid); }
+  td input {
+    display: block; inline-size: 100%; min-inline-size: 0; padding: 4px 8px;
+    border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit;
+  }
+  td input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
 </style>

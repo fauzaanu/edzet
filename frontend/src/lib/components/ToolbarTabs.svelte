@@ -102,16 +102,25 @@
     border-block-end: 1px solid var(--line);
     background: var(--chrome);
   }
-  /* The tab strip: slim text tabs with an accent underline, always-present controls at either end. */
-  .tt-bar { display: flex; align-items: center; gap: 6px; min-inline-size: 0; min-block-size: 32px; padding: 2px 8px 0; }
+  /* Keep the tab list intact. If the window is exceptionally narrow the
+     action group moves as a unit, leaving the active tab in view. */
+  .tt-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    min-inline-size: 0;
+    min-block-size: 36px;
+    padding: 0 8px;
+  }
   .tt-lead, .tt-trail { flex: none; display: flex; align-items: center; gap: 2px; }
-  .tt-trail { margin-inline-start: auto; }
-  .tt-tabs { display: flex; align-items: stretch; align-self: stretch; gap: 2px; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+  .tt-trail { margin-inline-start: auto; padding-block: 4px; }
+  .tt-tabs { display: flex; flex: none; max-inline-size: 100%; align-items: stretch; align-self: stretch; gap: 2px; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
   .tt-tabs::-webkit-scrollbar { display: none; }
   .tabbed-toolbar .tt-tab {
     position: relative;
     flex: none;
-    min-block-size: 30px;
+    min-block-size: 34px;
     padding: 0 10px;
     border: 0;
     border-radius: 6px 6px 0 0;
@@ -125,15 +134,16 @@
   .tabbed-toolbar .tt-tab[aria-selected='true']::after {
     content: '';
     position: absolute;
-    inset-inline: 10px;
+    inset-inline: 7px;
     inset-block-end: 0;
     block-size: 2px;
     border-radius: 2px 2px 0 0;
     background: var(--accent-solid);
   }
-  .tabbed-toolbar .tt-tab:focus-visible { outline-offset: -2px; }
+  .tabbed-toolbar .tt-tab:active { background: var(--pressed); }
+  .tabbed-toolbar .tt-tab:focus-visible { background: var(--hover); outline-offset: -3px; }
   /* The active tab's controls: one row that never wraps. */
-  .tt-panel { min-inline-size: 0; border-block-start: 1px solid var(--line); }
+  .tt-panel { min-inline-size: 0; border-block-start: 1px solid var(--line); background: var(--paper); }
   .tt-strip {
     overflow-x: auto;
     overflow-y: hidden;
@@ -170,12 +180,29 @@
   .tabbed-toolbar :global(:is(.tt-row, .tt-lead, .tt-trail) button.ghost:not([popover] *):is([aria-pressed='true'], [aria-expanded='true'])) { background: var(--tree-active); color: var(--ink); }
   .tabbed-toolbar :global(:is(.tt-row, .tt-lead, .tt-trail) button.ghost:not([popover] *):disabled) { color: var(--quiet); }
   .tabbed-toolbar :global(:is(.tt-row, .tt-lead, .tt-trail) button.labelled:not([popover] *)) { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
-  .tabbed-toolbar :global(.tt-sep) { flex: none; inline-size: 1px; block-size: 18px; margin-inline: 6px; background: var(--line); }
+  .tabbed-toolbar :global(:is(.tt-row, .tt-lead, .tt-trail) button.ghost:not([popover] *, :disabled):active) { background: var(--pressed); }
+  .tabbed-toolbar :global(.tt-sep) { flex: none; inline-size: 1px; block-size: 18px; margin-inline: 5px; background: var(--bezel); }
+  @container tooltabs (max-width: 760px) {
+    .tt-bar { padding-inline: 6px; column-gap: 4px; }
+    .tabbed-toolbar .tt-tab { padding-inline: 7px; }
+    .tabbed-toolbar :global(.tt-sep) { margin-inline: 4px; }
+    .tabbed-toolbar :global(:is(.tt-row, .tt-trail) button.labelled:not([popover] *)) { gap: 4px; padding-inline: 5px; }
+  }
   /* Narrow canvases keep the icons; every control keeps its name in aria-label and title. */
-  @container tooltabs (max-width: 620px) {
-    .tabbed-toolbar :global(.tt-label) { display: none; }
-    .tabbed-toolbar :global(:is(.tt-row, .tt-lead, .tt-trail) button.labelled:not([popover] *)) { padding-inline: 7px; }
-    .tabbed-toolbar .tt-tab { padding-inline: 8px; }
+  @container tooltabs (max-width: 675px) {
+    .tt-trail :global(.secondary .tt-label) { display: none; }
+  }
+  @container tooltabs (max-width: 625px) {
+    .tt-trail :global(.tt-label) { display: none; }
+  }
+  @container tooltabs (max-width: 515px) {
+    .tt-row :global(.tt-label) { display: none; }
+    .tt-bar { column-gap: 2px; padding-inline: 4px; }
+    .tabbed-toolbar .tt-tab { padding-inline: 5px; font-size: var(--fs-12); }
+    .tabbed-toolbar :global(.tt-sep) { margin-inline: 2px; }
+  }
+  @container tooltabs (max-width: 449px) {
+    .tt-trail { max-inline-size: 100%; justify-content: center; flex-wrap: wrap; }
   }
   @media print { .tabbed-toolbar { display: none; } }
 </style>

@@ -9,6 +9,7 @@
   import type { ToolbarTab } from '../components/toolbarTabs'
   import type { SheetController } from './controller.svelte'
   import { CURRENCIES, NUMBER_FORMATS, presetBorder, type BorderLine, type BorderPreset } from './format'
+  import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
   let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary }: {
@@ -26,6 +27,7 @@
     void ctl.revision
     return ctl.sheet?.styles?.[cellRef(ctl.selection.active)] ?? {}
   })
+  const swatches = $derived(displayStyle(ctl.style(ctl.selection.active)))
   const disabled = $derived(ctl.locked)
   let borderLine = $state<BorderLine>('thin')
 
@@ -94,14 +96,14 @@
       <button type="button" class="icon ghost" title="Bold (⌘B)" aria-label="Bold" aria-pressed={!!current.bold} {disabled} onclick={() => ctl.toggle('bold')}><Bold size={15} strokeWidth={1.75} /></button>
       <button type="button" class="icon ghost" title="Italic (⌘I)" aria-label="Italic" aria-pressed={!!current.italic} {disabled} onclick={() => ctl.toggle('italic')}><Italic size={15} strokeWidth={1.75} /></button>
       <button type="button" class="icon ghost" title="Underline (⌘U)" aria-label="Underline" aria-pressed={!!current.underline} {disabled} onclick={() => ctl.toggle('underline')}><Underline size={15} strokeWidth={1.75} /></button>
-      <label class="color" title="Text colour">
+      <label class="color" style:--swatch={swatches?.color || 'var(--ink)'} title="Text colour">
         <Baseline size={15} strokeWidth={1.75} aria-hidden="true" />
-        <input type="color" aria-label="Text colour" {disabled} value={current.color || '#000000'}
+        <input type="color" aria-label="Text colour" {disabled} value={swatches?.color || '#000000'}
           onchange={event => { const color = event.currentTarget.value; ctl.format(style => ({ ...style, color })) }} />
       </label>
-      <label class="color" title="Fill colour">
+      <label class="color" style:--swatch={swatches?.fill || 'var(--paper)'} title="Fill colour">
         <PaintBucket size={15} strokeWidth={1.75} aria-hidden="true" />
-        <input type="color" aria-label="Fill colour" {disabled} value={current.fill || '#ffffff'}
+        <input type="color" aria-label="Fill colour" {disabled} value={swatches?.fill || '#ffffff'}
           onchange={event => { const fill = event.currentTarget.value; ctl.format(style => ({ ...style, fill })) }} />
       </label>
       <button type="button" class="icon ghost" title="Clear colours" aria-label="Clear colours" {disabled}
@@ -111,7 +113,7 @@
       <button type="button" class="icon ghost" title="Align centre" aria-label="Align centre" aria-pressed={current.align === 'center'} {disabled} onclick={() => align('center')}><TextAlignCenter size={15} strokeWidth={1.75} /></button>
       <button type="button" class="icon ghost" title="Align to the end" aria-label="Align to the end" aria-pressed={current.align === endAlign} {disabled} onclick={() => align(endAlign)}><TextAlignEnd size={15} strokeWidth={1.75} /></button>
       <button type="button" class="icon ghost" title="Wrap text" aria-label="Wrap text" aria-pressed={!!current.wrap} {disabled} onclick={() => ctl.toggle('wrap')}><WrapText size={15} strokeWidth={1.75} /></button>
-      <Popover label="Borders" title="Borders" triggerClass="icon ghost" {disabled} width="14rem">
+      <Popover label="Borders" title="Borders" triggerClass="icon ghost" {disabled} width="16rem">
         {#snippet trigger()}<Grid3x3 size={15} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
           <div class="menu">
@@ -120,9 +122,9 @@
                 <button type="button" class="ghost" role="radio" aria-checked={borderLine === line} onclick={() => { borderLine = line }}>{line[0].toUpperCase() + line.slice(1)}</button>
               {/each}
             </div>
-            <button type="button" class="ghost" onclick={() => border('all', close)}>All borders</button>
-            <button type="button" class="ghost" onclick={() => border('outer', close)}>Outer border</button>
-            <button type="button" class="ghost" onclick={() => border('none', close)}>No borders</button>
+            <button type="button" class="popover-row" onclick={() => border('all', close)}>All borders</button>
+            <button type="button" class="popover-row" onclick={() => border('outer', close)}>Outer border</button>
+            <button type="button" class="popover-row" onclick={() => border('none', close)}>No borders</button>
           </div>
         {/snippet}
       </Popover>
@@ -131,13 +133,13 @@
         {#snippet trigger()}<Rows3 size={15} strokeWidth={1.75} /><span class="tt-label">Rows</span>{/snippet}
         {#snippet children(close)}
           <div class="menu">
-            <button type="button" class="ghost" onclick={() => { close(); ctl.insert('row', false) }}>Insert rows above</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.insert('row', true) }}>Insert rows below</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.remove('row') }}>Delete rows</button>
-            <hr />
-            <button type="button" class="ghost" onclick={() => { close(); ctl.insert('col', false) }}>Insert columns before</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.insert('col', true) }}>Insert columns after</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.remove('col') }}>Delete columns</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('row', false) }}>Insert rows above</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('row', true) }}>Insert rows below</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.remove('row') }}>Delete rows</button>
+            <hr class="popover-divider" />
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('col', false) }}>Insert columns before</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.insert('col', true) }}>Insert columns after</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.remove('col') }}>Delete columns</button>
           </div>
         {/snippet}
       </Popover>
@@ -156,10 +158,11 @@
         {#snippet children(close)}
           {@const active = ctl.selection.active}
           <div class="menu">
-            <button type="button" class="ghost" onclick={() => { close(); ctl.freeze(1, ctl.sheet.freeze.cols) }}>Freeze top row</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.freeze(ctl.sheet.freeze.rows, 1) }}>Freeze first column</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.freeze(active.row, active.col) }}>Freeze before {cellRef(active)}</button>
-            <button type="button" class="ghost" onclick={() => { close(); ctl.freeze(0, 0) }}>Unfreeze</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(1, ctl.sheet.freeze.cols) }}>Freeze top row</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(ctl.sheet.freeze.rows, 1) }}>Freeze first column</button>
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(active.row, active.col) }}>Freeze before {cellRef(active)}</button>
+            <hr class="popover-divider" />
+            <button type="button" class="popover-row" onclick={() => { close(); ctl.freeze(0, 0) }}>Unfreeze</button>
           </div>
         {/snippet}
       </Popover>
@@ -171,11 +174,11 @@
         {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="tt-label">Export</span>{/snippet}
         {#snippet children(close)}
           <div class="menu">
-            <button type="button" class="ghost" onclick={() => { close(); onexport('xlsx') }}>Excel (.xlsx)</button>
-            <button type="button" class="ghost" onclick={() => { close(); onexport('csv') }}>CSV, this sheet</button>
-            <button type="button" class="ghost" onclick={() => { close(); onexport('tsv') }}>TSV, this sheet</button>
-            <hr />
-            <button type="button" class="ghost" onclick={() => { close(); onprint() }}><Printer size={14} strokeWidth={1.75} /> Print</button>
+            <button type="button" class="popover-row" onclick={() => { close(); onexport('xlsx') }}>Excel (.xlsx)</button>
+            <button type="button" class="popover-row" onclick={() => { close(); onexport('csv') }}>CSV, this sheet</button>
+            <button type="button" class="popover-row" onclick={() => { close(); onexport('tsv') }}>TSV, this sheet</button>
+            <hr class="popover-divider" />
+            <button type="button" class="popover-row" onclick={() => { close(); onprint() }}><Printer size={14} strokeWidth={1.75} /> Print</button>
           </div>
         {/snippet}
       </Popover>
@@ -186,11 +189,21 @@
 
 <style>
   /* Toolbar chrome, tabs and the shared control grammar live in ToolbarTabs. */
-  :global(.sheet-toolbar) select { flex: none; min-block-size: var(--h-compact); font-size: var(--fs-13); }
+  :global(.sheet-toolbar) select {
+    flex: none;
+    block-size: var(--h-compact);
+    min-block-size: 0;
+    padding-block: 0;
+    border-color: var(--bezel);
+    background-color: var(--chrome);
+    border-radius: 6px;
+    font-size: var(--fs-13);
+  }
+  :global(.sheet-toolbar) select:focus { border-color: var(--focus-ring); }
   /* The number format keeps room for its chevron, so the label never runs under it. */
   :global(.sheet-toolbar) select { padding-inline: 8px 26px; background-position: right 13px center, right 9px center; }
   :global(.sheet-toolbar) .number-format { min-inline-size: 7.5rem; }
-  :global(.sheet-toolbar) .compact { padding-inline: 6px; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .compact span { font: 500 var(--fs-12) var(--mono-font); font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
   .color {
     position: relative;
     flex: none;
@@ -199,17 +212,27 @@
     justify-content: center;
     inline-size: var(--h-compact);
     block-size: var(--h-compact);
+    padding-block-end: 4px;
     border-radius: var(--r-control);
     color: var(--muted);
     cursor: pointer;
   }
-  .color:hover { background: var(--pill); color: var(--ink); }
-  .color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; inline-size: 100%; block-size: 100%; }
+  .color::after {
+    content: '';
+    position: absolute;
+    inset-block-end: 3px;
+    inline-size: 17px;
+    block-size: 3px;
+    border-radius: 1px;
+    background-color: var(--swatch);
+    box-shadow: 0 0 0 1px var(--bezel);
+  }
+  .color:has(:disabled) { opacity: .55; cursor: default; }
+  .color:hover:not(:has(:disabled)) { background: var(--pill); color: var(--ink); }
+  .color input { position: absolute; inset: 0; opacity: 0; cursor: inherit; inline-size: 100%; block-size: 100%; }
   .color:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
-  .menu { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
-  .menu button { justify-content: flex-start; display: flex; align-items: center; gap: 6px; text-align: start; padding-inline: 10px; }
-  .menu hr { inline-size: 100%; border: 0; border-block-start: 1px solid var(--line); margin-block: 4px; }
-  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--pill); margin-block-end: 4px; }
-  .segmented button { flex: 1; justify-content: center; font-size: var(--fs-12); }
+  .menu { display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; }
+  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--surface); margin-block-end: 4px; }
+  .segmented button { flex: 1; min-block-size: 26px; padding: 0 5px; border-radius: 5px; font-size: var(--fs-12); }
   .segmented button[aria-checked="true"] { background: var(--paper); box-shadow: var(--raise-1); }
 </style>

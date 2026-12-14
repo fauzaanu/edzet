@@ -161,7 +161,7 @@
     onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
     <div class="slide-scale" style:transform={`scale(${scale})`}>{@html markup}</div>
     {#each elements.filter(el => !el.master) as el (el.id)}
-      <div class="outline" class:selected={el.id === editor.selected} aria-hidden="true"
+      <div class="outline" class:selected={el.id === editor.selected && el.id !== editing} aria-hidden="true"
         style:left={px(el.x)} style:top={px(el.y)} style:width={px(el.w)} style:height={px(el.h)}></div>
     {/each}
     {#if selected && editing !== selected.id && !disabled}
@@ -198,21 +198,22 @@
 </div>
 
 <style>
-  .canvas-frame { position: relative; flex: none; box-shadow: var(--paper-shadow); border-radius: 2px; }
-  .stage { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; direction: ltr; }
-  .slide-scale { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  .canvas-frame { position: relative; flex: none; box-shadow: var(--paper-shadow), 0 8px 22px -8px var(--overlay); }
+  .stage { position: absolute; inset: 0; overflow: clip; overflow-clip-margin: 6px; outline: none; touch-action: none; direction: ltr; }
+  .slide-scale { position: absolute; inset-block-start: 0; inset-inline-start: 0; transform-origin: 0 0; }
   .outline { position: absolute; pointer-events: none; outline: 1px dashed transparent; }
-  .stage:hover .outline { outline-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-  .outline.selected, .stage:hover .outline.selected { outline: 1.5px solid var(--accent); }
+  .stage:hover:not(:focus-within) .outline { outline-color: color-mix(in srgb, var(--accent-solid) 26%, transparent); }
+  .outline.selected, .stage:hover .outline.selected { outline: 1px solid var(--accent-solid); box-shadow: 0 0 0 2px rgb(255 255 255 / 60%); }
   .handle {
     position: absolute;
     z-index: 2;
     inline-size: 10px;
     block-size: 10px;
-    margin: -5px 0 0 -5px;
-    border: 1.5px solid var(--accent);
-    border-radius: 2px;
-    background: var(--paper);
+    translate: -50% -50%;
+    border: 1px solid var(--accent-solid);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
   }
   .handle.n, .handle.s { cursor: ns-resize; }
   .handle.e, .handle.w { cursor: ew-resize; }
@@ -226,7 +227,7 @@
     padding: .2em .35em;
     border: 0;
     border-radius: 0;
-    outline: 1.5px solid var(--accent);
+    outline: none;
     background: color-mix(in srgb, var(--paper) 94%, transparent);
     color: var(--ink);
     font-family: var(--writing-font);
@@ -245,7 +246,7 @@
     display: grid;
     gap: 2px;
     padding: 2px;
-    outline: 1.5px solid var(--accent);
+    outline: none;
     background: var(--paper);
     overflow: auto;
   }

@@ -94,10 +94,10 @@
   oncancel={event => { event.preventDefault(); onclose() }}
   onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
   <header class="dialog-heading" class:scrolled>
-    <h2 id={heading}>{title}</h2>
+    <h2 id={heading} dir="auto">{title}</h2>
     <div class="heading-actions">
       {@render headerActions?.()}
-      <button class="icon ghost close" onclick={onclose} aria-label={t('close')}
+      <button type="button" class="icon ghost close" onclick={onclose} aria-label={t('close')}
         title={t('close')}><X size={16} strokeWidth={1.75} /></button>
     </div>
   </header>
@@ -114,16 +114,17 @@
     inline-size: min(620px, calc(100vw - 32px));
     max-block-size: min(760px, calc(100vh - 48px));
     overflow: hidden;
+    box-shadow: var(--raise-popover), 0 16px 42px -12px light-dark(rgb(16 24 40 / 15%), rgb(0 0 0 / 32%));
   }
   dialog[open] {
     display: flex;
     flex-direction: column;
-    animation: modal-rise 180ms var(--ease) both;
+    animation: modal-rise 140ms var(--ease) both;
   }
   dialog[open]::backdrop {
     background: var(--overlay);
     backdrop-filter: none;
-    animation: modal-fade 180ms var(--ease) both;
+    animation: modal-fade 140ms var(--ease) both;
   }
   dialog.wide {
     inline-size: min(800px, calc(100vw - 32px));
@@ -135,12 +136,14 @@
     flex: none;
     gap: 12px;
     min-block-size: 52px;
-    padding: 0 10px 0 20px;
+    padding-block: 6px;
+    padding-inline: 20px 12px;
     background: var(--elevated);
     border-block-end: 1px solid transparent;
     transition: border-color 120ms var(--ease);
   }
-  .dialog-heading.scrolled { border-block-end-color: var(--line); }
+  .flush .dialog-heading { border-block-end-color: var(--bezel); }
+  .dialog-heading.scrolled { border-block-end-color: var(--field-line); }
   .dialog-heading h2 {
     min-inline-size: 0;
     overflow: hidden;
@@ -150,8 +153,9 @@
     font-weight: 600;
     letter-spacing: -.01em;
   }
+  .dialog-heading h2:dir(rtl) { letter-spacing: 0; }
   .heading-actions { display: flex; flex: none; align-items: center; gap: 6px; }
-  .close { inline-size: var(--h-compact); min-block-size: var(--h-compact); color: var(--muted); }
+  button.close { inline-size: var(--h-compact); min-block-size: var(--h-compact); border-radius: var(--r-chip); color: var(--muted); }
   .close:hover:not(:disabled) { color: var(--ink); }
 
   .dialog-content {
@@ -166,18 +170,15 @@
 
   /* A toolbar placed last in the content (as older callers do) becomes the
      same right-aligned sticky footer as the footer snippet. */
+  .dialog-content:has(> :global(.toolbar:last-child)) { padding-block-end: 0; }
   .dialog-content > :global(.toolbar:last-child) {
     position: sticky;
     inset-block-end: 0;
     z-index: 1;
-    justify-content: flex-end;
-    min-block-size: 56px;
-    margin: 0 -20px -22px;
-    padding: 12px 20px;
-    border-block-start: 1px solid var(--line);
-    background: var(--elevated);
+    margin-inline: -20px;
   }
 
+  .dialog-content > :global(.toolbar:last-child),
   .dialog-footer {
     flex: none;
     display: flex;
@@ -186,14 +187,14 @@
     flex-wrap: wrap;
     gap: 8px;
     min-block-size: 56px;
-    padding: 10px 20px;
+    padding: 12px 20px;
     border-block-start: 1px solid var(--line);
-    background: var(--elevated);
+    background: color-mix(in srgb, var(--chrome) 65%, var(--elevated));
   }
   .dialog-footer :global(.footer-start) { margin-inline-end: auto; }
 
   @keyframes modal-rise {
-    from { opacity: 0; translate: 0 8px; }
+    from { opacity: 0; translate: 0 4px; }
     to { opacity: 1; translate: 0 0; }
   }
   @keyframes modal-fade {

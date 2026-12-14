@@ -35,7 +35,6 @@
 
 <article class="subagent" aria-label={'Sub-agent: ' + card.title} aria-busy={card.live}>
   <div class="top">
-    <span class="provider" aria-hidden="true"><ProviderIcon provider={card.harness} size={15} /></span>
     <span class="role" title={card.roleLabel + ' sub-agent'}><RoleIcon size={13} strokeWidth={1.9} aria-hidden="true" /></span>
     <span class="title" dir="auto" title={card.title}>{card.title}</span>
     <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
@@ -43,6 +42,7 @@
     </span>
   </div>
   <div class="meta">
+    <span class="provider" aria-hidden="true"><ProviderIcon provider={card.harness} size={13} /></span>
     <span class="model" dir="auto">{model}</span>
     <span class="role-name">{card.roleLabel}</span>
   </div>
@@ -66,10 +66,10 @@
     gap: 4px;
     inline-size: min(100%, 560px);
     min-inline-size: 0;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
+    padding: 10px 12px;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
   }
   .top, .meta, .actions { display: flex; align-items: center; min-inline-size: 0; }
   .top { gap: 7px; }
@@ -89,26 +89,27 @@
   .status {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     flex: none;
-    block-size: 18px;
+    block-size: 20px;
     padding-inline: 5px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-chip);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
   .status.working { background: var(--accent-tint); color: var(--accent); }
   .status.success { background: var(--success-tint); color: var(--success); }
   .status.danger { background: var(--danger-tint); color: var(--danger); }
   .status.live :global(svg) { animation: subagent-spin 1.1s linear infinite; }
-  .meta { gap: 8px; color: var(--muted); font-size: var(--fs-12); }
+  .meta { gap: 7px; color: var(--muted); font-size: var(--fs-12); }
   .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .role-name { flex: none; color: var(--quiet); }
   .role-name::before { content: '·'; margin-inline-end: 8px; }
   .detail {
-    margin: 2px 0 0;
+    margin-block-start: 2px;
+    user-select: text;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
@@ -121,9 +122,10 @@
   }
   .detail:dir(rtl) { font-family: var(--writing-font); }
   .detail.error { color: var(--danger); }
-  .actions { gap: 2px; margin-inline-start: -6px; }
+  .actions { gap: 2px; flex-wrap: wrap; margin-block-start: 4px; padding-block-start: 6px; border-block-start: 1px solid var(--line); }
   .actions:empty { display: none; }
-  .actions button { color: var(--muted); font-size: var(--fs-12); }
+  .actions button.sm { padding-inline: 6px; color: var(--muted); font-size: var(--fs-12); }
+  .actions button:first-child:not(:only-child) { color: var(--accent); }
   .actions button:hover:not(:disabled) { color: var(--ink); }
   @keyframes subagent-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {

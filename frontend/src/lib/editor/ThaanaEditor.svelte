@@ -189,12 +189,12 @@
   })
   let holeBlock = $derived(editing ? richPage?.units.find(unit => unit.raw.includes(HOLE))?.block : undefined)
   let tableEditing = $state(false)
-  // The slip renders before this block index, directly under the block it works on.
+  // Keep an anchored slip inside its block's rich wrapper, even at the end
+  // of a column. A new line or missing anchor uses the caret position.
   let slipIndex = $derived.by(() => {
     if (!slip) return -1
     const target = slip.block
-    const anchored = target === null ? -1 : blocks.findIndex(item => item?.start === target)
-    if (anchored >= 0) return anchored + 1
+    if (target !== null && blocks.some(item => item?.start === target)) return -1
     const at = slip.caret
     const next = blocks.findIndex(item => !!item && item.start >= at)
     return next < 0 ? blocks.length : next
@@ -2618,6 +2618,7 @@
         {#if margin.markers.length || margin.folds.length}{@render gutter(block)}{/if}
       </div>
     {/if}
+    {#if slip?.block === block.start}{@render slipSurface()}{/if}
   {:else}
     {@render activeBlock()}
   {/if}
@@ -2696,6 +2697,7 @@
   /* Without page setup the document keeps the theme's ink. */
   .writing-body:not(.paged) :global(.ez-rich .ez-doc), .writing-body:not(.paged) :global(.ez-rich [class*='ez-style-']) { color: inherit; }
   .writing-body.paged { color: #111111; }
+  .writing-body.paged :is(.margin-mark, .target-text) { color-scheme: light; }
   .writing-body :global([data-wrapper]) { min-inline-size: 0; }
   /* Paper-coloured wrappers keep dark ink in every theme. */
   .writing-body :global(.ez-callout) { color: #111111; }
@@ -2763,9 +2765,9 @@
     color: var(--muted);
     font-size: inherit;
     line-height: inherit;
-    opacity: .35;
+    opacity: .29;
     cursor: pointer;
-    transition: opacity 120ms var(--ease), top 120ms var(--ease);
+    transition: opacity 120ms var(--ease), top 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
   }
   .writing-body[dir='rtl'] .margin-mark { left: auto; right: -20px; }
   /* On a narrow desk the sheet's side padding is at its 28px floor, so the
@@ -2775,8 +2777,10 @@
     .writing-body[dir='rtl'] .margin-mark { left: auto; right: -18px; }
   }
   :is(.writing-preview, .writing-input):is(:hover, :focus-within) > .margin-mark { opacity: 1; }
-  .margin-mark:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-  .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) { opacity: 1; background: var(--accent-solid); color: #fff; }
+  .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); box-shadow: var(--ring); }
+  .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) {
+    opacity: 1; background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);
+  }
   .margin-mark:disabled { opacity: .18; cursor: default; }
   /* Rendered headings carry their own top margin and line size. */
   .writing-preview[data-block='h1'] { --mark-line: 2.4em; }
@@ -2786,11 +2790,20 @@
   .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h2'] { --mark-gap: .51em; }
   .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h3'] { --mark-gap: .42em; }
   .writing-preview:is([data-block='h1'], [data-block='h2'], [data-block='h3'], [data-block='h4']) + .writing-preview[data-block='h4'] { --mark-gap: .37em; }
+  .writing-preview[data-block='h1']:has(:global(h1:dir(rtl))) { --mark-line: 3em; }
+  .writing-preview[data-block='h2']:has(:global(h2:dir(rtl))) { --mark-line: 2.175em; }
+  .writing-preview[data-block='h3']:has(:global(h3:dir(rtl))) { --mark-line: 1.8em; }
+  .writing-preview[data-block='h4']:has(:global(h4:dir(rtl))) { --mark-line: 1.575em; }
   .writing-preview:first-child { --mark-gap: 0em; }
 
   /* The text an open slip works on, joined to the slip by a rule in the margin. */
-  .writing-target { border-radius: 0; box-shadow: inset 2px 0 0 var(--accent-solid); cursor: default; }
-  .writing-body[dir='rtl'] .writing-target { box-shadow: inset -2px 0 0 var(--accent-solid); }
+  .writing-target { cursor: default; }
+  @media screen {
+    /* Spacing belongs inside the rail. A margin here would break the join. */
+    .writing-target { padding-block-end: 6px; border-radius: 0; box-shadow: inset 2px 0 0 var(--accent-solid); }
+    .writing-target:dir(rtl) { box-shadow: inset -2px 0 0 var(--accent-solid); }
+    .writing-target + :global(section.inline-slip) { margin-block-start: 0; }
+  }
   .target-text { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
   .target-text mark {
     padding-block: 2px;
@@ -2804,19 +2817,30 @@
   .change { padding-block: 2px; border-radius: 4px; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .change:hover { background: var(--hover); }
   .change:is(:focus, :focus-visible) { outline: none; }
-  .change:focus-visible { background: var(--hover); box-shadow: 0 0 0 2px var(--focus-ring); }
-  .change del { color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .change:focus-visible { box-shadow: inset 0 -2px var(--accent-solid); }
+  .change :is(del, ins) {
+    padding: 1px 2px;
+    border-radius: 4px;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .change del {
+    background: var(--danger-tint);
+    color: color-mix(in srgb, var(--danger) 82%, var(--ink));
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+  }
   .change ins {
-    border-radius: 3px;
     background: var(--success-tint);
-    color: var(--success);
+    color: color-mix(in srgb, var(--success) 82%, var(--ink));
     text-decoration: underline;
     text-decoration-thickness: 1.5px;
     text-underline-offset: 4px;
   }
-  .change[aria-pressed='false'] del { color: inherit; text-decoration: underline dotted; text-underline-offset: 5px; }
+  .change :is(del, ins):empty { display: none; }
+  .change[aria-pressed='false'] del { background: var(--hover); color: inherit; text-decoration: underline dotted; text-underline-offset: 5px; }
   .change[aria-pressed='false'] ins { display: none; }
-  .change.added[aria-pressed='false'] ins { display: inline; background: transparent; color: var(--quiet); text-decoration: line-through; }
+  .change.added[aria-pressed='false'] ins { display: inline; background: var(--hover); color: var(--muted); text-decoration: line-through; }
 
   /* AI presence: a rounded emerald glow on the paragraph an AI run works on.
      Reading is a soft halo with a light sweep; writing adds a gradient rim and

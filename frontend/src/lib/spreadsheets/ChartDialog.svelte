@@ -55,12 +55,18 @@
 </form>
 
 <style>
-  .chart-dialog { display: grid; gap: 14px; }
-  .fields { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
-  label { display: grid; gap: 4px; font-size: var(--fs-12); color: var(--muted); }
-  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--hover); }
-  .segmented button[aria-checked="true"] { background: var(--paper); box-shadow: var(--raise-1); }
-  .preview { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); }
-  .empty { margin: 0; color: var(--muted); }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  :global(dialog.wide[open]):has(.chart-dialog) { block-size: fit-content; }
+  .chart-dialog { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 2fr); gap: 16px; font-variant-numeric: tabular-nums; }
+  .fields { display: grid; align-content: start; gap: 14px; }
+  label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
+  label input { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  label input:focus { border-color: var(--focus-ring); }
+  .segmented { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
+  .segmented button { flex: 1; min-block-size: 26px; padding: 0 6px; border-radius: 5px; color: var(--muted); }
+  .segmented button[aria-checked="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
+  .empty { display: grid; align-content: center; margin: 0; color: var(--muted); text-align: center; font-size: var(--fs-13); }
+  .error { grid-column: 1 / -1; margin: 0; }
+  .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
+  @media (max-width: 660px) { .chart-dialog { grid-template-columns: minmax(0, 1fr); } }
 </style>

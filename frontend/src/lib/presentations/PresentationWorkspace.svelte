@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    ChartColumn, Copy, Eye, EyeOff, FileDown, Folder, FolderOpen, FolderPlus, Image as ImageIcon, LayoutTemplate, ListOrdered, List, Minus, MonitorPlay,
+    ChartColumn, Copy, Eye, EyeOff, FileDown, Folder, FolderOpen, FolderPlus, Image as ImageIcon, LayoutTemplate, ListOrdered, List, MonitorPlay,
     Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
     Trash, Type, Undo2, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
   } from '@lucide/svelte'
@@ -24,7 +24,7 @@
   import { settings } from '../stores/settings.svelte'
   import {
     LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, setSize, slideTitle, toggleList,
-    type Chart, type SlideElement, type Style, type Theme, type Transition,
+    type Chart, type Slide, type SlideElement, type Style, type Theme, type Transition,
   } from './deck'
   import { DeckEditor, type DeckView } from './editor.svelte'
   import { editorCommand } from './keys'
@@ -202,9 +202,13 @@
   })
   const size = $derived(dimensions(deck.settings.size))
 
-  let stageWidth = $state(0)
-  let stageHeight = $state(0)
-  const canvasWidth = $derived(Math.max(240, Math.min(stageWidth - 32, (stageHeight - 24) * size[0] / size[1], 1400)))
+  // Content boxes exclude padding and scrollbars, even when a sidebar resizes.
+  let stageBox = $state<DOMRectReadOnly>()
+  const canvasWidth = $derived(stageBox ? Math.min(stageBox.width, stageBox.height * size[0] / size[1], 1400) : 0)
+  let stripBox = $state<DOMRectReadOnly>()
+  const numberGutter = 28
+  const thumbnailWidth = $derived(Math.max(0, (stripBox?.width ?? 0) - numberGutter))
+  let sorterWidth = $state(0)
   let canvas = $state<ReturnType<typeof SlideCanvas>>()
   let textField: HTMLTextAreaElement | null = null
   let notice = $state('')
@@ -745,7 +749,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Keyboard shortcuts supplement the toolbar buttons.) -->
-<div class="deck-workspace" onkeydown={keydown} onpaste={paste}>
+<div class="deck-workspace" lang="en" dir="ltr" onkeydown={keydown} onpaste={paste}>
   <ToolbarTabs label="Presentation tools" storageKey="slides" tabs={toolbarTabs} class="deck-toolbar">
     {#snippet lead()}
       <button type="button" class="ghost icon" title="Undo (⌘Z)" aria-label="Undo" disabled={locked || !deckEditor.canUndo} onclick={() => deckEditor.undo()}><Undo2 size={15} strokeWidth={1.75} /></button>
@@ -754,11 +758,11 @@
     {/snippet}
     {#snippet trail()}
       <div class="segmented" role="radiogroup" aria-label="Deck view">
-      {#each views as item (item.id)}
-        <button type="button" class="ghost" role="radio" aria-checked={deckEditor.view === item.id} title={item.title}
-          onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
-      {/each}
-    </div>
+        {#each views as item (item.id)}
+          <button type="button" class="ghost" role="radio" aria-checked={deckEditor.view === item.id} title={item.title}
+            onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
+        {/each}
+      </div>
       <DesignCheckPopover {deck} disabled={locked} onselect={idx => { deckEditor.view = 'edit'; deckEditor.go(idx) }} />
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
         {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="tt-label">Present</span>{/snippet}
@@ -935,11 +939,11 @@
       <aside class="filmstrip-pane" aria-label="Slides">
         <div class="filmstrip-head">
           <span class="filmstrip-count">{deck.slides.length} {deck.slides.length === 1 ? 'slide' : 'slides'}</span>
-          <button type="button" class="ghost sm" title="Add a deck section" disabled={locked} onclick={addSection}>
-            <FolderPlus size={13} strokeWidth={1.75} />Section
+          <button type="button" class="ghost sm" aria-label="Add section" title="Add a deck section" disabled={locked} onclick={addSection}>
+            <FolderPlus size={13} strokeWidth={1.75} /><span>Section</span>
           </button>
         </div>
-        <ol class="filmstrip" bind:this={filmstrip} role="listbox" aria-label="Slides" tabindex="0"
+        <ol class="filmstrip" bind:this={filmstrip} bind:contentRect={stripBox} style:--number-gutter={numberGutter + 'px'} role="listbox" aria-label="Slides" tabindex="0"
           aria-activedescendant={deck.slides[deckEditor.current] ? `slide-${deck.slides[deckEditor.current].id}` : undefined}>
           {#if deck.settings.sections?.length}
             {@const sections = deck.settings.sections}
@@ -958,7 +962,7 @@
                       onblur={() => commitRenameSection(sec.id)}
                       onkeydown={e => { if (e.key === 'Enter') commitRenameSection(sec.id); if (e.key === 'Escape') renamingSectionId = null }} />
                   {:else}
-                    <button type="button" class="section-title" dir="auto" title="Double-click to rename section"
+                    <button type="button" class="section-title" dir="auto" title={sec.title + ' · Double-click to rename section'}
                       ondblclick={() => startRenameSection(sec.id, sec.title)}>{sec.title}</button>
                   {/if}
                   <button type="button" class="section-variant" title="Cycle section default variant" disabled={locked}
@@ -969,15 +973,7 @@
                 {#if !collapsed}
                   <ol class="section-slides">
                     {#each secSlides as { slide, index } (slide.id)}
-                      <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
-                        class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
-                        class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
-                        draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
-                        ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
-                        onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
-                        <span class="number">{index + 1}</span>
-                        <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
-                      </li>
+                      {@render thumbnail(slide, index)}
                     {/each}
                   </ol>
                 {/if}
@@ -989,39 +985,23 @@
                 <div class="ungrouped-label">Ungrouped</div>
                 <ol class="section-slides">
                   {#each ungrouped as { slide, index } (slide.id)}
-                    <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
-                      class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
-                      class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
-                      draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
-                      ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
-                      onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
-                      <span class="number">{index + 1}</span>
-                      <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
-                    </li>
+                    {@render thumbnail(slide, index)}
                   {/each}
                 </ol>
               </li>
             {/if}
           {:else}
             {#each deck.slides as slide, index (slide.id)}
-              <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
-                class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
-                class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
-                draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
-                ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
-                onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
-                <span class="number">{index + 1}</span>
-                <SlideView {deck} {slide} width={148} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
-              </li>
+              {@render thumbnail(slide, index)}
             {/each}
           {/if}
         </ol>
       </aside>
       <section class="stage-column">
-        <div class="stage" bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} role="presentation"
+        <div class="stage" bind:contentRect={stageBox} role="presentation"
           ondragover={event => { if (event.dataTransfer?.types.includes('Files') && !locked) { event.preventDefault(); event.stopPropagation() } }}
           ondrop={dropOnCanvas}>
-          {#if deckEditor.slide || deckEditor.master}
+          {#if canvasWidth > 0 && (deckEditor.slide || deckEditor.master)}
             <div class="canvas-frame" class:ai-glow={aiRuns.length > 0 || !!canvasGlow} data-ai={canvasGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
               <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked} {mediaVersion}
                 ontextarea={field => { textField = field }} />
@@ -1036,7 +1016,7 @@
           </div>
         {:else if deckEditor.slide && !deckEditor.master}
           <label class="notes">
-            <span class="notes-label">Speaker notes <span class="private">Only you see these</span></span>
+            <span class="notes-label">Speaker notes <span class="private">· Only you see these</span></span>
             <textarea dir="auto" rows="4" placeholder="Notes for this slide" disabled={locked} value={deckEditor.slide.notes}
               oninput={event => deckEditor.setNotes(event.currentTarget.value)}></textarea>
           </label>
@@ -1052,7 +1032,11 @@
             ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
             onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') { deckEditor.go(index); deckEditor.view = 'edit' } }} ondblclick={() => { deckEditor.go(index); deckEditor.view = 'edit' }}
             oncontextmenu={event => slideMenu(event, index)}>
-            <SlideView {deck} {slide} width={232} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+            <div class="sorter-preview" bind:clientWidth={sorterWidth}>
+              {#if sorterWidth > 0}
+                <SlideView {deck} {slide} width={sorterWidth} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+              {/if}
+            </div>
             <span class="caption"><span class="number">{index + 1}</span><bdi dir="auto">{slideTitle(slide)}</bdi>{#if slide.hidden}<EyeOff size={12} aria-label="Hidden" />{/if}</span>
           </li>
         {/each}
@@ -1070,6 +1054,20 @@
     {/if}
   </div>
 </div>
+
+{#snippet thumbnail(slide: Slide, index: number)}
+  <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
+    class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
+    class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+    draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
+    ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
+    onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
+    <span class="number">{index + 1}</span>
+    {#if thumbnailWidth > 0}
+      <SlideView {deck} {slide} width={thumbnailWidth} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+    {/if}
+  </li>
+{/snippet}
 
 {#snippet mediaMenu(kind: MediaKind, close: () => void)}
   <div class="media-menu">
@@ -1097,6 +1095,7 @@
         onchange={event => setStyle({ fontSize: Math.max(8, Math.min(200, Number(event.currentTarget.value) || 24)) })} />
       <button type="button" class="ghost icon glyph" aria-pressed={!!style.bold} title="Bold (or wrap the selected text)" aria-label="Bold" onclick={() => emphasis('bold')}><strong>B</strong></button>
       <button type="button" class="ghost icon glyph" aria-pressed={!!style.italic} title="Italic (or wrap the selected text)" aria-label="Italic" onclick={() => emphasis('italic')}><em>I</em></button>
+      <span class="format-sep" aria-hidden="true"></span>
       <button type="button" class="ghost icon" aria-pressed={!style.align || style.align === 'start'} title="Align to start" aria-label="Align to start" onclick={() => setStyle({ align: 'start' })}><TextAlignStart size={15} strokeWidth={1.75} /></button>
       <button type="button" class="ghost icon" aria-pressed={style.align === 'center'} title="Center" aria-label="Center" onclick={() => setStyle({ align: 'center' })}><TextAlignCenter size={15} strokeWidth={1.75} /></button>
       <button type="button" class="ghost icon" aria-pressed={style.align === 'end'} title="Align to end" aria-label="Align to end" onclick={() => setStyle({ align: 'end' })}><TextAlignEnd size={15} strokeWidth={1.75} /></button>
@@ -1106,6 +1105,7 @@
         <button type="button" class="ghost icon" title="Indent" aria-label="Indent" onclick={() => editLines(line => indentLine(line, 1))}><ListIndentIncrease size={15} strokeWidth={1.75} /></button>
         <button type="button" class="ghost icon" title="Outdent" aria-label="Outdent" onclick={() => editLines(line => indentLine(line, -1))}><ListIndentDecrease size={15} strokeWidth={1.75} /></button>
       {/if}
+      <span class="format-sep" aria-hidden="true"></span>
       <label class="swatch" title="Text colour"><span class="sr-only">Text colour</span>
         <input type="color" value={style.color || deck.settings.theme.text} onchange={event => setStyle({ color: event.currentTarget.value })} /></label>
     {/if}
@@ -1140,13 +1140,13 @@
       <input class="alt" placeholder="Description" dir="auto" title="Alternative text" value={el.alt ?? ''}
         onchange={event => deckEditor.updateElement(el.id, { alt: event.currentTarget.value.trim() || undefined })} />
     {/if}
-    <span class="spacer"></span>
+    <span class="format-sep end" aria-hidden="true"></span>
     {#if (el.type === 'text' || el.type === 'shape') && !deckEditor.master}
-      <button type="button" class="ghost labelled" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={15} strokeWidth={1.75} /><span class="tt-label">AI</span></button>
+      <button type="button" class="ghost labelled" aria-label="AI" title="Draft, rewrite or translate this text with AI (⌘K)" onclick={() => void openSlip()}><Sparkles size={15} strokeWidth={1.75} /><span class="tt-label">AI</span></button>
     {/if}
     <button type="button" class="ghost icon" title="Bring forward" aria-label="Bring forward" onclick={() => deckEditor.reorderElement(el.id, 1)}><ArrowUp size={15} strokeWidth={1.75} /></button>
     <button type="button" class="ghost icon" title="Send backward" aria-label="Send backward" onclick={() => deckEditor.reorderElement(el.id, -1)}><ArrowDown size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Minus size={15} strokeWidth={1.75} /></button>
+    <button type="button" class="ghost icon danger" title="Delete element (Delete)" aria-label="Delete element" onclick={() => deckEditor.removeElement(el.id)}><Trash size={15} strokeWidth={1.75} /></button>
   </div>
 {/snippet}
 
@@ -1242,15 +1242,20 @@
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 4px;
-    min-block-size: 40px;
-    padding: 5px 10px;
+    flex: none;
+    gap: 2px;
+    min-block-size: 37px;
+    padding: 4px 8px;
     overflow-x: auto;
+    overscroll-behavior-inline: contain;
     scrollbar-width: thin;
     border-block-end: 1px solid var(--line);
     background: var(--paper);
   }
   .format-bar > :global(*) { flex: none; }
+  .format-sep { inline-size: 1px; block-size: 18px; margin-inline: 4px; background: var(--bezel); }
+  .format-sep.end { margin-inline-start: auto; }
+  .format-sep:first-child { display: none; }
   /* The Masthead's control grammar: compact 28px controls, muted until hovered
      or pressed. Popover contents keep their own menu styling. */
   .format-bar :global(button:not([popover] *)) {
@@ -1266,14 +1271,15 @@
   .format-bar :global(button.ghost:not([popover] *):disabled) { color: var(--quiet); }
   :global(.deck-toolbar) :global(button.secondary:not([popover] *)) { background: var(--surface); color: var(--ink); }
   :global(.deck-toolbar) :global(button.secondary:not([popover] *, :disabled):is(:hover, [aria-expanded='true'])) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
-  .format-bar :is(input, select) { min-block-size: var(--h-compact); font-size: var(--fs-13); }
+  .format-bar :is(input, select) { min-block-size: 0; block-size: var(--h-compact); padding-block: 2px; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+  .format-bar input:is(.font, .size, .alt) { padding-inline: 6px; border-radius: var(--r-chip); }
   .format-bar button.labelled { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px 10px; }
   .glyph { font-family: Georgia, serif; font-size: 15px; }
-  .segmented { flex: none; display: inline-flex; padding: 2px; gap: 2px; margin-inline-end: 4px; border-radius: var(--r-control); background: var(--pill); }
-  :global(.tabbed-toolbar) .segmented button.ghost { min-block-size: 24px; padding: 0 10px; border-radius: var(--r-chip); font-size: var(--fs-13); color: var(--muted); }
-  :global(.tabbed-toolbar) .segmented button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .segmented { flex: none; display: inline-flex; padding: 2px; gap: 2px; margin-inline-end: 3px; border-radius: var(--r-control); background: var(--pill); }
+  .deck-workspace .segmented button.ghost[role="radio"] { min-block-size: 24px; padding: 0 8px; border-radius: var(--r-chip); font-size: var(--fs-13); color: var(--muted); }
+  .deck-workspace .segmented button.ghost[role="radio"][aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .menu, .media-menu, .form { display: flex; flex-direction: column; gap: 2px; padding: 4px; }
-  .menu button, .wide { display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
+  .menu button, .wide { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-start; inline-size: 100%; text-align: start; }
   .menu-heading { margin: 6px 8px 2px; color: var(--muted); font-size: var(--fs-12); }
   .asset { font-size: var(--fs-13); }
   .form { gap: 8px; padding: 8px; }
@@ -1294,44 +1300,71 @@
   .deck-notice.error { color: var(--danger); }
   .deck-conflict { display: flex; align-items: center; gap: 12px; color: var(--danger); }
   .deck-conflict p { margin: 0; flex: 1; }
-  .format-bar input.font { inline-size: 9.5rem; max-inline-size: 100%; min-inline-size: 0; }
-  .format-bar input.size { inline-size: 4.2rem; }
+  .format-bar input.font { inline-size: clamp(90px, 15cqi, 140px); max-inline-size: 100%; min-inline-size: 0; }
+  .format-bar input.size { inline-size: 54px; margin-inline-end: 3px; }
   .format-bar input.alt { inline-size: 14rem; max-inline-size: 100%; min-inline-size: 0; }
   .format-bar select { inline-size: auto; }
   .swatch { position: relative; display: inline-grid; place-items: center; inline-size: var(--h-compact); block-size: var(--h-compact); border-radius: var(--r-control); }
   .swatch:hover { background: var(--pill); }
-  .swatch input { inline-size: 20px; block-size: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .format-bar .swatch input { inline-size: 18px; block-size: 18px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; box-shadow: var(--raise-1); }
+  .swatch input::-webkit-color-swatch-wrapper { padding: 0; }
+  .swatch input::-webkit-color-swatch { border: none; border-radius: 4px; }
+  .swatch:focus-within { box-shadow: inset 0 0 0 1px var(--focus-ring); }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .danger { color: var(--danger); }
   .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
-  .filmstrip-pane { flex: none; inline-size: 190px; overflow-y: auto; border-inline-end: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; }
-  .filmstrip-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; border-block-end: 1px solid var(--line); }
-  .filmstrip-head button.sm { min-block-size: 24px; padding: 2px 7px; font-size: var(--fs-12); }
-  .filmstrip-count { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
-  .filmstrip { list-style: none; margin: 0; padding: 10px 10px 24px; display: flex; flex-direction: column; gap: 10px; outline: none; overflow-x: hidden; }
-  .section-group { display: flex; flex-direction: column; gap: 6px; cursor: default; min-inline-size: 0; }
-  .section-header { display: flex; align-items: center; gap: 4px; padding: 2px 0; min-inline-size: 0; }
+  .filmstrip-pane {
+    flex: none;
+    inline-size: clamp(152px, 23cqi, 194px);
+    border-inline-end: 1px solid var(--line);
+    background: var(--chrome);
+    display: flex;
+    flex-direction: column;
+  }
+  .filmstrip-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 4px 6px 4px 10px; border-block-end: 1px solid var(--line); }
+  .filmstrip-head button.sm { flex: none; gap: 4px; padding-inline: 5px; font-size: var(--fs-12); }
+  .filmstrip-count { white-space: nowrap; flex: none; font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .filmstrip, .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .filmstrip {
+    flex: 1;
+    min-block-size: 0;
+    padding-block: 9px 19px;
+    padding-inline: 5px 12px;
+    scroll-padding-block: 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: none;
+  }
+  .filmstrip li, .sorter li { flex: none; position: relative; display: flex; min-inline-size: 0; }
+  .section-group { flex-direction: column; gap: 3px; margin-block: 5px; }
+  .section-header { display: flex; align-items: center; gap: 1px; margin-inline-end: -6px; padding-block-end: 5px; border-block-end: 1px solid var(--line); }
   .section-title {
-    flex: 1 1 auto; justify-content: flex-start; min-inline-size: 0; min-block-size: 0; padding: 2px 4px;
-    border: 0; background: transparent; text-align: start;
-    font-size: var(--fs-12); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+    flex: 1; display: block; min-inline-size: 0; min-block-size: 24px; padding: 2px 0;
+    border: 0; background: transparent; text-align: start; white-space: normal; overflow-wrap: anywhere;
+    font-size: var(--fs-12); font-weight: 600; color: var(--ink);
   }
-  .section-rename { flex: 1; min-inline-size: 0; min-block-size: 22px; padding: 1px 4px; font-size: var(--fs-12); }
+  .section-rename { flex: 1; min-inline-size: 0; min-block-size: 24px; padding: 1px 4px; font-size: var(--fs-12); }
   .section-variant {
-    flex: none; min-block-size: 20px; padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--r-chip);
-    background: var(--paper); color: var(--muted); font-size: 10px; cursor: pointer;
+    flex: none; max-inline-size: 42%; min-block-size: 21px; padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-chip);
+    background: var(--surface); color: var(--muted); font-size: var(--fs-11); white-space: normal; overflow-wrap: anywhere;
   }
-  .section-variant:hover { color: var(--ink); border-color: var(--accent); }
-  .section-slides { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .ungrouped-label { font-size: 11px; color: var(--muted); padding: 2px 4px; }
-  button.xs { min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
-  .filmstrip li, .sorter li { position: relative; display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 6px; }
-  .filmstrip li :global(.slide-view), .sorter li :global(.slide-view) { border-radius: 3px; box-shadow: 0 0 0 1px var(--bezel); }
-  .filmstrip li[aria-selected='true'] :global(.slide-view), .sorter li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent); }
-  .filmstrip:focus-visible li[aria-selected='true'] :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent), var(--ring); }
-  .number { inline-size: 1.4rem; flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
+  .section-variant:hover { color: var(--ink); border-color: var(--field-line); }
+  .ungrouped-label { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 2px 5px; }
+  button.xs { flex: none; min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
+  li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); }
+  .filmstrip li[role="option"] { margin-inline-end: -6px; padding-inline-end: 6px; padding-block: 5px; }
+  li[role="option"]:hover { background: var(--hover); }
+  li[aria-selected="true"] { background: var(--accent-tint); }
+  li[role="option"] :global(.slide-view) { border-radius: 3px; box-shadow: var(--raise-1); }
+  li[role="option"]:hover :global(.slide-view) { box-shadow: var(--raise-2); }
+  li[aria-selected="true"] :global(.slide-view),
+  li[aria-selected="true"]:hover :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-1); }
+  .filmstrip:focus-visible li[aria-selected="true"] { outline: 1px solid var(--focus-ring); }
+  .number { flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
+  .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
+  li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
   .hidden-slide :global(.slide-view) { opacity: .45; }
-  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -6px; block-size: 2px; background: var(--accent); }
+  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -3px; block-size: 2px; background: var(--accent); }
   .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
 
   /* AI presence: a calm emerald halo while a run holds the deck, a soft sweep
@@ -1347,7 +1380,7 @@
     box-shadow: 0 0 0 1px rgb(16 185 129 / 22%), 0 0 28px 2px rgb(16 185 129 / 14%);
     transition: box-shadow 240ms var(--ease);
   }
-  li.ai-glow::after { inset-inline-start: 18px; }
+  .filmstrip li.ai-glow::after { inset-block: 2px; inset-inline: calc(var(--number-gutter) - 3px) 3px; }
   .canvas-frame.ai-glow[data-ai='read']::after, li.ai-glow[data-ai='read']::after {
     box-shadow: 0 0 0 1px rgb(16 185 129 / 40%), 0 0 40px 6px rgb(16 185 129 / 24%);
     animation: ai-read 1.4s ease-in-out infinite alternate;
@@ -1363,7 +1396,6 @@
     filter: drop-shadow(0 0 14px rgb(16 185 129 / 55%));
     animation: ai-rim 2.2s linear infinite;
   }
-  .sorter li.ai-glow::after { inset-inline-start: -3px; }
   @keyframes ai-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 55%), 0 0 56px 12px rgb(16 185 129 / 32%); } }
   @keyframes ai-rim { to { background-position: 300% 50%; } }
   @media (prefers-reduced-motion: reduce) {
@@ -1372,20 +1404,41 @@
   @media print {
     .canvas-frame.ai-glow::after, li.ai-glow::after { display: none; }
   }
-  .stage { flex: 1; min-inline-size: 0; min-block-size: 180px; display: grid; place-items: center; overflow: hidden; padding: 12px 16px; }
-  .notes { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); }
-  .notes-label { font-size: var(--fs-12); color: var(--muted); font-weight: 600; }
-  .private { font-weight: 400; color: var(--quiet); margin-inline-start: 6px; }
-  .notes textarea { resize: vertical; min-block-size: 3.5rem; font-family: var(--writing-font); font-size: 15px; line-height: 1.6; }
+  .stage {
+    flex: 1; min-inline-size: 0; min-block-size: 0;
+    display: grid; place-items: center; overflow: hidden;
+    padding: 18px; background: var(--frame);
+  }
+  .notes { display: flex; flex-direction: column; padding: 0 12px 10px; border-block-start: 1px solid var(--bezel); background: var(--chrome); }
+  .notes-label { display: flex; align-items: baseline; gap: 5px; padding: 7px 2px; font-size: var(--fs-12); color: var(--ink); font-weight: 600; }
+  .private { font-weight: 400; color: var(--muted); }
+  .notes textarea {
+    resize: vertical; min-block-size: 3.5rem; max-block-size: 42vh;
+    padding: 8px 12px; border-radius: var(--r-chip); border-color: var(--line);
+    background: var(--surface); box-shadow: inset 0 1px 2px var(--hover);
+    font-family: var(--writing-font); font-size: 15px; line-height: 1.6;
+  }
+  .notes textarea:focus { background: var(--paper); border-color: var(--field-line); }
   .notes textarea:dir(rtl) { line-height: 1.8; letter-spacing: 0; }
   .slip-host { padding: 8px 16px 12px; border-block-start: 1px solid var(--line); background: var(--paper); max-block-size: 50%; overflow: auto; }
-  .sorter { flex: 1; list-style: none; margin: 0; padding: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 18px; align-content: start; overflow: auto; }
-  .sorter li { flex-direction: column; }
-  .caption { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); color: var(--muted); max-inline-size: 100%; overflow: hidden; }
+  .sorter {
+    flex: 1; min-inline-size: 0; list-style: none; margin: 0; padding: 12px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+    grid-auto-rows: max-content; gap: 8px; align-content: start; overflow: auto;
+  }
+  .sorter li { flex-direction: column; gap: 8px; padding: 8px; }
+  .sorter-preview { inline-size: 100%; }
+  .caption { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--ink); max-inline-size: 100%; }
   .caption bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .source { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; min-block-size: 0; }
+  .source { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; min-block-size: 0; min-inline-size: 0; background: var(--chrome); }
   .source-help { margin: 0; color: var(--muted); font-size: var(--fs-13); }
-  .source-text { flex: 1; min-block-size: 0; resize: none; font-family: var(--mono-font); font-size: 12.5px; line-height: 1.5; white-space: pre; }
+  .source-help code { color: var(--ink); font-family: var(--mono-font); background: var(--pill); padding: 1px 4px; border-radius: 3px; }
+  .source-text {
+    flex: 1; min-block-size: 0; resize: none; padding: 14px; border-color: var(--bezel);
+    background: var(--paper); font-family: var(--mono-font); font-size: var(--fs-13); line-height: 1.65; white-space: pre;
+  }
+  .source-text:focus { border-color: var(--field-line); }
+  .source .row { justify-content: flex-end; }
   .theme-form { display: flex; flex-direction: column; gap: 14px; }
   .presets { display: flex; gap: 8px; flex-wrap: wrap; }
   .preset { display: inline-flex; align-items: center; gap: 8px; padding-inline: 12px; border: 1px solid var(--bezel); }
@@ -1397,17 +1450,33 @@
   .data-grid { display: grid; gap: 4px; align-items: center; overflow-x: auto; }
   .muted { color: var(--muted); font-size: var(--fs-13); }
   .error { color: var(--danger); }
-  @media (max-width: 760px) {
-    .filmstrip-pane { inline-size: 120px; }
+  @container deck (max-width: 815px) {
+    .deck-workspace :global(.tt-row:has(.design-controls) button.labelled:not([popover] *)) { font-size: var(--fs-12); padding-inline: 5px; gap: 4px; }
+    .format-bar { gap: 1px; padding-inline: 5px; }
+    .format-bar input.font { inline-size: clamp(84px, 100cqi - 598px, 132px); }
+    .format-bar input.size { inline-size: 50px; }
+    .format-bar .swatch { inline-size: 24px; }
+    .format-bar .format-sep:not(.end) { margin-inline: 3px; }
+    .format-bar .tt-label { display: none; }
+    .format-bar button.labelled { padding-inline: 6px; }
   }
-  /* The deck's own width, not the window's: Files and Chat open beside it narrow it first. */
   @container deck (max-width: 760px) {
-    .filmstrip-pane { inline-size: 124px; }
-    :global(.tabbed-toolbar) .segmented button.ghost { padding-inline: 7px; }
+    .deck-workspace .segmented button.ghost[role="radio"] { font-size: var(--fs-12); padding-inline: 6px; }
+  }
+  @container deck (max-width: 680px) {
+    .deck-workspace :global(.tt-row:has(.design-controls) .tt-label) { display: none; }
   }
   @container deck (max-width: 560px) {
-    .filmstrip-pane { inline-size: 104px; }
-    .filmstrip { padding: 8px 6px 16px; gap: 8px; }
-    .stage { padding: 8px 10px; }
+    .stage { padding: 10px; }
+  }
+  @container deck (max-width: 515px) {
+    .deck-workspace .segmented button.ghost[role="radio"] { padding-inline: 3px; }
+  }
+  @container deck (max-width: 440px) {
+    .filmstrip-pane { inline-size: 124px; }
+    .filmstrip-head button span, .private { display: none; }
+    .section-header { flex-wrap: wrap; }
+    .section-title, .section-rename { flex-basis: calc(100% - 26px); }
+    .section-variant { margin-inline-start: auto; max-inline-size: 70%; }
   }
 </style>

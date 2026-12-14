@@ -172,7 +172,7 @@
     onpointerenter={() => { if (!sub) { if (nested) void showSub(index, false); else openSub = null } }}
     onclick={() => { if (nested) void showSub(index, true); else choose(entry) }}>
     <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
-    <span class="menu-label">{entry.label}</span>
+    <span class="menu-label" dir="auto">{entry.label}</span>
     {#if nested}
       <ChevronRight class="menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
     {:else if entry.shortcut}
@@ -207,11 +207,12 @@
   .context-menu, .submenu {
     min-inline-size: 13.5rem;
     max-inline-size: min(20rem, calc(100vw - 24px));
-    padding: 6px;
+    --menu-padding: 5px;
+    padding: var(--menu-padding);
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: var(--r-card, 12px);
+    border-radius: 10px;
     box-shadow: var(--raise-popover);
     font-size: var(--fs-13, 13px);
   }
@@ -226,7 +227,7 @@
     z-index: 1;
     inset-inline-start: calc(100% - 4px);
     /* Absolute with an auto top sits right under its row; pull it up to align. */
-    margin-block-start: -34px;
+    margin-block-start: calc(-1 * (var(--h-compact) + var(--menu-padding)));
     min-inline-size: 11rem;
   }
   .submenu.flip { inset-inline-start: auto; inset-inline-end: calc(100% - 4px); }
@@ -236,10 +237,10 @@
     align-items: center;
     gap: 8px;
     inline-size: 100%;
-    min-block-size: 28px;
+    min-block-size: var(--h-compact);
     padding: 0 8px;
     border: 0;
-    border-radius: var(--r-control, 8px);
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--ink);
     font-size: var(--fs-13, 13px);
@@ -249,23 +250,32 @@
   }
   button:is(:hover, :focus-visible, .open):not(:disabled) {
     outline: none;
-    background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%));
+    background: var(--hover);
   }
+  button.open:enabled, button:focus-visible:enabled { background: var(--selection); color: var(--accent); }
+  button:active:enabled { background: var(--pressed); }
   button:disabled { color: var(--quiet); }
-  button.danger { color: var(--danger); }
+  button.danger:enabled { color: var(--danger); }
   button.danger:is(:hover, :focus-visible):not(:disabled) { background: var(--danger-tint); }
-  button.danger .menu-icon { color: var(--danger); }
+  button:is(.danger, .open, :focus-visible, :disabled) .menu-icon { color: inherit; }
   .menu-icon { display: inline-flex; color: var(--muted); }
   .menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button :global(.menu-chevron) { color: var(--quiet); margin-inline-end: -2px; }
   kbd {
-    padding-inline-start: 16px;
-    color: var(--quiet);
+    margin-inline-start: 6px;
+    padding-inline: 5px;
+    min-inline-size: 24px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--muted);
     font: inherit;
-    font-size: var(--fs-12, 12px);
+    font-size: var(--fs-11);
+    line-height: 16px;
     font-variant-numeric: tabular-nums;
     letter-spacing: .02em;
-    text-align: end;
+    text-align: center;
   }
-  hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--line); }
+  button:disabled kbd { color: inherit; }
+  hr { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 </style>

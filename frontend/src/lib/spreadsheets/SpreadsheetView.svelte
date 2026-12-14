@@ -385,19 +385,19 @@
   {:else if loaded}
     <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
       onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }} />
-    {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
 
     <div class="formula-row">
       <form class="name-box" onsubmit={jump}>
         <input dir="ltr" aria-label="Cell reference; type one and press Enter to go there" title="Go to a cell or range" bind:value={nameBox} />
       </form>
       <span class="fx" aria-hidden="true">fx</span>
-      <input class="formula" dir="ltr" spellcheck="false" autocomplete="off" aria-label={'Contents of ' + cellRef(active)}
+      <input class="formula" dir={isFormula(barValue) ? 'ltr' : 'auto'} spellcheck="false" autocomplete="off" aria-label={'Contents of ' + cellRef(active)}
         readonly={ctl.locked} value={barValue} oninput={barInput} onkeydown={barKey}
         title={isFormula(barValue) ? 'Formula' : 'Cell input'} />
     </div>
 
     <div class="body" class:ai-glow={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
+      {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
       <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
       {#if charts.length && showCharts}
         <aside class="charts" aria-label="Charts">
@@ -424,7 +424,7 @@
             <span>Average <b dir="ltr">{stats.average === null ? '' : statText(stats.average)}</b></span>{/if}
           <span>Count <b dir="ltr">{stats.count}</b></span>
         {:else if ctl.raw(active)}
-          <span dir="ltr">{cellRef(active)}: {formatValue(ctl.value(active), ctl.sheet?.styles?.[cellRef(active)])}</span>
+          <span class="readout">{cellRef(active)}<bdi>{formatValue(ctl.value(active), ctl.sheet?.styles?.[cellRef(active)])}</bdi></span>
         {/if}
         {#if charts.length && !showCharts}
           <button type="button" class="ghost sm" onclick={() => { showCharts = true }}><ChartColumn size={12} strokeWidth={1.75} /> Charts</button>
@@ -453,7 +453,7 @@
 </section>
 
 {#if dialog}
-  <Modal title={dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' || dialog === 'conditional' ? 'wide' : undefined}>
+  <Modal title={dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' ? 'wide' : undefined}>
     {#if dialog === 'shortcuts'}
       <Shortcuts />
       <section class="print-options">
@@ -479,15 +479,39 @@
   .notice button { min-block-size: 20px; inline-size: 20px; }
   .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--r-card); background: var(--warning-tint); font-size: var(--fs-13); }
   .conflict p { margin: 0; flex: 1; }
-  .formula-row { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-block-end: 1px solid var(--line); background: var(--paper); }
-  .name-box input { inline-size: 7.5rem; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-12); }
-  .fx { color: var(--muted); font-style: italic; font-family: var(--mono-font); font-size: var(--fs-12); }
-  .formula { flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); font-family: var(--mono-font); font-size: var(--fs-13); }
-  .body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
+  .formula-row {
+    flex: none;
+    display: flex;
+    align-items: center;
+    block-size: 33px;
+    background: var(--paper);
+    border-block-end: 1px solid var(--line);
+  }
+  .formula-row input {
+    block-size: 100%;
+    min-block-size: 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font: var(--fs-13) var(--mono-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .formula-row input:focus { background: var(--chrome); box-shadow: inset 0 -2px var(--accent-solid); }
+  .name-box { block-size: 100%; }
+  .name-box input { inline-size: 8rem; padding-inline: 6px; text-align: center; font-size: var(--fs-12); font-weight: 600; }
+  .fx {
+    flex: none;
+    padding-inline: 12px;
+    border-inline: 1px solid var(--bezel);
+    color: var(--muted);
+    font: italic 600 14px/18px Georgia, serif;
+  }
+  .formula { flex: 1; min-inline-size: 0; }
+  .body { position: relative; flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
 
   /* AI presence on the grid: a calm emerald halo while a run holds the
      workbook, a soft sweep for reads and a gradient rim for writes. Never printed. */
-  .body.ai-glow { position: relative; }
   .body.ai-glow::after {
     content: '';
     position: absolute;
@@ -515,15 +539,37 @@
   @keyframes grid-rim { to { background-position: 300% 50%; } }
   @media (prefers-reduced-motion: reduce) { .body.ai-glow::after { animation: none; transition: none; } }
   @media print { .body.ai-glow::after { display: none; } }
-  .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: grid; align-content: start; gap: 10px; }
+  .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
-  .chart-card { padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
+  .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
   .chart-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: var(--fs-12); font-family: var(--mono-font); }
   /* One quiet strip, matching Status.svelte: 28px, 12px muted text, hairline above. */
-  .status-row { flex: none; display: flex; align-items: stretch; min-inline-size: 0; block-size: 28px; border-block-start: 1px solid var(--line); background: var(--frame); color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .status-row :global(.sheet-tabs) { flex: 1; min-inline-size: 0; }
-  .stats { display: flex; align-items: center; gap: 12px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; padding-inline: 12px 14px; white-space: nowrap; }
-  .stats b { color: var(--ink); font-weight: 600; }
+  .status-row {
+    flex: none;
+    display: flex;
+    min-inline-size: 0;
+    block-size: 28px;
+    border-block-start: 1px solid var(--line);
+    background: var(--chrome);
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-variant-numeric: tabular-nums;
+  }
+  .stats {
+    margin-inline-start: auto;
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .stats > span { flex: none; padding-inline: 12px; line-height: 14px; }
+  .stats > span + span, .readout bdi:dir(ltr) { border-inline-start: 1px solid var(--bezel); }
+  .stats b, .readout bdi { color: var(--ink); font-weight: 600; }
+  .stats .readout { flex: 0 1 auto; display: flex; min-inline-size: 0; align-items: center; gap: 9px; }
+  .readout bdi { padding-inline: 9px 0; overflow: hidden; text-overflow: ellipsis; }
+  .readout bdi:dir(rtl) { border-inline-end: 1px solid var(--bezel); padding-inline: 0 9px; }
   .stats button { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
   .stats button:hover { background: var(--pill); color: var(--ink); }
   .loading { padding: 24px; color: var(--muted); }
@@ -538,6 +584,11 @@
     .body { flex-direction: column; }
     .charts { inline-size: 100%; max-block-size: 42%; border-inline-start: 0; border-block-start: 1px solid var(--line); }
     .name-box input { inline-size: 5.5rem; }
+  }
+
+  @container sheet (max-width: 510px) {
+    .stats > span { padding-inline: 6px; }
+    .stats { font-size: var(--fs-11); }
   }
 
   @media print {

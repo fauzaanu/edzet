@@ -37,13 +37,15 @@
 
 <!-- One segmented control. Edzet's modes come from stores/mode.svelte.ts; plugins add tabs with api.ui.registerWorkspaceTab. -->
 <div class="mode-switch" class:fill class:compact role="radiogroup" aria-label="Workspace mode" tabindex="-1" onkeydown={keys}>
-  {#each workspaceModes as mode (mode.id)}
-    {@const selected = modeSelected(inactive, workspaceMode.current, mode.id)}
-    <button type="button" class="ghost" role="radio" aria-checked={selected} data-mode={mode.id}
-      tabindex={focusStop === mode.id ? 0 : -1} title={mode.name} aria-label={mode.name} onclick={() => onchange(mode.id)}>
-      <mode.icon size={14} strokeWidth={1.9} /><span class="mode-label">{mode.label}</span>
-    </button>
-  {/each}
+  <div class="core-modes">
+    {#each workspaceModes as mode (mode.id)}
+      {@const selected = modeSelected(inactive, workspaceMode.current, mode.id)}
+      <button type="button" class="ghost" role="radio" aria-checked={selected} data-mode={mode.id}
+        tabindex={focusStop === mode.id ? 0 : -1} title={mode.name} aria-label={mode.name} onclick={() => onchange(mode.id)}>
+        <mode.icon size={compact ? 14 : 13} strokeWidth={1.9} /><span class="mode-label">{mode.label}</span>
+      </button>
+    {/each}
+  </div>
   {#each shownTabs as tab (tab.id)}
     {@const selected = modeSelected(inactive, workspaceMode.current, tab.id)}
     {@const TabIcon = resolvePluginIcon(tab.icon)}
@@ -80,45 +82,35 @@
     border-radius: var(--r-control);
     background: var(--pill);
   }
-  .mode-switch :global(button) {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-block-size: 26px;
-    padding-inline: 9px;
-    border-radius: 6px;
+  .core-modes { display: flex; gap: 2px; }
+  .mode-switch :global(button.ghost:not(.tab-menu-row)) {
+    gap: 4px;
+    min-block-size: var(--h-compact);
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--r-chip);
     color: var(--muted);
-    font-size: var(--fs-13);
+    font-size: var(--fs-12);
   }
-  .mode-switch :global(button:is([aria-checked='true'], .current)) {
+  .mode-switch :global(button.ghost:is([aria-checked='true'], .current):enabled) {
     background: var(--paper);
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  /* At the top of the Files sidebar: the tabs share the sidebar width and never clip. */
   .mode-switch.fill { display: flex; inline-size: 100%; min-inline-size: 0; }
-  .mode-switch.fill :global(button) { flex: 1 1 0; justify-content: center; min-inline-size: 0; padding-inline: 6px; }
-  .mode-switch.fill :global(button.plugin-tab), .mode-switch.fill :global(.more-tabs) { flex: 0 0 auto; padding-inline: 7px; }
-  .mode-switch.fill .mode-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Plugin tabs show their icon in the sidebar; the name stays in aria-label and title. */
+  /* Measure only the space left for the three core modes after plugin buttons. */
+  .mode-switch.fill .core-modes { flex: 1; min-inline-size: 0; container: core-modes / inline-size; }
+  .mode-switch.fill .core-modes button { flex: 1 1 auto; padding-inline: 2px; }
+  .mode-switch.fill :global(button:is(.plugin-tab, .more-tabs)) { flex: none; inline-size: var(--h-compact); }
   .mode-switch.fill .plugin-tab .mode-label { display: none; }
   .mode-switch.compact .mode-label { display: none; }
-  .mode-switch.compact :global(button) { padding-inline: 7px; }
-  @container dock-lead (max-width: 220px) {
+  @container core-modes (max-width: 190px) {
     .mode-switch.fill .mode-label { display: none; }
   }
   .plugin-tab .mode-label { max-inline-size: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tab-menu { display: grid; gap: 2px; }
-  .tab-menu .tab-menu-row { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: 30px; padding-inline: 8px;
+  .tab-menu { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 2px; }
+  .tab-menu .tab-menu-row { justify-content: flex-start; gap: 8px; min-inline-size: 0; min-block-size: 30px; padding-inline: 8px;
     border-radius: 6px; text-align: start; font-size: var(--fs-13); }
+  .tab-menu-row span { overflow: hidden; text-overflow: ellipsis; }
   .tab-menu .tab-menu-row[aria-current='page'] { background: var(--pill); color: var(--ink); }
-  /* Compact widths keep the icons; each tab still carries its name as aria-label and title. */
-  @container masthead (max-width: 860px) {
-    .mode-label { display: none; }
-    .mode-switch :global(button) { padding-inline: 7px; }
-  }
-  @media (max-width: 860px) {
-    .mode-label { display: none; }
-    .mode-switch :global(button) { padding-inline: 7px; }
-  }
 </style>

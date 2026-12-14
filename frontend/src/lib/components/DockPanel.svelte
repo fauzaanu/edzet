@@ -118,23 +118,22 @@
     min-block-size: 44px;
     padding: 0 8px;
     border-block-end: 1px solid var(--line);
-    container-type: inline-size;
-    container-name: dock-lead;
   }
   .dock-header {
     flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
-    min-block-size: 32px;
-    padding: 4px 6px 0 12px;
+    min-block-size: 38px;
+    padding-block: 5px;
+    padding-inline: 14px 8px;
     color: var(--quiet);
     cursor: grab;
     user-select: none;
   }
   .dock-header:active { cursor: grabbing; }
   /* Docks without a lead row meet the window top with a 44px header, level with the top bar and chat. */
-  .dock-panel:not(.has-lead) .dock-header { min-block-size: 44px; padding-block-start: 0; border-block-end: 1px solid var(--line); }
+  .dock-panel:not(.has-lead) .dock-header { min-block-size: 44px; padding-block: 0; border-block-end: 1px solid var(--line); }
   /* A heading control brings its own 6px inset, so its text lines up with the rows below. */
   .dock-header.has-heading { padding-inline-start: 8px; }
   .dock-header.has-heading :global(button) { cursor: default; }
@@ -151,18 +150,18 @@
     text-transform: uppercase;
   }
   .dock-controls button {
-    inline-size: 24px;
-    min-block-size: 24px;
+    inline-size: var(--h-compact);
+    min-block-size: var(--h-compact);
     padding: 0;
     border-radius: var(--r-chip, 6px);
     background: transparent;
     color: var(--quiet);
   }
   .dock-controls button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-  .dock-controls { display: flex; gap: 1px; }
+  .dock-controls { display: flex; flex: none; gap: 2px; }
   .dock-controls button:disabled { display: none; }
   @media (hover: hover) {
-    .dock-controls { opacity: 0; transition: opacity 120ms var(--ease, ease-out); }
+    .dock-controls { opacity: .55; transition: opacity 120ms var(--ease, ease-out); }
     .dock-header:is(:hover, :focus-within) .dock-controls { opacity: 1; }
   }
   .dock-content { flex: 1; min-block-size: 0; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; }
@@ -178,17 +177,20 @@
     cursor: col-resize;
     touch-action: none;
   }
-  [data-side="left"] .resize { right: -5px; }
-  [data-side="right"] .resize { left: -5px; }
+  [data-side="left"] .resize { inset-inline-end: -5px; }
+  [data-side="right"] .resize { inset-inline-start: -5px; }
   /* The separator shows a slim bar, never a focus outline box. */
   .resize:focus, .resize:focus-visible { outline: none; }
   .resize::after {
     content: '';
-    inline-size: 2px;
+    inline-size: 3px;
     block-size: 100%;
     background: transparent;
     transition: background-color 120ms var(--ease, ease-out);
   }
-  .resize:hover::after, .resize:active::after { background: var(--field-line); }
-  .resize:focus-visible::after { background: var(--accent-solid); }
+  .resize:hover::after { background: color-mix(in srgb, var(--accent-solid) 40%, var(--line)); }
+  .resize:is(:active, :focus-visible)::after { background: var(--accent-solid); }
+  @media (prefers-reduced-motion: reduce) {
+    .resize::after, .dock-controls { transition: none; }
+  }
 </style>

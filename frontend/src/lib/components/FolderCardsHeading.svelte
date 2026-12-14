@@ -33,7 +33,7 @@
           <span class="ft-menu-label">{t('recentFolders')}</span>
           {#each recent as path (path)}
             <button class="ft-menu-row" type="button" title={path} onclick={() => { close(); void studio.openFolder(path) }}>
-              <FolderIcon size={15} strokeWidth={1.75} /><bdi>{nameOf(path)}</bdi>
+              <FolderIcon size={15} strokeWidth={1.75} /><bdi dir="auto">{nameOf(path)}</bdi>
             </button>
           {/each}
         {/if}
@@ -48,11 +48,16 @@
 
 <style>
   .cards-heading { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 2px; }
-  .cards-title { flex: 1; min-inline-size: 0; padding-inline: 6px; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
-  .cards-heading :global(.add-folder-trigger), .collapse-files { color: var(--muted); }
-  .collapse-files { inline-size: var(--h-compact); min-block-size: var(--h-compact); padding: 0; border-radius: 7px; }
-  .collapse-files:hover:not(:disabled) { color: var(--ink); }
-  .cards-heading :global(.add-folder-trigger[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
+  .cards-title { flex: 1; min-inline-size: 0; padding-inline: 6px; color: var(--ink); font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+  .cards-heading :global(.add-folder-trigger), .collapse-files {
+    inline-size: var(--h-compact);
+    min-block-size: var(--h-compact);
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--muted);
+  }
+  .cards-heading :global(.add-folder-trigger:is(:hover, [aria-expanded="true"]):enabled),
+  .collapse-files:hover { background: var(--hover); color: var(--ink); }
   .cards-heading :global([popover]) {
     padding: 6px;
     background: var(--elevated);

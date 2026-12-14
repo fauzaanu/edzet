@@ -58,11 +58,11 @@
   }
 </script>
 
-{#snippet bar(window: QuotaWindow | undefined, label: string)}
-  {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
+{#snippet bar(window: QuotaWindow, label: string)}
+  {@const tone = !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="bar" data-tone={tone} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
-    aria-valuenow={window ? left(window) : 0} aria-valuetext={window ? leftText(window) : t('quotaUnavailable')}>
-    {#if window && !window.paused}<span class="bar-fill" style:inline-size={left(window) + '%'}></span>{/if}
+    aria-valuenow={left(window)} aria-valuetext={leftText(window)}>
+    {#if !window.paused}<span class="bar-fill" style:inline-size={left(window) + '%'}></span>{/if}
   </span>
 {/snippet}
 
@@ -76,9 +76,9 @@
   {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="line" data-tone={tone}>
     <span class="brand">{@render brand(entry, 13)}</span>
-    <span class="line-name">{name(entry)}</span>
-    {@render bar(window, name(entry) + ' · ' + (window ? periodName(window.period) : t('quotaLeft')))}
+    <span class="line-name" dir="auto">{name(entry)}</span>
     {#if window}
+      {@render bar(window, name(entry) + ' · ' + periodName(window.period))}
       <span class="line-value">{window.paused ? '—' : left(window) + '%'}</span>
       <span class="line-period">{window.period}</span>
     {:else}
@@ -125,8 +125,8 @@
       <section class="provider" aria-label={name(entry)}>
         <div class="provider-head">
           <span class="brand">{@render brand(entry, 15)}</span>
-          <span class="provider-name" title={entry.label}>{name(entry)}</span>
-          {#if plan}<span class="pill" class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
+          <span class="provider-name" dir="auto" title={entry.label}>{name(entry)}</span>
+          {#if plan}<span class="pill" dir="auto" title={plan} class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
         </div>
         {#if entry.quota?.length}
           {#each quotaGroups(entry) as { group, windows } (group)}
@@ -136,7 +136,7 @@
           {#if asOf}<span class="window-meta">{asOf}</span>{/if}
         {:else}
           <p class="unavailable"><span class="window-value">{t('quotaUnavailable')}</span>
-            {#if entry.unavailable}<span class="window-meta">{entry.unavailable}</span>{/if}</p>
+            {#if entry.unavailable}<span class="window-meta" dir="auto">{entry.unavailable}</span>{/if}</p>
         {/if}
       </section>
     {/each}
@@ -154,7 +154,7 @@
   <section class="sidebar-usage" aria-label={t('quotaTitle')}>
     {#if usage.length}
       <Popover label={t('quotaTitle')} title={t('quotaTitle') + '\n' + usage.map(entry => name(entry) + ': ' + quotaSummary(entry, now)).join('\n')}
-        triggerClass="ghost usage-trigger" width="18rem">
+        triggerClass="ghost usage-trigger" width="21rem">
         {#snippet trigger()}
           {#each usage as entry (entry.harness)}{@render line(entry)}{/each}
         {/snippet}
@@ -172,7 +172,7 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    padding: 6px;
+    padding: 5px 8px;
     border-block-start: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }
@@ -185,12 +185,17 @@
     inline-size: 100%;
     block-size: auto;
     min-block-size: 0;
-    padding: 5px 6px;
+    padding: 6px;
+    border: 0;
     border-radius: var(--r-control);
     font-size: var(--fs-12);
     font-weight: 400;
   }
-  .sidebar-usage :global(.usage-trigger[aria-expanded="true"]) { background: var(--hover); }
+  .sidebar-usage :global(.usage-trigger:hover) { background: var(--hover); }
+  .sidebar-usage :global(.usage-trigger[aria-expanded="true"]:enabled) {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
   .footer-status { padding: 4px 6px; }
 
   /* The detail popover sits on the elevated surface, not glass. */
@@ -209,9 +214,9 @@
   .line {
     display: grid;
     /* The name gives way first, so every column fits a 200px sidebar. */
-    grid-template-columns: 13px minmax(0, 72px) minmax(24px, 1fr) 34px 20px;
+    grid-template-columns: 13px minmax(0, 72px) minmax(24px, 1fr) 34px 18px;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     min-inline-size: 0;
     min-block-size: 20px;
     color: var(--muted);
@@ -220,12 +225,12 @@
     white-space: nowrap;
   }
   .line-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); text-align: start; }
-  .line-value { color: var(--ink); text-align: end; font-variant-numeric: tabular-nums; }
-  .line-period { color: var(--quiet); font-size: var(--fs-11); text-align: start; }
+  .line-value { color: var(--ink); font-weight: 500; text-align: end; font-variant-numeric: tabular-nums; }
+  .line-period { overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: var(--fs-11); text-align: end; }
   .line[data-tone="warning"] .line-value { color: var(--warning); }
   .line[data-tone="danger"] .line-value { color: var(--danger); }
   .line[data-tone="none"] .line-value { color: var(--quiet); }
-  .line-unavailable { grid-column: span 2; font-size: var(--fs-11); }
+  .line-unavailable { grid-column: 3 / -1; font-size: var(--fs-11); }
 
   .brand { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
 
@@ -236,7 +241,7 @@
     overflow: hidden;
     block-size: 4px;
     border-radius: 999px;
-    background: light-dark(rgb(16 24 40 / 8%), rgb(255 255 255 / 9%));
+    background: var(--bezel);
   }
   .bar-fill {
     position: absolute;
@@ -244,34 +249,55 @@
     inset-inline-start: 0;
     border-radius: inherit;
     background: var(--accent-solid);
-    transition: inline-size 300ms var(--ease);
+    transition: inline-size 140ms var(--ease);
   }
   .bar[data-tone="warning"] .bar-fill { background: var(--warning); }
   .bar[data-tone="danger"] .bar-fill { background: var(--danger); }
 
   .usage-compact { display: grid; gap: 4px; font-variant-numeric: tabular-nums; }
 
-  .details { display: grid; gap: 4px; padding: 6px 12px 12px; font-variant-numeric: tabular-nums; }
+  .details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    align-content: start;
+    padding: 0 14px;
+    font-variant-numeric: tabular-nums;
+  }
   .usage-inline .details { padding: 0; }
-  .details-header { display: flex; align-items: center; justify-content: space-between; min-block-size: 32px; }
-  .details-title { color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
+  .details-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 42px;
+    border-block-end: 1px solid var(--line);
+  }
+  .details-title { color: var(--ink); font-size: 14px; font-weight: 600; }
   .details-header button { color: var(--quiet); }
   .details-header button:hover:not(:disabled) { color: var(--ink); }
   .details-header :global(.spinning) { animation: spin 900ms linear infinite; }
-  .provider { display: grid; gap: 8px; padding-block: 10px; border-block-start: 1px solid var(--line); }
-  .provider:first-of-type { border-block-start: 0; padding-block-start: 4px; }
+  .provider { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding-block: 12px; }
+  .provider + .provider { border-block-start: 1px solid var(--line); }
   .provider-head { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
   .provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
-  .provider-head .pill { margin-inline-start: auto; }
-  .window { display: grid; gap: 5px; }
-  .window-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-12); }
-  .window-period { min-inline-size: 48px; color: var(--quiet); font-weight: 500; }
+  .provider-head .pill {
+    display: block;
+    margin-inline-start: auto;
+    max-inline-size: 55%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 20px;
+    border-radius: 999px;
+  }
+  .window { display: grid; gap: 4px; }
+  .window-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; font-size: var(--fs-12); }
+  .window-period { min-inline-size: 56px; color: var(--muted); overflow-wrap: anywhere; }
   .window-value { color: var(--ink); font-weight: 500; }
   .window[data-tone="warning"] .window-value { color: var(--warning); }
   .window[data-tone="danger"] .window-value { color: var(--danger); }
   .window-reset { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; color: var(--muted); }
-  .window-meta { color: var(--quiet); font-size: var(--fs-11); }
-  .group-name { color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
+  .window-meta { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); }
+  .group-name { margin-block-end: -6px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); font-weight: 600; }
   .unavailable { display: grid; gap: 2px; margin: 0; font-size: var(--fs-12); }
   .status { padding: 2px 0; color: var(--quiet); font-size: var(--fs-12); }
 

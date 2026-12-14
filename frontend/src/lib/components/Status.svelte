@@ -57,7 +57,7 @@
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
     </button>
   {:else}
-    <span class="status-item" title={item.tooltip || undefined}>
+    <span class="status-item" title={item.tooltip || item.text}>
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
     </span>
   {/if}
@@ -68,11 +68,11 @@
   {#if docs && !pluginCounts}
   <span class="counts" title={countsTitle}>
     <span>{number.format(stats.words)} {t(stats.words === 1 ? 'word' : 'words')}</span>
-    <span class="sep" aria-hidden="true">·</span>
-    <span>{number.format(stats.characters)} {t('charsShort')}</span>
+    <span class="sep characters" aria-hidden="true"></span>
+    <span class="characters">{number.format(stats.characters)} {t('charsShort')}</span>
     {#if stats.readingMinutes}
-      <span class="sep" aria-hidden="true">·</span>
-      <span>{stats.readingMinutes} {t('minShort')}</span>
+      <span class="sep reading-time" aria-hidden="true"></span>
+      <span class="reading-time">{stats.readingMinutes} {t('minShort')}</span>
     {/if}
   </span>
   {/if}

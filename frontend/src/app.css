@@ -19,26 +19,27 @@ body { margin: 0; }
    light-dark() pair, so the theme follows `color-scheme` on `.app`.
    ========================================================================== */
 .app {
-  /* Surface ladder: frame < chrome < paper < surface (wells) < elevated. */
-  --frame: light-dark(#f4f6f9, #0b0c0e);
-  --chrome: light-dark(#f4f6f9, #111215);
-  --paper: light-dark(#ffffff, #1a1b1f);
-  --surface: light-dark(#eef0f4, #202227);
-  --elevated: light-dark(#ffffff, #24262b);
-  --masthead: light-dark(rgb(255 255 255 / 72%), rgb(17 18 21 / 72%));
-  --pill: light-dark(#e8ebef, #2a2c31);
-  --glass: light-dark(rgb(255 255 255 / 86%), rgb(36 38 43 / 88%));
+  /* Keep the desk recessed behind the chrome and the writing sheet. */
+  --frame: light-dark(#ebedf2, #141518);
+  --chrome: light-dark(#f7f8fa, #191b1f);
+  --paper: light-dark(#ffffff, #1f2227);
+  --surface: light-dark(#eef0f4, #262930);
+  --elevated: light-dark(#ffffff, #2b2e35);
+  --masthead: color-mix(in srgb, var(--chrome) 94%, transparent);
+  --pill: light-dark(#e6e9ee, #30343c);
+  --glass: light-dark(rgb(255 255 255 / 90%), rgb(43 46 53 / 92%));
 
   /* Ink */
-  --ink: light-dark(#1b1d21, #e8eaed);
-  --muted: light-dark(#5b606a, #a6abb3);
-  --quiet: light-dark(#868c96, #7d828c);
+  --ink: light-dark(#1b1d21, #eff1f5);
+  --muted: light-dark(#505764, #b6bdc9);
+  --quiet: light-dark(#717988, #939cab);
 
-  /* Lines */
-  --line: light-dark(rgb(16 24 40 / 8%), rgb(255 255 255 / 7%));
-  --bezel: light-dark(rgb(16 24 40 / 9%), rgb(255 255 255 / 8%));
-  --field-line: light-dark(rgb(16 24 40 / 14%), rgb(255 255 255 / 13%));
-  --hover: light-dark(rgb(16 24 40 / 4.5%), rgb(255 255 255 / 5.5%));
+  /* Lines and interaction fills */
+  --line: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 10%));
+  --bezel: light-dark(rgb(16 24 40 / 13%), rgb(232 238 255 / 14%));
+  --field-line: light-dark(rgb(16 24 40 / 18%), rgb(232 238 255 / 20%));
+  --hover: light-dark(rgb(16 24 40 / 5.5%), rgb(232 238 255 / 7%));
+  --pressed: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 12%));
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
   /* Accent */
@@ -47,7 +48,7 @@ body { margin: 0; }
   --accent-tint: light-dark(rgb(26 115 232 / 10%), rgb(76 141 255 / 16%));
   --selection: light-dark(rgb(26 115 232 / 10%), rgb(76 141 255 / 18%));
   --focus-ring: light-dark(rgb(26 115 232 / 60%), rgb(138 180 255 / 65%));
-  --ring: 0 0 0 3px light-dark(rgb(26 115 232 / 24%), rgb(76 141 255 / 32%));
+  --ring: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 255 / 28%));
   --primary: var(--accent-solid);
   --on-accent: #fff;
 
@@ -59,19 +60,26 @@ body { margin: 0; }
   --success-tint: light-dark(rgb(24 128 56 / 10%), rgb(91 185 116 / 14%));
   --warning-tint: light-dark(rgb(176 96 0 / 10%), rgb(253 214 99 / 12%));
   --danger-tint: light-dark(rgb(217 48 37 / 10%), rgb(242 139 130 / 14%));
-  --overlay: light-dark(rgb(15 17 21 / 28%), rgb(0 0 0 / 55%));
+  --overlay: light-dark(rgb(23 32 48 / 22%), rgb(5 7 12 / 44%));
 
-  /* Elevation: flat. Surfaces separate by tone plus crisp zero-blur
-     highlight rings; nothing casts a blurred drop shadow. */
+  /* One structural edge per surface, with a short contact shadow beneath it. */
   --sheen: inset 0 1px 0 light-dark(rgb(255 255 255 / 80%), rgb(255 255 255 / 4%));
-  --raise-1: 0 0 0 1px light-dark(rgb(16 24 40 / 9%), rgb(255 255 255 / 9%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 5%));
-  --raise-2: 0 0 0 1px light-dark(rgb(16 24 40 / 10%), rgb(255 255 255 / 11%)), inset 0 1px 0 light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 6%));
+  --raise-1:
+    0 0 0 1px var(--line),
+    0 1px 2px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 24%));
+  --raise-2:
+    0 0 0 1px var(--bezel),
+    0 2px 5px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 25%)),
+    var(--sheen);
   --paper-shadow:
-    0 0 0 1px light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 9%)),
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0%), rgb(255 255 255 / 5%));
+    0 0 0 1px var(--line),
+    0 1px 3px light-dark(rgb(16 24 40 / 7%), rgb(0 0 0 / 22%)),
+    0 5px 14px -4px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 24%));
   --raise-popover:
-    0 0 0 1px light-dark(rgb(16 24 40 / 12%), rgb(255 255 255 / 13%)),
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 8%));
+    0 0 0 1px var(--bezel),
+    0 2px 5px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 22%)),
+    0 10px 26px -6px light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 36%)),
+    var(--sheen);
   /* Hover highlight: a crisp accent-tinted edge instead of a lift shadow. */
   --hover-ring: 0 0 0 1px light-dark(rgb(26 115 232 / 45%), rgb(138 180 255 / 50%));
   --raise-3: var(--raise-popover);
@@ -124,6 +132,8 @@ body { margin: 0; }
 }
 ::selection { background: light-dark(rgb(26 115 232 / 20%), rgb(138 180 255 / 30%)); }
 
+.app :where(*) { scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
+
 /* ==========================================================================
    Controls
    One button system: secondary (surface fill) by default, plus primary,
@@ -153,8 +163,12 @@ button {
 }
 button svg { flex: none; }
 button:hover:not(:disabled) { background: var(--hover); }
+button:active:not(:disabled) { background: var(--pressed); }
 button.secondary:hover:not(:disabled), .btn:not(.ghost, .primary, .danger):hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 7%, var(--surface));
+}
+button.secondary:active:not(:disabled), .btn:not(.ghost, .primary, .danger):active:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 11%, var(--surface));
 }
 button[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 
@@ -169,8 +183,11 @@ button.primary:active:not(:disabled) { background: color-mix(in srgb, var(--prim
 button.danger, .error { color: var(--danger); }
 button.danger.solid { background: var(--danger-solid); color: #fff; }
 button.danger:hover:not(:disabled) { background: var(--danger-tint); }
+button.danger.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-solid) 92%, #000); }
+button.danger.solid:active:not(:disabled) { background: color-mix(in srgb, var(--danger-solid) 84%, #000); }
 button.ghost { background: transparent; }
 button.ghost:hover:not(:disabled) { background: var(--hover); }
+button.ghost:active:not(:disabled) { background: var(--pressed); }
 button.ghost[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 button.icon { inline-size: var(--h-control); padding: 0; font-size: 16px; }
 :is(button, .btn).sm { min-block-size: var(--h-compact); padding: 2px 10px; border-radius: 7px; font-size: var(--fs-13); }
@@ -180,7 +197,7 @@ button.icon { inline-size: var(--h-control); padding: 0; font-size: 16px; }
 
 /* Disabled controls read as unavailable, never as broken: no washed-out accent. */
 button:disabled { color: var(--quiet); cursor: default; }
-button:disabled svg { opacity: .6; }
+button:disabled svg { opacity: .8; }
 button.primary:disabled, button.danger.solid:disabled { background: var(--surface); color: var(--quiet); box-shadow: none; }
 button.ghost:disabled { background: transparent; }
 :is(input, select, textarea):disabled { color: var(--quiet); cursor: default; }
@@ -188,13 +205,17 @@ button.ghost:disabled { background: transparent; }
 
 /* Native desktop focus: no browser blue outlines; subtle surface/border cues only. */
 :focus, :focus-visible { outline: none; }
-:is(input, textarea, select):focus-visible { outline: none; border-color: var(--field-line); box-shadow: none; }
+button:where(:focus-visible):not(.writing-append) { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+:is(input, textarea, select):focus-visible { border-color: var(--focus-ring); }
 /* Borderless fields whose container shows focus instead. */
 :is(.writing-input > textarea, .grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
 input, textarea, select { padding: 5px 10px; min-inline-size: 0; font-size: var(--fs-control); }
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])), textarea, select {
+  transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+}
 input::placeholder, textarea::placeholder { color: var(--quiet); }
-:is(input, textarea, select):hover:not(:disabled, :focus-visible) { border-color: var(--line); }
+:is(input, textarea, select):hover:not(:disabled, :focus-visible) { border-color: var(--field-line); }
 textarea { resize: vertical; line-height: 1.5; }
 select {
   appearance: none;
@@ -217,7 +238,8 @@ button.switch, .switch {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--field-line);
+  background: color-mix(in srgb, var(--ink) 24%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 :is(button.switch, .switch)::after {
   content: '';
@@ -228,15 +250,16 @@ button.switch, .switch {
   block-size: 14px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 0 0 .5px rgb(16 24 40 / 18%);
-  transition: translate 160ms var(--ease);
+  box-shadow: 0 0 0 .5px rgb(16 24 40 / 18%), 0 1px 2px rgb(16 24 40 / 20%);
+  transition: translate 130ms var(--ease);
 }
 :is(button.switch, .switch)[aria-checked="true"] { background: var(--accent-solid); }
 :is(button.switch, .switch)[aria-checked="true"]::after { translate: 14px; }
 [dir="rtl"] :is(button.switch, .switch)[aria-checked="true"]::after { translate: -14px; }
-button.switch:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 22%, var(--surface)); }
+button.switch:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 30%, var(--surface)); }
 button.switch[aria-checked="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-solid) 90%, #000); }
-button.switch:disabled { opacity: .5; }
+button.switch:active:not(:disabled) { box-shadow: inset 0 0 0 16px rgb(0 0 0 / 10%); }
+button.switch:disabled { opacity: .55; }
 
 /* Pill badge: 20px, 6px radius, tinted semantic background. */
 .pill {
@@ -248,8 +271,10 @@ button.switch:disabled { opacity: .5; }
   border-radius: var(--r-chip);
   background: var(--surface);
   color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--hover);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
   line-height: 1;
   white-space: nowrap;
 }
@@ -325,20 +350,24 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 @media print {
   .masthead-glow { display: none; }
 }
-.masthead button {
+.masthead :is(.masthead-group, .masthead-lead) > button {
   min-block-size: var(--h-compact);
   padding: 2px 8px;
-  border-radius: 7px;
+  border-radius: var(--r-chip);
   color: var(--muted);
   font-size: var(--fs-13);
 }
-.masthead button:hover:not(:disabled) { color: var(--ink); }
-.masthead .icon { inline-size: var(--h-compact); padding: 0; }
-.masthead button.labelled { gap: 6px; padding-inline: 8px 10px; }
-.masthead button:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--ink); background: var(--tree-active); }
-.masthead button.secondary { background: var(--surface); color: var(--ink); }
-.masthead button.secondary:is(:hover, [aria-expanded="true"]):not(:disabled) { background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
-.masthead-group { display: flex; align-items: center; flex: none; gap: 4px; }
+.masthead :is(.masthead-group, .masthead-lead) > button.icon { inline-size: var(--tool-width, var(--h-compact)); padding: 0; }
+.masthead-group > button.labelled { gap: 5px; padding-inline: 7px 9px; }
+.masthead :is(.masthead-group, .masthead-lead) > button:hover:enabled { color: var(--ink); }
+.masthead .masthead-group > button:is([aria-pressed="true"], [aria-expanded="true"]):enabled {
+  color: var(--accent);
+  background: var(--selection);
+}
+.masthead .masthead-group > button:active:enabled { background: var(--pressed); }
+.masthead .masthead-group > button:disabled { color: var(--quiet); }
+.masthead-group { display: flex; align-items: center; flex: none; gap: 2px; }
+.masthead-sep { flex: none; inline-size: 1px; block-size: 16px; background: var(--line); }
 .masthead-lead { display: flex; align-items: center; gap: 4px; justify-self: start; }
 /* The open file's name sits in the middle column and truncates; it is never hidden. */
 .masthead-title {
@@ -350,7 +379,14 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   max-inline-size: 100%;
   font-size: var(--fs-13);
 }
+/* Equal flexible tracks balance the save indicator without measuring its label.
+   A running provider keeps the original flexible group next to the title. */
+.masthead:not(.ai-active) .masthead-title {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) minmax(max-content, 1fr);
+}
 .masthead-title .file-title {
+  grid-column: 2;
   flex: 0 1 auto;
   min-inline-size: 3ch;
   overflow: hidden;
@@ -358,7 +394,8 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   white-space: nowrap;
   color: var(--ink);
   font-weight: 600;
-  letter-spacing: -.005em;
+  letter-spacing: -.01em;
+  line-height: 1.6;
 }
 .masthead-title .file-title:dir(rtl) { letter-spacing: 0; }
 .save-status {
@@ -371,6 +408,8 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-weight: 450;
   white-space: nowrap;
 }
+.masthead-title :is(.save-status, .save-failed) { justify-self: start; }
+.save-status.pending { color: var(--muted); }
 .save-status svg { flex: none; }
 .save-status.saving svg { animation: save-spin 900ms linear infinite; }
 @keyframes save-spin { to { rotate: 360deg; } }
@@ -386,7 +425,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-weight: 500;
 }
 .masthead .save-failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
-.masthead-actions { display: flex; align-items: center; min-inline-size: 0; gap: 8px; justify-self: end; }
+.masthead-actions { display: flex; align-items: center; gap: 8px; justify-self: end; }
 
 /* ==========================================================================
    Workspace shell
@@ -403,8 +442,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   background: var(--frame);
   container-type: inline-size;
   container-name: desk;
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 .sheet {
   flex: 1 0 auto;
@@ -512,6 +549,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 
 /* Popover rows (28px compact). */
 .popover-row {
+  flex: none;
   inline-size: 100%;
   min-block-size: var(--h-compact);
   justify-content: start;
@@ -525,8 +563,11 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-weight: 450;
 }
 .popover-row svg { color: var(--muted); }
-.popover-row[aria-pressed="true"] { background: transparent; color: var(--ink); }
-.popover-row[aria-pressed="true"]::after { content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: .75rem; }
+button.popover-row:is(:hover, :focus-visible):enabled { background: var(--hover); color: var(--ink); outline: none; }
+button.popover-row[aria-pressed="true"]:enabled { background: var(--selection); color: var(--accent); }
+button.popover-row[aria-pressed="true"]:enabled svg { color: currentColor; }
+button.popover-row:active:enabled { background: var(--pressed); }
+.popover-row[aria-pressed="true"]::after { flex: none; content: '✓'; margin-inline-start: auto; color: var(--accent); font-size: .75rem; }
 .popover-divider { margin: 4px 6px; border: 0; border-block-start: 1px solid var(--line); }
 .popover-note { padding: 4px 8px; font-size: var(--fs-13); overflow-wrap: anywhere; }
 
@@ -545,14 +586,17 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   overflow: hidden;
   container-type: inline-size;
   container-name: status;
-  background: var(--frame);
+  background: var(--chrome);
+  border-block-start: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
-.studio-status .counts { display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.studio-status .counts .sep { color: var(--quiet); }
-.studio-status .status-meta { flex: none; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
+.studio-status .counts { display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0; white-space: nowrap; }
+.studio-status .counts > span { overflow: hidden; text-overflow: ellipsis; }
+.studio-status .counts .sep { flex: none; inline-size: 1px; block-size: 10px; background: var(--field-line); }
+.studio-status .status-meta { min-inline-size: 0; margin-inline-start: auto; display: inline-flex; align-items: center; gap: 10px; }
 /* A container cannot restyle itself from its own query, so the strip's own gap
    and padding tighten on the window width and its children on the strip width. */
 @container status (max-width: 440px) {
@@ -563,16 +607,18 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 }
 .direction-pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   block-size: 24px;
   padding: 2px;
   border-radius: 7px;
-  background: var(--surface);
+  background: var(--pill);
 }
 .direction-pill .direction-option {
   min-block-size: 20px;
-  padding: 0 8px;
+  min-inline-size: 36px;
+  padding: 0 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -582,10 +628,21 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   line-height: 1;
 }
 .direction-pill .direction-option:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--ink); background: var(--hover); }
+.direction-pill .direction-option:active:enabled { background: var(--pressed); }
 .direction-pill .direction-option[aria-pressed="true"] {
-  background: var(--elevated);
+  background: var(--paper);
+  font-weight: 600;
   color: var(--ink);
   box-shadow: var(--raise-1);
+}
+.direction-pill .direction-option:disabled { color: var(--quiet); }
+@container status (max-width: 350px) {
+  .studio-status .counts .reading-time,
+  .studio-status:has(.status-slot) .counts .characters { display: none; }
+  .studio-status .counts { flex: none; }
+}
+@container status (max-width: 300px) {
+  .studio-status .counts .characters { display: none; }
 }
 .workspace-error {
   display: flex;
@@ -657,32 +714,43 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 
 /* The masthead compacts on its own width; the media queries are the fallback
    and carry the row's own padding and gap, which its query cannot reach. */
+/* Keep room for the title as labelled tools start to crowd it. */
+@container masthead (max-width: 1220px) {
+  .masthead-group:first-child > button:has(svg) .action-label { display: none; }
+  .masthead .masthead-group:first-child > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
+}
 @container masthead (max-width: 980px) {
-  .masthead-actions .action-label { display: none; }
-  .masthead button.labelled { padding-inline: 7px; }
+  .masthead-group > button:has(svg) .action-label { display: none; }
+  .masthead .masthead-group > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
   .masthead-actions { gap: 6px; }
 }
 @media (max-width: 980px) {
-  .masthead-actions .action-label { display: none; }
-  .masthead button.labelled { padding-inline: 7px; }
+  .masthead-group > button:has(svg) .action-label { display: none; }
+  .masthead .masthead-group > button.labelled:has(svg) { min-inline-size: var(--tool-width, var(--h-compact)); padding-inline: 4px; }
   .masthead-actions { gap: 6px; }
 }
 /* Narrow bars keep the file name (truncated) and reduce the save state to its icon. */
 @container masthead (max-width: 680px) {
-  .masthead-actions { gap: 4px; }
+  .masthead-actions { --tool-width: 26px; gap: 4px; }
   .masthead-title { gap: 6px; }
   .masthead-title .save-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .masthead .save-failed { padding-inline: 5px; }
 }
 @media (max-width: 680px) {
   .masthead { padding-inline: 6px; gap: 6px; }
-  .masthead-actions { gap: 4px; }
+  .masthead-actions { --tool-width: 26px; gap: 4px; }
   .masthead-title { gap: 6px; }
   .masthead-title .save-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .masthead .save-failed { padding-inline: 5px; }
 }
+/* Reserve the leading slot for the three studio buttons and their two gaps. */
+@container masthead (max-width: 600px) {
+  .masthead-lead:has(~ .can-split) { min-inline-size: 82px; }
+  .can-split .masthead-group:first-child { position: absolute; inset-inline-start: 6px; }
+  .can-split .masthead-group:first-child + .masthead-sep { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  button, :is(button.switch, .switch)::after { transition: none; }
+  button, input, textarea, select, :is(button.switch, .switch)::after { transition: none; }
   .save-status.saving svg { animation: none; }
 }
 
@@ -874,11 +942,12 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   gap: 4px;
   min-inline-size: 0;
   max-inline-size: 16rem;
-  overflow: hidden;
   color: var(--muted);
   font-size: var(--fs-12);
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
+.studio-status .status-item > svg { flex: none; }
+.studio-status .status-item > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .studio-status button.status-item {
   min-block-size: 22px;
   padding: 0 6px;
@@ -888,6 +957,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   cursor: pointer;
 }
 .studio-status button.status-item:hover { background: var(--hover); color: var(--ink); }
+.studio-status button.status-item:active { background: var(--pressed); }
 
 .plugin-badge {
   display: inline-flex;

@@ -1,3 +1,30 @@
+<script module lang="ts">
+  import type { Style } from './workbook'
+
+  // styleCss accepts hex and named colours. Normalize numeric RGB without
+  // passing arbitrary workbook text through to an inline CSS declaration.
+  function normalizeColor(value: string | undefined) {
+    if (value && /^#[\da-f]{3}$/i.test(value)) return '#' + value.slice(1).replace(/./g, '$&$&')
+    const rgb = value?.match(/^rgb\(\s*(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})\s*\)$/i)
+    return rgb ? '#' + rgb.slice(1).map(v => Math.min(255, Number(v)).toString(16).padStart(2, '0')).join('') : value
+  }
+
+  export function displayStyle(style?: Style) {
+    if (!style?.fill && !style?.color) return style
+    const fill = normalizeColor(style.fill)
+    const color = normalizeColor(style.color)
+    if (color || !fill || !/^#[\da-f]{6}$/i.test(fill)) return { ...style, fill, color }
+    const hex = fill.slice(1)
+    const [r, g, b] = [0, 2, 4].map(i => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    // Relative luminance where the two ink colours have equal contrast.
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return { ...style, fill, color: luminance > 0.19 ? '#181b20' : '#f2f4f8' }
+  }
+</script>
+
 <script lang="ts">
   import { Funnel } from '@lucide/svelte'
   import { tick } from 'svelte'
@@ -7,7 +34,7 @@
   import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, cellBox, gridExtent } from './layout'
   import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, rangeContains, type Cell } from './refs'
   import { at, isWholeColumns, isWholeRows, moveSelection, selectAll, selectColumns, selectRows } from './selection'
-  import { columnValues, parseTSV } from './workbook'
+  import { columnValues, fill, parseTSV } from './workbook'
 
   let { ctl, onfind, onshortcuts, onprint }: {
     ctl: SheetController
@@ -23,6 +50,9 @@
   let scroll = $state({ x: 0, y: 0 })
   let resizing = $state<{ axis: 'row' | 'col'; index: number; start: number; size: number; current: number } | null>(null)
   let dragging = false
+  let filling = false
+  let fillEnd = $state<Cell | null>(null)
+  let filterField = $state<HTMLInputElement>()
   let filterMenu = $state<{ col: number; values: string[]; checked: Set<string>; contains: string } | null>(null)
 
   const sheet = $derived(ctl.sheet)
@@ -119,6 +149,10 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return
+    if (filling && event.key !== 'Escape') {
+      event.preventDefault()
+      return
+    }
     const mod = event.metaKey || event.ctrlKey
     const key = event.key
     if (editing) {
@@ -166,6 +200,8 @@
       return
     }
     if (key === 'Escape') {
+      filling = false
+      fillEnd = null
       ctl.notice = ''
       filterMenu = null
       return
@@ -274,6 +310,11 @@
     if (ctl.editing && !ctl.commitEdit()) return
     event.preventDefault()
     focus()
+    if (event.target.closest('.fill-handle')) {
+      filling = true
+      scroller?.setPointerCapture(event.pointerId)
+      return
+    }
     if (cell.row < 0 && cell.col < 0) ctl.selection = selectAll()
     else if (cell.row < 0) {
       ctl.selection = event.shiftKey
@@ -296,9 +337,17 @@
       resizing.current = Math.max(16, resizing.size + (resizing.axis === 'col' && rtl ? -delta : delta))
       return
     }
-    if (!dragging) return
+    if (!dragging && !filling) return
     const cell = cellFrom(event)
-    if (!cell) return
+    if (!cell || (filling && (cell.row < 0 || cell.col < 0))) {
+      fillEnd = null
+      return
+    }
+    if (filling) {
+      const { row, col } = range.end
+      fillEnd = cell.row > row ? { row: cell.row, col } : cell.col > col ? { row, col: cell.col } : null
+      return
+    }
     const anchor = ctl.selection.anchor
     const whole = { rows: isWholeRows(ctl.range), cols: isWholeColumns(ctl.range) }
     const next = {
@@ -312,8 +361,19 @@
     }
   }
 
-  function pointerup() {
+  function pointerup(event: PointerEvent) {
     dragging = false
+    if (filling) {
+      // Extend only the outer row or column, preserving the original selection.
+      if (fillEnd && event.type === 'pointerup' && !ctl.locked) {
+        const down = fillEnd.row > range.end.row
+        const start = down ? { ...range.start, row: range.end.row } : { ...range.start, col: range.end.col }
+        ctl.commit(fill(ctl.wb, ctl.sheetIndex, { start, end: fillEnd }, down ? 'down' : 'right'))
+        ctl.selection = { anchor: range.start, active: fillEnd }
+      }
+      filling = false
+      fillEnd = null
+    }
     if (resizing) {
       const { axis, index, current, size } = resizing
       resizing = null
@@ -335,7 +395,7 @@
   }
 
   function dblclick(event: MouseEvent) {
-    if (!(event.target instanceof Element) || event.target.closest('.resize, .filter-button, .filter-menu, .list-pick')) return
+    if (!(event.target instanceof Element) || event.target.closest('.resize, .filter-button, .filter-menu, .list-pick, .fill-handle')) return
     const cell = cellFrom(event)
     if (!cell || cell.row < 0 || cell.col < 0) return
     ctl.startEdit(null, 'edit')
@@ -350,9 +410,19 @@
 
   function openFilter(col: number) {
     if (!filter) return
+    if (filterMenu?.col === col) {
+      filterMenu = null
+      focus()
+      return
+    }
     const values = columnValues(filter.range, col, cell => ctl.display(cell))
     const current = filter.columns.find(c => c.col === col)
     filterMenu = { col, values, checked: new Set(current?.values ?? values), contains: current?.contains ?? '' }
+    void tick().then(() => filterField?.focus())
+  }
+
+  function dismissFilter(event: Event) {
+    if (filterMenu && event.target instanceof Element && !event.target.closest('.filter-menu, .filter-button')) filterMenu = null
   }
 
   function applyFilter() {
@@ -364,27 +434,34 @@
     focus()
   }
 
-  const selected = (cell: Cell) => rangeContains(range, cell)
+  const editStyle = $derived(editing ? displayStyle(ctl.style(active)) : undefined)
+  const preview = $derived(fillEnd ? { start: range.start, end: fillEnd } : range)
+  const selected = (cell: Cell) => rangeContains(preview, cell)
   const inputDir = $derived(editing && isFormula(editing.value) ? 'ltr' : 'auto')
 </script>
 
 {#snippet cellView(row: number, col: number)}
   {@const ref = cellRef({ row, col })}
-  {@const raw = sheet?.cells?.[ref]}
+  <!-- Reading through the controller tracks revisions to the same sheet object. -->
+  {@const raw = ctl.sheet.cells?.[ref]}
   {@const value = raw ? ctl.value({ row, col }) : null}
-  {@const style = raw || sheet?.styles?.[ref] ? ctl.style({ row, col }) : undefined}
+  {@const style = raw || ctl.sheet.styles?.[ref] ? displayStyle(ctl.style({ row, col })) : undefined}
   {@const isActive = row === active.row && col === active.col}
-  <div class="cell" class:selected={selected({ row, col })} class:active={isActive} class:wrap={style?.wrap}
-    class:error={value?.kind === 'error'} data-row={row} data-col={col} role="gridcell" aria-selected={selected({ row, col })}
+  {@const inRange = selected({ row, col })}
+  <div class="cell" class:selected={inRange} class:active={isActive} class:wrap={style?.wrap}
+    class:error={value?.kind === 'error'} data-row={row} data-col={col} role="gridcell" aria-selected={inRange}
     style:inset-inline-start={x(col) + 'px'} style:top={y(row) + 'px'} style:inline-size={cols.size(col) + 'px'} style:block-size={rows.size(row) + 'px'}
     style:text-align={value ? alignCss(style, value) : undefined} style={styleCss(style, rtl)}>
+    {#if inRange && !editing && !ctl.locked && !wholeRows && !wholeCols && row === range.end.row && col === range.end.col}
+      <span class="fill-handle" title="Drag to fill from the last row or column" aria-hidden="true"></span>
+    {/if}
     {#if value}
       {#if value.kind === 'number'}<span dir="ltr">{ctl.display({ row, col })}</span>
       {:else}<span dir="auto">{ctl.display({ row, col })}</span>{/if}
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}
       <button type="button" class="filter-button ghost" class:on={filter.columns.some(c => c.col === col)}
-        aria-label={'Filter column ' + columnName(col)} title="Filter" onclick={() => openFilter(col)}>
+        aria-label={'Filter column ' + columnName(col)} aria-expanded={filterMenu?.col === col} title="Filter" onclick={() => openFilter(col)}>
         <Funnel size={11} strokeWidth={2} aria-hidden="true" />
       </button>
     {/if}
@@ -429,6 +506,8 @@
   </div>
 {/snippet}
 
+<svelte:window onpointerdown={dismissFilter} onfocusin={dismissFilter} />
+
 <div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight}>
   <div class="scroller" bind:this={scroller} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
     aria-rowcount={extent.rows} aria-colcount={extent.cols} aria-multiselectable="true"
@@ -451,7 +530,8 @@
           aria-label={'Cell ' + cellRef(active) + (editing ? ', editing' : '')} readonly={ctl.locked}
           value={editing?.value ?? ''} {oninput} onkeydown={keydown} oncompositionstart={compositionstart}
           oncopy={copy} oncut={cut} onpaste={paste}
-          style:inset-inline-start={box.inline + 'px'} style:top={box.block + 'px'}
+          style={styleCss({ fill: editStyle?.fill, color: editStyle?.color }, rtl)}
+          style:right={rtl ? box.inline + 'px' : undefined} style:left={rtl ? undefined : box.inline + 'px'} style:top={box.block + 'px'}
           style:min-inline-size={box.width + 'px'} style:min-block-size={box.height + 'px'}></textarea>
 
         {#if listRule?.type === 'list' && !editing && !ctl.locked}
@@ -468,8 +548,13 @@
 
   {#if filterMenu}
     {@const menu = filterMenu}
-    <div class="filter-menu" role="dialog" aria-label={'Filter column ' + columnName(menu.col)}>
-      <input type="search" placeholder="Contains" dir="auto" bind:value={menu.contains} aria-label="Show rows that contain" />
+    {@const anchor = cellBox(cols, rows, { row: filter?.range.start.row ?? 0, col: menu.col }, scroll, frozen)}
+    <div class="filter-menu" role="dialog" tabindex="-1" dir="ltr" aria-label={'Filter column ' + columnName(menu.col)}
+      style:--anchor={(rtl ? viewWidth - anchor.inline - anchor.width : anchor.inline + anchor.width) + 'px'}
+      style:--below={anchor.block + anchor.height + 4 + 'px'}
+      onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); filterMenu = null; focus() } }}>
+      <strong>Filter column {columnName(menu.col)}</strong>
+      <input bind:this={filterField} type="search" placeholder="Contains" dir="auto" bind:value={menu.contains} aria-label="Show rows that contain" />
       <div class="filter-actions">
         <button type="button" class="ghost sm" onclick={() => { menu.checked = new Set(menu.values) }}>All</button>
         <button type="button" class="ghost sm" onclick={() => { menu.checked = new Set() }}>None</button>
@@ -494,7 +579,7 @@
 
 <style>
   .grid {
-    --sheet-line: color-mix(in srgb, var(--line) 75%, transparent);
+    --sheet-line: color-mix(in srgb, var(--line) 82%, transparent);
     --sheet-border-strong: var(--ink);
     position: relative;
     flex: 1;
@@ -506,7 +591,9 @@
   }
   .scroller { position: absolute; inset: 0; overflow: auto; outline: none; overscroll-behavior: contain; }
   .viewport { position: sticky; inset-inline-start: 0; top: 0; overflow: hidden; }
-  .pane { position: absolute; overflow: hidden; }
+  /* Only the scroller may move. Focusing a clipped cell must not scroll
+     one pane away from its frozen headers. */
+  .pane { position: absolute; overflow: clip; }
   .cell {
     position: absolute;
     box-sizing: border-box;
@@ -523,12 +610,23 @@
     letter-spacing: 0;
     user-select: none;
   }
-  .cell > span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: inherit; }
+  .cell > span:not(.fill-handle) { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: inherit; }
   .cell.wrap { align-items: flex-start; padding-block: 3px; }
   .cell.wrap > span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .cell.error { color: var(--danger); }
-  .cell.selected { background-image: linear-gradient(var(--selection), var(--selection)); }
-  .cell.active { box-shadow: inset 0 0 0 2px var(--accent); background-image: none; }
+  .cell.selected:not(.active)::before { content: ''; position: absolute; inset: 0; background: var(--selection); pointer-events: none; }
+  .cell.active { box-shadow: inset 0 0 0 2px var(--accent-solid); }
+  .fill-handle {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-end: 0;
+    inline-size: 7px;
+    block-size: 7px;
+    border: 1px solid var(--paper);
+    background: var(--accent-solid);
+    cursor: crosshair;
+    z-index: 1;
+  }
   .header {
     position: absolute;
     box-sizing: border-box;
@@ -545,9 +643,21 @@
   }
   .header.col { top: 0; block-size: 100%; }
   .header.row { inset-inline-start: 0; inline-size: 100%; }
-  .header.selected { background: color-mix(in srgb, var(--chrome) 70%, var(--accent)); color: var(--ink); }
+  .header:hover, .corner-header:hover { background: var(--surface); color: var(--ink); }
+  .header.selected { background: color-mix(in srgb, var(--chrome) 84%, var(--accent-solid)); color: var(--ink); font-weight: 600; }
+  .header.col.selected { border-block-end: 2px solid var(--accent-solid); }
+  .header.row.selected { border-inline-end: 2px solid var(--accent-solid); }
   .header.whole { background: var(--accent); color: var(--on-accent); }
   .corner-header { position: absolute; inset-inline-start: 0; top: 0; background: var(--chrome); border-inline-end: 1px solid var(--line); border-block-end: 1px solid var(--line); }
+  .corner-header::after {
+    content: '';
+    position: absolute;
+    inset-inline-end: 5px;
+    inset-block-end: 5px;
+    border-inline-start: 10px solid transparent;
+    border-block-end: 10px solid var(--quiet);
+  }
+  .corner-header:hover::after { border-block-end-color: var(--accent); }
   .resize { position: absolute; z-index: 1; }
   .header.col .resize { inset-block: 0; inset-inline-end: -3px; inline-size: 6px; cursor: col-resize; }
   .header.row .resize { inset-inline: 0; bottom: -3px; block-size: 6px; cursor: row-resize; }
@@ -576,9 +686,10 @@
     letter-spacing: 0;
     white-space: pre-wrap;
     field-sizing: content;
+    transition: none;
     outline: none;
   }
-  .cell-input.open { opacity: 1; pointer-events: auto; box-shadow: inset 0 0 0 2px var(--accent), var(--raise-1); }
+  .cell-input.open { opacity: 1; pointer-events: auto; box-shadow: inset 0 0 0 2px var(--accent-solid), var(--raise-1); }
   .list-pick {
     position: absolute;
     z-index: 2;
@@ -590,34 +701,45 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .filter-button {
+  .cell .filter-button {
     flex: none;
     inline-size: 18px;
     min-block-size: 18px;
     padding: 0;
     margin-inline-start: 4px;
     color: var(--muted);
+    background: var(--chrome);
+    border: 1px solid var(--bezel);
+    border-radius: 4px;
   }
-  .filter-button.on { color: var(--accent); background: var(--selection); }
+  .cell .filter-button:is(.on, :hover, [aria-expanded="true"]) { color: var(--on-accent); background: var(--accent-solid); }
   .filter-menu {
+    --width: min(17rem, 100% - 16px);
     position: absolute;
     z-index: 5;
-    top: 36px;
-    inset-inline-start: 60px;
+    top: clamp(8px, var(--below), 100% - min(23rem, 80%) - 8px);
+    left: clamp(8px, var(--anchor) - var(--width) / 2, 100% - var(--width) - 8px);
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    inline-size: 15rem;
-    max-block-size: 60%;
-    padding: 10px;
+    gap: 6px;
+    inline-size: var(--width);
+    max-block-size: min(23rem, 80%);
+    padding: 12px;
     border-radius: var(--r-card);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
-    font-family: var(--ui-font);
+    font: var(--fs-13) var(--ui-font);
+    font-variant-numeric: tabular-nums;
   }
-  .filter-menu ul { flex: 1; min-block-size: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
-  .filter-menu label { display: flex; gap: 8px; align-items: center; padding-block: 3px; }
-  .filter-actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .filter-menu input[type="search"] { border-color: var(--bezel); }
+  .filter-menu input[type="search"]:focus { border-color: var(--focus-ring); }
+  .filter-menu ul { min-block-size: 0; overflow: auto; margin: 0; padding: 4px 0; list-style: none; border-block: 1px solid var(--line); }
+  .filter-menu li { flex: none; }
+  .filter-menu label { display: flex; gap: 7px; align-items: center; min-block-size: 27px; padding-inline: 4px; border-radius: var(--r-chip); }
+  .filter-menu label:hover { background: var(--hover); }
+  .filter-menu span { overflow-wrap: anywhere; }
+  .filter-actions { display: flex; gap: 6px; justify-content: flex-start; }
+  .filter-actions:last-child { justify-content: flex-end; padding-block-start: 4px; }
   .locked .cell { cursor: default; }
   @media print { .grid { display: none; } }
 </style>

@@ -71,7 +71,7 @@
         <span class="slot end" dir="auto">{preview(slots?.end)}</span>
       </span>
     {:else}
-      <span class="hint" dir="ltr">{kind === 'header' ? 'Header' : 'Footer'}</span>
+      <span class="hint" dir="ltr" lang="en">{kind === 'header' ? 'Header' : 'Footer'}</span>
     {/if}
   </button>
 {/snippet}
@@ -110,7 +110,11 @@
   /* No page setup: the wrapper leaves no box, so the canvas looks as it always has. */
   .page-plain { display: contents; }
 
-  .page-fit { inline-size: 100%; min-inline-size: 0; overflow: hidden; padding: 1px; }
+  /* A configured page supplies its own margins and physical paper edge. */
+  @media screen {
+    :global(.sheet):has(.page-fit) { padding: 0; background: transparent; box-shadow: none; }
+  }
+  .page-fit { inline-size: 100%; min-inline-size: 0; }
   .page-sheet {
     position: relative;
     display: flex;
@@ -118,7 +122,9 @@
     max-inline-size: 100%;
     margin-inline: auto;
     border-radius: var(--r-paper);
-    background: var(--paper);
+    /* Paged documents use print ink and the layout's explicit fills. */
+    background: #fff;
+    color: #111;
     box-shadow: var(--paper-shadow);
   }
   .page-body { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-inline-size: 0; }
@@ -139,6 +145,7 @@
   .watermark span { max-inline-size: 100%; font-weight: 700; line-height: 1; white-space: nowrap; }
 
   .band {
+    color-scheme: light;
     position: relative;
     display: flex;
     inline-size: 100%;
@@ -150,13 +157,27 @@
     font-size: var(--fs-12);
     font-weight: 400;
     white-space: normal;
-    opacity: .72;
+    opacity: .8;
     transition: opacity 120ms var(--ease);
   }
   .band.header { align-items: flex-start; }
   .band.footer { align-items: flex-end; }
-  .band:hover:not(:disabled), .band:focus-visible { background: transparent; opacity: 1; }
-  .band:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+  .band:hover:enabled, .band:focus-visible {
+    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); opacity: 1;
+  }
+  .band.footer:hover:enabled, .band.footer:focus-visible { background: linear-gradient(to top, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); }
+  .band:focus-visible { outline: none; }
+  .band::before {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    block-size: 7px;
+    border-inline: 1px solid transparent;
+    transition: border-color 120ms var(--ease);
+  }
+  .band.header::before { inset-block-end: 0; }
+  .band.footer::before { inset-block-start: 0; }
+  .band:is(:hover:enabled, :focus-visible)::before { border-color: var(--focus-ring); }
   .band::after {
     content: '';
     position: absolute;
@@ -166,21 +187,24 @@
   }
   .band.header::after { inset-block-end: 0; }
   .band.footer::after { inset-block-start: 0; }
-  .band:hover::after, .band:focus-visible::after { border-block-start-color: color-mix(in srgb, currentColor 28%, transparent); }
+  .band:hover:enabled::after, .band:focus-visible::after { border-block-start-color: var(--focus-ring); }
   .band.rule::after { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 
-  .slots { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: 12px; inline-size: 100%; }
-  .slot { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 12px; inline-size: 100%; }
+  .slot { min-inline-size: 0; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slot.start { text-align: start; }
   .slot.center { text-align: center; }
   .slot.end { text-align: end; }
   .slots[dir] .slot.start { justify-self: start; }
   .slots[dir] .slot.end { justify-self: end; }
-  .hint { inline-size: 100%; text-align: center; color: var(--quiet); opacity: 0; transition: opacity 120ms var(--ease); }
-  .band.empty:hover .hint, .band.empty:focus-visible .hint { opacity: 1; }
+  .hint {
+    color: var(--accent); font: 500 var(--fs-11)/18px var(--ui-font); opacity: 0;
+    transition: opacity 120ms var(--ease);
+  }
+  .band.empty:hover:enabled .hint, .band.empty:focus-visible .hint { opacity: 1; }
 
   @media (prefers-reduced-motion: reduce) {
-    .band, .band::after, .hint { transition: none; }
+    .band, .band::before, .band::after, .hint { transition: none; }
   }
   @media print {
     .page-fit { overflow: visible; padding: 0; }

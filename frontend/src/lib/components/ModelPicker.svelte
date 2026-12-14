@@ -144,8 +144,8 @@
 
   function pickNote(pick: WriterPick): string {
     if (!pick.entry) return 'Needs ' + pick.needs.map(providerLabel).join(' or ')
-    if (pick.id === 'quota') return `${providerLabel(pick.entry.harness)} · ${pick.entry.label}`
-    return pick.entry.label + (pick.level ? ` · ${THINKING_LABELS[pick.level]}` : '')
+    const provider = providerLabel(pick.entry.harness)
+    return `${provider} · ${pick.entry.label}` + (pick.level ? ` · ${THINKING_LABELS[pick.level]}` : '')
   }
 
   function fitTip(entry: ModelEntry): string {
@@ -297,7 +297,7 @@
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
       const placeAbove = above >= 300 || above >= below
-      panel.style.maxHeight = Math.max(180, Math.min(468, placeAbove ? above : below)) + 'px'
+      panel.style.maxHeight = Math.max(180, Math.min(480, placeAbove ? above : below)) + 'px'
 
       // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
       const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
@@ -438,10 +438,11 @@
         bind:this={searchInput}
         bind:value={query}
         type="text"
+        dir="auto"
         role="combobox"
         autocomplete="off"
         spellcheck="false"
-        placeholder="Dhivehi, cheapest, a model or provider…"
+        placeholder="Search models and providers…"
         aria-label="Search models and providers"
         aria-autocomplete="list"
         aria-expanded={open}
@@ -462,15 +463,16 @@
         <button type="button" class="filter-chip" aria-pressed={filter === item.id} title={item.title}
           onclick={() => setFilter(item.id)}>{item.label}</button>
       {/each}
-      <span class="filter-gap" aria-hidden="true"></span>
-      {#each chipOrder as harness (harness)}
-        {@const ready = assistant.available(harness)}
-        <button type="button" class="filter-chip provider" class:dim={!ready} aria-pressed={filter === harness}
-          aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
-          onclick={() => setFilter(harness)}>
-          <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{chipLabel(harness)}</span>
-        </button>
-      {/each}
+      <div class="providers">
+        {#each chipOrder as harness (harness)}
+          {@const ready = assistant.available(harness)}
+          <button type="button" class="filter-chip provider" class:dim={!ready} aria-pressed={filter === harness}
+            aria-label={`${providerLabel(harness)} models`} title={`${providerLabel(harness)} models${ready ? '' : ' · ' + providerState(harness)}`}
+            onclick={() => setFilter(harness)}>
+            <ProviderIcon provider={harness} size={13} colored={ready} /><span class="chip-name">{chipLabel(harness)}</span>
+          </button>
+        {/each}
+      </div>
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
@@ -493,7 +495,7 @@
                   <span class="pick-icon"><Icon size={15} strokeWidth={1.9} aria-hidden="true" /></span>
                   <span class="pick-text">
                     <span class="pick-title">{row.pick.title}</span>
-                    <span class="pick-note" dir="auto">{pickNote(row.pick)}</span>
+                    <span class="pick-note" dir="auto" title={pickNote(row.pick)}>{pickNote(row.pick)}</span>
                   </span>
                   {#if row.pick.entry}
                     <span class="row-icon"><ProviderIcon provider={row.pick.entry.harness} size={14} /></span>
@@ -608,9 +610,9 @@
     block-size: 28px;
     min-inline-size: 0;
     max-inline-size: min(19rem, 62vw, 100%);
-    overflow: hidden;
-    padding: 0 8px 0 9px;
-    border: 1px solid transparent;
+    padding-block: 0;
+    padding-inline: 9px 8px;
+    border: 1px solid var(--line);
     border-radius: 999px;
     background: var(--surface);
     color: var(--ink);
@@ -620,6 +622,10 @@
   }
   @container (max-inline-size: 489px) {
     .picker-trigger:not(.slip) .trigger-fit { display: none; }
+  }
+  @container (max-inline-size: 290px) {
+    .picker-trigger:not(.slip) { padding-inline: 6px; gap: 4px; }
+    .picker-trigger:not(.slip) :is(.trigger-effort, .quota) { display: none; }
   }
   .picker-trigger.slip {
     flex: 0 1 auto;
@@ -654,7 +660,7 @@
   }
   .picker-trigger[aria-expanded="true"] .trigger-chevron { transform: rotate(180deg); color: var(--accent); }
   .trigger-model {
-    min-inline-size: 3ch;
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -673,7 +679,7 @@
   /* Quota left is always words: muted while fine, amber then red as it runs out. */
   .quota {
     flex: none;
-    color: var(--quiet);
+    color: var(--muted);
     font-size: var(--fs-11);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
@@ -691,81 +697,92 @@
     margin: 0;
     padding: 0;
     inline-size: min(360px, calc(100vw - 16px));
-    max-block-size: min(468px, calc(100vh - 32px));
+    max-block-size: min(480px, calc(100vh - 32px));
     min-block-size: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow-y: auto;
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: var(--r-control);
-    box-shadow: var(--sheen), var(--raise-popover);
+    container: picker / inline-size;
+    border-radius: var(--r-card);
+    box-shadow: var(--raise-popover);
   }
   .model-picker-popover.slip { inline-size: min(310px, calc(100vw - 16px)); }
   .model-picker-popover > :not(.model-list) { flex: none; }
 
   .filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px 6px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px 4px;
+    padding: 0 10px 7px;
+    border-block-end: 1px solid var(--line);
   }
-  .filter-gap { flex: 1 1 4px; }
+  .providers {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+  }
   .filter-chip {
     gap: 5px;
-    min-block-size: 22px;
-    block-size: 22px;
-    padding: 0 8px;
-    border: 1px solid var(--field-line);
-    border-radius: 4px;
-    background: transparent;
+    min-block-size: 26px;
+    padding: 0 5px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
     color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 500;
+    font-size: var(--fs-12);
     line-height: 1;
   }
+  .filter-chip.provider { flex: 1 0 0; background: transparent; border-color: var(--line); }
   .filter-chip:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-  .filter-chip[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-tint); color: var(--accent); }
-  .filter-chip.provider { padding-inline: 6px 8px; }
+  .filter-chip[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--accent) 25%, transparent);
+    background: var(--accent-tint);
+    color: var(--accent);
+    font-weight: 600;
+  }
   .filter-chip.dim:not([aria-pressed="true"]) { color: var(--quiet); }
-  .filter-chip:focus-visible { outline-offset: -1px; }
-  /* The compact panel keeps provider chips to their logo; the name stays in the tooltip and label. */
-  .slip .chip-name { display: none; }
-  .slip .filter-chip.provider { padding-inline: 6px; }
+  @container picker (max-width: 370px) {
+    .chip-name { display: none; }
+    .filter-chip { padding-inline: 2px; font-size: var(--fs-11); }
+    .filter-chip.provider { min-inline-size: 32px; }
+  }
 
   .search-bar {
-    position: relative;
     display: flex;
     align-items: center;
-    padding: 8px 8px 4px;
-  }
-  .search-bar :global(.search-icon) {
-    position: absolute;
-    inset-inline-start: 18px;
-    color: var(--quiet);
-    pointer-events: none;
-  }
-  .search-bar input {
-    flex: 1;
-    min-inline-size: 0;
-    block-size: 32px;
-    min-block-size: 32px;
-    padding: 0 30px 0 32px;
-    border: 1px solid transparent;
+    gap: 8px;
+    margin: 10px 10px 7px;
+    padding-inline: 9px 5px;
+    block-size: var(--h-control);
+    border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: var(--surface);
+    color: var(--quiet);
+    transition: background-color 120ms var(--ease), border-color 120ms var(--ease);
+  }
+  .search-bar:focus-within {
+    border-color: var(--field-line);
+    background: var(--paper);
+    box-shadow: var(--sheen);
+    color: var(--muted);
+  }
+  .search-bar input[type="text"] {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .search-bar input:focus-visible {
-    border-color: var(--accent-solid);
-    box-shadow: var(--ring);
-  }
   .clear-search {
-    position: absolute;
-    inset-inline-end: 13px;
+    flex: none;
     inline-size: 22px;
     block-size: 22px;
     min-block-size: 22px;
@@ -778,25 +795,27 @@
 
   .model-list {
     flex: 1 1 auto;
-    min-block-size: 0;
+    /* In very short windows the sheet itself scrolls before the list disappears. */
+    min-block-size: 80px;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0 8px 8px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
-  .section { display: flex; flex-direction: column; gap: 1px; }
-  .section + .section { margin-block-start: 6px; padding-block-start: 2px; border-block-start: 1px solid var(--line); }
+  .section { display: flex; flex-direction: column; }
+  .section + .section { margin-block-start: 4px; border-block-start: 1px solid var(--line); }
   .section-head {
     display: flex;
     align-items: center;
     gap: 7px;
     min-block-size: 28px;
-    padding: 0 6px 0 10px;
+    padding-block: 0;
+    padding-inline: 9px 6px;
     color: var(--muted);
     font-size: var(--fs-11);
     font-weight: 600;
-    letter-spacing: .02em;
+    letter-spacing: .01em;
   }
   .head-brand { display: inline-grid; place-items: center; flex: none; }
   .head-brand.dim { opacity: .45; }
@@ -826,7 +845,8 @@
     border-radius: var(--r-control);
     transition: background-color 80ms ease-out;
   }
-  .model-row:hover, .model-list.keyboard .model-row.highlighted { background: var(--hover); }
+  .model-row:hover { background: var(--hover); }
+  .model-list.keyboard .model-row.highlighted { background: var(--selection); }
   .model-row.unavailable .model-select { color: var(--muted); }
 
   .model-select {
@@ -835,7 +855,8 @@
     min-block-size: 32px;
     justify-content: flex-start;
     gap: 8px;
-    padding: 0 6px 0 10px;
+    padding-block: 0;
+    padding-inline: 9px 6px;
     border-radius: var(--r-control);
     background: transparent;
     font-size: var(--fs-13);
@@ -866,8 +887,16 @@
     font-weight: 500;
   }
 
+  .dhivehi-tag:has(> span[aria-hidden]) {
+    padding: 2px 5px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
   /* A pick says what the writer gets first, and the model it stands for second. */
   .model-row.pick .model-select { min-block-size: 44px; gap: 10px; }
+  .pick .quota { min-inline-size: 7ch; text-align: end; }
   .pick-icon {
     display: inline-grid;
     place-items: center;
@@ -882,6 +911,7 @@
   .pick-text { flex: 1; min-inline-size: 0; display: grid; gap: 1px; }
   .pick-title { font-weight: 550; line-height: 1.25; }
   .pick-note {
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -918,7 +948,7 @@
   .pin-toggle[aria-pressed="true"] { background: transparent; }
 
   .shortcut-hint {
-    min-inline-size: 22px;
+    min-inline-size: 24px;
     font-family: var(--ui-font);
     font-size: var(--fs-11);
     font-weight: 500;
@@ -968,14 +998,14 @@
     font-size: var(--fs-12);
   }
 
-  /* Thinking Level: one row of the model's own levels, wrapping when narrow. */
+  /* Keep the levels together while the model name yields space first. */
   .thinking-strip {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px 10px;
-    padding: 6px 8px 6px 18px;
+    gap: 8px;
+    padding-block: 6px;
+    padding-inline: 16px 10px;
     border-block-start: 1px solid var(--line);
   }
   .thinking-title {
@@ -997,9 +1027,12 @@
   }
   .thinking-levels {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex: none;
+    max-inline-size: calc(100% - 64px);
+    overflow-x: auto;
     gap: 2px;
     padding: 2px;
+    box-shadow: inset 0 0 0 1px var(--line);
     border-radius: var(--r-control);
     background: var(--surface);
   }
@@ -1017,6 +1050,21 @@
   .thinking-option.selected { background: var(--elevated); box-shadow: var(--raise-1); color: var(--ink); }
   .thinking-option:focus-visible { outline-offset: -2px; }
 
+  @container picker (max-width: 390px) {
+    .pick-note { white-space: normal; overflow-wrap: anywhere; }
+    .model-row.pick .model-select { padding-block: 2px; }
+    .pick .row-icon { display: none; }
+    .thinking-model { display: none; }
+    .thinking-option { padding-inline: 5px; }
+    .thinking-strip { padding-inline: 9px; gap: 4px; }
+    .thinking-levels { max-inline-size: calc(100% - 56px); }
+  }
+  @container picker (max-width: 310px) {
+    .thinking-option { padding-inline: 3px; font-size: var(--fs-11); }
+    .model-row.pick .model-select { gap: 6px; }
+    .shortcut-hint { display: none; }
+  }
+
   .picker-footer {
     display: flex;
     align-items: center;
@@ -1025,7 +1073,7 @@
     block-size: 36px;
     padding: 0 6px;
     border-block-start: 1px solid var(--line);
-    background: var(--surface);
+    background: var(--chrome);
   }
   .footer-btn {
     min-block-size: 28px;
@@ -1044,10 +1092,6 @@
   }
   @keyframes model-picker-spin {
     to { transform: rotate(360deg); }
-  }
-  @media (max-width: 420px) {
-    .trigger-fit, .shortcut-hint, .chip-name { display: none; }
-    .filter-chip.provider { padding-inline: 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .trigger-chevron { transition: none; }

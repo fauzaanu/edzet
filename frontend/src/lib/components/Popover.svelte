@@ -112,16 +112,16 @@
     min-block-size: 0;
     inset: auto;
     margin: 0;
-    padding: 6px;
+    padding: 5px;
     inline-size: min(var(--popover-width), calc(100vw - 24px));
     overflow: auto;
     overscroll-behavior: contain;
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    border-radius: var(--r-card);
+    border-radius: 10px;
     box-shadow: var(--raise-popover);
-    animation: popover-in 140ms var(--ease) both;
+    animation: popover-in 120ms var(--ease) both;
   }
   @keyframes popover-in {
     from { opacity: 0; translate: 0 -2px; }

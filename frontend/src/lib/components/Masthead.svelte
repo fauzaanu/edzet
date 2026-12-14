@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, Plug, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, RotateCcw } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -209,6 +209,9 @@
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
+  // On very narrow desks the three studio buttons fit in the vacant Files slot.
+  const canSplit = $derived(active && layout.visible('files') && !updates.visible && !visibleViews.length && !visibleButtons.length)
+
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {
     if (event.key.toLowerCase() !== 'p' || !(event.metaKey || event.ctrlKey) || event.shiftKey ||
@@ -246,14 +249,23 @@
           onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{saveLabel}</span></button>
       {:else}
         <span class="save-status" class:pending={save.saving || save.dirty} class:saving={save.saving} title={saveLabel}
-          role="status">{#if save.saving}<LoaderCircle size={12} strokeWidth={2} aria-hidden="true" />{:else if !save.dirty}<Check size={12} strokeWidth={2.25} aria-hidden="true" />{/if}<span class="save-text">{saveLabel}</span></span>
+          role="status">
+          {#if save.saving}
+            <LoaderCircle size={13} strokeWidth={2} aria-hidden="true" />
+          {:else if save.dirty}
+            <PencilLine size={13} strokeWidth={1.75} aria-hidden="true" />
+          {:else}
+            <Check size={13} strokeWidth={2.25} aria-hidden="true" />
+          {/if}
+          <span class="save-text">{saveLabel}</span>
+        </span>
       {/if}
     {/if}
     {#if aiActive}
       <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
     {/if}
   </div>
-  <nav class="masthead-actions" aria-label={t('studioTools')}>
+  <nav class="masthead-actions" class:can-split={canSplit} aria-label={t('studioTools')}>
     <div class="masthead-group">
       <UpdateButton {updates} />
       {#each visibleViews as view (view.key)}
@@ -303,22 +315,26 @@
     </div>
     <!-- Document tools appear only while a document is open. -->
     {#if active}
-      <button type="button" class="ghost labelled" aria-label="Page setup" title="Page and styles" aria-haspopup="dialog"
-        disabled={studio.switching || editor.locked} onclick={() => { editor.pageSetup = 'page' }}>
-        <FileCog size={15} strokeWidth={1.75} /><span class="action-label">Page</span>
-      </button>
-      <button type="button" class="ghost labelled" aria-label="Page preview" title="Show exact printed pages" aria-pressed={editor.pagesView}
-        disabled={studio.switching} onclick={() => { editor.pagesView = !editor.pagesView }}>
-        <Files size={15} strokeWidth={1.75} /><span class="action-label">Pages</span>
-      </button>
-      <Popover label={t('export')} title={t('exportFormats')} triggerClass="secondary labelled export-trigger" disabled={studio.switching} width="16rem">
-        {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
-        {#snippet children(close)}
-          <ExportOptions onexport={format => void runExport(close, format)}
-            onpluginexport={format => void runExport(close, undefined, format)} />
-        {/snippet}
-      </Popover>
+      <span class="masthead-sep" aria-hidden="true"></span>
+      <div class="masthead-group">
+        <button type="button" class="ghost labelled" aria-label="Page setup" title="Page and styles" aria-haspopup="dialog"
+          disabled={studio.switching || editor.locked} onclick={() => { editor.pageSetup = 'page' }}>
+          <FileCog size={15} strokeWidth={1.75} /><span class="action-label">Page</span>
+        </button>
+        <button type="button" class="ghost labelled" aria-label="Page preview" title="Show exact printed pages" aria-pressed={editor.pagesView}
+          disabled={studio.switching} onclick={() => { editor.pagesView = !editor.pagesView }}>
+          <Files size={15} strokeWidth={1.75} /><span class="action-label">Pages</span>
+        </button>
+        <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled export-trigger" disabled={studio.switching} width="16rem">
+          {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
+          {#snippet children(close)}
+            <ExportOptions onexport={format => void runExport(close, format)}
+              onpluginexport={format => void runExport(close, undefined, format)} />
+          {/snippet}
+        </Popover>
+      </div>
     {/if}
+    <span class="masthead-sep" aria-hidden="true"></span>
     <div class="masthead-group">
       {#if documentShown}
         {#key studio.document?.id}

@@ -179,14 +179,14 @@
   .status {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     flex: none;
-    block-size: 18px;
+    block-size: 20px;
     padding-inline: 5px 6px;
-    border-radius: 5px;
+    border-radius: var(--r-chip);
     background: var(--pill);
     color: var(--muted);
-    font-size: 11px;
+    font-size: var(--fs-11);
     font-weight: 500;
   }
   .status.working { background: var(--accent-tint); color: var(--accent); }
@@ -214,11 +214,19 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  .task { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface); }
+  .task {
+    display: grid;
+    gap: 3px;
+    padding: 12px 14px;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
+  }
+  .task .prompt { padding-block-start: 8px; border-block-start: 1px solid var(--line); }
   h3 { margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.4; }
   h3:dir(rtl), .prompt:dir(rtl) { font-family: var(--writing-font); }
-  .kind { margin: 0; color: var(--quiet); font-size: var(--fs-12); }
-  .prompt { margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); font-size: 14px; line-height: 1.55; }
+  .kind { margin: 0; color: var(--muted); font-size: var(--fs-12); }
+  .prompt { user-select: text; margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); font-size: 14px; line-height: 1.55; }
   .prompt.follow-up { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--pill); }
   .earlier { justify-self: center; color: var(--muted); }
   .reply-block { display: grid; gap: 8px; min-inline-size: 0; }
@@ -229,7 +237,7 @@
   .reply :global(.markdown-content :is(h1, h2, h3, h4, h5, h6)) { margin-block: 1.1em .4em; font-size: 1.06em; letter-spacing: 0; }
   .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: .84em; }
   .reply :global(.markdown-content pre) { background: var(--surface); border-radius: 10px; font-size: 12.5px; }
-  .note { margin: 0; color: var(--quiet); font-size: var(--fs-12); }
+  .note { margin: 0; color: var(--muted); font-size: var(--fs-12); }
   .error { margin: 0; font-size: var(--fs-13); }
 
   .foot {
@@ -242,6 +250,7 @@
     padding: 8px 12px 0 16px;
     border-block-start: 1px solid var(--line);
   }
+  .foot .note { flex: 1 1 140px; }
   .foot .error { flex: 1 1 100%; }
   @keyframes inspector-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {

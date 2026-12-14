@@ -81,7 +81,7 @@
           {#if 'type' in rule}
             <span dir="auto">{rule.type === 'list' ? 'One of: ' + (rule.values ?? []).join(', ') : `${rule.type === 'date' ? 'Date' : 'Number'}${rule.min ? ' from ' + rule.min : ''}${rule.max ? ' to ' + rule.max : ''}`}</span>
           {:else}
-            <span class="swatch" style:background={rule.style.fill} style:color={rule.style.color}>Aa</span>
+            <span class="swatch" class:bold={rule.style.bold} style:background-color={rule.style.fill} style:color={rule.style.color}>Aa</span>
             <span dir="auto">{opLabel(rule.op)} {rule.value}{rule.op === 'between' ? ' and ' + rule.value2 : ''}</span>
           {/if}
           <button type="button" class="icon ghost" aria-label="Remove rule" title="Remove rule" disabled={ctl.locked} onclick={() => remove(index)}><Trash2 size={14} /></button>
@@ -114,11 +114,14 @@
           {#each CONDITION_OPS as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
         </select>
       </label>
-      <label>{op === 'between' ? 'From' : 'Value'} <input dir="auto" bind:value={value} /></label>
+      <label class:wide={op !== 'between'}>{op === 'between' ? 'From' : 'Value'} <input dir="auto" bind:value={value} /></label>
       {#if op === 'between'}<label>To <input dir="auto" bind:value={value2} /></label>{/if}
-      <label>Fill <input type="color" bind:value={fill} /></label>
-      <label>Text <input type="color" bind:value={color} /></label>
-      <label class="check"><input type="checkbox" bind:checked={bold} /> Bold</label>
+      <div class="appearance wide">
+        <label>Fill <input type="color" bind:value={fill} /></label>
+        <label>Text <input type="color" bind:value={color} /></label>
+        <label class="check"><input type="checkbox" bind:checked={bold} /> Bold</label>
+        <span class="swatch" style:background-color={fill} style:color class:bold>Aa</span>
+      </div>
     {/if}
     {#if problem}<p id="rule-problem" class="error wide" role="alert">{problem}</p>{/if}
     <div class="actions wide">
@@ -129,16 +132,25 @@
 </div>
 
 <style>
-  .rules { display: grid; gap: 16px; }
-  .list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-  .list li { display: flex; align-items: center; gap: 10px; font-size: var(--fs-13); }
+  .rules { display: grid; gap: 14px; font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
+  .list { max-block-size: 28vh; overflow: auto; margin: 0; padding: 0; list-style: none; }
+  .list, .appearance { background: var(--chrome); border: 1px solid var(--line); border-radius: var(--r-control); }
+  .list li { display: flex; flex: none; align-items: center; gap: 10px; padding: 4px 6px 4px 12px; overflow-wrap: anywhere; }
+  .list li + li { border-block-start: 1px solid var(--line); }
   .list li > span:nth-last-child(2) { flex: 1; }
-  .ref { font-family: var(--mono-font); font-size: var(--fs-12); color: var(--muted); }
-  .swatch { padding: 0 6px; border-radius: 4px; font-weight: 600; }
+  .ref { font: var(--fs-12) var(--mono-font); color: var(--muted); }
+  .swatch { flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; }
+  .bold { font-weight: 700; }
   .empty { margin: 0; color: var(--muted); }
-  form { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 10px; align-items: end; }
-  label { display: grid; gap: 4px; font-size: var(--fs-12); color: var(--muted); }
-  label.check { display: flex; align-items: center; gap: 6px; }
+  form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
+  label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
+  label :is(input:not([type="checkbox"]), select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  label :is(input:not([type="checkbox"]), select):focus { border-color: var(--focus-ring); }
+  .appearance { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 12px; }
+  .appearance label { display: flex; align-items: center; gap: 6px; }
+  .appearance input[type="color"] { inline-size: 36px; min-block-size: 26px; padding: 0 2px; border: 1px solid var(--bezel); border-radius: 5px; cursor: pointer; }
+  .appearance .swatch { margin-inline-start: auto; padding-inline: 18px; }
   .wide { grid-column: 1 / -1; }
-  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .error { margin: 0; }
+  .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
 </style>

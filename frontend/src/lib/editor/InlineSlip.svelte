@@ -571,6 +571,7 @@
       if (!options.length) return
       event.preventDefault()
       active = (current + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+      void tick().then(() => root?.querySelector('.option[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
     } else if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault()
       if (event.repeat) return
@@ -611,14 +612,16 @@
     <form class="ask adjust" onsubmit={rerun}>
       <PenLine size={14} strokeWidth={1.75} />
       <input bind:value={refine} type="text" dir="auto" autocomplete="off" spellcheck="false" disabled={applying}
-        aria-label="Adjust and rerun" title={title} placeholder="Adjust, for example shorter" />
+        aria-label="Adjust and rerun" title={title} placeholder="Refine the result" />
+      {#if refine.trim()}<button class="ghost sm" disabled={applying}>Refine</button>{/if}
     </form>
-    <button type="button" class="primary sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
-      title="Apply (⌘Enter / Ctrl+Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</button>
-    <button type="button" class="sm icon" disabled={applying} aria-label={t('retry')} title={t('retry')} onclick={retry}>
+    <button type="button" class="ghost sm icon" disabled={applying} aria-label={t('retry')} title={t('retry')} onclick={retry}>
       <RotateCcw size={14} strokeWidth={1.9} />
     </button>
-    {@render close('Discard')}
+    <button type="button" class="ghost sm" disabled={applying} aria-keyshortcuts="Escape"
+      title="Discard (Esc)" onclick={() => onclose(false, true)}>Discard</button>
+    <button type="button" class="primary sm" data-focus disabled={applying} aria-keyshortcuts="Meta+Enter Control+Enter"
+      title="Apply (⌘Enter / Ctrl+Enter)" onclick={() => void apply()}><Check size={14} strokeWidth={1.9} />Apply</button>
   </div>
 {/snippet}
 
@@ -740,40 +743,49 @@
      the rule in the margin. It never covers the text, and every state is one
      compact bar (plus the action list while asking, or the proposed text). */
   .inline-slip {
-    --slip-ring: 0 0 0 2px var(--focus-ring);
+    --slip-ring: inset 0 -1px var(--focus-ring);
     position: relative;
     flex: none;
     border-inline-start: 2px solid var(--accent-solid);
-    border-radius: 0 8px 8px 0;
-    background: color-mix(in srgb, var(--surface) 55%, var(--paper));
-    box-shadow: 0 0 0 1px var(--line);
+    border-start-end-radius: 10px;
+    border-end-end-radius: 10px;
+    background: var(--elevated);
+    box-shadow: var(--raise-2), 0 7px 16px -6px light-dark(rgb(16 24 40 / 12%), rgb(0 0 0 / 32%));
+    container: slip / inline-size;
     color: var(--ink);
     font-family: var(--ui-font);
     font-size: var(--fs-13);
     line-height: 1.4;
-    overflow: hidden;
   }
   /* Outranks the block rhythm of the page, so the slip stays close to its text. */
   section.inline-slip { margin-block-start: 6px; }
-  .inline-slip:dir(rtl) { border-radius: 8px 0 0 8px; }
   .inline-slip.bad { border-inline-start-color: var(--danger); background: color-mix(in srgb, var(--danger-tint) 55%, var(--surface)); }
-  .slip-body { display: grid; gap: 4px; padding: 5px 6px; text-align: start; }
+  .slip-body {
+    display: flex; flex-direction: column; gap: 5px; padding: 6px;
+    text-align: start; user-select: none;
+  }
+  .slip-body > * { flex: none; min-inline-size: 0; }
   .row { display: flex; align-items: center; gap: 6px; min-inline-size: 0; min-block-size: 30px; }
   .row > :global(*) { min-inline-size: 0; }
-  .row.strip { padding-inline-start: 6px; }
+  .row.strip { padding-inline-start: 6px; flex-wrap: wrap; }
+  .row[role='alert'] .status { flex-basis: 12rem; white-space: normal; overflow-wrap: anywhere; }
+  .bar-row { gap: 4px; padding-inline-start: 3px; }
+  .bar-row .chip { margin-inline-end: 4px; }
+  .inline-slip[data-mode='review'] .chip { background: var(--success-tint); color: color-mix(in srgb, var(--success) 80%, var(--ink)); }
   .grow { flex: 1 1 0; min-inline-size: 0; }
   .provider { display: inline-flex; align-items: center; flex: none; }
   .chip {
     flex: none;
-    padding: 2px 7px;
+    padding: 3px 7px;
     border-radius: var(--r-chip);
-    background: var(--hover);
+    background: var(--surface);
     color: var(--muted);
-    font-size: var(--fs-12);
+    font-size: var(--fs-11);
+    font-weight: 550;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; }
+  .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 0 0 1px var(--hover); }
   .chip.verb { background: var(--accent-tint); color: var(--accent); }
   .title { display: inline-flex; align-items: center; flex: 0 1 auto; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title :global(svg) { flex: none; }
@@ -790,15 +802,17 @@
     align-items: center;
     gap: 6px;
     min-inline-size: 0;
-    min-block-size: 32px;
-    padding-inline: 5px 2px;
-    border-radius: 7px;
-    background: var(--paper);
-    box-shadow: 0 0 0 1px var(--line);
+    min-block-size: 36px;
+    padding-block: 1px 6px;
+    padding-inline: 3px 0;
+    box-shadow: inset 0 -1px var(--line);
     color: var(--muted);
   }
   .ask:focus-within { box-shadow: var(--slip-ring); }
   .ask > :global(svg) { flex: none; }
+  .ask :global(.picker-trigger.slip) { block-size: 26px; background: var(--surface); border-color: transparent; }
+  .ask :global(.picker-trigger.slip:is(:hover, [aria-expanded="true"])) { background: var(--selection); }
+  .ask .close { flex: none; }
   .ask input {
     flex: 1 1 6rem;
     min-inline-size: 0;
@@ -813,18 +827,20 @@
   }
   /* The field's container shows focus, so the input itself draws nothing. */
   .ask input:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
-  .ask.adjust { flex: 1 1 8rem; min-block-size: 28px; padding-inline: 8px; }
+  .ask.adjust { flex: 1 1 10rem; min-block-size: 28px; padding-block: 0; padding-inline: 8px 2px; border-radius: 6px; background: var(--surface); }
+  .ask.adjust button { color: var(--accent); }
   .ask.adjust input { min-block-size: 26px; }
 
-  .options { display: grid; gap: 0; max-block-size: 184px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .options { display: flex; flex-direction: column; gap: 1px; max-block-size: 185px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .options:empty { display: none; }
   .option {
     display: flex;
-    justify-content: start;
-    gap: 8px;
+    flex: none;
+    justify-content: flex-start;
+    gap: 9px;
     inline-size: 100%;
-    min-block-size: 26px;
-    padding: 2px 8px;
+    min-block-size: 30px;
+    padding: 4px 9px;
     border: 0;
     border-radius: 6px;
     background: transparent;
@@ -835,11 +851,14 @@
     text-align: start;
   }
   .option:hover:not(:disabled) { background: transparent; }
-  .option[aria-selected='true'], .option[aria-selected='true']:hover { background: var(--accent-tint); }
+  .option[aria-selected='true'], .option[aria-selected='true']:hover {
+    background: var(--selection); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+    font-weight: 550;
+  }
   .glyph { display: grid; place-items: center; flex: none; inline-size: 16px; color: var(--muted); }
   .option[aria-selected='true'] .glyph { color: var(--accent); }
   .name { flex: none; max-inline-size: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hint { min-inline-size: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: var(--fs-12); font-weight: 400; }
+  .hint { min-inline-size: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
 
   /* Running: a thin progress line over one status row. */
   .bar { position: absolute; inset: 0 0 auto; block-size: 2px; overflow: hidden; }
@@ -926,14 +945,18 @@
   @media (prefers-reduced-motion: reduce) {
     .bar::before { animation: none; inline-size: 100%; opacity: .5; }
   }
-  /* A narrow page drops the hints and lets a result bar wrap under its field. */
-  @container desk (max-width: 540px) {
-    .hint, .chip.scope { display: none; }
+  @container slip (max-width: 460px) {
+    .hint { display: none; }
     .bar-row { flex-wrap: wrap; }
+    .bar-row .chip { margin-inline-end: auto; }
+    .ask.adjust { order: -1; flex-basis: 100%; }
   }
-  @media (max-width: 520px) {
-    .hint, .chip.scope { display: none; }
-    .bar-row { flex-wrap: wrap; }
+  @container slip (max-width: 380px) {
+    .ask { gap: 4px; }
+    .ask :global(.picker-trigger.slip:has(.trigger-icon) .trigger-model) { display: none; }
+  }
+  @container slip (max-width: 335px) {
+    .chip.scope { display: none; }
   }
   @media print {
     .inline-slip { display: none; }

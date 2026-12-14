@@ -27,19 +27,30 @@
     return [...groups.entries()].sort((a, b) => a[0] - b[0])
   })
 
-  function groupLabel(slideIndex: number) {
-    if (slideIndex < 0) return 'Deck'
-    const slide = deck.slides[slideIndex]
-    const title = slide ? slideTitle(slide) : ''
-    return title ? `Slide ${slideIndex + 1} · ${title}` : `Slide ${slideIndex + 1}`
-  }
-
   function severityLabel(severity: Finding['severity']) {
     if (severity === 'error') return 'Error'
     if (severity === 'warning') return 'Warning'
     return 'Info'
   }
 </script>
+
+{#snippet issue(finding: Finding)}
+  <span class="sev sev-{finding.severity}" aria-label={severityLabel(finding.severity)}>
+    {#if finding.severity === 'error'}
+      <CircleX size={14} strokeWidth={1.75} />
+    {:else if finding.severity === 'warning'}
+      <AlertTriangle size={14} strokeWidth={1.75} />
+    {:else}
+      <Info size={14} strokeWidth={1.75} />
+    {/if}
+  </span>
+  <span class="finding-body">
+    <span class="finding-msg">{finding.message}</span>
+    {#if finding.suggestion}
+      <span class="finding-sug">{finding.suggestion}</span>
+    {/if}
+  </span>
+{/snippet}
 
 <Popover
   label="Design check"
@@ -93,46 +104,22 @@
       {:else}
         <div class="groups">
           {#each grouped as [slideIndex, findings] (slideIndex)}
+            {@const title = deck.slides[slideIndex] && slideTitle(deck.slides[slideIndex])}
             <div class="group">
-              <p class="group-title" dir="auto">{groupLabel(slideIndex)}</p>
+              <p class="group-title">
+                {slideIndex < 0 ? 'Deck' : `Slide ${slideIndex + 1}`}
+                {#if title} · <bdi dir="auto">{title}</bdi>{/if}
+              </p>
               <ul class="findings">
                 {#each findings as finding, i (`${finding.code}-${i}`)}
                   <li>
                     {#if slideIndex >= 0}
                       <button type="button" class="finding-btn" onclick={() => { onselect(slideIndex); close() }}>
-                        <span class="sev sev-{finding.severity}" aria-label={severityLabel(finding.severity)}>
-                          {#if finding.severity === 'error'}
-                            <CircleX size={14} strokeWidth={1.75} />
-                          {:else if finding.severity === 'warning'}
-                            <AlertTriangle size={14} strokeWidth={1.75} />
-                          {:else}
-                            <Info size={14} strokeWidth={1.75} />
-                          {/if}
-                        </span>
-                        <span class="finding-body">
-                          <span class="finding-msg">{finding.message}</span>
-                          {#if finding.suggestion}
-                            <span class="finding-sug">{finding.suggestion}</span>
-                          {/if}
-                        </span>
+                        {@render issue(finding)}
                       </button>
                     {:else}
                       <div class="finding-row">
-                        <span class="sev sev-{finding.severity}" aria-label={severityLabel(finding.severity)}>
-                          {#if finding.severity === 'error'}
-                            <CircleX size={14} strokeWidth={1.75} />
-                          {:else if finding.severity === 'warning'}
-                            <AlertTriangle size={14} strokeWidth={1.75} />
-                          {:else}
-                            <Info size={14} strokeWidth={1.75} />
-                          {/if}
-                        </span>
-                        <span class="finding-body">
-                          <span class="finding-msg">{finding.message}</span>
-                          {#if finding.suggestion}
-                            <span class="finding-sug">{finding.suggestion}</span>
-                          {/if}
-                        </span>
+                        {@render issue(finding)}
                       </div>
                     {/if}
                   </li>
@@ -147,36 +134,38 @@
 </Popover>
 
 <style>
-  .check-popover { display: flex; flex-direction: column; gap: 10px; padding: 6px; max-block-size: 28rem; min-inline-size: 0; overflow: hidden; user-select: none; -webkit-user-select: none; }
-  .summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .tt-label { font-variant-numeric: tabular-nums; }
+  .check-popover { display: flex; flex-direction: column; gap: 12px; padding: 7px; max-block-size: min(36rem, 75vh); min-inline-size: 0; font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+  .summary { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
   .score-block { display: inline-flex; align-items: baseline; gap: 3px; }
-  .score { font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .score { font-size: var(--fs-22); line-height: 1.15; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
   .score-max { font-size: var(--fs-12); color: var(--muted); }
   .counts { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); }
   .sep { color: var(--quiet); }
-  .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
-  .metric { display: flex; flex-direction: column; gap: 2px; }
+  .metrics { flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
+  .metric { display: flex; flex-direction: column; gap: 2px; align-items: center; }
+  .metric + .metric { border-inline-start: 1px solid var(--bezel); }
   .metric-label { font-size: 11px; color: var(--muted); }
   .metric-val { font-size: var(--fs-13); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
   .empty { display: flex; align-items: center; gap: 8px; padding: 12px 8px; color: var(--muted); font-size: var(--fs-13); }
-  .groups { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overflow-x: hidden; padding-inline-end: 2px; padding-block-end: 6px; }
-  .group { display: flex; flex-direction: column; gap: 4px; }
-  .group-title { margin: 0; font-size: var(--fs-12); font-weight: 600; color: var(--muted); }
+  .groups { flex: 1 1 auto; min-block-size: 0; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overscroll-behavior: contain; padding: 1px 3px 4px 1px; }
+  .group { flex: none; display: flex; flex-direction: column; gap: 6px; }
+  .group-title { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
   .findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .findings li { flex: none; }
   .finding-btn, .finding-row {
     display: flex; flex: none; align-items: flex-start; justify-content: flex-start; gap: 8px;
-    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 6px 8px;
+    inline-size: 100%; min-inline-size: 0; min-block-size: 0; padding: 8px 9px;
     border-radius: var(--r-control); text-align: start; white-space: normal; font-size: var(--fs-12);
-    background: transparent; border: 0; color: var(--ink); box-sizing: border-box;
+    background: var(--paper); border: 1px solid var(--line); color: var(--ink); box-sizing: border-box;
   }
   .finding-btn { cursor: pointer; }
-  .finding-btn:hover, .finding-btn:focus-visible { background: var(--hover); outline: none; }
+  .finding-btn:hover:not(:disabled), .finding-btn:focus-visible { border-color: var(--field-line); background: var(--surface); }
   .sev { flex: none; margin-block-start: 1px; display: inline-flex; }
   .sev-error { color: var(--danger); }
-  .sev-warning { color: var(--accent); }
+  .sev-warning { color: var(--warning); }
   .sev-info { color: var(--muted); }
   .finding-body { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-inline-size: 0; }
-  .finding-msg { color: var(--ink); font-weight: 500; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
+  .finding-msg { color: var(--ink); font-size: var(--fs-13); font-weight: 500; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
   .finding-sug { color: var(--muted); font-weight: 400; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; }
 </style>

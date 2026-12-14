@@ -2,18 +2,20 @@
   // The blank workspace canvas of a mode with nothing in it yet: one line and
   // one primary action, inside the same shell as an open item. Nothing is
   // created until the writer asks.
-  import { FolderOpen, Plus } from '@lucide/svelte'
+  import { FileText, Folder, FolderOpen, Plus, Presentation, Sheet } from '@lucide/svelte'
   import { createItem, type ItemType } from '../api/createItem'
   import { errorMessage } from '../api/errors'
   import { t } from '../i18n.svelte'
-  import { newItemLabels, type WorkspaceMode } from '../modeOpen'
+  import { newItemLabels, type CoreWorkspaceMode } from '../modeOpen'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  let { mode, oncreated }: { mode: WorkspaceMode; oncreated?: () => void } = $props()
+  let { mode, oncreated }: { mode: CoreWorkspaceMode; oncreated?: () => void } = $props()
 
-  const types: Record<WorkspaceMode, ItemType> = { documents: 'document', presentations: 'presentation', spreadsheets: 'spreadsheet' }
-  const notes: Record<WorkspaceMode, string> = {
+  const types: Record<CoreWorkspaceMode, ItemType> = { documents: 'document', presentations: 'presentation', spreadsheets: 'spreadsheet' }
+  const icons = { documents: FileText, presentations: Presentation, spreadsheets: Sheet }
+  const Icon = $derived(studio.project ? icons[mode] : Folder)
+  const notes: Record<CoreWorkspaceMode, string> = {
     documents: 'No documents in this folder yet.',
     presentations: 'No presentations in this folder yet.',
     spreadsheets: 'No spreadsheets in this folder yet.',
@@ -46,13 +48,14 @@
 </script>
 
 <section class="empty-canvas" aria-label={studio.project ? notes[mode] : 'No folder open'} data-import-zone={mode === 'documents' ? '' : undefined}>
+  <span class="empty-icon" aria-hidden="true"><Icon size={24} strokeWidth={1.5} /></span>
   {#if studio.project}
     <p class="empty-note">{notes[mode]}</p>
     <button type="button" class="primary lg" disabled={busy || studio.switching} onclick={() => void create()}>
       <Plus size={16} strokeWidth={1.9} aria-hidden="true" />{newItemLabels[mode]}
     </button>
   {:else}
-    <p class="empty-note">Open a folder to start writing.</p>
+    <p class="empty-note">No folder open.</p>
     <button type="button" class="primary lg" disabled={studio.switching} onclick={() => void studio.openFolder()}>
       <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />Open folder
     </button>
@@ -67,10 +70,21 @@
     place-content: center;
     justify-items: center;
     gap: 14px;
-    min-block-size: 0;
+    min-block-size: min-content;
     padding: 24px;
     text-align: center;
   }
-  .empty-note { color: var(--muted); font-size: var(--fs-13); }
+  .empty-icon {
+    display: grid;
+    place-items: center;
+    inline-size: 48px;
+    block-size: 48px;
+    border-radius: var(--r-card);
+    background: var(--chrome);
+    color: var(--muted);
+    box-shadow: var(--raise-1);
+  }
+  .empty-note { margin: 0; color: var(--ink); font-size: var(--fs-15); font-weight: 500; }
+  .empty-canvas .primary { gap: 6px; font-size: var(--fs-13); font-weight: 600; }
   .error { max-inline-size: 28rem; font-size: var(--fs-13); overflow-wrap: anywhere; }
 </style>

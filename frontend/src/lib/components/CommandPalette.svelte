@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Keyboard, RotateCcw, TriangleAlert } from '@lucide/svelte'
+  import { Keyboard, RotateCcw, Search, TriangleAlert } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { chordFromEvent, keybindings } from '../plugins/keybindings'
   import { plugins, type CommandEntry, type SearchResult } from '../plugins/runtime.svelte'
+  import { isMac } from './ContextMenu.svelte'
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
@@ -31,6 +32,10 @@
   let input = $state<HTMLInputElement>()
   let list = $state<HTMLUListElement>()
   const listId = $props.id()
+
+  const keyLabels: Record<string, string> = isMac
+    ? { Mod: '⌘', Shift: '⇧', Alt: '⌥', Ctrl: '⌃' }
+    : { Mod: 'Ctrl' }
 
   const pluginName = (id: string) => plugins.list.find(plugin => plugin.id === id)?.name ?? id
   const groupOf = (command: CommandEntry) => command.category || pluginName(command.pluginId)
@@ -134,12 +139,24 @@
   }
 </script>
 
+{#snippet shortcutKeys(chord: string, clash = false)}
+  <span class="chord" dir="ltr" class:clash>
+    <!-- A final + can itself be the shortcut key. -->
+    {#each chord.split(/\+(?=.)/) as part, index (index)}
+      <kbd>{keyLabels[part] ?? part}</kbd>
+    {/each}
+  </span>
+{/snippet}
+
 {#if open}
   <Modal title="Commands" onclose={onclose}>
     <div class="palette">
-      <input bind:this={input} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
-        placeholder="Search commands" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls={listId}
-        aria-activedescendant={active < count ? listId + '-' + active : undefined} onkeydown={key} />
+      <label class="search">
+        <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+        <input bind:this={input} bind:value={query} type="search" dir="auto" spellcheck="false" autocomplete="off"
+          placeholder="Search commands" aria-label="Search commands" role="combobox" aria-expanded="true" aria-controls={listId}
+          aria-activedescendant={active < count ? listId + '-' + active : undefined} onkeydown={key} />
+      </label>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       {#if count}
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
@@ -149,7 +166,7 @@
                 <span class="name">{own.name}</span>
                 <span class="group">Edzet</span>
               </button>
-              <span class="keys"><kbd dir="ltr">{own.chord}</kbd></span>
+              <span class="keys">{@render shortcutKeys(own.chord)}</span>
             </li>
           {/each}
           {#each shown as command, position (command.key)}
@@ -169,7 +186,7 @@
                   {#if shortcut?.note}
                     <span class="conflict" title={shortcut.note}><TriangleAlert size={12} strokeWidth={2} aria-hidden="true" /><span class="sr">{shortcut.note}</span></span>
                   {/if}
-                  {#if shortcut?.chord}<kbd dir="ltr" class:clash={!!shortcut.note}>{shortcut.chord}</kbd>{/if}
+                  {#if shortcut?.chord}{@render shortcutKeys(shortcut.chord, !!shortcut.note)}{/if}
                   <button class="ghost icon sm" type="button" title={'Rebind shortcut for ' + command.name}
                     aria-label={'Rebind shortcut for ' + command.name} onclick={() => { error = ''; capturing = command.key }}>
                     <Keyboard size={13} strokeWidth={1.75} />
@@ -196,49 +213,100 @@
           {/each}
         </ul>
       {:else}
-        <p class="none">{visible.length || plugins.searchProviders.length ? 'No matches' : 'No plugin commands yet'}</p>
+        <p class="none">{core.length || visible.length || plugins.searchProviders.length ? 'No matches' : 'No plugin commands yet'}</p>
       {/if}
     </div>
   </Modal>
 {/if}
 
 <style>
-  .palette { display: grid; gap: 8px; }
-  .palette input { block-size: var(--h-control); }
-  ul { margin: 0; padding: 0; list-style: none; max-block-size: 420px; overflow: auto; }
-  li { display: flex; align-items: center; gap: 6px; min-block-size: 34px; padding-inline: 4px 2px; border-radius: var(--r-control); }
-  li[aria-selected="true"] { background: var(--hover); }
+  .palette { display: flex; flex-direction: column; gap: 10px; min-inline-size: 0; }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--quiet);
+    cursor: text;
+  }
+  .search:hover { border-color: var(--field-line); }
+  .search:focus-within { border-color: color-mix(in srgb, var(--focus-ring) 60%, var(--field-line)); background: var(--paper); color: var(--muted); }
+  .palette .search input {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: var(--h-control);
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-block-size: min(420px, calc(100vh - 180px));
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  li {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 36px;
+    padding-inline: 4px 8px;
+    border-radius: var(--r-control);
+  }
+  li + li { margin-block-start: 2px; }
+  li[aria-selected="true"] { background: var(--selection); }
+  li[aria-selected="true"]::before {
+    content: '';
+    position: absolute;
+    inset-inline-start: 0;
+    inline-size: 3px;
+    block-size: 18px;
+    border-radius: 2px;
+    background: var(--accent-solid);
+  }
   .run {
     flex: 1;
-    display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: flex-start;
     gap: 10px;
     min-inline-size: 0;
-    padding: 4px 6px;
+    padding: 4px 8px;
     border: 0;
     background: transparent;
     text-align: start;
   }
   .run:hover:not(:disabled) { background: transparent; }
-  .name { color: var(--ink); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .group { color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
-  .detail { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-  .keys { display: flex; flex: none; align-items: center; gap: 4px; }
+  .name, .group { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name { color: var(--ink); font-size: var(--fs-13); }
+  .group { max-inline-size: 42%; color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
+  .detail { flex: 1; }
+  .keys, .chord { display: flex; flex: none; align-items: center; gap: 4px; }
   .keys .icon { color: var(--quiet); }
   .keys .icon:hover:not(:disabled) { color: var(--ink); }
   kbd {
-    padding: 1px 6px;
-    border-radius: var(--r-chip);
-    background: var(--surface);
+    min-inline-size: 21px;
+    padding-inline: 5px;
+    border-radius: 5px;
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--bezel), 0 1px 0 var(--line);
     color: var(--muted);
-    font-family: var(--mono-font);
-    font-size: 11.5px;
+    font-size: var(--fs-12);
+    font-weight: 500;
+    line-height: 21px;
+    text-align: center;
   }
-  kbd.clash { color: var(--danger); }
+  .clash kbd { color: var(--danger); }
   .conflict { display: inline-flex; color: var(--danger); }
   .capture { color: var(--accent); }
   .sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .alert { padding: 6px 10px; border-radius: var(--r-control); background: var(--danger-tint); color: var(--danger); font-size: var(--fs-13); }
-  .none { padding: 8px; color: var(--quiet); font-size: var(--fs-13); }
+  .none { margin: 0; padding: 14px; text-align: center; color: var(--quiet); font-size: var(--fs-13); }
 </style>

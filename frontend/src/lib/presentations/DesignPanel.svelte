@@ -292,7 +292,7 @@
             {#each filteredThemes as entry (entry.id)}
               {@const p = themePreview(entry.theme)}
               {@const active = deck.settings.theme.name === entry.name}
-              <button type="button" class="theme-card" class:active title={entry.description || entry.name}
+              <button type="button" class="theme-card" aria-pressed={active} title={entry.description || entry.name}
                 onclick={() => applyThemeEntry(entry, close)}>
                 <span class="theme-card-inner">
                   <span class="thumb" style:background={p.surface} style:color={p.onSurface}>
@@ -314,6 +314,8 @@
                   </span>
                 </span>
               </button>
+            {:else}
+              <p class="no-themes" role="status">No matching themes</p>
             {/each}
           </div>
         </div>
@@ -321,7 +323,7 @@
     {/snippet}
   </Popover>
 
-  <button type="button" class="ghost labelled" title="Edit theme colours, fonts, slide size and default transition" {disabled} onclick={onopentheme}>
+  <button type="button" class="ghost labelled" aria-label="Customize" title="Edit theme colours, fonts, slide size and default transition" {disabled} onclick={onopentheme}>
     <SlidersHorizontal size={15} strokeWidth={1.75} /><span class="tt-label">Customize</span>
   </button>
 
@@ -333,7 +335,7 @@
         <button type="button" class="ghost" role="radio" aria-checked={activeVariant === opt.id}
           title={`Apply ${opt.label} variant to this slide`} {disabled}
           onclick={() => editor.setSlideVariant(opt.id === 'default' ? undefined : opt.id)}>
-          {opt.label}
+          <bdi dir="auto">{opt.label}</bdi>
         </button>
       {/each}
     </div>
@@ -342,6 +344,7 @@
       {#snippet trigger()}<PaintBucket size={15} strokeWidth={1.75} /><span class="tt-label">Background</span>{/snippet}
       {#snippet children()}
         <div class="bg-pop">
+          <h3>Slide background</h3>
           <div class="bg-modes" role="radiogroup" aria-label="Background type">
             {#each [['theme', 'Theme'], ['solid', 'Solid'], ['gradient', 'Gradient'], ['image', 'Image']] as const as [id, label] (id)}
               <button type="button" class="ghost" role="radio" aria-checked={bgMode === id} onclick={() => setBgMode(id)}>{label}</button>
@@ -436,8 +439,11 @@
         <div class="layout-pop">
           <div class="layout-scroll">
             <div class="layout-grid">
-              {#each layoutOptions as opt (opt.id)}
-                <button type="button" class="layout-card" class:active={slide.layout === opt.id} title={opt.description}
+              {#each layoutOptions as opt, i (opt.id)}
+                {#if opt.group !== layoutOptions[i - 1]?.group}
+                  <h3>{opt.group === 'Declarative' ? 'Archetypes' : opt.group}</h3>
+                {/if}
+                <button type="button" class="layout-card" aria-pressed={slide.layout === opt.id} title={opt.description}
                   onclick={() => { onlayout(opt.id); close() }}>
                   <span class="layout-card-inner">
                     <span class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
@@ -558,7 +564,7 @@
                     {/if}
                       </svg>
                     </span>
-                    <span class="layout-name">{opt.name}</span>
+                    <span class="layout-name" dir="auto">{opt.name}</span>
                   </span>
                 </button>
               {/each}
@@ -588,37 +594,52 @@
 {/snippet}
 
 <style>
-  .design-controls { display: inline-flex; align-items: center; gap: 4px; }
+  .design-controls { display: inline-flex; align-items: center; gap: 2px; }
   .design-controls :global(button.ghost.labelled:hover) { background: var(--pill); color: var(--ink); }
   .design-controls :global(button.ghost.labelled[aria-expanded='true']) { background: var(--selection); color: var(--accent); }
-  .variant-seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--pill); }
-  .variant-seg button.ghost { min-block-size: 24px; padding: 0 7px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
-  .variant-seg button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
-
-  .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 6px; min-inline-size: 0; overflow: hidden; }
-  .gallery-head { display: flex; align-items: center; gap: 6px; }
-  .search-box {
-    flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 8px;
-    border: 1px solid var(--field-line); border-radius: var(--r-control); background: var(--paper); color: var(--muted);
+  .variant-seg, .bg-modes {
+    display: inline-flex; padding: 2px; gap: 2px;
+    border-radius: var(--r-control); background: var(--pill);
   }
-  .search-box:focus-within { border-color: color-mix(in srgb, var(--ink) 28%, transparent); box-shadow: none; }
-  .search-box input { flex: 1; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
+  .design-controls :is(.variant-seg, .bg-modes) button.ghost[role="radio"] {
+    min-block-size: 24px; padding: 0 6px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted);
+  }
+  .design-controls :is(.variant-seg, .bg-modes) button.ghost[aria-checked="true"] {
+    background: var(--paper); color: var(--ink); box-shadow: var(--raise-1);
+  }
+  .bg-modes button { flex: 1; }
+  .gallery-pop, .bg-pop, .layout-pop { display: flex; flex-direction: column; gap: 10px; padding: 6px; min-inline-size: 0; }
+  h3 { margin: 0; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
+  .gallery-head { display: flex; align-items: center; gap: 8px; padding-block-end: 10px; border-block-end: 1px solid var(--line); }
+  .no-themes { grid-column: 1 / -1; text-align: center; color: var(--muted); font-size: var(--fs-13); }
+  .search-box {
+    flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: 6px; padding: 0 8px;
+    border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--muted);
+  }
+  .search-box:focus-within { border-color: var(--field-line); background: var(--paper); }
+  .gallery-head .search-box input[type="search"] { flex: 1; min-block-size: 26px; min-inline-size: 0; border: 0; background: transparent; padding: 5px 0; font-size: var(--fs-13); }
   .search-box input:focus, .search-box input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
-  .theme-scroll { max-block-size: 22rem; overflow-y: auto; overflow-x: hidden; }
-  .theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 2px; }
-  .theme-card {
-    display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; height: auto;
-    padding: 6px; border: 1px solid var(--bezel); border-radius: var(--r-control);
-    background: var(--paper); text-align: start; white-space: normal; box-sizing: border-box; cursor: pointer;
+  .theme-scroll, .layout-scroll { max-block-size: min(30rem, 60vh); overflow-y: auto; overscroll-behavior: contain; }
+  .theme-grid, .layout-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 2px;
   }
-  .theme-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
-  .theme-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
-  .theme-card-inner { display: flex; flex-direction: column; gap: 6px; inline-size: 100%; }
+  .layout-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .layout-grid h3 { grid-column: 1 / -1; }
+  .layout-grid h3:not(:first-child) { margin-block-start: 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
+  .theme-card, .layout-card {
+    display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; block-size: auto;
+    padding: 6px; border: 1px solid var(--line); border-radius: var(--r-control);
+    background: var(--paper); text-align: start; white-space: normal; cursor: pointer;
+  }
+  :is(.theme-card, .layout-card):hover:not(:disabled) { border-color: var(--field-line); background: var(--surface); }
+  :is(.theme-card, .layout-card)[aria-pressed="true"] { border-color: var(--accent-solid); background: var(--accent-tint); box-shadow: var(--ring); }
+  .theme-card-inner, .layout-card-inner { display: flex; flex-direction: column; gap: 6px; inline-size: 100%; }
   .thumb {
     inline-size: 100%; block-size: 86px; flex: none;
     display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
-    padding: 8px; border-radius: 4px; border: 1px solid var(--bezel); box-sizing: border-box; overflow: hidden;
+    padding: 8px; border-radius: 4px; box-shadow: var(--raise-1);
   }
   .thumb-bar { display: block; inline-size: 40%; block-size: 4px; border-radius: 2px; }
   .thumb-lines { display: flex; flex-direction: column; gap: 4px; }
@@ -628,12 +649,9 @@
   .thumb-swatches { display: flex; gap: 4px; }
   .thumb-swatches span { inline-size: 12px; block-size: 12px; border-radius: 3px; border: 1px solid rgba(128, 128, 128, 0.25); }
   .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; inline-size: 100%; min-inline-size: 0; flex: none; line-height: 1.3; font-size: var(--fs-12); }
-  .card-name { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-source { color: var(--muted); flex: none; font-size: 11px; }
+  .card-name, .layout-name { color: var(--ink); font-size: var(--fs-12); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+  .card-source { color: var(--muted); flex: none; font-size: var(--fs-11); background: var(--surface); border-radius: 4px; padding: 1px 4px; }
 
-  .bg-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px; gap: 2px; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--pill); }
-  .bg-modes button.ghost { min-block-size: 24px; padding: 0 7px; border-radius: var(--r-chip); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
-  .bg-modes button.ghost[aria-checked='true'] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .role-row { display: flex; flex-wrap: wrap; gap: 4px; }
   .role-chip {
     display: inline-flex; align-items: center; justify-content: flex-start; gap: 5px;
@@ -642,31 +660,25 @@
   }
   .role-chip.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); }
   .chip-swatch { inline-size: 10px; block-size: 10px; border-radius: 2px; border: 1px solid rgba(128, 128, 128, 0.3); }
-  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
+  .field-row { font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-12); color: var(--muted); }
+  .field-row input[type="range"] { accent-color: var(--accent-solid); }
+  .field-row input[type="color"] {
+    inline-size: 44px; block-size: 24px; padding: 3px;
+    border: 1px solid var(--bezel); border-radius: var(--r-chip); background: var(--paper); cursor: pointer;
+  }
+  .field-row input::-webkit-color-swatch-wrapper { padding: 0; }
+  .field-row input::-webkit-color-swatch { border: 1px solid var(--line); border-radius: 3px; }
+  .field-row input[type="color"]:focus-visible { border-color: var(--focus-ring); }
   .stops { display: flex; flex-direction: column; gap: 6px; }
   .row-actions { display: flex; gap: 6px; }
   .media-list { display: flex; flex-direction: column; gap: 2px; max-block-size: 8rem; overflow-y: auto; }
-  .wide { inline-size: 100%; justify-content: flex-start; text-align: start; }
+  .wide { flex: none; white-space: normal; overflow-wrap: anywhere; inline-size: 100%; justify-content: flex-start; text-align: start; }
 
-  .layout-scroll { max-block-size: 24rem; overflow-y: auto; overflow-x: hidden; }
-  .layout-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-content: start; grid-auto-rows: max-content; padding: 2px; }
-  .layout-card {
-    display: block; inline-size: 100%; min-inline-size: 0; min-block-size: 0; height: auto;
-    padding: 5px; border: 1px solid var(--bezel); border-radius: var(--r-control);
-    background: var(--paper); text-align: start; white-space: normal; box-sizing: border-box; cursor: pointer;
-  }
-  .layout-card:hover { border-color: color-mix(in srgb, var(--ink) 24%, transparent); background: var(--hover); }
-  .layout-card.active { border-color: color-mix(in srgb, var(--ink) 40%, transparent); background: var(--surface); box-shadow: none; }
-  .layout-card-inner { display: flex; flex-direction: column; gap: 5px; inline-size: 100%; }
   .layout-mini {
     display: block; inline-size: 100%; block-size: 62px; flex: none;
-    border-radius: 3px; border: 1px solid var(--bezel); overflow: hidden; box-sizing: border-box;
+    border-radius: 3px; box-shadow: var(--raise-1); overflow: hidden;
   }
-  .layout-mini svg { display: block; width: 100%; height: 100%; }
-  .layout-name {
-    display: block; inline-size: 100%; min-inline-size: 0; flex: none;
-    font-size: 11.5px; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
-  }
+  .layout-mini svg { display: block; inline-size: 100%; block-size: 100%; }
 
   .save-form { display: flex; flex-direction: column; gap: 10px; }
   .save-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-13); color: var(--muted); }

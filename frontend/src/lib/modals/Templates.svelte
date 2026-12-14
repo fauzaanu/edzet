@@ -79,16 +79,20 @@
     </form>
   {/if}
   {#if saved}<p class="saved" role="status"><bdi>{saved}</bdi> saved as a template.</p>{/if}
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
-  <p class="hint">Choose a template to start a new document.</p>
-  <div class="template-cards">
-    <StarterCards {oncreated} />
-  </div>
+  {#if error}<p class="error" role="alert" dir="auto">{error}</p>{/if}
+  {#if studio.project && !studio.templates.length}
+    <p class="hint">No templates in this folder.</p>
+  {:else}
+    {#if studio.project}<p class="hint">Choose a template to start a new document.</p>{/if}
+    <div class="template-cards">
+      <StarterCards {oncreated} />
+    </div>
+  {/if}
 </div>
 
 <style>
-  .templates { display: grid; gap: 14px; padding-block-start: 4px; }
-  .hint { color: var(--muted); font-size: 12.5px; }
+  .templates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-inline-size: 0; }
+  .hint { color: var(--muted); font-size: var(--fs-13); }
   .save-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -96,14 +100,27 @@
     gap: 8px;
     padding: 10px 12px;
     border-radius: var(--r-control);
-    background: var(--surface);
+    background: var(--chrome);
+    box-shadow: var(--raise-1);
   }
   .save-label { color: var(--ink); font-size: var(--fs-13); font-weight: 600; white-space: nowrap; }
-  .save-row input { min-block-size: 28px; }
-  .saved { color: var(--success); font-size: var(--fs-13); }
-  .template-cards { container-type: inline-size; }
+  .save-row input { min-block-size: var(--h-control); background: var(--paper); border-color: var(--bezel); }
+  .save-row input:focus-visible { border-color: var(--field-line); }
+  .save-row button.sm { min-block-size: var(--h-control); }
+  .saved { overflow-wrap: anywhere; color: var(--success); font-size: var(--fs-13); }
+  .template-cards {
+    container-type: inline-size;
+    padding: 16px;
+    background: var(--chrome);
+    border-radius: var(--r-card);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .template-cards :global(.tile) { container-type: inline-size; }
+  .template-cards :global(.paper-thumbnail) { block-size: calc(100cqi * 170 / 132); }
+  .template-cards :global(.tile-name) { white-space: normal; overflow-wrap: anywhere; }
   @media (max-width: 520px) {
     .save-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-    .save-label { grid-column: 1 / -1; }
+    .save-label, .save-row input { grid-column: 1 / -1; }
+    .save-row button[type="button"] { grid-column: 2; }
   }
 </style>

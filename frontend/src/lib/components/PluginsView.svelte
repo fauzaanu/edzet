@@ -643,16 +643,16 @@
     <header class="head">
       <div class="heading">
         <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
-        <p>{t('pluginsIntro')}</p>
+        <p>Manage plugins and tools.</p>
       </div>
       <div class="actions">
-        <button class="primary" type="button" title={t('pluginBuildTitle')} onclick={onbuild}>
-          <Sparkles size={15} strokeWidth={1.75} />{t('pluginBuild')}
+        <button class="primary" type="button" title={t('pluginBuildTitle')} aria-label={t('pluginBuild')} onclick={onbuild}>
+          <Sparkles size={15} strokeWidth={1.75} /><span class="build-label">{t('pluginBuild')}</span>
         </button>
         <div class="anchor">
-          <button class="secondary" type="button" bind:this={installTrigger} title={copy.installHeading}
+          <button class="secondary" type="button" bind:this={installTrigger} title={copy.installHeading} aria-label={copy.installGitHub}
             aria-haspopup="dialog" aria-expanded={installOpen} aria-controls={titleId + '-install'} onclick={openInstall}>
-            <span class="glyph" aria-hidden="true"><Icon iconNode={githubMark} size={15} strokeWidth={1.75} /></span>{copy.installGitHub}
+            <span class="glyph" aria-hidden="true"><Icon iconNode={githubMark} size={15} strokeWidth={1.75} /></span><span class="action-label">{copy.installGitHub}</span>
           </button>
           {#if installOpen}
             <div id={titleId + '-install'} class="install" role="dialog" tabindex="-1" aria-labelledby={titleId + '-install-title'}
@@ -680,13 +680,13 @@
             </div>
           {/if}
         </div>
-        <button class="secondary" type="button" title={t('pluginAddLocalTitle')} disabled={!!busy} onclick={addLocal}>
-          <FolderPlus size={15} strokeWidth={1.75} />{copy.addFolder}
+        <button class="secondary" type="button" title={t('pluginAddLocalTitle')} aria-label={copy.addFolder} disabled={!!busy} onclick={addLocal}>
+          <FolderPlus size={15} strokeWidth={1.75} /><span class="action-label">{copy.addFolder}</span>
         </button>
         {#if themePacks.length}
           <label class="theme-pick" title="Theme pack that styles Edzet">
             <span>Theme</span>
-            <select value={plugins.activeThemeId ?? ''} disabled={!enabledThemes.length}
+            <select aria-label="Theme" value={plugins.activeThemeId ?? ''} disabled={!enabledThemes.length}
               onchange={event => plugins.setActiveTheme(event.currentTarget.value || null)}>
               <option value="">None</option>
               {#each enabledThemes as theme (theme.id)}<option value={theme.id}>{theme.theme?.label || theme.name}</option>{/each}
@@ -717,7 +717,7 @@
       </label>
     </div>
 
-    <p class="trust"><ShieldAlert size={14} strokeWidth={1.75} aria-hidden="true" />{t('pluginTrust')}</p>
+    <p class="trust"><ShieldAlert size={14} strokeWidth={1.75} aria-hidden="true" />Plugins run code and can access your documents. Enable only plugins you trust, including AI-built ones.</p>
 
     {#if (error && failed !== 'install') || plugins.listError}
       <p class="alert" role="alert" dir="auto">{error && failed !== 'install' ? error : plugins.listError}</p>
@@ -849,7 +849,7 @@
                       <ShieldCheck size={13} strokeWidth={1.75} />Review & Enable
                     </button>
                   {/if}
-                  <div class="row-actions" class:held={confirming === plugin.id}>
+                  <div class="row-actions">
                     <button class="ghost sm" type="button" title="Inspect status, settings, files and logs" onclick={() => void openInspector(plugin)}>
                       <Eye size={13} strokeWidth={1.75} />Inspect
                     </button>
@@ -1100,20 +1100,23 @@
   .page {
     display: flex;
     flex-direction: column;
-    padding: 28px clamp(20px, 3vw, 32px) 40px;
+    padding-block: 16px 32px;
+    padding-inline: clamp(12px, 3cqi, 28px);
   }
   /* Comfortable view: the same page in a centred column. */
-  .comfortable .page { max-inline-size: 1040px; margin-inline: auto; padding-block-start: 40px; }
+  .comfortable .page { max-inline-size: 1040px; margin-inline: auto; padding-block-start: 22px; }
 
   /* Header: title block left, one row of 32px controls right. */
-  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; }
-  .heading { display: grid; gap: 4px; min-inline-size: 0; }
-  h1 { font-size: var(--fs-22); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px; }
+  .heading { display: grid; gap: 1px; min-inline-size: 0; }
+  h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
   h1:focus-visible { outline: none; }
-  .heading p { color: var(--muted); font-size: var(--fs-control); line-height: 1.4; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .heading p { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-inline-size: 0; }
   .actions > button, .anchor > button { block-size: var(--h-control); min-block-size: var(--h-control); }
-  .actions .secondary { background: var(--surface); color: var(--ink); }
+  .actions > button:not(.icon), .anchor > button { padding-inline: 9px; font-size: var(--fs-13); }
+  .actions .secondary, .theme-pick select { background-color: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .theme-pick select:disabled { color: var(--muted); }
   .actions .secondary[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
   .glyph { display: inline-flex; }
   .reload { color: var(--muted); }
@@ -1143,7 +1146,8 @@
   .field { display: grid; gap: 5px; }
   .field span { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .field em { color: var(--quiet); font-style: normal; font-weight: 400; }
-  .field input { block-size: var(--h-control); }
+  .field input { block-size: var(--h-control); border-color: var(--line); }
+  .field input:focus-visible { border-color: var(--field-line); background: var(--paper); }
   .install-foot { display: flex; justify-content: flex-end; gap: 6px; padding-block-start: 2px; }
 
   /* Tab row: one segmented control with live counts, search right-aligned. */
@@ -1152,8 +1156,8 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 16px;
-    margin-block-start: 28px;
+    gap: 6px 12px;
+    margin-block-start: 12px;
   }
   .segments {
     display: inline-flex;
@@ -1161,7 +1165,8 @@
     block-size: var(--h-control);
     padding: 2px;
     border-radius: var(--r-control);
-    background: var(--surface);
+    background: var(--pill);
+    box-shadow: inset 0 0 0 1px var(--line);
   }
   .segments button {
     gap: 7px;
@@ -1181,26 +1186,28 @@
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  .count { color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .segments button[aria-selected="true"] .count { color: var(--muted); }
+  .count { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+  .segments button[aria-selected="true"] .count { color: var(--accent); }
 
   .search {
     display: flex;
     align-items: center;
     gap: 7px;
-    inline-size: 240px;
-    max-inline-size: 100%;
+    flex: 1 1 150px;
+    min-inline-size: 0;
+    max-inline-size: 280px;
     block-size: var(--h-control);
     padding-inline: 10px;
-    border: 1px solid transparent;
+    border: 1px solid var(--bezel);
     border-radius: var(--r-control);
-    background: var(--surface);
+    background: var(--paper);
     color: var(--quiet);
     transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
-  .search:hover:not(:focus-within) { border-color: var(--line); }
-  .search:focus-within { border-color: var(--accent-solid); box-shadow: var(--ring); }
-  .search input {
+  .search:hover, .search:focus-within { border-color: var(--field-line); color: var(--muted); }
+  .search:focus-within { box-shadow: var(--sheen), var(--raise-1); }
+  .search input[type="search"] {
+    font-size: var(--fs-13);
     flex: 1;
     min-block-size: 0;
     block-size: 100%;
@@ -1216,9 +1223,9 @@
     display: flex;
     align-items: flex-start;
     gap: 7px;
-    margin-block: 14px 16px;
+    margin-block: 8px 10px;
     color: var(--muted);
-    font-size: var(--fs-13);
+    font-size: var(--fs-12);
     line-height: 1.45;
   }
   .trust :global(svg) { flex: none; margin-block-start: 2px; color: var(--quiet); }
@@ -1236,40 +1243,47 @@
 
   .panel { display: grid; gap: 12px; }
 
-  /* Extension list: crisp rows on one paper surface, hairlines between rows. */
+  /* Keep the controls on the title line. Descriptions and permissions use the full remaining width. */
   .list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
-    border-radius: var(--r-card);
-    background: var(--paper);
-    box-shadow: var(--raise-1);
-    overflow: hidden;
   }
   .row {
     display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) auto;
+    flex: none;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
     align-items: center;
-    gap: 14px;
-    min-block-size: 64px;
-    padding: 14px 16px;
-    transition: background-color 120ms var(--ease), opacity 120ms var(--ease);
+    gap: 3px 12px;
+    padding: 10px 14px 12px;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
+    transition: box-shadow 120ms var(--ease), opacity 120ms var(--ease);
   }
-  .row + .row { border-block-start: 1px solid var(--line); }
-  .row:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
+  .row:hover, .row:focus-within { box-shadow: var(--raise-2); }
+  .body { display: contents; }
+  .body > * { grid-column: 2 / -1; }
+  .body > .name { grid-column: 2; }
+  .side { grid-column: 3; grid-row: 1; }
   .row[aria-busy="true"] { opacity: .6; }
   .tile {
     display: grid;
     place-items: center;
     align-self: start;
-    inline-size: 36px;
-    block-size: 36px;
-    border-radius: 8px;
+    grid-row: 1 / span 2;
+    margin-block-start: 2px;
+    inline-size: 34px;
+    block-size: 34px;
+    border-radius: var(--r-control);
+    box-shadow: inset 0 0 0 1px var(--hover);
     background: light-dark(hsl(var(--hue) 75% 50% / 12%), hsl(var(--hue) 70% 60% / 15%));
     color: light-dark(hsl(var(--hue) 60% 38%), hsl(var(--hue) 80% 74%));
   }
-  .body { display: grid; gap: 3px; min-inline-size: 0; }
-  .name { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
+  .name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; min-inline-size: 0; }
   h2 {
     min-inline-size: 0;
     overflow: hidden;
@@ -1280,8 +1294,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .version { flex: none; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-  .state { flex: none; font-size: var(--fs-12); font-weight: 500; }
+  .version { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
+  .state { overflow-wrap: anywhere; font-size: var(--fs-12); font-weight: 500; }
   .state.failed { color: var(--danger); }
   .state.loading { color: var(--quiet); }
   .description {
@@ -1292,15 +1306,15 @@
   }
   .skills-note { display: inline-flex; align-items: center; gap: 4px; color: var(--quiet); font-size: var(--fs-11); }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block-start: 3px; min-inline-size: 0; }
-  .source { display: inline-flex; align-items: center; gap: 6px; color: var(--quiet); font-size: var(--fs-12); white-space: nowrap; }
+  .source { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); overflow-wrap: anywhere; }
   .sep { color: var(--field-line); }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chip { cursor: default; }
+  .chip { cursor: default; padding-inline: 6px; border-radius: 5px; }
   .problem { margin-block-start: 4px; color: var(--danger); font-size: var(--fs-12); overflow-wrap: anywhere; }
 
-  .side { display: flex; align-items: center; gap: 12px; }
-  .row-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 120ms var(--ease); }
-  .row:hover .row-actions, .row-actions:focus-within, .row-actions.held { opacity: 1; }
+  .side, .row-actions { display: flex; align-items: center; flex-wrap: wrap; }
+  .side { gap: 8px; }
+  .row-actions { gap: 2px; }
   .row-actions button { gap: 5px; padding-inline: 8px; color: var(--muted); font-size: var(--fs-12); }
   .row-actions button:hover:not(:disabled) { color: var(--ink); }
   .row-actions button.danger:hover:not(:disabled), .row-actions button.confirm { color: var(--danger); }
@@ -1398,8 +1412,8 @@
   .empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
   .empty p { max-inline-size: 30rem; color: var(--muted); font-size: var(--fs-13); }
 
-  .theme-pick { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); }
-  .theme-pick select { block-size: var(--h-control); }
+  .theme-pick { margin-inline-start: 4px; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); }
+  .theme-pick select { block-size: var(--h-control); max-inline-size: 10rem; font-size: var(--fs-13); }
   .state { display: inline-flex; align-items: center; gap: 3px; color: var(--quiet); }
   .state.review { color: var(--ink); }
   .perm { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono-font); font-size: 11px; color: var(--muted); }
@@ -1439,37 +1453,63 @@
   .file-body { min-inline-size: 0; }
   .viewer { max-block-size: 380px; }
   .editor { inline-size: 100%; min-block-size: 360px; resize: vertical; }
-  .log { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; max-block-size: 400px; overflow: auto; }
-  .log li { display: grid; grid-template-columns: auto 44px minmax(60px, auto) minmax(0, 1fr); gap: 8px; padding: 3px 4px; border-block-end: 1px solid var(--line); }
+  .log { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 12px; max-block-size: 400px; overflow: auto; }
+  .log li { flex: none; display: grid; grid-template-columns: auto 44px minmax(60px, auto) minmax(0, 1fr); gap: 8px; padding: 3px 4px; border-block-end: 1px solid var(--line); }
   .log time { color: var(--quiet); font-variant-numeric: tabular-nums; }
   .log .level { font-weight: 600; color: var(--muted); }
   .log .error .level, .log .error .msg { color: var(--danger); }
-  .log .src { color: var(--quiet); }
+  .log .src { color: var(--quiet); overflow-wrap: anywhere; }
   .log .msg { overflow-wrap: anywhere; color: var(--ink); }
   .update { display: grid; gap: 10px; font-size: var(--fs-13); }
   .refs code, .commits code, .changed code { font-family: var(--mono-font); font-size: 12px; }
-  .commits, .changed { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; max-block-size: 200px; overflow: auto; }
+  .commits, .changed { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-block-size: 200px; overflow: auto; }
+  .commits li, .changed li, .file-list li { flex: none; }
   .commits li { display: flex; gap: 8px; }
   @media (max-width: 640px) {
     .files { grid-template-columns: 1fr; }
     .facts { grid-template-columns: 1fr; }
   }
 
-  @media (max-width: 720px) {
-    .search { inline-size: 100%; }
-    .row-actions { opacity: 1; }
+  /* Base these breakpoints on the studio between the two sidebars. */
+  @container plugins (max-width: 780px) {
+    .actions > button:not(.icon), .anchor > button { gap: 5px; padding-inline: 7px; font-size: var(--fs-12); }
+    .theme-pick select { max-inline-size: 90px; }
+    .row:has(.danger, .side .secondary) .side { grid-column: 1 / -1; grid-row: auto; justify-content: space-between; }
+    .row:has(.danger, .side .secondary) .name { grid-column-end: -1; }
   }
-  /* The studio's own width: Chat open beside it narrows it before the window does. */
-  @container plugins (max-width: 640px) {
-    .files { grid-template-columns: 1fr; }
-    .facts { grid-template-columns: 1fr; }
+  @container plugins (max-width: 675px) {
+    .head { position: relative; }
+    .anchor { position: static; }
+    .install { inset-inline: 0; margin-inline: auto; inline-size: min(320px, 100%); }
+    .heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+    .actions { inline-size: 100%; }
+    .theme-pick { margin-inline-start: auto; }
+    .bar .segments button { padding-inline: 8px; }
+    .search { flex-basis: 135px; }
   }
-  @container plugins (max-width: 720px) {
-    .search { inline-size: 100%; }
-    .row-actions { opacity: 1; }
+  @container plugins (max-width: 520px) {
+    .action-label { display: none; }
+    .actions .secondary { inline-size: var(--h-control); }
+  }
+  @container plugins (max-width: 390px) {
+    .build-label { display: none; }
+    .actions { gap: 4px; }
+    .actions > .primary:not(.icon), .actions .secondary, .actions .reload { inline-size: var(--h-compact); padding: 0; }
+  }
+  @container plugins (max-width: 405px) {
+    .search { flex-basis: 100%; max-inline-size: none; }
+    .bar .segments { inline-size: 100%; overflow-x: auto; }
+    .bar .segments button { flex: 1; padding-inline: 6px; }
+  }
+  @container plugins (max-width: 460px) {
+    .row, .invite { grid-template-columns: 34px minmax(0, 1fr); gap: 6px 10px; padding: 10px; }
+    .row .side { grid-column: 1 / -1; grid-row: auto; justify-content: space-between; }
+    .body > :not(.name) { grid-column: 1 / -1; }
+    .tile { grid-row: 1; margin: 0; }
+    .invite button { grid-column: 1 / -1; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .row, .row-actions, .search, .install { transition: none; animation: none; }
+    .row, .search, .install { transition: none; animation: none; }
     .reload.spinning :global(svg) { animation: none; }
   }
 </style>
