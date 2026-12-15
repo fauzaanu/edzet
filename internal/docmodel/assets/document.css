@@ -113,6 +113,22 @@
   .ez-select { border-bottom: 0.75pt solid currentColor; padding-inline: 0.2em; }
   .ez-datefield { display: inline-block; min-width: 6em; border-bottom: 0.75pt solid currentColor; }
   .ez-field:empty::before { content: "#"; color: #888888; }
+  .ez-merge-field {
+    display: inline-block;
+    padding: 0 0.3em;
+    border-radius: 3px;
+    background: #eef4fb;
+    border: 0.5pt solid #b8d0eb;
+    color: #1d4e89;
+    font-size: 0.92em;
+    line-height: 1.35;
+    unicode-bidi: isolate;
+  }
+  .ez-merge-field[data-ez-sample] {
+    background: #f0f7f4;
+    border-color: #b4d8c8;
+    color: #1b5e43;
+  }
   .ez-fnref { font-size: 0.75em; vertical-align: super; line-height: 0; }
   .ez-fnref a { text-decoration: none; }
   .ez-footnotes, .ez-endnotes { border-top: 0.75pt solid #999999; margin-block-start: 1.5em; padding-block-start: 0.5em; font-size: 0.85em; }
@@ -126,5 +142,6 @@
   @media print {
     .ez-pagebreak { border: 0; }
     .ez-doc a { color: inherit; }
+    .ez-merge-field { background: none; border-color: #999999; color: inherit; }
   }
 }

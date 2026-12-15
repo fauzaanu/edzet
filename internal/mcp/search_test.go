@@ -91,7 +91,7 @@ func TestSearchModeSurfaceDiscoveryAndExecution(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"category":"documents"}`), &docTools); err != nil {
 		t.Fatal(err)
 	}
-	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 19 || docTools.TotalTools != 19 || len(docTools.Tools) == 0 {
+	if docTools.Mode != "schemas" || len(docTools.Tools)+len(docTools.Omitted) != 20 || docTools.TotalTools != 20 || len(docTools.Tools) == 0 {
 		t.Fatalf("documents category = %+v", docTools)
 	}
 	// Every search result stays under about 10 KB; left-out tools are named.
@@ -211,8 +211,15 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 	defer revokeRO()
 	roSession := overHTTP(t, roAccess.URL, roAccess.Token)
 	roCat := catalog(t, roSession)
-	if strings.Contains(roCat[searchToolName], "batch") || strings.Contains(roCat[searchToolName], "exports") {
-		t.Fatalf("read-only search description leaked write-only categories: %s", roCat[searchToolName])
+	if strings.Contains(roCat[searchToolName], "batch") {
+		t.Fatalf("read-only search description leaked write-only category batch: %s", roCat[searchToolName])
+	}
+	var roExports searchToolsResult
+	if err := json.Unmarshal(successful(t, roSession, "search_tools", `{"category":"exports"}`), &roExports); err != nil {
+		t.Fatal(err)
+	}
+	if len(roExports.Tools) != 1 || roExports.Tools[0].Name != "edzet_inspect_merge_fields" || !roExports.Tools[0].ReadOnly {
+		t.Fatalf("read-only exports search = %+v, want only edzet_inspect_merge_fields", roExports.Tools)
 	}
 	var roPlugins searchToolsResult
 	if err := json.Unmarshal(successful(t, roSession, "search_tools", `{"category":"plugins"}`), &roPlugins); err != nil {

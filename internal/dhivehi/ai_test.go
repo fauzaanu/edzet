@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -169,8 +170,10 @@ func TestExplainWordAI_GroundingValidationAndCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat ai-cache.json: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("ai-cache.json perms = %o, want 0600", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("ai-cache.json perms = %o, want 0600", perm)
+		}
 	}
 
 	mgr2, err := NewManager(dir, nil)

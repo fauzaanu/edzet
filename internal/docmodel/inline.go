@@ -467,6 +467,13 @@ func (ip *inlineParser) bracket(s string, i int, image bool, depth int) (*Inline
 
 func (ip *inlineParser) token(s string, i int) (*Inline, int) {
 	rest := s[i:]
+	if strings.HasPrefix(rest, "{{") {
+		if node, end, warnings := parseMergeToken(s, i, ip.line); node != nil {
+			ip.p.warnings = append(ip.p.warnings, warnings...)
+			return node, end
+		}
+		return nil, 0
+	}
 	if m := fieldTokenPat.FindStringSubmatch(rest); m != nil {
 		end := i + len(m[0])
 		switch m[1] {
@@ -611,7 +618,11 @@ func PlainText(in []*Inline) string {
 				out.WriteByte('\t')
 			case InlineBreak:
 				out.WriteByte('\n')
-			case InlineFootnoteRef, InlineField, InlineBlank, InlineCheck, InlineSelect:
+			case InlineField:
+				if n.Field == "merge" && n.Arg != "" {
+					out.WriteString("{{" + n.Arg + "}}")
+				}
+			case InlineFootnoteRef, InlineBlank, InlineCheck, InlineSelect:
 			default:
 				walk(n.Children)
 			}

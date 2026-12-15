@@ -157,7 +157,11 @@ func escapeSegment(body string, seg [2]int, paragraph, lineLevel bool, add func(
 		case '{':
 			escape := false
 			rest := text[i:]
-			if fieldTokenPat.MatchString(rest) || blankTokenPat.MatchString(rest) || selectTokenPat.MatchString(rest) || pagerefPat.MatchString(rest) {
+			if strings.HasPrefix(rest, "{{") {
+				if node, _, _ := parseMergeToken(text, i, line); node != nil {
+					escape = true
+				}
+			} else if fieldTokenPat.MatchString(rest) || blankTokenPat.MatchString(rest) || selectTokenPat.MatchString(rest) || pagerefPat.MatchString(rest) {
 				escape = true
 			} else if end := attrListEnd(text, i); end > 0 {
 				if _, ok := ParseAttrList(text[i:end]); ok {

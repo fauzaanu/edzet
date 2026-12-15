@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { FileCode, FileOutput, FileText, FileType, Printer } from '@lucide/svelte'
+  import { FileCode, FileOutput, FileSpreadsheet, FileText, FileType, Printer } from '@lucide/svelte'
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { designPDFFormat, htmlDesign } from '../htmlDesign/feature.svelte'
 
-  let { onexport, onpluginexport }: {
+  let { onexport, onpluginexport, onmailmerge, showMailMerge }: {
     onexport: (format?: ExportFormat) => void
     onpluginexport: (format: ExportFormatEntry) => void
+    onmailmerge?: () => void
+    showMailMerge?: boolean
   } = $props()
+  const mailMergeShown = $derived(Boolean(onmailmerge) && (showMailMerge ?? Boolean(onmailmerge)))
   const plain = [
     { id: ExportFormat.ExportMarkdown, badge: 'markdown', name: 'markdownExport', extension: 'MD', icon: FileText },
     { id: ExportFormat.ExportDOCX, badge: 'word', name: 'wordExport', extension: 'DOCX', icon: FileType },
@@ -47,6 +50,17 @@
     <span class="extension" dir="ltr">{format.ext.replace(/^\./, '').toUpperCase()}</span>
   </button>
 {/each}
+{#if mailMergeShown}
+  <hr class="popover-divider" />
+  <p class="group-title" aria-hidden="true">Batch</p>
+  <button type="button" class="ghost popover-row export-row" title="Mail Merge with Sheet" onclick={() => onmailmerge?.()}>
+    <span class="format-badge merge" aria-hidden="true"><FileSpreadsheet size={15} strokeWidth={1.75} /></span>
+    <span class="format-label">
+      <span class="format-name">Mail Merge with Sheet…</span>
+      <small>Batch export from spreadsheet</small>
+    </span>
+  </button>
+{/if}
 <hr class="popover-divider" />
 <button type="button" class="ghost popover-row export-row" onclick={() => onexport()}>
   <span class="format-badge print" aria-hidden="true"><Printer size={15} strokeWidth={1.75} /></span>
@@ -116,6 +130,7 @@
   .format-badge.pdf { color: light-dark(#d93025, #ff9a91); }
   .format-badge.html { color: light-dark(#c2410c, #ffae93); }
   .format-badge.plugin { color: light-dark(#0f766e, #7dd3c8); }
+  .format-badge.merge { color: light-dark(#15803d, #86efac); }
   .format-badge.print { color: var(--muted); background: var(--surface); }
   .format-label { flex: 1; min-inline-size: 0; display: grid; gap: 0; }
   .format-name { color: var(--ink); font-size: var(--fs-13); font-weight: 500; line-height: 1.35; }

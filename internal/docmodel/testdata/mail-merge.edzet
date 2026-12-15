@@ -1,0 +1,46 @@
+---
+edzet: 1
+id: 6d3b2e8a-7f12-4c91-a210-1b5f9e8c4d01
+title: މެއިލް މާޖް ޓެމްޕްލޭޓް
+direction: rtl
+edzet_layout:
+  dialect: 2
+  page: {size: A4, margins: {top: 20mm, bottom: 20mm, start: 20mm, end: 20mm, header: 10mm, footer: 10mm}}
+  defaults:
+    font: {dhivehi: "MV Faseyha", english: "Georgia"}
+    size: 12pt
+    dhivehiSize: 13pt
+    lineHeight: 1.9
+  headers:
+    default:
+      start: "ނަންބަރު: {{ref_no | dir=ltr | default=\"DRAFT\"}}"
+      end: "{{issue_date | date:dv}}"
+      rule: true
+  footers:
+    default:
+      start: "{{organization | default=\"މިސާލު އިދާރާ\"}}"
+      end: "{page} / {pages}"
+      rule: true
+  watermark:
+    text: "COPY - {{recipient_id | dir=ltr}}"
+    opacity: 0.1
+---
+
+# {{މައުޟޫޢު | sample="ޗުއްޓީގެ ލިޔުން"}}
+
+އައްސަލާމް ޢަލައިކުމް **{{ނަން}}** ({{Full Name | dir=ltr | sample="Aishath Mohamed"}})،
+
+މި ލިޔުން ތައްޔާރުކުރެވުނީ {{ތާރީޚް | date:dv | default="15 ޖަނަވަރީ 2026"}} ގައެވެ. ލިޓަރަލް ޓެކްސްޓް \{{not_a_field}} ބަދަލެއް ނުވާނެއެވެ.[^fn1]
+
+| ތަފްޞީލު | ޢަދަދު | ޖުމްލަ | ޑިސްކައުންޓް |
+|---|---:|---:|---:|
+| {{item}} | {{qty | number:0 | dir=ltr}} | {{amount | currency:MVR | dir=ltr | default="MVR 0.00"}} | {{discount | percent:1 | dir=ltr}} |
+
+- ލިބޭ ފަރާތް: {{recipient_name}}
+- އީމެއިލް: {{email | dir=ltr | default="info@example.org"}}
+
+:::callout{type=note title="ނޯޓު"}
+{{note | default="\"Quoted\" \\ note"}}
+:::
+
+[^fn1]: ހުއްދަ ދެއްވީ: {{approver | sample="މެނޭޖަރު"}}

@@ -5,6 +5,7 @@ export type {
     BlockSummary,
     Change,
     EditOp,
+    MergeFieldInfo,
     OutlineEntry,
     Props,
     Suggestion,
