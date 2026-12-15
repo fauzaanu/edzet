@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, Globe, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -29,7 +31,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, onexported }: {
+  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
     onmailmerge?: () => void
@@ -48,6 +50,7 @@
     ontoggleplugins: () => void
     chatOpen: boolean
     ontogglechat: () => void
+    ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
   // Document tools step aside while a studio view fills the canvas.
@@ -211,8 +214,10 @@
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
+  const showBrowserToggle = $derived(browserFeature.enabled && !browserFeature.workspaceTabOpen)
+
   // On very narrow desks the three studio buttons fit in the vacant Files slot.
-  const canSplit = $derived(active && layout.visible('files') && !updates.visible && !visibleViews.length && !visibleButtons.length)
+  const canSplit = $derived(active && layout.visible('files') && !updates.visible && !visibleViews.length && !visibleButtons.length && !showBrowserToggle)
 
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {
@@ -310,6 +315,13 @@
         title={t('connectViaMCPTitle')} onclick={() => onopen('mcp')}>
         <Plug size={15} strokeWidth={1.75} /><span class="action-label">{t('mcp')}</span>
       </button>
+      {#if showBrowserToggle}
+        <button id="browser-pane-toggle" type="button" class="ghost labelled" aria-label="Toggle Browser side pane"
+          aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
+          onclick={() => { if (ontogglebrowser) ontogglebrowser(); else browserStore.toggleSidePane() }}>
+          <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
+        </button>
+      {/if}
       <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
         aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
         <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>

@@ -21,6 +21,10 @@
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
+  import { BROWSER_COMMAND_EVENT, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
+  import { handleBrowserCommand, hasActiveAppOverlay, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
+  import { browserStore } from './lib/stores/browser.svelte'
+  import { contextMenu } from './lib/stores/contextMenu.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
@@ -79,6 +83,7 @@
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
+  let settingsInitialSection = $state<'browser' | undefined>(undefined)
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -145,6 +150,89 @@
   $effect(() => {
     setDocumentCanvasCovered(!!studioView || !!pluginTab || !!hostView || replacing)
     return () => setDocumentCanvasCovered(false)
+  })
+
+  /**
+   * Host-mounted workspace tabs, by registry key: Edzet Svelte components that
+   * render in place of a plugin's fallback workspace DOM container.
+   */
+  const browserWorkspaceView = lazy(() => import('./lib/browser/BrowserWorkspace.svelte'))
+  const browserSidePaneView = lazy(() => import('./lib/browser/BrowserSidePane.svelte'))
+  const hostWorkspaceTabs: Record<string, Lazy<Component<{ onswitchtosidepane?: () => void }>>> = {
+    [BROWSER_TAB_KEY]: browserWorkspaceView,
+    [BROWSER_TAB_MODE]: browserWorkspaceView,
+  }
+  const hostWorkspaceTab = $derived(
+    pluginTab && browserFeature.enabled && pluginTab.key in hostWorkspaceTabs ? pluginTab : undefined,
+  )
+  const showBrowserSidePane = $derived(
+    browserFeature.enabled && browserStore.sidePaneOpen && !hostWorkspaceTab && !studioView,
+  )
+
+  function openBrowserWorkspaceTab() {
+    if (!browserFeature.enabled) return
+    studioView = null
+    changeMode(browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE)
+  }
+
+  function dockBrowserToSidePane() {
+    if (!browserFeature.enabled) return
+    studioView = null
+    if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
+    browserStore.openSidePane()
+  }
+
+  function openBrowserSettings() {
+    if (!browserFeature.enabled) return
+    settingsInitialSection = 'browser'
+    panel = 'settings'
+  }
+
+  function toggleBrowserSidePane() {
+    if (!browserFeature.enabled) return
+    if (browserFeature.workspaceTabOpen && !studioView) {
+      dockBrowserToSidePane()
+      return
+    }
+    if (!browserStore.sidePaneOpen) studioView = null
+    browserStore.toggleSidePane()
+  }
+
+  // Sync BrowserStore lifecycle and host hooks with the bundled browser plugin's enabled state.
+  let browserWasEnabled = false
+  $effect(() => {
+    const enabled = browserFeature.enabled
+    untrack(() => {
+      if (enabled) {
+        browserWasEnabled = true
+        browserStore.setHostHooks({
+          onOpenWorkspaceTab: openBrowserWorkspaceTab,
+          onOpenSettings: openBrowserSettings,
+        })
+        browserStore.start()
+      } else if (browserWasEnabled) {
+        browserWasEnabled = false
+        if (settingsInitialSection === 'browser') settingsInitialSection = undefined
+        void browserStore.teardownForPluginDisable()
+      }
+    })
+  })
+
+  // Keep the native Chromium child view suppressed whenever any top-level Edzet overlay is open.
+  const pageStylesOpen = $derived(Boolean(editor.pageSetup && editor.draft && !editor.locked && !aiLocked))
+  const pluginModalOpen = $derived(Boolean(plugins.activeModal || plugins.activeConfirm || plugins.activeQuickPick))
+  const hasTopOverlay = $derived(hasActiveAppOverlay({
+    panel,
+    paletteOpen,
+    updateModalOpen: updates.modalOpen,
+    pageStylesOpen,
+    contextMenuOpen: Boolean(contextMenu.current),
+    pluginModalOpen,
+    chatOverlayOpen: chatOverlay && layout.rightOpen,
+  }))
+  $effect(() => {
+    if (!browserFeature.enabled || !hasTopOverlay) return
+    return untrack(() => browserStore.pushOverlay())
   })
 
   // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
@@ -384,9 +472,18 @@
   $effect(() => {
     if (hostView) void hostViews[hostView.key].load().catch(loadFailed)
   })
+  $effect(() => {
+    if (hostWorkspaceTab) void hostWorkspaceTabs[hostWorkspaceTab.key].load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (showBrowserSidePane) void browserSidePaneView.load().catch(loadFailed)
+  })
   onMount(() => warm([...Object.values(dialogs), pluginsView, benchmarkView]))
   $effect(() => {
     if (hostEntries.length) return warm(hostEntries.map(view => hostViews[view.key]))
+  })
+  $effect(() => {
+    if (browserFeature.enabled) return warm([browserWorkspaceView, browserSidePaneView])
   })
 
   const titles = $derived({
@@ -427,6 +524,18 @@
     window.addEventListener('pagehide', savePosition)
     const openPalette = () => { paletteOpen = true }
     window.addEventListener('edzet:command-palette', openPalette)
+    const onBrowserCommand = (event: Event) => {
+      const detail = (event as CustomEvent<BrowserCommandDetail>).detail
+      handleBrowserCommand(browserStore, detail, {
+        isEnabled: () => browserFeature.enabled,
+        isWorkspaceTabOpen: () => browserFeature.workspaceTabOpen && !studioView,
+        openWorkspaceTab: openBrowserWorkspaceTab,
+        dockToSidePane: dockBrowserToSidePane,
+        openSettings: openBrowserSettings,
+        leaveStudioView: () => { studioView = null },
+      })
+    }
+    window.addEventListener(BROWSER_COMMAND_EVENT, onBrowserCommand)
     void exportPlatform().then(value => { platform = value }).catch(() => undefined)
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
@@ -444,6 +553,8 @@
       disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
       window.removeEventListener('edzet:command-palette', openPalette)
+      window.removeEventListener(BROWSER_COMMAND_EVENT, onBrowserCommand)
+      browserStore.stop()
       disconnectPlugins()
       disconnectAI()
       disconnectWorkspace()
@@ -464,6 +575,7 @@
 
   const close = () => {
     panel = null
+    settingsInitialSection = undefined
     setupFocusHarness = undefined
   }
   // Setup's "Set up" on a plugin provider opens that plugin's settings.
@@ -690,6 +802,16 @@
     const target = event.target instanceof Element ? event.target : null
     const typing = !!target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
     const inDialog = !!target?.closest('dialog, [role="dialog"]')
+    const browserActive = Boolean((hostWorkspaceTab && !studioView) || target?.closest('[data-browser-surface]'))
+    if (routeBrowserShortcut(browserStore, event, {
+      enabled: browserFeature.enabled,
+      active: browserActive,
+      overlayOpen: paletteOpen || Boolean(panel) || inDialog || browserStore.overlaySuppressed,
+      studioViewOpen: Boolean(studioView),
+      typing,
+    })) {
+      return
+    }
     if (paletteOpen || panel || (!mod && !event.altKey && (typing || inDialog))) return
     if (plugins.handleKeyboardEvent(event)) event.preventDefault()
   }
@@ -790,7 +912,8 @@
             <!-- The top bar spans only the centre column; the sidebars on either side run to the window top. -->
             <div class="canvas-column">
               <Masthead {chatOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
-                ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
+                ontogglechat={toggleChat} ontogglebrowser={toggleBrowserSidePane}
+                active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
                 deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
                 onreview={() => { panel = 'conflict' }}
                 onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
@@ -808,10 +931,16 @@
                     {/if}
                   </div>
                 {/if}
-                {#if pluginTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
+                {#if pluginTab && !hostWorkspaceTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
+                {#if hostWorkspaceTab && !studioView}
+                  {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} /></div>{/if}
+                {/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
-                <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr"
-                  hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
+                <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
+                  <div class="canvas-primary">
+                    <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr"
+                      hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   {#if studio.error}
                     <div class="workspace-error">
                       <p role="alert">{studio.error}</p>
@@ -883,11 +1012,21 @@
                     <!-- A mode with nothing in it yet: the same shell, one action. -->
                     <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
                   {/if}
-                </main>
-                <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
-                {#if editor.draft && !pluginTab && !studioView}
-                  <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'} />
-                {/if}
+                    </main>
+                    <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
+                    {#if editor.draft && !pluginTab && !studioView}
+                      <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'} />
+                    {/if}
+                  </div>
+                  {#if showBrowserSidePane && browserSidePaneView.component}
+                    <div class="browser-pane-slot" style:--browser-pane-width={`${browserStore.sidePaneWidth}px`}>
+                      <browserSidePaneView.component
+                        onpoptotab={() => browserStore.popToWorkspaceTab()}
+                        onclose={() => browserStore.closeSidePane()}
+                      />
+                    </div>
+                  {/if}
+                </div>
               </div>
             </div>
           {:else}
@@ -972,7 +1111,7 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
@@ -1055,7 +1194,28 @@
   .studio-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
   .tab-slot { display: contents; }
   .tab-slot[hidden] { display: none; }
-  .writing-pane { flex: 1; overflow-wrap: anywhere; }
+  .canvas-workspace { position: relative; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; }
+  .canvas-workspace[hidden] { display: none; }
+  .canvas-primary { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
+  .browser-pane-slot {
+    flex: none;
+    display: flex;
+    inline-size: min(var(--browser-pane-width, 460px), 55%, calc(100% - 280px));
+    min-inline-size: min(300px, 100%);
+    min-block-size: 0;
+  }
+  @container canvas (max-width: 680px) {
+    .browser-pane-slot {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-end: 0;
+      z-index: 3;
+      inline-size: min(var(--browser-pane-width, 460px), 100%);
+      max-inline-size: 100%;
+      box-shadow: var(--raise-popover);
+    }
+  }
+  .writing-pane { flex: 1; min-block-size: 0; overflow-wrap: anywhere; }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }
 

@@ -29,6 +29,12 @@ const (
 
 type SourceKind string
 
+// Browser is the built-in plugin that owns Edzet's embedded Chromium browser:
+// its workspace tab, side pane, isolated profiles, and browser MCP tools.
+// Disabling it tears down active tabs and hides the browser MCP tools without
+// deleting the installed runtime binaries or user profiles.
+const Browser = "browser"
+
 // HTMLDesign is the built-in plugin that owns the HTML Design feature: the
 // HTML preview and CSS editor, Design with AI, designed PDF exports, the saved
 // design in HTML exports, its MCP tools and its Agent Skill. Disabling it
@@ -42,7 +48,7 @@ const SlideDesign = "slide-design"
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
-	HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
+	Browser: true, HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
 	"workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
 	"openrouter": true, "openrouter-voice": true, "whisper-voice": true,
 }
@@ -1190,6 +1196,9 @@ func (m *Manager) IsEnabled(id string) bool {
 
 // HTMLDesignEnabled reports whether the HTML Design plugin is on.
 func (m *Manager) HTMLDesignEnabled() bool { return m.IsEnabled(HTMLDesign) }
+
+// BrowserEnabled reports whether the built-in Browser plugin is on.
+func (m *Manager) BrowserEnabled() bool { return m.IsEnabled(Browser) }
 
 // PinRef pins a GitHub plugin to a specific branch, tag, or commit. Passing an
 // empty ref unpins it.

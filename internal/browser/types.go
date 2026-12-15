@@ -1,0 +1,336 @@
+// Package browser implements Edzet's built-in Browser domain: on-demand native
+// Chromium (CEF) runtime installation, persistent and ephemeral profiles,
+// strict URL/origin confinement, human vs. agent turn-taking, and tab lifecycle
+// orchestration.
+package browser
+
+import (
+	"edzet/internal/model"
+)
+
+// Event names emitted to the frontend over Wails events. Payloads carry only
+// metadata and progress—never cookies, credentials, or page text.
+const (
+	ChangedEventName        = "browser:changed"
+	EngineProgressEventName = "browser:engine-progress"
+)
+
+// Browser-specific structured error codes built on model.ErrorCode so Wails and
+// MCP adapters surface consistent machine-readable errors.
+const (
+	ErrHumanControl       model.ErrorCode = "human_control"
+	ErrAIDisabled         model.ErrorCode = "ai_disabled"
+	ErrEngineNotInstalled model.ErrorCode = "engine_not_installed"
+	ErrPluginDisabled     model.ErrorCode = "plugin_disabled"
+	ErrURLBlocked         model.ErrorCode = "url_blocked"
+)
+
+// NewError creates a structured Edzet error carrying a stable code.
+func NewError(code model.ErrorCode, message string) *model.Error {
+	return &model.Error{
+		Code:    code,
+		Message: message,
+	}
+}
+
+// EngineState describes the lifecycle state of the on-demand browser engine.
+type EngineState string
+
+const (
+	EngineStateNotInstalled EngineState = "not_installed"
+	EngineStateDownloading  EngineState = "downloading"
+	EngineStateVerifying    EngineState = "verifying"
+	EngineStateExtracting   EngineState = "extracting"
+	EngineStateReady        EngineState = "ready"
+	EngineStateRunning      EngineState = "running"
+	EngineStateError        EngineState = "error"
+)
+
+// EngineProgress is emitted as browser:engine-progress while installing or
+// updating the on-demand Chromium runtime.
+type EngineProgress struct {
+	Stage           EngineState `json:"stage"`
+	Version         string      `json:"version,omitempty"`
+	DownloadedBytes int64       `json:"downloadedBytes"`
+	TotalBytes      int64       `json:"totalBytes"`
+	Percent         int         `json:"percent"`
+	Message         string      `json:"message,omitempty"`
+	Error           string      `json:"error,omitempty"`
+}
+
+// DiskUsage reports disk consumption separately for the browser runtime binary
+// and persistent user profiles.
+type DiskUsage struct {
+	EngineBytes   int64 `json:"engineBytes"`
+	ProfilesBytes int64 `json:"profilesBytes"`
+	TotalBytes    int64 `json:"totalBytes"`
+}
+
+// EngineStatus describes the current state and footprint of the browser engine.
+type EngineStatus struct {
+	State           EngineState    `json:"state"`
+	Installed       bool           `json:"installed"`
+	Version         string         `json:"version,omitempty"`
+	ChromiumVersion string         `json:"chromiumVersion,omitempty"`
+	Platform        string         `json:"platform"`
+	InstallDir      string         `json:"installDir,omitempty"`
+	Progress        EngineProgress `json:"progress"`
+	EngineBytes     int64          `json:"engineBytes"`
+	ProfilesBytes   int64          `json:"profilesBytes"`
+	Error           string         `json:"error,omitempty"`
+	PluginEnabled   bool           `json:"pluginEnabled"`
+}
+
+// RuntimeManifest pins the Chromium Embedded Framework (CEF) Chrome-runtime
+// archive for a single OS/architecture platform.
+type RuntimeManifest struct {
+	Platform            string   `json:"platform"`
+	CEFVersion          string   `json:"cefVersion"`
+	ChromiumVersion     string   `json:"chromiumVersion"`
+	ReleaseTag          string   `json:"releaseTag"`
+	ArchiveName         string   `json:"archiveName"`
+	Size                int64    `json:"size"`
+	SHA256              string   `json:"sha256"`
+	DownloadURL         string   `json:"downloadUrl"`
+	BinaryRelPath       string   `json:"binaryRelPath"`
+	HelperRelPath       string   `json:"helperRelPath"`
+	ExtraHelperRelPaths []string `json:"extraHelperRelPaths,omitempty"`
+}
+
+// Built-in profile identifiers.
+const (
+	DefaultProfileID   = "default"
+	IncognitoProfileID = "incognito"
+)
+
+// BrowserProfile describes a persistent or ephemeral browser profile.
+type BrowserProfile struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	BuiltIn   bool   `json:"builtIn"`
+	Ephemeral bool   `json:"ephemeral"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+// NavStatus represents a tab's navigation progress state.
+type NavStatus string
+
+const (
+	NavStatusIdle    NavStatus = "idle"
+	NavStatusLoading NavStatus = "loading"
+	NavStatusLoaded  NavStatus = "loaded"
+	NavStatusError   NavStatus = "error"
+)
+
+// ControllerKind identifies who currently holds interactive control of a tab.
+type ControllerKind string
+
+const (
+	ControllerNone  ControllerKind = "none"
+	ControllerHuman ControllerKind = "human"
+	ControllerAgent ControllerKind = "agent"
+)
+
+// ViewportRect specifies the bounds (in logical DIP coordinates) and optional
+// device pixel ratio of a browser child view or element.
+type ViewportRect struct {
+	X                 float64 `json:"x"`
+	Y                 float64 `json:"y"`
+	Width             float64 `json:"width"`
+	Height            float64 `json:"height"`
+	DeviceScaleFactor float64 `json:"deviceScaleFactor,omitempty"`
+}
+
+// ViewportSetting configures responsive or emulated viewport dimensions.
+type ViewportSetting struct {
+	Preset            string  `json:"preset,omitempty"`
+	Width             int     `json:"width,omitempty"`
+	Height            int     `json:"height,omitempty"`
+	DeviceScaleFactor float64 `json:"deviceScaleFactor,omitempty"`
+	Mobile            bool    `json:"mobile,omitempty"`
+}
+
+// Appearance controls preferred color scheme emulation for a tab or default.
+type Appearance string
+
+const (
+	AppearanceSystem Appearance = "system"
+	AppearanceLight  Appearance = "light"
+	AppearanceDark   Appearance = "dark"
+)
+
+// SearchEngine identifies the address-bar search provider.
+type SearchEngine string
+
+const (
+	SearchEngineGoogle     SearchEngine = "google"
+	SearchEngineDuckDuckGo SearchEngine = "duckduckgo"
+	SearchEngineBing       SearchEngine = "bing"
+	SearchEngineKagi       SearchEngine = "kagi"
+	SearchEngineCustom     SearchEngine = "custom"
+)
+
+// DialogState captures an active JavaScript dialog on a tab.
+type DialogState struct {
+	Open          bool   `json:"open"`
+	Type          string `json:"type,omitempty"`
+	Message       string `json:"message,omitempty"`
+	DefaultPrompt string `json:"defaultPrompt,omitempty"`
+	URL           string `json:"url,omitempty"`
+}
+
+// TabState is the snapshot of a browser tab exposed to the UI and MCP tools.
+type TabState struct {
+	ID           string          `json:"id"`
+	ProfileID    string          `json:"profileId"`
+	URL          string          `json:"url"`
+	Title        string          `json:"title"`
+	FaviconURL   string          `json:"faviconUrl,omitempty"`
+	Status       NavStatus       `json:"status"`
+	CanGoBack    bool            `json:"canGoBack"`
+	CanGoForward bool            `json:"canGoForward"`
+	Zoom         float64         `json:"zoom"`
+	Muted        bool            `json:"muted"`
+	Appearance   Appearance      `json:"appearance"`
+	Viewport     ViewportSetting `json:"viewport"`
+	Bounds       *ViewportRect   `json:"bounds,omitempty"`
+	Active       bool            `json:"active"`
+	Visible      bool            `json:"visible"`
+	Controller   ControllerKind  `json:"controller"`
+	AgentID      string          `json:"agentId,omitempty"`
+	Epoch        uint64          `json:"epoch"`
+	Dialog       *DialogState    `json:"dialog,omitempty"`
+	LastError    string          `json:"lastError,omitempty"`
+	CreatedAt    string          `json:"createdAt"`
+	UpdatedAt    string          `json:"updatedAt"`
+}
+
+// SnapshotOptions configures accessibility/DOM snapshot capture for AI tools.
+type SnapshotOptions struct {
+	InteractiveOnly bool   `json:"interactiveOnly,omitempty"`
+	MaxDepth        int    `json:"maxDepth,omitempty"`
+	MaxNodes        int    `json:"maxNodes,omitempty"`
+	Selector        string `json:"selector,omitempty"`
+	IncludeText     bool   `json:"includeText,omitempty"`
+	IncludeBounds   bool   `json:"includeBounds,omitempty"`
+}
+
+// SnapshotNode represents one node in a structured page snapshot.
+type SnapshotNode struct {
+	Ref         string         `json:"ref,omitempty"`
+	Role        string         `json:"role"`
+	Name        string         `json:"name,omitempty"`
+	Value       string         `json:"value,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Tag         string         `json:"tag,omitempty"`
+	Focused     bool           `json:"focused,omitempty"`
+	Disabled    bool           `json:"disabled,omitempty"`
+	Checked     *bool          `json:"checked,omitempty"`
+	Expanded    *bool          `json:"expanded,omitempty"`
+	Selected    *bool          `json:"selected,omitempty"`
+	Bounds      *ViewportRect  `json:"bounds,omitempty"`
+	Children    []SnapshotNode `json:"children,omitempty"`
+}
+
+// SnapshotResult is the structured output of a page snapshot.
+type SnapshotResult struct {
+	TabID      string         `json:"tabId"`
+	URL        string         `json:"url"`
+	Title      string         `json:"title"`
+	Epoch      uint64         `json:"epoch"`
+	Text       string         `json:"text,omitempty"`
+	Nodes      []SnapshotNode `json:"nodes,omitempty"`
+	Truncated  bool           `json:"truncated,omitempty"`
+	CapturedAt string         `json:"capturedAt"`
+}
+
+// ActionRequest describes an interactive browser action invoked by an agent.
+type ActionRequest struct {
+	Action     string   `json:"action"`
+	Ref        string   `json:"ref,omitempty"`
+	Selector   string   `json:"selector,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Key        string   `json:"key,omitempty"`
+	Value      string   `json:"value,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	X          *float64 `json:"x,omitempty"`
+	Y          *float64 `json:"y,omitempty"`
+	ToRef      string   `json:"toRef,omitempty"`
+	ToSelector string   `json:"toSelector,omitempty"`
+	ToX        *float64 `json:"toX,omitempty"`
+	ToY        *float64 `json:"toY,omitempty"`
+	DeltaX     float64  `json:"deltaX,omitempty"`
+	DeltaY     float64  `json:"deltaY,omitempty"`
+	Button     string   `json:"button,omitempty"`
+	Modifiers  []string `json:"modifiers,omitempty"`
+	Submit     bool     `json:"submit,omitempty"`
+	Epoch      uint64   `json:"epoch,omitempty"`
+	TimeoutMs  int      `json:"timeoutMs,omitempty"`
+}
+
+// ActionResult summarizes the outcome of an ActionRequest.
+type ActionResult struct {
+	OK      bool   `json:"ok"`
+	URL     string `json:"url,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Epoch   uint64 `json:"epoch"`
+	Message string `json:"message,omitempty"`
+}
+
+// WaitRequest describes a wait condition for a tab.
+type WaitRequest struct {
+	Condition  string `json:"condition"`
+	Selector   string `json:"selector,omitempty"`
+	Ref        string `json:"ref,omitempty"`
+	Text       string `json:"text,omitempty"`
+	URLPattern string `json:"urlPattern,omitempty"`
+	TimeoutMs  int    `json:"timeoutMs,omitempty"`
+}
+
+// EvalRequest describes a bounded JavaScript evaluation on a tab.
+type EvalRequest struct {
+	Expression    string `json:"expression"`
+	AwaitPromise  bool   `json:"awaitPromise,omitempty"`
+	ReturnByValue bool   `json:"returnByValue,omitempty"`
+	TimeoutMs     int    `json:"timeoutMs,omitempty"`
+}
+
+// EvalResult holds the serialized result of an EvalRequest.
+type EvalResult struct {
+	Value     any    `json:"value,omitempty"`
+	Type      string `json:"type,omitempty"`
+	Exception string `json:"exception,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// FindResult summarizes an in-page text search match state.
+type FindResult struct {
+	Count       int  `json:"count"`
+	ActiveMatch int  `json:"activeMatch"`
+	Final       bool `json:"final"`
+}
+
+// BrowserSettings stores user-configurable defaults for the Browser plugin.
+type BrowserSettings struct {
+	AllowAIAccess     bool            `json:"allowAIAccess"`
+	DefaultProfileID  string          `json:"defaultProfileId"`
+	SearchEngine      SearchEngine    `json:"searchEngine"`
+	CustomSearchURL   string          `json:"customSearchUrl,omitempty"`
+	DefaultZoom       float64         `json:"defaultZoom"`
+	DefaultAppearance Appearance      `json:"defaultAppearance"`
+	DefaultViewport   ViewportSetting `json:"defaultViewport"`
+}
+
+// ChangedEvent is emitted as browser:changed whenever tab, profile, control,
+// engine, plugin, or settings state changes. It never carries page content,
+// cookies, or tokens.
+type ChangedEvent struct {
+	Operation     string         `json:"operation"`
+	TabID         string         `json:"tabId,omitempty"`
+	ProfileID     string         `json:"profileId,omitempty"`
+	Epoch         uint64         `json:"epoch,omitempty"`
+	Controller    ControllerKind `json:"controller,omitempty"`
+	EngineState   EngineState    `json:"engineState,omitempty"`
+	PluginEnabled *bool          `json:"pluginEnabled,omitempty"`
+}

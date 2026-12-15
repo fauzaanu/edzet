@@ -1,0 +1,180 @@
+import type { BrowserStore } from '../stores/browser.svelte'
+
+export type BrowserCommandAction =
+  | 'open-browser'
+  | 'new-tab'
+  | 'toggle-side-pane'
+  | 'open-settings'
+  | 'plugin-deactivated'
+
+export interface BrowserCommandDetail {
+  action?: string
+  url?: string
+  profileId?: string
+}
+
+export interface BrowserHostActions {
+  isEnabled: () => boolean
+  isWorkspaceTabOpen: () => boolean
+  openWorkspaceTab: () => void
+  dockToSidePane: () => void
+  openSettings: () => void
+  leaveStudioView?: () => void
+}
+
+export interface AppOverlayState {
+  panel: string | null
+  paletteOpen: boolean
+  updateModalOpen: boolean
+  pageStylesOpen: boolean
+  contextMenuOpen: boolean
+  pluginModalOpen: boolean
+  chatOverlayOpen: boolean
+}
+
+export interface BrowserShortcutEvent {
+  key: string
+  code?: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  isComposing?: boolean
+  defaultPrevented?: boolean
+  keyCode?: number
+  preventDefault(): void
+}
+
+export interface BrowserShortcutContext {
+  enabled: boolean
+  active: boolean
+  overlayOpen: boolean
+  studioViewOpen: boolean
+  typing: boolean
+  focusAddressBar?: () => void
+}
+
+/**
+ * Handles custom `edzet:browser-command` events dispatched by the bundled
+ * `browser` plugin's command palette registrations.
+ */
+export function handleBrowserCommand(
+  store: BrowserStore,
+  detail: BrowserCommandDetail | null | undefined,
+  actions: BrowserHostActions,
+): boolean {
+  const action = detail?.action
+  if (!action) return false
+
+  if (action === 'plugin-deactivated') {
+    void store.teardownForPluginDisable()
+    return true
+  }
+
+  if (!actions.isEnabled()) return false
+
+  switch (action) {
+    case 'open-browser':
+      actions.openWorkspaceTab()
+      return true
+
+    case 'open-settings':
+      actions.openSettings()
+      return true
+
+    case 'toggle-side-pane':
+      if (actions.isWorkspaceTabOpen()) {
+        actions.dockToSidePane()
+      } else {
+        if (!store.sidePaneOpen) actions.leaveStudioView?.()
+        store.toggleSidePane()
+      }
+      return true
+
+    case 'new-tab': {
+      if (!actions.isWorkspaceTabOpen() && !store.sidePaneOpen) {
+        actions.openWorkspaceTab()
+      } else if (store.sidePaneOpen) {
+        actions.leaveStudioView?.()
+      }
+      if (store.installed) {
+        void store.openTab({
+          ...(detail?.url ? { url: detail.url } : {}),
+          ...(detail?.profileId ? { profileId: detail.profileId } : {}),
+          activate: true,
+        })
+      }
+      return true
+    }
+
+    default:
+      return false
+  }
+}
+
+/**
+ * Returns true when any top-level App overlay is open and the native Chromium
+ * child view must yield z-order so Edzet chrome stays visible above it.
+ */
+export function hasActiveAppOverlay(state: AppOverlayState): boolean {
+  return Boolean(
+    state.panel ||
+    state.paletteOpen ||
+    state.updateModalOpen ||
+    state.pageStylesOpen ||
+    state.contextMenuOpen ||
+    state.pluginModalOpen ||
+    state.chatOverlayOpen,
+  )
+}
+
+/**
+ * Core Edzet keyboard chords that Browser shortcuts must never intercept.
+ */
+export function isEdzetCoreShortcut(event: BrowserShortcutEvent): boolean {
+  const mod = event.metaKey || event.ctrlKey
+  if (!mod || event.altKey) return false
+  const key = event.key.toLowerCase()
+  const code = event.code ?? ''
+
+  if (!event.shiftKey) {
+    if (key === 's' || code === 'KeyS') return true
+    if (key === 'k' || code === 'KeyK') return true
+    if (key === 'p' || code === 'KeyP') return true
+    if (key === '\\' || code === 'Backslash') return true
+    return false
+  }
+
+  if (key === 'p' || code === 'KeyP') return true
+  if (key === 'b' || code === 'KeyB') return true
+  if (key === 'd' || code === 'KeyD') return true
+  return false
+}
+
+/**
+ * Routes a global window keydown to BrowserStore when the embedded Browser is
+ * active or focused, while preserving IME composition and Edzet core chords.
+ */
+export function routeBrowserShortcut(
+  store: BrowserStore,
+  event: BrowserShortcutEvent,
+  context: BrowserShortcutContext,
+): boolean {
+  if (!context.enabled || !context.active || context.overlayOpen || context.studioViewOpen) {
+    return false
+  }
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
+    return false
+  }
+  if (isEdzetCoreShortcut(event)) {
+    return false
+  }
+  const mod = event.metaKey || event.ctrlKey
+  if (!mod && !event.altKey && context.typing && event.key !== 'Escape') {
+    return false
+  }
+  return store.handleKeydown(
+    event as KeyboardEvent,
+    context.focusAddressBar ? { focusAddressBar: context.focusAddressBar } : undefined,
+  )
+}

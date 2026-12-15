@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "browser",
+  "name": "Browser",
+  "version": "1.0.0",
+  "description": "Embedded Chromium browser in a workspace tab or side pane, with isolated profiles, zoom, find-in-page, and optional AI browsing with Take Control. Downloads its engine on demand.",
+  "author": "Edzet",
+  "icon": "Globe",
+  "kind": "extension",
+  "entry": "index.js",
+  "styles": [
+    "styles.css"
+  ],
+  "permissions": [
+    "ui:chrome",
+    "ui:css",
+    "storage"
+  ]
+}

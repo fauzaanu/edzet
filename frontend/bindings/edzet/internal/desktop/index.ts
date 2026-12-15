@@ -3,6 +3,7 @@
 
 import * as AIService from "./aiservice.js";
 import * as BenchmarkService from "./benchmarkservice.js";
+import * as BrowserService from "./browserservice.js";
 import * as ChatService from "./chatservice.js";
 import * as DhivehiService from "./dhivehiservice.js";
 import * as ExportService from "./exportservice.js";
@@ -18,6 +19,7 @@ import * as WritingService from "./writingservice.js";
 export {
     AIService,
     BenchmarkService,
+    BrowserService,
     ChatService,
     DhivehiService,
     ExportService,
@@ -33,6 +35,19 @@ export {
 };
 
 export type {
+    BrowserDiskUsage,
+    BrowserEngineProgress,
+    BrowserEngineStatus,
+    BrowserFindOptions,
+    BrowserFindResult,
+    BrowserOpenTabOptions,
+    BrowserProfile,
+    BrowserSettings,
+    BrowserSettingsPatch,
+    BrowserTab,
+    BrowserTabList,
+    BrowserVerifyResult,
+    BrowserViewportRect,
     PickedMailMergeFile,
     SafeModeStatus,
     SpreadsheetExport

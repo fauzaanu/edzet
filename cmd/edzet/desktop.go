@@ -22,6 +22,8 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/benchmark"
+	"edzet/internal/browser"
+	"edzet/internal/browser/cef"
 	"edzet/internal/chat"
 	"edzet/internal/desktop"
 	"edzet/internal/dhivehi"
@@ -56,6 +58,15 @@ func init() {
 	application.RegisterEvent[dhivehi.ProgressEvent](dhivehi.ProgressEventName)
 	application.RegisterEvent[chat.Changed](chat.ChangedEvent)
 	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
+	application.RegisterEvent[browser.ChangedEvent](browser.ChangedEventName)
+	application.RegisterEvent[browser.EngineProgress](browser.EngineProgressEventName)
+	application.RegisterEvent[desktop.BrowserEngineStatus](desktop.BrowserStatusEvent)
+	application.RegisterEvent[desktop.BrowserEngineProgress](desktop.BrowserProgressEvent)
+	application.RegisterEvent[desktop.BrowserTabList](desktop.BrowserTabsEvent)
+	application.RegisterEvent[desktop.BrowserTab](desktop.BrowserTabUpdatedEvent)
+	application.RegisterEvent[desktop.BrowserFindResult](desktop.BrowserFindResultEvent)
+	application.RegisterEvent[[]desktop.BrowserProfile](desktop.BrowserProfilesEvent)
+	application.RegisterEvent[desktop.BrowserSettings](desktop.BrowserSettingsEvent)
 	application.RegisterEvent[desktop.MailMergeProgress](desktop.MailMergeProgressEvent)
 }
 
@@ -105,6 +116,9 @@ func runDesktop() error {
 	}
 
 	adoptWebStorage()
+	if err := cef.InstallAppProtocolHook(); err != nil {
+		slog.Warn("macOS CefAppProtocol hook could not be installed", "error", err)
+	}
 
 	// Only Edzet's own frontend may call the bound Go services. See desktop.CoreGate.
 	coreGate, err := desktop.NewCoreGate()
@@ -134,6 +148,8 @@ func runDesktop() error {
 
 	var desktopApp *application.App
 	var window *application.WebviewWindow
+	var browserManager *browser.Manager
+	var browserService *desktop.BrowserService
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(app.WorkspaceChanged, event)
@@ -153,11 +169,19 @@ func runDesktop() error {
 	go updates.CleanUp()
 	exports := app.NewExports(domain, dir)
 	// Registry changes made over MCP reach the open webview through this event.
-	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
+	browserPluginSyncCh := make(chan struct{}, 1)
+	var pluginManager *plugins.Manager
+	pluginManager = plugins.NewManager(dir, func(event plugins.ChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(plugins.Changed, event)
 			// Plugins ship skills, so any registry change can change the catalog.
 			desktopApp.Event.Emit(skills.Changed, skills.ChangedEvent{Operation: "plugins"})
+		}
+		if event.PluginID == "" || event.PluginID == plugins.Browser {
+			select {
+			case browserPluginSyncCh <- struct{}{}:
+			default:
+			}
 		}
 	})
 	// A plugin tool called over MCP runs in the webview, where plugins live.
@@ -271,14 +295,81 @@ func runDesktop() error {
 	}
 	dhivehiMgr.SetCompleter(desktop.NewDhivehiCompleter(runner))
 	loopback.SetDhivehi(dhivehiMgr)
+	cefBackend := cef.NewBackend(cef.BackendOptions{})
+	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
+	browserSyncDone := make(chan struct{})
+	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
+		AppDataDir: dir,
+		Backend:    cefBackend,
+		CDP: browser.NewCDPBridge(func(tabID string) (string, error) {
+			return cefBackend.DevToolsEndpoint(context.Background(), tabID)
+		}),
+		ParentWindowHandleProvider: func() uintptr {
+			if window == nil {
+				return 0
+			}
+			return uintptr(window.NativeWindow())
+		},
+		OnChanged: func(event browser.ChangedEvent) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(browser.ChangedEventName, event)
+				desktop.EmitBrowserChangedEvents(browserService, event, func(name string, payload any) {
+					desktopApp.Event.Emit(name, payload)
+				})
+			}
+		},
+		OnEngineProgress: func(progress browser.EngineProgress) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(browser.EngineProgressEventName, progress)
+				desktopApp.Event.Emit(desktop.BrowserProgressEvent, desktop.MapBrowserEngineProgress(progress))
+			}
+		},
+		OnFindResult: func(tabID string, result browser.FindResult) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(desktop.BrowserFindResultEvent, desktop.BrowserFindResult{
+					TabID:              tabID,
+					ActiveMatchOrdinal: result.ActiveMatch,
+					Matches:            result.Count,
+					FinalUpdate:        result.Final,
+				})
+			}
+		},
+	}); bmErr != nil {
+		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
+		close(browserSyncDone)
+	} else {
+		browserManager = bm
+		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
+			slog.Warn("could not block MCP loopback origin in browser URL policy", "error", err)
+		}
+		_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
+		loopback.SetBrowser(browserManager)
+		go func(mgr *browser.Manager) {
+			defer close(browserSyncDone)
+			for {
+				select {
+				case <-browserSyncCtx.Done():
+					return
+				case <-browserPluginSyncCh:
+					_ = mgr.SetPluginEnabled(browserSyncCtx, pluginManager.IsEnabled(plugins.Browser))
+				}
+			}
+		}(bm)
+	}
+	browserService = desktop.NewBrowserService(coreGate, browserManager)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
 	watchDone := make(chan struct{})
 	closeWorkspace := sync.OnceFunc(func() {
 		updates.Close()
+		stopBrowserSync()
+		<-browserSyncDone
 		stopWatching()
 		<-watchDone
+		if browserManager != nil {
+			_ = browserManager.Close()
+		}
 		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
@@ -371,6 +462,7 @@ func runDesktop() error {
 			application.NewService(desktop.NewUpdateService(coreGate, domain, func() { desktopApp.Quit() })),
 			application.NewService(exportService),
 			application.NewService(presentationService),
+			application.NewService(browserService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),

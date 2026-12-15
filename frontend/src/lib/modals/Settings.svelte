@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import {
-    ChevronLeft, CircleArrowUp, Film, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
+    ChevronLeft, CircleArrowUp, Film, Globe, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
     Sparkles, Sun, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -13,6 +13,8 @@
   import { encodeMediaPath } from '../media'
   import { hooks } from '../plugins/core.svelte'
   import { plugins } from '../plugins/runtime.svelte'
+  import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
+  import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
@@ -26,15 +28,20 @@
     { id: 'skills', label: 'Skills', icon: Sparkles },
     { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   ] as const
-  type Section = (typeof coreSections)[number]['id'] | 'plugins'
+  type Section = (typeof coreSections)[number]['id'] | 'browser' | 'plugins'
+
+  let { initialSection }: { initialSection?: Section } = $props()
 
   // Enabled plugins with settings of their own: declared fields, or pages they draw themselves.
+  // Browser has its own top-level section in Settings, so exclude it from the Plugins list here.
   const pluginsWithSettings = $derived(plugins.list.filter(plugin => plugin.enabled && !plugin.error &&
+    plugin.id !== BROWSER_PLUGIN &&
     (!!plugin.settingsSchema?.length || plugins.settingsTabs.some(tab => tab.pluginId === plugin.id))))
   // Edzet's own sections always come first; Plugins shows only while a plugin has settings.
   const sections = $derived<readonly { id: Section; label: string; icon: typeof Palette }[]>([
     ...coreSections,
     ...(pluginsWithSettings.length ? [{ id: 'plugins' as const, label: 'Plugins', icon: Puzzle }] : []),
+    ...(browserFeature.enabled ? [{ id: 'browser' as const, label: 'Browser', icon: Globe }] : []),
   ])
   let pluginChoice = $state('')
   const settingsPlugin = $derived(pluginsWithSettings.find(plugin => plugin.id === pluginChoice) ?? pluginsWithSettings[0])
@@ -75,17 +82,31 @@
     if (focus) tabButtons[next]?.focus()
   }
 
-  // A deep link from Setup opens one plugin's page; its host then shows the tab it names.
+  // A deep link from Setup or Browser commands opens the requested section.
+  $effect(() => {
+    if (!initialSection) return
+    if (initialSection === 'browser' && !browserFeature.enabled) return
+    if (initialSection === 'plugins' && !pluginsWithSettings.length) return
+    section = initialSection
+  })
+
   $effect(() => {
     const request = plugins.settingsRequest
-    if (!request || !pluginsWithSettings.some(plugin => plugin.id === request.pluginId)) return
+    if (!request) return
+    if (request.pluginId === BROWSER_PLUGIN && browserFeature.enabled) {
+      section = 'browser'
+      plugins.settingsRequest = null
+      return
+    }
+    if (!pluginsWithSettings.some(plugin => plugin.id === request.pluginId)) return
     pluginChoice = request.pluginId
     section = 'plugins'
   })
 
-  // The last plugin with settings being turned off leaves the Plugins section.
+  // Disabling the Browser plugin or the last plugin with settings leaves its section.
   $effect(() => {
     if (section === 'plugins' && !pluginsWithSettings.length) section = 'appearance'
+    if (section === 'browser' && !browserFeature.enabled) section = 'appearance'
   })
 
   function navKey(event: KeyboardEvent) {
@@ -636,6 +657,11 @@
             <div class="plugin-settings-slot"><PluginSettingsHost plugin={settingsPlugin} /></div>
           {/key}
         {/if}
+      </section>
+    {:else if section === 'browser'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Browser')}
+        <BrowserSettings />
       </section>
     {:else if section === 'updates'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
