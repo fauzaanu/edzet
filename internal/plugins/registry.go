@@ -44,7 +44,7 @@ const SlideDesign = "slide-design"
 var enabledByDefault = map[string]bool{
 	HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
 	"workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
-	"openrouter": true,
+	"openrouter": true, "openrouter-voice": true, "whisper-voice": true,
 }
 
 const (

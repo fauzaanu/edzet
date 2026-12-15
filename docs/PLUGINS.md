@@ -24,9 +24,9 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (13)
+## Bundled plugins (15)
 
-Edzet ships **13 bundled plugins**. **8 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill) and one adds the OpenRouter AI provider; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **15 bundled plugins**. **10 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill), one adds the OpenRouter AI provider, one adds OpenRouter Voice cloud dictation and one adds offline Whisper Voice dictation; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
@@ -38,15 +38,20 @@ Edzet ships **13 bundled plugins**. **8 are enabled by default**: 7 own the 7 de
 | Workspace Organizer | `workspace-organizer` | Enabled | The `workspace-organizer` Agent Skill. |
 | Writing Assistant | `writing-assistant` | Enabled | The `writing-assistant` Agent Skill. |
 | OpenRouter | `openrouter` | Enabled | The OpenRouter AI provider for chat, inline actions and images, with its model list, quota and settings page (API key in secure storage, base URL, optional site URL and app title, Test and Refresh models). Turning it off removes the provider and keeps the saved key. |
+| OpenRouter Voice | `openrouter-voice` | Enabled | Cloud speech-to-text through OpenRouter's audio-capable multimodal LLMs (default `google/gemini-3.8-flash`, supporting Dhivehi in Thaana script and multilingual speech) and dedicated speech-to-text models via `api.voice.registerProvider`, with its own isolated Keychain API key, global-only HTTPS base URL, and settings page. Zero network calls happen at startup; audio is sent only while dictating with OpenRouter Voice selected. |
+| Whisper Voice | `whisper-voice` | Enabled | Offline speech-to-text powered by OpenAI Whisper ONNX models (`tiny`, `tiny.en`, `base`, `small`) running locally in WebAssembly via `api.voice.registerProvider`, plus its own settings page for model and language management. Turning it off removes the provider and hides host dictation controls when no other voice provider is enabled. |
 | Reading Time & Stats | `reading-stats` | Opt-in | A status item that replaces Edzet's own counts (`replacesCoreSlot: 'document-stats'`), a Stats panel, `/stats` and `/reading-time`, and the `reading_stats` AI tool. |
 | Callouts & Admonitions | `callouts` | Opt-in | Callout cards for `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]` blockquotes on the canvas, in chat, in the HTML view and in HTML and PDF exports, plus `/callout`, `/tip` and `/warning`. |
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and the `generate_toc` AI tool. |
 | Editorial Theme | `editorial-theme` | Opt-in | A theme pack: a serif reading style for the canvas and matching publication CSS at the theme priority (`html:css`, priority 5). |
 | Read Aloud | `read-aloud` | Opt-in | Reads the open document or the selection aloud with Kokoro-82M v1.0, running on this computer in WebAssembly: a status item, a player panel (voice, speed, play, pause, stop, previous and next sentence), the `Read Document`, `Read Selection`, `Pause / Resume` and `Stop Read Aloud` commands, a mark on the sentence being read and its own settings page. Kokoro v1.0 reads English; Dhivehi (Thaana) is skipped with a notice. |
 
-### Read Aloud downloads its engine
+### Read Aloud and Whisper Voice download their engines on demand
 
-Read Aloud ships no model. The first read asks, then downloads the 8-bit Kokoro-82M v1.0 ONNX model, ONNX Runtime Web (one thread, so no `SharedArrayBuffer`), an English phonemizer and the chosen voice, about 104 MB, with `api.net.downloadToData` inside `api.jobs.run`. Every file is pinned to an exact upstream version by SHA-256, lands in `<appData>/plugins-data/read-aloud/` (`api.data`, global scope) and is checked again before it is used. After that, reading works offline. The settings page shows what is installed and can download, verify or delete it. Synthesis runs in a web worker of the Edzet webview, not an OS process, and playback uses the Web Audio API.
+Neither Read Aloud nor Whisper Voice bundles model weights.
+
+- **Read Aloud** asks before its first read, then downloads the 8-bit Kokoro-82M v1.0 ONNX model, ONNX Runtime Web (one thread, so no `SharedArrayBuffer`), an English phonemizer and the chosen voice, about 104 MB, with `api.net.downloadToData` inside `api.jobs.run`. Every file is pinned to an exact upstream version by SHA-256, lands in `<appData>/plugins-data/read-aloud/` (`api.data`, global scope) and is checked again before it is used. After that, reading works offline. The settings page shows what is installed and can download, verify or delete it. Synthesis runs in a web worker of the Edzet webview, not an OS process, and playback uses the Web Audio API.
+- **Whisper Voice** asks before its first dictation, then downloads ONNX Runtime Web (single-threaded WASM SIMD, no `SharedArrayBuffer`), the shared tokenizer and the chosen quantized Whisper ONNX encoder and merged decoder (about 58 MB for `tiny`, with `tiny.en`, `base` and `small` also selectable) via `api.net.downloadToData` inside `api.jobs.run`. Every file is pinned by commit SHA and SHA-256 in `<appData>/plugins-data/whisper-voice/` (`api.data`, global scope) and re-verified before loading into an isolated web worker. Standard Whisper models cover 99 languages (not Dhivehi `dv`); use the bundled **OpenRouter Voice** (`openrouter-voice`) plugin (e.g. `google/gemini-3.8-flash`) or third-party `voice:provider` plugins for Dhivehi (Thaana) or cloud ASR engines.
 
 ---
 
@@ -125,7 +130,7 @@ Assets are served from `/edzet-plugins/<id>/`. Manifests named `fusedocs-plugin.
 
 ---
 
-## Permissions (13)
+## Permissions (14)
 
 Every call checks that the plugin is still loaded and that its manifest declares the permission. Go checks `storage`, `network` and `workspace:read` again on every request, by the plugin's session.
 
@@ -140,12 +145,13 @@ Every call checks that the plugin is still loaded and that its manifest declares
 | `ai:tools` | `ai.registerTool`, `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction` |
 | `ai:hooks` | Registering any `ai:*` hook |
 | `ai:provider` | `ai.registerProvider`: an AI provider in the model picker, which receives the prompts, documents and attachments of every run the writer starts with it |
+| `voice:provider` | `voice.registerProvider`: a voice input provider, which receives microphone audio only while you are actively dictating with it selected |
 | `ui:css` | `ui.injectCSS`, manifest `styles`, theme tokens |
 | `ui:chrome` | `ui.register*` (masthead buttons, panels, document views, workspace tabs, pages, settings tabs, selection actions, export formats, status items, context menu items, sidebar badges), `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.registerBlockRenderer`, `registerBlockProcessor`, `registerHoverProvider`, `registerGutterProvider`, `registerFoldProvider`, `registerInlineWidget`; `io.*`; `search.registerProvider` |
 | `storage` | `storage.*`, `settings.*`, `secrets.*`, `data.*` |
 | `network` | `net.request`, `net.stream`, `net.connectWebSocket`, `net.downloadToData` (also needs `storage`), `oauth.authorize` |
 
-`api.jobs` and non-AI hooks need no permission. `context.insert` in a slash command and `context.replace` in a selection action need none either, since the user invoked them.
+`api.jobs`, `api.voice.getState()` and non-AI hooks need no permission. `context.insert` in a slash command and `context.replace` in a selection action need none either, since the user invoked them.
 
 ---
 
@@ -172,6 +178,9 @@ Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDo
   - `injectCSS(css, { scope? })`: `scope: true` limits the rules to what the plugin renders, a selector limits them to that selector. CSS is cleaned, and a stylesheet that restyles Edzet's own chrome is dropped.
 - **`api.ai`**: `registerTool` (exposed through MCP as `edzet_plugin_<id>__<name>`, in hybrid and full mode, with progress), `registerInlineAction`, `registerChatCommand`, `registerContextProvider`, `registerMessageAction`. All of these run only when the user or the model calls them. A plugin cannot start a chat or inline run.
   - `registerProvider(definition)` (`ai:provider`, plus `network` for a remote service; 4 per plugin) adds an AI provider: `id`, `name`, `description`, `icon` or `iconSvg` (`monochrome`), `settingsTab`, `defaultModel`, `status()`, `listModels()`, optional `quota()`, `run(request, ctx)` and optional `generateImage(request, ctx)`. Edzet builds the request (system prompt, prompt, history, attachments, the run's tools) and the plugin streams the answer with `ctx.emitText` and `ctx.emitThinking`, calls Edzet tools with `ctx.callTool` under the run's own grant, calls `ctx.heartbeat()` during long waits and stops on `ctx.signal`. Its harness id is `p.<plugin-id>.<provider-id>`; `openrouter` is reserved for the bundled plugin, which is a working example.
+- **`api.voice`**:
+  - `registerProvider(definition)` (`voice:provider`, plus `network` for remote APIs/downloads and `storage` for keys/models; up to 4 per plugin) adds a speech-to-text provider to Edzet dictation: `id`, `name`, `description`, `icon` or `iconSvg` (`monochrome`), `settingsTab`, `local` (`Offline` tag), `defaultModel`, `languages`, `status()`, optional `listModels()`, optional `prepare(ctx)`, and `transcribe(audio, options, ctx)` and/or streaming `startSession(options, ctx)`. Edzet's host owns microphone capture, 16 kHz mono PCM resampling, lazy 16-bit WAV encoding (`audio.toWav()`), dictation UI (`Mod+Shift+M`), and target text insertion across Docs, Chat, Inline Action Slip, Slides and Sheets.
+  - `getState()` (no permission) returns read-only `{ active, phase, providerKey }`.
 - **`api.io`**: `registerImporter`, `registerPublisher`.
 - **`api.storage`**: one JSON object per scope: `get`, `set`, `patch`, `delete`, `reset`, with `{ scope: 'global' | 'vault' }`.
 - **`api.settings`**: `get`, `getAll`, `set`, `onChange`: the `settingsSchema` values with defaults filled in.
@@ -186,7 +195,7 @@ Install `@edzet/plugin-types` (`packages/plugin-types/`) for TypeScript and JSDo
 
 ---
 
-## Hooks (39)
+## Hooks (44)
 
 Lower priority runs first; the default is `10`, and equal priorities run in registration order. A name Edzet does not fire logs a warning and still works between plugins.
 
@@ -215,8 +224,12 @@ Lower priority runs first; the default is `10`, and equal priorities run in regi
 | `media:beforeImport` | Filter | `{ filename, data }`. |
 | `media:afterImport` | Action | `{ filename, path }`. |
 | `theme:change` | Action | `{ mode, themeId }`. |
-| `ai:prompt`, `ai:response` | Filter | Need `ai:hooks`. |
+| `ai:prompt`, `ai:response`, `ai:reviewWarnings` | Filter | Need `ai:hooks`. |
 | `ai:runStart`, `ai:toolCall`, `ai:chatResponse`, `ai:runEnd` | Action | Need `ai:hooks`. |
+| `voice:start` | Action | `{ providerKey, pluginId, providerId, model, language, target }` when dictation starts. |
+| `voice:stop` | Action | `{ providerKey, pluginId, providerId, durationMs, reason }` when recording stops (`user`, `silence`, `maxDuration`, `cancel`, `error`). |
+| `voice:beforeInsert` | Filter | `{ text, language, providerKey, pluginId, providerId, target }`. Return transformed text/payload, or `false` / `null` / `{ cancel: true }` to suppress insertion. |
+| `voice:transcript` | Action | `{ text, language, providerKey, pluginId, providerId, target, inserted }` after transcription and insertion attempt. |
 
 ### `html:css` priority bands
 
