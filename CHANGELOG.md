@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- **Built-in Browser plugin (`browser`, Issue #120 / PR #124):**
+  - Added an enabled-by-default `browser` plugin backed by an on-demand native Chromium (CEF 156) runtime installer (`<appData>/browser-runtime/`) with SHA-256 verification, `os.Root`-confined extraction, and a zero-link dynamic C-API bridge so the base installer stays lean.
+  - Added persistent and incognito browser profiles, a Browser workspace tab and resizable side pane, hardened URL policies, a pure-Go CDP controller with human/AI turn-taking (`TakeControl` / `HandBack`), and 11 plugin-gated `edzet_browser_*` MCP tools (16 bundled plugins total, 11 enabled by default).
+- **Document Edit History & unified Undo/Redo (Issue #123 / PR #126):**
+  - Added automatic AI turn checkpoints (`ai_before` / `ai_after`), external MCP / disk-resync safety snapshots, coalesced automatic human edit checkpoints (`auto_human`), SHA-256 content deduplication, and bounded retention across Docs, Slides, and Sheets.
+  - Replaced fragmented Docs undo with unified `DocHistory` undo/redo (`Cmd/Ctrl+Z`, `Cmd+Shift+Z`/`Ctrl+Y`), added Slides and Sheets history parity, upgraded the History popover with paired AI Turn cards (`All` / `AI` / `Manual`), added mode-aware `SnapshotPreview` and diffs across Docs/Slides/Sheets, and added inline Chat turn checkpoint chips (`View changes` / `Revert`).
+- **Voice Input API & built-in Voice plugins (Issue #117 / PR #122):**
+  - Added Plugin 3.0 voice provider support (`voice:provider` permission, `api.voice.registerProvider`, lifecycle hooks), host microphone capture, and dictation UI (`Status`, `VoicePicker`, `VoiceBar`, `BottomChat`, `InlineSlip`, `CommandPalette`, `Mod+Shift+M`).
+  - Added two bundled default-enabled voice provider plugins: offline `whisper-voice` (in-worker WASM ONNX with on-demand SHA-256-verified weights) and cloud `openrouter-voice` (any OpenRouter audio-input or STT model using an OS Keychain API key).
+- **Sheet-to-Document Mail Merge (Issue #119 / PR #121):**
+  - Added Dialect-2 `{{field}}` dynamic merge fields with Go/TypeScript golden parity, Go-side spreadsheet cell formatting, batch export (`combined`, `zip`, `folder` across HTML, PDF, and DOCX), the `MailMerge` modal, inline **Make Dynamic Field** and `{{` autocomplete in the editor, and 4 MCP tools (`edzet_convert_to_merge_fields`, `edzet_inspect_merge_fields`, `edzet_configure_merge`, `edzet_export_mail_merge`).
+- **Dhivehi language tools & desktop polish (Issues #113, #114, #116):**
+  - Added Thaana spell checking, orthography linting, an upgraded 38.7k offline Radheef dictionary (with `Option`/`Alt` hover lookup), on-demand AI word explain and language review, prompt-first Connect via MCP setup, and desktop UI/popover/composer polish.
+
+**Upgrading:** this build upgrades the workspace database from schema 13 to schema 14 (migration `013_revision_metadata.sql`: revision metadata, AI turn attribution, content hashes, and indexes). Older builds cannot open the database afterwards, so back up the Edzet app data folder first if you may need to go back.
+
 ## 0.3.2
 
 - Presentations Design System v2 (Issue #110):
