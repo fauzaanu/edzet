@@ -85,6 +85,16 @@ static int edzet_linux_is_initialized(void) {
     return atomic_load(&g_linux_initialized);
 }
 
+static void edzet_linux_enter_modal(void) {
+    atomic_fetch_add(&g_linux_modal_depth, 1);
+}
+
+static void edzet_linux_leave_modal(void) {
+    if (atomic_fetch_sub(&g_linux_modal_depth, 1) <= 1) {
+        atomic_store(&g_linux_modal_depth, 0);
+    }
+}
+
 static void edzet_linux_unload_runtime(uintptr_t handle) {
     if (handle == 0) return;
     edzet_linux_rt_t *rt = (edzet_linux_rt_t *)handle;
@@ -244,7 +254,7 @@ func AppProtocolHookInstalled() bool { return false }
 // EnterModalLoop increments the modal-loop nesting guard.
 func EnterModalLoop() {
 	linuxModalDepth.Add(1)
-	C.atomic_fetch_add(&C.g_linux_modal_depth, 1)
+	C.edzet_linux_enter_modal()
 }
 
 // LeaveModalLoop decrements the modal-loop nesting guard.
@@ -252,9 +262,7 @@ func LeaveModalLoop() {
 	if linuxModalDepth.Add(-1) < 0 {
 		linuxModalDepth.Store(0)
 	}
-	if C.atomic_fetch_sub(&C.g_linux_modal_depth, 1) <= 1 {
-		C.atomic_store(&C.g_linux_modal_depth, 0)
-	}
+	C.edzet_linux_leave_modal()
 }
 
 // ModalLoopDepth returns the current modal-loop nesting depth.

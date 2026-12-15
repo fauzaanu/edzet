@@ -1021,7 +1021,7 @@ func (x *runtimeExtractor) addEntry(ctx context.Context, rawName string, mode os
 				return err
 			}
 		}
-		return x.root.Symlink(linkTarget, name)
+		return x.root.Symlink(filepath.FromSlash(linkTarget), name)
 	}
 	if !mode.IsRegular() {
 		return NewError(model.ErrValidation, fmt.Sprintf("runtime archive contains unsupported special file: %q", rawName))
