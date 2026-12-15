@@ -140,11 +140,13 @@ test('undo and redo whole edits and merge quick typing', () => {
   assert.equal(editor.canRedo, true)
   editor.duplicate(0)
   assert.equal(editor.canRedo, false)
-  // The editor's own save does not reload; an outside change does.
+  // The editor's own save does not reload; an outside change does and clears undo history.
   editor.load('d1', saved.at(-1))
   assert.equal(editor.canUndo, true)
   editor.load('d1', golden)
   assert.equal(editor.deck.slides.length, 3)
+  assert.equal(editor.canUndo, false)
+  assert.equal(editor.canRedo, false)
   editor.load('d2', golden)
   assert.equal(editor.canUndo, false)
   assert.equal(editor.current, 0)

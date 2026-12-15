@@ -9,7 +9,7 @@
   import { workspace } from '../api/workspace'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
-  import { editor as documentEditor } from '../stores/editor.svelte'
+  import { editor as documentEditor, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
   import { readSelection, type TextSelection } from './selection'
   import { detectBlockDirection, normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
@@ -58,7 +58,7 @@
     layout?: unknown
     direction?: DocumentDirection
     onoutline?: (headings: OutlineHeading[]) => void
-    oninput: (value: string) => void
+    oninput: (value: string, meta?: DocEditMeta) => void
     label?: string
     disabled?: boolean
   } = $props()
@@ -241,9 +241,62 @@
     if (disabled && editing && !composing) untrack(endEdit)
   })
 
+  let handledRestoreSeq = documentEditor.lastRestore?.seq ?? 0
+  let lastCanvasCaret: { start: number; end: number } | null = null
+
+  function rememberCanvasCaret() {
+    if (editing && canvas?.isConnected) {
+      lastCanvasCaret = { start: canvas.selectionStart, end: canvas.selectionEnd }
+    }
+  }
+
+  onMount(() => documentEditor.attachCaretReader(() => {
+    if (editing && canvas?.isConnected && !composing) {
+      const local = readSelection(canvas)
+      return {
+        activeBlock: editing.start,
+        caretStart: editing.start + local.start,
+        caretEnd: editing.start + local.end,
+      }
+    }
+    if (editing) {
+      return { activeBlock: editing.start, caretStart: editing.start, caretEnd: editing.start }
+    }
+    if (lastSelection && lastSelection.body === body) {
+      return { activeBlock: lastSelection.start, caretStart: lastSelection.start, caretEnd: lastSelection.end }
+    }
+    return null
+  }))
+
+  async function restoreEditorFocus(restore: RestoreCaret) {
+    if (slip && !slipBusy) dropSlip()
+    closeSuggester()
+    dismissHover()
+    await tick()
+    if (restore.caretStart != null) {
+      const start = Math.max(0, Math.min(restore.caretStart, body.length))
+      const end = Math.max(start, Math.min(restore.caretEnd ?? start, body.length))
+      await editAt(start, end)
+    } else if (restore.activeBlock != null) {
+      await focusBlock(Math.max(0, Math.min(restore.activeBlock, body.length)))
+    } else {
+      endEdit()
+    }
+  }
+
   $effect(() => {
     const next = value
+    const restore = documentEditor.lastRestore
     untrack(() => {
+      if (restore && restore.seq !== handledRestoreSeq) {
+        handledRestoreSeq = restore.seq
+        if (next !== documentText) {
+          moveDecorations(documentText, next)
+          documentText = next
+        }
+        void restoreEditorFocus(restore)
+        return
+      }
       if (next === documentText) return
       presence.reloaded(documentId, documentText, next)
       moveDecorations(documentText, next)
@@ -296,10 +349,10 @@
     return focusBlock(first.start)
   }
 
-  function updateDocument(text: string) {
+  function updateDocument(text: string, meta?: DocEditMeta) {
     moveDecorations(documentText, text)
     documentText = text
-    oninput(text)
+    oninput(text, meta)
   }
 
   // Plugin and Dhivehi decorations keep to their words across every edit, until
@@ -316,13 +369,13 @@
     if (replaced !== null) pluginReplace(block.start, block.end, replaced)
   }
 
-  function acceptInput(text: string) {
+  function acceptInput(text: string, meta?: DocEditMeta) {
     if (!editing) return
     const padding = text ? editing.padding : undefined
     const start = editing.start + (padding?.before.length ?? 0)
     const next = prefix + (padding?.before ?? '') + text + (padding?.after ?? '') + suffix
     if (text || !editing.padding) editing = { start, end: start + text.length }
-    updateDocument(next)
+    updateDocument(next, meta)
   }
 
   function startEmptyBlock(offset = body.length) {
@@ -344,7 +397,6 @@
     dismissHover()
     unfoldAround(block.start)
     anchor = null
-    undo = null
     if (rich && !block.padding) {
       // The attribute line stays out of the textarea; Format edits it.
       const cut = attributeLength(body.slice(block.start, block.end))
@@ -362,6 +414,7 @@
     if (editing === block && canvas?.isConnected) {
       canvas.focus({ preventScroll: true })
       canvas.setSelectionRange(start, end, direction)
+      lastCanvasCaret = { start, end }
       revealCaret()
     }
     movingFocus = false
@@ -523,6 +576,29 @@
       () => ({ styles: { [name]: { ...(created && { basedOn }), ...props } } }))
   }
 
+  function handleUndoRedoKey(event: KeyboardEvent, fromCanvas: boolean): boolean {
+    if (event.defaultPrevented || event.isComposing || composing || event.keyCode === 229 ||
+        !(event.metaKey || event.ctrlKey) || event.altKey) return false
+    const key = event.key.toLowerCase()
+    const isUndo = key === 'z' && !event.shiftKey
+    const isRedo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)
+    if (!isUndo && !isRedo) return false
+    if (!fromCanvas) {
+      if (!writingBody?.offsetParent) return false
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('dialog, [popover], .inline-slip, .bottom-chat')) return false
+      const inDocField = target === canvas || !!target?.closest('[data-doc-title], .writing-table')
+      const inOtherField = !!target?.closest('input:not([type=checkbox], [type=color]), textarea, [contenteditable]')
+      if (inOtherField && !inDocField) return false
+    }
+    event.preventDefault()
+    if (!disabled && !slipBusy) {
+      if (isRedo) documentEditor.redo()
+      else documentEditor.undo()
+    }
+    return true
+  }
+
   function documentShortcut(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || composing || !(event.metaKey || event.ctrlKey) || event.altKey ||
         !writingBody?.offsetParent) return
@@ -533,10 +609,7 @@
       event.preventDefault()
       openFormat(editing ? undefined : Number(target.closest<HTMLElement>('[data-block-start]')?.dataset.blockStart ?? lastSelection?.start))
     } else if (key === 'z' || key === 'y') {
-      // Other text fields keep their own undo.
-      if (target && target !== canvas && target.closest('input:not([type=checkbox], [type=color]), textarea, [contenteditable]')) return
-      const redo = key === 'y' || event.shiftKey
-      if (redo ? documentEditor.redoChange() : documentEditor.undoChange()) event.preventDefault()
+      handleUndoRedoKey(event, false)
     }
   }
 
@@ -654,7 +727,7 @@
     anchor = null
     selectionTop = null
     editing = null
-    undo = null
+    lastCanvasCaret = null
   }
 
   async function exitBlock() {
@@ -730,7 +803,6 @@
     }
     return false
   }
-  let undo: { before: string; after: string; selection: TextSelection } | null = null
   let replacing = false
 
   function input(event: Event) {
@@ -740,9 +812,27 @@
       composingValue = canvas.value
       return
     }
-    undo = null
     literalSlash = null
-    acceptInput(canvas.value)
+    const blockStart = editing?.start ?? 0
+    const beforeCaret = lastCanvasCaret
+    const afterStart = canvas.selectionStart
+    const afterEnd = canvas.selectionEnd
+    const isDiscrete = inputType === 'insertFromPaste' || inputType === 'insertFromDrop'
+    const isLineBreak = inputType === 'insertLineBreak' || inputType === 'insertParagraph'
+    const key = isDiscrete ? ''
+      : inputType?.startsWith('delete') ? `typing:delete:${editSession}`
+      : inputType?.startsWith('insert') ? `typing:insert:${editSession}`
+      : ''
+    acceptInput(canvas.value, {
+      key,
+      boundary: isLineBreak,
+      activeBlock: editing?.start ?? null,
+      beforeCaretStart: beforeCaret ? blockStart + beforeCaret.start : blockStart + afterStart,
+      beforeCaretEnd: beforeCaret ? blockStart + beforeCaret.end : blockStart + afterEnd,
+      caretStart: blockStart + afterStart,
+      caretEnd: blockStart + afterEnd,
+    })
+    lastCanvasCaret = { start: afterStart, end: afterEnd }
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     else if (inputType?.startsWith('insert')) applyInputRule()
     refreshSuggester()
@@ -852,6 +942,7 @@
   // A slash opens the actions on an empty line only. Mid-sentence, and while
   // an IME is composing, it is an ordinary character.
   function beforeInput(event: InputEvent) {
+    rememberCanvasCaret()
     if (event.isComposing || composing || event.inputType !== 'insertText' || event.data !== '/' || !editing) return
     const { selectionStart: start, selectionEnd: end } = canvas
     if (!slashOpensActions(canvas.value, start, end, false)) return
@@ -863,20 +954,12 @@
     openFromCanvas(true)
   }
 
-  async function undoFallback() {
-    if (!undo) return
-    const { before, selection } = undo
-    undo = null
-    acceptInput(before)
-    await tick()
-    canvas.setSelectionRange(selection.start, selection.end, selection.direction)
-    queuePosition()
-  }
-
   function keydown(event: KeyboardEvent) {
+    rememberCanvasCaret()
     if (event.isComposing || composing) return
     if (suggesterKey(event)) return
     if (shouldDismissHoverOnKeydown(event)) dismissHover()
+    if (handleUndoRedoKey(event, true)) return
     // Plugin keymaps come before Edzet's block keys, never during IME
     // composition or while editing is paused, and never for Edzet's own chords.
     if (plugins.keymaps.length && !disabled && plugins.runKeymaps(event, {
@@ -909,11 +992,6 @@
     // The window handler opens the inline actions.
     if (event.altKey || isActionsShortcut(event)) return
     const key = event.key.toLowerCase()
-    if (key === 'z' && !event.shiftKey && undo && canvas.value === undo.after) {
-      event.preventDefault()
-      void undoFallback()
-      return
-    }
     const format = shortcuts[(event.shiftKey ? 'shift+' : '') + key]
     if (format) {
       event.preventDefault()
@@ -929,19 +1007,23 @@
 
   function replaceText(edit: ReturnType<typeof formatSelection>) {
     const selection = readSelection(canvas)
-    const before = canvas.value
-    undo = null
+    const blockStart = editing?.start ?? 0
     canvas.focus({ preventScroll: true })
-    canvas.setSelectionRange(edit.start, edit.end)
     replacing = true
-    const inserted = edit.text ? document.execCommand('insertText', false, edit.text) : document.execCommand('delete')
+    canvas.setRangeText(edit.text, edit.start, edit.end, 'end')
     replacing = false
-    if (!inserted) {
-      canvas.setRangeText(edit.text, edit.start, edit.end, 'end')
-      undo = { before, after: canvas.value, selection }
-    }
-    acceptInput(canvas.value)
-    canvas.setSelectionRange(edit.start + edit.from, edit.start + edit.to, selection.direction)
+    const nextStart = edit.start + edit.from
+    const nextEnd = edit.start + edit.to
+    acceptInput(canvas.value, {
+      key: '',
+      activeBlock: editing?.start ?? null,
+      beforeCaretStart: blockStart + selection.start,
+      beforeCaretEnd: blockStart + selection.end,
+      caretStart: blockStart + nextStart,
+      caretEnd: blockStart + nextEnd,
+    })
+    canvas.setSelectionRange(nextStart, nextEnd, selection.direction)
+    lastCanvasCaret = { start: nextStart, end: nextEnd }
     queuePosition()
   }
 
@@ -1321,15 +1403,11 @@
     openSlip({ kind: 'paragraph', start: block.start + scope.start, end: block.start + scope.end, caret: block.end }, instruction)
   }
 
-  /** Inserts text at the caret through the native editing path so Undo keeps working. */
+  /** Inserts text at the caret as one discrete undo step. */
   function insertAtCaret(text: string) {
     if (composing || canvas.matches(':disabled')) return
-    canvas.focus({ preventScroll: true })
-    if (!document.execCommand('insertText', false, text)) {
-      const { start, end } = readSelection(canvas)
-      canvas.setRangeText(text, start, end, 'end')
-      acceptInput(canvas.value)
-    }
+    const { start, end } = readSelection(canvas)
+    replaceText({ start, end, text, from: text.length, to: text.length })
   }
 
   function canvasMenu(event: MouseEvent) {
@@ -1344,10 +1422,7 @@
       { label: 'Cut', icon: Scissors, shortcut: command + 'X', disabled: !selected || !editable, run: async () => {
         await navigator.clipboard.writeText(selection.text)
         restore()
-        if (!document.execCommand('delete')) {
-          canvas.setRangeText('', selection.start, selection.end, 'end')
-          acceptInput(canvas.value)
-        }
+        replaceText({ start: selection.start, end: selection.end, text: '', from: 0, to: 0 })
       } },
       { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !selected, run: () => navigator.clipboard.writeText(selection.text) },
       { label: 'Paste', icon: ClipboardPaste, shortcut: command + 'V', disabled: !editable, run: async () => {
@@ -2550,7 +2625,7 @@
   {#if tableEditing && editing}
     {#key editSession}
       <div class="writing-table" dir={activeBlockDirection}>
-        <TableEditor source={displayed} {disabled} onchange={acceptInput} onexit={() => void exitBlock()} />
+        <TableEditor source={displayed} {disabled} onchange={next => acceptInput(next, { key: '', activeBlock: editing?.start ?? null })} onexit={() => void exitBlock()} />
       </div>
     {/key}
   {:else}
@@ -2574,16 +2649,26 @@
       ondrop={dropFiles}
       onpaste={paste}
       onkeydown={keydown}
-      onselect={queuePosition}
+      onselect={() => { rememberCanvasCaret(); queuePosition() }}
       onscroll={queuePosition}
-      onfocus={queuePosition}
+      onfocus={() => { rememberCanvasCaret(); queuePosition() }}
       onblur={checkBlur}
-      onpointerup={queuePosition}
+      onpointerup={() => { rememberCanvasCaret(); queuePosition() }}
       oncontextmenu={canvasMenu}
-      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null; closeSuggester() }}
+      oncompositionstart={() => { rememberCanvasCaret(); composingValue = canvas.value; composing = true; anchor = null; closeSuggester() }}
       oncompositionend={() => {
         composing = false
-        acceptInput(canvas.value)
+        const blockStart = editing?.start ?? 0
+        const beforeCaret = lastCanvasCaret
+        acceptInput(canvas.value, {
+          key: '',
+          activeBlock: editing?.start ?? null,
+          beforeCaretStart: beforeCaret ? blockStart + beforeCaret.start : blockStart + canvas.selectionStart,
+          beforeCaretEnd: beforeCaret ? blockStart + beforeCaret.end : blockStart + canvas.selectionEnd,
+          caretStart: blockStart + canvas.selectionStart,
+          caretEnd: blockStart + canvas.selectionEnd,
+        })
+        lastCanvasCaret = { start: canvas.selectionStart, end: canvas.selectionEnd }
         void checkBlur()
       }}
     ></textarea>

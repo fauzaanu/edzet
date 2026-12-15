@@ -64,8 +64,10 @@ export class DeckEditor {
     }
     this.body = body
     this.documentId = documentId
+    // Clear undo history on document switch AND on external same-document reloads
+    // (AI edits, MCP edits, or version restores) so Cmd+Z never jumps over them.
+    this.history.clear()
     if (switched) {
-      this.history.clear()
       this.current = 0
       this.selected = null
       this.master = null
