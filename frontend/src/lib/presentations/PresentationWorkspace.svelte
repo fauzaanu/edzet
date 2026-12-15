@@ -1010,7 +1010,7 @@
         </div>
         {#if slip && documentEditor.draft}
           <div class="slip-host">
-            <InlineSlip documentId={doc.id} target={slip} body={documentEditor.draft.document.body} blocks={[]}
+            <InlineSlip documentId={doc.id} target={slip} body={documentEditor.draft.document.body} blocks={[]} allowMergeField={false}
               bind:review={slipReview} bind:busy={slipBusy} {onsetup}
               onclose={() => closeSlip()} onblock={() => undefined} onreopen={instruction => { closeSlip(); void openSlip(instruction) }} />
           </div>

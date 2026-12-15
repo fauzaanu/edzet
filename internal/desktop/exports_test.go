@@ -10,6 +10,7 @@ import (
 
 	"edzet/internal/app"
 	"edzet/internal/export"
+	"edzet/internal/mailmerge"
 	"edzet/internal/model"
 	"edzet/internal/store"
 )
@@ -203,5 +204,165 @@ func TestStyledAndCustomExports(t *testing.T) {
 	}
 	if _, err := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), nil).SaveCustomExport(t.Context(), "a.txt", ""); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("missing dialog: %v", err)
+	}
+}
+
+func TestDesktopMailMergeService(t *testing.T) {
+	ctx := t.Context()
+	appDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaultDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	workspace := app.NewWorkspace(db, nil)
+	opened, err := workspace.OpenFolder(ctx, vaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := workspace.CreateDocument(ctx, model.Document{
+		ProjectID: opened.Workspace.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Letter",
+		Body:      "Hello Ahmed, your balance is 500.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	csvPath := filepath.Join(appDir, "recipients.csv")
+	if err := os.WriteFile(csvPath, []byte("name,balance\nAhmed,500\nMariyam,750\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	badExtPath := filepath.Join(appDir, "notes.txt")
+	if err := os.WriteFile(badExtPath, []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	outZip := filepath.Join(appDir, "letters.zip")
+	outFolder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pickTarget := csvPath
+	var progress []MailMergeProgress
+
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, appDir), func(string, export.FormatInfo) (string, error) {
+		return outZip, nil
+	})
+	AttachExportWorkspace(service, workspace)
+	AttachExportMailMerge(service, func(string) (string, error) {
+		return outFolder, nil
+	}, func(string, []string) (string, error) {
+		return pickTarget, nil
+	}, func(p MailMergeProgress) {
+		progress = append(progress, p)
+	})
+
+	// Convert static text to merge fields + create spreadsheet.
+	conv, err := service.ConvertToMergeFields(ctx, app.ConvertToMergeFieldsRequest{
+		DocumentID: doc.ID,
+		Version:    doc.Version,
+		Conversions: []app.MergeFieldConversion{
+			{Match: "Ahmed", Field: "name", PreserveSample: true},
+			{Match: "500", Field: "balance", Format: "currency:MVR"},
+		},
+		CreateSpreadsheet: true,
+	})
+	if err != nil || conv.ConvertedCount != 2 || conv.SpreadsheetID == "" {
+		t.Fatalf("ConvertToMergeFields: %+v err=%v", conv, err)
+	}
+
+	// Pick external CSV source without leaking raw path.
+	picked, err := service.PickMailMergeSource(ctx)
+	if err != nil || picked.Cancelled || picked.Filename != "recipients.csv" || picked.DataBase64 == "" {
+		t.Fatalf("PickMailMergeSource: %+v err=%v", picked, err)
+	}
+	pickTarget = ""
+	if cancelled, err := service.PickMailMergeSource(ctx); err != nil || !cancelled.Cancelled {
+		t.Fatalf("PickMailMergeSource cancelled: %+v err=%v", cancelled, err)
+	}
+	pickTarget = badExtPath
+	if _, err := service.PickMailMergeSource(ctx); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected validation error for .txt file, got %v", err)
+	}
+
+	// Inspect & configure.
+	insp, err := service.InspectMailMerge(ctx, app.InspectMailMergeRequest{
+		DocumentID: doc.ID,
+		Source: &app.MailMergeSource{
+			Filename:   picked.Filename,
+			DataBase64: picked.DataBase64,
+		},
+	})
+	if err != nil || insp.RecordCount != 2 {
+		t.Fatalf("InspectMailMerge: %+v err=%v", insp, err)
+	}
+	if _, err := service.ConfigureMailMerge(ctx, app.ConfigureMailMergeRequest{
+		DocumentID: doc.ID,
+		Config: mailmerge.Config{
+			SourceKind:      mailmerge.SourceSpreadsheet,
+			SpreadsheetID:   conv.SpreadsheetID,
+			FilenamePattern: "{{name}}",
+			OutputMode:      mailmerge.OutputZIP,
+		},
+	}); err != nil {
+		t.Fatalf("ConfigureMailMerge: %v", err)
+	}
+
+	// Preview.
+	prev, err := service.PreviewMailMergeRecord(ctx, app.PreviewMailMergeRequest{
+		DocumentID: doc.ID,
+		Source: app.MailMergeSource{
+			Filename:   picked.Filename,
+			DataBase64: picked.DataBase64,
+		},
+		RecordIndex: 1,
+		Format:      model.ExportHTML,
+	})
+	if err != nil || !strings.Contains(prev.HTML, "Mariyam") || !strings.Contains(prev.HTML, "MVR 750.00") {
+		t.Fatalf("PreviewMailMergeRecord: %+v err=%v", prev, err)
+	}
+
+	// Export ZIP -> emits progress and remembers path for Open/Reveal.
+	zipRes, err := service.ExportMailMerge(ctx, app.MailMergeExportRequest{
+		DocumentID: doc.ID,
+		Format:     model.ExportHTML,
+		OutputMode: mailmerge.OutputZIP,
+		Source: app.MailMergeSource{
+			Filename:   picked.Filename,
+			DataBase64: picked.DataBase64,
+		},
+	})
+	if err != nil || zipRes.Path != outZip || len(progress) != 2 || progress[1].Done != 2 || progress[1].Total != 2 {
+		t.Fatalf("ExportMailMerge zip: %+v progress=%+v err=%v", zipRes, progress, err)
+	}
+	if err := service.checkExportedFile(outZip); err != nil {
+		t.Fatalf("exported zip not allowed for Open/Reveal: %v", err)
+	}
+
+	// Export Folder -> remembers each written file inside folder for Reveal/Open.
+	folderRes, err := service.ExportMailMerge(ctx, app.MailMergeExportRequest{
+		DocumentID: doc.ID,
+		Format:     model.ExportMarkdown,
+		OutputMode: mailmerge.OutputFolder,
+		Source: app.MailMergeSource{
+			Filename:   picked.Filename,
+			DataBase64: picked.DataBase64,
+		},
+	})
+	if err != nil || len(folderRes.Files) != 2 {
+		t.Fatalf("ExportMailMerge folder: %+v err=%v", folderRes, err)
+	}
+	if err := service.checkExportedFile(filepath.Join(outFolder, folderRes.Files[0])); err != nil {
+		t.Fatalf("folder output file not remembered for Open/Reveal: %v", err)
 	}
 }

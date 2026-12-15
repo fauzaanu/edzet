@@ -33,6 +33,7 @@ export {
 };
 
 export type {
+    PickedMailMergeFile,
     SafeModeStatus,
     SpreadsheetExport
 } from "./models.js";

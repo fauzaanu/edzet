@@ -1,0 +1,461 @@
+{
+  "blocks": [
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "arg": "މައުޟޫޢު",
+          "attrs": {
+            "sample": "ޗުއްޓީގެ ލިޔުން"
+          },
+          "field": "merge",
+          "kind": "field"
+        }
+      ],
+      "kind": "heading",
+      "level": 1,
+      "lines": [
+        1,
+        1
+      ],
+      "ref": "b1:978a0b90"
+    },
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "އައްސަލާމް ޢަލައިކުމް "
+        },
+        {
+          "children": [
+            {
+              "arg": "ނަން",
+              "field": "merge",
+              "kind": "field"
+            }
+          ],
+          "kind": "strong"
+        },
+        {
+          "kind": "text",
+          "text": " ("
+        },
+        {
+          "arg": "Full Name",
+          "attrs": {
+            "dir": "ltr",
+            "sample": "Aishath Mohamed"
+          },
+          "field": "merge",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": ")،"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        3,
+        3
+      ],
+      "ref": "b2:cfeccdf0"
+    },
+    {
+      "dir": "rtl",
+      "inlines": [
+        {
+          "kind": "text",
+          "text": "މި ލިޔުން ތައްޔާރުކުރެވުނީ "
+        },
+        {
+          "arg": "ތާރީޚް",
+          "attrs": {
+            "default": "15 ޖަނަވަރީ 2026",
+            "format": "date:dv"
+          },
+          "field": "merge",
+          "kind": "field"
+        },
+        {
+          "kind": "text",
+          "text": " ގައެވެ. ލިޓަރަލް ޓެކްސްޓް {{not_a_field}} ބަދަލެއް ނުވާނެއެވެ."
+        },
+        {
+          "arg": "fn1",
+          "kind": "footnoteRef",
+          "text": "1"
+        }
+      ],
+      "kind": "paragraph",
+      "lines": [
+        5,
+        5
+      ],
+      "ref": "b3:09313fa6"
+    },
+    {
+      "children": [
+        {
+          "attrs": {
+            "header": true
+          },
+          "children": [
+            {
+              "cell": {
+                "header": true
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ތަފްޞީލު"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b6:5b17a9be"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ޢަދަދު"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b7:5b17a9be"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ޖުމްލަ"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b8:5b17a9be"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "cell": {
+                "header": true
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ޑިސްކައުންޓް"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                7,
+                7
+              ],
+              "ref": "b9:5b17a9be"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            7,
+            7
+          ],
+          "ref": "b5:5b17a9be"
+        },
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "arg": "item",
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b11:59268f57"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "arg": "qty",
+                  "attrs": {
+                    "dir": "ltr",
+                    "format": "number:0"
+                  },
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b12:59268f57"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "arg": "amount",
+                  "attrs": {
+                    "default": "MVR 0.00",
+                    "dir": "ltr",
+                    "format": "currency:MVR"
+                  },
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b13:59268f57"
+            },
+            {
+              "attrs": {
+                "align": "right"
+              },
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "arg": "discount",
+                  "attrs": {
+                    "dir": "ltr",
+                    "format": "percent:1"
+                  },
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "cell",
+              "lines": [
+                9,
+                9
+              ],
+              "ref": "b14:59268f57"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "row",
+          "lines": [
+            9,
+            9
+          ],
+          "ref": "b10:59268f57"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "table",
+      "lines": [
+        7,
+        9
+      ],
+      "ref": "b4:96c46362",
+      "table": {
+        "columns": 4,
+        "form": "gfm",
+        "headerRows": 1
+      }
+    },
+    {
+      "children": [
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "ލިބޭ ފަރާތް: "
+                },
+                {
+                  "arg": "recipient_name",
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                11,
+                11
+              ],
+              "ref": "b17:314c865e"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            11,
+            11
+          ],
+          "number": "•",
+          "ref": "b16:7eddcf3d"
+        },
+        {
+          "children": [
+            {
+              "dir": "rtl",
+              "inlines": [
+                {
+                  "kind": "text",
+                  "text": "އީމެއިލް: "
+                },
+                {
+                  "arg": "email",
+                  "attrs": {
+                    "default": "info@example.org",
+                    "dir": "ltr"
+                  },
+                  "field": "merge",
+                  "kind": "field"
+                }
+              ],
+              "kind": "paragraph",
+              "lines": [
+                12,
+                12
+              ],
+              "ref": "b19:4f2b3b5a"
+            }
+          ],
+          "dir": "rtl",
+          "kind": "listItem",
+          "level": 1,
+          "lines": [
+            12,
+            12
+          ],
+          "number": "•",
+          "ref": "b18:275925f3"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "list",
+      "level": 1,
+      "lines": [
+        11,
+        12
+      ],
+      "list": {
+        "format": "bullet"
+      },
+      "ref": "b15:219cc1c3"
+    },
+    {
+      "attrs": {
+        "title": "ނޯޓު",
+        "type": "note"
+      },
+      "children": [
+        {
+          "dir": "rtl",
+          "inlines": [
+            {
+              "arg": "note",
+              "attrs": {
+                "default": "\"Quoted\" \\ note"
+              },
+              "field": "merge",
+              "kind": "field"
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            15,
+            15
+          ],
+          "ref": "b21:87670063"
+        }
+      ],
+      "dir": "rtl",
+      "kind": "callout",
+      "lines": [
+        14,
+        16
+      ],
+      "name": "callout",
+      "ref": "b20:b1fa0b81"
+    }
+  ],
+  "dialect": 2,
+  "direction": "rtl",
+  "footnotes": {
+    "fn1": {
+      "blocks": [
+        {
+          "dir": "rtl",
+          "inlines": [
+            {
+              "kind": "text",
+              "text": "ހުއްދަ ދެއްވީ: "
+            },
+            {
+              "arg": "approver",
+              "attrs": {
+                "sample": "މެނޭޖަރު"
+              },
+              "field": "merge",
+              "kind": "field"
+            }
+          ],
+          "kind": "paragraph",
+          "lines": [
+            18,
+            18
+          ],
+          "ref": "b22:801f66f1"
+        }
+      ],
+      "id": "fn1",
+      "label": "1",
+      "line": 18
+    }
+  }
+}

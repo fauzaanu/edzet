@@ -19,6 +19,12 @@ type HTMLOptions struct {
 	Bands bool `json:"bands,omitempty"`
 	// NoMath skips MathML and shows TeX source.
 	NoMath bool `json:"noMath,omitempty"`
+	// MergeValues resolves {{name}} merge fields when non-nil; nil renders
+	// inline template chips.
+	MergeValues map[string]string `json:"mergeValues,omitempty"`
+	// WarnUnresolvedMerge emits WarnUnresolvedMerge when a merge field has no
+	// value or default (or when MergeValues is nil).
+	WarnUnresolvedMerge bool `json:"warnUnresolvedMerge,omitempty"`
 }
 
 var (
@@ -374,7 +380,7 @@ func (w *htmlWriter) block(b *Block, parentDir string) {
 		w.figure(b, dir)
 	case KindSection:
 		data := []attr{{"class", classes("ez-section", styleClass(b.Style))}, {"id", id}, {"dir", dir}}
-		for _, key := range []string{"size", "orientation", "margin", "columns", "gap", "rule", "header", "footer", "break", "pageStart", "pageFormat", "verticalAlign", "lineNumbers"} {
+		for _, key := range []string{"size", "orientation", "margin", "columns", "gap", "rule", "header", "footer", "watermark", "break", "pageStart", "pageFormat", "verticalAlign", "lineNumbers"} {
 			if v, ok := b.Attrs[key]; ok {
 				data = append(data, attr{"data-ez-" + strings.ToLower(key), attrValue(v)})
 			}
@@ -1108,6 +1114,8 @@ func (w *htmlWriter) inline(n *Inline, line int) {
 			w.out.WriteString(`<span class="ez-datefield" data-ez-field="datefield"></span>`)
 		case "pageref":
 			w.out.WriteString(openTag("a", []attr{{"class", "ez-pageref"}, {"href", "#" + anchorID(n.Arg)}, {"data-ez-pageref", anchorID(n.Arg)}}) + "</a>")
+		case "merge":
+			w.mergeField(n, line)
 		default:
 			w.out.WriteString(openTag("span", []attr{{"class", "ez-field"}, {"data-ez-field", n.Field}}) + "</span>")
 		}
@@ -1183,4 +1191,50 @@ func (w *htmlWriter) span(n *Inline, line int) {
 		return
 	}
 	inner()
+}
+
+func (w *htmlWriter) mergeField(n *Inline, line int) {
+	dir, _ := n.Attrs["dir"].(string)
+	if w.opts.MergeValues != nil {
+		val, resolved := resolveMergeNode(n, w.opts.MergeValues)
+		if !resolved {
+			if w.opts.WarnUnresolvedMerge {
+				w.warn(WarnUnresolvedMerge, "unresolved merge field "+n.Arg, line)
+			}
+			return
+		}
+		if val == "" {
+			return
+		}
+		w.out.WriteString(openTag("bdi", []attr{{"dir", dir}}))
+		normalized := strings.ReplaceAll(strings.ReplaceAll(val, "\r\n", "\n"), "\r", "\n")
+		lines := strings.Split(normalized, "\n")
+		for i, part := range lines {
+			if i > 0 {
+				w.out.WriteString("<br>")
+			}
+			w.out.WriteString(w.text(part))
+		}
+		w.out.WriteString("</bdi>")
+		return
+	}
+	if w.opts.WarnUnresolvedMerge {
+		w.warn(WarnUnresolvedMerge, "unresolved merge field "+n.Arg, line)
+	}
+	format, _ := n.Attrs["format"].(string)
+	def, _ := n.Attrs["default"].(string)
+	sample, _ := n.Attrs["sample"].(string)
+	attrs := []attr{
+		{"class", "ez-merge-field"},
+		{"data-ez-merge", n.Arg},
+		{"data-ez-format", format},
+		{"data-ez-dir", dir},
+		{"data-ez-default", def},
+		{"data-ez-sample", sample},
+	}
+	label := "{{" + n.Arg + "}}"
+	if sample != "" {
+		label = sample
+	}
+	w.out.WriteString(openTag("span", attrs) + openTag("bdi", []attr{{"dir", dir}}) + w.text(label) + "</bdi></span>")
 }

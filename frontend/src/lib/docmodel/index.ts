@@ -49,5 +49,14 @@ export { renderHTML, thaanaRuns, thaanaWrap, eachBlock, type HTMLOptions } from 
 export { renderMath } from './math'
 export { escapeHTML, safeHref, safeImagePath, formatDate } from './safety'
 export { canonicalJSON, canonicalAST } from './canonical'
-export { plainMarkdown } from './markdown'
+export { plainMarkdown, plainMarkdownWithMerge } from './markdown'
 export { upgrade, renderedText, type Change } from './upgrade'
+export {
+  validMergeFieldName,
+  formatMergeToken,
+  formatMergeValue,
+  extractMergeFields,
+  applyMergeValues,
+  resolveMergeText,
+  type MergeFieldInfo,
+} from './merge'

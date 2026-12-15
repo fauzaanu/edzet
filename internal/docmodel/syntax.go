@@ -24,6 +24,7 @@ var syntaxTopics = map[string]string{
 - Character style: [H]{.Ref}. Superscript: [2]{sup=true}. Revisions: [new]{ins="Author|2026-01-15"} [old]{del="Author|2026-01-15"}. Comment: [text]{comment=c1}. Index term: [term]{index="Budget"}.
 - Run properties: font dvFont enFont size dvSize weight bold italic color bg highlight u uColor strike sup sub smallCaps caps tracking hidden dir lang.
 - Fields: {page} {pages} {sectionpages} {title} {date} {date:iso} {date:long} {date:dv} {pageref:id}
+- Merge fields: {{name}} or {{name | date:dv | dir=ltr | default="N/A" | sample="Preview"}} (see topic "merge").
 - Form fields: {blank:4cm} {check} {checked} {select:"A|B|C"} {datefield}
 - Breaks: {br} line break, a literal tab or {tab} jumps to the next tab stop.
 - Cross reference: [](#fig-1) shows the target's label ("Figure 1").
@@ -53,10 +54,21 @@ var syntaxTopics = map[string]string{
 - Wrap English references, numbers with slashes and email addresses as [...]{dir=ltr}.
 - Thaana list numbering: {list=thaana}; Arabic-Indic: {list=arabic-indic}. {date:dv} prints Dhivehi month names.
 - Tabs with leaders mirror in RTL: {tabs="100mm:end:dot"} then a literal tab.`,
+	"merge": `# Dynamic merge fields (dialect 2)
+- Inline token: {{name}} or {{name | mod1 | mod2 ...}}.
+- Field names are trimmed, 1–100 Unicode characters (Thaana supported, e.g. {{ނަން}}, {{Full Name}}, {{recipient_name}}), and cannot contain {, }, |, or newlines.
+- Supported modifiers (separated by |):
+  - Format shorthand or format=<val>: date:iso, date:long, date:dv, currency:<1-6 letters> (e.g. currency:MVR, currency:USD), number, number:0..6, percent, percent:0..6.
+  - Direction: dir=ltr or dir=rtl (wraps resolved output in <bdi dir="...">).
+  - Fallback default when missing or empty: default="text" (supports \" and \\ escapes).
+  - Template preview text: sample="text".
+- Literal braces: escape with \{{name}} to keep {{name}} as plain text.
+- Works across body blocks (paragraphs, headings, tables, lists, callouts, footnotes), headers/footers, and watermark text.
+- Block edit operation: make_merge_field replaces a matched text occurrence with a canonical merge token (takes ref, match, optional occurrence, field, and optional attrs: format, dir, default, sample).`,
 }
 
 // SyntaxTopics lists the topics SyntaxReference knows.
-func SyntaxTopics() []string { return []string{"blocks", "spans", "tables", "page", "rtl"} }
+func SyntaxTopics() []string { return []string{"blocks", "spans", "tables", "page", "rtl", "merge"} }
 
 // SyntaxReference returns a compact reference of the document syntax for a
 // topic, or for all topics when topic is empty.

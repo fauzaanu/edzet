@@ -45,6 +45,12 @@ func noBrowserMessage() string {
 	}
 }
 
+const richPDFMode = modePagedScript
+
+func renderPagedPDF(ctx context.Context, markup []byte) ([]byte, error) {
+	return renderPDF(ctx, markup)
+}
+
 // renderRichPDF lays out fixed pages with the shared paginator, inlined
 // and allowed by its script-src hash.
 func renderRichPDF(ctx context.Context, d Document, headHTML string) ([]byte, []string, error) {

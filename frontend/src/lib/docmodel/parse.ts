@@ -1,5 +1,6 @@
 import { attrListEnd, parseAttrList, findSpec, Validation } from './attrs'
 import type { Layout, Band, Slot } from './layout'
+import { mergeTokenEnd, parseMergeToken } from './merge'
 import { Numberer, resolveDirs } from './numbering'
 import { schema } from './schema'
 import { canonicalValue, trimSpace, fields } from './values'
@@ -236,7 +237,7 @@ function sameList(a: ListMark, b: ListMark): boolean {
 }
 
 function isTableDelimiter(text: string): string[] | null {
-  const cells = splitTableRow(text)
+  const cells = splitTableRow(text, false)
   if (cells.length === 0) return null
   const aligns: string[] = []
   for (const cell of cells) {
@@ -248,7 +249,7 @@ function isTableDelimiter(text: string): string[] | null {
   return aligns
 }
 
-function splitTableRow(text: string): string[] {
+function splitTableRow(text: string, d2: boolean): string[] {
   let t = trimSpace(text)
   if (t.startsWith('|')) t = t.slice(1)
   if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1)
@@ -259,6 +260,14 @@ function splitTableRow(text: string): string[] {
       cur += t[i]! + t[i + 1]!
       i++
       continue
+    }
+    if (d2 && t[i] === '{' && t[i + 1] === '{') {
+      const end = mergeTokenEnd(t, i)
+      if (end > 0) {
+        cur += t.slice(i, end)
+        i = end - 1
+        continue
+      }
     }
     if (t[i] === '|') {
       cells.push(trimSpace(cur))
@@ -393,7 +402,7 @@ export class Parser {
   tableStart(ls: SrcLine[], i: number): boolean {
     if (i + 1 >= ls.length || !ls[i]!.text.includes('|') || indentCols(ls[i]!.text) > 3) return false
     const aligns = isTableDelimiter(ls[i + 1]!.text)
-    return aligns !== null && ls[i + 1]!.text.includes('-') && splitTableRow(ls[i]!.text).length === aligns.length
+    return aligns !== null && ls[i + 1]!.text.includes('-') && splitTableRow(ls[i]!.text, this.dialect >= 2).length === aligns.length
   }
 
   startsBlock(ls: SrcLine[], i: number): boolean {
@@ -904,7 +913,7 @@ export class Parser {
     }
     rowLines.forEach((l, r) => {
       const row = newBlock('row', { start: l.start, end: lineEnd(l), contentStart: l.start, contentEnd: lineEnd(l), lines: [l.no, l.no], children: [] })
-      const cells = splitTableRow(l.text)
+      const cells = splitTableRow(l.text, this.dialect >= 2)
       for (let c = 0; c < cols; c++) {
         const cell = newBlock('cell', { start: l.start, end: lineEnd(l), contentStart: l.start, contentEnd: lineEnd(l), lines: [l.no, l.no], cell: {} })
         const st = blockState(cell)
@@ -1642,6 +1651,14 @@ class InlineParser {
 
   token(s: string, i: number): [Inline, number] | null {
     const rest = s.slice(i)
+    if (rest.startsWith('{{')) {
+      const parsed = parseMergeToken(s, i, this.line)
+      if (parsed) {
+        this.p.warnings.push(...parsed.warnings)
+        return [parsed.node, parsed.end]
+      }
+      return null
+    }
     let m = fieldTokenPat.exec(rest)
     if (m) {
       const end = i + m[0].length
@@ -1765,8 +1782,10 @@ export function plainText(nodes: Inline[] | undefined): string {
         case 'break':
           out += '\n'
           break
-        case 'footnoteRef':
         case 'field':
+          if (n.field === 'merge' && n.arg) out += '{{' + n.arg + '}}'
+          break
+        case 'footnoteRef':
         case 'blank':
         case 'check':
         case 'select':

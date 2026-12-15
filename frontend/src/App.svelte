@@ -78,7 +78,7 @@
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
-  let panel = $state<Panel | 'conflict' | null>(null)
+  let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -260,6 +260,7 @@
     setup: lazy(() => import('./lib/modals/Setup.svelte')),
     mcp: lazy(() => import('./lib/modals/MCPSetupModal.svelte')),
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
+    mailmerge: lazy(() => import('./lib/modals/MailMerge.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
@@ -391,6 +392,7 @@
   const titles = $derived({
     settings: t('settings'),
     templates: t('templates'), setup: t('aiSetup'), mcp: t('connectViaMCP'), conflict: t('reviewChanges'),
+    mailmerge: 'Mail Merge',
   })
 
   function savePosition() {
@@ -467,6 +469,9 @@
   // Setup's "Set up" on a plugin provider opens that plugin's settings.
   $effect(() => {
     if (plugins.settingsRequest) untrack(() => { panel = 'settings' })
+  })
+  $effect(() => {
+    if (panel === 'mailmerge' && (!editor.draft || isPresentation || isSpreadsheet)) panel = null
   })
   function openSetup(harnessId?: string) {
     setupFocusHarness = harnessId
@@ -788,6 +793,7 @@
                 ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
                 deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
                 onreview={() => { panel = 'conflict' }}
+                onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
                 onopen={value => { panel = value }} onexported={file => { exported = file }} />
               <div class="canvas-stage">
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
@@ -853,7 +859,7 @@
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                          <ThaanaEditor bind:this={livePreview} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
                             layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
@@ -971,6 +977,17 @@
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
       {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{/if}
+      {:else if panel === 'mailmerge' && editor.draft && !isPresentation && !isSpreadsheet}
+        {#if dialogs.mailmerge.component}
+          <dialogs.mailmerge.component
+            documentId={editor.draft.document.id}
+            documentTitle={editor.draft.document.title}
+            documentVersion={editor.draft.document.version}
+            projectId={editor.draft.document.projectId}
+            onconfigured={() => { if (editor.draft) void editor.reconcile(editor.draft.document.id) }}
+            onclose={close}
+          />
+        {/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}

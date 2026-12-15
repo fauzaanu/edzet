@@ -110,7 +110,7 @@ func registerLayoutTools(cat *toolCatalog, w *app.Workspace) {
 	}) (editResult, error) {
 		return editOf(w.UpdateDocumentLayout(ctx, in.ID, in.Version, in.Patch))
 	})
-	tool(cat, "documents", "edit_document_blocks", "Edit or format parts of a document without resending its body: up to 64 atomic operations on block refs from edzet_get_document_blocks. set_attributes {ref,attrs}; replace, insert_after, insert_before {ref,markdown}; delete {ref}; format_text {ref,match,occurrence,attrs}; wrap {from,to,container,attrs}. Syntax: edzet_get_document_syntax.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "edit_document_blocks", "Edit or format parts of a document without resending its body: up to 64 atomic operations on block refs from edzet_get_document_blocks. set_attributes {ref,attrs}; replace, insert_after, insert_before {ref,markdown}; delete {ref}; format_text {ref,match,occurrence,attrs}; make_merge_field {ref,match,occurrence,field,attrs}; wrap {from,to,container,attrs}. Syntax: edzet_get_document_syntax.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Operations []docmodel.EditOp `json:"operations" jsonschema:"1 to 64 operations. Refs belong to the given version. A null attribute removes it."`
 	}) (editResult, error) {
@@ -126,8 +126,8 @@ func registerLayoutTools(cat *toolCatalog, w *app.Workspace) {
 	tool(cat, "documents", "get_document_report", "Check a document's formatting: syntax warnings, missing fonts, heading outline and style suggestions.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (app.DocumentReport, error) {
 		return w.GetDocumentReport(ctx, in.ID)
 	})
-	tool(cat, "documents", "get_document_syntax", "Get the rich document syntax reference: page layout, styles, block and span formatting, tables, columns, fields and right-to-left writing.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
-		Topic string `json:"topic,omitempty" jsonschema:"blocks, spans, tables, page or rtl. Omit for all."`
+	tool(cat, "documents", "get_document_syntax", "Get the rich document syntax reference: page layout, styles, block and span formatting, tables, columns, fields, merge fields and right-to-left writing.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+		Topic string `json:"topic,omitempty" jsonschema:"blocks, spans, tables, page, rtl or merge. Omit for all."`
 	}) (syntaxResult, error) {
 		text, err := docmodel.SyntaxReference(in.Topic)
 		if err != nil {

@@ -182,12 +182,27 @@ func (w *docxWriter) flushSection() {
 func (w *docxWriter) section(b *docmodel.Block, ctx blockCtx) {
 	attrDir, _ := b.Attrs["dir"].(string)
 	next := w.sectionState(b.Attrs, attrDir)
+	if ctx.parentSect != nil {
+		if _, ok := b.Attrs["header"].(string); !ok {
+			next.headerName = ctx.parentSect.headerName
+		}
+		if _, ok := b.Attrs["footer"].(string); !ok {
+			next.footerName = ctx.parentSect.footerName
+		}
+	}
 	w.startSection(next)
 	inner := ctx
 	inner.width = next.colWidth()
+	inner.parentSect = &next
 	w.blocks(b.Children, inner)
-	// Content after the section returns to the document's page setup.
+	// Content after the section returns to the document's page setup while
+	// preserving any enclosing section's header/footer bands.
 	after := w.baseSection()
+	if ctx.parentSect != nil {
+		after.headerName = ctx.parentSect.headerName
+		after.footerName = ctx.parentSect.footerName
+		after.pageStart = 0
+	}
 	w.startSection(after)
 }
 
@@ -260,7 +275,13 @@ func (w *docxWriter) sectPr(s sectState) string {
 				continue
 			}
 			name := defaultName
-			if _, ok := kind.bands[typ]; ok {
+			if defaultName != "default" && defaultName != "none" {
+				if _, ok := kind.bands[defaultName+"_"+typ]; ok {
+					name = defaultName + "_" + typ
+				} else if _, ok := kind.bands[typ]; ok && !strings.HasPrefix(defaultName, "rec_") {
+					name = typ
+				}
+			} else if _, ok := kind.bands[typ]; ok {
 				name = typ
 			}
 			refs = append(refs, struct{ typ, name string }{typ, name})
@@ -344,9 +365,24 @@ func (w *docxWriter) sectPr(s sectState) string {
 }
 
 func (w *docxWriter) hasBand(name string) bool {
-	_, h := w.layout().Headers[name]
-	_, f := w.layout().Footers[name]
-	return h || f
+	if _, h := w.layout().Headers[name]; h {
+		return true
+	}
+	if _, f := w.layout().Footers[name]; f {
+		return true
+	}
+	suffix := "_" + name
+	for k := range w.layout().Headers {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	for k := range w.layout().Footers {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 type bandPart struct {
@@ -494,6 +530,19 @@ func (w *docxWriter) watermark(s sectState) string {
 	}
 	rotation := (360 + angle) % 360
 	text := wm.Text
+	if w.sectionWatermarks != nil {
+		if override, ok := w.sectionWatermarks[s.headerName]; ok {
+			text = override
+		}
+	} else if w.mergeValues != nil && strings.Contains(text, "{{") {
+		resolved, warnings := docmodel.ResolveMergeText(text, w.mergeValues)
+		if w.warnUnresolvedMerge {
+			for _, warn := range warnings {
+				w.warn(warn.Code, warn.Message)
+			}
+		}
+		text = resolved
+	}
 	widthPt := float64(len([]rune(text))) * size * 0.6
 	heightPt := size * 1.2
 	return `<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:pict>` +

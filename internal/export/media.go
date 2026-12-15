@@ -48,9 +48,13 @@ type embeddedMedia struct {
 	remaining int
 	// perImage caps one image; zero means maxEmbeddedImage.
 	perImage int
+	// chargeOnce charges each unique vault path against remaining only once
+	// (used by combined mail merge so a repeated letterhead logo across many
+	// records does not silently drop on later records).
+	chargeOnce bool
 	// cache holds each embedded image by name, so an image the document
 	// shows more than once is read and encoded once. Every occurrence is
-	// still charged to the budget, which bounds the size of the output.
+	// still charged to the budget unless chargeOnce is true.
 	cache map[string]embeddedImage
 }
 
@@ -64,6 +68,9 @@ func (m *embeddedMedia) image(name string, media vault.MediaType) string {
 		return ""
 	}
 	if cached, seen := m.cache[name]; seen {
+		if m.chargeOnce {
+			return cached.uri
+		}
 		if cached.size > m.remaining {
 			return ""
 		}

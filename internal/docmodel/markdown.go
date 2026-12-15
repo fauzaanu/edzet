@@ -11,7 +11,14 @@ import (
 // em space, form fields become blanks and boxes, page fields and breaks are
 // removed, and footnotes and math are kept.
 func PlainMarkdown(d *Document) string {
-	m := &mdWriter{doc: d}
+	return PlainMarkdownWithMerge(d, nil)
+}
+
+// PlainMarkdownWithMerge degrades a dialect-2 document to portable Markdown,
+// resolving {{name}} merge fields with values when non-nil (or preserving
+// {{name}} placeholders when values is nil).
+func PlainMarkdownWithMerge(d *Document, values map[string]string) string {
+	m := &mdWriter{doc: d, values: values}
 	parts := m.blocks(d.Blocks)
 	for _, id := range noteIDs(d) {
 		note := d.Footnotes[id]
@@ -30,9 +37,59 @@ func PlainMarkdown(d *Document) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-type mdWriter struct{ doc *Document }
+type mdWriter struct {
+	doc    *Document
+	values map[string]string
+}
 
-var mdEscaper = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `~`, `\~`, `|`, `\|`)
+var (
+	mdEscaper      = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `~`, `\~`, `|`, `\|`)
+	mdMergeEscaper = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `~`, `\~`, `|`, `\|`, `!`, `\!`)
+	mdNewlineClean = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+)
+
+func isAtLineStart(s string) bool {
+	i := strings.LastIndexByte(s, '\n')
+	tail := s[i+1:]
+	for j := 0; j < len(tail); j++ {
+		if tail[j] != ' ' && tail[j] != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func mdEscapeMergeValue(val string, atLineStart bool) string {
+	if val == "" {
+		return ""
+	}
+	clean := mdNewlineClean.Replace(val)
+	escaped := mdMergeEscaper.Replace(clean)
+	if !atLineStart {
+		return escaped
+	}
+	idx := 0
+	for idx < len(escaped) && (escaped[idx] == ' ' || escaped[idx] == '\t') {
+		idx++
+	}
+	if idx >= len(escaped) {
+		return escaped
+	}
+	switch escaped[idx] {
+	case '#', '>', '-', '+', '=':
+		return escaped[:idx] + `\` + escaped[idx:]
+	}
+	if escaped[idx] >= '0' && escaped[idx] <= '9' {
+		j := idx
+		for j < len(escaped) && escaped[j] >= '0' && escaped[j] <= '9' {
+			j++
+		}
+		if j < len(escaped) && (escaped[j] == '.' || escaped[j] == ')') {
+			return escaped[:j] + `\` + escaped[j:]
+		}
+	}
+	return escaped
+}
 
 func (m *mdWriter) blocks(blocks []*Block) []string {
 	var out []string
@@ -220,25 +277,35 @@ func codeFence(s string) string {
 }
 
 func (m *mdWriter) inlines(in []*Inline) string {
+	return m.inlinesAt(in, true)
+}
+
+func (m *mdWriter) inlinesAt(in []*Inline, lineStart bool) string {
 	var out strings.Builder
 	for _, n := range in {
-		out.WriteString(m.inline(n))
+		curStart := false
+		if out.Len() == 0 {
+			curStart = lineStart
+		} else {
+			curStart = isAtLineStart(out.String())
+		}
+		out.WriteString(m.inline(n, curStart))
 	}
 	return out.String()
 }
 
-func (m *mdWriter) inline(n *Inline) string {
+func (m *mdWriter) inline(n *Inline, atLineStart bool) string {
 	switch n.Kind {
 	case InlineText:
 		return mdEscaper.Replace(n.Text)
 	case InlineEmph:
-		return "*" + m.inlines(n.Children) + "*"
+		return "*" + m.inlinesAt(n.Children, false) + "*"
 	case InlineStrong:
-		return "**" + m.inlines(n.Children) + "**"
+		return "**" + m.inlinesAt(n.Children, false) + "**"
 	case InlineStrike:
-		return "~~" + m.inlines(n.Children) + "~~"
+		return "~~" + m.inlinesAt(n.Children, false) + "~~"
 	case InlineHighlight:
-		return "==" + m.inlines(n.Children) + "=="
+		return "==" + m.inlinesAt(n.Children, false) + "=="
 	case InlineCode:
 		fence := codeFence(n.Text)
 		pad := ""
@@ -247,7 +314,7 @@ func (m *mdWriter) inline(n *Inline) string {
 		}
 		return fence + pad + n.Text + pad + fence
 	case InlineLink:
-		text := m.inlines(n.Children)
+		text := m.inlinesAt(n.Children, false)
 		title := ""
 		if n.Arg != "" {
 			title = ` "` + strings.ReplaceAll(n.Arg, `"`, `\"`) + `"`
@@ -272,6 +339,13 @@ func (m *mdWriter) inline(n *Inline) string {
 		}
 		return "[ ]"
 	case InlineField:
+		if n.Field == "merge" {
+			if m.values != nil {
+				val, _ := resolveMergeNode(n, m.values)
+				return mdEscapeMergeValue(val, atLineStart)
+			}
+			return "{{" + n.Arg + "}}"
+		}
 		return ""
 	case InlineFootnoteRef:
 		return "[^" + n.Arg + "]"
@@ -279,11 +353,29 @@ func (m *mdWriter) inline(n *Inline) string {
 		if _, del := n.Attrs["del"]; del {
 			return ""
 		}
-		text := m.inlines(n.Children)
+		p := n.Attrs
+		wrapped := false
+		if v, _ := p["sup"].(bool); v {
+			wrapped = true
+		}
+		if v, _ := p["sub"].(bool); v {
+			wrapped = true
+		}
+		if s, ok := p["strike"].(string); ok && s != "" {
+			wrapped = true
+		}
+		if v, _ := p["italic"].(bool); v {
+			wrapped = true
+		}
+		if v, _ := p["bold"].(bool); v {
+			wrapped = true
+		} else if w, ok := p["weight"].(int); ok && w >= 600 {
+			wrapped = true
+		}
+		text := m.inlinesAt(n.Children, atLineStart && !wrapped)
 		if text == "" {
 			return ""
 		}
-		p := n.Attrs
 		if v, _ := p["sup"].(bool); v {
 			text = "^" + text + "^"
 		}

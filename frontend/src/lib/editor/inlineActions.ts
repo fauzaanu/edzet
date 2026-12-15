@@ -26,7 +26,7 @@ export interface InlineActionOptionInput {
 
 export interface ActionOption {
   id: string
-  kind: 'verb' | 'again' | 'design' | 'block' | 'plugin'
+  kind: 'verb' | 'again' | 'design' | 'block' | 'plugin' | 'merge-field'
   verb?: Verb
   label: string
   hint: string
@@ -133,6 +133,7 @@ export function actionOptions(input: {
   last: LastAction | null
   design: boolean
   image: boolean
+  allowMergeField?: boolean
   languages: readonly { name: string; native: string }[]
   blocks: readonly BlockCommand[]
   pluginActions?: readonly InlineActionOptionInput[]
@@ -178,6 +179,17 @@ export function actionOptions(input: {
       }
       if (named && !languages.length && named.length <= 80) {
         options.push(verbOption('translate', { id: 'to-custom', label: 'Translate', hint: 'To ' + named, language: named }))
+      }
+    }
+    if (input.kind === 'selection' && input.allowMergeField !== false) {
+      const mergeField: ActionOption = {
+        id: 'make-merge-field',
+        kind: 'merge-field',
+        label: 'Make Dynamic Field',
+        hint: 'Turn selection into {{field}}',
+      }
+      if (!query || matches(mergeField.label, query) || matches('merge field', query)) {
+        options.push(mergeField)
       }
     }
     if (input.design && (!query || matches(design.label, query))) options.push(design)
