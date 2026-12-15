@@ -133,6 +133,7 @@ export function actionOptions(input: {
   last: LastAction | null
   design: boolean
   image: boolean
+  allowMergeField?: boolean
   languages: readonly { name: string; native: string }[]
   blocks: readonly BlockCommand[]
   pluginActions?: readonly InlineActionOptionInput[]
@@ -180,7 +181,7 @@ export function actionOptions(input: {
         options.push(verbOption('translate', { id: 'to-custom', label: 'Translate', hint: 'To ' + named, language: named }))
       }
     }
-    if (input.kind === 'selection') {
+    if (input.kind === 'selection' && input.allowMergeField !== false) {
       const mergeField: ActionOption = {
         id: 'make-merge-field',
         kind: 'merge-field',

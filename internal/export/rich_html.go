@@ -7,6 +7,7 @@ import (
 	"html"
 	"html/template"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -59,12 +60,20 @@ var richPage = template.Must(template.New("rich").Parse(`<!doctype html>
 </html>
 `))
 
-// richHTML renders a dialect-2 (or laid-out) document through docmodel.
-func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Warning, error) {
-	return richHTMLFromModel(d, d.model(), headHTML, mode, "", nil)
+type richHTMLOpts struct {
+	bodyOverride    string
+	omitBands       map[string]bool
+	chargeMediaOnce bool
 }
 
-func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode, bodyOverride string, omitBands map[string]bool) ([]byte, []docmodel.Warning, error) {
+// richHTML renders a dialect-2 (or laid-out) document through docmodel.
+func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Warning, error) {
+	return richHTMLFromModel(d, d.model(), headHTML, mode, richHTMLOpts{})
+}
+
+func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode, ro richHTMLOpts) ([]byte, []docmodel.Warning, error) {
+	bodyOverride := ro.bodyOverride
+	omitBands := ro.omitBands
 	var design string
 	if d.HTMLCSS != nil {
 		var err error
@@ -110,9 +119,9 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		// again; the page CSS still comes from Go's own resolve.
 		body = SanitizeHTML(d.RenderedHTML)
 	}
-	media := &embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia}
+	media := &embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia, chargeOnce: ro.chargeMediaOnce}
 	if mode != modeFlow {
-		media = &embeddedMedia{disk: d.Media, remaining: maxPDFMedia, perImage: maxPDFImage}
+		media = &embeddedMedia{disk: d.Media, remaining: maxPDFMedia, perImage: maxPDFImage, chargeOnce: ro.chargeMediaOnce}
 	}
 	body, missing := inlineImages(body, media)
 	for _, name := range missing {
@@ -304,8 +313,8 @@ func pageConfig(l docmodel.Layout, direction string, media *embeddedMedia) map[s
 		},
 		"headerOffset":   tw(p.Margins.Header),
 		"footerOffset":   tw(p.Margins.Footer),
-		"differentFirst": l.Headers["first"] != nil || l.Footers["first"] != nil,
-		"evenOdd":        l.Headers["even"] != nil || l.Footers["even"] != nil,
+		"differentFirst": hasLayoutBandVariant(l, "first"),
+		"evenOdd":        hasLayoutBandVariant(l, "even"),
 		"pageStart":      max(1, l.Numbering.Pages.Start),
 		"pageFormat":     l.Numbering.Pages.Format,
 	}
@@ -351,8 +360,43 @@ func pageConfig(l docmodel.Layout, direction string, media *embeddedMedia) map[s
 	return cfg
 }
 
-// bandTemplates renders every header and footer variant as
-// `<div data-ez-band="header:first">…</div>` for the paginator.
+func hasLayoutBandVariant(l docmodel.Layout, name string) bool {
+	if l.Headers[name] != nil || l.Footers[name] != nil {
+		return true
+	}
+	suffix := "_" + name
+	for k, b := range l.Headers {
+		if b != nil && strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	for k, b := range l.Footers {
+		if b != nil && strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func orderedLayoutBandKeys(bands map[string]*docmodel.Band) []string {
+	var out, extra []string
+	for _, k := range []string{"default", "first", "even"} {
+		if _, ok := bands[k]; ok {
+			out = append(out, k)
+		}
+	}
+	for k := range bands {
+		if k != "default" && k != "first" && k != "even" {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	return append(out, extra...)
+}
+
+// bandTemplates renders every header and footer variant (including named and
+// per-record bands) as `<div data-ez-band="header:first">…</div>` for the
+// paginator.
 func bandTemplates(res *docmodel.Resolved, opts docmodel.HTMLOptions, media *embeddedMedia, omitBands map[string]bool) (string, []docmodel.Warning) {
 	var out strings.Builder
 	var warnings []docmodel.Warning
@@ -365,13 +409,13 @@ func bandTemplates(res *docmodel.Resolved, opts docmodel.HTMLOptions, media *emb
 		if kind == "footer" {
 			bands = l.Footers
 		}
-		for _, variant := range []string{"default", "first", "even"} {
+		for _, variant := range orderedLayoutBandKeys(bands) {
 			band := bands[variant]
 			if band == nil {
 				continue
 			}
 			if band.None {
-				out.WriteString(`<div data-ez-band="` + kind + ":" + variant + `" data-ez-none="true"></div>`)
+				out.WriteString(`<div data-ez-band="` + kind + ":" + html.EscapeString(variant) + `" data-ez-none="true"></div>`)
 				continue
 			}
 			doc := *res.Doc
@@ -395,7 +439,7 @@ func bandTemplates(res *docmodel.Resolved, opts docmodel.HTMLOptions, media *emb
 			if start < 0 || end < start {
 				continue
 			}
-			out.WriteString(`<div data-ez-band="` + kind + ":" + variant + `">` + markup[start:end+len(kind)+3] + `</div>`)
+			out.WriteString(`<div data-ez-band="` + kind + ":" + html.EscapeString(variant) + `">` + markup[start:end+len(kind)+3] + `</div>`)
 		}
 	}
 	return out.String(), warnings

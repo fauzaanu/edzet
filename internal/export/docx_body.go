@@ -264,13 +264,14 @@ func (w *docxWriter) pageOf(mark string) string {
 // ---- blocks ----
 
 type blockCtx struct {
-	width  int  // available text width in twips
-	top    bool // body level, where sections may start
-	nested bool // inside a table cell, note or band
-	style  string
-	keep   bool
-	indent int // extra start indent in twips
-	quote  int
+	width      int        // available text width in twips
+	top        bool       // body level, where sections may start
+	nested     bool       // inside a table cell, note or band
+	parentSect *sectState // enclosing section when nested inside a wrapper section
+	style      string
+	keep       bool
+	indent     int // extra start indent in twips
+	quote      int
 }
 
 func (c blockCtx) inner() blockCtx {

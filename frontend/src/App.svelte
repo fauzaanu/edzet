@@ -806,7 +806,7 @@
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                          <ThaanaEditor bind:this={livePreview} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
                             layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}

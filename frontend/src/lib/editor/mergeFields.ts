@@ -58,6 +58,7 @@ const CODE_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9\-_./:#]*$/
 const IDENT_CHAR_RE = /^[\p{L}\p{M}\p{N}]$/u
 const COMBINING_MARK_RE = /^\p{M}$/u
 const MEANINGFUL_FILENAME_CHAR_RE = /[\p{L}\p{N}\p{M}\p{S}]/u
+const FORMAT_FILENAME_CHAR_RE = /\p{Cf}/gu
 const FORBIDDEN_FILENAME_CHAR_RE = /[\p{Cc}/\\:*?"<>|]/gu
 const FILENAME_PLACEHOLDER_RE = /\{\{([^{}]+)\}\}/g
 
@@ -372,7 +373,7 @@ function isWindowsReserved(base: string): boolean {
 
 function sanitizeFilenameBase(raw: string): string {
   if (!raw) return ''
-  let s = raw.replace(FORBIDDEN_FILENAME_CHAR_RE, '_')
+  let s = raw.replace(FORMAT_FILENAME_CHAR_RE, '').replace(FORBIDDEN_FILENAME_CHAR_RE, '_')
   while (s.includes('..')) {
     s = s.replaceAll('..', '_')
   }
@@ -395,7 +396,7 @@ function normalizeExtension(ext: string): string {
   let cleaned = ext.trim()
   if (!cleaned) return ''
   cleaned = cleaned.replace(/^\.+/, '')
-  cleaned = cleaned.replace(/[\p{Cc}\s/\\:*?"<>|]/gu, '')
+  cleaned = cleaned.replace(/[\p{Cc}\p{Cf}\s/\\:*?"<>|]/gu, '')
   cleaned = cleaned.replace(/^\.+|\.+$/g, '')
   if (!cleaned) return ''
   return '.' + cleaned

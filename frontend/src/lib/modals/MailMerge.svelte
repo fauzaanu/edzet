@@ -37,8 +37,9 @@
   import { listSpreadsheets } from '../spreadsheets/api'
   import type { SpreadsheetSummary } from '../../../bindings/edzet/internal/app/models'
   import { useModal } from '../components/Modal.svelte'
-  import { previewFilenamePattern } from '../editor/mergeFields'
+  import { extractDraftMergeFields, previewFilenamePattern } from '../editor/mergeFields'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
+  import { editor } from '../stores/editor.svelte'
   import { t } from '../i18n.svelte'
 
   type SourceKind = 'spreadsheet' | 'external'
@@ -72,8 +73,14 @@
     return () => {
       modal.size = undefined
       modal.flush = false
+      modal.closable = true
       modal.footer = undefined
     }
+  })
+
+  $effect(() => {
+    if (!modal) return
+    modal.closable = !exporting
   })
 
   let initialized = $state(false)
@@ -124,6 +131,9 @@
   let previewSeq = 0
   let inspectTimer: ReturnType<typeof setTimeout> | undefined
   let previewTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  let userInteracted = false
+  let versionDocId = untrack(() => documentId)
 
   const formatOptions = $derived([
     { id: ExportFormat.ExportPDF, label: 'PDF', ext: 'pdf' },
@@ -153,7 +163,16 @@
   })
 
   $effect(() => {
-    currentVersion = documentVersion
+    const id = documentId
+    const ver = documentVersion
+    untrack(() => {
+      if (id !== versionDocId) {
+        versionDocId = id
+        currentVersion = ver
+      } else {
+        currentVersion = Math.max(currentVersion, ver)
+      }
+    })
   })
 
   const fields = $derived(inspection?.fields ?? [])
@@ -292,11 +311,50 @@
     rememberConfig = true
   }
 
+  function cancelPending() {
+    clearTimeout(inspectTimer)
+    clearTimeout(previewTimer)
+    inspectSeq++
+    previewSeq++
+    if (!disposed) {
+      inspecting = false
+      previewing = false
+    }
+  }
+
+  function clearInspectionDataset() {
+    recordIndex = 0
+    preview = null
+    previewError = ''
+    if (inspection) {
+      const unmapped: FieldMappingStatus[] = (inspection.fields ?? []).map(field => ({
+        field: field.name,
+        column: '',
+        status: 'unmapped',
+        sample: '',
+      }))
+      inspection = {
+        ...inspection,
+        sheet: '',
+        sheets: [],
+        headers: [],
+        mappings: unmapped.length ? unmapped : null,
+        unusedHeaders: [],
+        recordCount: 0,
+        totalRows: 0,
+        truncated: false,
+        sampleRecords: [],
+        warnings: [],
+      }
+    }
+  }
+
   async function runInspect(resetRecord = false) {
     const src = buildSource()
     if (!src) {
-      preview = null
-      previewError = ''
+      previewSeq++
+      previewing = false
+      clearInspectionDataset()
       inspectError = ''
       return
     }
@@ -309,7 +367,7 @@
         source: src,
         mapping: mappingPayload(),
       })
-      if (seq !== inspectSeq) return
+      if (disposed || seq !== inspectSeq) return
       inspection = res
       if (res.sheet && !selectedSheet) {
         selectedSheet = res.sheet
@@ -322,28 +380,36 @@
         recordIndex = res.recordCount - 1
       } else if (res.recordCount === 0) {
         recordIndex = 0
-        preview = null
       }
       if (res.recordCount > 0) {
         void runPreview()
+      } else {
+        previewSeq++
+        previewing = false
+        preview = null
+        previewError = ''
       }
     } catch (cause) {
-      if (seq !== inspectSeq) return
+      if (disposed || seq !== inspectSeq) return
       inspectError = errorMessage(cause)
-      preview = null
+      previewSeq++
+      previewing = false
+      clearInspectionDataset()
     } finally {
-      if (seq === inspectSeq) inspecting = false
+      if (!disposed && seq === inspectSeq) inspecting = false
     }
   }
 
   function scheduleInspect(delay = 160, resetRecord = false) {
     clearTimeout(inspectTimer)
-    inspectTimer = setTimeout(() => void runInspect(resetRecord), delay)
+    inspectTimer = setTimeout(() => { if (!disposed) void runInspect(resetRecord) }, delay)
   }
 
   async function runPreview() {
     const src = buildSource()
     if (!src || recordCount <= 0) {
+      previewSeq++
+      previewing = false
       preview = null
       previewError = ''
       return
@@ -360,61 +426,108 @@
         recordIndex,
         format,
       })
-      if (seq !== previewSeq) return
+      if (disposed || seq !== previewSeq) return
       preview = res
     } catch (cause) {
-      if (seq !== previewSeq) return
+      if (disposed || seq !== previewSeq) return
       previewError = errorMessage(cause)
     } finally {
-      if (seq === previewSeq) previewing = false
+      if (!disposed && seq === previewSeq) previewing = false
     }
   }
 
   function schedulePreview(delay = 120) {
     clearTimeout(previewTimer)
-    previewTimer = setTimeout(() => void runPreview(), delay)
+    previewTimer = setTimeout(() => { if (!disposed) void runPreview() }, delay)
   }
 
   onMount(() => {
     const unsubscribe = onMailMergeProgress(progress => {
-      exportProgress = progress
+      if (!disposed) exportProgress = progress
     })
-    void exportPlatform().then(value => { platform = value }).catch(() => undefined)
+    void exportPlatform().then(value => { if (!disposed) platform = value }).catch(() => undefined)
     void (async () => {
       loading = true
       inspectError = ''
       try {
-        const [initial, list] = await Promise.all([
+        const [inspectRes, listRes] = await Promise.allSettled([
           inspectMailMerge({ documentId }),
-          listSpreadsheets(projectId).catch(() => [] as SpreadsheetSummary[]),
+          listSpreadsheets(projectId),
         ])
-        inspection = initial
+        if (disposed) return
+        const list = listRes.status === 'fulfilled' ? listRes.value : []
         spreadsheets = list
-        if (initial.savedConfig) {
-          applySavedConfig(initial.savedConfig, initial.sheet)
-          if (initial.savedConfig.spreadsheetId) {
-            await runInspect(true)
+        if (userInteracted) return
+
+        if (inspectRes.status === 'fulfilled') {
+          const initial = inspectRes.value
+          inspection = initial
+          if (initial.savedConfig) {
+            applySavedConfig(initial.savedConfig, initial.sheet)
+            const hasLoadedDataset = initial.recordCount > 0 || (initial.headers?.length ?? 0) > 0
+            if (hasLoadedDataset) {
+              if (initial.sheet && (!selectedSheet || (initial.sheets?.length && !initial.sheets.includes(selectedSheet)))) {
+                selectedSheet = initial.sheet
+              }
+              if (initial.recordCount > 0) {
+                void runPreview()
+              }
+            } else if (initial.savedConfig.spreadsheetId) {
+              const savedExists = listRes.status !== 'fulfilled'
+                || list.some(item => item.id === initial.savedConfig?.spreadsheetId)
+              if (!savedExists) {
+                selectedSpreadsheetId = ''
+              } else if (!initial.warnings?.length && initial.headers == null && initial.mappings == null) {
+                await runInspect(true)
+              }
+            }
+          }
+        } else {
+          inspectError = errorMessage(inspectRes.reason)
+          const draftDoc = editor.draft?.document.id === documentId ? editor.draft.document : null
+          if (draftDoc) {
+            const fallbackFields = extractDraftMergeFields(
+              draftDoc.body,
+              draftDoc.layout ? JSON.stringify(draftDoc.layout) : null,
+              draftDoc.direction,
+            )
+            inspection = {
+              documentId,
+              documentTitle,
+              fields: fallbackFields,
+              savedConfig: null,
+              sheet: '',
+              sheets: [],
+              headers: [],
+              mappings: null,
+              unusedHeaders: [],
+              recordCount: 0,
+              totalRows: 0,
+              truncated: false,
+              sampleRecords: [],
+              warnings: [],
+            }
           }
         }
-      } catch (cause) {
-        inspectError = errorMessage(cause)
       } finally {
-        loading = false
-        initialized = true
+        if (!disposed) {
+          loading = false
+          initialized = true
+        }
       }
     })()
 
     return () => {
+      disposed = true
       unsubscribe()
-      clearTimeout(inspectTimer)
-      clearTimeout(previewTimer)
-      inspectSeq++
-      previewSeq++
+      cancelPending()
     }
   })
 
   function switchSourceKind(next: SourceKind) {
     if (sourceKind === next || exporting) return
+    userInteracted = true
+    cancelPending()
     sourceKind = next
     selectedSheet = ''
     mapping = {}
@@ -425,10 +538,17 @@
     inspectError = ''
     previewError = ''
     exportResult = null
-    if (buildSource()) void runInspect(true)
+    outputActionError = ''
+    if (buildSource()) {
+      void runInspect(true)
+    } else {
+      clearInspectionDataset()
+    }
   }
 
   function selectSpreadsheet(id: string) {
+    userInteracted = true
+    cancelPending()
     selectedSpreadsheetId = id
     selectedSheet = ''
     mapping = {}
@@ -436,21 +556,14 @@
     filterValue = ''
     recordIndex = 0
     preview = null
+    inspectError = ''
+    previewError = ''
     exportResult = null
+    outputActionError = ''
     if (id) {
       void runInspect(true)
-    } else if (inspection) {
-      inspection = {
-        ...inspection,
-        sheet: '',
-        sheets: [],
-        headers: [],
-        mappings: null,
-        unusedHeaders: [],
-        recordCount: 0,
-        totalRows: 0,
-        sampleRecords: null,
-      }
+    } else {
+      clearInspectionDataset()
     }
   }
 
@@ -459,7 +572,9 @@
     inspectError = ''
     try {
       const picked = await pickMailMergeSource()
-      if (!picked || picked.cancelled || !picked.dataBase64) return
+      if (disposed || !picked || picked.cancelled || !picked.dataBase64) return
+      userInteracted = true
+      cancelPending()
       pickedFile = picked
       selectedSheet = ''
       mapping = {}
@@ -467,53 +582,71 @@
       filterValue = ''
       recordIndex = 0
       exportResult = null
+      outputActionError = ''
       await runInspect(true)
     } catch (cause) {
-      inspectError = errorMessage(cause)
+      if (!disposed) inspectError = errorMessage(cause)
     }
   }
 
   function changeSheet(nextSheet: string) {
+    userInteracted = true
+    cancelPending()
     selectedSheet = nextSheet
     filterColumn = ''
     recordIndex = 0
     exportResult = null
+    outputActionError = ''
     void runInspect(true)
   }
 
   function changeHeaderRow(raw: string) {
+    userInteracted = true
     const parsed = Number.parseInt(raw, 10)
     headerRow = Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource) scheduleInspect(180, true)
   }
 
   function changeFieldMapping(fieldName: string, columnName: string) {
+    userInteracted = true
+    cancelPending()
     mapping = { ...mapping, [fieldName]: columnName }
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource) void runInspect(false)
   }
 
   function changeFormat(nextFormat: ExportFormat) {
+    userInteracted = true
+    cancelPending()
     format = nextFormat
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource && recordCount > 0) void runPreview()
   }
 
   function changeOutputMode(nextMode: OutputMode) {
+    userInteracted = true
     outputMode = nextMode
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource && recordCount > 0) schedulePreview(80)
   }
 
   function changeFilenamePattern(next: string) {
+    userInteracted = true
     filenamePattern = next
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource && recordCount > 0) schedulePreview(180)
   }
 
   function changeFilterOrRange() {
+    userInteracted = true
     exportResult = null
+    outputActionError = ''
     if (initialized && hasSource) scheduleInspect(220, true)
   }
 
@@ -521,6 +654,8 @@
     if (recordCount <= 0) return
     const next = Math.max(0, Math.min(recordCount - 1, recordIndex + delta))
     if (next === recordIndex) return
+    userInteracted = true
+    cancelPending()
     recordIndex = next
     void runPreview()
   }
@@ -558,15 +693,6 @@
     exportResult = null
     exportProgress = { done: 0, total: recordCount }
     try {
-      if (rememberConfig && (sourceKind === 'external' || selectedSpreadsheetId)) {
-        const updated = await configureMailMerge({
-          documentId,
-          version: currentVersion,
-          config: buildConfigToSave(),
-        })
-        if (updated?.version) currentVersion = updated.version
-        onconfigured?.()
-      }
       const result = await exportMailMerge({
         documentId,
         format,
@@ -576,17 +702,33 @@
         filenamePattern: showFilenamePattern && filenamePattern.trim() ? filenamePattern.trim() : undefined,
         onMissing,
       })
+      if (disposed) return
       if (result.cancelled) {
         exportProgress = null
         return
       }
       exportResult = result
       onexported?.(result)
+      if (rememberConfig && (sourceKind === 'external' || selectedSpreadsheetId)) {
+        try {
+          const updated = await configureMailMerge({
+            documentId,
+            version: currentVersion,
+            config: buildConfigToSave(),
+          })
+          if (updated?.version) currentVersion = Math.max(currentVersion, updated.version)
+          onconfigured?.()
+        } catch (saveCause) {
+          if (!disposed) outputActionError = `Exported, but failed to remember settings: ${errorMessage(saveCause)}`
+        }
+      }
     } catch (cause) {
-      exportError = errorMessage(cause)
+      if (!disposed) exportError = errorMessage(cause)
     } finally {
-      exporting = false
-      exportProgress = null
+      if (!disposed) {
+        exporting = false
+        exportProgress = null
+      }
     }
   }
 
@@ -611,9 +753,9 @@
     try {
       await action(resultPath)
     } catch (cause) {
-      outputActionError = errorMessage(cause)
+      if (!disposed) outputActionError = errorMessage(cause)
     } finally {
-      openingOutput = false
+      if (!disposed) openingOutput = false
     }
   }
 
@@ -642,24 +784,29 @@
         ></progress>
       </div>
     {:else if exportResult}
-      <div class="export-success" role="status">
-        <span class="success-icon" aria-hidden="true"><Check size={14} strokeWidth={2.25} /></span>
-        <span class="success-summary">
-          Exported {exportResult.recordCount} {exportResult.recordCount === 1 ? 'record' : 'records'}{#if exportResult.skippedCount > 0}{' '}({exportResult.skippedCount} skipped){/if}{#if exportResult.filename || exportResult.path}{' · '}<bdi dir="auto">{exportResult.filename || exportResult.path}</bdi>{/if}{#if exportResult.warnings?.length}{' · '}{exportResult.warnings.length} {exportResult.warnings.length === 1 ? 'warning' : 'warnings'}{/if}
-        </span>
-        {#if resultPath}
-          <div class="success-actions">
-            <button type="button" class="secondary sm" disabled={openingOutput} onclick={() => void launchOutputAction(openExportedFile)}>
-              <ExternalLink size={13} strokeWidth={1.75} />Open
-            </button>
-            <button type="button" class="secondary sm" disabled={openingOutput} title={revealLabel} onclick={() => void launchOutputAction(revealExportedFile)}>
-              <FolderOpen size={13} strokeWidth={1.75} />Reveal
-            </button>
-          </div>
+      <div class="export-success-block">
+        <div class="export-success" role="status">
+          <span class="success-icon" aria-hidden="true"><Check size={14} strokeWidth={2.25} /></span>
+          <span class="success-summary">
+            Exported {exportResult.recordCount} {exportResult.recordCount === 1 ? 'record' : 'records'}{#if exportResult.skippedCount > 0}{' '}({exportResult.skippedCount} skipped){/if}{#if exportResult.filename || exportResult.path}{' · '}<bdi dir="auto">{exportResult.filename || exportResult.path}</bdi>{/if}{#if exportResult.warnings?.length}{' · '}{exportResult.warnings.length} {exportResult.warnings.length === 1 ? 'warning' : 'warnings'}{/if}
+          </span>
+          {#if resultPath}
+            <div class="success-actions">
+              <button type="button" class="secondary sm" disabled={openingOutput} onclick={() => void launchOutputAction(openExportedFile)}>
+                <ExternalLink size={13} strokeWidth={1.75} />Open
+              </button>
+              <button type="button" class="secondary sm" disabled={openingOutput} title={revealLabel} onclick={() => void launchOutputAction(revealExportedFile)}>
+                <FolderOpen size={13} strokeWidth={1.75} />Reveal
+              </button>
+            </div>
+          {/if}
+        </div>
+        {#if outputActionError}
+          <p class="footer-error" role="alert" dir="auto">{outputActionError}</p>
         {/if}
       </div>
-    {:else if exportError || outputActionError}
-      <p class="footer-error" role="alert" dir="auto">{exportError || outputActionError}</p>
+    {:else if exportError}
+      <p class="footer-error" role="alert" dir="auto">{exportError}</p>
     {:else if inspectError}
       <p class="footer-error" role="alert" dir="auto">{inspectError}</p>
     {:else if hasSource && !inspecting}
@@ -668,7 +815,7 @@
       </span>
     {/if}
   </div>
-  <button type="button" class="ghost" disabled={exporting} onclick={() => onclose?.()}>
+  <button type="button" class="ghost" disabled={exporting} onclick={() => { if (!exporting) onclose?.() }}>
     {exportResult ? t('close') : t('cancel')}
   </button>
   <button type="button" class="primary" disabled={!canExport} onclick={() => void runExport()}>
@@ -794,6 +941,14 @@
 
           {#if loading}
             <p class="note">Inspecting document fields…</p>
+          {:else if !inspection && inspectError}
+            <div class="empty-callout">
+              <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+              <div class="callout-copy">
+                <strong>Could not load saved data source</strong>
+                <p dir="auto">{inspectError}</p>
+              </div>
+            </div>
           {:else if fields.length === 0}
             <div class="empty-callout">
               <Braces size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -1048,10 +1203,10 @@
       {/if}
 
       <div class="preview-stage">
-        {#if previewError}
+        {#if previewError || (inspectError && hasSource)}
           <div class="preview-empty">
             <TriangleAlert size={20} strokeWidth={1.75} aria-hidden="true" />
-            <p class="error" role="alert" dir="auto">{previewError}</p>
+            <p class="error" role="alert" dir="auto">{previewError || inspectError}</p>
           </div>
         {:else if !hasSource}
           <div class="preview-empty">
@@ -1652,6 +1807,13 @@
     min-inline-size: 80px;
     block-size: 5px;
     accent-color: var(--accent-solid);
+  }
+
+  .export-success-block {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-inline-size: 0;
   }
 
   .export-success {

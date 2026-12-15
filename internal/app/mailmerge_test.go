@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -147,14 +148,14 @@ func TestMailMergeInspectConfigureAndPreview(t *testing.T) {
 	if prev.RowNumber != 2 || prev.RecordCount != 2 {
 		t.Fatalf("preview row/count = (%d, %d)", prev.RowNumber, prev.RecordCount)
 	}
-	if prev.Values["salary"] != "MVR 15,000.00" {
-		t.Fatalf("preview salary = %q, want MVR 15,000.00", prev.Values["salary"])
+	if prev.Values["salary"] != "15000" {
+		t.Fatalf("preview salary = %q, want canonical 15000", prev.Values["salary"])
 	}
-	if prev.Values["effective_date"] != "15 ޖަނަވަރީ 2026" {
-		t.Fatalf("preview effective_date = %q", prev.Values["effective_date"])
+	if prev.Values["effective_date"] != "2026-01-15" {
+		t.Fatalf("preview effective_date = %q, want canonical 2026-01-15", prev.Values["effective_date"])
 	}
-	if prev.Values["note"] != "Standard" {
-		t.Fatalf("preview note = %q, want Standard", prev.Values["note"])
+	if prev.Values["note"] != "" {
+		t.Fatalf("preview note = %q, want empty (default handled by docmodel per occurrence)", prev.Values["note"])
 	}
 	if len(prev.Missing) != 0 {
 		t.Fatalf("expected no missing fields (note has default), got %v", prev.Missing)
@@ -458,4 +459,371 @@ func TestExportMailMergeHeadlessAndDesktopDialogs(t *testing.T) {
 		t.Fatalf("unexpected xlsx merged md:\n%s", string(mdFile))
 	}
 	_ = io.EOF
+}
+
+func TestMailMergeDialect1Document(t *testing.T) {
+	ctx := t.Context()
+	w, exports, opened, _ := mailMergeTestEnv(t)
+
+	// Explicitly dialect-1 document (classic Markdown with {{field}} tokens).
+	d1, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: opened.Workspace.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Classic Letter",
+		Layout:    map[string]any{"dialect": 1},
+		Body:      "Dear {{name}},\n\nBalance: {{amount | currency:MVR}}.\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	csvData := "name,amount\nAhmed,1200\n,500\n"
+	src := MailMergeSource{
+		Filename:   "rows.csv",
+		DataBase64: base64.StdEncoding.EncodeToString([]byte(csvData)),
+	}
+
+	// Inspect must discover merge fields even on a dialect-1 document.
+	insp, err := w.InspectMailMerge(ctx, InspectMailMergeRequest{
+		DocumentID: d1.ID,
+		Source:     &src,
+	})
+	if err != nil {
+		t.Fatalf("InspectMailMerge dialect-1: %v", err)
+	}
+	if len(insp.Fields) != 2 {
+		t.Fatalf("expected 2 fields in dialect-1 doc, got %+v", insp.Fields)
+	}
+
+	// Preview must substitute fields instead of wiping them.
+	prev, err := exports.PreviewMailMergeRecord(ctx, PreviewMailMergeRequest{
+		DocumentID:  d1.ID,
+		Source:      src,
+		RecordIndex: 0,
+	})
+	if err != nil {
+		t.Fatalf("PreviewMailMergeRecord dialect-1: %v", err)
+	}
+	if !strings.Contains(prev.HTML, "Ahmed") || !strings.Contains(prev.HTML, "MVR 1,200.00") {
+		t.Fatalf("dialect-1 preview did not resolve fields:\n%s", prev.HTML)
+	}
+
+	// onMissing=error must catch row 3 missing name on dialect-1 document.
+	if _, err := exports.ExportMailMerge(ctx, MailMergeExportRequest{
+		DocumentID: d1.ID,
+		Format:     model.ExportHTML,
+		OutputMode: mailmerge.OutputCombined,
+		Source:     src,
+		OnMissing:  mailmerge.MissingError,
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected validation error on missing field in dialect-1 doc, got %v", err)
+	}
+}
+
+func TestConvertToMergeFieldsFormulaSafetyLongestFirstAndSyntaxSkipping(t *testing.T) {
+	ctx := t.Context()
+	w, _, opened, _ := mailMergeTestEnv(t)
+
+	doc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: opened.Workspace.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Conversion Safety",
+		Layout:    map[string]any{"dialect": 2},
+		Body: "Hello Ahmed Ali and Ahmed.\n\n" +
+			"Keep {{existing | default=\"a}}b\" | sample=\"Ahmed\"}}, `Ahmed`, [Styled]{color=#333 index=\"Ahmed\"}.\n\n" +
+			"Formula text: =SUM(1,2) and 'quoted.\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := w.ConvertToMergeFields(ctx, ConvertToMergeFieldsRequest{
+		DocumentID: doc.ID,
+		Version:    doc.Version,
+		Conversions: []MergeFieldConversion{
+			// Shorter "Ahmed" deliberately placed before longer "Ahmed Ali".
+			{Match: "Ahmed", Field: "first_name", PreserveSample: true},
+			{Match: "Ahmed Ali", Field: "full_name", PreserveSample: true},
+			{Match: "=SUM(1,2)", Field: "=formula_hdr", PreserveSample: true},
+			{Match: "'quoted", Field: "quoted_col", PreserveSample: true},
+		},
+		CreateSpreadsheet: true,
+	})
+	if err != nil {
+		t.Fatalf("ConvertToMergeFields: %v", err)
+	}
+
+	updated, err := w.GetDocument(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Longest match first: "Ahmed Ali" becomes {{full_name...}}, standalone "Ahmed" becomes {{first_name...}}.
+	if !strings.Contains(updated.Body, `Hello {{full_name | sample="Ahmed Ali"}} and {{first_name | sample="Ahmed"}}.`) {
+		t.Fatalf("longest-match-first failed:\n%s", updated.Body)
+	}
+	// Existing token (with "}}" in quotes), inline code, and {...} attr list must be untouched.
+	if !strings.Contains(updated.Body, `Keep {{existing | default="a}}b" | sample="Ahmed"}}, `+"`Ahmed`"+`, [Styled]{color=#333 index="Ahmed"}.`) {
+		t.Fatalf("syntax-skipping corrupted existing syntax:\n%s", updated.Body)
+	}
+
+	// Seeded spreadsheet must escape leading '=' and '\'' to prevent formula injection.
+	wbDoc, err := w.GetWorkbook(ctx, res.SpreadsheetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheet := wbDoc.Workbook.Sheets[0]
+	foundEscapedFormula := false
+	foundEscapedHeader := false
+	foundEscapedQuote := false
+	for _, raw := range sheet.Cells {
+		if raw == "'=SUM(1,2)" {
+			foundEscapedFormula = true
+		}
+		if raw == "'=formula_hdr" {
+			foundEscapedHeader = true
+		}
+		if raw == "''quoted" {
+			foundEscapedQuote = true
+		}
+	}
+	if !foundEscapedFormula || !foundEscapedHeader || !foundEscapedQuote {
+		t.Fatalf("seeded spreadsheet did not escape formula/quote cells: %#v", sheet.Cells)
+	}
+	ds, err := mailmerge.LoadWorkbook(wbDoc.Workbook, mailmerge.LoadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.Records[0].Values["=formula_hdr"] != "=SUM(1,2)" {
+		t.Fatalf("escaped formula cell evaluated as %q instead of literal =SUM(1,2)", ds.Records[0].Values["=formula_hdr"])
+	}
+	if ds.Records[0].Values["quoted_col"] != "'quoted" {
+		t.Fatalf("escaped quote cell evaluated as %q instead of literal 'quoted", ds.Records[0].Values["quoted_col"])
+	}
+}
+
+func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
+	ctx := t.Context()
+	w, exports, opened, _ := mailMergeTestEnv(t)
+
+	tpl, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: opened.Workspace.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Letter",
+		Layout:    map[string]any{"dialect": 2},
+		Body:      "Hello {{name}}!\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvData := "name\nAhmed\nMariyam\n"
+	src := MailMergeSource{
+		Filename:   "names.csv",
+		DataBase64: base64.StdEncoding.EncodeToString([]byte(csvData)),
+	}
+
+	outDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	existingFile := filepath.Join(outDir, "Ahmed.html")
+	if err := os.WriteFile(existingFile, []byte("PRE-EXISTING CONTENT"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := exports.ExportMailMergeWithDialogs(ctx, MailMergeExportRequest{
+		DocumentID:      tpl.ID,
+		Format:          model.ExportHTML,
+		OutputMode:      mailmerge.OutputFolder,
+		Source:          src,
+		FilenamePattern: "{{name}}",
+	}, nil, func(string) (string, error) {
+		return outDir, nil
+	}, nil)
+	if err != nil {
+		t.Fatalf("ExportMailMergeWithDialogs folder: %v", err)
+	}
+	// Pre-existing file must stay untouched; new file deduplicated to Ahmed-2.html.
+	orig, err := os.ReadFile(existingFile)
+	if err != nil || string(orig) != "PRE-EXISTING CONTENT" {
+		t.Fatalf("pre-existing file was clobbered: %q err=%v", string(orig), err)
+	}
+	if len(res.Files) != 2 || res.Files[0] != "Ahmed-2.html" || res.Files[1] != "Mariyam.html" {
+		t.Fatalf("unexpected deduplicated files: %v", res.Files)
+	}
+
+	// Symlink output folder must be rejected by os.Lstat.
+	linkParent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(linkParent, "linked-out")
+	if err := os.Symlink(outDir, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exports.ExportMailMergeWithDialogs(ctx, MailMergeExportRequest{
+		DocumentID: tpl.ID,
+		Format:     model.ExportHTML,
+		OutputMode: mailmerge.OutputFolder,
+		Source:     src,
+	}, nil, func(string) (string, error) {
+		return linkPath, nil
+	}, nil); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected validation error for symlink folder, got %v", err)
+	}
+
+	// Mid-batch cancellation cleans up newly written files without touching pre-existing ones.
+	cancelDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepPath := filepath.Join(cancelDir, "keep.txt")
+	if err := os.WriteFile(keepPath, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	batchCtx, cancel := context.WithCancel(ctx)
+	_, err = exports.ExportMailMergeWithDialogs(batchCtx, MailMergeExportRequest{
+		DocumentID:      tpl.ID,
+		Format:          model.ExportHTML,
+		OutputMode:      mailmerge.OutputFolder,
+		Source:          src,
+		FilenamePattern: "{{name}}",
+	}, nil, func(string) (string, error) {
+		return cancelDir, nil
+	}, func(done, total int, label string) {
+		if done == 1 {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	entries, err := os.ReadDir(cancelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "keep.txt" {
+		t.Fatalf("mid-batch cancel left partial files behind: %+v", entries)
+	}
+}
+
+func TestSavedMappingIsolationAcrossSources(t *testing.T) {
+	ctx := t.Context()
+	w, exports, opened, _ := mailMergeTestEnv(t)
+
+	tpl, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: opened.Workspace.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Notice",
+		Layout:    map[string]any{"dialect": 2},
+		Body:      "Client: {{client}}\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sheetA, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{
+		ProjectID: opened.Workspace.ID,
+		Title:     "Sheet A",
+		SheetName: "Tab1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.WriteRange(ctx, WriteRangeRequest{
+		ID:      sheetA.ID,
+		Version: sheetA.Version,
+		Sheet:   "Tab1",
+		Range:   "A1",
+		Values:  [][]string{{"OldCol", "ID"}, {"Alice", "A-1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sheetB, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{
+		ProjectID: opened.Workspace.ID,
+		Title:     "Sheet B",
+		SheetName: "Tab1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.WriteRange(ctx, WriteRangeRequest{
+		ID:      sheetB.ID,
+		Version: sheetB.Version,
+		Sheet:   "Tab1",
+		Range:   "A1",
+		Values:  [][]string{{"Client"}, {"Bob"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Save config bound to sheetA with explicit mapping client -> OldCol and pattern {{ID}}.
+	_, err = w.ConfigureMailMerge(ctx, ConfigureMailMergeRequest{
+		DocumentID: tpl.ID,
+		Config: mailmerge.Config{
+			SourceKind:      mailmerge.SourceSpreadsheet,
+			SpreadsheetID:   sheetA.ID,
+			Sheet:           "Tab1",
+			Mapping:         map[string]string{"client": "OldCol"},
+			FilenamePattern: "saved-{{ID}}",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Matching source (sheetA) inherits saved mapping and filename pattern.
+	prevA, err := exports.PreviewMailMergeRecord(ctx, PreviewMailMergeRequest{
+		DocumentID: tpl.ID,
+		Source:     MailMergeSource{SpreadsheetID: sheetA.ID, Sheet: "Tab1"},
+		Format:     model.ExportHTML,
+	})
+	if err != nil {
+		t.Fatalf("preview sheetA: %v", err)
+	}
+	if !strings.Contains(prevA.HTML, "Alice") || prevA.Filename != "saved-A-1.html" {
+		t.Fatalf("sheetA did not inherit saved config: filename=%q html=%s", prevA.Filename, prevA.HTML)
+	}
+
+	// Switching to sheetB must NOT inherit sheetA's stale OldCol mapping or saved-{{ID}} pattern.
+	inspB, err := w.InspectMailMerge(ctx, InspectMailMergeRequest{
+		DocumentID: tpl.ID,
+		Source:     &MailMergeSource{SpreadsheetID: sheetB.ID},
+	})
+	if err != nil {
+		t.Fatalf("inspect sheetB: %v", err)
+	}
+	if len(inspB.Mappings) != 1 || inspB.Mappings[0].Column != "Client" || inspB.Mappings[0].Status != mailmerge.MappingMatched {
+		t.Fatalf("sheetB inherited stale mapping instead of auto-matching Client: %+v", inspB.Mappings)
+	}
+	prevB, err := exports.PreviewMailMergeRecord(ctx, PreviewMailMergeRequest{
+		DocumentID: tpl.ID,
+		Source:     MailMergeSource{SpreadsheetID: sheetB.ID},
+		Format:     model.ExportHTML,
+	})
+	if err != nil {
+		t.Fatalf("preview sheetB: %v", err)
+	}
+	if !strings.Contains(prevB.HTML, "Bob") || strings.HasPrefix(prevB.Filename, "saved-") {
+		t.Fatalf("sheetB inherited stale saved config: filename=%q html=%s", prevB.Filename, prevB.HTML)
+	}
+
+	// Switching to an external CSV must also NOT inherit sheetA's mapping or pattern.
+	extSrc := MailMergeSource{
+		Filename:   "ext.csv",
+		DataBase64: base64.StdEncoding.EncodeToString([]byte("Client\nCarol\n")),
+	}
+	prevExt, err := exports.PreviewMailMergeRecord(ctx, PreviewMailMergeRequest{
+		DocumentID: tpl.ID,
+		Source:     extSrc,
+		Format:     model.ExportHTML,
+	})
+	if err != nil {
+		t.Fatalf("preview external: %v", err)
+	}
+	if !strings.Contains(prevExt.HTML, "Carol") || strings.HasPrefix(prevExt.Filename, "saved-") {
+		t.Fatalf("external source inherited stale saved config: filename=%q html=%s", prevExt.Filename, prevExt.HTML)
+	}
 }

@@ -163,7 +163,9 @@ func TestFormatMergeValue(t *testing.T) {
 		{"2026-01-15T09:30:00Z", "date:long", "15 January 2026"},
 		{"not-a-date", "date:dv", "not-a-date"},
 		{"1250", "currency:MVR", "MVR 1,250.00"},
-		{"1234567.895", "currency:USD", "USD 1,234,567.90"},
+		{"1234567.895", "currency:USD", "$1,234,567.90"},
+		{"-100", "currency:USD", "-$100.00"},
+		{"100", "currency:EUR", "EUR 100.00"},
 		{"-42.5", "currency:MVR", "-MVR 42.50"},
 		{"-0.001", "currency:MVR", "MVR 0.00"},
 		{"1,234,567.8", "number", "1,234,567.8"},
@@ -171,6 +173,7 @@ func TestFormatMergeValue(t *testing.T) {
 		{"99.999", "number:2", "100.00"},
 		{"1234.5", "number:0", "1,235"},
 		{"15", "percent", "15%"},
+		{"1250", "percent", "1250%"},
 		{"15.5%", "percent:2", "15.50%"},
 		{"-0.004", "percent:2", "0.00%"},
 		{"abc", "currency:MVR", "abc"},
@@ -372,9 +375,10 @@ func TestApplyMergeValuesAndResolveMergeText(t *testing.T) {
 		t.Errorf("header text = %q", got)
 	}
 
-	txt, warns := ResolveMergeText(`Hi {{a}}, literal \{{keep}}, missing {{missing}}`, map[string]string{"a": "World"})
-	if txt != "Hi World, literal {{keep}}, missing " || len(warns) != 1 || warns[0].Code != WarnUnresolvedMerge {
-		t.Errorf("ResolveMergeText = %q, %+v", txt, warns)
+	txt, warns := ResolveMergeText(`Hi {{a}}, literal \{{keep}}, escaped \\{{a}}, triple \\\{{keep}}, path \\server\share {{a}}, missing {{missing}}`, map[string]string{"a": "World"})
+	wantTxt := `Hi World, literal {{keep}}, escaped \World, triple \{{keep}}, path \\server\share World, missing `
+	if txt != wantTxt || len(warns) != 1 || warns[0].Code != WarnUnresolvedMerge {
+		t.Errorf("ResolveMergeText = %q (want %q), %+v", txt, wantTxt, warns)
 	}
 }
 
@@ -391,6 +395,37 @@ func TestPlainMarkdownWithMerge(t *testing.T) {
 	withDefault := PlainMarkdownWithMerge(doc, map[string]string{"recipient_name": "Ali"})
 	if withDefault != "Hello **Ali**, total 0.\n" {
 		t.Errorf("PlainMarkdownWithMerge with default = %q", withDefault)
+	}
+
+	// Untrusted cell values cannot inject newlines, record dividers, headings,
+	// blockquotes, lists, or images into exported Markdown.
+	injDoc := Parse("{{a}}\n\n{{b}}\n\n{{c}}\n\n{{d}}\n\n{{e}}\n\n{{f}}\n\n{{g}}\n\nPhone: {{phone}}\n", d2, Options{})
+	injMD := PlainMarkdownWithMerge(injDoc, map[string]string{
+		"a":     "Hello\n\n---\n\n# Injected",
+		"b":     "# Heading",
+		"c":     "> Blockquote",
+		"d":     "---",
+		"e":     "- bullet",
+		"f":     "1. ordered",
+		"g":     "![alt](https://evil.example/x.png)",
+		"phone": "+960 777-1234",
+	})
+	if strings.Contains(injMD, "\n---\n") || strings.Contains(injMD, "\n# ") || strings.Contains(injMD, "\n> ") || strings.Contains(injMD, "\n- ") || strings.Contains(injMD, "\n1. ") || strings.Contains(injMD, "![alt]") {
+		t.Fatalf("Markdown injection was not neutralized:\n%s", injMD)
+	}
+	for _, want := range []string{
+		"Hello  ---  # Injected",
+		`\# Heading`,
+		`\> Blockquote`,
+		`\---`,
+		`\- bullet`,
+		`1\. ordered`,
+		`\!\[alt\](https://evil.example/x.png)`,
+		"Phone: +960 777-1234",
+	} {
+		if !strings.Contains(injMD, want) {
+			t.Errorf("PlainMarkdownWithMerge missing %q in:\n%s", want, injMD)
+		}
 	}
 }
 
@@ -443,6 +478,24 @@ func TestEditBlocksMakeMergeField(t *testing.T) {
 		if gotBody != body {
 			t.Errorf("case %d: body mutated on rejection", i)
 		}
+	}
+
+	// make_merge_field must skip existing {{...}} tokens (including quote-aware
+	// "}}" inside quotes), inline code spans, and {...} attribute lists.
+	syntaxBody := "Keep {{old | default=\"a}}b\" | sample=\"Ahmed\"}}, `Ahmed`, [Hi]{color=#333 index=\"Ahmed\"} and replace Ahmed.\n"
+	syntaxRef := refOf(t, syntaxBody, byText("Keep"))
+	syntaxOut, syntaxWarns, err := EditBlocks(syntaxBody, d2, []EditOp{
+		{Op: "make_merge_field", Ref: syntaxRef, Match: "Ahmed", Occurrence: 1, Field: "name"},
+	})
+	if err != nil {
+		t.Fatalf("syntax-aware make_merge_field failed: %v", err)
+	}
+	if len(syntaxWarns) != 0 {
+		t.Fatalf("unexpected warnings: %+v", syntaxWarns)
+	}
+	wantSyntax := "Keep {{old | default=\"a}}b\" | sample=\"Ahmed\"}}, `Ahmed`, [Hi]{color=#333 index=\"Ahmed\"} and replace {{name}}.\n"
+	if syntaxOut != wantSyntax {
+		t.Fatalf("syntax-aware make_merge_field:\n got: %q\nwant: %q", syntaxOut, wantSyntax)
 	}
 }
 

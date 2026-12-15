@@ -49,8 +49,9 @@
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
 
-  let { documentId, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
+  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
+    documentVersion?: number
     title?: string
     onsetup: () => void
     /** Opens the HTML Design view while its plugin is on. */
@@ -842,19 +843,32 @@
   let mergeSuggestDismissed: { from: number; blockStart: number } | null = null
   let boundSheetHeaders = $state.raw<string[] | null>(null)
   let boundSheetDocId = ''
-  let boundSheetFetching = false
+  let boundSheetVersion = -1
+  let boundSheetSeq = 0
+  let boundSheetPendingKey = ''
   const mergeSuggestId = 'merge-suggester-' + Math.random().toString(36).slice(2, 8)
+  const effectiveDocVersion = $derived(
+    documentVersion || (documentEditor.draft?.document.id === documentId ? documentEditor.draft.document.version : 0),
+  )
 
   $effect(() => {
     const id = documentId
+    const ver = effectiveDocVersion
     untrack(() => {
-      if (boundSheetDocId && boundSheetDocId !== id) {
+      if (boundSheetDocId !== id) {
+        boundSheetSeq++
         boundSheetHeaders = null
-        boundSheetDocId = ''
-        boundSheetFetching = false
+        boundSheetDocId = id
+        boundSheetVersion = -1
+        boundSheetPendingKey = ''
+        mergeSuggestDismissed = null
+        closeMergeSuggest()
+      } else if (boundSheetVersion !== -1 && boundSheetVersion !== ver) {
+        boundSheetSeq++
+        boundSheetHeaders = null
+        boundSheetVersion = -1
+        boundSheetPendingKey = ''
       }
-      mergeSuggestDismissed = null
-      closeMergeSuggest()
     })
   })
 
@@ -864,23 +878,30 @@
   }
 
   function ensureBoundSheetHeaders() {
-    if (!documentId || boundSheetDocId === documentId || boundSheetFetching) return
+    if (!documentId) return
     const reqDoc = documentId
-    boundSheetFetching = true
+    const reqVer = effectiveDocVersion
+    if (boundSheetDocId === reqDoc && boundSheetVersion === reqVer) return
+    const key = `${reqDoc}:${reqVer}`
+    if (boundSheetPendingKey === key) return
+    const seq = ++boundSheetSeq
+    boundSheetPendingKey = key
     void inspectMailMerge({ documentId: reqDoc })
       .then(res => {
-        if (documentId !== reqDoc) return
+        if (seq !== boundSheetSeq || documentId !== reqDoc) return
         boundSheetDocId = reqDoc
+        boundSheetVersion = reqVer
         boundSheetHeaders = res?.headers ?? []
         refreshMergeSuggest()
       })
       .catch(() => {
-        if (documentId !== reqDoc) return
+        if (seq !== boundSheetSeq || documentId !== reqDoc) return
         boundSheetDocId = reqDoc
+        boundSheetVersion = reqVer
         boundSheetHeaders = []
       })
       .finally(() => {
-        if (documentId === reqDoc) boundSheetFetching = false
+        if (seq === boundSheetSeq) boundSheetPendingKey = ''
       })
   }
 
@@ -945,6 +966,24 @@
     })
   }
 
+  function syncMergeSuggestAtCaret() {
+    if (!editing || !canvas?.isConnected || composing || disabled || slip) {
+      closeMergeSuggest()
+      return
+    }
+    const { selectionStart: caret, selectionEnd: end } = canvas
+    if (caret !== end || !detectMergeTrigger(canvas.value, caret)) {
+      closeMergeSuggest()
+      return
+    }
+    if (mergeSuggest) refreshMergeSuggest()
+  }
+
+  function handleCanvasCaretMove() {
+    queuePosition()
+    syncMergeSuggestAtCaret()
+  }
+
   function pickMergeSuggestion(index: number) {
     const open = mergeSuggest
     const item = open?.items[index]
@@ -953,10 +992,13 @@
       return
     }
     const caret = canvas.selectionEnd
-    const completed = applyMergeCompletion(canvas.value, open.from, caret, item.name)
+    if (canvas.selectionStart !== caret || open.from < 0 || open.from > caret) return
+    const liveTrigger = detectMergeTrigger(canvas.value, caret)
+    if (!liveTrigger || liveTrigger.from !== open.from) return
+    const completed = applyMergeCompletion(canvas.value, liveTrigger.from, caret, item.name)
     const consumeEnd = canvas.value.startsWith('}}', caret) ? caret + 2 : caret
-    const inserted = completed.text.slice(open.from, completed.caret)
-    replaceText({ start: open.from, end: consumeEnd, text: inserted, from: inserted.length, to: inserted.length })
+    const inserted = completed.text.slice(liveTrigger.from, completed.caret)
+    replaceText({ start: liveTrigger.from, end: consumeEnd, text: inserted, from: inserted.length, to: inserted.length })
   }
 
   function mergeSuggestKey(event: KeyboardEvent) {
@@ -1706,6 +1748,7 @@
       clearTimeout(hoverLeaveTimer)
       cancelHoverAI()
       clearHighlights()
+      boundSheetSeq++
     }
   })
 
@@ -2601,7 +2644,10 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={event => {
+<svelte:document onselectionchange={() => {
+  queuePosition()
+  if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas) syncMergeSuggestAtCaret()
+}} onkeydown={event => {
   bubbleEscape(event)
   closeDiagnostic(event)
   if (shouldDismissHoverOnKeydown(event)) dismissHover()
@@ -2730,11 +2776,12 @@
       ondrop={dropFiles}
       onpaste={paste}
       onkeydown={keydown}
-      onselect={queuePosition}
+      onselect={handleCanvasCaretMove}
       onscroll={queuePosition}
       onfocus={queuePosition}
       onblur={checkBlur}
-      onpointerup={queuePosition}
+      onpointerup={handleCanvasCaretMove}
+      onclick={handleCanvasCaretMove}
       oncontextmenu={canvasMenu}
       oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null; closeSuggester(); closeMergeSuggest() }}
       oncompositionend={() => {

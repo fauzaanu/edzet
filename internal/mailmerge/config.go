@@ -21,6 +21,9 @@ const (
 
 	// HardMaxRecords is the upper bound a caller may request via LoadOptions.
 	HardMaxRecords = 10000
+
+	// MaxGroupItems bounds how many rows can be collected into one grouped record.
+	MaxGroupItems = 500
 )
 
 // SourceKind values identify where merge data is loaded from.

@@ -191,7 +191,7 @@ func validateMailMergeDocumentKind(kind model.DocumentKind) error {
 
 func parseDocumentForMerge(doc model.Document) (*docmodel.Document, []docmodel.Warning) {
 	layout, layoutWarnings := docmodel.ParseLayoutJSON(model.LayoutJSON(doc.Layout))
-	parsed := docmodel.Parse(doc.Body, layout, docmodel.Options{Direction: string(doc.Direction)})
+	parsed := docmodel.Parse(doc.Body, layout, docmodel.Options{Direction: string(doc.Direction), Dialect: 2})
 	return parsed, append(layoutWarnings, parsed.Warnings...)
 }
 
@@ -315,6 +315,25 @@ func mergeSourceWithConfig(src MailMergeSource, saved *mailmerge.Config) MailMer
 		}
 	}
 	return out
+}
+
+func sourceMatchesSavedConfig(effectiveSrc MailMergeSource, loadedSheet string, saved *mailmerge.Config) bool {
+	if saved == nil {
+		return false
+	}
+	if strings.TrimSpace(effectiveSrc.DataBase64) != "" {
+		return false
+	}
+	srcID := strings.TrimSpace(effectiveSrc.SpreadsheetID)
+	savedID := strings.TrimSpace(saved.SpreadsheetID)
+	if srcID == "" || savedID == "" || srcID != savedID {
+		return false
+	}
+	savedSheet := strings.TrimSpace(saved.Sheet)
+	if savedSheet != "" && loadedSheet != "" && !strings.EqualFold(loadedSheet, savedSheet) {
+		return false
+	}
+	return true
 }
 
 func mergeMappings(saved *mailmerge.Config, override map[string]string) map[string]string {
@@ -441,7 +460,11 @@ func (w *Workspace) InspectMailMerge(ctx context.Context, req InspectMailMergeRe
 	for i, f := range fields {
 		fieldNames[i] = f.Name
 	}
-	effectiveMapping := mergeMappings(savedCfg, req.Mapping)
+	var mappingCfg *mailmerge.Config
+	if sourceMatchesSavedConfig(effectiveSrc, ds.Sheet, savedCfg) {
+		mappingCfg = savedCfg
+	}
+	effectiveMapping := mergeMappings(mappingCfg, req.Mapping)
 	mappings, unused := mailmerge.AutoMap(fieldNames, ds.Headers, effectiveMapping)
 	if len(ds.Records) > 0 {
 		first := ds.Records[0]
@@ -519,6 +542,9 @@ func (w *Workspace) ConvertToMergeFields(ctx context.Context, req ConvertToMerge
 	}
 	if len(req.Conversions) == 0 {
 		return ConvertToMergeFieldsResult{}, invalid("at least one conversion is required")
+	}
+	if req.CreateSpreadsheet && len(req.Conversions) > spreadsheets.MaxColumns {
+		return ConvertToMergeFieldsResult{}, invalid("cannot create spreadsheet: conversions exceed the %d-column limit", spreadsheets.MaxColumns)
 	}
 
 	type preparedConversion struct {
@@ -618,8 +644,11 @@ func (w *Workspace) ConvertToMergeFields(ctx context.Context, req ConvertToMerge
 			convertedCount += len(refOps)
 		}
 
-		// Apply global (non-Ref) conversions across body blocks and layout
-		// headers, footers, and watermark text.
+		// Apply global (non-Ref) conversions longest-Match-first so phrases
+		// like "Ahmed Ali" convert before shorter prefixes like "Ahmed".
+		sort.SliceStable(globalConvs, func(i, j int) bool {
+			return len(globalConvs[i].conv.Match) > len(globalConvs[j].conv.Match)
+		})
 		for _, p := range globalConvs {
 			var count int
 			body, layoutObj, count = replaceAcrossBodyAndLayout(body, layoutObj, p.conv.Match, p.token, p.conv.Occurrence)
@@ -673,16 +702,19 @@ func (w *Workspace) ConvertToMergeFields(ctx context.Context, req ConvertToMerge
 			wb.Sheets[0].Name = "Data"
 		}
 		sheet := wb.Sheets[0]
+		if len(result.Fields) > spreadsheets.MaxColumns {
+			return ConvertToMergeFieldsResult{}, invalid("cannot create spreadsheet: document has %d merge fields, exceeding the %d-column limit", len(result.Fields), spreadsheets.MaxColumns)
+		}
 		for col, f := range result.Fields {
 			headerCell := spreadsheets.Cell{Row: 0, Col: col}.String()
-			sheet.Cells[headerCell] = f.Name
+			sheet.Cells[headerCell] = escapeSpreadsheetCellText(f.Name)
 			val := sampleByField[f.Name]
 			if val == "" {
 				val = f.Sample
 			}
 			if val != "" {
 				valCell := spreadsheets.Cell{Row: 1, Col: col}.String()
-				sheet.Cells[valCell] = val
+				sheet.Cells[valCell] = escapeSpreadsheetCellText(val)
 			}
 		}
 
@@ -899,6 +931,13 @@ func fenceMarker(trimmed string) (byte, int) {
 	return ch, n
 }
 
+func escapeSpreadsheetCellText(v string) string {
+	if strings.HasPrefix(v, "=") || strings.HasPrefix(v, "'") {
+		return "'" + v
+	}
+	return v
+}
+
 func replaceInLineOutsideTokens(line, match, token string, occurrence, seen int) (string, int, int) {
 	if match == "" || !strings.Contains(line, match) {
 		return line, seen, 0
@@ -906,10 +945,22 @@ func replaceInLineOutsideTokens(line, match, token string, occurrence, seen int)
 	var out strings.Builder
 	replaced := 0
 	for i := 0; i < len(line); {
-		// Skip existing {{...}} merge tokens.
+		if line[i] == '\\' && i+1 < len(line) {
+			if line[i+1] == '\\' || line[i+1] == '`' {
+				out.WriteString(line[i : i+2])
+				i += 2
+				continue
+			}
+			if i+2 < len(line) && line[i+1] == '{' && line[i+2] == '{' {
+				out.WriteString(line[i : i+3])
+				i += 3
+				continue
+			}
+		}
+		// Skip existing {{...}} merge tokens (quote-aware so "}}" inside quotes
+		// does not prematurely terminate the token).
 		if line[i] == '{' && i+1 < len(line) && line[i+1] == '{' {
-			if end := strings.Index(line[i+2:], "}}"); end >= 0 {
-				endIdx := i + 2 + end + 2
+			if endIdx := mergeTokenSpanEnd(line, i); endIdx > i {
 				out.WriteString(line[i:endIdx])
 				i = endIdx
 				continue
@@ -917,13 +968,15 @@ func replaceInLineOutsideTokens(line, match, token string, occurrence, seen int)
 		}
 		// Skip inline code spans `...`.
 		if line[i] == '`' {
-			ticks := 0
-			for i+ticks < len(line) && line[i+ticks] == '`' {
-				ticks++
+			if endIdx := inlineCodeSpanEnd(line, i); endIdx > i {
+				out.WriteString(line[i:endIdx])
+				i = endIdx
+				continue
 			}
-			closing := strings.Repeat("`", ticks)
-			if end := strings.Index(line[i+ticks:], closing); end >= 0 {
-				endIdx := i + ticks + end + ticks
+		}
+		// Skip {...} attribute lists and single-brace field tokens.
+		if line[i] == '{' {
+			if endIdx := braceAttrSpanEnd(line, i); endIdx > i {
 				out.WriteString(line[i:endIdx])
 				i = endIdx
 				continue
@@ -942,6 +995,112 @@ func replaceInLineOutsideTokens(line, match, token string, occurrence, seen int)
 		i++
 	}
 	return out.String(), seen, replaced
+}
+
+func mergeTokenSpanEnd(s string, i int) int {
+	if i+3 >= len(s) || s[i] != '{' || s[i+1] != '{' {
+		return -1
+	}
+	quoted := false
+	for j := i + 2; j < len(s); {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return -1
+		}
+		if quoted {
+			if c == '\\' {
+				if j+1 >= len(s) || s[j+1] == '\n' || s[j+1] == '\r' {
+					return -1
+				}
+				j += 2
+				continue
+			}
+			if c == '"' {
+				quoted = false
+			}
+			j++
+			continue
+		}
+		switch c {
+		case '"':
+			quoted = true
+			j++
+		case '{':
+			return -1
+		case '}':
+			if j+1 < len(s) && s[j+1] == '}' {
+				return j + 2
+			}
+			return -1
+		default:
+			j++
+		}
+	}
+	return -1
+}
+
+func inlineCodeSpanEnd(s string, i int) int {
+	ticks := 0
+	for i+ticks < len(s) && s[i+ticks] == '`' {
+		ticks++
+	}
+	if ticks == 0 {
+		return -1
+	}
+	for j := i + ticks; j < len(s); {
+		if s[j] != '`' {
+			j++
+			continue
+		}
+		run := 0
+		for j+run < len(s) && s[j+run] == '`' {
+			run++
+		}
+		if run == ticks {
+			return j + run
+		}
+		j += run
+	}
+	return -1
+}
+
+func braceAttrSpanEnd(s string, i int) int {
+	if i >= len(s) || s[i] != '{' {
+		return -1
+	}
+	quoted := false
+	for j := i + 1; j < len(s); {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return -1
+		}
+		if quoted {
+			if c == '\\' {
+				if j+1 >= len(s) || s[j+1] == '\n' || s[j+1] == '\r' {
+					return -1
+				}
+				j += 2
+				continue
+			}
+			if c == '"' {
+				quoted = false
+			}
+			j++
+			continue
+		}
+		switch c {
+		case '"':
+			quoted = true
+			j++
+		case '{':
+			return -1
+		case '}':
+			return j + 1
+		default:
+			j++
+		}
+	}
+	return -1
 }
 
 func cloneMapDeep(m map[string]any) map[string]any {
@@ -1015,7 +1174,11 @@ func (s *Exports) PreviewMailMergeRecord(ctx context.Context, req PreviewMailMer
 
 	parsed, _ := parseDocumentForMerge(docRow)
 	fields := docmodel.ExtractMergeFields(parsed)
-	effectiveMapping := mergeMappings(savedCfg, req.Mapping)
+	var mappingCfg *mailmerge.Config
+	if sourceMatchesSavedConfig(effectiveSrc, ds.Sheet, savedCfg) {
+		mappingCfg = savedCfg
+	}
+	effectiveMapping := mergeMappings(mappingCfg, req.Mapping)
 	rec := ds.Records[req.RecordIndex]
 	values, missing := mailmerge.ResolveTypedValues(rec, fields, effectiveMapping)
 
@@ -1032,8 +1195,8 @@ func (s *Exports) PreviewMailMergeRecord(ctx context.Context, req PreviewMailMer
 	}
 
 	pattern := strings.TrimSpace(req.FilenamePattern)
-	if pattern == "" && savedCfg != nil {
-		pattern = savedCfg.FilenamePattern
+	if pattern == "" && mappingCfg != nil {
+		pattern = mappingCfg.FilenamePattern
 	}
 	filename := mailmerge.RenderFilename(pattern, mergeFilenameValues(rec.Values, values), document.Title, rec.Index, formatInfo.Extension, nil)
 
@@ -1148,10 +1311,14 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 
 	parsed, _ := parseDocumentForMerge(docRow)
 	fields := docmodel.ExtractMergeFields(parsed)
-	effectiveMapping := mergeMappings(savedCfg, req.Mapping)
+	var mappingCfg *mailmerge.Config
+	if sourceMatchesSavedConfig(effectiveSrc, ds.Sheet, savedCfg) {
+		mappingCfg = savedCfg
+	}
+	effectiveMapping := mergeMappings(mappingCfg, req.Mapping)
 	pattern := strings.TrimSpace(req.FilenamePattern)
-	if pattern == "" && savedCfg != nil {
-		pattern = savedCfg.FilenamePattern
+	if pattern == "" && mappingCfg != nil {
+		pattern = mappingCfg.FilenamePattern
 	}
 
 	var warnings []string
@@ -1319,7 +1486,7 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 		result.Files = files
 
 	case mailmerge.OutputFolder:
-		info, err := os.Stat(selectedPath)
+		info, err := os.Lstat(selectedPath)
 		if err != nil || !info.IsDir() {
 			return MailMergeExportResult{}, invalid("selected output folder must be an existing directory")
 		}
@@ -1330,8 +1497,14 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 		defer root.Close()
 
 		writtenFiles := make([]string, 0, len(mergedInputs))
+		cleanupWritten := func() {
+			for _, name := range writtenFiles {
+				_ = root.Remove(name)
+			}
+		}
 		for i, rec := range mergedInputs {
 			if err := ctx.Err(); err != nil {
+				cleanupWritten()
 				return MailMergeExportResult{}, err
 			}
 			recDoc := document
@@ -1341,15 +1514,22 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 			}
 			data, recWarnings, err := export.RenderWithWarnings(ctx, recDoc, req.Format, "")
 			if err != nil {
+				cleanupWritten()
 				return MailMergeExportResult{}, err
 			}
 			warnings = appendUniqueStrings(warnings, recWarnings)
-			if err := writeExportFile(root, rec.Filename, data, true); err != nil {
+			targetName, err := availableRootFilename(root, rec.Filename)
+			if err != nil {
+				cleanupWritten()
 				return MailMergeExportResult{}, err
 			}
-			writtenFiles = append(writtenFiles, rec.Filename)
+			if err := writeExportFile(root, targetName, data, false); err != nil {
+				cleanupWritten()
+				return MailMergeExportResult{}, err
+			}
+			writtenFiles = append(writtenFiles, targetName)
 			if onProgress != nil {
-				onProgress(i+1, len(mergedInputs), rec.Filename)
+				onProgress(i+1, len(mergedInputs), targetName)
 			}
 		}
 		result.Path = selectedPath
@@ -1359,6 +1539,25 @@ func (s *Exports) exportMailMerge(ctx context.Context, req MailMergeExportReques
 
 	result.Warnings = warnings
 	return result, nil
+}
+
+func availableRootFilename(root *os.Root, desired string) (string, error) {
+	if _, err := root.Lstat(desired); errors.Is(err, os.ErrNotExist) {
+		return desired, nil
+	} else if err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(desired)
+	stem := strings.TrimSuffix(desired, ext)
+	for n := 2; n < 10000; n++ {
+		cand := stem + "-" + strconv.Itoa(n) + ext
+		if _, err := root.Lstat(cand); errors.Is(err, os.ErrNotExist) {
+			return cand, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", invalid("could not allocate an unused filename for %q", desired)
 }
 
 func (s *Exports) availableWorkspaceExport(baseStem, ext string) (string, error) {

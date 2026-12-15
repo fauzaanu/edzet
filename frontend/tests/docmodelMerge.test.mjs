@@ -66,9 +66,12 @@ test('formatMergeToken round-trips and formatMergeValue matches Go formatting', 
   assert.equal(dm.formatMergeValue('2026-01-15', 'date:long'), '15 January 2026')
   assert.equal(dm.formatMergeValue('2026-01-15', 'date:iso'), '2026-01-15')
   assert.equal(dm.formatMergeValue('bad-date', 'date:dv'), 'bad-date')
-  assert.equal(dm.formatMergeValue('1234567.895', 'currency:USD'), 'USD 1,234,567.90')
+  assert.equal(dm.formatMergeValue('1234567.895', 'currency:USD'), '$1,234,567.90')
+  assert.equal(dm.formatMergeValue('-100', 'currency:USD'), '-$100.00')
+  assert.equal(dm.formatMergeValue('100', 'currency:EUR'), 'EUR 100.00')
   assert.equal(dm.formatMergeValue('-42.5', 'currency:MVR'), '-MVR 42.50')
   assert.equal(dm.formatMergeValue('99.999', 'number:2'), '100.00')
+  assert.equal(dm.formatMergeValue('1250', 'percent'), '1250%')
   assert.equal(dm.formatMergeValue('15.5%', 'percent:2'), '15.50%')
   assert.equal(dm.formatMergeValue('-0.004', 'percent:2'), '0.00%')
   assert.equal(dm.validMergeFieldName('ނަން'), true)
@@ -156,10 +159,32 @@ test('applyMergeValues, resolveMergeText, upgrade, and plainMarkdownWithMerge', 
   assert.equal(dm.extractMergeFields(applied).length, 0)
   assert.equal(applied.layout.watermark.text, 'COPY - Acme')
 
-  const resolvedText = dm.resolveMergeText('Hi {{a}}, literal \\{{keep}}, missing {{missing}}', { a: 'World' })
-  assert.equal(resolvedText.text, 'Hi World, literal {{keep}}, missing ')
+  const resolvedText = dm.resolveMergeText('Hi {{a}}, literal \\{{keep}}, escaped \\\\{{a}}, triple \\\\\\{{keep}}, path \\\\server\\share {{a}}, missing {{missing}}', { a: 'World' })
+  assert.equal(resolvedText.text, 'Hi World, literal {{keep}}, escaped \\World, triple \\{{keep}}, path \\\\server\\share World, missing ')
   assert.equal(resolvedText.warnings.length, 1)
   assert.equal(resolvedText.warnings[0].code, dm.Warn.UnresolvedMerge)
+
+  // Markdown cell injection neutralization matches Go PlainMarkdownWithMerge.
+  const injDoc = dm.parse('{{a}}\n\n{{b}}\n\n{{c}}\n\n{{d}}\n\n{{e}}\n\n{{f}}\n\n{{g}}\n\nPhone: {{phone}}\n', layout)
+  const injMD = dm.plainMarkdownWithMerge(injDoc, {
+    a: 'Hello\n\n---\n\n# Injected',
+    b: '# Heading',
+    c: '> Blockquote',
+    d: '---',
+    e: '- bullet',
+    f: '1. ordered',
+    g: '![alt](https://evil.example/x.png)',
+    phone: '+960 777-1234',
+  })
+  assert.ok(!injMD.includes('\n---\n'))
+  assert.ok(!injMD.includes('\n# '))
+  assert.ok(injMD.includes('\\# Heading'))
+  assert.ok(injMD.includes('\\> Blockquote'))
+  assert.ok(injMD.includes('\\---'))
+  assert.ok(injMD.includes('\\- bullet'))
+  assert.ok(injMD.includes('1\\. ordered'))
+  assert.ok(injMD.includes('\\!\\[alt\\](https://evil.example/x.png)'))
+  assert.ok(injMD.includes('Phone: +960 777-1234'))
 
   const src = 'Keep {{literal}} in d1.\n'
   const upgraded = dm.upgrade(src).body

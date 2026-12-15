@@ -50,13 +50,15 @@
   import { replaceSelectionWithMergeField, suggestFieldName, suggestFieldOptions } from './mergeFields'
   import { validMergeFieldName } from '../docmodel'
 
-  let { documentId, target, body, docDir = 'ltr', blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
+  let { documentId, target, body, docDir = 'ltr', allowMergeField = true, blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
     documentId: string
     target: SlipTarget
     /** The current document text. */
     body: string
     /** Resolved direction of the active document. */
     docDir?: 'rtl' | 'ltr'
+    /** Whether "Make Dynamic Field" is offered on text selections (off in Presentations). */
+    allowMergeField?: boolean
     blocks: SlipBlock[]
     review: SlipReview | null
     busy: boolean
@@ -207,6 +209,7 @@
   })
   const options = $derived(prompting ? [] : actionOptions({
     query, kind: target.kind, text: target.scope.text, last, design: false,
+    allowMergeField,
     image: imageProviders.some(item => assistant.imageAvailable(item.id)) || !assistant.harnesses,
     languages: translationLanguages, blocks,
     pluginActions: plugins.inlineActions.filter(entry => plugins.isVisible(entry)),
@@ -276,6 +279,7 @@
   }
 
   function openMergeFieldBuilder() {
+    if (!allowMergeField) return
     const suggested = suggestFieldOptions(target.scope.text, docDir)
     mergeFieldName = suggested.field
     mergeFieldFormat = suggested.format ?? ''
@@ -304,7 +308,17 @@
         ...(mergeFieldSample ? { sample: mergeFieldSample } : {}),
       },
     )
-    editor.editDocument({ body: replaced.text })
+    if (paused) {
+      editor.resumeAfterInline()
+      paused = false
+    }
+    if (replaced.text === target.source) {
+      onclose(false, true)
+      return
+    }
+    if (!editor.applyChange({ body: replaced.text })) {
+      return fail('Not applied', 'Could not insert merge field right now. Try again.', true)
+    }
     onclose(true, true)
   }
 

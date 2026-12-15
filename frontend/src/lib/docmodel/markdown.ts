@@ -5,9 +5,41 @@ import { noteIDs } from './resolve'
 import type { Block, Inline } from './types'
 
 const escapeChars = /[\\`*_[\]<~|]/g
+const mergeEscapeChars = /[\\`*_[\]<~|!]/g
 
 function mdEscape(s: string): string {
   return s.replace(escapeChars, (c) => '\\' + c)
+}
+
+function isAtLineStart(s: string): boolean {
+  const i = s.lastIndexOf('\n')
+  const tail = s.slice(i + 1)
+  for (let j = 0; j < tail.length; j++) {
+    if (tail[j] !== ' ' && tail[j] !== '\t') return false
+  }
+  return true
+}
+
+function mdEscapeMergeValue(val: string, atLineStart: boolean): string {
+  if (!val) return ''
+  const clean = val.replace(/\r\n|\r|\n/g, ' ')
+  const escaped = clean.replace(mergeEscapeChars, (c) => '\\' + c)
+  if (!atLineStart) return escaped
+  let idx = 0
+  while (idx < escaped.length && (escaped[idx] === ' ' || escaped[idx] === '\t')) idx++
+  if (idx >= escaped.length) return escaped
+  const ch = escaped[idx]!
+  if (ch === '#' || ch === '>' || ch === '-' || ch === '+' || ch === '=') {
+    return escaped.slice(0, idx) + '\\' + escaped.slice(idx)
+  }
+  if (ch >= '0' && ch <= '9') {
+    let j = idx
+    while (j < escaped.length && escaped[j]! >= '0' && escaped[j]! <= '9') j++
+    if (j < escaped.length && (escaped[j] === '.' || escaped[j] === ')')) {
+      return escaped.slice(0, j) + '\\' + escaped.slice(j)
+    }
+  }
+  return escaped
 }
 
 function prefixLines(s: string, first: string, rest: string): string {
@@ -169,22 +201,27 @@ function table(d: Document, b: Block, values?: Record<string, string>): string {
   return out
 }
 
-function inlines(nodes: Inline[] | undefined, values?: Record<string, string>): string {
-  return (nodes ?? []).map((n) => inline(n, values)).join('')
+function inlines(nodes: Inline[] | undefined, values?: Record<string, string>, lineStart = true): string {
+  let out = ''
+  for (const n of nodes ?? []) {
+    const curStart = out.length === 0 ? lineStart : isAtLineStart(out)
+    out += inline(n, values, curStart)
+  }
+  return out
 }
 
-function inline(n: Inline, values?: Record<string, string>): string {
+function inline(n: Inline, values?: Record<string, string>, atLineStart = false): string {
   switch (n.kind) {
     case 'text':
       return mdEscape(n.text ?? '')
     case 'emph':
-      return '*' + inlines(n.children, values) + '*'
+      return '*' + inlines(n.children, values, false) + '*'
     case 'strong':
-      return '**' + inlines(n.children, values) + '**'
+      return '**' + inlines(n.children, values, false) + '**'
     case 'strike':
-      return '~~' + inlines(n.children, values) + '~~'
+      return '~~' + inlines(n.children, values, false) + '~~'
     case 'highlight':
-      return '==' + inlines(n.children, values) + '=='
+      return '==' + inlines(n.children, values, false) + '=='
     case 'code': {
       const text = n.text ?? ''
       const fence = codeFence(text)
@@ -193,7 +230,7 @@ function inline(n: Inline, values?: Record<string, string>): string {
     }
     case 'link': {
       const title = n.arg ? ' "' + n.arg.replace(/"/g, '\\"') + '"' : ''
-      return '[' + inlines(n.children, values) + '](' + (n.href ?? '') + title + ')'
+      return '[' + inlines(n.children, values, false) + '](' + (n.href ?? '') + title + ')'
     }
     case 'image':
       return '![' + mdEscape(n.text ?? '') + '](' + (n.href ?? '') + ')'
@@ -212,7 +249,7 @@ function inline(n: Inline, values?: Record<string, string>): string {
       if (n.field === 'merge') {
         if (values != null) {
           const { value } = resolveMergeNode(n, values)
-          return mdEscape(value)
+          return mdEscapeMergeValue(value, atLineStart)
         }
         return '{{' + (n.arg ?? '') + '}}'
       }
@@ -222,7 +259,14 @@ function inline(n: Inline, values?: Record<string, string>): string {
     case 'span': {
       const p = n.attrs ?? {}
       if ('del' in p) return ''
-      let text = inlines(n.children, values)
+      const wrapped =
+        p.sup === true ||
+        p.sub === true ||
+        (typeof p.strike === 'string' && p.strike !== '') ||
+        p.italic === true ||
+        p.bold === true ||
+        (typeof p.weight === 'number' && p.weight >= 600)
+      let text = inlines(n.children, values, atLineStart && !wrapped)
       if (text === '') return ''
       if (p.sup === true) text = '^' + text + '^'
       if (p.sub === true) text = '~' + text + '~'

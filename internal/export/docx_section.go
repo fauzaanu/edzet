@@ -182,12 +182,27 @@ func (w *docxWriter) flushSection() {
 func (w *docxWriter) section(b *docmodel.Block, ctx blockCtx) {
 	attrDir, _ := b.Attrs["dir"].(string)
 	next := w.sectionState(b.Attrs, attrDir)
+	if ctx.parentSect != nil {
+		if _, ok := b.Attrs["header"].(string); !ok {
+			next.headerName = ctx.parentSect.headerName
+		}
+		if _, ok := b.Attrs["footer"].(string); !ok {
+			next.footerName = ctx.parentSect.footerName
+		}
+	}
 	w.startSection(next)
 	inner := ctx
 	inner.width = next.colWidth()
+	inner.parentSect = &next
 	w.blocks(b.Children, inner)
-	// Content after the section returns to the document's page setup.
+	// Content after the section returns to the document's page setup while
+	// preserving any enclosing section's header/footer bands.
 	after := w.baseSection()
+	if ctx.parentSect != nil {
+		after.headerName = ctx.parentSect.headerName
+		after.footerName = ctx.parentSect.footerName
+		after.pageStart = 0
+	}
 	w.startSection(after)
 }
 
@@ -263,7 +278,7 @@ func (w *docxWriter) sectPr(s sectState) string {
 			if defaultName != "default" && defaultName != "none" {
 				if _, ok := kind.bands[defaultName+"_"+typ]; ok {
 					name = defaultName + "_" + typ
-				} else if _, ok := kind.bands[typ]; ok {
+				} else if _, ok := kind.bands[typ]; ok && !strings.HasPrefix(defaultName, "rec_") {
 					name = typ
 				}
 			} else if _, ok := kind.bands[typ]; ok {

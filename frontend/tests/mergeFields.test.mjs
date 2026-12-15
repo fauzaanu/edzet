@@ -353,4 +353,28 @@ test('previewFilenamePattern matches Go mailmerge.RenderFilename sanitization ru
     mf.previewFilenamePattern('{{toString}}', {}, 'safe', 0, '.pdf'),
     'safe-001.pdf',
   )
+
+  // Unicode format / bidi-override characters (\p{Cf}, e.g. U+202E RLO) stripped
+  assert.equal(
+    mf.previewFilenamePattern('{{X}}', { X: 'invoice\u202Efdp.exe' }, 'doc', 0, '.pdf'),
+    'invoicefdp.exe.pdf',
+  )
+  assert.equal(
+    mf.previewFilenamePattern('{{X}}', { X: '\u202E\u202C\u2066\u2069\u200B\uFEFF' }, 'letter', 0, '.pdf'),
+    'letter-001.pdf',
+  )
+  // Cannot smuggle path traversal or Windows reserved names with bidi/format chars
+  assert.equal(
+    mf.previewFilenamePattern('{{X}}', { X: '.\u202E./etc/passwd' }, 'doc', 0, '.pdf'),
+    'etc_passwd.pdf',
+  )
+  assert.equal(
+    mf.previewFilenamePattern('{{X}}', { X: 'CO\u202EN' }, 'doc', 0, '.pdf'),
+    '_CON.pdf',
+  )
+  // Extension also strips \p{Cf}
+  assert.equal(
+    mf.previewFilenamePattern('{{X}}', { X: 'report' }, 'doc', 0, '.\u202Epdf'),
+    'report.pdf',
+  )
 })

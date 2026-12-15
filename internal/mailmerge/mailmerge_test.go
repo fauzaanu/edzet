@@ -391,6 +391,41 @@ func TestLoadWorkbookFilterTruncateAndGroupBy(t *testing.T) {
 	if _, err := LoadWorkbook(nil, LoadOptions{}); err == nil {
 		t.Fatal("expected error for nil workbook")
 	}
+
+	// Non-grouped truncation stops scanning remaining rows immediately.
+	manyCells := map[string]string{"A1": "ID"}
+	for r := 2; r <= 51; r++ {
+		manyCells[fmt.Sprintf("A%d", r)] = fmt.Sprintf("R-%d", r)
+	}
+	manyWB := &spreadsheets.Workbook{Sheets: []*spreadsheets.Sheet{{Name: "Data", Cells: manyCells}}}
+	flatTrunc, err := LoadWorkbook(manyWB, LoadOptions{MaxRecords: 3})
+	if err != nil {
+		t.Fatalf("LoadWorkbook flat truncated: %v", err)
+	}
+	if !flatTrunc.Truncated || len(flatTrunc.Records) != 3 {
+		t.Fatalf("flatTrunc = truncated:%v len:%d", flatTrunc.Truncated, len(flatTrunc.Records))
+	}
+	if flatTrunc.TotalRows != 4 {
+		t.Fatalf("expected early stop at TotalRows=4 (3 records + 1 overflow check), got %d", flatTrunc.TotalRows)
+	}
+
+	// Grouped records enforce MaxGroupItems per group.
+	grpCells := map[string]string{"A1": "Group", "B1": "Item"}
+	for r := 2; r <= MaxGroupItems+6; r++ {
+		grpCells[fmt.Sprintf("A%d", r)] = "G1"
+		grpCells[fmt.Sprintf("B%d", r)] = fmt.Sprintf("item-%d", r)
+	}
+	grpWB := &spreadsheets.Workbook{Sheets: []*spreadsheets.Sheet{{Name: "Data", Cells: grpCells}}}
+	grpDS, err := LoadWorkbook(grpWB, LoadOptions{GroupBy: "Group"})
+	if err != nil {
+		t.Fatalf("LoadWorkbook group cap: %v", err)
+	}
+	if !grpDS.Truncated || len(grpDS.Records) != 1 || len(grpDS.Records[0].Items) != MaxGroupItems {
+		t.Fatalf("group cap: truncated=%v records=%d items=%d", grpDS.Truncated, len(grpDS.Records), len(grpDS.Records[0].Items))
+	}
+	if !strings.Contains(strings.Join(grpDS.Warnings, "\n"), "exceeded") {
+		t.Fatalf("expected group item cap warning, got %v", grpDS.Warnings)
+	}
 }
 
 func TestLoadExternalBytesXLSXCSVAndTSV(t *testing.T) {
@@ -679,5 +714,15 @@ func TestRenderFilenameSanitizationUnicodeAndCollisions(t *testing.T) {
 	wantNames := []string{"Report.pdf", "Report-2.pdf", "Report-3.pdf", "REPORT-4.pdf"}
 	if !reflect.DeepEqual(gotNames, wantNames) {
 		t.Fatalf("collisions:\ngot:  %#v\nwant: %#v", gotNames, wantNames)
+	}
+
+	// 8. Unicode Cf bidi-override characters (e.g. U+202E RLO) are stripped.
+	bidiName := RenderFilename("{{X}}", map[string]string{"X": "invoice\u202efdp.exe"}, "doc", 0, ".pdf", nil)
+	if strings.ContainsRune(bidiName, '\u202e') || bidiName != "invoicefdp.exe.pdf" {
+		t.Fatalf("bidi override survived sanitization: %q", bidiName)
+	}
+	onlyCf := RenderFilename("{{X}}", map[string]string{"X": "\u202e\u200f\u2066"}, "doc", 0, ".\u202epdf", nil)
+	if onlyCf != "doc-001.pdf" {
+		t.Fatalf("Cf-only filename = %q, want doc-001.pdf", onlyCf)
 	}
 }

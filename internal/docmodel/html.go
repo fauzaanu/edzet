@@ -380,7 +380,7 @@ func (w *htmlWriter) block(b *Block, parentDir string) {
 		w.figure(b, dir)
 	case KindSection:
 		data := []attr{{"class", classes("ez-section", styleClass(b.Style))}, {"id", id}, {"dir", dir}}
-		for _, key := range []string{"size", "orientation", "margin", "columns", "gap", "rule", "header", "footer", "break", "pageStart", "pageFormat", "verticalAlign", "lineNumbers"} {
+		for _, key := range []string{"size", "orientation", "margin", "columns", "gap", "rule", "header", "footer", "watermark", "break", "pageStart", "pageFormat", "verticalAlign", "lineNumbers"} {
 			if v, ok := b.Attrs[key]; ok {
 				data = append(data, attr{"data-ez-" + strings.ToLower(key), attrValue(v)})
 			}

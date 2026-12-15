@@ -401,17 +401,7 @@ func EditBlocks(body string, layout Layout, ops []EditOp) (string, []Warning, er
 				occurrence = 1
 			}
 			content := body[b.ContentStart:b.ContentEnd]
-			at := -1
-			from := 0
-			for n := 0; n < occurrence; n++ {
-				k := strings.Index(content[from:], op.Match)
-				if k < 0 {
-					at = -1
-					break
-				}
-				at = from + k
-				from = at + len(op.Match)
-			}
+			at := findPlainMatchOutsideSyntax(content, op.Match, occurrence)
 			if at < 0 {
 				fail(i, "%q occurs fewer than %d times in block %s", op.Match, occurrence, op.Ref)
 				continue
@@ -480,4 +470,95 @@ func EditBlocks(body string, layout Layout, ops []EditOp) (string, []Warning, er
 	out := applyEdits(body, edits)
 	result := Parse(out, layout, Options{})
 	return out, result.Warnings, nil
+}
+
+// findPlainMatchOutsideSyntax returns the byte offset of the 1-based
+// occurrence-th match of needle in s, skipping existing {{...}} merge tokens
+// (quote-aware), inline code spans (`...`), and {...} attribute lists/fields.
+func findPlainMatchOutsideSyntax(s, needle string, occurrence int) int {
+	if needle == "" || occurrence <= 0 {
+		return -1
+	}
+	seen := 0
+	for i := 0; i < len(s); {
+		if s[i] == '\\' && i+1 < len(s) {
+			if s[i+1] == '\\' || s[i+1] == '`' {
+				i += 2
+				continue
+			}
+			if i+2 < len(s) && s[i+1] == '{' && s[i+2] == '{' {
+				i += 3
+				continue
+			}
+		}
+		if s[i] == '{' && i+1 < len(s) && s[i+1] == '{' {
+			if end := mergeTokenEnd(s, i); end > i {
+				i = end
+				continue
+			}
+		}
+		if s[i] == '`' {
+			if _, _, end := codeSpanEnd(s, i); end > i {
+				i = end
+				continue
+			}
+		}
+		if s[i] == '{' {
+			if end := braceAttrEnd(s, i); end > i {
+				i = end
+				continue
+			}
+		}
+		if strings.HasPrefix(s[i:], needle) {
+			seen++
+			if seen == occurrence {
+				return i
+			}
+			i += len(needle)
+			continue
+		}
+		i++
+	}
+	return -1
+}
+
+// braceAttrEnd returns the byte offset just past a single-line quote-aware
+// {...} attribute list or field token starting at s[i] == '{', or -1 if none.
+func braceAttrEnd(s string, i int) int {
+	if i >= len(s) || s[i] != '{' {
+		return -1
+	}
+	quoted := false
+	for j := i + 1; j < len(s); {
+		c := s[j]
+		if c == '\n' || c == '\r' {
+			return -1
+		}
+		if quoted {
+			if c == '\\' {
+				if j+1 >= len(s) || s[j+1] == '\n' || s[j+1] == '\r' {
+					return -1
+				}
+				j += 2
+				continue
+			}
+			if c == '"' {
+				quoted = false
+			}
+			j++
+			continue
+		}
+		switch c {
+		case '"':
+			quoted = true
+			j++
+		case '{':
+			return -1
+		case '}':
+			return j + 1
+		default:
+			j++
+		}
+	}
+	return -1
 }

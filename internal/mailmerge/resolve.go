@@ -16,15 +16,22 @@ const (
 // ResolveTypedValues resolves each discovered template merge field against
 // record using explicit mapping overrides with automatic header fallback.
 //
-// When a field specifies a Format modifier (such as currency:MVR, number:2,
-// percent:1, date:dv, date:long, or date:iso):
-//   - Numeric RawValues (spreadsheets.KindNumber) are formatted via
-//     spreadsheets.FormatNumberWithSpec, or converted via spreadsheets.SerialDate
-//     and docmodel.FormatDate for date:* specs.
-//   - All other values are formatted via docmodel.FormatMergeValue.
-//
-// When a field is unmapped or its cell is empty, field.Default is used if set;
-// otherwise the field name is added to missing in document order.
+// Values are returned in canonical unformatted form so each token occurrence in
+// docmodel/DOCX applies its own format modifier and default fallback without
+// double-formatting or multi-occurrence collisions:
+//   - Spreadsheet date serials (style.Format == "date" or a date:* modifier)
+//     are converted to ISO "YYYY-MM-DD" via spreadsheets.SerialDate.
+//   - Numeric cells with a percent:* modifier are scaled to "<pct>%" so
+//     docmodel.FormatMergeValue formats any precision cleanly.
+//   - Numeric cells with currency:* or number[:N] modifiers pass the raw
+//     decimal string via spreadsheets.NumberText so multiple occurrences with
+//     different formats (e.g. currency:MVR and number:0) each format cleanly.
+//   - Numeric cells without a template format modifier preserve the
+//     spreadsheet cell's formatted display text.
+//   - Unmapped or empty cells are omitted/empty in values (never pre-populated
+//     with field.Default), so each token occurrence falls back to its own
+//     default="..." attribute unformatted. Fields with no default are added to
+//     missing in document order.
 func ResolveTypedValues(record Record, fields []docmodel.MergeFieldInfo, mapping map[string]string) (values map[string]string, missing []string) {
 	values = make(map[string]string, len(fields))
 	if len(fields) == 0 {
@@ -67,10 +74,7 @@ func ResolveTypedValues(record Record, fields []docmodel.MergeFieldInfo, mapping
 		}
 
 		if !ok {
-			if field.Default != "" {
-				values[field.Name] = field.Default
-			} else {
-				values[field.Name] = ""
+			if field.Default == "" {
 				markMissing(field.Name)
 			}
 			continue
@@ -80,27 +84,14 @@ func ResolveTypedValues(record Record, fields []docmodel.MergeFieldInfo, mapping
 		rawVal, hasRaw := record.RawValues[resolvedCol]
 
 		if isEmptyCell(display, rawVal, hasRaw) {
-			if field.Default != "" {
-				values[field.Name] = field.Default
-			} else {
-				values[field.Name] = ""
+			if field.Default == "" {
 				markMissing(field.Name)
 			}
 			continue
 		}
 
-		if field.Format == "" {
-			if display != "" {
-				values[field.Name] = display
-			} else if hasRaw {
-				values[field.Name] = spreadsheets.FormatValue(rawVal, record.Styles[resolvedCol])
-			} else {
-				values[field.Name] = ""
-			}
-			continue
-		}
-
-		values[field.Name] = formatFieldValue(display, rawVal, hasRaw, field.Format)
+		style := record.Styles[resolvedCol]
+		values[field.Name] = canonicalFieldValue(display, rawVal, hasRaw, style, field.Format)
 	}
 
 	return values, missing
@@ -119,27 +110,33 @@ func isEmptyCell(display string, rawVal spreadsheets.Value, hasRaw bool) bool {
 	return false
 }
 
-func formatFieldValue(display string, rawVal spreadsheets.Value, hasRaw bool, formatSpec string) string {
-	spec := strings.TrimSpace(formatSpec)
-	if spec == "" {
+func canonicalFieldValue(display string, rawVal spreadsheets.Value, hasRaw bool, style spreadsheets.Style, fieldFormat string) string {
+	styleFmt := strings.ToLower(strings.TrimSpace(style.Format))
+	fieldFmt := strings.ToLower(strings.TrimSpace(fieldFormat))
+
+	if hasRaw && rawVal.Kind == spreadsheets.KindNumber {
+		if styleFmt == "date" || strings.HasPrefix(fieldFmt, "date:") {
+			if rawVal.Num >= minExcelDateSerial && rawVal.Num < maxExcelDateSerial {
+				return spreadsheets.SerialDate(rawVal.Num)
+			}
+		}
+		if strings.HasPrefix(fieldFmt, "percent") {
+			return spreadsheets.NumberText(rawVal.Num*100) + "%"
+		}
+		if fieldFmt != "" {
+			return spreadsheets.NumberText(rawVal.Num)
+		}
+		if display != "" {
+			return display
+		}
+		return spreadsheets.FormatValue(rawVal, style)
+	}
+
+	if display != "" {
 		return display
 	}
-	lower := strings.ToLower(spec)
-	if hasRaw && rawVal.Kind == spreadsheets.KindNumber {
-		if strings.HasPrefix(lower, "date:") {
-			dateFmt := strings.TrimSpace(lower[len("date:"):])
-			if rawVal.Num >= minExcelDateSerial && rawVal.Num < maxExcelDateSerial {
-				iso := spreadsheets.SerialDate(rawVal.Num)
-				if formatted := docmodel.FormatDate(iso, dateFmt); formatted != "" {
-					return formatted
-				}
-			}
-		} else if formatted, ok := spreadsheets.FormatNumberWithSpec(rawVal.Num, spec); ok {
-			return formatted
-		}
+	if hasRaw {
+		return spreadsheets.FormatValue(rawVal, style)
 	}
-	if display == "" && hasRaw {
-		display = rawVal.String()
-	}
-	return docmodel.FormatMergeValue(display, spec)
+	return ""
 }

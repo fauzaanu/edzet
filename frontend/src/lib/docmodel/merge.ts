@@ -300,38 +300,39 @@ export function formatMergeValue(raw: string, format?: string): string {
   }
   if (canon.startsWith('currency:')) {
     const code = canon.slice(9)
-    const res = formatDecimalParts(trimmed, 2)
+    const res = formatDecimalParts(trimmed, 2, true)
     if (!res) return raw
-    return (res.neg ? '-' : '') + code + ' ' + res.text
+    const prefix = code === 'USD' ? '$' : code + ' '
+    return (res.neg ? '-' : '') + prefix + res.text
   }
   if (canon === 'number') {
-    const res = formatDecimalParts(trimmed, -1)
+    const res = formatDecimalParts(trimmed, -1, true)
     if (!res) return raw
     return (res.neg ? '-' : '') + res.text
   }
   if (canon.startsWith('number:')) {
     const prec = parseInt(canon.slice(7), 10)
-    const res = formatDecimalParts(trimmed, prec)
+    const res = formatDecimalParts(trimmed, prec, true)
     if (!res) return raw
     return (res.neg ? '-' : '') + res.text
   }
   if (canon === 'percent') {
     const numStr = trimSpace(trimmed.endsWith('%') ? trimmed.slice(0, -1) : trimmed)
-    const res = formatDecimalParts(numStr, -1)
+    const res = formatDecimalParts(numStr, -1, false)
     if (!res) return raw
     return (res.neg ? '-' : '') + res.text + '%'
   }
   if (canon.startsWith('percent:')) {
     const prec = parseInt(canon.slice(8), 10)
     const numStr = trimSpace(trimmed.endsWith('%') ? trimmed.slice(0, -1) : trimmed)
-    const res = formatDecimalParts(numStr, prec)
+    const res = formatDecimalParts(numStr, prec, false)
     if (!res) return raw
     return (res.neg ? '-' : '') + res.text + '%'
   }
   return raw
 }
 
-function formatDecimalParts(s: string, prec: number): { text: string; neg: boolean } | null {
+function formatDecimalParts(s: string, prec: number, group: boolean): { text: string; neg: boolean } | null {
   if (!mergeDecimalPat.test(s)) return null
   let neg = false
   if (s[0] === '-') {
@@ -377,7 +378,7 @@ function formatDecimalParts(s: string, prec: number): { text: string; neg: boole
     }
   }
   if (/^0+$/.test(intPart) && /^0*$/.test(fracPart)) neg = false
-  const grouped = groupDigits(intPart)
+  const grouped = group ? groupDigits(intPart) : intPart
   return { text: fracPart ? grouped + '.' + fracPart : grouped, neg }
 }
 
@@ -521,10 +522,20 @@ export function resolveMergeText(text: string, values?: Record<string, string>):
   const warnings: Warning[] = []
   let i = 0
   while (i < text.length) {
-    if (text[i] === '\\' && text[i + 1] === '{' && text[i + 2] === '{') {
-      out += '{{'
-      i += 3
-      continue
+    if (text[i] === '\\') {
+      let j = i
+      while (j < text.length && text[j] === '\\') j++
+      if (j + 1 < text.length && text[j] === '{' && text[j + 1] === '{') {
+        const slashes = j - i
+        out += '\\'.repeat(Math.floor(slashes / 2))
+        if (slashes % 2 === 1) {
+          out += '{{'
+          i = j + 2
+        } else {
+          i = j
+        }
+        continue
+      }
     }
     if (text[i] === '{' && text[i + 1] === '{') {
       const parsed = parseMergeToken(text, i, 0)

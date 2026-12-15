@@ -160,6 +160,8 @@ func sanitizeFilenameBase(raw string) string {
 	b.Grow(len(raw))
 	for _, r := range raw {
 		switch {
+		case unicode.Is(unicode.Cf, r):
+			continue
 		case r == 0 || unicode.IsControl(r):
 			b.WriteByte('_')
 		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' || r == '"' || r == '<' || r == '>' || r == '|':
@@ -263,7 +265,7 @@ func normalizeExtension(ext string) string {
 	ext = strings.TrimLeft(ext, ".")
 	var b strings.Builder
 	for _, r := range ext {
-		if r == 0 || unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) || unicode.IsSpace(r) {
+		if r == 0 || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune(`/\:*?"<>|`, r) || unicode.IsSpace(r) {
 			continue
 		}
 		b.WriteRune(r)

@@ -346,7 +346,7 @@ class HTMLWriter {
           break
         case 'section': {
           const data: Attr[] = [['class', classes('ez-section', styleClass(b.style))], ['id', id], ['dir', dir]]
-          for (const key of ['size', 'orientation', 'margin', 'columns', 'gap', 'rule', 'header', 'footer', 'break', 'pageStart', 'pageFormat', 'verticalAlign', 'lineNumbers']) {
+          for (const key of ['size', 'orientation', 'margin', 'columns', 'gap', 'rule', 'header', 'footer', 'watermark', 'break', 'pageStart', 'pageFormat', 'verticalAlign', 'lineNumbers']) {
             if (key in a) data.push(['data-ez-' + key.toLowerCase(), attrValue(a[key])])
           }
           const n = int(a.columns)

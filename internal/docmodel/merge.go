@@ -422,16 +422,20 @@ func FormatMergeValue(raw, format string) string {
 		return raw
 	case strings.HasPrefix(canon, "currency:"):
 		code := canon[9:]
-		formatted, neg, ok := formatDecimalParts(trimmed, 2)
+		formatted, neg, ok := formatDecimalParts(trimmed, 2, true)
 		if !ok {
 			return raw
 		}
-		if neg {
-			return "-" + code + " " + formatted
+		prefix := code + " "
+		if code == "USD" {
+			prefix = "$"
 		}
-		return code + " " + formatted
+		if neg {
+			return "-" + prefix + formatted
+		}
+		return prefix + formatted
 	case canon == "number":
-		formatted, neg, ok := formatDecimalParts(trimmed, -1)
+		formatted, neg, ok := formatDecimalParts(trimmed, -1, true)
 		if !ok {
 			return raw
 		}
@@ -441,7 +445,7 @@ func FormatMergeValue(raw, format string) string {
 		return formatted
 	case strings.HasPrefix(canon, "number:"):
 		prec := int(canon[7] - '0')
-		formatted, neg, ok := formatDecimalParts(trimmed, prec)
+		formatted, neg, ok := formatDecimalParts(trimmed, prec, true)
 		if !ok {
 			return raw
 		}
@@ -451,7 +455,7 @@ func FormatMergeValue(raw, format string) string {
 		return formatted
 	case canon == "percent":
 		numStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "%"))
-		formatted, neg, ok := formatDecimalParts(numStr, -1)
+		formatted, neg, ok := formatDecimalParts(numStr, -1, false)
 		if !ok {
 			return raw
 		}
@@ -462,7 +466,7 @@ func FormatMergeValue(raw, format string) string {
 	case strings.HasPrefix(canon, "percent:"):
 		prec := int(canon[8] - '0')
 		numStr := strings.TrimSpace(strings.TrimSuffix(trimmed, "%"))
-		formatted, neg, ok := formatDecimalParts(numStr, prec)
+		formatted, neg, ok := formatDecimalParts(numStr, prec, false)
 		if !ok {
 			return raw
 		}
@@ -474,10 +478,10 @@ func FormatMergeValue(raw, format string) string {
 	return raw
 }
 
-// formatDecimalParts formats a base-10 decimal string with comma grouping and
-// exact decimal half-away-from-zero rounding (prec < 0 preserves original
-// fractional digits). Returns (unsignedFormatted, negative, ok).
-func formatDecimalParts(s string, prec int) (string, bool, bool) {
+// formatDecimalParts formats a base-10 decimal string with optional comma
+// grouping and exact decimal half-away-from-zero rounding (prec < 0 preserves
+// original fractional digits). Returns (unsignedFormatted, negative, ok).
+func formatDecimalParts(s string, prec int, group bool) (string, bool, bool) {
 	if !mergeDecimalPat.MatchString(s) {
 		return "", false, false
 	}
@@ -545,7 +549,10 @@ func formatDecimalParts(s string, prec int) (string, bool, bool) {
 	if allZero {
 		neg = false
 	}
-	grouped := groupDigits(intPart)
+	grouped := intPart
+	if group {
+		grouped = groupDigits(intPart)
+	}
 	if fracPart != "" {
 		return grouped + "." + fracPart, neg, true
 	}
@@ -740,10 +747,24 @@ func ResolveMergeText(text string, values map[string]string) (string, []Warning)
 	var out strings.Builder
 	var warnings []Warning
 	for i := 0; i < len(text); {
-		if text[i] == '\\' && i+2 < len(text) && text[i+1] == '{' && text[i+2] == '{' {
-			out.WriteString("{{")
-			i += 3
-			continue
+		if text[i] == '\\' {
+			j := i
+			for j < len(text) && text[j] == '\\' {
+				j++
+			}
+			if j+1 < len(text) && text[j] == '{' && text[j+1] == '{' {
+				slashes := j - i
+				for k := 0; k < slashes/2; k++ {
+					out.WriteByte('\\')
+				}
+				if slashes%2 == 1 {
+					out.WriteString("{{")
+					i = j + 2
+				} else {
+					i = j
+				}
+				continue
+			}
 		}
 		if text[i] == '{' && i+1 < len(text) && text[i+1] == '{' {
 			if node, end, _ := parseMergeToken(text, i, 0); node != nil {

@@ -253,6 +253,7 @@ func LoadWorkbook(wb *spreadsheets.Workbook, opts LoadOptions) (*Dataset, error)
 	}
 
 	groupIndex := make(map[string]int)
+	groupCapped := make(map[string]bool)
 
 	for _, r := range dataRows {
 		values := make(map[string]string, len(cols))
@@ -302,6 +303,14 @@ func LoadWorkbook(wb *spreadsheets.Workbook, opts LoadOptions) (*Dataset, error)
 		if groupHeader != "" {
 			key := strings.TrimSpace(values[groupHeader])
 			if idx, exists := groupIndex[key]; exists {
+				if len(ds.Records[idx].Items) >= MaxGroupItems {
+					if !groupCapped[key] {
+						groupCapped[key] = true
+						ds.Truncated = true
+						ds.Warnings = append(ds.Warnings, fmt.Sprintf("group %q exceeded %d items; remaining items omitted", key, MaxGroupItems))
+					}
+					continue
+				}
 				ds.Records[idx].Items = append(ds.Records[idx].Items, cloneStringMap(values))
 				ds.Warnings = append(ds.Warnings, rowWarnings...)
 				continue
@@ -326,7 +335,7 @@ func LoadWorkbook(wb *spreadsheets.Workbook, opts LoadOptions) (*Dataset, error)
 
 		if len(ds.Records) >= maxRecords {
 			ds.Truncated = true
-			continue
+			break
 		}
 
 		ds.Records = append(ds.Records, Record{
