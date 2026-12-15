@@ -10,6 +10,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/browser"
 	"edzet/internal/dhivehi"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -52,6 +53,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "attachments", Description: "run-scoped chat attachments"},
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
+	{Name: "browser", Description: "embedded Chromium browser tabs, snapshots, actions, and profiles (Browser plugin)"},
 }
 
 type toolEntry struct {
@@ -78,6 +80,7 @@ type toolCatalog struct {
 	workspace   *app.Workspace
 	plugins     *plugins.Manager
 	dhivehi     *dhivehi.Manager
+	browser     *browser.Manager
 	entries     []*toolEntry
 	byName      map[string]*toolEntry
 	writeNames  map[string]bool
@@ -133,10 +136,16 @@ func buildCatalogFor(workspace *app.Workspace, exports *app.Exports, manager *pl
 }
 
 func buildCatalogWithDhivehi(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager) *toolCatalog {
+	return buildCatalogWithAll(workspace, exports, manager, skillsManager, files, readOnly, subagents, dhivehiMgr, nil)
+}
+
+func buildCatalogWithAll(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager, browserMgr *browser.Manager) *toolCatalog {
 	cat := newToolCatalog(readOnly, workspace, manager)
 	cat.dhivehi = dhivehiMgr
+	cat.browser = browserMgr
 	registerTools(cat, workspace, exports, manager, skillsManager)
 	registerDhivehiTools(cat)
+	registerBrowserTools(cat)
 	registerAttachments(cat, files)
 	registerDelegationTools(cat, subagents)
 	return cat
@@ -211,9 +220,11 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 
 func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
-	// reads change no document. Dhivehi lookup/check are pure reads.
+	// reads change no document. Dhivehi lookup/check and browser status/snapshot
+	// are pure reads.
 	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
+		name == "browser_status" || name == "browser_snapshot" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
 }
 

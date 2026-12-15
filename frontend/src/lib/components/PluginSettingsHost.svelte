@@ -26,6 +26,8 @@
   import { errorMessage } from '../api/errors'
   import type { PluginInfo, SettingsScope } from '../api/plugins'
   import { plugins, settingsLayout, type SettingsTabEntry } from '../plugins/runtime.svelte'
+  import { BROWSER_PLUGIN, BROWSER_SETTINGS_KEY, browserFeature } from '../browser/feature.svelte'
+  import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { studio } from '../stores/workspace.svelte'
 
   let { plugin, control, onerror }: {
@@ -68,6 +70,11 @@
   })
   const shown = $derived(pages.some(item => item.id === page) ? page : pages[0].id)
   const activeTab = $derived(customTabs.find(tab => tab.key === shown))
+  const hostBrowserSettings = $derived(
+    browserFeature.enabled &&
+    (activeTab?.key === BROWSER_SETTINGS_KEY ||
+      (!activeTab && plugin.id === BROWSER_PLUGIN && !schema.length && !unlisted)),
+  )
 
   function fail(cause: unknown) {
     const text = errorMessage(cause)
@@ -195,7 +202,11 @@
     </div>
   {/if}
 
-  {#if activeTab}
+  {#if hostBrowserSettings}
+    <div class="settings-page" role="region" aria-label={activeTab?.title ?? 'Browser'} data-host-settings={BROWSER_SETTINGS_KEY}>
+      <BrowserSettings />
+    </div>
+  {:else if activeTab}
     {#key activeTab}
       <div class="settings-page" role="region" aria-label={activeTab.title} dir="auto" use:mountTab={activeTab}></div>
     {/key}

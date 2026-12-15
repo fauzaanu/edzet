@@ -198,8 +198,16 @@ Targeting rules:
 
 - **No hidden AI runs:** External MCP calls never start an Edzet chat turn, never create a chat thread, and never invoke Edzet's built-in AI harnesses.
 - **Disabled plugins:** Tools from disabled plugins remain unavailable in both desktop and headless modes.
-- **Desktop-only plugin tools:** Webview-only plugin tools require Edzet desktop to be running and return an availability error in headless mode.
+- **Desktop-only plugin tools:** Webview-only plugin tools and the 11 embedded browser tools (`edzet_browser_*`) require Edzet desktop to be running and are unavailable in headless mode.
+- **Browser engine & confinement:** The `edzet_browser_*` tools are gated on the bundled `browser` plugin and require the user to install the on-demand Chromium engine from **Settings → Browser** (MCP calls never trigger a silent download). Navigation to `file://`, internal browser schemes, and Edzet's own loopback MCP origin is unconditionally blocked.
 - **Run-scoped in-app chat tools:** `edzet_read_attachment`, `edzet_orchestrator_capabilities`, `edzet_delegate_task` (supports batch `images`, `style`, `skills`, and `illustration` SVG fallback), `edzet_task_status`, and `edzet_task_cancel` belong to in-app Edzet chat turns and are unavailable in external MCP sessions.
+
+## Browser tools
+
+Available in desktop mode under the `browser` category (via `edzet_search_tools` / `edzet_call_tool` or `--full`) while the bundled `browser` plugin is enabled:
+
+- **Read-only (also allowed in read-only AI runs):** `edzet_browser_status`, `edzet_browser_snapshot` (snapshots remain allowed even while a human holds control of the tab).
+- **Interactive / mutating (hidden in read-only AI runs; rejected with `human_control` while a human owns the tab or `ai_disabled` when AI browser access is turned off):** `edzet_browser_open`, `edzet_browser_navigate`, `edzet_browser_act`, `edzet_browser_wait_for`, `edzet_browser_evaluate`, `edzet_browser_resize`, `edzet_browser_set_appearance`, `edzet_browser_dialog`, `edzet_browser_close`.
 
 ## Presentation tools
 

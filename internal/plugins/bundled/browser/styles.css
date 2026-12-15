@@ -1,0 +1,22 @@
+/* Scoped fallback styles for the bundled Browser plugin. */
+.edzet-browser-fallback {
+  display: grid;
+  gap: 8px;
+  max-inline-size: 36rem;
+  padding: 20px;
+  color: var(--ink);
+  font-size: var(--fs-13, 13px);
+}
+
+.edzet-browser-fallback-title {
+  margin: 0;
+  font-size: var(--fs-15, 15px);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.edzet-browser-fallback-copy {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}

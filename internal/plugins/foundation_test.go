@@ -280,8 +280,8 @@ func TestAllBundledManifestsHaveIconsAndCanonicalPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 13 {
-		t.Fatalf("expected 13 bundled plugins, got %d", len(list))
+	if len(list) != 14 {
+		t.Fatalf("expected 14 bundled plugins, got %d", len(list))
 	}
 	for _, p := range list {
 		if p.Error != "" {

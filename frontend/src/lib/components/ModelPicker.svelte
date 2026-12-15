@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Check, ChevronDown, Coins, Gauge, Languages, Pin, RefreshCw, Search, SlidersHorizontal, X } from '@lucide/svelte'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import {
     dhivehiFit,
     favoriteKey,
@@ -273,6 +275,11 @@
   $effect(() => {
     if (rows.length === 0) highlightedIndex = 0
     else if (highlightedIndex >= rows.length) highlightedIndex = rows.length - 1
+  })
+
+  $effect(() => {
+    if (!open || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
   })
 
   $effect(() => {

@@ -14,6 +14,7 @@
   import { hooks, hookState } from '../plugins/core.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ToolTestResult } from '../plugins/runtime.svelte'
+  import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Modal from './Modal.svelte'
@@ -365,7 +366,7 @@
     (inspecting.source === SourceKind.SourceCustom || inspecting.source === SourceKind.SourceLocal) && !inspecting.vaultScope)
   const inspectTabs = $derived([
     { id: 'overview', label: 'Overview' },
-    ...(inspecting?.settingsSchema?.length || storedSettings || plugins.settingsTabs.some(tab => tab.pluginId === inspecting?.id)
+    ...(inspecting?.settingsSchema?.length || storedSettings || plugins.settingsTabs.some(tab => tab.pluginId === inspecting?.id) || (inspecting?.id === BROWSER_PLUGIN && browserFeature.enabled)
       ? [{ id: 'settings', label: 'Settings' }] : []),
     { id: 'files', label: 'Files' },
     { id: 'logs', label: 'Logs' },

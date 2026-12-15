@@ -1,0 +1,353 @@
+package mcp
+
+import (
+	"context"
+	"strings"
+
+	"edzet/internal/ai"
+	"edzet/internal/browser"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type browserStatusResult struct {
+	Engine        browser.EngineStatus     `json:"engine"`
+	Tabs          []browser.TabState       `json:"tabs"`
+	ActiveTabID   string                   `json:"activeTabId,omitempty"`
+	Profiles      []browser.BrowserProfile `json:"profiles"`
+	AllowAIAccess bool                     `json:"allowAIAccess"`
+}
+
+type browserSnapshotOutput struct {
+	TabID      string `json:"tabId"`
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	Epoch      uint64 `json:"epoch"`
+	Text       string `json:"text,omitempty"`
+	Nodes      any    `json:"nodes,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	CapturedAt string `json:"capturedAt"`
+}
+
+type browserSnapshotInput struct {
+	TabID           string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	InteractiveOnly bool   `json:"interactiveOnly,omitempty" jsonschema:"Return only interactive/referenceable accessibility nodes"`
+	MaxDepth        int    `json:"maxDepth,omitempty" jsonschema:"Maximum accessibility tree depth"`
+	MaxNodes        int    `json:"maxNodes,omitempty" jsonschema:"Maximum accessibility nodes to return"`
+	Selector        string `json:"selector,omitempty" jsonschema:"Optional CSS selector scope"`
+	IncludeText     *bool  `json:"includeText,omitempty" jsonschema:"Include bounded visible page text (default true)"`
+	IncludeBounds   bool   `json:"includeBounds,omitempty" jsonschema:"Include element bounding boxes when available"`
+}
+
+type browserOpenInput struct {
+	URL        string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
+	ProfileID  string `json:"profileId,omitempty" jsonschema:"Browser profile ID (default, incognito, or custom); omit for default"`
+	Background bool   `json:"background,omitempty" jsonschema:"Open the tab in the background without activating it"`
+}
+
+type browserNavigateInput struct {
+	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	URL   string `json:"url" jsonschema:"Destination http://, https://, or about:blank URL"`
+}
+
+type browserActInput struct {
+	TabID     string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Action    string   `json:"action" jsonschema:"Action to perform: click, type, hover, select, drag, press, scroll, or upload"`
+	Ref       string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
+	Selector  string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
+	Text      string   `json:"text,omitempty" jsonschema:"Text to type when action is type"`
+	Key       string   `json:"key,omitempty" jsonschema:"Key name when action is press (e.g. Enter, Tab, Escape)"`
+	Value     string   `json:"value,omitempty" jsonschema:"Option value when action is select"`
+	Values    []string `json:"values,omitempty" jsonschema:"File paths for upload or option values for select"`
+	X         *float64 `json:"x,omitempty" jsonschema:"Optional viewport X coordinate"`
+	Y         *float64 `json:"y,omitempty" jsonschema:"Optional viewport Y coordinate"`
+	DeltaX    float64  `json:"deltaX,omitempty" jsonschema:"Horizontal scroll delta"`
+	DeltaY    float64  `json:"deltaY,omitempty" jsonschema:"Vertical scroll delta"`
+	Button    string   `json:"button,omitempty" jsonschema:"Mouse button: left, right, or middle"`
+	Modifiers []string `json:"modifiers,omitempty" jsonschema:"Keyboard modifiers: Alt, Control, Meta, Shift"`
+	Submit    bool     `json:"submit,omitempty" jsonschema:"Press Enter after typing"`
+	Epoch     uint64   `json:"epoch,omitempty" jsonschema:"Optional snapshot epoch guard to reject stale refs"`
+	TimeoutMs int      `json:"timeoutMs,omitempty" jsonschema:"Optional action timeout in milliseconds"`
+}
+
+type browserWaitForInput struct {
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Condition  string `json:"condition,omitempty" jsonschema:"Wait condition kind (selector, text, ref, url, url_regex)"`
+	Selector   string `json:"selector,omitempty" jsonschema:"CSS selector to wait for"`
+	Ref        string `json:"ref,omitempty" jsonschema:"aria-ref to wait for"`
+	Text       string `json:"text,omitempty" jsonschema:"Visible page text substring to wait for"`
+	URLPattern string `json:"urlPattern,omitempty" jsonschema:"URL substring or regular expression to wait for"`
+	TimeoutMs  int    `json:"timeoutMs,omitempty" jsonschema:"Timeout in milliseconds (default 10000)"`
+}
+
+type browserEvaluateInput struct {
+	TabID         string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Expression    string `json:"expression" jsonschema:"JavaScript expression to evaluate in the page context"`
+	AwaitPromise  bool   `json:"awaitPromise,omitempty" jsonschema:"Await a returned Promise"`
+	ReturnByValue *bool  `json:"returnByValue,omitempty" jsonschema:"Serialize the result as JSON (default true, capped at 64 KB)"`
+	TimeoutMs     int    `json:"timeoutMs,omitempty" jsonschema:"Optional evaluation timeout in milliseconds"`
+}
+
+type browserResizeInput struct {
+	TabID             string  `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Preset            string  `json:"preset,omitempty" jsonschema:"Viewport preset: responsive, desktop, tablet, or mobile"`
+	Width             int     `json:"width,omitempty" jsonschema:"Emulated viewport width in CSS pixels"`
+	Height            int     `json:"height,omitempty" jsonschema:"Emulated viewport height in CSS pixels"`
+	DeviceScaleFactor float64 `json:"deviceScaleFactor,omitempty" jsonschema:"Optional device pixel ratio"`
+	Mobile            bool    `json:"mobile,omitempty" jsonschema:"Emulate a mobile viewport"`
+}
+
+type browserSetAppearanceInput struct {
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Appearance string `json:"appearance" jsonschema:"Preferred color scheme: system, light, or dark"`
+}
+
+type browserDialogInput struct {
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Accept     bool   `json:"accept" jsonschema:"True to accept/OK the JavaScript dialog, false to dismiss/Cancel"`
+	PromptText string `json:"promptText,omitempty" jsonschema:"Input text for a prompt() dialog"`
+}
+
+type browserCloseInput struct {
+	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; omit for the active tab"`
+}
+
+func browserAgentID(ctx context.Context) string {
+	if opts, ok := ai.GrantOptionsFromContext(ctx); ok {
+		if opts.RunID != "" {
+			return "run:" + opts.RunID
+		}
+		if opts.ThreadID != "" {
+			return "thread:" + opts.ThreadID
+		}
+	}
+	return "mcp-agent"
+}
+
+func resolveBrowserTabID(mgr *browser.Manager, tabID string) (string, error) {
+	trimmed := strings.TrimSpace(tabID)
+	if trimmed != "" {
+		return trimmed, nil
+	}
+	if active := mgr.ActiveTabID(); active != "" {
+		return active, nil
+	}
+	return "", browser.NewError(model.ErrValidation, "tabId is required (no active browser tab)")
+}
+
+func requireBrowserAgentWrite(mgr *browser.Manager, tabID, agentID string) error {
+	if !mgr.PluginEnabled() {
+		return browser.NewError(browser.ErrPluginDisabled, "the Browser plugin is disabled")
+	}
+	if _, err := mgr.GetTab(tabID); err != nil {
+		return err
+	}
+	return mgr.Control().EnsureAgentWrite(tabID, agentID)
+}
+
+func registerBrowserTools(cat *toolCatalog) {
+	if cat.browser == nil {
+		return
+	}
+	const category = "browser"
+	mgr := cat.browser
+
+	tool(cat, category, "browser_status", "Get the embedded Edzet Browser engine installation state, open tabs, active tab, profiles, and whether AI browser access is enabled. Never downloads the browser runtime.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (browserStatusResult, error) {
+		tabs := mgr.ListTabs()
+		if tabs == nil {
+			tabs = []browser.TabState{}
+		}
+		profiles := mgr.ListProfiles()
+		if profiles == nil {
+			profiles = []browser.BrowserProfile{}
+		}
+		return browserStatusResult{
+			Engine:        mgr.EngineStatus(),
+			Tabs:          tabs,
+			ActiveTabID:   mgr.ActiveTabID(),
+			Profiles:      profiles,
+			AllowAIAccess: mgr.GetSettings().AllowAIAccess,
+		}, nil
+	})
+
+	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Read-only; allowed even while a human has taken control of the tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browserSnapshotOutput{}, err
+		}
+		includeText := true
+		if in.IncludeText != nil {
+			includeText = *in.IncludeText
+		}
+		res, err := mgr.AgentSnapshot(ctx, tabID, browser.SnapshotOptions{
+			InteractiveOnly: in.InteractiveOnly,
+			MaxDepth:        in.MaxDepth,
+			MaxNodes:        in.MaxNodes,
+			Selector:        in.Selector,
+			IncludeText:     includeText,
+			IncludeBounds:   in.IncludeBounds,
+		})
+		if err != nil {
+			return browserSnapshotOutput{}, err
+		}
+		var nodes any
+		if len(res.Nodes) > 0 {
+			nodes = res.Nodes
+		}
+		return browserSnapshotOutput{
+			TabID:      res.TabID,
+			URL:        res.URL,
+			Title:      res.Title,
+			Epoch:      res.Epoch,
+			Text:       res.Text,
+			Nodes:      nodes,
+			Truncated:  res.Truncated,
+			CapturedAt: res.CapturedAt,
+		}, nil
+	})
+
+	tool(cat, category, "browser_open", "Open a new tab in the embedded Edzet Browser (http://, https://, or about:blank only). Requires the browser engine to be installed and AI browser access enabled; never downloads the engine automatically.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+		return mgr.OpenTab(ctx, browser.OpenTabOptions{
+			ProfileID:  in.ProfileID,
+			URL:        in.URL,
+			Background: in.Background,
+			AgentID:    browserAgentID(ctx),
+		})
+	})
+
+	tool(cat, category, "browser_navigate", "Navigate an open browser tab to an http://, https://, or about:blank URL. Rejected while a human holds control of the tab or when the URL is blocked.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserNavigateInput) (browser.TabState, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browser.TabState{}, err
+		}
+		return mgr.AgentNavigate(ctx, tabID, browserAgentID(ctx), in.URL)
+	})
+
+	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll, upload) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browser.ActionResult{}, err
+		}
+		return mgr.AgentAct(ctx, tabID, browserAgentID(ctx), browser.ActionRequest{
+			Action:    in.Action,
+			Ref:       in.Ref,
+			Selector:  in.Selector,
+			Text:      in.Text,
+			Key:       in.Key,
+			Value:     in.Value,
+			Values:    in.Values,
+			X:         in.X,
+			Y:         in.Y,
+			DeltaX:    in.DeltaX,
+			DeltaY:    in.DeltaY,
+			Button:    in.Button,
+			Modifiers: in.Modifiers,
+			Submit:    in.Submit,
+			Epoch:     in.Epoch,
+			TimeoutMs: in.TimeoutMs,
+		})
+	})
+
+	tool(cat, category, "browser_wait_for", "Wait for a selector, aria-ref, visible text substring, or URL pattern on a browser tab until matched or timeout expires.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserWaitForInput) (operationResult, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		err = mgr.AgentWaitFor(ctx, tabID, browser.WaitRequest{
+			Condition:  in.Condition,
+			Selector:   in.Selector,
+			Ref:        in.Ref,
+			Text:       in.Text,
+			URLPattern: in.URLPattern,
+			TimeoutMs:  in.TimeoutMs,
+		})
+		return operationResult{OK: err == nil}, err
+	})
+
+	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (return value serialized as JSON, capped at 64 KB). Rejected while a human has control.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browser.EvalResult{}, err
+		}
+		returnByValue := true
+		if in.ReturnByValue != nil {
+			returnByValue = *in.ReturnByValue
+		}
+		return mgr.AgentEvaluate(ctx, tabID, browserAgentID(ctx), browser.EvalRequest{
+			Expression:    in.Expression,
+			AwaitPromise:  in.AwaitPromise,
+			ReturnByValue: returnByValue,
+			TimeoutMs:     in.TimeoutMs,
+		})
+	})
+
+	tool(cat, category, "browser_resize", "Resize or apply a responsive device viewport preset on a browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserResizeInput) (browser.TabState, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browser.TabState{}, err
+		}
+		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+			return browser.TabState{}, err
+		}
+		if err := mgr.SetViewport(ctx, tabID, browser.ViewportSetting{
+			Preset:            in.Preset,
+			Width:             in.Width,
+			Height:            in.Height,
+			DeviceScaleFactor: in.DeviceScaleFactor,
+			Mobile:            in.Mobile,
+		}); err != nil {
+			return browser.TabState{}, err
+		}
+		return mgr.GetTab(tabID)
+	})
+
+	tool(cat, category, "browser_set_appearance", "Emulate prefers-color-scheme (system, light, or dark) on a browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSetAppearanceInput) (browser.TabState, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return browser.TabState{}, err
+		}
+		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+			return browser.TabState{}, err
+		}
+		if err := mgr.SetAppearance(ctx, tabID, browser.Appearance(strings.ToLower(strings.TrimSpace(in.Appearance)))); err != nil {
+			return browser.TabState{}, err
+		}
+		return mgr.GetTab(tabID)
+	})
+
+	tool(cat, category, "browser_dialog", "Accept or dismiss an open JavaScript alert, confirm, or prompt dialog on a browser tab. HTTP authentication prompts remain human-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDialogInput) (operationResult, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		err = mgr.AgentHandleDialog(ctx, tabID, browserAgentID(ctx), in.Accept, in.PromptText)
+		return operationResult{OK: err == nil}, err
+	})
+
+	tool(cat, category, "browser_close", "Close an open browser tab. Rejected while a human holds control of the tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
+		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+			return operationResult{}, err
+		}
+		err = mgr.CloseTab(ctx, tabID)
+		return operationResult{OK: err == nil}, err
+	})
+
+	cat.gate(plugins.Browser,
+		"edzet_browser_status",
+		"edzet_browser_snapshot",
+		"edzet_browser_open",
+		"edzet_browser_navigate",
+		"edzet_browser_act",
+		"edzet_browser_wait_for",
+		"edzet_browser_evaluate",
+		"edzet_browser_resize",
+		"edzet_browser_set_appearance",
+		"edzet_browser_dialog",
+		"edzet_browser_close",
+	)
+}

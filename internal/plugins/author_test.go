@@ -16,7 +16,7 @@ import (
 	"edzet/internal/model"
 )
 
-var starterPlugins = []string{"callouts", "dhivehi-thaana", "editorial-theme", "html-design", "openrouter", "plugin-builder", "read-aloud", "reading-stats", "slide-design", "toc-generator", "workspace-organizer", "writing-assistant", "writing-styles"}
+var starterPlugins = []string{"browser", "callouts", "dhivehi-thaana", "editorial-theme", "html-design", "openrouter", "plugin-builder", "read-aloud", "reading-stats", "slide-design", "toc-generator", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -54,6 +54,41 @@ func TestHTMLDesignPluginStartsEnabledAndToggles(t *testing.T) {
 		t.Fatalf("enable: %v", err)
 	}
 	wantCode(t, upgraded.Remove(HTMLDesign), model.ErrValidation)
+}
+
+func TestBrowserPluginStartsEnabledAndToggles(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(*Manager)(nil).BrowserEnabled() {
+		t.Fatal("a missing registry must keep Browser on")
+	}
+	manager := NewManager(dir, nil)
+	if plugin, err := manager.Get(Browser); err != nil || !plugin.Enabled || plugin.Source != SourceBundled || plugin.Name != "Browser" {
+		t.Fatalf("new registry: %+v, %v", plugin, err)
+	}
+	if !manager.BrowserEnabled() {
+		t.Fatal("BrowserEnabled on a new registry")
+	}
+	existing, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(filepath.Join(existing, registryName), []byte(`{"version":1,"plugins":[{"plugin":{"id":"reading-stats","source":"bundled","enabled":true,"revision":2}}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := NewManager(existing, nil)
+	if !upgraded.BrowserEnabled() {
+		t.Fatal("existing registry did not gain Browser enabled")
+	}
+	if _, err := upgraded.SetEnabled(Browser, false); err != nil || upgraded.BrowserEnabled() {
+		t.Fatalf("disable: %v", err)
+	}
+	if NewManager(existing, nil).BrowserEnabled() {
+		t.Fatal("disabled Browser came back on after a restart")
+	}
+	if _, err := upgraded.SetEnabled(Browser, true); err != nil || !NewManager(existing, nil).BrowserEnabled() {
+		t.Fatalf("enable: %v", err)
+	}
+	wantCode(t, upgraded.Remove(Browser), model.ErrValidation)
 }
 
 func TestBundledPluginsStartDisabledAndCannotBeChanged(t *testing.T) {

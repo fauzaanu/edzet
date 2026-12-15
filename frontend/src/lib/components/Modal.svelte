@@ -27,7 +27,9 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { X } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
 
   let { title, onclose, size, flush = false, actions, footer, children }: {
     title: string
@@ -49,6 +51,11 @@
   const edgeToEdge = $derived(flush || host.flush)
   const headerActions = $derived(actions ?? host.actions)
   const footerContent = $derived(footer ?? host.footer)
+
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   onMount(() => {
     const opener = document.activeElement
@@ -142,7 +149,7 @@
     border-block-end: 1px solid transparent;
     transition: border-color 120ms var(--ease);
   }
-  .flush .dialog-heading { border-block-end-color: var(--bezel); }
+  dialog.flush > .dialog-heading { border-block-end-color: var(--bezel); }
   .dialog-heading.scrolled { border-block-end-color: var(--field-line); }
   .dialog-heading h2 {
     min-inline-size: 0;
@@ -166,7 +173,7 @@
     padding: 4px 20px 22px;
     gap: 20px;
   }
-  .flush .dialog-content { display: flex; padding: 0; overflow: hidden; }
+  dialog.flush > .dialog-content { display: flex; padding: 0; overflow: hidden; }
 
   /* A toolbar placed last in the content (as older callers do) becomes the
      same right-aligned sticky footer as the footer snippet. */

@@ -1,0 +1,625 @@
+<script lang="ts">
+  import {
+    Bot,
+    Download,
+    Eraser,
+    EyeOff,
+    Plus,
+    RefreshCw,
+    ShieldCheck,
+    Trash2,
+    TriangleAlert,
+    User,
+    X,
+  } from '@lucide/svelte'
+  import {
+    DEFAULT_ENGINE_DOWNLOAD_BYTES,
+    formatBrowserBytes,
+    type BrowserAppearance,
+    type BrowserSearchEngine,
+    type BrowserViewportPreset,
+  } from '../api/browser'
+  import Modal from '../components/Modal.svelte'
+  import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+
+  let { store = browserStore }: { store?: BrowserStore } = $props()
+
+  let newProfileName = $state('')
+  let creatingProfile = $state(false)
+  let uninstallModalOpen = $state(false)
+  let deleteProfilesOnUninstall = $state(false)
+  let uninstallOverlayRelease: (() => void) | null = null
+
+  const status = $derived(store.status)
+  const settings = $derived(store.settings)
+  const busy = $derived(store.installing || store.engineBusy)
+  const progress = $derived(store.progress ?? status.progress ?? null)
+  const percent = $derived(Math.min(100, Math.max(0, Math.round(progress?.percent ?? 0))))
+  const downloadSizeLabel = $derived(formatBrowserBytes(status.downloadSizeBytes || DEFAULT_ENGINE_DOWNLOAD_BYTES))
+
+  const engineStatusLabel = $derived.by(() => {
+    if (status.state === 'downloading') return 'Downloading…'
+    if (status.state === 'verifying') return 'Verifying SHA-256…'
+    if (status.state === 'extracting') return 'Extracting…'
+    if (status.state === 'updating') return 'Updating…'
+    if (status.state === 'error') return 'Attention needed'
+    return store.installed ? 'Installed' : 'Not installed'
+  })
+
+  const zoomOptions = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
+  function openUninstallModal() {
+    deleteProfilesOnUninstall = false
+    uninstallModalOpen = true
+    uninstallOverlayRelease = store.pushOverlay()
+  }
+
+  function closeUninstallModal() {
+    uninstallModalOpen = false
+    uninstallOverlayRelease?.()
+    uninstallOverlayRelease = null
+  }
+
+  async function confirmUninstall() {
+    const deleteProfiles = deleteProfilesOnUninstall
+    closeUninstallModal()
+    await store.uninstallEngine({ deleteProfiles })
+  }
+
+  async function handleCreateProfile(event: SubmitEvent) {
+    event.preventDefault()
+    const clean = newProfileName.trim()
+    if (!clean || creatingProfile) return
+    creatingProfile = true
+    try {
+      const created = await store.createProfile(clean)
+      if (created) newProfileName = ''
+    } finally {
+      creatingProfile = false
+    }
+  }
+</script>
+
+<div class="browser-settings" data-browser-settings>
+  <section class="settings-section" aria-labelledby="browser-engine-heading">
+    <h3 id="browser-engine-heading">Browser Engine</h3>
+    <p class="helper">
+      Edzet downloads the embedded Chromium engine on demand into app data and checks its SHA-256 digest before use.
+    </p>
+
+    <dl class="facts">
+      <div>
+        <dt>Status</dt>
+        <dd>{engineStatusLabel}</dd>
+      </div>
+      <div>
+        <dt>Engine version</dt>
+        <dd>{store.installed && status.version ? status.version : `Not installed (~${downloadSizeLabel})`}</dd>
+      </div>
+      <div>
+        <dt>Engine disk usage</dt>
+        <dd>{formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}</dd>
+      </div>
+      <div>
+        <dt>Profiles disk usage</dt>
+        <dd>{formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)}</dd>
+      </div>
+    </dl>
+
+    {#if store.installing}
+      <div class="progress-block" role="status" aria-live="polite">
+        <div class="progress-row">
+          <span>{progress?.message || engineStatusLabel}</span>
+          <span class="tabular">
+            {#if progress && progress.totalBytes > 0}
+              {formatBrowserBytes(progress.downloadedBytes)} / {formatBrowserBytes(progress.totalBytes)} · {percent}%
+            {:else}
+              {percent}%
+            {/if}
+          </span>
+        </div>
+        <progress max="100" value={percent}></progress>
+      </div>
+    {/if}
+
+    {#if store.verifyMessage}
+      <p class="status-note" role="status">
+        <ShieldCheck size={14} strokeWidth={1.75} />
+        <span>{store.verifyMessage}</span>
+      </p>
+    {/if}
+
+    {#if store.error}
+      <p class="error-note" role="alert">
+        <TriangleAlert size={14} strokeWidth={1.75} />
+        <span dir="auto">{store.error}</span>
+      </p>
+    {/if}
+
+    <div class="actions">
+      {#if store.installing}
+        <button type="button" class="sm" onclick={() => void store.cancelInstall()}>
+          <X size={14} strokeWidth={1.75} />Cancel
+        </button>
+      {:else if !store.installed}
+        <button type="button" class="primary sm" disabled={busy} onclick={() => void store.installEngine()}>
+          <Download size={14} strokeWidth={1.75} />Download Engine
+        </button>
+      {:else}
+        <button type="button" class="sm" disabled={busy} onclick={() => void store.verifyEngine()}>
+          <ShieldCheck size={14} strokeWidth={1.75} />Verify Integrity
+        </button>
+        {#if store.updateAvailable}
+          <button type="button" class="primary sm" disabled={busy} onclick={() => void store.updateEngine()}>
+            <RefreshCw size={14} strokeWidth={1.75} />Update Engine
+          </button>
+        {/if}
+        <button type="button" class="sm danger" disabled={busy} onclick={openUninstallModal}>
+          <Trash2 size={14} strokeWidth={1.75} />Uninstall Engine
+        </button>
+      {/if}
+    </div>
+  </section>
+
+  <section class="settings-section" aria-labelledby="browser-profiles-heading">
+    <h3 id="browser-profiles-heading">Profiles</h3>
+    <p class="helper">
+      Each named profile keeps its own cookies, sessions, and storage. Incognito tabs never write session data to disk.
+    </p>
+
+    <ul class="profile-list">
+      {#each store.profiles as profile (profile.id)}
+        <li class="profile-row">
+          <div class="profile-meta">
+            <span class="profile-icon" aria-hidden="true">
+              {#if profile.kind === 'incognito'}
+                <EyeOff size={14} strokeWidth={1.75} />
+              {:else}
+                <User size={14} strokeWidth={1.75} />
+              {/if}
+            </span>
+            <div class="profile-text">
+              <span class="profile-name" dir="auto">{profile.name}</span>
+              {#if profile.kind === 'incognito'}
+                <span class="profile-detail">Temporary session — cookies and history clear when tabs close.</span>
+              {:else}
+                <span class="profile-detail">
+                  {profile.kind === 'default' ? 'Default profile' : 'Named profile'}
+                  {#if profile.sizeBytes !== undefined}
+                    · {formatBrowserBytes(profile.sizeBytes)}
+                  {/if}
+                </span>
+              {/if}
+            </div>
+          </div>
+
+          <div class="profile-actions">
+            {#if profile.kind !== 'incognito'}
+              <button
+                type="button"
+                class="ghost sm"
+                title={`Clear cookies, cache, and storage for ${profile.name}`}
+                onclick={() => void store.clearProfileData(profile.id)}
+              >
+                <Eraser size={13} strokeWidth={1.75} />Clear Data
+              </button>
+            {/if}
+            {#if profile.kind === 'named'}
+              <button
+                type="button"
+                class="ghost sm danger icon"
+                aria-label={`Delete profile ${profile.name}`}
+                title={`Delete profile ${profile.name}`}
+                onclick={() => void store.deleteProfile(profile.id)}
+              >
+                <Trash2 size={13} strokeWidth={1.75} />
+              </button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+
+    <form class="create-profile" onsubmit={handleCreateProfile}>
+      <input
+        type="text"
+        dir="auto"
+        placeholder="New profile name (e.g. Research)"
+        aria-label="New profile name"
+        bind:value={newProfileName}
+      />
+      <button type="submit" class="sm" disabled={!newProfileName.trim() || creatingProfile}>
+        <Plus size={14} strokeWidth={1.75} />Add Profile
+      </button>
+    </form>
+  </section>
+
+  <section class="settings-section" aria-labelledby="browser-defaults-heading">
+    <h3 id="browser-defaults-heading">Defaults</h3>
+    <div class="form-grid">
+      <label class="field-row">
+        <span>Search engine</span>
+        <select
+          value={settings.searchEngine}
+          onchange={event => void store.updateSettings({ searchEngine: event.currentTarget.value as BrowserSearchEngine })}
+        >
+          <option value="duckduckgo">DuckDuckGo</option>
+          <option value="google">Google</option>
+          <option value="bing">Bing</option>
+          <option value="kagi">Kagi</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+
+      {#if settings.searchEngine === 'custom'}
+        <label class="field-row">
+          <span>Custom search URL</span>
+          <input
+            type="url"
+            dir="ltr"
+            placeholder="https://example.com/search?q=&#123;query&#125;"
+            value={settings.customSearchUrl ?? ''}
+            onchange={event => void store.updateSettings({ customSearchUrl: event.currentTarget.value.trim() })}
+          />
+        </label>
+      {/if}
+
+      <label class="field-row">
+        <span>Default zoom</span>
+        <select
+          value={String(settings.defaultZoom || 1)}
+          onchange={event => void store.updateSettings({ defaultZoom: Number(event.currentTarget.value) })}
+        >
+          {#each zoomOptions as factor (factor)}
+            <option value={String(factor)}>{Math.round(factor * 100)}%</option>
+          {/each}
+        </select>
+      </label>
+
+      <label class="field-row">
+        <span>Default appearance</span>
+        <select
+          value={settings.defaultAppearance}
+          onchange={event => void store.updateSettings({ defaultAppearance: event.currentTarget.value as BrowserAppearance })}
+        >
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+
+      <label class="field-row">
+        <span>Default viewport</span>
+        <select
+          value={settings.defaultViewportPreset}
+          onchange={event => void store.updateSettings({ defaultViewportPreset: event.currentTarget.value as BrowserViewportPreset })}
+        >
+          <option value="desktop">Desktop</option>
+          <option value="tablet">Tablet</option>
+          <option value="mobile">Mobile</option>
+          <option value="responsive">Responsive</option>
+        </select>
+      </label>
+    </div>
+  </section>
+
+  <section class="settings-section" aria-labelledby="browser-ai-heading">
+    <h3 id="browser-ai-heading">AI Access</h3>
+    <div class="toggle-row">
+      <div class="toggle-copy">
+        <span id="browser-ai-toggle-label" class="toggle-title">
+          <Bot size={15} strokeWidth={1.75} />Allow AI browser access
+        </span>
+        <p class="helper tight">
+          Let AI runs inspect and navigate tabs in the embedded browser when you ask them to research or verify web pages.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={settings.aiAccessEnabled}
+        aria-labelledby="browser-ai-toggle-label"
+        onclick={() => void store.updateSettings({ aiAccessEnabled: !settings.aiAccessEnabled })}
+      ></button>
+    </div>
+
+    <div class="security-note">
+      <p>
+        <strong>Take Control anytime:</strong> Tabs driven by an agent show an <em>AI driving</em> badge and a <strong>Take Control</strong> button. Clicking it pauses agent actions so you can sign in, handle dialogs, or browse yourself, then <strong>Hand Back</strong> when ready.
+      </p>
+      <p>
+        <strong>URL security rules:</strong> AI navigation is restricted to public <code>http://</code> and <code>https://</code> pages. Local files (<code>file://</code>), internal browser pages, loopback/private network addresses, and saved credentials are blocked.
+      </p>
+    </div>
+  </section>
+</div>
+
+{#if uninstallModalOpen}
+  <Modal title="Uninstall Browser Engine?" onclose={closeUninstallModal}>
+    <div class="uninstall-body">
+      <p>
+        This removes the downloaded Chromium engine ({formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}) from Edzet app data and closes open browser tabs. You can download it again anytime.
+      </p>
+      <label class="checkbox-row">
+        <input type="checkbox" bind:checked={deleteProfilesOnUninstall} />
+        <span>
+          Also delete saved browser profiles ({formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)})
+        </span>
+      </label>
+    </div>
+    {#snippet footer()}
+      <button type="button" class="sm" onclick={closeUninstallModal}>Cancel</button>
+      <button type="button" class="sm danger solid" onclick={() => void confirmUninstall()}>
+        Uninstall Engine
+      </button>
+    {/snippet}
+  </Modal>
+{/if}
+
+<style>
+  .browser-settings {
+    display: grid;
+    gap: 22px;
+    min-inline-size: 0;
+  }
+
+  .settings-section {
+    display: grid;
+    gap: 10px;
+    min-inline-size: 0;
+  }
+  .settings-section + .settings-section {
+    padding-block-start: 16px;
+    border-block-start: 1px solid var(--line);
+  }
+  .settings-section h3 {
+    margin: 0;
+    font-size: var(--fs-15);
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .helper {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .helper.tight {
+    margin-block-start: 2px;
+  }
+
+  .facts {
+    display: grid;
+    margin: 0;
+  }
+  .facts > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-block-size: 36px;
+  }
+  .facts > div + div {
+    border-block-start: 1px solid var(--line);
+  }
+  dt {
+    font-size: var(--fs-13);
+    color: var(--ink);
+  }
+  dd {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--fs-13);
+    font-variant-numeric: tabular-nums;
+    user-select: text;
+  }
+
+  .progress-block {
+    display: grid;
+    gap: 6px;
+  }
+  .progress-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .progress-block progress {
+    inline-size: 100%;
+    block-size: 8px;
+    accent-color: var(--accent-solid);
+  }
+
+  .status-note,
+  .error-note {
+    margin: 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--r-control);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+  }
+  .status-note {
+    background: var(--success-tint);
+    color: var(--success);
+  }
+  .error-note {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+  .status-note :global(svg),
+  .error-note :global(svg) {
+    flex: none;
+    margin-block-start: 2px;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .profile-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--paper);
+  }
+  .profile-row {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+  }
+  .profile-row + .profile-row {
+    border-block-start: 1px solid var(--line);
+  }
+  .profile-meta {
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .profile-icon {
+    flex: none;
+    inline-size: 28px;
+    block-size: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .profile-text {
+    min-inline-size: 0;
+    display: grid;
+    gap: 1px;
+  }
+  .profile-name {
+    font-size: var(--fs-13);
+    font-weight: 500;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .profile-detail {
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .profile-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .create-profile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .create-profile input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .form-grid {
+    display: grid;
+    gap: 10px;
+  }
+  .field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    font-size: var(--fs-13);
+  }
+  .field-row > span {
+    color: var(--ink);
+  }
+  .field-row select,
+  .field-row input {
+    inline-size: min(240px, 55%);
+  }
+
+  .toggle-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .toggle-copy {
+    min-inline-size: 0;
+  }
+  .toggle-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-control);
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  .security-note {
+    display: grid;
+    gap: 8px;
+    padding: 12px;
+    border-radius: var(--r-control);
+    background: var(--chrome);
+    border: 1px solid var(--line);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .security-note p {
+    margin: 0;
+  }
+  .security-note strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .security-note code {
+    font-family: var(--mono-font);
+    font-size: 11.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .uninstall-body {
+    display: grid;
+    gap: 14px;
+    padding-block-start: 6px;
+    font-size: var(--fs-13);
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .uninstall-body p {
+    margin: 0;
+  }
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink);
+    font-size: var(--fs-13);
+  }
+</style>

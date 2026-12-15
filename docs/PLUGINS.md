@@ -24,12 +24,13 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (13)
+## Bundled plugins (14)
 
-Edzet ships **13 bundled plugins**. **8 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill) and one adds the OpenRouter AI provider; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **14 bundled plugins**. **9 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill), one adds the OpenRouter AI provider, and one adds the embedded Edzet Browser; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
+| Browser | `browser` | Enabled | Embedded Chromium browser in a workspace tab or side pane, with isolated profiles (`default`, named persistent profiles, and ephemeral `incognito`), zoom, find-in-page, Take Control / Hand Back, a `Settings → Browser` page, and the 11 plugin-gated `edzet_browser_*` MCP tools. Downloads its Chromium runtime on demand. Turning it off tears down active tabs and hides the browser MCP tools without deleting the installed runtime or user profiles. |
 | HTML Design | `html-design` | Enabled | The HTML view and CSS editor (a document view that Edzet host-mounts its designer into), the masthead HTML toggle, the Design inline action, designed PDF export, the saved design as the base of HTML exports, the `edzet_get_document_design` / `edzet_update_document_design` MCP tools and the `document-designer` skill. Turning it off hides all of these and keeps every saved `html_css`. |
 | Slide Design | `slide-design` | Enabled | Declarative presentation design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`) and the `presentation-designer` Agent Skill (`metadata: { edzet-default-for: "presentation" }`). Turning it off removes the pack themes, layouts, starters and skill while keeping core presentations and the `core:edzet` fallback theme working. |
 | Writing Styles | `writing-styles` | Enabled | The `writing-styles` Agent Skill: registers and tones. |
@@ -43,6 +44,10 @@ Edzet ships **13 bundled plugins**. **8 are enabled by default**: 7 own the 7 de
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and the `generate_toc` AI tool. |
 | Editorial Theme | `editorial-theme` | Opt-in | A theme pack: a serif reading style for the canvas and matching publication CSS at the theme priority (`html:css`, priority 5). |
 | Read Aloud | `read-aloud` | Opt-in | Reads the open document or the selection aloud with Kokoro-82M v1.0, running on this computer in WebAssembly: a status item, a player panel (voice, speed, play, pause, stop, previous and next sentence), the `Read Document`, `Read Selection`, `Pause / Resume` and `Stop Read Aloud` commands, a mark on the sentence being read and its own settings page. Kokoro v1.0 reads English; Dhivehi (Thaana) is skipped with a notice. |
+
+### Browser downloads its engine on demand
+
+Browser ships no Chromium binary in the Edzet installer. Opening **Settings → Browser** (or choosing Install in the Browser view) downloads a pinned, platform-specific Chromium Embedded Framework (CEF) runtime archive from official Edzet releases, verifies its SHA-256 checksum, and installs it atomically into `<appData>/browser-runtime/`. Persistent browser profiles live under `<appData>/browser-profiles/` (never inside a vault), while the `incognito` profile is strictly ephemeral. MCP calls never download the engine automatically.
 
 ### Read Aloud downloads its engine
 

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { type Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
 
   let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', onclose, trigger, children }: {
     label: string
@@ -24,6 +26,11 @@
     onclose?.()
     if (restoreFocus) anchor.focus({ preventScroll: true })
   }
+
+  $effect(() => {
+    if (!open || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   $effect(() => {
     if (!surface) return

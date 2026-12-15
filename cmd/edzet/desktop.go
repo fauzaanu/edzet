@@ -21,6 +21,8 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/benchmark"
+	"edzet/internal/browser"
+	"edzet/internal/browser/cef"
 	"edzet/internal/chat"
 	"edzet/internal/desktop"
 	"edzet/internal/dhivehi"
@@ -55,6 +57,15 @@ func init() {
 	application.RegisterEvent[dhivehi.ProgressEvent](dhivehi.ProgressEventName)
 	application.RegisterEvent[chat.Changed](chat.ChangedEvent)
 	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
+	application.RegisterEvent[browser.ChangedEvent](browser.ChangedEventName)
+	application.RegisterEvent[browser.EngineProgress](browser.EngineProgressEventName)
+	application.RegisterEvent[desktop.BrowserEngineStatus](desktop.BrowserStatusEvent)
+	application.RegisterEvent[desktop.BrowserEngineProgress](desktop.BrowserProgressEvent)
+	application.RegisterEvent[desktop.BrowserTabList](desktop.BrowserTabsEvent)
+	application.RegisterEvent[desktop.BrowserTab](desktop.BrowserTabUpdatedEvent)
+	application.RegisterEvent[desktop.BrowserFindResult](desktop.BrowserFindResultEvent)
+	application.RegisterEvent[[]desktop.BrowserProfile](desktop.BrowserProfilesEvent)
+	application.RegisterEvent[desktop.BrowserSettings](desktop.BrowserSettingsEvent)
 }
 
 // providerHost lets the AI runner call the plugin providers in the webview.
@@ -103,6 +114,9 @@ func runDesktop() error {
 	}
 
 	adoptWebStorage()
+	if err := cef.InstallAppProtocolHook(); err != nil {
+		slog.Warn("macOS CefAppProtocol hook could not be installed", "error", err)
+	}
 
 	// Only Edzet's own frontend may call the bound Go services. See desktop.CoreGate.
 	coreGate, err := desktop.NewCoreGate()
@@ -132,6 +146,8 @@ func runDesktop() error {
 
 	var desktopApp *application.App
 	var window *application.WebviewWindow
+	var browserManager *browser.Manager
+	var browserService *desktop.BrowserService
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(app.WorkspaceChanged, event)
@@ -151,11 +167,17 @@ func runDesktop() error {
 	go updates.CleanUp()
 	exports := app.NewExports(domain, dir)
 	// Registry changes made over MCP reach the open webview through this event.
-	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
+	var pluginManager *plugins.Manager
+	pluginManager = plugins.NewManager(dir, func(event plugins.ChangedEvent) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(plugins.Changed, event)
 			// Plugins ship skills, so any registry change can change the catalog.
 			desktopApp.Event.Emit(skills.Changed, skills.ChangedEvent{Operation: "plugins"})
+		}
+		if browserManager != nil && (event.PluginID == "" || event.PluginID == plugins.Browser) {
+			go func() {
+				_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
+			}()
 		}
 	})
 	// A plugin tool called over MCP runs in the webview, where plugins live.
@@ -269,6 +291,38 @@ func runDesktop() error {
 	}
 	dhivehiMgr.SetCompleter(desktop.NewDhivehiCompleter(runner))
 	loopback.SetDhivehi(dhivehiMgr)
+	cefBackend := cef.NewBackend(cef.BackendOptions{})
+	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
+		AppDataDir: dir,
+		Backend:    cefBackend,
+		CDP: browser.NewCDPBridge(func(tabID string) (string, error) {
+			return cefBackend.DevToolsEndpoint(context.Background(), tabID)
+		}),
+		OnChanged: func(event browser.ChangedEvent) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(browser.ChangedEventName, event)
+				desktop.EmitBrowserChangedEvents(browserService, event, func(name string, payload any) {
+					desktopApp.Event.Emit(name, payload)
+				})
+			}
+		},
+		OnEngineProgress: func(progress browser.EngineProgress) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(browser.EngineProgressEventName, progress)
+				desktopApp.Event.Emit(desktop.BrowserProgressEvent, desktop.MapBrowserEngineProgress(progress))
+			}
+		},
+	}); bmErr != nil {
+		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
+	} else {
+		browserManager = bm
+		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
+			slog.Warn("could not block MCP loopback origin in browser URL policy", "error", err)
+		}
+		_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
+		loopback.SetBrowser(browserManager)
+	}
+	browserService = desktop.NewBrowserService(coreGate, browserManager)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
@@ -277,6 +331,9 @@ func runDesktop() error {
 		updates.Close()
 		stopWatching()
 		<-watchDone
+		if browserManager != nil {
+			_ = browserManager.Close()
+		}
 		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
@@ -336,6 +393,7 @@ func runDesktop() error {
 			application.NewService(desktop.NewUpdateService(coreGate, domain, func() { desktopApp.Quit() })),
 			application.NewService(exportService),
 			application.NewService(presentationService),
+			application.NewService(browserService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
