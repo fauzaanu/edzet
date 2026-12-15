@@ -1,0 +1,20 @@
+{
+  "apiVersion": 1,
+  "id": "whisper-voice",
+  "name": "Whisper Voice",
+  "version": "1.0.0",
+  "description": "Offline speech-to-text powered by OpenAI Whisper ONNX models running locally in WebAssembly. Downloads its model once (~58 MB for Tiny), then works completely offline across 99 languages.",
+  "author": "Edzet",
+  "icon": "Mic",
+  "entry": "index.js",
+  "styles": [
+    "styles.css"
+  ],
+  "permissions": [
+    "voice:provider",
+    "ui:chrome",
+    "ui:css",
+    "storage",
+    "network"
+  ]
+}

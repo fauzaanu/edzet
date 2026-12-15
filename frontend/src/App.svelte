@@ -26,6 +26,9 @@
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
+  import VoiceBar from './lib/voice/VoiceBar.svelte'
+  import { setDocumentCanvasCovered } from './lib/voice/targets'
+  import { voice } from './lib/voice/voiceController.svelte'
   import { coreReady } from './lib/core/capability'
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
   import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
@@ -137,6 +140,12 @@
   // A host-mounted view shows in place of the plugin's own render.
   const hostEntries = $derived(plugins.documentViews.filter(view => view.key in hostViews))
   const hostView = $derived(activePluginView && activePluginView.key in hostViews ? activePluginView : undefined)
+  const statusMounted = $derived(!!editor.draft && !pluginTab && !studioView)
+
+  $effect(() => {
+    setDocumentCanvasCovered(!!studioView || !!pluginTab || !!hostView || replacing)
+    return () => setDocumentCanvasCovered(false)
+  })
 
   // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
   $effect(() => {
@@ -428,8 +437,10 @@
     let disconnectPlugins = () => {}
     void coreReady.then(() => { if (!unmounted) disconnectPlugins = plugins.start() }, () => undefined)
     const disconnectUpdates = updates.start()
+    const disconnectVoice = voice.connect()
     return () => {
       unmounted = true
+      disconnectVoice()
       disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
       window.removeEventListener('edzet:command-palette', openPalette)
@@ -607,9 +618,43 @@
     return () => clearTimeout(timer)
   })
 
+  let holdToTalkActive = false
+
+  $effect(() => {
+    if (voice.phase === 'idle') holdToTalkActive = false
+  })
+
+  function releaseHoldToTalk() {
+    if (!holdToTalkActive) return
+    holdToTalkActive = false
+    if (voice.phase === 'listening') void voice.stop('user')
+    else if (voice.phase === 'preparing') voice.cancel('cancel')
+  }
+
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape' && voice.active) {
+      event.preventDefault()
+      event.stopPropagation()
+      holdToTalkActive = false
+      voice.cancel('cancel')
+      return
+    }
     const mod = event.metaKey || event.ctrlKey
+    if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && plugins.voiceProviders.length > 0) {
+      event.preventDefault()
+      if (!event.repeat) {
+        if (voice.holdToTalk) {
+          if (voice.phase === 'idle') {
+            holdToTalkActive = true
+            void voice.start()
+          }
+        } else {
+          void voice.toggle()
+        }
+      }
+      return
+    }
     if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'p' || event.code === 'KeyP')) {
       event.preventDefault()
       if (!event.repeat) paletteOpen = !paletteOpen
@@ -648,6 +693,13 @@
     if (paletteOpen || panel || (!mod && !event.altKey && (typing || inDialog))) return
     if (plugins.handleKeyboardEvent(event)) event.preventDefault()
   }
+
+  function handleKeyup(event: KeyboardEvent) {
+    if (!holdToTalkActive) return
+    if (event.code === 'KeyM' || event.key.toLowerCase() === 'm' || event.key === 'Meta' || event.key === 'Control' || event.key === 'Shift') {
+      releaseHoldToTalk()
+    }
+  }
 </script>
 
 {#snippet pluginViewSection(back: string)}
@@ -675,7 +727,7 @@
   {/if}
 {/snippet}
 
-<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} oncontextmenu={event => {
+<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
   // Text fields keep the native editing menu; other surfaces offer their own menus.
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
 }} />
@@ -703,6 +755,7 @@
       </div>
     {/if}
     <PluginToasts />
+    <VoiceBar />
     {#if followOffer && followToast.component}
       {@const offer = followOffer}
       <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
@@ -902,7 +955,12 @@
   <ContextMenu />
 
   <PluginModalHost />
-  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} onopenbenchmark={() => toggleStudio('benchmark')} onopendictionary={() => layout.open('dictionary')} />
+  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }}
+    onopenbenchmark={() => toggleStudio('benchmark')}
+    onopendictionary={() => layout.open('dictionary')}
+    onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
+    onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
+    onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
 
   {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
     <PageStyles open initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}

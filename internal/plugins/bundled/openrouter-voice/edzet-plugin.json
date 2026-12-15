@@ -1,0 +1,61 @@
+{
+  "apiVersion": 1,
+  "id": "openrouter-voice",
+  "name": "OpenRouter Voice",
+  "version": "1.0.0",
+  "description": "Cloud speech-to-text through OpenRouter's audio-capable multimodal LLMs (including Gemini for Dhivehi/Thaana) and dedicated speech-to-text models, with your API key kept in secure storage.",
+  "author": "Edzet",
+  "icon": "Mic",
+  "entry": "index.js",
+  "styles": [
+    "styles.css"
+  ],
+  "permissions": [
+    "voice:provider",
+    "network",
+    "storage",
+    "ui:chrome",
+    "ui:css"
+  ],
+  "settingsSchema": [
+    {
+      "key": "apiKey",
+      "label": "API key",
+      "type": "secret",
+      "placeholder": "sk-or-…"
+    },
+    {
+      "key": "baseUrl",
+      "label": "Base URL",
+      "type": "string",
+      "default": "https://openrouter.ai/api/v1",
+      "description": "An https address of an OpenRouter-compatible API."
+    },
+    {
+      "key": "defaultModel",
+      "label": "Default model",
+      "type": "string",
+      "default": "google/gemini-3.8-flash",
+      "description": "Default OpenRouter audio LLM or speech-to-text model."
+    },
+    {
+      "key": "defaultLanguage",
+      "label": "Default language",
+      "type": "string",
+      "default": "auto",
+      "description": "Default spoken language code (such as auto, dv, en, or ar)."
+    },
+    {
+      "key": "siteUrl",
+      "label": "Site URL",
+      "type": "string",
+      "description": "Sent as HTTP-Referer. Leave empty to send https://edzet.com."
+    },
+    {
+      "key": "appTitle",
+      "label": "App title",
+      "type": "string",
+      "description": "Sent as X-Title. Leave empty to send Edzet."
+    }
+  ]
+}

@@ -23,7 +23,7 @@
 
 <script lang="ts">
   import {
-    ArrowLeftRight, ArrowRight, Braces, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
+    ArrowLeftRight, ArrowRight, Braces, Check, ChevronDown, ChevronUp, ImagePlus, Languages, LoaderCircle, MessageCircle, Mic, Palette, PenLine, Plus,
     Repeat, RotateCcw, Sparkles, SpellCheck, Square, TextCursorInput, TriangleAlert, X,
   } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
@@ -43,6 +43,7 @@
   import { activeRun, assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
+  import { voice } from '../voice/voiceController.svelte'
   import {
     actionOptions, changeCount, diffWords, insertPadding, jobLabel, mostlyRewritten, resultText, scopeLabel,
     verbLabels, verbRequest, type ActionOption, type InlineActionName, type Verb,
@@ -80,7 +81,10 @@
 
   const id = $props.id()
   let root: HTMLElement
+  let askInput = $state<HTMLInputElement>()
   let mode = $state<Mode>('ask')
+  const hasVoice = $derived(plugins.voiceProviders.length > 0)
+  const slipVoiceActive = $derived(voice.active && voice.activeTargetKind === 'inline')
   let query = $state(untrack(() => target.initial ?? ''))
   let prompting = $state<'draft' | 'image' | null>(null)
   let active = $state(0)
@@ -667,6 +671,7 @@
     if (event.defaultPrevented || composing(event) || event.repeat ||
         (event.target instanceof Element && event.target.closest('dialog, .context-menu'))) return
     if (event.key === 'Escape') {
+      if (voice.active) return
       event.preventDefault()
       if (!applying) onclose(false, true)
     } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && (mode === 'review' || mode === 'preview')) {
@@ -710,12 +715,33 @@
       <div class="ask">
         <span class="chip scope">{scopeLabel(target.kind, target.scope.text)}</span>
         {#if prompting}<span class="chip verb">{verbLabels[prompting]}</span>{/if}
-        <input bind:value={query} data-focus type="text" dir="auto" autocomplete="off" spellcheck="false" role="combobox"
+        <input bind:value={query} bind:this={askInput} data-focus type="text" dir="auto" autocomplete="off" spellcheck="false" role="combobox"
           aria-expanded={!!options.length} aria-controls={id + '-options'} aria-autocomplete="list"
           aria-activedescendant={options.length ? id + '-option-' + current : undefined}
           aria-label={prompting ? 'Prompt' : 'Ask, or pick an action'}
           placeholder={prompting === 'image' ? 'Describe an image' : prompting ? 'Describe what to write' : 'Ask, or pick an action'}
           oninput={() => { active = 0 }} onkeydown={askKey} />
+        {#if hasVoice}
+          <button
+            type="button"
+            class="ghost sm icon slip-voice"
+            class:listening={slipVoiceActive && voice.phase === 'listening'}
+            aria-label={slipVoiceActive ? 'Stop dictation' : 'Dictate instruction'}
+            aria-pressed={slipVoiceActive && voice.phase === 'listening'}
+            title={slipVoiceActive ? 'Stop dictation' : 'Dictate instruction'}
+            disabled={voice.active && !slipVoiceActive}
+            onpointerdown={e => e.preventDefault()}
+            onclick={() => void voice.toggle({ kind: 'inline', element: askInput ?? null, canInsert: () => mode === 'ask' && !applying })}
+          >
+            {#if slipVoiceActive && voice.phase === 'listening'}
+              <Square size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+            {:else if slipVoiceActive && (voice.phase === 'preparing' || voice.phase === 'transcribing')}
+              <LoaderCircle size={13} strokeWidth={2} class="voice-spin" aria-hidden="true" />
+            {:else}
+              <Mic size={14} strokeWidth={1.85} aria-hidden="true" />
+            {/if}
+          </button>
+        {/if}
         <ModelPicker variant="slip" {onsetup} onpick={() => { harnessChoice = undefined }} />
         {@render close('Close')}
       </div>
@@ -988,6 +1014,14 @@
   .ask :global(.picker-trigger.slip) { block-size: 26px; background: var(--surface); border-color: transparent; }
   .ask :global(.picker-trigger.slip:is(:hover, [aria-expanded="true"])) { background: var(--selection); }
   .ask .close { flex: none; }
+  .ask .slip-voice { flex: none; color: var(--muted); }
+  .ask .slip-voice:hover:not(:disabled) { color: var(--ink); }
+  .ask .slip-voice.listening { background: var(--selection); color: var(--accent); }
+  .ask .slip-voice :global(.voice-spin) { animation: slip-voice-spin 900ms linear infinite; }
+  @keyframes slip-voice-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .ask .slip-voice :global(.voice-spin) { animation: none; }
+  }
   .ask input {
     flex: 1 1 6rem;
     min-inline-size: 0;

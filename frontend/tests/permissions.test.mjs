@@ -21,8 +21,8 @@ after(() => h?.server.close())
 const methods = api => Object.entries(api).filter(([name]) => name !== 'plugin')
   .flatMap(([namespace, group]) => Object.keys(group).map(name => [namespace + '.' + name, group[name]]))
 
-test('the canonical set has twelve permissions', () => {
-  assert.equal(permissions.CANONICAL_PERMISSIONS.length, 13)
+test('the canonical set has fourteen permissions', () => {
+  assert.equal(permissions.CANONICAL_PERMISSIONS.length, 14)
   for (const needed of Object.values(permissions.METHOD_PERMISSIONS)) assert.ok(permissions.CANONICAL_PERMISSIONS.includes(needed))
 })
 
