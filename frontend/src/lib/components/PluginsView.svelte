@@ -86,6 +86,7 @@
     network: 'Can reach the internet',
     'workspace:write': 'Can create, change and delete documents',
     'editor:write': 'Can change the open document',
+    'voice:provider': 'Can receive microphone audio while you dictate with it',
   }
   const permissionsOf = (plugin: PluginInfo) => [...(plugin.permissions ?? [])]
     .sort((a, b) => Number(b in sensitive) - Number(a in sensitive) || a.localeCompare(b))
@@ -291,6 +292,7 @@
     const runtime = loaded ? [
       ...chip(own(plugins.slashCommands).map(command => '/' + command.token), 'command', 'commands'),
       ...chip(own(plugins.aiTools).map(tool => tool.name), 'AI tool', 'AI tools'),
+      ...chip(own(plugins.voiceProviders).map(provider => provider.name), 'voice provider', 'voice providers'),
       ...chip(own(plugins.panels).map(panel => panel.title || panel.dockId), 'panel', 'panels'),
       ...chip(own(plugins.mastheadButtons).map(button => button.label), 'button', 'buttons'),
       ...chip(own(plugins.selectionActions).map(action => action.label), 'selection action', 'selection actions'),
@@ -527,6 +529,7 @@
       { label: 'Importers', items: names(info.importers, item => item.label) },
       { label: 'Publishers', items: names(info.publishers, item => item.label) },
       { label: 'AI tools', items: names(info.tools, item => item.name) },
+      { label: 'Voice providers', items: names(info.voiceProviders, item => item.name + (item.local ? ' (Offline)' : '')) },
       { label: 'Masthead buttons', items: names(info.mastheadButtons, item => item.label) },
       { label: 'Export formats', items: names(info.exportFormats, item => item.label) },
     ].filter(row => row.items.length)

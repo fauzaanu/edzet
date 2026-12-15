@@ -15,10 +15,10 @@ import (
 
 func TestCanonicalPermissionsAndManifestHardening(t *testing.T) {
 	perms := CanonicalPermissions()
-	if len(perms) != 13 {
-		t.Fatalf("expected 13 canonical permissions, got %d", len(perms))
+	if len(perms) != 14 {
+		t.Fatalf("expected 14 canonical permissions, got %d", len(perms))
 	}
-	if !HasPermission(perms, "editor:read") || HasPermission(perms, "bogus:perm") {
+	if !HasPermission(perms, "editor:read") || !HasPermission(perms, "voice:provider") || HasPermission(perms, "bogus:perm") {
 		t.Fatalf("HasPermission check failed")
 	}
 
@@ -280,8 +280,8 @@ func TestAllBundledManifestsHaveIconsAndCanonicalPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 14 {
-		t.Fatalf("expected 14 bundled plugins, got %d", len(list))
+	if len(list) != 16 {
+		t.Fatalf("expected 16 bundled plugins, got %d", len(list))
 	}
 	for _, p := range list {
 		if p.Error != "" {

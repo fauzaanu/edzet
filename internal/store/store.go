@@ -54,8 +54,11 @@ var chatThreadsMigration string
 //go:embed migrations/012_document_layout.sql
 var documentLayoutMigration string
 
+//go:embed migrations/013_revision_metadata.sql
+var revisionMetadataMigration string
+
 const (
-	schemaVersion = 13
+	schemaVersion = 14
 	databaseName  = "workspace.sqlite"
 )
 
@@ -314,6 +317,17 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		}
 		if !hasLayout {
 			if _, err := tx.ExecContext(ctx, documentLayoutMigration); err != nil {
+				return err
+			}
+		}
+		fallthrough
+	case 13:
+		hasKind, err := hasColumn(ctx, tx, "revisions", "kind")
+		if err != nil {
+			return err
+		}
+		if !hasKind {
+			if _, err := tx.ExecContext(ctx, revisionMetadataMigration); err != nil {
 				return err
 			}
 		}

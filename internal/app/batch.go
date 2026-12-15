@@ -16,8 +16,9 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 		return WorkspaceChangedEvent{}, invalid("batch must contain 1 to %d commands", MaxBatchCommands)
 	}
 	event := change("batch")
+	var rollbacks []func()
 	err := w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
-		scoped := &Workspace{store: tx, pending: &event, files: files, activeProject: w.activeProject}
+		scoped := &Workspace{store: tx, pending: &event, files: files, activeProject: w.activeProject, history: w.ensureHistory(), rollbacks: &rollbacks}
 		for index, command := range commands {
 			if err := scoped.execute(ctx, command); err != nil {
 				var domain *model.Error
@@ -30,6 +31,9 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 		return nil
 	})
 	if err != nil {
+		for i := len(rollbacks) - 1; i >= 0; i-- {
+			rollbacks[i]()
+		}
 		return WorkspaceChangedEvent{}, err
 	}
 	w.emit(event)

@@ -9,7 +9,7 @@ description: Build and run Edzet Plugins 3.0 extensions and AI tools.
 - Run: `edzet_list_plugin_tools`, `edzet_call_plugin_tool`.
 - Trust on enable: an AI-created plugin the user has not confirmed starts disabled with `pendingReview: true`. Tell the user what it does and to review and enable it in Plugins Studio.
 
-## Examples: the 13 bundled plugins
+## Examples: the 15 bundled plugins
 Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the public API.
 - `html-design`: document view (`registerDocumentView`), inline action, `document-designer` skill.
 - `slide-design`: declarative deck design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`) and the `presentation-designer` skill (`metadata: { edzet-default-for: "presentation" }`).
@@ -18,6 +18,8 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `editorial-theme`: theme pack, `html:css` at priority 5.
 - `toc-generator`: slash command and AI tool.
 - `openrouter`: AI provider (`ai.registerProvider`), `api.net.stream` SSE, `api.secrets`, settings page.
+- `openrouter-voice`: cloud voice provider (`voice.registerProvider`), dual-catalog discovery (`/models` audio LLMs + `/audio/transcriptions/models` STT), chunked base64 WAV, `api.secrets`, global-only HTTPS settings page.
+- `whisper-voice`: voice provider (`voice.registerProvider`), `api.net.downloadToData` inside `api.jobs.run`, web worker ONNX WASM inference, settings page.
 - `read-aloud`: `api.net.downloadToData` inside `api.jobs.run`, web worker, panel, commands, settings page.
 - Skill-only: `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
@@ -48,12 +50,13 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `ai:tools`: `ai.register*` except `registerProvider`
 - `ai:hooks`: `ai:*` hooks
 - `ai:provider`: `ai.registerProvider`
+- `voice:provider`: `voice.registerProvider` (receives mic audio only during user-started dictation when selected)
 - `ui:css`: `ui.injectCSS`, `styles`, theme tokens
 - `ui:chrome`: `ui.register*`, `activateTab`, modals, `notify`, `commands.*`, `registerBlockProcessor`, hover, gutter, fold and inline-widget providers, `io.*`, `search.registerProvider`
 - `storage`: `storage.*`, `settings.*`, `secrets.*`, `data.*`
 - `network`: `net.*`, `oauth.authorize` (`net.downloadToData` also needs `storage`)
 
-`jobs.*`, non-AI hooks, `ctx.insert` and `ctx.replace` need none. `deactivate()` may use only `storage`/`settings`.
+`jobs.*`, `voice.getState()`, non-AI hooks, `ctx.insert` and `ctx.replace` need none. `deactivate()` may use only `storage`/`settings`.
 
 ## Module
 One ES module, no build or npm imports: `export function activate(api)`, optional `export function deactivate()`. WASM and workers load from the plugin's own folder (`/edzet-plugins/<id>/`).
@@ -88,6 +91,9 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
   - `registerContextProvider({id,label,description,provide({document,query})})`
   - `registerMessageAction({id,label,icon,when,run({role,text})})`
   - `registerProvider({id,name,description,icon,iconSvg,monochrome,settingsTab,defaultModel,status(),listModels(),quota?(),run(request,ctx),generateImage?(request,ctx)})`: an AI provider (add `network` for a remote service; 4 per plugin). `request`: `{mode:'chat'|'inline'|'image',model,effort,system,prompt,history,attachments,tools,readOnly}`; `ctx`: `{signal,emitText,emitThinking,callTool(name,args),heartbeat()}`; throw an `Error` to fail the run; `generateImage` returns `{mime,data}` (base64)
+- `voice`:
+  - `registerProvider({id,name,description,icon,iconSvg,monochrome,settingsTab,local,defaultModel,languages,status(),listModels?(),prepare?(ctx),transcribe?(audio,options,ctx),startSession?(options,ctx)})`: a speech-to-text provider (`voice:provider`, plus `network`/`storage` as needed; up to 4 per plugin). Host owns microphone capture, 16 kHz mono PCM resampling, `audio.toWav()` 16-bit WAV helper, UI and target text insertion. Remote batch STT: send `audio.toWav()` via `api.net.request({multipart:[...]})` with key from `api.secrets`. Streaming STT: implement `startSession` using `api.net.connectWebSocket` + `ctx.emitInterim`/`ctx.emitFinal`. Local WASM/ONNX STT: set `local:true`, download models with `api.net.downloadToData` inside `api.jobs.run` and run in a Web Worker.
+  - `getState()`→`{active,phase,providerKey}` (no permission)
 - `io`: `registerImporter({id,label,extensions:['.ext'],import({name,data,text})})`→`{title,body,kind,meta}`; `registerPublisher({id,label,icon,publish(doc,{signal,progress(message,fraction)})})`→`{url?,message?}`
 - `net` (outbound only; 120 requests/min, 6 at a time):
   - `request({url,method,headers,body|json|multipart,timeoutMs,responseType:'text'|'json'|'bytes',signal})`→`{status,ok,headers,text,json?,bytes?}` (≤32 MiB)
@@ -115,6 +121,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
 - Export: `export:before` (filter `{documentId,format,title,content,htmlCss}`; `false`/`{cancel:true}` cancels), `export:after` (`{documentId,format,path,filename}`; plugin format = `<plugin id>:export:<format id>`)
 - Media: `media:beforeImport` (filter `{filename,data}`; `false`/`null`/`{reject:true}` skips), `media:afterImport` (`{filename,path}`)
 - AI: `ai:prompt`, `ai:response`, `ai:runStart`, `ai:toolCall`, `ai:chatResponse`, `ai:runEnd`
+- Voice: `voice:start`, `voice:stop`, `voice:beforeInsert` (filter `{text,language,providerKey,pluginId,providerId,target}`; return modified payload/string, or `false`/`null`/`{cancel:true}` to cancel), `voice:transcript`
 
 ## Rules
 - Plugin ids: lowercase, digits, hyphens. `documentKinds` ids: `^[a-z][a-z0-9_-]{0,47}$`.

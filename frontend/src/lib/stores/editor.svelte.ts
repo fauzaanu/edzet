@@ -1,11 +1,14 @@
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
-import { DocumentDirection, RevisionSource, type Document, type Revision } from '../api/workspace'
+import { DocumentDirection, DocumentKind, RevisionSource, type Document, type RevisionSummary } from '../api/workspace'
 import { normalizeDocumentDirection } from '../editor/direction'
+import { DocHistory, sameLayout, type DocEditMeta, type DocUndoState } from '../editor/history'
 import { dialectOf, mergePatch } from '../docmodel/layout'
 import { preset } from '../docmodel/schema'
 import { upgrade } from '../docmodel/upgrade'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
+
+export { sameLayout, type DocEditMeta, type DocUndoState }
 
 const modelDirection = (value: string | undefined) => normalizeDocumentDirection(value) as DocumentDirection
 const documentFields = ({ title, body, direction, layout }: Document) => ({
@@ -14,29 +17,37 @@ const documentFields = ({ title, body, direction, layout }: Document) => ({
 
 type LayoutValue = Document['layout']
 
-/** Deep equality of two stored layouts, without building strings. */
-export function sameLayout(a: unknown, b: unknown): boolean {
-  if (a === b || (a == null && b == null)) return true
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length &&
-    keys.every(key => key in b && sameLayout((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+export type PageSetupTab = 'page' | 'type' | 'styles' | 'header' | 'numbering'
+type Snapshot = { title: string; body: string; layout: LayoutValue; direction: DocumentDirection }
+
+export interface CaretSnapshot {
+  activeBlock?: number | null
+  caretStart?: number | null
+  caretEnd?: number | null
 }
 
-export type PageSetupTab = 'page' | 'type' | 'styles' | 'header' | 'numbering'
-type Snapshot = { body: string; layout: LayoutValue; direction: DocumentDirection }
+export interface RestoreCaret extends CaretSnapshot {
+  seq: number
+}
+
 const HISTORY_LIMIT = 100
+const TYPING_COALESCE_MS = 800
 const UPGRADE_LABEL = 'Before format upgrade'
 
 /**
  * Whether two documents differ in a field the editor saves. It compares the
- * three fields directly and stops at the first difference, so a keystroke in a
+ * four fields directly and stops at the first difference, so a keystroke in a
  * long document allocates nothing.
  */
 export function documentChanged(a: Document, b: Document): boolean {
   return a.title !== b.title || a.body !== b.body
     || modelDirection(a.direction) !== modelDirection(b.direction)
     || !sameLayout(a.layout, b.layout)
+}
+
+function normalizeLayoutValue(layout: LayoutValue): Record<string, unknown> | null {
+  if (!layout || typeof layout !== 'object') return null
+  return Object.keys(layout).length ? layout : null
 }
 
 class Editor {
@@ -47,27 +58,46 @@ class Editor {
   saving = $state(false)
   locked = $state(false)
   inlinePaused = $state(false)
-  revisions = $state<Revision[]>([])
+  revisions = $state<RevisionSummary[]>([])
   revisionDocumentId: string | null = null
   /** The open Page & Styles tab, or null while the dialog is closed. */
   pageSetup = $state<PageSetupTab | null>(null)
   /** The exact page preview replaces the canvas. */
   pagesView = $state(false)
-  // Block and layout actions, so each one undoes in one step.
-  private past: { before: Snapshot; after: Snapshot }[] = []
-  private future: { before: Snapshot; after: Snapshot }[] = []
+  /** Reactive Docs undo/redo availability. */
+  canUndo = $state(false)
+  canRedo = $state(false)
+  /** Caret/block target emitted on Docs undo/redo so ThaanaEditor restores focus. */
+  lastRestore = $state.raw<RestoreCaret | null>(null)
+
+  private docHistory = new DocHistory(HISTORY_LIMIT, TYPING_COALESCE_MS)
+  private restoreSeq = 0
+  private caretReader: (() => CaretSnapshot | null) | null = null
   dirty = $derived(!!this.draft && !!this.saved && documentChanged(this.draft.document, this.saved.document))
 
   private timer: ReturnType<typeof setTimeout> | undefined
   private pending: Promise<boolean> | undefined
 
+  private isTextDocument(doc: Document | undefined = this.draft?.document): boolean {
+    if (!doc) return false
+    return doc.kind !== DocumentKind.DocumentPresentation && doc.kind !== DocumentKind.DocumentSpreadsheet
+  }
+
+  private syncUndo() {
+    this.canUndo = this.docHistory.canUndo
+    this.canRedo = this.docHistory.canRedo
+  }
+
   private load(draft: Draft | null) {
     if (draft?.document.id !== this.draft?.document.id) {
-      this.past = []
-      this.future = []
       this.pageSetup = null
       this.pagesView = false
     }
+    // Always clear Docs undo/redo stack on document switch AND on external
+    // same-document reloads (AI edits, MCP edits, or version restores).
+    this.docHistory.clear()
+    this.lastRestore = null
+    this.syncUndo()
     this.saved = draft
     this.draft = structuredClone(draft)
     this.conflict = false
@@ -99,8 +129,64 @@ class Editor {
     clearTimeout(timer)
   }
 
-  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction' | 'layout'>>) {
+  /** Registers a callback so undo/redo can snapshot the live Docs caret position. */
+  attachCaretReader(reader: () => CaretSnapshot | null) {
+    this.caretReader = reader
+    return () => { if (this.caretReader === reader) this.caretReader = null }
+  }
+
+  /**
+   * Synchronizes a version saved directly by an external view (such as
+   * SpreadsheetView) so subsequent snapshot/restore calls use the latest version.
+   */
+  syncExternalVersion(id: string, version: number) {
+    if (!Number.isFinite(version) || version <= 0) return
+    if (this.saved?.document.id === id && version > this.saved.document.version) {
+      this.saved = { ...this.saved, document: { ...this.saved.document, version } }
+    }
+    if (this.draft?.document.id === id && version > this.draft.document.version) {
+      this.draft.document.version = version
+    }
+  }
+
+  private currentDocState(caret?: CaretSnapshot | null): DocUndoState | null {
+    if (!this.draft) return null
+    const { title, body, layout, direction } = $state.snapshot(this.draft.document) as Document
+    return {
+      title,
+      body,
+      layout: normalizeLayoutValue(layout),
+      direction: modelDirection(direction),
+      activeBlock: caret?.activeBlock ?? null,
+      caretStart: caret?.caretStart ?? null,
+      caretEnd: caret?.caretEnd ?? null,
+    }
+  }
+
+  editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction' | 'layout'>>, meta?: DocEditMeta) {
     if (!this.draft || this.locked) return
+    if (this.isTextDocument() && meta?.recordHistory !== false) {
+      const liveCaret = this.caretReader?.()
+      const before = this.currentDocState({
+        activeBlock: meta?.activeBlock ?? liveCaret?.activeBlock ?? null,
+        caretStart: meta?.beforeCaretStart ?? liveCaret?.caretStart ?? null,
+        caretEnd: meta?.beforeCaretEnd ?? liveCaret?.caretEnd ?? null,
+      })
+      if (before) {
+        const after: DocUndoState = {
+          title: 'title' in patch && patch.title !== undefined ? patch.title : before.title,
+          body: 'body' in patch && patch.body !== undefined ? patch.body : before.body,
+          direction: 'direction' in patch && patch.direction !== undefined ? modelDirection(patch.direction) : before.direction,
+          layout: 'layout' in patch ? normalizeLayoutValue(patch.layout) : before.layout,
+          activeBlock: meta?.activeBlock ?? before.activeBlock ?? null,
+          caretStart: meta?.caretStart ?? before.caretStart ?? null,
+          caretEnd: meta?.caretEnd ?? before.caretEnd ?? null,
+        }
+        if (this.docHistory.record(before, after, { key: meta?.key, boundary: meta?.boundary })) {
+          this.syncUndo()
+        }
+      }
+    }
     Object.assign(this.draft.document, patch)
     this.schedule()
     if (('title' in patch || 'body' in patch) && hooks.hasAction('document:change')) {
@@ -110,21 +196,20 @@ class Editor {
 
   private current(): Snapshot | null {
     if (!this.draft) return null
-    const { body, layout, direction } = $state.snapshot(this.draft.document) as Document
-    return { body, layout: layout ?? null, direction: modelDirection(direction) }
+    const { title, body, layout, direction } = $state.snapshot(this.draft.document) as Document
+    return { title, body, layout: normalizeLayoutValue(layout), direction: modelDirection(direction) }
   }
 
-  /** A formatting, block or layout action: applied, saved and undoable. */
-  applyChange(change: Partial<Snapshot>): boolean {
+  /** A formatting, block, title, or layout action: applied, saved and undoable. */
+  applyChange(change: Partial<Snapshot>, meta?: DocEditMeta): boolean {
     const before = this.current()
     if (!before || this.locked || this.inlinePaused) return false
     const after = { ...before, ...change }
-    if (after.body === before.body && after.direction === before.direction && sameLayout(after.layout, before.layout)) return false
-    this.past.push({ before, after })
-    if (this.past.length > HISTORY_LIMIT) this.past.shift()
-    this.future = []
+    const afterLayout = normalizeLayoutValue(after.layout)
+    if (after.title === before.title && after.body === before.body
+        && after.direction === before.direction && sameLayout(afterLayout, before.layout)) return false
     // An empty map removes a stored layout; null would keep it.
-    this.editDocument({ ...after, layout: after.layout ?? {} })
+    this.editDocument({ ...after, layout: afterLayout ?? {} }, { ...meta, key: '' })
     return true
   }
 
@@ -145,27 +230,39 @@ class Editor {
     return !!found && this.patchLayout(found.layout, found.direction || undefined)
   }
 
-  /**
-   * Reverts the last block or layout action while the document still is as
-   * that action left it. False means the text field's own undo should run.
-   */
-  undoChange(): boolean {
-    return this.step(this.past, this.future, 'after', 'before')
+  /** Undoes the last Docs edit and emits caret restoration metadata. */
+  undo(): boolean {
+    return this.stepDocHistory('undo')
   }
 
-  redoChange(): boolean {
-    return this.step(this.future, this.past, 'before', 'after')
+  /** Redoes the last undone Docs edit and emits caret restoration metadata. */
+  redo(): boolean {
+    return this.stepDocHistory('redo')
   }
 
-  private step(from: { before: Snapshot; after: Snapshot }[], to: typeof from, expect: 'before' | 'after', restore: 'before' | 'after') {
-    const entry = from.at(-1)
-    const now = this.current()
-    if (!entry || !now || this.locked || this.inlinePaused) return false
-    const wanted = entry[expect]
-    if (now.body !== wanted.body || !sameLayout(now.layout ?? {}, wanted.layout ?? {})) return false
-    from.pop()
-    to.push(entry)
-    this.editDocument({ ...entry[restore], layout: entry[restore].layout ?? {} })
+  /** Backward-compatible aliases for callers of the older layout-only undo API. */
+  undoChange(): boolean { return this.undo() }
+  redoChange(): boolean { return this.redo() }
+
+  private stepDocHistory(direction: 'undo' | 'redo'): boolean {
+    if (!this.draft || this.locked || this.inlinePaused || !this.isTextDocument()) return false
+    const current = this.currentDocState(this.caretReader?.())
+    if (!current) return false
+    const target = direction === 'undo' ? this.docHistory.undo(current) : this.docHistory.redo(current)
+    if (!target) return false
+    this.lastRestore = {
+      seq: ++this.restoreSeq,
+      activeBlock: target.activeBlock ?? null,
+      caretStart: target.caretStart ?? null,
+      caretEnd: target.caretEnd ?? null,
+    }
+    this.editDocument({
+      title: target.title,
+      body: target.body,
+      direction: target.direction,
+      layout: target.layout ?? {},
+    }, { recordHistory: false })
+    this.syncUndo()
     return true
   }
 
@@ -358,7 +455,7 @@ class Editor {
     const id = this.draft?.document.id
     if (!id) return
     this.revisionDocumentId = id
-    const revisions = await writing.ListRevisions(id)
+    const revisions = await writing.ListRevisionSummaries(id)
     if (this.draft?.document.id === id) this.revisions = revisions ?? []
   }
 

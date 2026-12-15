@@ -591,6 +591,13 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 	}
 	s.chats.changed(child, "created", "")
 	run.ThreadID = child.ID
+	run.ParentThreadID = parent.ID
+	run.ParentRunID = caller.RunID
+	if cleaned.Title != "" {
+		run.PromptSummary = summarizePrompt(cleaned.Title)
+	} else if run.PromptSummary == "" {
+		run.PromptSummary = summarizePrompt(cleaned.Text)
+	}
 	runID, err := s.runner.Start(run)
 	if err != nil {
 		message, _ := chat.Clip(err.Error(), chat.MaxSummaryBytes)

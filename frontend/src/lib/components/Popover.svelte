@@ -3,12 +3,13 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', onclose, trigger, children }: {
+  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', onopen, onclose, trigger, children }: {
     label: string
     title?: string
     triggerClass?: string
     disabled?: boolean
     width?: string
+    onopen?: () => void
     onclose?: () => void
     trigger: Snippet
     children: Snippet<[close: () => void]>
@@ -18,6 +19,12 @@
   let anchor: HTMLButtonElement
   let surface = $state<HTMLDivElement>()
   let open = $state(false)
+
+  export function openPopover() {
+    if (disabled || open) return
+    open = true
+    onopen?.()
+  }
 
   function close(restoreFocus = true) {
     if (!open) return
@@ -104,7 +111,7 @@
 
 <button bind:this={anchor} type="button" class={triggerClass} {disabled} {title} aria-label={label}
   aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-  onclick={() => { if (open) close(); else open = true }}>
+  onclick={() => { if (open) close(); else { open = true; onopen?.() } }}>
   {@render trigger()}
 </button>
 {#if open}

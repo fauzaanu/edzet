@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, History, Image as ImageIcon, MessageSquarePlus, Paperclip, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
+  import { onWorkspaceChanged } from '../api/workspace'
+  import { writing } from '../api/writing'
   import { groupByParentRun } from '../chat/subagentState'
+  import { indexRunCheckpoints, type RunCheckpoint } from '../history/timeline'
+  import { historyPreview } from '../stores/historyPreview.svelte'
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
   import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
@@ -27,6 +31,7 @@
   import SubagentToggle from './SubagentToggle.svelte'
   import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
+  import { voice } from '../voice/voiceController.svelte'
 
   type ContextChip = { id: number; label: string; text: string }
 
@@ -125,6 +130,8 @@
   const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
   const busy = $derived(!!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
+  const hasVoice = $derived(plugins.voiceProviders.length > 0)
+  const chatVoiceActive = $derived(voice.active && voice.activeTargetKind === 'chat')
 
   // Plugin chat commands: `/token args` at the start of the message.
   let suggestion = $state(0)
@@ -169,7 +176,82 @@
     return () => clearInterval(timer)
   })
 
-  onMount(() => chatThreads.connect())
+  const activeDocId = $derived(studio.document?.id ?? '')
+  const assistantRunIds = $derived([
+    ...new Set(entries.filter(entry => entry.role === 'assistant' && entry.runId).map(entry => entry.runId!)),
+  ])
+  let runCheckpoints = $state.raw<Map<string, RunCheckpoint>>(new Map())
+  let checkpointRefresh = $state(0)
+  let checkpointSeq = 0
+  let revertingRunId = $state('')
+  let checkpointError = $state('')
+
+  onMount(() => {
+    const disconnectThreads = chatThreads.connect()
+    const disconnectWorkspace = onWorkspaceChanged(change => {
+      if (activeDocId && change.documentIds?.includes(activeDocId)) {
+        checkpointRefresh++
+      }
+    })
+    return () => {
+      disconnectWorkspace()
+      disconnectThreads()
+    }
+  })
+
+  $effect(() => {
+    const docId = activeDocId
+    const ids = assistantRunIds
+    const live = runId
+    const bump = checkpointRefresh
+    void [live, bump]
+    if (!docId || !ids.length) {
+      untrack(() => {
+        if (runCheckpoints.size) runCheckpoints = new Map()
+      })
+      return
+    }
+    const seq = ++checkpointSeq
+    void writing.ListRunRevisions(docId, ids).then(list => {
+      if (seq !== checkpointSeq) return
+      runCheckpoints = indexRunCheckpoints(list ?? [])
+    }).catch(() => {
+      // Keep existing checkpoints if transient lookup fails.
+    })
+  })
+
+  function openTurnDiff(message: ChatEntry, checkpoint: RunCheckpoint) {
+    historyPreview.openTurn({
+      documentId: checkpoint.documentId,
+      fromRevisionId: checkpoint.before.id,
+      toRevisionId: checkpoint.after?.id ?? '',
+      runId: checkpoint.runId,
+      harness: checkpoint.harness ?? message.harness,
+      model: checkpoint.model ?? message.model,
+      summary: checkpoint.summary,
+      tools: checkpoint.tools,
+      createdAt: checkpoint.after?.createdAt ?? checkpoint.before.createdAt,
+      subagentCount: checkpoint.subagentCount,
+    }, 'changes')
+  }
+
+  async function revertTurn(checkpoint: RunCheckpoint) {
+    if (revertingRunId || editor.locked || studio.switching) return
+    revertingRunId = checkpoint.runId
+    checkpointError = ''
+    try {
+      const ok = await editor.restore(checkpoint.before.id)
+      if (ok) {
+        checkpointRefresh++
+      } else {
+        checkpointError = editor.error || 'Could not revert document changes.'
+      }
+    } catch (cause) {
+      checkpointError = errorMessage(cause)
+    } finally {
+      revertingRunId = ''
+    }
+  }
 
   $effect(() => {
     const currentKey = key
@@ -723,8 +805,8 @@
           {#if shownRun.connectionError || shownRun.error}<p role="alert" class="error" dir="auto">{shownRun.connectionError || shownRun.error}</p>{/if}
         </article>
       {/if}
-      {#if scopeState?.error || threadMessages?.error}
-        <p role="alert" class="error" dir="auto">{scopeState?.error || threadMessages?.error}</p>
+      {#if scopeState?.error || threadMessages?.error || checkpointError}
+        <p role="alert" class="error" dir="auto">{scopeState?.error || threadMessages?.error || checkpointError}</p>
       {/if}
     </div>
   </div>
@@ -809,15 +891,38 @@
             {/if}
           {/if}
         </div>
-        {#if run}
-          <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
-            onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
-        {:else}
-          <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-            disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
-            <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
-          </button>
-        {/if}
+        <div class="composer-end">
+          {#if hasVoice}
+            <button
+              class="ghost sm icon voice-btn"
+              class:listening={chatVoiceActive && voice.phase === 'listening'}
+              type="button"
+              aria-label={chatVoiceActive ? 'Stop dictation' : 'Dictate chat message'}
+              aria-pressed={chatVoiceActive && voice.phase === 'listening'}
+              title={chatVoiceActive ? 'Stop dictation' : 'Dictate message'}
+              disabled={!chatVoiceActive && (conversation.pending || !!runId || voice.active)}
+              onpointerdown={e => e.preventDefault()}
+              onclick={() => void voice.toggle({ kind: 'chat', element: prompt ?? null, canInsert: () => !!conversation && !conversation.pending && !runId })}
+            >
+              {#if chatVoiceActive && voice.phase === 'listening'}
+                <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+              {:else if chatVoiceActive && (voice.phase === 'preparing' || voice.phase === 'transcribing')}
+                <LoaderCircle size={15} strokeWidth={1.9} class="voice-spin" aria-hidden="true" />
+              {:else}
+                <Mic size={15} strokeWidth={1.9} aria-hidden="true" />
+              {/if}
+            </button>
+          {/if}
+          {#if run}
+            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
+              onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
+          {:else}
+            <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
+              disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
+              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          {/if}
+        </div>
       </div>
     </form>
   {/if}
@@ -857,12 +962,24 @@
 {/snippet}
 
 {#snippet messageActions(message: ChatEntry)}
-  {@const actions = plugins.messageActions.filter(action => {
+  {@const actions = message.text ? plugins.messageActions.filter(action => {
     // A message action's `when` reads the message, not the app visibility context.
     try { return !action.when || action.when({ role: message.role, text: message.text }) } catch { return false }
-  })}
-  {#if actions.length && message.text}
+  }) : []}
+  {@const checkpoint = message.role === 'assistant' && message.runId ? runCheckpoints.get(message.runId) : undefined}
+  {#if actions.length || checkpoint}
     <div class="message-actions" lang="en" dir="ltr">
+      {#if checkpoint}
+        <button type="button" class="ghost sm checkpoint-chip" title="Inspect changes made in this turn"
+          onclick={() => openTurnDiff(message, checkpoint)}>
+          <GitCompareArrows size={12} strokeWidth={1.85} aria-hidden="true" />View changes
+        </button>
+        <button type="button" class="ghost sm checkpoint-chip" title="Revert document to before this turn"
+          disabled={!!revertingRunId || editor.locked || studio.switching}
+          onclick={() => void revertTurn(checkpoint)}>
+          <RotateCcw size={12} strokeWidth={1.85} aria-hidden="true" />{revertingRunId === checkpoint.runId ? 'Reverting…' : 'Revert'}
+        </button>
+      {/if}
       {#each actions as action (action.key)}
         {@const Glyph = resolvePluginIcon(action.icon)}
         <button type="button" class="ghost sm" title={action.label}
@@ -889,9 +1006,22 @@
   .suggestion[aria-selected='true'] { background: var(--selection); }
   .suggestion .token { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; }
   .suggestion .hint { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-  .message-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-block-start: 4px; }
+  .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-start: 4px; }
   .message.user .message-actions { justify-content: flex-end; }
   .message-actions button { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
+  .checkpoint-chip {
+    min-block-size: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .checkpoint-chip:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--ink);
+  }
   .bottom-chat {
     --column: 720px;
     position: relative;
@@ -1147,6 +1277,15 @@
   .attach:hover:not(:disabled) { color: var(--ink); }
   .options-trigger { flex: none; color: var(--muted); }
   .options-trigger:hover:not(:disabled) { color: var(--ink); }
+  .composer-end { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+  .voice-btn { flex: none; color: var(--muted); }
+  .voice-btn:hover:not(:disabled) { color: var(--ink); }
+  .voice-btn.listening { background: var(--selection); color: var(--accent); }
+  .voice-btn :global(.voice-spin) { animation: chat-voice-spin 900ms linear infinite; }
+  @keyframes chat-voice-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .voice-btn :global(.voice-spin) { animation: none; }
+  }
   .send {
     flex: none;
     align-self: flex-end;

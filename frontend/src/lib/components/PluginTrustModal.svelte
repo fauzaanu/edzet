@@ -2,7 +2,7 @@
   // The consent step before a third-party plugin is installed, added or
   // enabled: what it can do once it runs, and what Edzet never lets it do.
   import { Ban, Check, ShieldAlert } from '@lucide/svelte'
-  import { AI_PROVIDER_TRUST } from '../plugins/permissions'
+  import { AI_PROVIDER_TRUST, VOICE_PROVIDER_TRUST } from '../plugins/permissions'
   import Modal from './Modal.svelte'
 
   export type TrustAction = 'install' | 'add' | 'enable'
@@ -35,6 +35,7 @@
       : 'Make outbound web requests, if it later declares the network permission.',
     'Add its own tabs, panels, views and settings to Edzet.',
     ...(permissions.includes('ai:provider') ? [AI_PROVIDER_TRUST] : []),
+    ...(permissions.includes('voice:provider') ? [VOICE_PROVIDER_TRUST] : []),
   ])
   const blocked = [
     'Files on your computer outside the open vault and its own plugin folder.',

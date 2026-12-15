@@ -49,9 +49,12 @@ type Request struct {
 	// ThreadID is the chat thread of the run. Delegation gives a chat run the
 	// sub-agent tools, and Depth is 1 for a sub-agent run, which never has
 	// them. Inline and image runs leave all three unset.
-	ThreadID     string
-	Delegation   bool
-	Depth        int
+	ThreadID       string
+	ParentThreadID string
+	ParentRunID    string
+	PromptSummary  string
+	Delegation     bool
+	Depth          int
 	ReviewTarget any
 	SaveImage    generatedImageWriter
 	// ImageStore saves each image a Codex app-server turn generates.

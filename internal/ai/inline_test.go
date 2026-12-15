@@ -124,8 +124,10 @@ finished:
 		t.Fatalf("stale apply should conflict: %v", err)
 	}
 	history, err := w.ListRevisions(ctx, d.ID)
-	if err != nil || len(history) != 1 || history[0].Snapshot.Body != source || history[0].Source != model.RevisionAI {
-		t.Fatalf("pre-apply snapshot missing or duplicated: %v", err)
+	if err != nil || len(history) != 2 ||
+		history[0].Kind != model.RevisionKindAIBefore || history[0].Snapshot.Body != source || history[0].Source != model.RevisionAI || history[0].RunID != runID ||
+		history[1].Kind != model.RevisionKindAIAfter || history[1].Snapshot.Body != expected || history[1].Source != model.RevisionAI || history[1].RunID != runID {
+		t.Fatalf("inline AI snapshots missing or malformed: %+v (%v)", history, err)
 	}
 	request.Target.Version = result.Version
 	request.Target.Selection = &app.InlineSelection{Start: 1, End: 2, Text: ""}

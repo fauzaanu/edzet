@@ -3,7 +3,7 @@
 
 export const CANONICAL_PERMISSIONS = [
   'editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',
-  'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network', 'ai:provider',
+  'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network', 'ai:provider', 'voice:provider',
 ] as const
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
@@ -34,6 +34,8 @@ const grants: Record<string, string[]> = {
     'ai.registerMessageAction'],
   // Receives the prompts, rules and attachments of runs the writer starts with it.
   'ai:provider': ['ai.registerProvider'],
+  // Receives microphone audio only during an explicit dictation session while selected.
+  'voice:provider': ['voice.registerProvider'],
   'ui:css': ['ui.injectCSS'],
   'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
     'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
@@ -81,3 +83,7 @@ export function permissionError(pluginId: string, permission: PluginPermission, 
 /** The trust dialog's line for a plugin that declares "ai:provider". */
 export const AI_PROVIDER_TRUST = 'Acts as an AI provider. Receives your chat and inline prompts, the open folder’s rules, '
   + 'attachments you send, and can use Edzet’s tools only inside runs you start.'
+
+/** The trust dialog's line for a plugin that declares "voice:provider". */
+export const VOICE_PROVIDER_TRUST =
+  'Acts as a voice input provider. Receives microphone audio only while you are actively dictating with it selected.'

@@ -31,6 +31,9 @@ import {
   maxProvidersPerPlugin, PROVIDER_CALL_EVENT, PROVIDER_CANCEL_EVENT, ProviderCalls, registeredProvider,
   type ProviderCallEvent, type RegisteredProvider,
 } from './providerBridge'
+import {
+  maxVoiceProvidersPerPlugin, registeredVoiceProvider, type RegisteredVoiceProvider,
+} from './voiceBridge'
 import { notifyProvidersSynced } from '../ai/providers'
 import { Events } from '@wailsio/runtime'
 import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
@@ -45,7 +48,7 @@ import type {
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
   QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
-  SettingsTabContext, SettingsTabDefinition, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
+  SettingsTabContext, SettingsTabDefinition, VoiceProviderDefinition, VoiceState, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
 } from './types'
 
 export type PluginState = 'loading' | 'active' | 'failed'
@@ -687,6 +690,30 @@ class PluginRuntime {
 
   /** AI providers the loaded plugins registered, in registration order. */
   aiProviders = $state.raw<RegisteredProvider[]>([])
+  /** Voice input providers the loaded plugins registered, in registration order. */
+  voiceProviders = $state.raw<RegisteredVoiceProvider[]>([])
+  private voiceHost: {
+    getState: () => VoiceState
+    abortPlugin: (pluginId: string, reason?: string) => void
+    abortProvider: (providerKey: string, reason?: string) => void
+  } = {
+    getState: () => ({ active: false, phase: 'idle', providerKey: null }),
+    abortPlugin: () => {},
+    abortProvider: () => {},
+  }
+
+  /** Connects the host voice dictation controller without creating circular imports. */
+  attachVoiceHost(host: {
+    getState: () => VoiceState
+    abortPlugin: (pluginId: string, reason?: string) => void
+    abortProvider?: (providerKey: string, reason?: string) => void
+  }) {
+    this.voiceHost = {
+      getState: host.getState,
+      abortPlugin: host.abortPlugin,
+      abortProvider: host.abortProvider ?? (() => {}),
+    }
+  }
   toasts = $state.raw<PluginToast[]>([])
   commands = $state.raw<CommandEntry[]>([])
   documentViews = $state.raw<DocumentViewEntry[]>([])
@@ -1203,6 +1230,9 @@ class PluginRuntime {
       this.aiProviders = this.aiProviders.filter(provider => provider.pluginId !== id)
       this.providersChanged()
     }
+    // Any active dictation session using a plugin that stops aborts and releases the mic immediately.
+    this.voiceHost.abortPlugin(id, 'The plugin was turned off.')
+    this.voiceProviders = others(this.voiceProviders)
     this.toasts = this.toasts.filter(toast => toast.pluginId !== id)
     for (const key of [...this.reported]) if (key.startsWith(id + ' ')) this.reported.delete(key)
   }
@@ -1306,6 +1336,7 @@ class PluginRuntime {
       foldProviders: own(this.foldProviders), inlineWidgets: own(this.inlineWidgets), keymaps: own(this.keymaps),
       publishers: own(this.publishers), documentKinds: own(this.documentKinds),
       workspaceTabs: own(this.workspaceTabs), settingsTabs: own(this.settingsTabs),
+      voiceProviders: own(this.voiceProviders),
     }
   }
 
@@ -2923,6 +2954,27 @@ class PluginRuntime {
             key: key('message', requireId(action?.id, 'A message action')), pluginId: id,
             label: requireLabel(action.label, 'A message action label'), icon: optionalText(action.icon, 40),
             when: optional(action.when, 'when'), run: requireFunction(action.run, 'run') }),
+      },
+      voice: {
+        registerProvider: (definition: VoiceProviderDefinition) => {
+          const entry = registeredVoiceProvider(id, definition, sanitizePluginHTML)
+          if (this.voiceProviders.some(item => item.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          if (this.voiceProviders.filter(item => item.pluginId === id).length >= maxVoiceProvidersPerPlugin) {
+            throw new Error('A plugin can register at most ' + maxVoiceProvidersPerPlugin + ' voice providers.')
+          }
+          this.voiceProviders = [...this.voiceProviders, entry]
+          return this.track(instance, () => {
+            this.voiceHost.abortProvider(
+              entry.key,
+              instance.active ? 'The voice provider was unregistered.' : 'The plugin was turned off.',
+            )
+            this.voiceProviders = this.voiceProviders.filter(item => item !== entry)
+          })
+        },
+        getState: (): VoiceState => {
+          const current = this.voiceHost.getState()
+          return { active: !!current.active, phase: current.phase, providerKey: current.providerKey ?? null }
+        },
       },
       io: {
         registerImporter: (importer: ImporterDefinition) => {

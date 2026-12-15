@@ -483,6 +483,10 @@ func runDesktop() error {
 		MinWidth:  640,
 		MinHeight: 480,
 		URL:       "/",
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionClipboardRead: application.PermissionAllow,
+			application.PermissionMicrophone:    application.PermissionAllow,
+		},
 	}
 	// edzet:// links from the operating system. Only a sign-in that is waiting
 	// for its callback accepts one; anything else is dropped.

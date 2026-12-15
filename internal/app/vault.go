@@ -148,7 +148,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
 			return err
 		}
-		if err := resyncVault(ctx, tx, disk, project.ID, &event, nil, nil); err != nil {
+		if err := w.resyncVault(ctx, tx, disk, project.ID, &event, nil, nil); err != nil {
 			return err
 		}
 		recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
@@ -384,7 +384,7 @@ func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (Workspa
 	}
 	w.vaultSyncs++
 	err = w.store.Atomic(ctx, func(tx *store.Store) error {
-		return resyncVault(ctx, tx, disk, w.activeProject, &event, pending, scanned)
+		return w.resyncVault(ctx, tx, disk, w.activeProject, &event, pending, scanned)
 	})
 	if err != nil {
 		w.snapshot = nil
@@ -436,7 +436,15 @@ func vaultFailure(err error) error {
 // resyncVault applies a scan of the folder to the database. scanned is the
 // scan made before the transaction opened; nil scans the folder here, reading
 // every file.
-func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet, pending map[string]bool, scanned []scannedEntry) error {
+func (w *Workspace) resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, event *changeSet, pending map[string]bool, scanned []scannedEntry) (resErr error) {
+	var rollbacks []func()
+	defer func() {
+		if resErr != nil {
+			for i := len(rollbacks) - 1; i >= 0; i-- {
+				rollbacks[i]()
+			}
+		}
+	}()
 	if scanned == nil {
 		entries, err := disk.Scan()
 		if err != nil {
@@ -547,6 +555,17 @@ func resyncVault(ctx context.Context, tx *store.Store, disk *vault.Disk, project
 				return fmt.Errorf("%s: invalid writing details: %w", item.Path, err)
 			} else if found {
 				snapshot = &model.DocumentSnapshot{Letter: details.Letter, Outline: details.Outline, Sections: details.Sections}
+			}
+			if old.ID != "" && old.Hash != item.Hash {
+				if existing, getErr := tx.GetDocument(ctx, old.ID); getErr == nil {
+					rb, snapErr := w.ensureExternalVaultBefore(ctx, tx, event, project, existing, row)
+					if snapErr != nil {
+						return snapErr
+					}
+					if rb != nil {
+						rollbacks = append(rollbacks, rb)
+					}
+				}
 			}
 			document, err := tx.ImportVaultDocument(ctx, row, preferred, snapshot)
 			if err != nil {
