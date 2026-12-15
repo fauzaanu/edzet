@@ -28,6 +28,7 @@ export declare const CANONICAL_PERMISSIONS: readonly [
   'storage',
   'network',
   'ai:provider',
+  'voice:provider',
 ]
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]

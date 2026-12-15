@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"edzet/frontend"
@@ -55,6 +56,7 @@ func init() {
 	application.RegisterEvent[dhivehi.ProgressEvent](dhivehi.ProgressEventName)
 	application.RegisterEvent[chat.Changed](chat.ChangedEvent)
 	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
+	application.RegisterEvent[desktop.MailMergeProgress](desktop.MailMergeProgressEvent)
 }
 
 // providerHost lets the AI runner call the plugin providers in the webview.
@@ -289,8 +291,41 @@ func runDesktop() error {
 		return desktopApp.Dialog.SaveFile().SetFilename(filename).AddFilter(format.Extension, "*"+format.Extension).
 			CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 	}
+	chooseDir := func(title string) (string, error) {
+		d := desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
+			CanCreateDirectories(true).AttachToWindow(window)
+		if title != "" {
+			d.SetTitle(title)
+		}
+		return d.PromptForSingleSelection()
+	}
+	openDataFile := func(title string, exts []string) (string, error) {
+		d := desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+			AttachToWindow(window)
+		if title != "" {
+			d.SetTitle(title)
+		}
+		if len(exts) > 0 {
+			patterns := make([]string, 0, len(exts))
+			for _, ext := range exts {
+				ext = strings.TrimPrefix(strings.TrimSpace(ext), ".")
+				if ext != "" {
+					patterns = append(patterns, "*."+ext)
+				}
+			}
+			if len(patterns) > 0 {
+				d.AddFilter("Data files", strings.Join(patterns, ";"))
+			}
+		}
+		return d.PromptForSingleSelection()
+	}
 	exportService := desktop.NewExportService(coreGate, exports, saveExport)
 	desktop.AttachExportWorkspace(exportService, domain)
+	desktop.AttachExportMailMerge(exportService, chooseDir, openDataFile, func(progress desktop.MailMergeProgress) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(desktop.MailMergeProgressEvent, progress)
+		}
+	})
 	presentationService := desktop.NewPresentationService(coreGate, exports, saveExport, exportService)
 	desktop.AttachPresentationDeps(presentationService, domain, pluginManager)
 	options := application.Options{
@@ -356,6 +391,10 @@ func runDesktop() error {
 		MinWidth:  640,
 		MinHeight: 480,
 		URL:       "/",
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionClipboardRead: application.PermissionAllow,
+			application.PermissionMicrophone:    application.PermissionAllow,
+		},
 	}
 	// edzet:// links from the operating system. Only a sign-in that is waiting
 	// for its callback accepts one; anything else is dropped.

@@ -140,6 +140,7 @@ export const Warn = {
   TableLimit: 'table_limit',
   UnknownLayoutKey: 'unknown_layout_key',
   Misplaced: 'misplaced_container',
+  UnresolvedMerge: 'unresolved_merge_field',
 } as const
 
 export function warningText(w: Warning): string {

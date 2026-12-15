@@ -214,10 +214,11 @@ test('registration validates its arguments', () => {
 })
 
 test('Edzet hooks are listed, unknown names warn and still work between plugins', async () => {
-  assert.equal(KNOWN_HOOKS.size, 40)
+  assert.equal(KNOWN_HOOKS.size, 44)
   assert.ok(KNOWN_HOOKS.has('html:head'))
   assert.ok(KNOWN_HOOKS.has('ai:reviewWarnings'))
   assert.ok(KNOWN_HOOKS.has('slide:change') && KNOWN_HOOKS.has('sheet:change'))
+  assert.ok(KNOWN_HOOKS.has('voice:start') && KNOWN_HOOKS.has('voice:stop') && KNOWN_HOOKS.has('voice:beforeInsert') && KNOWN_HOOKS.has('voice:transcript'))
   const warned = []
   setUnknownHookSink(info => warned.push(info.hook))
   const { hooks } = tracked()

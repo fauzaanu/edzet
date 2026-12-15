@@ -37,6 +37,8 @@ export const KNOWN_HOOKS: ReadonlySet<string> = new Set([
   'vault:change', 'mode:change',
   // Fired by the Slides and Sheets bridges for the open presentation or spreadsheet.
   'slide:change', 'sheet:change',
+  // Fired by Edzet's host voice dictation controller.
+  'voice:start', 'voice:stop', 'voice:beforeInsert', 'voice:transcript',
 ])
 
 /** One typed change of the open vault, as Go reports it in workspace:changed. */

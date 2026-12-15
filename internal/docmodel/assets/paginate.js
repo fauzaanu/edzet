@@ -218,11 +218,16 @@
       this.section = this.sectionConfig(null);
     }
 
-    sectionConfig(el) {
+    sectionConfig(el, parent) {
       const base = this.cfg;
       if (!el) return Object.assign({}, base, { columnsStyle: base.columns });
       const attr = (k) => el.getAttribute('data-ez-' + k);
       const out = Object.assign({}, base);
+      if (parent) {
+        if (parent.headerName) out.headerName = parent.headerName;
+        if (parent.footerName) out.footerName = parent.footerName;
+        if (typeof parent.watermarkText === 'string') out.watermarkText = parent.watermarkText;
+      }
       if (attr('size') && SIZES[attr('size')]) {
         out.width = length(SIZES[attr('size')][0]);
         out.height = length(SIZES[attr('size')][1]);
@@ -239,6 +244,7 @@
       if (attr('verticalalign')) out.verticalAlign = attr('verticalalign');
       if (attr('header')) out.headerName = attr('header');
       if (attr('footer')) out.footerName = attr('footer');
+      if (el.hasAttribute('data-ez-watermark')) out.watermarkText = attr('watermark') || '';
       out.break = attr('break') || 'page';
       return out;
     }
@@ -571,19 +577,25 @@
     flatten(doc) {
       // Top-level flow items, with sections unwrapped into section markers.
       const items = [];
-      const walk = (parent) => {
-        for (const child of Array.from(parent.childNodes)) {
+      const walk = (parent, parentSection) => {
+        const children = Array.from(parent.childNodes);
+        for (let idx = 0; idx < children.length; idx++) {
+          const child = children[idx];
           if (child.nodeType === 3 && !child.data.trim()) continue;
           if (child.nodeType === 1 && child.matches('header.ez-header, footer.ez-footer')) { child.remove(); continue; }
           if (child.nodeType === 1 && child.matches('section.ez-section')) {
-            items.push({ section: child });
-            walk(child);
+            items.push({ section: child, parentSection });
+            walk(child, child);
+            if (parentSection) {
+              const hasMore = children.slice(idx + 1).some((n) => n.nodeType === 1 || (n.nodeType === 3 && n.data.trim()));
+              if (hasMore) items.push({ section: parentSection, restore: true });
+            }
             continue;
           }
           items.push({ node: child });
         }
       };
-      walk(doc);
+      walk(doc, null);
       return items;
     }
 
@@ -597,7 +609,9 @@
       while (i < queue.length) {
         const item = queue[i];
         if (item.section) {
-          const next = this.sectionConfig(item.section);
+          const parentCfg = item.parentSection ? this.sectionConfig(item.parentSection, null) : null;
+          const next = this.sectionConfig(item.section, parentCfg);
+          if (item.restore) delete next.restart;
           this.sectionIndex++;
           const geometry = next.width !== this.section.width || next.height !== this.section.height ||
             next.columns !== this.section.columns || JSON.stringify(next.margin) !== JSON.stringify(this.section.margin);
@@ -608,6 +622,7 @@
               if (!this.newPage()) return;
             }
           }
+          if (item.restore) this.page.restored = true;
           if (next.restart) this.page.restart = next.restart;
           i++;
           continue;
@@ -715,11 +730,23 @@
       const total = this.pages.length;
       this.pages.forEach((page, idx) => {
         const num = nums[idx];
-        const first = idx === 0 || page.sectionIndex !== this.pages[idx - 1].sectionIndex;
+        const first = !page.restored && (idx === 0 || page.sectionIndex !== this.pages[idx - 1].sectionIndex);
         const even = num.n % 2 === 0;
         const variant = first && this.cfg.differentFirst ? 'first' : even && this.cfg.evenOdd ? 'even' : 'default';
         for (const kind of ['header', 'footer']) {
-          const band = this.cfg.bands[kind + ':' + variant] || this.cfg.bands[kind + ':default'] || null;
+          const secName = kind === 'header' ? page.section.headerName : page.section.footerName;
+          let band = null;
+          if (secName === 'none') {
+            band = null;
+          } else if (secName && secName !== 'default') {
+            band = (variant !== 'default' && this.cfg.bands[kind + ':' + secName + '_' + variant])
+              || this.cfg.bands[kind + ':' + secName]
+              || (variant !== 'default' && this.cfg.bands[kind + ':' + variant])
+              || this.cfg.bands[kind + ':default']
+              || null;
+          } else {
+            band = this.cfg.bands[kind + ':' + variant] || this.cfg.bands[kind + ':default'] || null;
+          }
           if (!band || (band.getAttribute && band.getAttribute('data-ez-none') === 'true')) continue;
           const el = (band.content ? band.content.firstElementChild || band.content : band).cloneNode(true);
           const wrap = this.doc.createElement('div');
@@ -763,7 +790,11 @@
     }
 
     watermark(page) {
-      const wm = this.cfg.watermark;
+      const baseWm = this.cfg.watermark;
+      const hasOverride = page.section && typeof page.section.watermarkText === 'string';
+      const wm = hasOverride
+        ? Object.assign({}, baseWm || {}, { text: page.section.watermarkText })
+        : baseWm;
       if (!wm || (!wm.text && !wm.image)) return;
       const el = this.doc.createElement('div');
       el.className = 'ez-watermark';

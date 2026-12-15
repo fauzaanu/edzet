@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -31,6 +31,7 @@
   import SubagentToggle from './SubagentToggle.svelte'
   import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
+  import { voice } from '../voice/voiceController.svelte'
 
   type ContextChip = { id: number; label: string; text: string }
 
@@ -129,6 +130,8 @@
   const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
   const busy = $derived(!!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
+  const hasVoice = $derived(plugins.voiceProviders.length > 0)
+  const chatVoiceActive = $derived(voice.active && voice.activeTargetKind === 'chat')
 
   // Plugin chat commands: `/token args` at the start of the message.
   let suggestion = $state(0)
@@ -888,15 +891,38 @@
             {/if}
           {/if}
         </div>
-        {#if run}
-          <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
-            onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
-        {:else}
-          <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-            disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
-            <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
-          </button>
-        {/if}
+        <div class="composer-end">
+          {#if hasVoice}
+            <button
+              class="ghost sm icon voice-btn"
+              class:listening={chatVoiceActive && voice.phase === 'listening'}
+              type="button"
+              aria-label={chatVoiceActive ? 'Stop dictation' : 'Dictate chat message'}
+              aria-pressed={chatVoiceActive && voice.phase === 'listening'}
+              title={chatVoiceActive ? 'Stop dictation' : 'Dictate message'}
+              disabled={!chatVoiceActive && (conversation.pending || !!runId || voice.active)}
+              onpointerdown={e => e.preventDefault()}
+              onclick={() => void voice.toggle({ kind: 'chat', element: prompt ?? null, canInsert: () => !!conversation && !conversation.pending && !runId })}
+            >
+              {#if chatVoiceActive && voice.phase === 'listening'}
+                <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+              {:else if chatVoiceActive && (voice.phase === 'preparing' || voice.phase === 'transcribing')}
+                <LoaderCircle size={15} strokeWidth={1.9} class="voice-spin" aria-hidden="true" />
+              {:else}
+                <Mic size={15} strokeWidth={1.9} aria-hidden="true" />
+              {/if}
+            </button>
+          {/if}
+          {#if run}
+            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
+              onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
+          {:else}
+            <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
+              disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
+              <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          {/if}
+        </div>
       </div>
     </form>
   {/if}
@@ -1251,6 +1277,15 @@
   .attach:hover:not(:disabled) { color: var(--ink); }
   .options-trigger { flex: none; color: var(--muted); }
   .options-trigger:hover:not(:disabled) { color: var(--ink); }
+  .composer-end { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+  .voice-btn { flex: none; color: var(--muted); }
+  .voice-btn:hover:not(:disabled) { color: var(--ink); }
+  .voice-btn.listening { background: var(--selection); color: var(--accent); }
+  .voice-btn :global(.voice-spin) { animation: chat-voice-spin 900ms linear infinite; }
+  @keyframes chat-voice-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .voice-btn :global(.voice-spin) { animation: none; }
+  }
   .send {
     flex: none;
     align-self: flex-end;

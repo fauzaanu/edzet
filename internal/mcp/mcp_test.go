@@ -177,9 +177,9 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 	actual := catalog(t, httpSession)
 	const expected = `get_mcp_context get_workspace list_projects list_open_folders get_project update_project
  list_folders get_folder create_folder update_folder move_folder reorder_folders delete_folder
- list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document get_document_meta set_document_meta list_document_kinds
+ list_documents search_documents get_document create_document duplicate_document import_document update_document move_document reorder_documents delete_document get_document_meta set_document_meta list_document_kinds convert_to_merge_fields
  list_templates get_template create_template update_template delete_template apply_template
- list_revisions get_revision create_snapshot restore_revision export_document
+ list_revisions get_revision create_snapshot restore_revision export_document inspect_merge_fields configure_merge export_mail_merge
  get_document_design update_document_design
  update_document_layout edit_document_blocks get_document_blocks get_document_report get_document_syntax list_fonts
  list_chat_threads read_chat_thread
@@ -509,13 +509,13 @@ func TestPluginTools(t *testing.T) {
 	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
 	var listed page[plugins.Plugin]
-	// A new registry holds only the built-in plugins: HTML Design, OpenRouter and
-	// the skill plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 13 {
+	// A new registry holds only the built-in plugins: HTML Design, OpenRouter,
+	// OpenRouter Voice, Whisper Voice and the skill plugins start enabled, the other starters disabled.
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 15 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
-		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.HTMLDesign || item.ID == "openrouter" || item.ID == "slide-design" || plugins.SkillOwner(item.ID) == item.ID) {
+		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.HTMLDesign || item.ID == "openrouter" || item.ID == "openrouter-voice" || item.ID == "slide-design" || item.ID == "whisper-voice" || plugins.SkillOwner(item.ID) == item.ID) {
 			t.Fatalf("built-in plugin: %+v", item)
 		}
 	}
@@ -530,8 +530,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 14 ||
-		listed.Items[13].ID != "word-count" || listed.Items[13].Source != plugins.SourceLocal || !listed.Items[13].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 16 ||
+		listed.Items[15].ID != "word-count" || listed.Items[15].Source != plugins.SourceLocal || !listed.Items[15].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

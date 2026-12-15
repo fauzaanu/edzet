@@ -15,6 +15,7 @@ export declare const CANONICAL_PERMISSIONS: readonly [
   'storage',
   'network',
   'ai:provider',
+  'voice:provider',
 ]
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
@@ -985,6 +986,149 @@ export interface AIProviderDefinition {
   generateImage?(request: AIProviderRunRequest, ctx: AIProviderRunContext): Promise<AIProviderImageResult>
 }
 
+export interface VoiceProviderModel {
+  /** Model identifier sent back in options.model (up to 200 chars). */
+  id: string
+  label: string
+  description?: string
+  /** Optional storage/download hint for local models (e.g. "~58 MB"). */
+  sizeLabel?: string
+  /** Whether a local model is already downloaded (omit for remote models). */
+  installed?: boolean
+  /** ISO-639-1 language codes supported, or omit if arbitrary/multilingual. */
+  languages?: string[]
+}
+
+export interface VoiceProviderStatus {
+  /** True when the provider can transcribe right now. */
+  ready: boolean
+  /** Concise status line (up to 160 chars), e.g. "Model download needed (~58 MB)" or "Add an API key". */
+  message?: string
+  /** True when setup (download or credentials) is needed before first dictation. */
+  needsSetup?: boolean
+}
+
+export interface VoiceAudioInput {
+  /** Mono 16 kHz PCM samples in [-1, 1], resampled by Edzet. */
+  pcm: Float32Array
+  /** Always 16000. */
+  sampleRate: 16000
+  /** Captured duration in milliseconds. */
+  durationMs: number
+  /** Lazily encodes the 16 kHz mono PCM as a 16-bit PCM RIFF/WAV buffer. */
+  toWav(): Uint8Array
+}
+
+export interface VoiceTranscribeOptions {
+  /** Resolved model id (user choice or provider.defaultModel). */
+  model?: string
+  /** ISO-639-1 language code (e.g. "en", "dv", "ar") or "auto". */
+  language?: string
+  /** Optional short context hint (up to 240 chars) when enabled by user. */
+  prompt?: string
+}
+
+export interface VoiceTranscribeContext {
+  /** Aborts on cancel, timeout, plugin disable/reload, or app close. */
+  signal: AbortSignal
+  /** Reports progress during decoding or upload (fraction 0..1). */
+  progress?(message: string, fraction?: number): void
+  /** Optional interim transcript updates during multi-chunk batch decoding. */
+  emitInterim?(text: string): void
+}
+
+export interface VoiceTranscriptSegment {
+  start: number
+  end: number
+  text: string
+}
+
+export interface VoiceTranscribeResult {
+  text: string
+  language?: string
+  segments?: VoiceTranscriptSegment[]
+}
+
+export interface VoiceStreamContext extends VoiceTranscribeContext {
+  /** Updates the live tentative preview without inserting yet. */
+  emitInterim(text: string): void
+  /** Commits a finalized utterance immediately during an active session. */
+  emitFinal(text: string): void
+}
+
+export interface VoiceStreamSession {
+  /** Called with ~160–250 ms chunks of 16 kHz mono Float32 PCM while listening. */
+  pushAudio(chunk: Float32Array): void | Promise<void>
+  /**
+   * Called when the user stops recording; flushes remaining audio and resolves final text.
+   * Return only un-emitted trailing text, or `""` when all text was already emitted via `ctx.emitFinal()`.
+   */
+  finish(): Promise<VoiceTranscribeResult>
+  /** Called on cancel or teardown; must close sockets/workers immediately. */
+  abort?(): void
+}
+
+export interface VoiceLanguageOption {
+  /** "auto" or an ISO-639-1 code such as "en", "dv", "ar". */
+  code: string
+  label: string
+}
+
+/**
+ * A speech-to-text provider for Edzet Voice Input.
+ * Needs "voice:provider" (plus "network" for remote APIs/downloads, "storage" for keys/models).
+ * Up to 4 providers per plugin.
+ */
+export interface VoiceProviderDefinition {
+  /** Lowercase letters, digits or hyphens, up to 32 chars. */
+  id: string
+  /** Display name, up to 40 chars. */
+  name: string
+  /** Short description, up to 200 chars. */
+  description?: string
+  /** Lucide icon name (defaults to "Mic"). */
+  icon?: string
+  /** Static brand SVG (sanitized identically to AIProviderDefinition.iconSvg). */
+  iconSvg?: string
+  monochrome?: boolean
+  /** Tab id from ui.registerSettingsTab, opened by Configure in the voice picker. */
+  settingsTab?: string
+  /** True for offline/on-device models (shown as "Offline" text tag). */
+  local?: boolean
+  defaultModel?: string
+  defaultLanguage?: string
+  languages?: VoiceLanguageOption[]
+  /** Checks readiness (10s timeout). */
+  status(): Promise<VoiceProviderStatus> | VoiceProviderStatus
+  listModels?(): Promise<VoiceProviderModel[]> | VoiceProviderModel[]
+  /**
+   * Optional setup hook invoked when the user starts dictation while status().ready is false
+   * or the selected model is not yet installed (e.g. confirming and downloading a local model).
+   * Return true to proceed with recording.
+   */
+  prepare?(ctx: { signal: AbortSignal; model?: string; progress(message: string, fraction?: number): void }): Promise<boolean>
+  /** Batch transcription. Providers must implement transcribe() and/or startSession(). */
+  transcribe?(audio: VoiceAudioInput, options: VoiceTranscribeOptions, ctx: VoiceTranscribeContext): Promise<VoiceTranscribeResult>
+  /**
+   * Real-time streaming session. Preferred when implemented; otherwise `transcribe()` is used.
+   * `finish().text` should return only un-emitted trailing text or `""` if all utterances were sent via `ctx.emitFinal()`.
+   */
+  startSession?(options: VoiceTranscribeOptions, ctx: VoiceStreamContext): Promise<VoiceStreamSession>
+}
+
+export interface VoiceState {
+  active: boolean
+  phase: 'idle' | 'preparing' | 'listening' | 'transcribing'
+  providerKey: string | null
+}
+
+export interface PluginVoiceAPI {
+  /** Registers a voice input provider. Needs "voice:provider". */
+  registerProvider(provider: VoiceProviderDefinition): Dispose
+  /** Read-only current dictation state. */
+  getState(): VoiceState
+}
+
 /** What a running AI tool receives beside its arguments. */
 export interface AIToolContext {
   /** Keeps a long call alive and tells the AI client how far it is. fraction is 0 to 1. */
@@ -1538,6 +1682,8 @@ export interface EdzetPluginAPI {
     /** Adds an AI provider to the model picker. Needs the "ai:provider" permission. */
     registerProvider(provider: AIProviderDefinition): Dispose
   }
+  /** Voice dictation providers and read-only dictation state. */
+  voice: PluginVoiceAPI
   io: {
     registerImporter(importer: ImporterDefinition): Dispose
     registerPublisher(publisher: PublisherDefinition): Dispose

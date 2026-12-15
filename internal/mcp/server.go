@@ -36,12 +36,12 @@ type categoryInfo struct {
 var categoryOrder = []categoryInfo{
 	{Name: "workspace", Description: "workspace status and project settings"},
 	{Name: "folders", Description: "one-level vault folders"},
-	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting and fonts"},
+	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting, merge fields and fonts"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},
-	{Name: "exports", Description: "Markdown, HTML, DOCX, and PDF export"},
+	{Name: "exports", Description: "Markdown, HTML, DOCX, PDF export, and sheet-to-document mail merge"},
 	{Name: "design", Description: "HTML Design publication CSS (HTML Design plugin)"},
 	{Name: "presentations", Description: "slide decks: slides, layouts, notes, themes and PPTX export"},
 	{Name: "settings", Description: "non-secret workspace settings"},
@@ -242,10 +242,10 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 
 func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
-	// reads change no document. Dhivehi lookup/check are pure reads.
+	// reads change no document. Dhivehi lookup/check and inspect_* are pure reads.
 	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
-		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_")
+		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 
 func domainError(err error) error {

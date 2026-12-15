@@ -263,7 +263,7 @@ func listMarker(text string) (listMark, bool) {
 func sameList(a, b listMark) bool { return a.ordered == b.ordered && a.char == b.char }
 
 func isTableDelimiter(text string) ([]string, bool) {
-	cells := splitTableRow(text)
+	cells := splitTableRow(text, false)
 	if len(cells) == 0 {
 		return nil, false
 	}
@@ -285,8 +285,9 @@ func isTableDelimiter(text string) ([]string, bool) {
 	return aligns, true
 }
 
-// splitTableRow splits a pipe table row on unescaped pipes.
-func splitTableRow(text string) []string {
+// splitTableRow splits a pipe table row on unescaped pipes. In dialect 2,
+// pipes inside {{...}} merge tokens stay inside the cell.
+func splitTableRow(text string, d2 bool) []string {
 	t := strings.TrimSpace(text)
 	if strings.HasPrefix(t, "|") {
 		t = t[1:]
@@ -302,6 +303,13 @@ func splitTableRow(text string) []string {
 			cur.WriteByte(t[i+1])
 			i++
 			continue
+		}
+		if d2 && t[i] == '{' && i+1 < len(t) && t[i+1] == '{' {
+			if end := mergeTokenEnd(t, i); end > 0 {
+				cur.WriteString(t[i:end])
+				i = end - 1
+				continue
+			}
 		}
 		if t[i] == '|' {
 			cells = append(cells, strings.TrimSpace(cur.String()))
@@ -319,7 +327,7 @@ func (p *parser) tableStart(ls []srcLine, i int) bool {
 		return false
 	}
 	aligns, ok := isTableDelimiter(ls[i+1].text)
-	return ok && strings.Contains(ls[i+1].text, "-") && len(splitTableRow(ls[i].text)) == len(aligns)
+	return ok && strings.Contains(ls[i+1].text, "-") && len(splitTableRow(ls[i].text, p.dialect >= 2)) == len(aligns)
 }
 
 // startsBlock reports whether line i begins a block other than a paragraph
@@ -937,7 +945,7 @@ func (p *parser) pipeTable(ls []srcLine, i int) (*Block, int) {
 	}
 	for r, l := range rowLines {
 		row := &Block{Kind: KindRow, Start: l.start, End: lineEnd(l), ContentStart: l.start, ContentEnd: lineEnd(l), Lines: [2]int{l.no, l.no}}
-		cells := splitTableRow(l.text)
+		cells := splitTableRow(l.text, p.dialect >= 2)
 		for c := 0; c < cols; c++ {
 			cell := &Block{Kind: KindCell, Start: l.start, End: lineEnd(l), ContentStart: l.start, ContentEnd: lineEnd(l), Lines: [2]int{l.no, l.no}, Cell: &Cell{}, textLine: l.no}
 			if c < len(cells) {

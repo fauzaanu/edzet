@@ -7,7 +7,22 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
+export function ConfigureMailMerge(req: app$0.ConfigureMailMergeRequest): $CancellablePromise<model$0.Document> {
+    return $Call.ByID(2712700012, req);
+}
+
+export function ConvertToMergeFields(req: app$0.ConvertToMergeFieldsRequest): $CancellablePromise<app$0.ConvertToMergeFieldsResult> {
+    return $Call.ByID(3265072094, req);
+}
 
 export function ExportDocument(request: model$0.ExportRequest): $CancellablePromise<model$0.ExportResult> {
     return $Call.ByID(1327344170, request);
@@ -42,8 +57,30 @@ export function ExportDocumentStyled(request: model$0.ExportRequest, css: string
     return $Call.ByID(3369848961, request, css);
 }
 
+/**
+ * ExportMailMerge runs a desktop mail merge export using native dialogs,
+ * emitting lightweight mailmerge:progress events ({done, total}) and
+ * remembering exported output files for OpenExportedFile/RevealExportedFile.
+ */
+export function ExportMailMerge(req: app$0.MailMergeExportRequest): $CancellablePromise<app$0.MailMergeExportResult> {
+    return $Call.ByID(3856358404, req);
+}
+
+export function InspectMailMerge(req: app$0.InspectMailMergeRequest): $CancellablePromise<app$0.MailMergeInspection> {
+    return $Call.ByID(1665661912, req);
+}
+
 export function OpenExportedFile(path: string): $CancellablePromise<void> {
     return $Call.ByID(1516581540, path);
+}
+
+/**
+ * PickMailMergeSource opens a native file chooser filtered to .xlsx, .csv, and
+ * .tsv, reads up to 16 MiB, and returns the basename and base64 payload without
+ * exposing raw filesystem paths.
+ */
+export function PickMailMergeSource(): $CancellablePromise<$models.PickedMailMergeFile> {
+    return $Call.ByID(2820880284);
 }
 
 export function Platform(): $CancellablePromise<string> {
@@ -52,6 +89,10 @@ export function Platform(): $CancellablePromise<string> {
 
 export function PreviewHTML(documentID: string, overrideCSS: string | null): $CancellablePromise<string> {
     return $Call.ByID(1849431566, documentID, overrideCSS);
+}
+
+export function PreviewMailMergeRecord(req: app$0.PreviewMailMergeRequest): $CancellablePromise<app$0.MailMergePreview> {
+    return $Call.ByID(529801333, req);
 }
 
 export function PrintDocument(documentID: string): $CancellablePromise<boolean> {

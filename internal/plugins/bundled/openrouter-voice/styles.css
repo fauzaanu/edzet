@@ -1,0 +1,15 @@
+/* OpenRouter Voice settings page. Colors and spacing come from Edzet's theme tokens. */
+.or-voice-settings { display: grid; gap: 10px; padding: 4px 8px 12px; font-size: var(--fs-13, .8125rem); color: var(--ink); }
+.or-voice-settings [hidden] { display: none; }
+.or-voice-settings p { margin: 0; }
+.or-voice-field { display: grid; gap: 4px; min-inline-size: 0; }
+.or-voice-field > span { color: var(--muted); font-weight: 500; }
+.or-voice-field input,
+.or-voice-field select { min-inline-size: 0; inline-size: 100%; }
+.or-voice-key { font-family: var(--mono-font); }
+.or-voice-filter { font-size: var(--fs-12, .75rem); }
+.or-voice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.or-voice-state,
+.or-voice-status { color: var(--muted); }
+.or-voice-settings .or-voice-state { margin-inline-end: auto; }
+.or-voice-note { padding-block-start: 8px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: var(--fs-12, .75rem); line-height: 1.45; }

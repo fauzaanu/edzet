@@ -26,6 +26,9 @@
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
+  import VoiceBar from './lib/voice/VoiceBar.svelte'
+  import { setDocumentCanvasCovered } from './lib/voice/targets'
+  import { voice } from './lib/voice/voiceController.svelte'
   import { coreReady } from './lib/core/capability'
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
   import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
@@ -75,7 +78,7 @@
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
-  let panel = $state<Panel | 'conflict' | null>(null)
+  let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -137,6 +140,12 @@
   // A host-mounted view shows in place of the plugin's own render.
   const hostEntries = $derived(plugins.documentViews.filter(view => view.key in hostViews))
   const hostView = $derived(activePluginView && activePluginView.key in hostViews ? activePluginView : undefined)
+  const statusMounted = $derived(!!editor.draft && !pluginTab && !studioView)
+
+  $effect(() => {
+    setDocumentCanvasCovered(!!studioView || !!pluginTab || !!hostView || replacing)
+    return () => setDocumentCanvasCovered(false)
+  })
 
   // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
   $effect(() => {
@@ -251,6 +260,7 @@
     setup: lazy(() => import('./lib/modals/Setup.svelte')),
     mcp: lazy(() => import('./lib/modals/MCPSetupModal.svelte')),
     conflict: lazy(() => import('./lib/modals/Conflict.svelte')),
+    mailmerge: lazy(() => import('./lib/modals/MailMerge.svelte')),
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
@@ -382,6 +392,7 @@
   const titles = $derived({
     settings: t('settings'),
     templates: t('templates'), setup: t('aiSetup'), mcp: t('connectViaMCP'), conflict: t('reviewChanges'),
+    mailmerge: 'Mail Merge',
   })
 
   function savePosition() {
@@ -426,8 +437,10 @@
     let disconnectPlugins = () => {}
     void coreReady.then(() => { if (!unmounted) disconnectPlugins = plugins.start() }, () => undefined)
     const disconnectUpdates = updates.start()
+    const disconnectVoice = voice.connect()
     return () => {
       unmounted = true
+      disconnectVoice()
       disconnectUpdates()
       window.removeEventListener('pagehide', savePosition)
       window.removeEventListener('edzet:command-palette', openPalette)
@@ -456,6 +469,9 @@
   // Setup's "Set up" on a plugin provider opens that plugin's settings.
   $effect(() => {
     if (plugins.settingsRequest) untrack(() => { panel = 'settings' })
+  })
+  $effect(() => {
+    if (panel === 'mailmerge' && (!editor.draft || isPresentation || isSpreadsheet)) panel = null
   })
   function openSetup(harnessId?: string) {
     setupFocusHarness = harnessId
@@ -602,9 +618,43 @@
     return () => clearTimeout(timer)
   })
 
+  let holdToTalkActive = false
+
+  $effect(() => {
+    if (voice.phase === 'idle') holdToTalkActive = false
+  })
+
+  function releaseHoldToTalk() {
+    if (!holdToTalkActive) return
+    holdToTalkActive = false
+    if (voice.phase === 'listening') void voice.stop('user')
+    else if (voice.phase === 'preparing') voice.cancel('cancel')
+  }
+
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape' && voice.active) {
+      event.preventDefault()
+      event.stopPropagation()
+      holdToTalkActive = false
+      voice.cancel('cancel')
+      return
+    }
     const mod = event.metaKey || event.ctrlKey
+    if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && plugins.voiceProviders.length > 0) {
+      event.preventDefault()
+      if (!event.repeat) {
+        if (voice.holdToTalk) {
+          if (voice.phase === 'idle') {
+            holdToTalkActive = true
+            void voice.start()
+          }
+        } else {
+          void voice.toggle()
+        }
+      }
+      return
+    }
     if (mod && event.shiftKey && !event.altKey && (event.key.toLowerCase() === 'p' || event.code === 'KeyP')) {
       event.preventDefault()
       if (!event.repeat) paletteOpen = !paletteOpen
@@ -643,6 +693,13 @@
     if (paletteOpen || panel || (!mod && !event.altKey && (typing || inDialog))) return
     if (plugins.handleKeyboardEvent(event)) event.preventDefault()
   }
+
+  function handleKeyup(event: KeyboardEvent) {
+    if (!holdToTalkActive) return
+    if (event.code === 'KeyM' || event.key.toLowerCase() === 'm' || event.key === 'Meta' || event.key === 'Control' || event.key === 'Shift') {
+      releaseHoldToTalk()
+    }
+  }
 </script>
 
 {#snippet pluginViewSection(back: string)}
@@ -670,7 +727,7 @@
   {/if}
 {/snippet}
 
-<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} oncontextmenu={event => {
+<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
   // Text fields keep the native editing menu; other surfaces offer their own menus.
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
 }} />
@@ -698,6 +755,7 @@
       </div>
     {/if}
     <PluginToasts />
+    <VoiceBar />
     {#if followOffer && followToast.component}
       {@const offer = followOffer}
       <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
@@ -735,6 +793,7 @@
                 ontogglechat={toggleChat} active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
                 deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
                 onreview={() => { panel = 'conflict' }}
+                onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
                 onopen={value => { panel = value }} onexported={file => { exported = file }} />
               <div class="canvas-stage">
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
@@ -800,7 +859,7 @@
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} documentId={document.id} title={document.title} value={document.body}
+                          <ThaanaEditor bind:this={livePreview} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
                             layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
@@ -896,7 +955,12 @@
   <ContextMenu />
 
   <PluginModalHost />
-  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }} onopenbenchmark={() => toggleStudio('benchmark')} onopendictionary={() => layout.open('dictionary')} />
+  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }}
+    onopenbenchmark={() => toggleStudio('benchmark')}
+    onopendictionary={() => layout.open('dictionary')}
+    onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
+    onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
+    onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
 
   {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
     <PageStyles open initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
@@ -913,6 +977,17 @@
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
       {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{/if}
+      {:else if panel === 'mailmerge' && editor.draft && !isPresentation && !isSpreadsheet}
+        {#if dialogs.mailmerge.component}
+          <dialogs.mailmerge.component
+            documentId={editor.draft.document.id}
+            documentTitle={editor.draft.document.title}
+            documentVersion={editor.draft.document.version}
+            projectId={editor.draft.document.projectId}
+            onconfigured={() => { if (editor.draft) void editor.reconcile(editor.draft.document.id) }}
+            onclose={close}
+          />
+        {/if}
       {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
     </Modal>
   {/if}

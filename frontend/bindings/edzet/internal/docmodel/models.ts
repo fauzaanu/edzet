@@ -42,6 +42,21 @@ export interface EditOp {
     "match"?: string;
     "occurrence"?: number;
     "container"?: string;
+    "field"?: string;
+}
+
+/**
+ * MergeFieldInfo describes a dynamic merge field token ({{name | ...}})
+ * discovered in a document.
+ */
+export interface MergeFieldInfo {
+    "name": string;
+    "format"?: string;
+    "dir"?: string;
+    "default"?: string;
+    "sample"?: string;
+    "count": number;
+    "locations": string[] | null;
 }
 
 /**

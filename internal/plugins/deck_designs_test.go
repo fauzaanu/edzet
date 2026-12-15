@@ -88,7 +88,7 @@ func TestPresentationDesignerSkillFrontmatterAndSize(t *testing.T) {
 	if len(data) >= 6*1024 {
 		t.Fatalf("SKILL.md must be strictly under 6 KB, got %d bytes", len(data))
 	}
-	text := string(data)
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	if !strings.HasPrefix(text, "---\n") {
 		t.Fatalf("SKILL.md missing YAML frontmatter")
 	}

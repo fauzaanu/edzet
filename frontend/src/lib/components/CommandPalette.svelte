@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { Keyboard, RotateCcw, Search, TriangleAlert } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { chordFromEvent, keybindings } from '../plugins/keybindings'
@@ -7,22 +8,31 @@
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
-  let { open, onclose, onopenbenchmark, onopendictionary }: {
+  let { open, onclose, onopenbenchmark, onopendictionary, onvoicedictate, onvoicestop, onvoicepicker }: {
     open: boolean
     onclose: () => void
     onopenbenchmark?: () => void
     onopendictionary?: () => void
+    onvoicedictate?: () => void
+    onvoicestop?: () => void
+    onvoicepicker?: () => void
   } = $props()
 
   /** Edzet's own commands, listed before plugin commands. */
-  type CoreCommand = { key: string; name: string; description: string; chord: string; run: () => void }
+  type CoreCommand = { key: string; name: string; description: string; keywords: string; chord: string; defer?: boolean; run: () => void }
   const core = $derived<CoreCommand[]>([
     ...(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
-      description: 'Compare AI models on Dhivehi tasks (dv-bench)', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
+      description: 'Compare AI models on Dhivehi tasks (dv-bench)', keywords: 'benchmark dv-bench', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
-      description: 'Search Radheef, check Thaana issues, and manage offline packs', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
+      description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
+    ...(onvoicedictate ? [{ key: 'core:voice-toggle', name: 'Dictate (Toggle Voice Input)',
+      description: 'Start or stop voice dictation into the active field', keywords: 'voice dictate microphone speech stt', chord: 'Mod+Shift+M', defer: true, run: onvoicedictate }] : []),
+    ...(onvoicestop ? [{ key: 'core:voice-stop', name: 'Stop Dictation',
+      description: 'Stop active voice recording and transcribe', keywords: 'voice stop dictation microphone', chord: '', run: onvoicestop }] : []),
+    ...(onvoicepicker ? [{ key: 'core:voice-picker', name: 'Choose Voice Input Provider',
+      description: 'Switch voice provider, model, or dictation language', keywords: 'voice provider model language microphone', chord: '', defer: true, run: onvoicepicker }] : []),
   ])
-  const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' benchmark dictionary radheef', query) >= 0) : [])
+  const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' ' + command.keywords, query) >= 0) : [])
 
   let query = $state('')
   let active = $state(0)
@@ -90,6 +100,19 @@
   })
   $effect(() => { void query; active = 0 })
 
+  function runCore(own: CoreCommand) {
+    onclose()
+    if (own.defer) {
+      // Wait for Modal to unmount and restore focus to the opener before capturing targets or opening popovers.
+      void tick().then(() => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => own.run())
+        else own.run()
+      })
+    } else {
+      own.run()
+    }
+  }
+
   function run(command: CommandEntry) {
     onclose()
     plugins.runCommand(command.key)
@@ -112,7 +135,7 @@
       const own = coreShown[active]
       const command = shown[active - coreShown.length]
       const result = results[active - coreShown.length - shown.length]
-      if (own) { onclose(); own.run() }
+      if (own) runCore(own)
       else if (command) run(command)
       else if (result) pick(result)
     }
@@ -162,11 +185,11 @@
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
           {#each coreShown as own, index (own.key)}
             <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
-              <button class="run" type="button" tabindex="-1" title={own.description} onclick={() => { onclose(); own.run() }}>
+              <button class="run" type="button" tabindex="-1" title={own.description} onclick={() => runCore(own)}>
                 <span class="name">{own.name}</span>
                 <span class="group">Edzet</span>
               </button>
-              <span class="keys">{@render shortcutKeys(own.chord)}</span>
+              {#if own.chord}<span class="keys">{@render shortcutKeys(own.chord)}</span>{/if}
             </li>
           {/each}
           {#each shown as command, position (command.key)}

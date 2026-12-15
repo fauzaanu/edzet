@@ -41,7 +41,7 @@ var (
 	cssTokenNamePattern = regexp.MustCompile(`^--[a-zA-Z0-9_-]{1,64}$`)
 )
 
-// canonicalPermissionsList defines the 13 canonical plugin capability strings.
+// canonicalPermissionsList defines the 14 canonical plugin capability strings.
 var canonicalPermissionsList = []string{
 	"editor:read",
 	"editor:write",
@@ -52,6 +52,7 @@ var canonicalPermissionsList = []string{
 	"ai:tools",
 	"ai:hooks",
 	"ai:provider",
+	"voice:provider",
 	"ui:css",
 	"ui:chrome",
 	"storage",
@@ -114,7 +115,7 @@ var validHeadlessHandlers = map[string]bool{
 	"wasm": true,
 }
 
-// CanonicalPermissions returns a copy of the 13 canonical plugin permissions.
+// CanonicalPermissions returns a copy of the 14 canonical plugin permissions.
 func CanonicalPermissions() []string {
 	return slices.Clone(canonicalPermissionsList)
 }

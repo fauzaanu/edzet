@@ -231,6 +231,7 @@ const (
 	WarnTableLimit        = "table_limit"
 	WarnUnknownLayoutKey  = "unknown_layout_key"
 	WarnMisplaced         = "misplaced_container"
+	WarnUnresolvedMerge   = "unresolved_merge_field"
 )
 
 func (w Warning) Error() string {

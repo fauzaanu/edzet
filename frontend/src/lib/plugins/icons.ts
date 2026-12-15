@@ -10,7 +10,7 @@ import {
   Bell, Mail, MessageSquare, MessageCircle, User, Users, Settings, SlidersHorizontal, Wrench, Search, Filter,
   Eye, EyeOff, Lock, Shield, ShieldCheck, Key, Play, Pause, Square, SquareCheck, Circle, Info, TriangleAlert,
   CircleHelp, Plus, Minus, X, ArrowRight, ArrowLeft, RefreshCw, RotateCcw, Maximize2, Columns2, PanelLeft,
-  PanelRight, LayoutGrid, LayoutList, Map, Mic, Volume2, Headphones, Calculator, Sigma, Target, Rocket,
+  PanelRight, LayoutGrid, LayoutList, Map, Mic, MicOff, AudioLines, LoaderCircle, Volume2, Headphones, Calculator, Sigma, Target, Rocket,
   Package, Archive, Trash2, Newspaper, GraduationCap, Feather, NotebookPen, SpellCheck, Moon, Sun
 } from '@lucide/svelte'
 
@@ -24,7 +24,7 @@ const icons = {
   Bell, Mail, MessageSquare, MessageCircle, User, Users, Settings, SlidersHorizontal, Wrench, Search, Filter,
   Eye, EyeOff, Lock, Shield, ShieldCheck, Key, Play, Pause, Square, SquareCheck, Circle, Info, TriangleAlert,
   CircleHelp, Plus, Minus, X, ArrowRight, ArrowLeft, RefreshCw, RotateCcw, Maximize2, Columns2, PanelLeft,
-  PanelRight, LayoutGrid, LayoutList, Map, Mic, Volume2, Headphones, Calculator, Sigma, Target, Rocket,
+  PanelRight, LayoutGrid, LayoutList, Map, Mic, MicOff, AudioLines, LoaderCircle, Volume2, Headphones, Calculator, Sigma, Target, Rocket,
   Package, Archive, Trash2, Newspaper, GraduationCap, Feather, NotebookPen, SpellCheck, Moon, Sun
 }
 
