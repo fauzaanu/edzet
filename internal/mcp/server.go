@@ -162,6 +162,33 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 	return serverFromCatalog(cat, mode)
 }
 
+func withToolActor(ctx context.Context, run *ai.GrantOptions, name string, rawArgs json.RawMessage) context.Context {
+	toolName, _ := resolveActivityCall(name, rawArgs)
+	if run != nil {
+		kind := "chat"
+		if run.Depth > 0 {
+			kind = "subagent"
+		}
+		return model.WithMutationActor(ctx, model.MutationActor{
+			Source:         model.RevisionAI,
+			Kind:           kind,
+			RunID:          run.RunID,
+			ThreadID:       run.ThreadID,
+			ParentThreadID: run.ParentThreadID,
+			ParentRunID:    run.ParentRunID,
+			Harness:        run.Harness,
+			Model:          run.Model,
+			Prompt:         run.PromptSummary,
+			ToolName:       toolName,
+		})
+	}
+	return model.WithMutationActor(ctx, model.MutationActor{
+		Source:   model.RevisionMCP,
+		Kind:     "external_mcp",
+		ToolName: toolName,
+	})
+}
+
 func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	if mode == "" {
 		mode = ModeSearch
@@ -169,7 +196,11 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	server := sdk.NewServer(&sdk.Implementation{Name: "edzet", Title: "Edzet", Version: version.Version}, nil)
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
-			return next(withCatalogMode(ctx, mode), method, request)
+			ctx = withCatalogMode(ctx, mode)
+			if call, ok := request.(*sdk.CallToolRequest); ok && method == "tools/call" {
+				ctx = withToolActor(ctx, cat.run, call.Params.Name, json.RawMessage(call.Params.Arguments))
+			}
+			return next(ctx, method, request)
 		}
 	})
 	if cat.run != nil {

@@ -15,6 +15,22 @@ import * as docmodel$0 from "../docmodel/models.js";
 // @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
+/**
+ * CompareRevisionWithCurrent returns a mode-aware diff between a revision and
+ * the current live document.
+ */
+export function CompareRevisionWithCurrent(documentID: string, revisionID: string): $CancellablePromise<model$0.RevisionDiff> {
+    return $Call.ByID(4134578032, documentID, revisionID);
+}
+
+/**
+ * CompareRevisions returns a mode-aware diff between two revisions (or between
+ * fromRevID and the current document when toRevID is empty).
+ */
+export function CompareRevisions(documentID: string, fromRevID: string, toRevID: string): $CancellablePromise<model$0.RevisionDiff> {
+    return $Call.ByID(1445431276, documentID, fromRevID, toRevID);
+}
+
 export function CreateDocument(item: model$0.Document): $CancellablePromise<model$0.Document> {
     return $Call.ByID(3693628802, item);
 }
@@ -83,12 +99,39 @@ export function ListProjectDocuments(projectID: string): $CancellablePromise<mod
     return $Call.ByID(309062578, projectID);
 }
 
+/**
+ * ListRevisionSummaries returns lightweight revision metadata newest-first
+ * without loading snapshot payloads.
+ */
+export function ListRevisionSummaries(documentID: string): $CancellablePromise<model$0.RevisionSummary[] | null> {
+    return $Call.ByID(950376194, documentID);
+}
+
+/**
+ * ListRevisions returns revision metadata as []model.Revision without loading
+ * snapshot_json from SQLite (use GetRevision or PreviewRevision for content).
+ */
 export function ListRevisions(documentID: string): $CancellablePromise<model$0.Revision[] | null> {
     return $Call.ByID(985165343, documentID);
 }
 
+/**
+ * ListRunRevisions returns revision checkpoints associated with any of runIDs
+ * (matching run_id or parent_run_id).
+ */
+export function ListRunRevisions(documentID: string, runIDs: string[] | null): $CancellablePromise<model$0.RevisionSummary[] | null> {
+    return $Call.ByID(3314454546, documentID, runIDs);
+}
+
 export function MoveDocument(move: model$0.DocumentMove): $CancellablePromise<model$0.Document> {
     return $Call.ByID(3548649003, move);
+}
+
+/**
+ * PreviewRevision returns a bounded, mode-aware preview of a revision.
+ */
+export function PreviewRevision(revisionID: string): $CancellablePromise<model$0.RevisionPreview> {
+    return $Call.ByID(3106429020, revisionID);
 }
 
 export function ReorderDocuments(order: model$0.SiblingOrder): $CancellablePromise<model$0.Document[] | null> {

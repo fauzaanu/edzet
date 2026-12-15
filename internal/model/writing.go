@@ -110,6 +110,20 @@ const (
 	RevisionRestore RevisionSource = "restore"
 )
 
+type RevisionKind string
+
+const (
+	RevisionKindManual         RevisionKind = "manual"
+	RevisionKindAutoHuman      RevisionKind = "auto_human"
+	RevisionKindAIBefore       RevisionKind = "ai_before"
+	RevisionKindAIAfter        RevisionKind = "ai_after"
+	RevisionKindMCPBefore      RevisionKind = "mcp_before"
+	RevisionKindRestoreBefore  RevisionKind = "restore_before"
+	RevisionKindRestoreAfter   RevisionKind = "restore_after"
+	RevisionKindUpgrade        RevisionKind = "upgrade"
+	RevisionKindExternalBefore RevisionKind = "external_before"
+)
+
 // ContentType is a legacy custom document type. Existing rows stay readable so
 // older documents and revisions keep their kind; new types are not created.
 type ContentType struct {
@@ -188,13 +202,70 @@ type DocumentSnapshot struct {
 }
 
 type Revision struct {
-	ID         string           `json:"id"`
-	DocumentID string           `json:"documentId"`
-	Version    int              `json:"version"`
-	Label      string           `json:"label"`
-	Source     RevisionSource   `json:"source"`
-	Snapshot   DocumentSnapshot `json:"snapshot"`
-	CreatedAt  string           `json:"createdAt"`
+	ID          string           `json:"id"`
+	DocumentID  string           `json:"documentId"`
+	Version     int              `json:"version"`
+	Label       string           `json:"label"`
+	Source      RevisionSource   `json:"source"`
+	Kind        RevisionKind     `json:"kind"`
+	RunID       string           `json:"runId,omitempty"`
+	ThreadID    string           `json:"threadId,omitempty"`
+	ParentRunID string           `json:"parentRunId,omitempty"`
+	Harness     string           `json:"harness,omitempty"`
+	Model       string           `json:"model,omitempty"`
+	Summary     string           `json:"summary,omitempty"`
+	Tools       []string         `json:"tools,omitempty"`
+	ContentHash string           `json:"contentHash,omitempty"`
+	ByteSize    int64            `json:"byteSize,omitempty"`
+	Snapshot    DocumentSnapshot `json:"snapshot"`
+	CreatedAt   string           `json:"createdAt"`
+}
+
+// RevisionSummary carries a revision's metadata without its snapshot payload.
+type RevisionSummary struct {
+	ID          string         `json:"id"`
+	DocumentID  string         `json:"documentId"`
+	Version     int            `json:"version"`
+	Label       string         `json:"label"`
+	Source      RevisionSource `json:"source"`
+	Kind        RevisionKind   `json:"kind"`
+	RunID       string         `json:"runId,omitempty"`
+	ThreadID    string         `json:"threadId,omitempty"`
+	ParentRunID string         `json:"parentRunId,omitempty"`
+	Harness     string         `json:"harness,omitempty"`
+	Model       string         `json:"model,omitempty"`
+	Summary     string         `json:"summary,omitempty"`
+	Tools       []string       `json:"tools,omitempty"`
+	ContentHash string         `json:"contentHash,omitempty"`
+	ByteSize    int64          `json:"byteSize,omitempty"`
+	CreatedAt   string         `json:"createdAt"`
+}
+
+// ToSummary strips the snapshot payload from a Revision.
+func (r Revision) ToSummary() RevisionSummary {
+	return RevisionSummary{
+		ID: r.ID, DocumentID: r.DocumentID, Version: r.Version, Label: r.Label,
+		Source: r.Source, Kind: r.Kind, RunID: r.RunID, ThreadID: r.ThreadID,
+		ParentRunID: r.ParentRunID, Harness: r.Harness, Model: r.Model,
+		Summary: r.Summary, Tools: r.Tools, ContentHash: r.ContentHash,
+		ByteSize: r.ByteSize, CreatedAt: r.CreatedAt,
+	}
+}
+
+// RevisionMeta configures metadata when creating a revision snapshot.
+type RevisionMeta struct {
+	Label       string         `json:"label,omitempty"`
+	Source      RevisionSource `json:"source,omitempty"`
+	Kind        RevisionKind   `json:"kind,omitempty"`
+	RunID       string         `json:"runId,omitempty"`
+	ThreadID    string         `json:"threadId,omitempty"`
+	ParentRunID string         `json:"parentRunId,omitempty"`
+	Harness     string         `json:"harness,omitempty"`
+	Model       string         `json:"model,omitempty"`
+	Summary     string         `json:"summary,omitempty"`
+	Tools       []string       `json:"tools,omitempty"`
+	// CreatedAt optionally overrides the timestamp (for deterministic tests).
+	CreatedAt string `json:"-"`
 }
 
 type Template struct {

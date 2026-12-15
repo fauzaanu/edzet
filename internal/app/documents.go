@@ -61,27 +61,46 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 		item.CustomTypeID = nil
 	}
 	var result model.Document
+	var plan autoSnapshotPlan
 	err := w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
+		current, err := tx.GetDocument(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if current.Version != version {
+			// Delegate to store so the conflict error format stays identical.
+			_, err = tx.UpdateDocument(ctx, item, version)
+			return err
+		}
 		if item.HTMLCSS != nil {
-			current, err := tx.GetDocument(ctx, item.ID)
-			if err != nil {
-				return err
-			}
 			if current.HTMLCSS == nil || *current.HTMLCSS != *item.HTMLCSS {
 				if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
 					return err
 				}
 			}
 		}
-		var err error
-
+		next := effectiveUpdatedDocument(current, item)
+		plan, err = w.beforeDocumentMutation(ctx, tx, event, current, next, false)
+		if err != nil {
+			return err
+		}
+		if w.rollbacks != nil && len(plan.rollbacks) > 0 {
+			*w.rollbacks = append(*w.rollbacks, plan.rollbacks...)
+			plan.rollbacks = nil
+		}
 		result, err = tx.UpdateDocument(ctx, item, version)
 		if err != nil {
+			return err
+		}
+		if err := w.afterDocumentMutation(ctx, tx, event, result, plan); err != nil {
 			return err
 		}
 		event.document(result)
 		return nil
 	})
+	if err != nil {
+		plan.rollback()
+	}
 	return result, err
 }
 
@@ -143,19 +162,38 @@ func (w *Workspace) ListRevisions(ctx context.Context, documentID string) ([]mod
 	return w.store.ListRevisions(ctx, documentID)
 }
 
+func (w *Workspace) ListRevisionSummaries(ctx context.Context, documentID string) ([]model.RevisionSummary, error) {
+	return w.store.ListRevisionSummaries(ctx, documentID)
+}
+
+func (w *Workspace) ListRunRevisions(ctx context.Context, documentID string, runIDs []string) ([]model.RevisionSummary, error) {
+	return w.store.ListRunRevisions(ctx, documentID, runIDs)
+}
+
 func (w *Workspace) GetRevision(ctx context.Context, id string) (model.Revision, error) {
 	return w.store.GetRevision(ctx, id)
 }
 
 func (w *Workspace) CreateSnapshot(ctx context.Context, request model.SnapshotRequest) (model.Revision, error) {
+	return w.createSnapshotWithMeta(ctx, request.ID, request.Version, model.RevisionMeta{
+		Label:  request.Label,
+		Source: request.Source,
+		Kind:   model.RevisionKindManual,
+	})
+}
+
+func (w *Workspace) createSnapshotWithMeta(ctx context.Context, id string, version int, meta model.RevisionMeta) (model.Revision, error) {
 	var result model.Revision
 	err := w.mutate(ctx, "create_snapshot", func(tx *store.Store, event *changeSet) error {
 		var err error
-		current, err := tx.GetDocument(ctx, request.ID)
+		current, err := tx.GetDocument(ctx, id)
 		if err != nil {
 			return err
 		}
-		result, err = tx.CreateSnapshot(ctx, request.ID, request.Version, request.Label, request.Source)
+		if meta.CreatedAt == "" {
+			meta.CreatedAt = w.nowTimestamp()
+		}
+		result, err = tx.CreateSnapshotWithMeta(ctx, id, version, meta)
 		if err != nil {
 			return err
 		}

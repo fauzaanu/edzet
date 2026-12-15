@@ -155,11 +155,16 @@ func editable(ctx context.Context, tx *store.Store, id string, version int) (mod
 
 // save writes body and layout over current, saving a revision first when the
 // edit upgrades a dialect-1 document.
-func save(ctx context.Context, tx *store.Store, event *changeSet, current model.Document, body string, layout json.RawMessage, upgrade bool, result *DocumentEdit) error {
+func (w *Workspace) save(ctx context.Context, tx *store.Store, event *changeSet, current model.Document, body string, layout json.RawMessage, upgrade bool, result *DocumentEdit) (autoSnapshotPlan, error) {
 	if upgrade {
-		revision, err := tx.CreateSnapshot(ctx, current.ID, current.Version, upgradeLabel, model.RevisionUser)
+		revision, err := tx.CreateSnapshotWithMeta(ctx, current.ID, current.Version, model.RevisionMeta{
+			Label:     upgradeLabel,
+			Source:    actorSourceOrUser(ctx),
+			Kind:      model.RevisionKindUpgrade,
+			CreatedAt: w.nowTimestamp(),
+		})
 		if err != nil {
-			return err
+			return autoSnapshotPlan{}, err
 		}
 		result.RevisionID = revision.ID
 		event.entity(revision.ID, 0)
@@ -170,13 +175,20 @@ func save(ctx context.Context, tx *store.Store, event *changeSet, current model.
 	if next.Layout == nil {
 		next.Layout = map[string]any{} // removes the layout
 	}
+	plan, err := w.beforeDocumentMutation(ctx, tx, event, current, effectiveUpdatedDocument(current, next), upgrade)
+	if err != nil {
+		return plan, err
+	}
 	updated, err := tx.UpdateDocument(ctx, next, current.Version)
 	if err != nil {
-		return err
+		return plan, err
+	}
+	if err := w.afterDocumentMutation(ctx, tx, event, updated, plan); err != nil {
+		return plan, err
 	}
 	event.document(updated)
 	result.Document = updated
-	return nil
+	return plan, nil
 }
 
 // UpdateDocumentLayout applies a JSON merge patch (RFC 7386) to a document's
@@ -191,6 +203,7 @@ func (w *Workspace) UpdateDocumentLayout(ctx context.Context, id string, version
 		return DocumentEdit{}, invalid("layout patch must be JSON")
 	}
 	var result DocumentEdit
+	var plan autoSnapshotPlan
 	err = w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
 		current, err := editable(ctx, tx, id, version)
 		if err != nil {
@@ -206,12 +219,16 @@ func (w *Workspace) UpdateDocumentLayout(ctx context.Context, id string, version
 		if err != nil {
 			return layoutFailure(err)
 		}
-		if err := save(ctx, tx, event, current, body, merged, upgrade, &result); err != nil {
+		plan, err = w.save(ctx, tx, event, current, body, merged, upgrade, &result)
+		if err != nil {
 			return err
 		}
 		result.Warnings = parseWarnings(result.Document)
 		return nil
 	})
+	if err != nil {
+		plan.rollback()
+	}
 	return result, err
 }
 
@@ -234,6 +251,7 @@ func isOne(value any) bool {
 // of the upgraded body.
 func (w *Workspace) EditDocumentBlocks(ctx context.Context, id string, version int, ops []docmodel.EditOp) (DocumentEdit, error) {
 	var result DocumentEdit
+	var plan autoSnapshotPlan
 	err := w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
 		current, err := editable(ctx, tx, id, version)
 		if err != nil {
@@ -249,8 +267,12 @@ func (w *Workspace) EditDocumentBlocks(ctx context.Context, id string, version i
 			return layoutFailure(err)
 		}
 		result.Changes, result.Warnings = changes, warnings
-		return save(ctx, tx, event, current, edited, layout, upgrade, &result)
+		plan, err = w.save(ctx, tx, event, current, edited, layout, upgrade, &result)
+		return err
 	})
+	if err != nil {
+		plan.rollback()
+	}
 	return result, err
 }
 

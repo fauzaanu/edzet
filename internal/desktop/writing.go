@@ -122,11 +122,56 @@ func (s *WritingService) ReorderDocuments(ctx context.Context, order model.Sibli
 	return s.workspace.ReorderDocuments(ctx, order)
 }
 
+// ListRevisions returns revision metadata as []model.Revision without loading
+// snapshot_json from SQLite (use GetRevision or PreviewRevision for content).
 func (s *WritingService) ListRevisions(ctx context.Context, documentID string) ([]model.Revision, error) {
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	return s.workspace.ListRevisions(ctx, documentID)
+	summaries, err := s.workspace.ListRevisionSummaries(ctx, documentID)
+	if err != nil {
+		return nil, err
+	}
+	revisions := make([]model.Revision, len(summaries))
+	for i, item := range summaries {
+		revisions[i] = model.Revision{
+			ID:          item.ID,
+			DocumentID:  item.DocumentID,
+			Version:     item.Version,
+			Label:       item.Label,
+			Source:      item.Source,
+			Kind:        item.Kind,
+			RunID:       item.RunID,
+			ThreadID:    item.ThreadID,
+			ParentRunID: item.ParentRunID,
+			Harness:     item.Harness,
+			Model:       item.Model,
+			Summary:     item.Summary,
+			Tools:       item.Tools,
+			ContentHash: item.ContentHash,
+			ByteSize:    item.ByteSize,
+			CreatedAt:   item.CreatedAt,
+		}
+	}
+	return revisions, nil
+}
+
+// ListRevisionSummaries returns lightweight revision metadata newest-first
+// without loading snapshot payloads.
+func (s *WritingService) ListRevisionSummaries(ctx context.Context, documentID string) ([]model.RevisionSummary, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListRevisionSummaries(ctx, documentID)
+}
+
+// ListRunRevisions returns revision checkpoints associated with any of runIDs
+// (matching run_id or parent_run_id).
+func (s *WritingService) ListRunRevisions(ctx context.Context, documentID string, runIDs []string) ([]model.RevisionSummary, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListRunRevisions(ctx, documentID, runIDs)
 }
 
 func (s *WritingService) GetRevision(ctx context.Context, id string) (model.Revision, error) {
@@ -134,6 +179,32 @@ func (s *WritingService) GetRevision(ctx context.Context, id string) (model.Revi
 		return model.Revision{}, err
 	}
 	return s.workspace.GetRevision(ctx, id)
+}
+
+// PreviewRevision returns a bounded, mode-aware preview of a revision.
+func (s *WritingService) PreviewRevision(ctx context.Context, revisionID string) (model.RevisionPreview, error) {
+	if err := s.check(ctx); err != nil {
+		return model.RevisionPreview{}, err
+	}
+	return s.workspace.PreviewRevision(ctx, revisionID)
+}
+
+// CompareRevisionWithCurrent returns a mode-aware diff between a revision and
+// the current live document.
+func (s *WritingService) CompareRevisionWithCurrent(ctx context.Context, documentID, revisionID string) (model.RevisionDiff, error) {
+	if err := s.check(ctx); err != nil {
+		return model.RevisionDiff{}, err
+	}
+	return s.workspace.CompareRevisionWithCurrent(ctx, documentID, revisionID)
+}
+
+// CompareRevisions returns a mode-aware diff between two revisions (or between
+// fromRevID and the current document when toRevID is empty).
+func (s *WritingService) CompareRevisions(ctx context.Context, documentID, fromRevID, toRevID string) (model.RevisionDiff, error) {
+	if err := s.check(ctx); err != nil {
+		return model.RevisionDiff{}, err
+	}
+	return s.workspace.CompareRevisions(ctx, documentID, fromRevID, toRevID)
 }
 
 func (s *WritingService) CreateSnapshot(ctx context.Context, request model.SnapshotRequest) (model.Revision, error) {
