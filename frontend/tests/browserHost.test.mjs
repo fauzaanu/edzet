@@ -254,6 +254,7 @@ test('overlay z-order suppression hides native Chromium on modal/popover open an
     ['panel', 'templates'],
     ['panel', 'setup'],
     ['panel', 'conflict'],
+    ['panel', 'mailmerge'],
     ['paletteOpen', true],
     ['updateModalOpen', true],
     ['pageStylesOpen', true],

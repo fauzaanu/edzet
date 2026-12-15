@@ -9,6 +9,9 @@ import * as ai$0 from "../ai/models.js";
 import * as docmodel$0 from "../docmodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as mailmerge$0 from "../mailmerge/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -67,6 +70,44 @@ export interface ChatRequest {
      * turn. Nil keeps the thread's setting.
      */
     "subagentsEnabled"?: boolean | null;
+}
+
+/**
+ * ConfigureMailMergeRequest persists a document template's mail-merge
+ * configuration in frontmatter meta.merge.
+ */
+export interface ConfigureMailMergeRequest {
+    "documentId": string;
+    "version"?: number;
+    "config": mailmerge$0.Config;
+}
+
+/**
+ * ConvertToMergeFieldsRequest converts static phrases in a document into
+ * merge fields, optionally creating a pre-populated vault spreadsheet.
+ */
+export interface ConvertToMergeFieldsRequest {
+    "documentId": string;
+    "version"?: number;
+    "conversions": MergeFieldConversion[] | null;
+    "createSpreadsheet"?: boolean;
+    "spreadsheetTitle"?: string;
+    "sheetName"?: string;
+    "rtl"?: boolean;
+}
+
+/**
+ * ConvertToMergeFieldsResult summarizes a merge-field conversion operation.
+ */
+export interface ConvertToMergeFieldsResult {
+    "documentId": string;
+    "version": number;
+    "convertedCount": number;
+    "fields": docmodel$0.MergeFieldInfo[] | null;
+    "spreadsheetId"?: string;
+    "spreadsheetTitle"?: string;
+    "revisionId"?: string;
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -210,6 +251,127 @@ export interface InlineTarget {
     "documentId": string;
     "version": number;
     "selection": InlineSelection | null;
+}
+
+/**
+ * InspectMailMergeRequest requests template field discovery and optional
+ * dataset inspection and auto-mapping.
+ */
+export interface InspectMailMergeRequest {
+    "documentId": string;
+    "source"?: MailMergeSource | null;
+    "mapping"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * MailMergeExportRequest executes a batch mail merge export.
+ */
+export interface MailMergeExportRequest {
+    "documentId": string;
+    "format": model$0.ExportFormat;
+    "outputMode"?: string;
+    "source": MailMergeSource;
+    "mapping"?: { [_ in string]?: string } | null;
+    "filenamePattern"?: string;
+    "onMissing"?: string;
+    "destination"?: string;
+}
+
+/**
+ * MailMergeExportResult describes the artifact(s) produced by a mail merge export.
+ */
+export interface MailMergeExportResult {
+    "format": model$0.ExportFormat;
+    "outputMode": string;
+    "recordCount": number;
+    "skippedCount": number;
+    "path"?: string;
+    "filename"?: string;
+    "mediaType"?: string;
+    "files"?: string[] | null;
+    "warnings"?: string[] | null;
+    "cancelled"?: boolean;
+}
+
+/**
+ * MailMergeInspection reports discovered template fields, saved mail-merge
+ * configuration, dataset metadata, field mapping statuses, and sample rows.
+ */
+export interface MailMergeInspection {
+    "documentId": string;
+    "documentTitle": string;
+    "fields": docmodel$0.MergeFieldInfo[] | null;
+    "savedConfig"?: mailmerge$0.Config | null;
+    "sheet"?: string;
+    "sheets"?: string[] | null;
+    "headers"?: string[] | null;
+    "mappings"?: mailmerge$0.FieldMappingStatus[] | null;
+    "unusedHeaders"?: string[] | null;
+    "recordCount": number;
+    "totalRows": number;
+    "truncated"?: boolean;
+    "sampleRecords"?: ({ [_ in string]?: string } | null)[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * MailMergePreview is the rendered HTML preview and resolved values for one record.
+ */
+export interface MailMergePreview {
+    "recordIndex": number;
+    "rowNumber": number;
+    "recordCount": number;
+    "html": string;
+    "values": { [_ in string]?: string } | null;
+    "missing"?: string[] | null;
+    "filename": string;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * MailMergeSource identifies the tabular data source for a mail merge operation:
+ * either a vault spreadsheet (SpreadsheetID) or an external file supplied as
+ * base64 (Filename + DataBase64).
+ */
+export interface MailMergeSource {
+    "spreadsheetId"?: string;
+    "filename"?: string;
+    "dataBase64"?: string;
+    "sheet"?: string;
+    "headerRow"?: number;
+    "rowStart"?: number;
+    "rowEnd"?: number;
+    "filterColumn"?: string;
+    "filterValue"?: string;
+    "groupBy"?: string;
+}
+
+/**
+ * MergeFieldConversion replaces an exact text phrase in a document with a
+ * canonical {{field | ...}} merge token.
+ */
+export interface MergeFieldConversion {
+    "match": string;
+    "field": string;
+    "ref"?: string;
+    "occurrence"?: number;
+    "format"?: string;
+    "dir"?: string;
+    "default"?: string;
+    "sample"?: string;
+    "preserveSample"?: boolean;
+}
+
+/**
+ * PreviewMailMergeRequest renders one merged record as HTML for live preview.
+ */
+export interface PreviewMailMergeRequest {
+    "documentId": string;
+    "source": MailMergeSource;
+    "mapping"?: { [_ in string]?: string } | null;
+    "filenamePattern"?: string;
+    "recordIndex"?: number;
+    "format"?: model$0.ExportFormat;
 }
 
 /**

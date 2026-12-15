@@ -160,6 +160,16 @@ export interface BrowserViewportRect {
 }
 
 /**
+ * PickedMailMergeFile is an external data file chosen through the native open
+ * dialog, returned as basename + base64 without exposing raw filesystem paths.
+ */
+export interface PickedMailMergeFile {
+    "filename": string;
+    "dataBase64"?: string;
+    "cancelled"?: boolean;
+}
+
+/**
  * SafeModeStatus tells the webview whether third-party plugins are paused.
  */
 export interface SafeModeStatus {

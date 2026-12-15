@@ -7,6 +7,8 @@
   import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
   import type { Token, Tokens } from 'marked'
   import { workspace } from '../api/workspace'
+  import { inspectMailMerge } from '../api/exports'
+  import { applyMergeCompletion, detectMergeTrigger, extractDraftMergeFields } from './mergeFields'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { editor as documentEditor } from '../stores/editor.svelte'
@@ -47,8 +49,9 @@
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
 
-  let { documentId, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
+  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
     documentId: string
+    documentVersion?: number
     title?: string
     onsetup: () => void
     /** Opens the HTML Design view while its plugin is on. */
@@ -341,6 +344,7 @@
       dropSlip()
     }
     closeSuggester()
+    closeMergeSuggest()
     dismissHover()
     unfoldAround(block.start)
     anchor = null
@@ -651,6 +655,7 @@
     const selection = liveSelection()
     if (selection) lastSelection = { start: selection.start, end: selection.end, body }
     closeSuggester()
+    closeMergeSuggest()
     anchor = null
     selectionTop = null
     editing = null
@@ -746,6 +751,7 @@
     if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') alignBlockToCaret()
     else if (inputType?.startsWith('insert')) applyInputRule()
     refreshSuggester()
+    refreshMergeSuggest()
     queuePosition()
   }
 
@@ -816,9 +822,199 @@
       pickSuggestion(open.active)
     } else if (event.key === 'Escape') {
       closeSuggester()
+      closeMergeSuggest()
     } else {
       // Moving the caret away leaves the list behind.
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) closeSuggester()
+      return false
+    }
+    event.preventDefault()
+    return true
+  }
+
+  // Built-in `{{` merge-field autocomplete: suggests fields already used in the
+  // draft and columns from the document's bound spreadsheet (fetched lazily once).
+  type MergeSuggestItem = { name: string; detail: string; icon: string }
+  type OpenMergeSuggest = {
+    from: number; query: string; items: MergeSuggestItem[]; active: number; anchor: CaretAnchor; session: number
+  }
+  let mergeSuggest = $state.raw<OpenMergeSuggest | null>(null)
+  let mergeSuggestRequest = 0
+  let mergeSuggestDismissed: { from: number; blockStart: number } | null = null
+  let boundSheetHeaders = $state.raw<string[] | null>(null)
+  let boundSheetDocId = ''
+  let boundSheetVersion = -1
+  let boundSheetSeq = 0
+  let boundSheetPendingKey = ''
+  const mergeSuggestId = 'merge-suggester-' + Math.random().toString(36).slice(2, 8)
+  const effectiveDocVersion = $derived(
+    documentVersion || (documentEditor.draft?.document.id === documentId ? documentEditor.draft.document.version : 0),
+  )
+
+  $effect(() => {
+    const id = documentId
+    const ver = effectiveDocVersion
+    untrack(() => {
+      if (boundSheetDocId !== id) {
+        boundSheetSeq++
+        boundSheetHeaders = null
+        boundSheetDocId = id
+        boundSheetVersion = -1
+        boundSheetPendingKey = ''
+        mergeSuggestDismissed = null
+        closeMergeSuggest()
+      } else if (boundSheetVersion !== -1 && boundSheetVersion !== ver) {
+        boundSheetSeq++
+        boundSheetHeaders = null
+        boundSheetVersion = -1
+        boundSheetPendingKey = ''
+      }
+    })
+  })
+
+  function closeMergeSuggest() {
+    mergeSuggestRequest++
+    if (mergeSuggest) mergeSuggest = null
+  }
+
+  function ensureBoundSheetHeaders() {
+    if (!documentId) return
+    const reqDoc = documentId
+    const reqVer = effectiveDocVersion
+    if (boundSheetDocId === reqDoc && boundSheetVersion === reqVer) return
+    const key = `${reqDoc}:${reqVer}`
+    if (boundSheetPendingKey === key) return
+    const seq = ++boundSheetSeq
+    boundSheetPendingKey = key
+    void inspectMailMerge({ documentId: reqDoc })
+      .then(res => {
+        if (seq !== boundSheetSeq || documentId !== reqDoc) return
+        boundSheetDocId = reqDoc
+        boundSheetVersion = reqVer
+        boundSheetHeaders = res?.headers ?? []
+        refreshMergeSuggest()
+      })
+      .catch(() => {
+        if (seq !== boundSheetSeq || documentId !== reqDoc) return
+        boundSheetDocId = reqDoc
+        boundSheetVersion = reqVer
+        boundSheetHeaders = []
+      })
+      .finally(() => {
+        if (seq === boundSheetSeq) boundSheetPendingKey = ''
+      })
+  }
+
+  function buildMergeSuggestions(query: string): MergeSuggestItem[] {
+    const q = query.trim().toLowerCase()
+    const seen = new Map<string, MergeSuggestItem>()
+    for (const header of boundSheetHeaders ?? []) {
+      const name = header.trim()
+      if (!name) continue
+      const key = name.toLowerCase()
+      if (!seen.has(key)) seen.set(key, { name, detail: 'Sheet column', icon: 'Sheet' })
+    }
+    const draftFields = extractDraftMergeFields(body, layout ? JSON.stringify(layout) : null, resolvedDocumentDirection)
+    for (const field of draftFields) {
+      const name = field.name.trim()
+      if (!name) continue
+      const key = name.toLowerCase()
+      const existing = seen.get(key)
+      if (existing) {
+        existing.detail = 'Sheet · In document'
+      } else {
+        seen.set(key, { name, detail: 'In document', icon: 'Braces' })
+      }
+    }
+    const items = [...seen.values()]
+    return q ? items.filter(item => item.name.toLowerCase().includes(q)) : items
+  }
+
+  function refreshMergeSuggest() {
+    if (composing || disabled || slip || !editing || !canvas?.isConnected || canvas.matches(':disabled')) {
+      return closeMergeSuggest()
+    }
+    const { selectionStart: caret, selectionEnd: end } = canvas
+    if (caret !== end) return closeMergeSuggest()
+    const trigger = detectMergeTrigger(canvas.value, caret)
+    if (!trigger) {
+      mergeSuggestDismissed = null
+      return closeMergeSuggest()
+    }
+    if (mergeSuggestDismissed && mergeSuggestDismissed.blockStart === editing.start && mergeSuggestDismissed.from === trigger.from) {
+      return closeMergeSuggest()
+    }
+    mergeSuggestDismissed = null
+    ensureBoundSheetHeaders()
+    const items = buildMergeSuggestions(trigger.query)
+    if (!items.length) return closeMergeSuggest()
+    const request = ++mergeSuggestRequest
+    const session = editSession
+    void tick().then(() => {
+      if (request !== mergeSuggestRequest || composing || session !== editSession || !canvas?.isConnected) return
+      const rect = caretRect(canvas.selectionEnd)
+      mergeSuggest = rect
+        ? {
+            from: trigger.from,
+            query: trigger.query,
+            items,
+            session,
+            anchor: { x: rect.left, top: rect.top, bottom: rect.bottom },
+            active: Math.min(mergeSuggest && mergeSuggest.from === trigger.from ? mergeSuggest.active : 0, items.length - 1),
+          }
+        : null
+    })
+  }
+
+  function syncMergeSuggestAtCaret() {
+    if (!editing || !canvas?.isConnected || composing || disabled || slip) {
+      closeMergeSuggest()
+      return
+    }
+    const { selectionStart: caret, selectionEnd: end } = canvas
+    if (caret !== end || !detectMergeTrigger(canvas.value, caret)) {
+      closeMergeSuggest()
+      return
+    }
+    if (mergeSuggest) refreshMergeSuggest()
+  }
+
+  function handleCanvasCaretMove() {
+    queuePosition()
+    syncMergeSuggestAtCaret()
+  }
+
+  function pickMergeSuggestion(index: number) {
+    const open = mergeSuggest
+    const item = open?.items[index]
+    closeMergeSuggest()
+    if (!open || !item || disabled || composing || open.session !== editSession || !editing || !canvas?.isConnected || canvas.matches(':disabled')) {
+      return
+    }
+    const caret = canvas.selectionEnd
+    if (canvas.selectionStart !== caret || open.from < 0 || open.from > caret) return
+    const liveTrigger = detectMergeTrigger(canvas.value, caret)
+    if (!liveTrigger || liveTrigger.from !== open.from) return
+    const completed = applyMergeCompletion(canvas.value, liveTrigger.from, caret, item.name)
+    const consumeEnd = canvas.value.startsWith('}}', caret) ? caret + 2 : caret
+    const inserted = completed.text.slice(liveTrigger.from, completed.caret)
+    replaceText({ start: liveTrigger.from, end: consumeEnd, text: inserted, from: inserted.length, to: inserted.length })
+  }
+
+  function mergeSuggestKey(event: KeyboardEvent) {
+    const open = mergeSuggest
+    if (!open || event.metaKey || event.ctrlKey || event.altKey) return false
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      mergeSuggest = { ...open, active: (open.active + step + open.items.length) % open.items.length }
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
+      if (event.shiftKey) return false
+      pickMergeSuggestion(open.active)
+    } else if (event.key === 'Escape') {
+      mergeSuggestDismissed = { from: open.from, blockStart: editing?.start ?? 0 }
+      closeMergeSuggest()
+    } else {
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) closeMergeSuggest()
       return false
     }
     event.preventDefault()
@@ -875,6 +1071,7 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.isComposing || composing) return
+    if (mergeSuggestKey(event)) return
     if (suggesterKey(event)) return
     if (shouldDismissHoverOnKeydown(event)) dismissHover()
     // Plugin keymaps come before Edzet's block keys, never during IME
@@ -1537,6 +1734,7 @@
         dismissHover()
       }
       closeSuggester()
+      closeMergeSuggest()
     }
     window.addEventListener('scroll', scrolled, true)
     return () => {
@@ -1550,6 +1748,7 @@
       clearTimeout(hoverLeaveTimer)
       cancelHoverAI()
       clearHighlights()
+      boundSheetSeq++
     }
   })
 
@@ -2445,7 +2644,10 @@
 
 </script>
 
-<svelte:document onselectionchange={queuePosition} onkeydown={event => {
+<svelte:document onselectionchange={() => {
+  queuePosition()
+  if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas) syncMergeSuggestAtCaret()
+}} onkeydown={event => {
   bubbleEscape(event)
   closeDiagnostic(event)
   if (shouldDismissHoverOnKeydown(event)) dismissHover()
@@ -2562,8 +2764,8 @@
       class="thaana-canvas"
       aria-label={label ?? t('writingCanvas')}
       aria-describedby={hintId}
-      aria-controls={suggester ? suggesterId : undefined}
-      aria-activedescendant={suggester ? suggesterId + '-' + suggester.active : undefined}
+      aria-controls={mergeSuggest ? mergeSuggestId : suggester ? suggesterId : undefined}
+      aria-activedescendant={mergeSuggest ? mergeSuggestId + '-' + mergeSuggest.active : suggester ? suggesterId + '-' + suggester.active : undefined}
       dir={activeBlockDirection}
       lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
@@ -2574,13 +2776,14 @@
       ondrop={dropFiles}
       onpaste={paste}
       onkeydown={keydown}
-      onselect={queuePosition}
+      onselect={handleCanvasCaretMove}
       onscroll={queuePosition}
       onfocus={queuePosition}
       onblur={checkBlur}
-      onpointerup={queuePosition}
+      onpointerup={handleCanvasCaretMove}
+      onclick={handleCanvasCaretMove}
       oncontextmenu={canvasMenu}
-      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null; closeSuggester() }}
+      oncompositionstart={() => { undo = null; composingValue = canvas.value; composing = true; anchor = null; closeSuggester(); closeMergeSuggest() }}
       oncompositionend={() => {
         composing = false
         acceptInput(canvas.value)
@@ -2588,7 +2791,13 @@
       }}
     ></textarea>
     {@render mark(selectionTop !== null, selectionTop, !displayed.trim(), () => openFromCanvas())}
-    {#if suggester}
+    {#if mergeSuggest}
+      <PluginSuggester id={mergeSuggestId}
+        items={mergeSuggest.items.map(item => ({ label: item.name, detail: item.detail, icon: item.icon }))}
+        active={mergeSuggest.active} anchor={mergeSuggest.anchor}
+        rtl={activeBlockDirection === 'rtl'} onpick={pickMergeSuggestion}
+        onactive={index => { if (mergeSuggest) mergeSuggest = { ...mergeSuggest, active: index } }} />
+    {:else if suggester}
       <PluginSuggester id={suggesterId} items={suggester.items} active={suggester.active} anchor={suggester.anchor}
         rtl={activeBlockDirection === 'rtl'} onpick={pickSuggestion}
         onactive={index => { if (suggester) suggester = { ...suggester, active: index } }} />
@@ -2623,7 +2832,7 @@
 {#snippet slipSurface()}
   {#if slip}
     {#key slipSession}
-      <InlineSlip bind:this={slipView} {documentId} target={slip} {body} blocks={slipBlocks}
+      <InlineSlip bind:this={slipView} {documentId} target={slip} {body} docDir={resolvedDocumentDirection} blocks={slipBlocks}
         bind:review={slipReview} bind:busy={slipBusy} {onsetup} {ondesign}
         onclose={(applied, refocus) => void closeSlip(applied, refocus)}
         onblock={token => void runBlockCommand(token)} onreopen={reopenSlip} />

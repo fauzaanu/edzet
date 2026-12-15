@@ -1,13 +1,15 @@
 <script module lang="ts">
   import { getContext, setContext, type Snippet } from 'svelte'
 
-  export type ModalSize = 'default' | 'wide'
+  export type ModalSize = 'default' | 'wide' | 'xl'
 
   /** Dialog chrome that content can claim when a parent owns the `<Modal>`. */
   export interface ModalHost {
     size: ModalSize | undefined
     /** Content runs edge to edge and manages its own scrolling (two-pane layouts). */
     flush: boolean
+    /** When false, Escape, backdrop click, and the header close button are blocked. */
+    closable: boolean
     actions: Snippet | undefined
     footer: Snippet | undefined
   }
@@ -31,24 +33,27 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { title, onclose, size, flush = false, actions, footer, children }: {
+  let { title, onclose, size, flush = false, closable = true, actions, footer, children }: {
     title: string
     onclose: () => void
     size?: ModalSize
     flush?: boolean
+    closable?: boolean
     actions?: Snippet
     footer?: Snippet
     children: Snippet
   } = $props()
 
-  const host = $state<ModalHost>({ size: undefined, flush: false, actions: undefined, footer: undefined })
+  const host = $state<ModalHost>({ size: undefined, flush: false, closable: true, actions: undefined, footer: undefined })
   setContext(hostKey, host)
 
   let dialog: HTMLDialogElement
   let scrolled = $state(false)
   const heading = $props.id()
   const wide = $derived((size ?? host.size) === 'wide')
+  const xl = $derived((size ?? host.size) === 'xl')
   const edgeToEdge = $derived(flush || host.flush)
+  const canClose = $derived(closable && host.closable)
   const headerActions = $derived(actions ?? host.actions)
   const footerContent = $derived(footer ?? host.footer)
 
@@ -83,6 +88,7 @@
   }
 
   function backdrop(event: MouseEvent) {
+    if (!canClose) return
     const rect = dialog.getBoundingClientRect()
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right
       || event.clientY < rect.top || event.clientY > rect.bottom)) onclose()
@@ -97,14 +103,14 @@
   }
 </script>
 
-<dialog bind:this={dialog} class:wide class:flush={edgeToEdge} aria-labelledby={heading}
-  oncancel={event => { event.preventDefault(); onclose() }}
+<dialog bind:this={dialog} class:wide class:xl class:flush={edgeToEdge} aria-labelledby={heading}
+  oncancel={event => { event.preventDefault(); if (canClose) onclose() }}
   onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
   <header class="dialog-heading" class:scrolled>
     <h2 id={heading} dir="auto">{title}</h2>
     <div class="heading-actions">
       {@render headerActions?.()}
-      <button type="button" class="icon ghost close" onclick={onclose} aria-label={t('close')}
+      <button type="button" class="icon ghost close" disabled={!canClose} onclick={() => { if (canClose) onclose() }} aria-label={t('close')}
         title={t('close')}><X size={16} strokeWidth={1.75} /></button>
     </div>
   </header>
@@ -136,6 +142,10 @@
   dialog.wide {
     inline-size: min(800px, calc(100vw - 32px));
     block-size: min(560px, calc(100vh - 48px));
+  }
+  dialog.xl {
+    inline-size: min(1080px, calc(100vw - 32px));
+    block-size: min(740px, calc(100vh - 48px));
   }
 
   .dialog-heading {
@@ -213,6 +223,6 @@
     .dialog-heading { transition: none; }
   }
   @media (max-width: 640px) {
-    dialog.wide { block-size: calc(100vh - 32px); }
+    dialog.wide, dialog.xl { block-size: calc(100vh - 32px); }
   }
 </style>

@@ -1,5 +1,6 @@
 import { attrListEnd, parseAttrList } from './attrs'
 import { defaultLayout } from './layout'
+import { parseMergeToken } from './merge'
 import {
   attrLine,
   autolinkPat,
@@ -151,10 +152,15 @@ function escapeSegment(body: string, seg: [number, number], paragraph: boolean, 
       if (i + 1 < text.length && !isSpaceChar(text[i + 1])) escape(i, '$ would now start math')
     } else if (c === '{') {
       const rest = text.slice(i)
-      let should = fieldTokenPat.test(rest) || blankTokenPat.test(rest) || selectTokenPat.test(rest) || pagerefPat.test(rest)
-      if (!should) {
-        const end = attrListEnd(text, i)
-        if (end > 0 && parseAttrList(text.slice(i, end))) should = true
+      let should = false
+      if (rest.startsWith('{{')) {
+        if (parseMergeToken(text, i, line)) should = true
+      } else {
+        should = fieldTokenPat.test(rest) || blankTokenPat.test(rest) || selectTokenPat.test(rest) || pagerefPat.test(rest)
+        if (!should) {
+          const end = attrListEnd(text, i)
+          if (end > 0 && parseAttrList(text.slice(i, end))) should = true
+        }
       }
       if (should) escape(i, '{ would now start a field or attribute list')
     } else if (c === '[') {

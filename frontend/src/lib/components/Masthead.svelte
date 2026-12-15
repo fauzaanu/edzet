@@ -31,9 +31,10 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { onopen, onreview, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
+  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
+    onmailmerge?: () => void
     /** A text document is open: export, print and HTML design apply to it. */
     active: boolean
     /** A presentation is open: it brings its own export and present tools. */
@@ -197,6 +198,18 @@
     }
   }
 
+  async function openMailMerge(close: () => void) {
+    const id = editor.draft?.document.id
+    if (!id || exporting || studio.switching) return
+    close()
+    report('')
+    if (!await editor.flush()) {
+      report(editor.error || t('resolveBeforeExport'), true)
+      return
+    }
+    onmailmerge?.()
+  }
+
   /** Runs a built-in export through the pipeline the Files sidebar shares. */
   async function runBuiltinExport(id: string, format: ExportFormat) {
     const outcome = await exportDocumentUnified({ id }, format)
@@ -341,7 +354,9 @@
           {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
           {#snippet children(close)}
             <ExportOptions onexport={format => void runExport(close, format)}
-              onpluginexport={format => void runExport(close, undefined, format)} />
+              onpluginexport={format => void runExport(close, undefined, format)}
+              showMailMerge={active && !deck && !sheet && !!onmailmerge}
+              onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
           {/snippet}
         </Popover>
       </div>

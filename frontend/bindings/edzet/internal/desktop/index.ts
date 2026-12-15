@@ -48,6 +48,7 @@ export type {
     BrowserTabList,
     BrowserVerifyResult,
     BrowserViewportRect,
+    PickedMailMergeFile,
     SafeModeStatus,
     SpreadsheetExport
 } from "./models.js";

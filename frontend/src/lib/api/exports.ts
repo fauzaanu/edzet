@@ -1,5 +1,45 @@
+import { Events } from '@wailsio/runtime'
 import { ExportService } from '../../../bindings/edzet/internal/desktop'
+import type { PickedMailMergeFile } from '../../../bindings/edzet/internal/desktop/models'
+import type {
+  ConfigureMailMergeRequest,
+  ConvertToMergeFieldsRequest,
+  ConvertToMergeFieldsResult,
+  InspectMailMergeRequest,
+  MailMergeExportRequest,
+  MailMergeExportResult,
+  MailMergeInspection,
+  MailMergePreview,
+  MailMergeSource,
+  MergeFieldConversion,
+  PreviewMailMergeRequest,
+} from '../../../bindings/edzet/internal/app/models'
+import type { MergeFieldInfo } from '../../../bindings/edzet/internal/docmodel/models'
+import type { Config as MailMergeConfig, FieldMappingStatus } from '../../../bindings/edzet/internal/mailmerge/models'
 import type { ExportFormat } from '../../../bindings/edzet/internal/model'
+
+export type {
+  ConfigureMailMergeRequest,
+  ConvertToMergeFieldsRequest,
+  ConvertToMergeFieldsResult,
+  FieldMappingStatus,
+  InspectMailMergeRequest,
+  MailMergeConfig,
+  MailMergeExportRequest,
+  MailMergeExportResult,
+  MailMergeInspection,
+  MailMergePreview,
+  MailMergeSource,
+  MergeFieldConversion,
+  MergeFieldInfo,
+  PickedMailMergeFile,
+  PreviewMailMergeRequest,
+}
+
+export interface MailMergeProgress {
+  done: number
+  total: number
+}
 
 export const exportDocument = (documentId: string, format: ExportFormat) =>
   ExportService.ExportDocument({ documentId, format, destination: '' })
@@ -37,3 +77,31 @@ export const exportMarkdown = (documentId: string, format: ExportFormat, body: s
 /** Saves binary plugin output. Resolves to an empty path when the user cancels. */
 export const saveCustomExportBytes = (defaultName: string, ext: string, base64Data: string) =>
   ExportService.SaveCustomExportBytes(defaultName, ext, base64Data)
+
+export const inspectMailMerge = (req: InspectMailMergeRequest) =>
+  ExportService.InspectMailMerge(req)
+
+export const previewMailMergeRecord = (req: PreviewMailMergeRequest) =>
+  ExportService.PreviewMailMergeRecord(req)
+
+export const configureMailMerge = (req: ConfigureMailMergeRequest) =>
+  ExportService.ConfigureMailMerge(req)
+
+export const convertToMergeFields = (req: ConvertToMergeFieldsRequest) =>
+  ExportService.ConvertToMergeFields(req)
+
+export const pickMailMergeSource = () =>
+  ExportService.PickMailMergeSource()
+
+export const exportMailMerge = (req: MailMergeExportRequest) =>
+  ExportService.ExportMailMerge(req)
+
+/** Subscribes to desktop mail merge export progress events (`{ done, total }`). */
+export function onMailMergeProgress(listener: (progress: MailMergeProgress) => void) {
+  return Events.On('mailmerge:progress', event => {
+    const data = event?.data as MailMergeProgress | undefined
+    if (data && typeof data.done === 'number' && typeof data.total === 'number') {
+      listener({ done: data.done, total: data.total })
+    }
+  })
+}
