@@ -154,12 +154,17 @@ build_macos_helpers() {
         edzet_version=$(tr -d '[:space:]' < "${REPO_ROOT}/internal/version/VERSION")
     fi
 
+    # Because the 5 helper .app bundles live outside Edzet.app/Contents/Frameworks/
+    # (in <appData>/browser-runtime/<ver>/), Chromium's OuterBundle() resolves to
+    # each helper .app itself. Every helper must share Edzet.app's exact
+    # CFBundleIdentifier ("com.edzet.app") so MachPortRendezvousClientMac looks up
+    # com.edzet.app.MachPortRendezvousServer.<pid> matching the main browser process.
     local specs=(
-        "Edzet Helper|com.edzet.app.helper"
-        "Edzet Helper (GPU)|com.edzet.app.helper.gpu"
-        "Edzet Helper (Renderer)|com.edzet.app.helper.renderer"
-        "Edzet Helper (Plugin)|com.edzet.app.helper.plugin"
-        "Edzet Helper (Alerts)|com.edzet.app.helper.alerts"
+        "Edzet Helper|com.edzet.app"
+        "Edzet Helper (GPU)|com.edzet.app"
+        "Edzet Helper (Renderer)|com.edzet.app"
+        "Edzet Helper (Plugin)|com.edzet.app"
+        "Edzet Helper (Alerts)|com.edzet.app"
     )
 
     local spec name bundle_id app_dir macos_dir plist_path

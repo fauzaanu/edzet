@@ -16,6 +16,7 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <strings.h>
 
 #include "include/capi/cef_app_capi.h"
 #include "include/capi/cef_browser_capi.h"
@@ -55,6 +56,7 @@ typedef int (*pfn_cef_browser_host_create_browser)(
     const struct _cef_browser_settings_t *settings,
     struct _cef_dictionary_value_t *extra_info,
     struct _cef_request_context_t *request_context);
+typedef cef_request_context_t *(*pfn_cef_request_context_get_global_context)(void);
 typedef cef_request_context_t *(*pfn_cef_request_context_create_context)(
     const struct _cef_request_context_settings_t *settings,
     struct _cef_request_context_handler_t *handler);
@@ -78,6 +80,7 @@ typedef struct {
     pfn_cef_shutdown shutdown;
     pfn_cef_do_message_loop_work do_message_loop_work;
     pfn_cef_browser_host_create_browser create_browser;
+    pfn_cef_request_context_get_global_context get_global_request_context;
     pfn_cef_request_context_create_context create_request_context;
     pfn_cef_string_utf8_to_utf16 utf8_to_utf16;
     pfn_cef_string_utf16_to_utf8 utf16_to_utf8;
@@ -416,6 +419,13 @@ static void CEF_CALLBACK edzet_app_on_before_command_line_processing(
         }
         edzet_append_switch(command_line, "disable-blink-features", "AutomationControlled");
         edzet_append_switch(command_line, "enable-smooth-scrolling", NULL);
+        // Prevent macOS Keychain failure & profile error dialog on ad-hoc signed builds
+        // while cookies, localStorage, and IndexedDB still persist to disk.
+        edzet_append_switch(command_line, "use-mock-keychain", NULL);
+        // Suppress macOS notification permission banner and first-run prompts on launch.
+        edzet_append_switch(command_line, "disable-notifications", NULL);
+        edzet_append_switch(command_line, "no-first-run", NULL);
+        edzet_append_switch(command_line, "no-default-browser-check", NULL);
         // Ensure Metal GPU acceleration stays enabled on macOS (never pass disable-gpu).
     }
     edzet_release_cef_obj(command_line);
@@ -1227,6 +1237,7 @@ static int edzet_resolve_cef_api(void *dl, char *err_buf, size_t err_buf_len) {
     RESOLVE_SYM(shutdown, "cef_shutdown");
     RESOLVE_SYM(do_message_loop_work, "cef_do_message_loop_work");
     RESOLVE_SYM(create_browser, "cef_browser_host_create_browser");
+    RESOLVE_SYM(get_global_request_context, "cef_request_context_get_global_context");
     RESOLVE_SYM(create_request_context, "cef_request_context_create_context");
     RESOLVE_SYM(utf8_to_utf16, "cef_string_utf8_to_utf16");
     RESOLVE_SYM(utf16_to_utf8, "cef_string_utf16_to_utf8");
@@ -1302,6 +1313,13 @@ int edzet_cef_bridge_init(uintptr_t runtime_handle,
         edzet_cef_str_from_utf8([frameworkDir UTF8String], &settings.framework_dir_path);
         edzet_cef_str_from_utf8([helperPath UTF8String], &settings.browser_subprocess_path);
         edzet_cef_str_from_utf8([rootCache UTF8String], &settings.root_cache_path);
+        if ([rootCache length] > 0) {
+            // Setting cache_path == root_cache_path persists the global default profile
+            // once under <rootCache>/Default (never double-opening Default via a second
+            // RequestContext and never falling back to incognito mode).
+            edzet_cef_str_from_utf8([rootCache UTF8String], &settings.cache_path);
+            settings.persist_session_cookies = 1;
+        }
         edzet_cef_str_from_utf8([userAgent UTF8String], &settings.user_agent);
         edzet_cef_str_from_utf8("Edzet Browser", &settings.keychain_service_name);
         edzet_cef_str_from_utf8("Edzet", &settings.keychain_account_name);
@@ -1326,6 +1344,7 @@ int edzet_cef_bridge_init(uintptr_t runtime_handle,
         edzet_cef_str_clear(&settings.framework_dir_path);
         edzet_cef_str_clear(&settings.browser_subprocess_path);
         edzet_cef_str_clear(&settings.root_cache_path);
+        edzet_cef_str_clear(&settings.cache_path);
         edzet_cef_str_clear(&settings.user_agent);
         edzet_cef_str_clear(&settings.keychain_service_name);
         edzet_cef_str_clear(&settings.keychain_account_name);
@@ -1356,9 +1375,45 @@ int edzet_cef_bridge_init(uintptr_t runtime_handle,
     return 0;
 }
 
+static int edzet_is_default_profile(const char *profile_id,
+                                    const char *cache_path,
+                                    int ephemeral) {
+    if (ephemeral) {
+        return 0;
+    }
+    if (profile_id == NULL || profile_id[0] == '\0' ||
+        strcasecmp(profile_id, "default") == 0) {
+        return 1;
+    }
+    if (cache_path != NULL && cache_path[0] != '\0') {
+        size_t len = strlen(cache_path);
+        while (len > 1 && cache_path[len - 1] == '/') {
+            len--;
+        }
+        const char *base = cache_path;
+        for (size_t i = len; i > 0; i--) {
+            if (cache_path[i - 1] == '/') {
+                base = cache_path + i;
+                break;
+            }
+        }
+        size_t base_len = (size_t)((cache_path + len) - base);
+        if (base_len == 7 && strncasecmp(base, "default", 7) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static cef_request_context_t *edzet_get_or_create_rc_on_main(const char *profile_id,
                                                              const char *cache_path,
                                                              int ephemeral) {
+    // Use Chromium's global default RequestContext (NULL) for the built-in "default"
+    // profile so we never double-open <rootCache>/Default on case-insensitive APFS.
+    if (edzet_is_default_profile(profile_id, cache_path, ephemeral)) {
+        return NULL;
+    }
+
     if (!ephemeral && profile_id != NULL && profile_id[0] != '\0') {
         pthread_mutex_lock(&g_bridge_lock);
         for (edzet_rc_slot_t *cur = g_contexts; cur != NULL; cur = cur->next) {
@@ -1823,6 +1878,20 @@ int edzet_cef_bridge_resolve_jsdialog(const char *tab_id,
 
 void edzet_cef_bridge_clear_profile(const char *profile_id) {
     if (profile_id == NULL || !g_bridge_ready) {
+        return;
+    }
+    if (strcasecmp(profile_id, "default") == 0) {
+        edzet_bridge_main_async(^{
+            if (g_api.get_global_request_context != NULL) {
+                cef_request_context_t *global_rc = g_api.get_global_request_context();
+                if (global_rc != NULL) {
+                    if (global_rc->clear_http_cache != NULL) {
+                        global_rc->clear_http_cache(global_rc, NULL);
+                    }
+                    global_rc->base.base.release(&global_rc->base.base);
+                }
+            }
+        });
         return;
     }
     cef_request_context_t *rc = NULL;

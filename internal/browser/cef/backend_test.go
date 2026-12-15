@@ -484,6 +484,9 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 	if len(loader.openedTabs) != 1 || loader.openedTabs[0].ParentWindowHandle != 0xCAFE {
 		t.Fatalf("expected lazy parent window handle 0xCAFE forwarded to OpenLiveTab, got %+v", loader.openedTabs)
 	}
+	if loader.openedTabs[0].CachePath != "" || loader.openedTabs[0].Ephemeral {
+		t.Fatalf("expected built-in default profile to use global RequestContext (empty live CachePath, non-ephemeral), got %+v", loader.openedTabs[0])
+	}
 
 	// Zoom factor -> CEF zoom level conversion: log(1.44)/log(1.2) == 2.0.
 	if err := be.SetZoom(context.Background(), "t-live", 1.44); err != nil {

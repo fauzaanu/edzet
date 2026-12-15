@@ -180,6 +180,15 @@ func TestDarwinPackagedRuntimeArchiveSymbolsAndCodeSignHeadless(t *testing.T) {
 		if err != nil {
 			t.Fatalf("codesign --verify --strict %s failed: %v (%s)", bundlePath, err, string(csOut))
 		}
+
+		plistPath := filepath.Join(bundlePath, "Contents", "Info.plist")
+		bidOut, err := exec.Command("plutil", "-extract", "CFBundleIdentifier", "raw", plistPath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("plutil CFBundleIdentifier %s failed: %v (%s)", plistPath, err, string(bidOut))
+		}
+		if gotBID := strings.TrimSpace(string(bidOut)); gotBID != "com.edzet.app" {
+			t.Fatalf("%s CFBundleIdentifier = %q, want %q (must match Edzet.app for MachPortRendezvous)", h.bundle, gotBID, "com.edzet.app")
+		}
 	}
 	fwBundle := filepath.Join(inst.InstallDir(), "Chromium Embedded Framework.framework")
 	if csOut, err := exec.Command("codesign", "--verify", "--strict", fwBundle).CombinedOutput(); err != nil {

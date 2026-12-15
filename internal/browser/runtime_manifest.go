@@ -44,8 +44,8 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ChromiumVersion: DefaultChromiumVersion,
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-macos-arm64.tar.gz",
-		Size:            145_932_523,
-		SHA256:          "ad58a480275f8ccd76cef4204f8166d9c5e7c64e272be77bfdcfef813e9eb940",
+		Size:            145_932_456,
+		SHA256:          "84b7335d2538e366a2c73678e500164abab748fa233da9e46151d89aef9e943e",
 		BinaryRelPath:   "Chromium Embedded Framework.framework/Chromium Embedded Framework",
 		HelperRelPath:   "Edzet Helper.app/Contents/MacOS/Edzet Helper",
 		ExtraHelperRelPaths: []string{

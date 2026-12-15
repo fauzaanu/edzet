@@ -559,13 +559,18 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	b.mu.Unlock()
 
 	if live != nil {
-		if !ephemeral && cachePath != "" {
-			_ = os.MkdirAll(cachePath, 0o700)
+		liveCachePath := cachePath
+		if !ephemeral && (strings.EqualFold(req.ProfileID, browser.DefaultProfileID) || strings.EqualFold(filepath.Base(cachePath), browser.DefaultProfileID)) {
+			// The built-in "default" profile uses Chromium's global default
+			// RequestContext opened at <rootCache>/Default during cef_initialize.
+			liveCachePath = ""
+		} else if !ephemeral && liveCachePath != "" {
+			_ = os.MkdirAll(liveCachePath, 0o700)
 		}
 		openErr := live.OpenLiveTab(LiveTabConfig{
 			TabID:              req.TabID,
 			ProfileID:          req.ProfileID,
-			CachePath:          cachePath,
+			CachePath:          liveCachePath,
 			Ephemeral:          ephemeral,
 			URL:                validated,
 			ParentWindowHandle: b.parentHandle(),

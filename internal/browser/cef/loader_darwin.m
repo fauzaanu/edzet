@@ -237,6 +237,7 @@ int edzet_cef_probe_core_symbols(uintptr_t handle, char *missing_buf, size_t mis
         "cef_shutdown",
         "cef_do_message_loop_work",
         "cef_browser_host_create_browser",
+        "cef_request_context_get_global_context",
         "cef_request_context_create_context",
         "cef_string_utf8_to_utf16",
         "cef_string_utf16_to_utf8",
