@@ -3,6 +3,7 @@ import { blockState } from './parse'
 import { eachInlines, isThaana } from './numbering'
 import { fontStack, styleAttr } from './css'
 import { renderMath } from './math'
+import { resolveMergeNode } from './merge'
 import { canonicalLength, lengthCSS, parseBorder, borderCSS, fields, trimSpace, validName } from './values'
 import { sortStrings } from './attrs'
 import type { Resolved } from './resolve'
@@ -18,6 +19,10 @@ export interface HTMLOptions {
   bands?: boolean
   /** Skips MathML and shows TeX source. */
   noMath?: boolean
+  /** Resolves {{name}} merge fields when provided; omit to render inline template chips. */
+  mergeValues?: Record<string, string>
+  /** Emits Warn.UnresolvedMerge when a merge field has no value or default (or when mergeValues is unset). */
+  warnUnresolvedMerge?: boolean
 }
 
 const languagePattern = /^[A-Za-z0-9_+.#-]{1,32}$/
@@ -760,6 +765,9 @@ class HTMLWriter {
           case 'pageref':
             this.out += openTag('a', [['class', 'ez-pageref'], ['href', '#' + anchorID(n.arg)], ['data-ez-pageref', anchorID(n.arg)]]) + '</a>'
             break
+          case 'merge':
+            this.mergeField(n, line)
+            break
           default:
             this.out += openTag('span', [['class', 'ez-field'], ['data-ez-field', n.field ?? '']]) + '</span>'
         }
@@ -818,6 +826,41 @@ class HTMLWriter {
       this.out += '</ins>'
     } else inner()
     this.popTh()
+  }
+
+  mergeField(n: Inline, line: number) {
+    const name = n.arg ?? ''
+    const dir = typeof n.attrs?.dir === 'string' ? n.attrs.dir : ''
+    if (this.opts.mergeValues != null) {
+      const { value, resolved } = resolveMergeNode(n, this.opts.mergeValues)
+      if (!resolved) {
+        if (this.opts.warnUnresolvedMerge) this.warn(Warn.UnresolvedMerge, 'unresolved merge field ' + name, line)
+        return
+      }
+      if (!value) return
+      this.out += openTag('bdi', [['dir', dir]])
+      const lines = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        if (i > 0) this.out += '<br>'
+        this.out += this.text(lines[i])
+      }
+      this.out += '</bdi>'
+      return
+    }
+    if (this.opts.warnUnresolvedMerge) this.warn(Warn.UnresolvedMerge, 'unresolved merge field ' + name, line)
+    const format = typeof n.attrs?.format === 'string' ? n.attrs.format : ''
+    const def = typeof n.attrs?.default === 'string' ? n.attrs.default : ''
+    const sample = typeof n.attrs?.sample === 'string' ? n.attrs.sample : ''
+    const attrs: Attr[] = [
+      ['class', 'ez-merge-field'],
+      ['data-ez-merge', name],
+      ['data-ez-format', format],
+      ['data-ez-dir', dir],
+      ['data-ez-default', def],
+      ['data-ez-sample', sample],
+    ]
+    const label = sample || '{{' + name + '}}'
+    this.out += openTag('span', attrs) + openTag('bdi', [['dir', dir]]) + this.text(label) + '</bdi></span>'
   }
 }
 

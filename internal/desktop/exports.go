@@ -4,24 +4,48 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 
 	"edzet/internal/app"
 	"edzet/internal/convert"
+	"edzet/internal/mailmerge"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 )
 
+// MailMergeProgressEvent is emitted during desktop mail merge exports with
+// lightweight {done, total} counters (never cell contents or paths).
+const MailMergeProgressEvent = "mailmerge:progress"
+
+// MailMergeProgress reports batch mail merge progress to the desktop webview.
+type MailMergeProgress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+// PickedMailMergeFile is an external data file chosen through the native open
+// dialog, returned as basename + base64 without exposing raw filesystem paths.
+type PickedMailMergeFile struct {
+	Filename   string `json:"filename"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+	Cancelled  bool   `json:"cancelled,omitempty"`
+}
+
 type ExportService struct {
 	core
-	exports   *app.Exports
-	workspace *app.Workspace
-	choose    app.SaveDialog
-	mu        sync.RWMutex
-	exported  map[string]struct{}
+	exports           *app.Exports
+	workspace         *app.Workspace
+	choose            app.SaveDialog
+	chooseDir         app.DirDialog
+	openFile          app.OpenFileDialog
+	emitMergeProgress func(MailMergeProgress)
+	mu                sync.RWMutex
+	exported          map[string]struct{}
 }
 
 func NewExportService(gate *CoreGate, exports *app.Exports, choose app.SaveDialog) *ExportService {
@@ -35,6 +59,17 @@ func AttachExportWorkspace(s *ExportService, workspace *app.Workspace) {
 		return
 	}
 	s.workspace = workspace
+}
+
+// AttachExportMailMerge wires native directory/file dialogs and progress event
+// emission used by desktop mail merge operations.
+func AttachExportMailMerge(s *ExportService, chooseDir app.DirDialog, openFile app.OpenFileDialog, emitProgress func(MailMergeProgress)) {
+	if s == nil {
+		return
+	}
+	s.chooseDir = chooseDir
+	s.openFile = openFile
+	s.emitMergeProgress = emitProgress
 }
 
 func (s *ExportService) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
@@ -216,4 +251,116 @@ func (s *ExportService) PrintDocument(ctx context.Context, documentID string) (b
 		return false, err
 	}
 	return s.exports.PrintDocument(ctx, documentID)
+}
+
+func (s *ExportService) InspectMailMerge(ctx context.Context, req app.InspectMailMergeRequest) (app.MailMergeInspection, error) {
+	if err := s.check(ctx); err != nil {
+		return app.MailMergeInspection{}, err
+	}
+	if s.workspace == nil {
+		return app.MailMergeInspection{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	return s.workspace.InspectMailMerge(ctx, req)
+}
+
+func (s *ExportService) PreviewMailMergeRecord(ctx context.Context, req app.PreviewMailMergeRequest) (app.MailMergePreview, error) {
+	if err := s.check(ctx); err != nil {
+		return app.MailMergePreview{}, err
+	}
+	return s.exports.PreviewMailMergeRecord(ctx, req)
+}
+
+func (s *ExportService) ConfigureMailMerge(ctx context.Context, req app.ConfigureMailMergeRequest) (model.Document, error) {
+	if err := s.check(ctx); err != nil {
+		return model.Document{}, err
+	}
+	if s.workspace == nil {
+		return model.Document{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	return s.workspace.ConfigureMailMerge(ctx, req)
+}
+
+func (s *ExportService) ConvertToMergeFields(ctx context.Context, req app.ConvertToMergeFieldsRequest) (app.ConvertToMergeFieldsResult, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ConvertToMergeFieldsResult{}, err
+	}
+	if s.workspace == nil {
+		return app.ConvertToMergeFieldsResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	return s.workspace.ConvertToMergeFields(ctx, req)
+}
+
+// PickMailMergeSource opens a native file chooser filtered to .xlsx, .csv, and
+// .tsv, reads up to 16 MiB, and returns the basename and base64 payload without
+// exposing raw filesystem paths.
+func (s *ExportService) PickMailMergeSource(ctx context.Context) (PickedMailMergeFile, error) {
+	if err := s.check(ctx); err != nil {
+		return PickedMailMergeFile{}, err
+	}
+	if s.openFile == nil {
+		return PickedMailMergeFile{}, &model.Error{Code: model.ErrUnavailable, Message: "file picker is unavailable"}
+	}
+	path, err := s.openFile("Select mail merge data file", []string{".xlsx", ".csv", ".tsv"})
+	if err != nil {
+		return PickedMailMergeFile{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return PickedMailMergeFile{Cancelled: true}, nil
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".xlsx", ".csv", ".tsv":
+	default:
+		return PickedMailMergeFile{}, &model.Error{Code: model.ErrValidation, Message: "select an .xlsx, .csv, or .tsv data file"}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return PickedMailMergeFile{}, &model.Error{Code: model.ErrUnavailable, Message: "could not open selected data file"}
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, app.MaxMailMergeExternalBytes+1))
+	if err != nil {
+		return PickedMailMergeFile{}, &model.Error{Code: model.ErrUnavailable, Message: "could not read selected data file"}
+	}
+	if len(data) > app.MaxMailMergeExternalBytes {
+		return PickedMailMergeFile{}, &model.Error{Code: model.ErrValidation, Message: "selected data file exceeds 16 MiB"}
+	}
+	return PickedMailMergeFile{
+		Filename:   filepath.Base(path),
+		DataBase64: base64.StdEncoding.EncodeToString(data),
+	}, nil
+}
+
+// ExportMailMerge runs a desktop mail merge export using native dialogs,
+// emitting lightweight mailmerge:progress events ({done, total}) and
+// remembering exported output files for OpenExportedFile/RevealExportedFile.
+func (s *ExportService) ExportMailMerge(ctx context.Context, req app.MailMergeExportRequest) (app.MailMergeExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return app.MailMergeExportResult{}, err
+	}
+	var onProgress func(done, total int, label string)
+	if s.emitMergeProgress != nil {
+		onProgress = func(done, total int, _ string) {
+			s.emitMergeProgress(MailMergeProgress{Done: done, Total: total})
+		}
+	}
+	result, err := s.exports.ExportMailMergeWithDialogs(ctx, req, s.choose, s.chooseDir, onProgress)
+	if err != nil || result.Cancelled {
+		return result, err
+	}
+	s.mu.Lock()
+	switch result.OutputMode {
+	case mailmerge.OutputCombined, mailmerge.OutputZIP:
+		if result.Path != "" {
+			s.exported[result.Path] = struct{}{}
+		}
+	case mailmerge.OutputFolder:
+		if result.Path != "" {
+			for _, name := range result.Files {
+				s.exported[filepath.Join(result.Path, name)] = struct{}{}
+			}
+		}
+	}
+	s.mu.Unlock()
+	return result, nil
 }

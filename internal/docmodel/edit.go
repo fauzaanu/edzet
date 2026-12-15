@@ -16,6 +16,7 @@ type EditOp struct {
 	Match      string         `json:"match,omitempty"`
 	Occurrence int            `json:"occurrence,omitempty"`
 	Container  string         `json:"container,omitempty"`
+	Field      string         `json:"field,omitempty"`
 }
 
 // BlockSummary is a compact view of a block for tools.
@@ -373,6 +374,50 @@ func EditBlocks(body string, layout Layout, ops []EditOp) (string, []Warning, er
 			}
 			start := b.ContentStart + at
 			add(i, start, start+len(op.Match), "["+op.Match+"]"+FormatAttrList(items))
+		case "make_merge_field":
+			loc := lookup(i, op.Ref)
+			if loc == nil {
+				continue
+			}
+			b := loc.block
+			if op.Match == "" || strings.ContainsAny(op.Match, "\n\r[]{}") {
+				fail(i, "match must be plain text on one line")
+				continue
+			}
+			fieldName := strings.TrimSpace(op.Field)
+			if !ValidMergeFieldName(fieldName) {
+				fail(i, "field must be a valid merge field name (1-100 characters, no {, }, |, or newlines)")
+				continue
+			}
+			validated, errs := validateMergeAttrs(op.Attrs)
+			if len(errs) > 0 {
+				for _, msg := range errs {
+					fail(i, "%s", msg)
+				}
+				continue
+			}
+			occurrence := op.Occurrence
+			if occurrence <= 0 {
+				occurrence = 1
+			}
+			content := body[b.ContentStart:b.ContentEnd]
+			at := -1
+			from := 0
+			for n := 0; n < occurrence; n++ {
+				k := strings.Index(content[from:], op.Match)
+				if k < 0 {
+					at = -1
+					break
+				}
+				at = from + k
+				from = at + len(op.Match)
+			}
+			if at < 0 {
+				fail(i, "%q occurs fewer than %d times in block %s", op.Match, occurrence, op.Ref)
+				continue
+			}
+			start := b.ContentStart + at
+			add(i, start, start+len(op.Match), FormatMergeToken(fieldName, validated))
 		case "wrap":
 			from, to := lookup(i, op.From), lookup(i, op.To)
 			if from == nil || to == nil {

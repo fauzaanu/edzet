@@ -55,6 +55,10 @@ type docxWriter struct {
 	sectContent bool
 	finalSectPr string
 	seq         map[string]int
+
+	mergeValues         map[string]string
+	warnUnresolvedMerge bool
+	sectionWatermarks   map[string]string
 }
 
 func newDocxWriter(d Document, m *richModel) *docxWriter {
@@ -66,6 +70,7 @@ func newDocxWriter(d Document, m *richModel) *docxWriter {
 		pages: map[string]int{}, index: map[string]int{}, noteIDs: map[string]int{}, commentIDs: map[string]int{},
 		bandRIDs: map[string]string{}, seq: map[string]int{},
 		footRels: &relSet{}, endRels: &relSet{},
+		mergeValues: d.MergeValues, warnUnresolvedMerge: d.WarnUnresolvedMerge,
 	}
 	w.out = &w.body
 	w.cur = w.rels
@@ -839,10 +844,11 @@ var wordHighlights = map[string]string{
 var underlines = map[string]string{"single": "single", "double": "double", "dotted": "dotted", "dashed": "dash", "wave": "wave", "thick": "thick"}
 
 type runOpts struct {
-	rtl     bool
-	styleID string
-	code    bool
-	fitText string
+	rtl      bool
+	forceLTR bool
+	styleID  string
+	code     bool
+	fitText  string
 }
 
 func (w *docxWriter) font(name string) string {
@@ -974,6 +980,8 @@ func (w *docxWriter) rPr(p, full docmodel.Props, o runOpts) string {
 	}
 	if o.rtl {
 		e.set("w:rtl", `<w:rtl/>`)
+	} else if o.forceLTR {
+		e.set("w:rtl", `<w:rtl w:val="0"/>`)
 	}
 	lang := "en-US"
 	if l, ok := p["lang"].(string); ok && l != "" {
@@ -987,6 +995,7 @@ type inlineCtx struct {
 	b         *docmodel.Block
 	base      docmodel.Props
 	rtl       bool
+	forceDir  string
 	path      []*docmodel.Inline
 	del       bool
 	charStyle string
@@ -1075,6 +1084,13 @@ func scriptSegments(text string, defaultRTL bool) []struct {
 
 func (w *docxWriter) textRuns(text string, direct, full docmodel.Props, c inlineCtx) {
 	if text == "" {
+		return
+	}
+	if !c.code && (c.forceDir == "ltr" || c.forceDir == "rtl") {
+		w.out.WriteString(`<w:r>`)
+		w.out.WriteString(w.rPr(direct, full, runOpts{rtl: c.forceDir == "rtl", forceLTR: c.forceDir == "ltr", styleID: c.charStyle, code: c.code}))
+		w.runText(text, c.del)
+		w.out.WriteString(`</w:r>`)
 		return
 	}
 	for _, seg := range scriptSegments(text, c.rtl && !c.code) {
@@ -1188,6 +1204,10 @@ func (w *docxWriter) inline(n *docmodel.Inline, c inlineCtx) {
 
 func (w *docxWriter) span(n *docmodel.Inline, c inlineCtx) {
 	cc := c.with(n)
+	if d, ok := n.Attrs["dir"].(string); ok && (d == "ltr" || d == "rtl") {
+		cc.rtl = d == "rtl"
+		cc.forceDir = d
+	}
 	if n.Style != "" {
 		if s := w.res.Styles[n.Style]; s != nil && s.Type == "character" {
 			cc.charStyle = n.Style
@@ -1333,7 +1353,7 @@ func (w *docxWriter) fieldInline(n *docmodel.Inline, c inlineCtx) {
 	case "sectionpages":
 		w.out.WriteString(w.field("SECTIONPAGES", "1", rpr))
 	case "title":
-		w.out.WriteString(w.field("TITLE", w.d.Title, rpr))
+		w.out.WriteString(w.field("TITLE", w.resolvedTitle(), rpr))
 	case "date":
 		cached := docmodel.FormatDate(w.d.Date, n.Arg)
 		if format, ok := dateFormats[n.Arg]; ok {
@@ -1351,8 +1371,77 @@ func (w *docxWriter) fieldInline(n *docmodel.Inline, c inlineCtx) {
 			return
 		}
 		w.out.WriteString(w.field(`PAGEREF `+mark+` \h`, w.pageOf(mark), rpr))
+	case "merge":
+		w.mergeFieldInline(n, direct, full, c)
 	default:
 		w.textRuns("{"+n.Field+"}", direct, full, c)
+	}
+}
+
+func (w *docxWriter) resolvedTitle() string {
+	title := w.d.Title
+	if w.mergeValues != nil && strings.Contains(title, "{{") {
+		resolved, warnings := docmodel.ResolveMergeText(title, w.mergeValues)
+		if w.warnUnresolvedMerge {
+			for _, warn := range warnings {
+				w.warn(warn.Code, warn.Message)
+			}
+		}
+		return resolved
+	}
+	return title
+}
+
+func (w *docxWriter) mergeFieldInline(n *docmodel.Inline, direct, full docmodel.Props, c inlineCtx) {
+	dir, _ := n.Attrs["dir"].(string)
+	if w.mergeValues != nil {
+		var val string
+		var resolved bool
+		if raw := w.mergeValues[n.Arg]; raw != "" {
+			format, _ := n.Attrs["format"].(string)
+			val = docmodel.FormatMergeValue(raw, format)
+			resolved = true
+		} else if def, ok := n.Attrs["default"].(string); ok && def != "" {
+			val = def
+			resolved = true
+		}
+		if !resolved {
+			if w.warnUnresolvedMerge {
+				w.warn(docmodel.WarnUnresolvedMerge, "unresolved merge field "+n.Arg)
+			}
+			return
+		}
+		if val == "" {
+			return
+		}
+		w.mergeTextRuns(val, dir, direct, full, c)
+		return
+	}
+	if w.warnUnresolvedMerge {
+		w.warn(docmodel.WarnUnresolvedMerge, "unresolved merge field "+n.Arg)
+	}
+	label := "{{" + n.Arg + "}}"
+	if sample, ok := n.Attrs["sample"].(string); ok && sample != "" {
+		label = sample
+	}
+	w.mergeTextRuns(label, dir, direct, full, c)
+}
+
+func (w *docxWriter) mergeTextRuns(text, dir string, direct, full docmodel.Props, c inlineCtx) {
+	normalized := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	switch dir {
+	case "ltr":
+		w.out.WriteString(`<w:r>`)
+		w.out.WriteString(w.rPr(direct, full, runOpts{rtl: false, forceLTR: true, styleID: c.charStyle, code: c.code}))
+		w.runText(normalized, c.del)
+		w.out.WriteString(`</w:r>`)
+	case "rtl":
+		w.out.WriteString(`<w:r>`)
+		w.out.WriteString(w.rPr(direct, full, runOpts{rtl: true, styleID: c.charStyle, code: c.code}))
+		w.runText(normalized, c.del)
+		w.out.WriteString(`</w:r>`)
+	default:
+		w.textRuns(normalized, direct, full, c)
 	}
 }
 

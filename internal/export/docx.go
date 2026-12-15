@@ -161,7 +161,12 @@ func DOCX(d Document) ([]byte, error) {
 // not be embedded, formulas kept as TeX).
 func DOCXWithWarnings(d Document) ([]byte, []docmodel.Warning, error) {
 	m := d.model()
+	return docxFromModel(d, m, nil)
+}
+
+func docxFromModel(d Document, m *richModel, sectionWatermarks map[string]string) ([]byte, []docmodel.Warning, error) {
 	w := newDocxWriter(d, m)
+	w.sectionWatermarks = sectionWatermarks
 	w.render()
 	parts := w.packageParts()
 
@@ -313,7 +318,7 @@ func (w *docxWriter) documentXML() string {
 }
 
 func (w *docxWriter) coreXML() string {
-	title := w.d.Title
+	title := w.resolvedTitle()
 	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n" +
 		`<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
 		`<dc:title>` + xs(title) + `</dc:title><dc:creator>Edzet</dc:creator><dc:language>` + xs(w.language()) + `</dc:language></cp:coreProperties>`

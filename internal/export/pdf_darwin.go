@@ -63,6 +63,12 @@ func renderPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	return runPDFHelper(ctx, markup, false)
 }
 
+const richPDFMode = modePagedInjected
+
+func renderPagedPDF(ctx context.Context, markup []byte) ([]byte, error) {
+	return runPDFHelper(ctx, markup, true)
+}
+
 // renderRichPDF lays out fixed pages with the shared paginator. Content
 // JavaScript stays off in WebKit; the helper injects the paginator itself.
 func renderRichPDF(ctx context.Context, d Document, headHTML string) ([]byte, []string, error) {

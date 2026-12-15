@@ -23,7 +23,7 @@
 
 <script lang="ts">
   import {
-    ArrowLeftRight, ArrowRight, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
+    ArrowLeftRight, ArrowRight, Braces, Check, ChevronDown, ChevronUp, ImagePlus, Languages, MessageCircle, Palette, PenLine, Plus,
     Repeat, RotateCcw, Sparkles, SpellCheck, Square, TextCursorInput, TriangleAlert, X,
   } from '@lucide/svelte'
   import { onMount, tick, untrack } from 'svelte'
@@ -47,12 +47,16 @@
     actionOptions, changeCount, diffWords, insertPadding, jobLabel, mostlyRewritten, resultText, scopeLabel,
     verbLabels, verbRequest, type ActionOption, type InlineActionName, type Verb,
   } from './inlineActions'
+  import { replaceSelectionWithMergeField, suggestFieldName, suggestFieldOptions } from './mergeFields'
+  import { validMergeFieldName } from '../docmodel'
 
-  let { documentId, target, body, blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
+  let { documentId, target, body, docDir = 'ltr', blocks, review = $bindable(), busy = $bindable(), onclose, onsetup, onblock, onreopen }: {
     documentId: string
     target: SlipTarget
     /** The current document text. */
     body: string
+    /** Resolved direction of the active document. */
+    docDir?: 'rtl' | 'ltr'
     blocks: SlipBlock[]
     review: SlipReview | null
     busy: boolean
@@ -63,7 +67,7 @@
     onreopen: (instruction: string) => void
   } = $props()
 
-  type Mode = 'ask' | 'thinking' | 'review' | 'preview' | 'none' | 'error'
+  type Mode = 'ask' | 'merge-field' | 'thinking' | 'review' | 'preview' | 'none' | 'error'
   type Job = {
     verb: Verb; label: string; instruction: string; language: string; action: InlineActionName; prompt: string
     /** The plugin action this job runs, if any. */
@@ -87,6 +91,32 @@
   let failure = $state.raw<{ title: string; message: string; stale?: boolean } | null>(null)
   let previewKind = $state<'replace' | 'insert' | 'image'>('replace')
   let proposed = $state('')
+  let mergeFieldName = $state('')
+  let mergeFieldFormat = $state('')
+  let mergeFieldLTR = $state(false)
+  let mergeFieldSample = $state<string | undefined>(undefined)
+
+  const baseMergeFormats = [
+    { value: '', label: 'Auto / Plain' },
+    { value: 'date:dv', label: 'Dhivehi Date (date:dv)' },
+    { value: 'date:long', label: 'Long Date (date:long)' },
+    { value: 'currency:MVR', label: 'Currency (MVR)' },
+    { value: 'currency:USD', label: 'Currency (USD)' },
+    { value: 'number:2', label: 'Number (2dp)' },
+    { value: 'percent', label: 'Percent' },
+  ] as const
+
+  const mergeFormatOptions = $derived(
+    mergeFieldFormat && !baseMergeFormats.some(item => item.value === mergeFieldFormat)
+      ? [...baseMergeFormats, { value: mergeFieldFormat, label: mergeFieldFormat }]
+      : baseMergeFormats,
+  )
+
+  const mergePreviewField = $derived.by(() => {
+    const trimmed = mergeFieldName.trim()
+    if (!trimmed) return 'field'
+    return validMergeFieldName(trimmed) ? trimmed : suggestFieldName(trimmed)
+  })
   type ReviewWarning = { word?: string; message: string; severity?: 'error' | 'warning' | 'info' }
   let reviewWarnings = $state.raw<ReviewWarning[]>([])
   let reviewWarningsSummary = $state('')
@@ -238,15 +268,50 @@
   function icon(option: ActionOption) {
     if (option.kind === 'again') return Repeat
     if (option.kind === 'design') return Palette
+    if (option.kind === 'merge-field') return Braces
     if (option.kind === 'block') return blocks.find(block => block.token === option.token)?.icon
     if (option.kind === 'plugin') return resolvePluginIcon(option.icon)
     return { polish: Sparkles, grammar: SpellCheck, translate: Languages, continue: ArrowRight, ask: MessageCircle,
       insert: TextCursorInput, draft: Plus, image: ImagePlus }[option.verb!]
   }
 
+  function openMergeFieldBuilder() {
+    const suggested = suggestFieldOptions(target.scope.text, docDir)
+    mergeFieldName = suggested.field
+    mergeFieldFormat = suggested.format ?? ''
+    mergeFieldLTR = suggested.dir === 'ltr'
+    mergeFieldSample = suggested.sample
+    mode = 'merge-field'
+  }
+
+  function applyMergeField(event?: SubmitEvent) {
+    event?.preventDefault()
+    if (applying) return
+    const document = editor.draft?.document
+    if (!document || document.id !== documentId || document.body.replace(/\r\n?/g, '\n') !== target.source || editor.locked) {
+      return fail('Text changed', 'This text was edited, so nothing was applied. Run it again on the current text.', true)
+    }
+    const name = mergeFieldName.trim()
+    if (!name) return
+    const replaced = replaceSelectionWithMergeField(
+      target.source,
+      target.scope.start,
+      target.scope.end,
+      name,
+      {
+        ...(mergeFieldFormat ? { format: mergeFieldFormat } : {}),
+        ...(docDir === 'rtl' && mergeFieldLTR ? { dir: 'ltr' } : {}),
+        ...(mergeFieldSample ? { sample: mergeFieldSample } : {}),
+      },
+    )
+    editor.editDocument({ body: replaced.text })
+    onclose(true, true)
+  }
+
   function choose(index: number) {
     const option = options[index]
     if (!option) return
+    if (option.kind === 'merge-field') return openMergeFieldBuilder()
     if (option.kind === 'block') return onblock(option.token!)
     if (option.kind === 'plugin') {
       const entry = plugins.inlineActions.find(item => item.key === option.id)
@@ -652,6 +717,47 @@
           </button>
         {/each}
       </div>
+    {:else if mode === 'merge-field'}
+      <form class="merge-form" onsubmit={applyMergeField}>
+        <span class="chip verb"><Braces size={12} strokeWidth={2} />Field</span>
+        <div class="merge-input-wrap">
+          <input
+            bind:value={mergeFieldName}
+            data-focus
+            type="text"
+            dir="auto"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Merge field name"
+            placeholder="field_name"
+          />
+        </div>
+        <select
+          class="merge-format"
+          bind:value={mergeFieldFormat}
+          aria-label="Field format"
+        >
+          {#each mergeFormatOptions as fmt (fmt.value)}
+            <option value={fmt.value}>{fmt.label}</option>
+          {/each}
+        </select>
+        {#if docDir === 'rtl'}
+          <button
+            type="button"
+            class="ghost sm"
+            aria-pressed={mergeFieldLTR}
+            title="Isolate field value left-to-right inside RTL text"
+            onclick={() => { mergeFieldLTR = !mergeFieldLTR }}
+          >LTR</button>
+        {/if}
+        <div class="merge-actions">
+          <button type="button" class="ghost sm" onclick={() => { mode = 'ask' }}>Back</button>
+          <button type="submit" class="primary sm" disabled={!mergeFieldName.trim()}>
+            <Braces size={13} strokeWidth={1.9} />Insert <code dir="auto">{`{{${mergePreviewField}}}`}</code>
+          </button>
+          {@render close('Close')}
+        </div>
+      </form>
     {:else if mode === 'thinking'}
       <div class="bar" aria-hidden="true"></div>
       <div class="row strip">
@@ -786,7 +892,62 @@
     white-space: nowrap;
   }
   .chip.scope { max-inline-size: 38%; overflow: hidden; text-overflow: ellipsis; box-shadow: inset 0 0 0 1px var(--hover); }
-  .chip.verb { background: var(--accent-tint); color: var(--accent); }
+  .chip.verb { background: var(--accent-tint); color: var(--accent); display: inline-flex; align-items: center; gap: 4px; }
+  .merge-form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-inline-size: 0;
+    min-block-size: 34px;
+    padding-inline-start: 3px;
+  }
+  .merge-input-wrap {
+    flex: 1 1 6rem;
+    min-inline-size: 90px;
+    display: flex;
+    align-items: center;
+    padding-inline: 8px;
+    border-radius: 6px;
+    background: var(--surface);
+  }
+  .merge-input-wrap:focus-within { box-shadow: var(--slip-ring); }
+  .merge-input-wrap input {
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--mono-font);
+    font-size: var(--fs-12);
+  }
+  .merge-input-wrap input:is(:focus, :focus-visible, :hover) { outline: none; border: 0; box-shadow: none; }
+  .merge-format {
+    flex: 0 1 auto;
+    max-inline-size: 150px;
+    min-block-size: 28px;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: var(--fs-12);
+  }
+  .merge-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: auto;
+    flex: none;
+  }
+  .merge-form button code {
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+    font-weight: 500;
+  }
   .title { display: inline-flex; align-items: center; flex: 0 1 auto; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .title :global(svg) { flex: none; }
   .title.warn { flex: none; }

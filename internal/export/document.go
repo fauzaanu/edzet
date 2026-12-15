@@ -65,6 +65,10 @@ type Document struct {
 	// Fonts lists installed font coverage, used to split a single font
 	// family between the Latin and Thaana slots. Nil skips the check.
 	Fonts map[string]docmodel.FontCoverage
+	// MergeValues resolves {{name}} merge fields during export when non-nil.
+	MergeValues map[string]string
+	// WarnUnresolvedMerge reports unresolved merge fields as export warnings.
+	WarnUnresolvedMerge bool
 }
 
 type Field struct {

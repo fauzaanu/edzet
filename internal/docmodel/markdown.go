@@ -11,7 +11,14 @@ import (
 // em space, form fields become blanks and boxes, page fields and breaks are
 // removed, and footnotes and math are kept.
 func PlainMarkdown(d *Document) string {
-	m := &mdWriter{doc: d}
+	return PlainMarkdownWithMerge(d, nil)
+}
+
+// PlainMarkdownWithMerge degrades a dialect-2 document to portable Markdown,
+// resolving {{name}} merge fields with values when non-nil (or preserving
+// {{name}} placeholders when values is nil).
+func PlainMarkdownWithMerge(d *Document, values map[string]string) string {
+	m := &mdWriter{doc: d, values: values}
 	parts := m.blocks(d.Blocks)
 	for _, id := range noteIDs(d) {
 		note := d.Footnotes[id]
@@ -30,7 +37,10 @@ func PlainMarkdown(d *Document) string {
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
-type mdWriter struct{ doc *Document }
+type mdWriter struct {
+	doc    *Document
+	values map[string]string
+}
 
 var mdEscaper = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`, `<`, `\<`, `~`, `\~`, `|`, `\|`)
 
@@ -272,6 +282,13 @@ func (m *mdWriter) inline(n *Inline) string {
 		}
 		return "[ ]"
 	case InlineField:
+		if n.Field == "merge" {
+			if m.values != nil {
+				val, _ := resolveMergeNode(n, m.values)
+				return mdEscaper.Replace(val)
+			}
+			return "{{" + n.Arg + "}}"
+		}
 		return ""
 	case InlineFootnoteRef:
 		return "[^" + n.Arg + "]"

@@ -157,7 +157,7 @@ func TestSyntaxAndFontTools(t *testing.T) {
 	s := overHTTP(t, loop.URL, loop.Token)
 	all := dispatched[syntaxResult](t, s, "get_document_syntax", `{}`)
 	page := dispatched[syntaxResult](t, s, "get_document_syntax", `{"topic":"page"}`)
-	if len(all.Topics) != 5 || !strings.Contains(page.Syntax, "margins") || len(page.Syntax) >= len(all.Syntax) {
+	if len(all.Topics) != 6 || !strings.Contains(page.Syntax, "margins") || len(page.Syntax) >= len(all.Syntax) {
 		t.Fatalf("syntax = %+v", page)
 	}
 	wantError(t, dispatch(t, s, "get_document_syntax", `{"topic":"poetry"}`), model.ErrValidation)

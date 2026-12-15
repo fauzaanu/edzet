@@ -61,6 +61,10 @@ var richPage = template.Must(template.New("rich").Parse(`<!doctype html>
 
 // richHTML renders a dialect-2 (or laid-out) document through docmodel.
 func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Warning, error) {
+	return richHTMLFromModel(d, d.model(), headHTML, mode, "", nil)
+}
+
+func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode, bodyOverride string, omitBands map[string]bool) ([]byte, []docmodel.Warning, error) {
 	var design string
 	if d.HTMLCSS != nil {
 		var err error
@@ -69,7 +73,6 @@ func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Wa
 			return nil, nil, err
 		}
 	}
-	m := d.model()
 	warnings := append([]docmodel.Warning(nil), m.warnings...)
 	// Page geometry of a rich document comes from its layout only. A classic
 	// document without a layout reaches here for paged output, where its
@@ -80,10 +83,28 @@ func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Wa
 			warnings = append(warnings, docmodel.Warning{Code: "design_page_ignored", Message: "@page in the design CSS is ignored; set the page in the document layout"})
 		}
 	}
-	opts := docmodel.HTMLOptions{Title: d.Title, Date: d.Date, Bands: mode == modeFlow}
-	body, w := docmodel.HTML(m.res, opts)
-	warnings = append(warnings, w...)
-	if strings.TrimSpace(d.RenderedHTML) != "" {
+	title := d.Title
+	if d.MergeValues != nil && strings.Contains(title, "{{") {
+		var tw []docmodel.Warning
+		title, tw = docmodel.ResolveMergeText(title, d.MergeValues)
+		if d.WarnUnresolvedMerge {
+			warnings = append(warnings, tw...)
+		}
+	}
+	opts := docmodel.HTMLOptions{
+		Title:               title,
+		Date:                d.Date,
+		Bands:               mode == modeFlow && len(omitBands) == 0,
+		MergeValues:         d.MergeValues,
+		WarnUnresolvedMerge: d.WarnUnresolvedMerge,
+	}
+	body := bodyOverride
+	if body == "" {
+		var w []docmodel.Warning
+		body, w = docmodel.HTML(m.res, opts)
+		warnings = append(warnings, w...)
+	}
+	if strings.TrimSpace(d.RenderedHTML) != "" && bodyOverride == "" {
 		// The webview rendered the body with the TypeScript docmodel because
 		// a plugin changed the Markdown or how it renders. Go sanitizes it
 		// again; the page CSS still comes from Go's own resolve.
@@ -116,7 +137,7 @@ func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Wa
 	}{
 		Language:  d.Language,
 		Direction: dir,
-		Title:     d.Title,
+		Title:     title,
 		HeadTags:  template.HTML(SanitizeHeadHTML(headHTML)),
 		BaseCSS:   template.CSS(docmodel.DocumentCSS()),
 		LayoutCSS: template.CSS(docmodel.CSS(m.res)),
@@ -132,9 +153,18 @@ func richHTML(d Document, headHTML string, mode htmlMode) ([]byte, []docmodel.Wa
 		data.Paged = true
 		data.PageCSS = template.CSS(pagedCSS(layout.Page))
 		cfg := pageConfig(layout, m.doc.Direction, media)
+		if d.MergeValues != nil && layout.Watermark != nil && strings.Contains(layout.Watermark.Text, "{{") {
+			wmText, wmw := docmodel.ResolveMergeText(layout.Watermark.Text, d.MergeValues)
+			if d.WarnUnresolvedMerge {
+				warnings = append(warnings, wmw...)
+			}
+			if wmMap, ok := cfg["watermark"].(map[string]any); ok {
+				wmMap["text"] = wmText
+			}
+		}
 		raw, _ := json.Marshal(cfg)
 		data.Config = string(raw)
-		bands, bw := bandTemplates(m.res, opts, media)
+		bands, bw := bandTemplates(m.res, opts, media, omitBands)
 		warnings = append(warnings, bw...)
 		data.Bands = template.HTML(bands)
 		if mode == modePagedScript {
@@ -243,7 +273,7 @@ func flowPageCSS(p docmodel.Page, rtl bool) string {
 	}
 	b.WriteString(".ez-section[data-ez-orientation=\"landscape\"]:not([data-ez-size]) { page: ez-landscape; }\n@page ez-landscape { size: landscape; }\n")
 	b.WriteString("body { margin: 0; }\n@media screen { body > .ez-doc { max-width: calc(" + pt(p.Width) + " - " + pt(p.Margins.Start+p.Margins.End) + "); margin: 0 auto; padding: 1rem; } }\n")
-	b.WriteString(".ez-header, .ez-footer { display: flex; gap: 1em; }\n.ez-header > *, .ez-footer > * { flex: 1; }\n.ez-band-center { text-align: center; }\n.ez-band-end { text-align: end; }\n.ez-header[data-ez-rule=\"true\"] { border-block-end: 0.75pt solid; }\n.ez-footer[data-ez-rule=\"true\"] { border-block-start: 0.75pt solid; }\n")
+	b.WriteString(".ez-header, .ez-footer, .ez-merge-band-header, .ez-merge-band-footer { display: flex; gap: 1em; }\n.ez-header > *, .ez-footer > *, .ez-merge-band-header > *, .ez-merge-band-footer > * { flex: 1; }\n.ez-band-center { text-align: center; }\n.ez-band-end { text-align: end; }\n.ez-header[data-ez-rule=\"true\"], .ez-merge-band-header[data-ez-rule=\"true\"] { border-block-end: 0.75pt solid; }\n.ez-footer[data-ez-rule=\"true\"], .ez-merge-band-footer[data-ez-rule=\"true\"] { border-block-start: 0.75pt solid; }\n.ez-section[data-ez-break=\"next\"] + .ez-section { break-before: page; page-break-before: always; }\n")
 	return b.String()
 }
 
@@ -254,10 +284,10 @@ func pagedCSS(p docmodel.Page) string {
 		".ez-page { background: var(--ez-page-background, #ffffff); }\n" +
 		".ez-page:last-child { break-after: auto !important; page-break-after: auto !important; }\n" +
 		".ez-page-header, .ez-page-footer { display: block; }\n" +
-		".ez-page-header > .ez-header, .ez-page-footer > .ez-footer { display: flex; gap: 1em; }\n" +
-		".ez-page-header > * > *, .ez-page-footer > * > * { flex: 1; }\n" +
+		".ez-page-header > .ez-header, .ez-page-footer > .ez-footer, .ez-merge-band-header, .ez-merge-band-footer { display: flex; gap: 1em; }\n" +
+		".ez-page-header > * > *, .ez-page-footer > * > *, .ez-merge-band-header > *, .ez-merge-band-footer > * { flex: 1; }\n" +
 		".ez-band-center { text-align: center; }\n.ez-band-end { text-align: end; }\n" +
-		".ez-header[data-ez-rule=\"true\"] { border-block-end: 0.75pt solid; }\n.ez-footer[data-ez-rule=\"true\"] { border-block-start: 0.75pt solid; }\n" +
+		".ez-header[data-ez-rule=\"true\"], .ez-merge-band-header[data-ez-rule=\"true\"] { border-block-end: 0.75pt solid; }\n.ez-footer[data-ez-rule=\"true\"], .ez-merge-band-footer[data-ez-rule=\"true\"] { border-block-start: 0.75pt solid; }\n" +
 		".ez-page-footnotes { margin-block-start: 0.5em; }\n"
 }
 
@@ -323,11 +353,14 @@ func pageConfig(l docmodel.Layout, direction string, media *embeddedMedia) map[s
 
 // bandTemplates renders every header and footer variant as
 // `<div data-ez-band="header:first">…</div>` for the paginator.
-func bandTemplates(res *docmodel.Resolved, opts docmodel.HTMLOptions, media *embeddedMedia) (string, []docmodel.Warning) {
+func bandTemplates(res *docmodel.Resolved, opts docmodel.HTMLOptions, media *embeddedMedia, omitBands map[string]bool) (string, []docmodel.Warning) {
 	var out strings.Builder
 	var warnings []docmodel.Warning
 	l := res.Doc.Layout
 	for _, kind := range []string{"header", "footer"} {
+		if omitBands[kind] {
+			continue
+		}
 		bands := l.Headers
 		if kind == "footer" {
 			bands = l.Footers

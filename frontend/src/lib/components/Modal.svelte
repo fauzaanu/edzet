@@ -1,7 +1,7 @@
 <script module lang="ts">
   import { getContext, setContext, type Snippet } from 'svelte'
 
-  export type ModalSize = 'default' | 'wide'
+  export type ModalSize = 'default' | 'wide' | 'xl'
 
   /** Dialog chrome that content can claim when a parent owns the `<Modal>`. */
   export interface ModalHost {
@@ -46,6 +46,7 @@
   let scrolled = $state(false)
   const heading = $props.id()
   const wide = $derived((size ?? host.size) === 'wide')
+  const xl = $derived((size ?? host.size) === 'xl')
   const edgeToEdge = $derived(flush || host.flush)
   const headerActions = $derived(actions ?? host.actions)
   const footerContent = $derived(footer ?? host.footer)
@@ -90,7 +91,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} class:wide class:flush={edgeToEdge} aria-labelledby={heading}
+<dialog bind:this={dialog} class:wide class:xl class:flush={edgeToEdge} aria-labelledby={heading}
   oncancel={event => { event.preventDefault(); onclose() }}
   onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
   <header class="dialog-heading" class:scrolled>
@@ -129,6 +130,10 @@
   dialog.wide {
     inline-size: min(800px, calc(100vw - 32px));
     block-size: min(560px, calc(100vh - 48px));
+  }
+  dialog.xl {
+    inline-size: min(1080px, calc(100vw - 32px));
+    block-size: min(740px, calc(100vh - 48px));
   }
 
   .dialog-heading {
@@ -206,6 +211,6 @@
     .dialog-heading { transition: none; }
   }
   @media (max-width: 640px) {
-    dialog.wide { block-size: calc(100vh - 32px); }
+    dialog.wide, dialog.xl { block-size: calc(100vh - 32px); }
   }
 </style>

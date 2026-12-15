@@ -1,5 +1,6 @@
 import type { Document } from './parse'
 import { eachBlock } from './html'
+import { resolveMergeNode } from './merge'
 import { noteIDs } from './resolve'
 import type { Block, Inline } from './types'
 
@@ -37,35 +38,42 @@ function codeFence(s: string): string {
  * Degrades a dialect-2 document to portable Markdown: attributes and layout
  * dropped, spans keep their text, containers unwrapped, tables as GFM, tabs as
  * an em space, form fields as blanks and boxes, page fields and breaks removed.
+ * When mergeValues is provided, {{name}} merge fields resolve to their values;
+ * otherwise they render as {{name}}.
  */
-export function plainMarkdown(d: Document): string {
-  const parts = blocks(d, d.blocks)
+export function plainMarkdown(d: Document, mergeValues?: Record<string, string>): string {
+  return plainMarkdownWithMerge(d, mergeValues)
+}
+
+/** Degrades a dialect-2 document to portable Markdown, resolving merge fields when values is provided. */
+export function plainMarkdownWithMerge(d: Document, values?: Record<string, string>): string {
+  const parts = blocks(d, d.blocks, values)
   for (const id of noteIDs(d)) {
     const note = d.footnotes![id]!
     if (!note.label) continue
-    const lines = blocks(d, note.blocks).join('\n\n').split('\n')
+    const lines = blocks(d, note.blocks, values).join('\n\n').split('\n')
     for (let i = 1; i < lines.length; i++) if (lines[i] !== '') lines[i] = '    ' + lines[i]
     parts.push('[^' + id + ']: ' + lines.join('\n'))
   }
   return parts.join('\n\n') + '\n'
 }
 
-function blocks(d: Document, list: Block[] | undefined): string[] {
+function blocks(d: Document, list: Block[] | undefined, values?: Record<string, string>): string[] {
   const out: string[] = []
   for (const b of list ?? []) {
-    const s = block(d, b)
+    const s = block(d, b, values)
     if (s !== '') out.push(s)
   }
   return out
 }
 
-function block(d: Document, b: Block): string {
+function block(d: Document, b: Block, values?: Record<string, string>): string {
   switch (b.kind) {
     case 'paragraph':
-      return inlines(b.inlines)
+      return inlines(b.inlines, values)
     case 'heading': {
       const level = Math.min(Math.max(b.level ?? 1, 1), 6)
-      let text = inlines(b.inlines)
+      let text = inlines(b.inlines, values)
       if (b.number) text = b.number + ' ' + text
       return '#'.repeat(level) + ' ' + text.replace(/\n/g, ' ')
     }
@@ -76,7 +84,7 @@ function block(d: Document, b: Block): string {
       for (const item of b.children ?? []) {
         let marker = '-'
         if (ordered) marker = n++ + '.'
-        let body = blocks(d, item.children).join('\n\n')
+        let body = blocks(d, item.children, values).join('\n\n')
         if (item.task === 'open') body = '[ ] ' + body
         else if (item.task === 'done') body = '[x] ' + body
         items.push(prefixLines(body, marker + ' ', ' '.repeat(marker.length + 1)))
@@ -84,7 +92,7 @@ function block(d: Document, b: Block): string {
       return items.join(b.list?.loose ? '\n\n' : '\n')
     }
     case 'quote':
-      return prefixLines(blocks(d, b.children).join('\n\n'), '> ', '> ')
+      return prefixLines(blocks(d, b.children, values).join('\n\n'), '> ', '> ')
     case 'code': {
       let fence = '```'
       const literal = b.literal ?? ''
@@ -97,13 +105,13 @@ function block(d: Document, b: Block): string {
       return '---'
     case 'image': {
       let out = '![' + mdEscape(b.image!.alt ?? '') + '](' + b.image!.src + ')'
-      if (b.image!.caption?.length) out += '\n\n*' + inlines(b.image!.caption) + '*'
+      if (b.image!.caption?.length) out += '\n\n*' + inlines(b.image!.caption, values) + '*'
       return out
     }
     case 'table':
-      return table(d, b)
+      return table(d, b, values)
     case 'callout': {
-      let body = blocks(d, b.children).join('\n\n')
+      let body = blocks(d, b.children, values).join('\n\n')
       const title = b.attrs?.title
       if (typeof title === 'string' && title !== '') body = '**' + mdEscape(title) + '**\n\n' + body
       return prefixLines(body, '> ', '> ')
@@ -117,7 +125,7 @@ function block(d: Document, b: Block): string {
       const items: string[] = []
       eachBlock(d.blocks, (h) => {
         if (h.kind !== 'heading') return
-        let text = inlines((h.inlines ?? []).filter((n) => n.kind !== 'footnoteRef'))
+        let text = inlines((h.inlines ?? []).filter((n) => n.kind !== 'footnoteRef'), values)
         if (h.number) text = h.number + ' ' + text
         const indent = '  '.repeat(Math.max((h.level ?? 0) - 1, 0))
         items.push(h.id ? `${indent}- [${text}](#${h.id})` : `${indent}- ${text}`)
@@ -125,10 +133,10 @@ function block(d: Document, b: Block): string {
       return items.join('\n')
     }
   }
-  return blocks(d, b.children).join('\n\n')
+  return blocks(d, b.children, values).join('\n\n')
 }
 
-function table(d: Document, b: Block): string {
+function table(d: Document, b: Block, values?: Record<string, string>): string {
   const rowsIn = b.children ?? []
   if (!rowsIn.length || !b.table) return ''
   const cols = b.table.columns
@@ -137,7 +145,7 @@ function table(d: Document, b: Block): string {
     const cells: string[] = []
     for (const cell of row.children ?? []) {
       let text = ''
-      if (!cell.cell?.covered) text = cell.children?.length ? blocks(d, cell.children).join('; ') : inlines(cell.inlines)
+      if (!cell.cell?.covered) text = cell.children?.length ? blocks(d, cell.children, values).join('; ') : inlines(cell.inlines, values)
       cells.push(text.replace(/\n/g, ' ').replace(/\|/g, '\\|'))
       if ((cell.cell?.colSpan ?? 0) > 1 && b.table!.form === 'blocks') for (let k = 1; k < cell.cell!.colSpan!; k++) cells.push('')
     }
@@ -157,26 +165,26 @@ function table(d: Document, b: Block): string {
     }
   })
   let out = rows.join('\n')
-  if (b.table.caption?.length) out = '*' + inlines(b.table.caption) + '*\n\n' + out
+  if (b.table.caption?.length) out = '*' + inlines(b.table.caption, values) + '*\n\n' + out
   return out
 }
 
-function inlines(nodes: Inline[] | undefined): string {
-  return (nodes ?? []).map(inline).join('')
+function inlines(nodes: Inline[] | undefined, values?: Record<string, string>): string {
+  return (nodes ?? []).map((n) => inline(n, values)).join('')
 }
 
-function inline(n: Inline): string {
+function inline(n: Inline, values?: Record<string, string>): string {
   switch (n.kind) {
     case 'text':
       return mdEscape(n.text ?? '')
     case 'emph':
-      return '*' + inlines(n.children) + '*'
+      return '*' + inlines(n.children, values) + '*'
     case 'strong':
-      return '**' + inlines(n.children) + '**'
+      return '**' + inlines(n.children, values) + '**'
     case 'strike':
-      return '~~' + inlines(n.children) + '~~'
+      return '~~' + inlines(n.children, values) + '~~'
     case 'highlight':
-      return '==' + inlines(n.children) + '=='
+      return '==' + inlines(n.children, values) + '=='
     case 'code': {
       const text = n.text ?? ''
       const fence = codeFence(text)
@@ -185,7 +193,7 @@ function inline(n: Inline): string {
     }
     case 'link': {
       const title = n.arg ? ' "' + n.arg.replace(/"/g, '\\"') + '"' : ''
-      return '[' + inlines(n.children) + '](' + (n.href ?? '') + title + ')'
+      return '[' + inlines(n.children, values) + '](' + (n.href ?? '') + title + ')'
     }
     case 'image':
       return '![' + mdEscape(n.text ?? '') + '](' + (n.href ?? '') + ')'
@@ -201,13 +209,20 @@ function inline(n: Inline): string {
     case 'check':
       return n.attrs?.checked === true ? '[x]' : '[ ]'
     case 'field':
+      if (n.field === 'merge') {
+        if (values != null) {
+          const { value } = resolveMergeNode(n, values)
+          return mdEscape(value)
+        }
+        return '{{' + (n.arg ?? '') + '}}'
+      }
       return ''
     case 'footnoteRef':
       return '[^' + n.arg + ']'
     case 'span': {
       const p = n.attrs ?? {}
       if ('del' in p) return ''
-      let text = inlines(n.children)
+      let text = inlines(n.children, values)
       if (text === '') return ''
       if (p.sup === true) text = '^' + text + '^'
       if (p.sub === true) text = '~' + text + '~'
