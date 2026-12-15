@@ -19,7 +19,7 @@
   })
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.isComposing) return
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       void store.closeFind()

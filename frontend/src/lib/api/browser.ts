@@ -1,4 +1,5 @@
-import { Call, Events } from '@wailsio/runtime'
+import { Events } from '@wailsio/runtime'
+import * as BrowserServiceBindings from '../../../bindings/edzet/internal/desktop/browserservice'
 
 export type BrowserEngineState =
   | 'not_installed'
@@ -192,12 +193,12 @@ export const DEFAULT_BROWSER_STATUS: BrowserEngineStatus = {
 }
 
 export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
-  searchEngine: 'duckduckgo',
+  searchEngine: 'google',
   customSearchUrl: '',
   defaultZoom: 1,
   defaultAppearance: 'system',
-  defaultViewportPreset: 'desktop',
-  aiAccessEnabled: false,
+  defaultViewportPreset: 'responsive',
+  aiAccessEnabled: true,
   defaultProfileId: 'default',
 }
 
@@ -219,12 +220,6 @@ export function formatBrowserBytes(bytes: number): string {
   return (value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)) + ' ' + units[unit]
 }
 
-const SERVICE_PREFIX = 'edzet/internal/desktop.BrowserService.'
-
-function callService<T>(method: string, ...args: unknown[]): Promise<T> {
-  return Call.ByName(SERVICE_PREFIX + method, ...args) as Promise<T>
-}
-
 function listenEvent<T>(name: string, listener: (payload: T) => void): Unsubscribe {
   try {
     return Events.On(name, event => {
@@ -236,45 +231,49 @@ function listenEvent<T>(name: string, listener: (payload: T) => void): Unsubscri
 }
 
 /**
- * Dynamic Wails runtime adapter for BrowserService. Wave 2 can either keep this
- * name-bound bridge or swap in the generated `BrowserService` bindings via
- * `setBrowserBridge(...)`.
+ * Typed Wails runtime adapter backed by the generated `BrowserService`
+ * bindings. Tests can swap in a fake bridge via `setBrowserBridge(...)`.
  */
 export function createWailsBrowserBridge(): BrowserBridge {
   return {
-    getStatus: () => callService<BrowserEngineStatus>('GetStatus'),
-    installEngine: () => callService<BrowserEngineStatus>('InstallEngine'),
-    cancelInstall: () => callService<void>('CancelInstall'),
-    verifyEngine: () => callService<BrowserVerifyResult>('VerifyEngine'),
-    updateEngine: () => callService<BrowserEngineStatus>('UpdateEngine'),
+    getStatus: () => BrowserServiceBindings.GetStatus() as Promise<BrowserEngineStatus>,
+    installEngine: () => BrowserServiceBindings.InstallEngine() as Promise<BrowserEngineStatus>,
+    cancelInstall: () => BrowserServiceBindings.CancelInstall(),
+    verifyEngine: () => BrowserServiceBindings.VerifyEngine(),
+    updateEngine: () => BrowserServiceBindings.UpdateEngine() as Promise<BrowserEngineStatus>,
     uninstallEngine: (options = {}) =>
-      callService<BrowserEngineStatus>('UninstallEngine', Boolean(options.deleteProfiles)),
-    listTabs: () => callService<BrowserTabList>('ListTabs'),
-    openTab: (options = {}) => callService<BrowserTab>('OpenTab', options),
-    closeTab: tabId => callService<void>('CloseTab', tabId),
-    activateTab: tabId => callService<void>('ActivateTab', tabId),
-    navigate: (tabId, input) => callService<BrowserTab>('Navigate', tabId, input),
-    goBack: tabId => callService<void>('GoBack', tabId),
-    goForward: tabId => callService<void>('GoForward', tabId),
-    reload: (tabId, ignoreCache = false) => callService<void>('Reload', tabId, ignoreCache),
-    stop: tabId => callService<void>('Stop', tabId),
-    setZoom: (tabId, zoomFactor) => callService<void>('SetZoom', tabId, clampBrowserZoom(zoomFactor)),
-    setMuted: (tabId, muted) => callService<void>('SetMuted', tabId, muted),
-    setAppearance: (tabId, appearance) => callService<void>('SetAppearance', tabId, appearance),
-    setViewport: (tabId, preset) => callService<void>('SetViewport', tabId, preset),
+      BrowserServiceBindings.UninstallEngine(Boolean(options.deleteProfiles)) as Promise<BrowserEngineStatus>,
+    listTabs: () =>
+      BrowserServiceBindings.ListTabs().then(list => ({
+        tabs: (list.tabs ?? []) as BrowserTab[],
+        activeTabId: list.activeTabId ?? null,
+      })),
+    openTab: (options = {}) => BrowserServiceBindings.OpenTab(options) as Promise<BrowserTab>,
+    closeTab: tabId => BrowserServiceBindings.CloseTab(tabId),
+    activateTab: tabId => BrowserServiceBindings.ActivateTab(tabId),
+    navigate: (tabId, input) => BrowserServiceBindings.Navigate(tabId, input) as Promise<BrowserTab>,
+    goBack: tabId => BrowserServiceBindings.GoBack(tabId),
+    goForward: tabId => BrowserServiceBindings.GoForward(tabId),
+    reload: (tabId, ignoreCache = false) => BrowserServiceBindings.Reload(tabId, ignoreCache),
+    stop: tabId => BrowserServiceBindings.Stop(tabId),
+    setZoom: (tabId, zoomFactor) => BrowserServiceBindings.SetZoom(tabId, clampBrowserZoom(zoomFactor)),
+    setMuted: (tabId, muted) => BrowserServiceBindings.SetMuted(tabId, muted),
+    setAppearance: (tabId, appearance) => BrowserServiceBindings.SetAppearance(tabId, appearance),
+    setViewport: (tabId, preset) => BrowserServiceBindings.SetViewport(tabId, preset),
     findInPage: (tabId, query, options = {}) =>
-      callService<BrowserFindResult>('FindInPage', tabId, query, options),
-    stopFindInPage: tabId => callService<void>('StopFindInPage', tabId),
-    syncBounds: rect => callService<void>('SyncBounds', rect),
-    setViewportVisible: visible => callService<void>('SetViewportVisible', visible),
-    takeControl: tabId => callService<BrowserTab>('TakeControl', tabId),
-    handBack: tabId => callService<BrowserTab>('HandBack', tabId),
-    listProfiles: () => callService<BrowserProfile[]>('ListProfiles'),
-    createProfile: name => callService<BrowserProfile>('CreateProfile', name),
-    deleteProfile: profileId => callService<void>('DeleteProfile', profileId),
-    clearProfileData: profileId => callService<void>('ClearProfileData', profileId),
-    getSettings: () => callService<BrowserSettings>('GetSettings'),
-    updateSettings: patch => callService<BrowserSettings>('UpdateSettings', patch),
+      BrowserServiceBindings.FindInPage(tabId, query, options),
+    stopFindInPage: tabId => BrowserServiceBindings.StopFindInPage(tabId),
+    syncBounds: rect => BrowserServiceBindings.SyncBounds(rect),
+    setViewportVisible: visible => BrowserServiceBindings.SetViewportVisible(visible),
+    takeControl: tabId => BrowserServiceBindings.TakeControl(tabId) as Promise<BrowserTab>,
+    handBack: tabId => BrowserServiceBindings.HandBack(tabId) as Promise<BrowserTab>,
+    listProfiles: () =>
+      BrowserServiceBindings.ListProfiles().then(list => (list ?? []) as BrowserProfile[]),
+    createProfile: name => BrowserServiceBindings.CreateProfile(name) as Promise<BrowserProfile>,
+    deleteProfile: profileId => BrowserServiceBindings.DeleteProfile(profileId),
+    clearProfileData: profileId => BrowserServiceBindings.ClearProfileData(profileId),
+    getSettings: () => BrowserServiceBindings.GetSettings() as Promise<BrowserSettings>,
+    updateSettings: patch => BrowserServiceBindings.UpdateSettings(patch) as Promise<BrowserSettings>,
     onStatusChange: listener => listenEvent<BrowserEngineStatus>('browser:status', listener),
     onProgress: listener => listenEvent<BrowserEngineProgress>('browser:progress', listener),
     onTabsChange: listener => listenEvent<BrowserTabList>('browser:tabs', listener),

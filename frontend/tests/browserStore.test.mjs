@@ -115,6 +115,11 @@ function createFakeBridge(initial = {}) {
     emitProgress(progress) {
       for (const fn of listeners.progress) fn(progress)
     },
+    emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null) {
+      tabs = [...nextTabs]
+      activeTabId = nextActiveId
+      for (const fn of listeners.tabs) fn({ tabs, activeTabId })
+    },
     emitTabUpdate(tab) {
       tabs = tabs.some(t => t.id === tab.id) ? tabs.map(t => (t.id === tab.id ? tab : t)) : [...tabs, tab]
       for (const fn of listeners.tabUpdate) fn(tab)
@@ -299,14 +304,22 @@ test('install progress transitions from not_installed to installed and supports 
   assert.equal(store.status.version, '132.0.0')
   stop()
 
-  // Cancel path on a fresh store
+  // Cancel path on a fresh store and applyProgress clearing on not_installed
   const bridge2 = createFakeBridge()
   const store2 = new BrowserStore(bridge2)
+  const stop2 = store2.start()
   await store2.installEngine()
   assert.equal(store2.installing, true)
+  bridge2.emitProgress({ stage: 'downloading', downloadedBytes: 10, totalBytes: 100, percent: 10 })
+  assert.equal(store2.progress?.percent, 10)
+  bridge2.emitProgress({ stage: 'not_installed', downloadedBytes: 0, totalBytes: 0, percent: 0 })
+  assert.equal(store2.progress, null)
+  assert.equal(store2.status.state, 'not_installed')
+  assert.equal(store2.status.progress, null)
   await store2.cancelInstall()
   assert.equal(store2.installing, false)
   assert.equal(store2.status.state, 'not_installed')
+  stop2()
 })
 
 test('uninstall clears engine state and tabs while preserving profiles unless deleteProfiles is true', async () => {
@@ -375,9 +388,102 @@ test('tab open, activate, zoom clamping, mute, find-in-page, and close fallback'
   assert.equal(store.findOpen, false)
   assert.equal(store.findMatches, 0)
 
+  bridge.calls.length = 0
   await store.closeTab(first.id)
   assert.equal(store.tabs.length, 1)
   assert.equal(store.activeTab?.id, second.id)
+  assert.equal(
+    bridge.calls.filter(call => call[0] === 'activateTab').length,
+    0,
+    'closeTab must not race a second client-side activateTab call',
+  )
+})
+
+test('applyTabs resets find bar when tabs become empty and closeTab lets backend decide promoted tab', async () => {
+  const t1 = makeTab('t1')
+  const t2 = makeTab('t2')
+  const t3 = makeTab('t3')
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '132.0.0' },
+    tabs: [t1, t2, t3],
+    activeTabId: 't2',
+  })
+  // Simulate backend emitting authoritative browser:tabs during closeTab
+  const origClose = bridge.closeTab.bind(bridge)
+  bridge.closeTab = async tabId => {
+    await origClose(tabId)
+    bridge.emitTabs(
+      tabId === 't2' ? [t1, t3] : [],
+      tabId === 't2' ? 't1' : null,
+    )
+  }
+
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+
+  store.openFind()
+  await store.setFindQuery('edzet')
+  assert.equal(store.findOpen, true)
+  assert.equal(store.findQuery, 'edzet')
+  assert.equal(store.findMatches, 3)
+
+  bridge.calls.length = 0
+  await store.closeTab('t2')
+  // Backend promoted t1; store must preserve backend's choice and not call activateTab.
+  assert.equal(store.activeTabId, 't1')
+  assert.equal(bridge.calls.filter(c => c[0] === 'activateTab').length, 0)
+
+  // Emitting an empty browser:tabs list resets find bar state automatically.
+  bridge.emitTabs([], null)
+  assert.equal(store.tabs.length, 0)
+  assert.equal(store.activeTabId, null)
+  assert.equal(store.findOpen, false)
+  assert.equal(store.findQuery, '')
+  assert.equal(store.findMatches, 0)
+  assert.equal(store.findActiveOrdinal, 0)
+  stop()
+})
+
+test('attachViewport mount tokens prevent unmount race when switching workspace and side pane', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '132.0.0' },
+    tabs: [makeTab('t1')],
+    activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('workspace')
+  bridge.calls.length = 0
+
+  const rectA = { x: 240, y: 80, width: 900, height: 640, dpr: 2 }
+  const rectB = { x: 800, y: 40, width: 460, height: 700, dpr: 2 }
+  const detachA = store.attachViewport(rectA)
+  await Promise.resolve()
+  assert.equal(store.viewportMounted, true)
+  assert.equal(store.viewportVisible, true)
+
+  // Incoming viewport B mounts before outgoing viewport A unmounts.
+  const detachB = store.attachViewport(rectB)
+  await Promise.resolve()
+  assert.equal(store.viewportMounted, true)
+  assert.deepEqual(store.lastBounds, rectB)
+
+  // Outgoing viewport A unmounts (even twice): B stays attached and visible.
+  detachA()
+  detachA()
+  await Promise.resolve()
+  assert.equal(store.viewportMounted, true)
+  assert.equal(store.viewportVisible, true)
+  const visibilityCalls = () => bridge.calls.filter(call => call[0] === 'setViewportVisible').map(call => call[1])
+  assert.deepEqual(visibilityCalls(), [true])
+
+  // Unmounting B finally detaches and hides the native viewport.
+  detachB()
+  await Promise.resolve()
+  assert.equal(store.viewportMounted, false)
+  assert.equal(store.viewportVisible, false)
+  assert.deepEqual(visibilityCalls(), [true, false])
 })
 
 test('Take Control pauses AI driving and Hand Back returns control to AI', async () => {
@@ -448,7 +554,7 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   assert.ok(syncCalls.length >= 2, 're-syncs viewport bounds when overlay closes')
 })
 
-test('teardownForPluginDisable unsubscribes events, hides viewport, and resets UI state', async () => {
+test('teardownForPluginDisable unsubscribes events, hides viewport, and preserves overlayCount', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '132.0.0' },
     tabs: [makeTab('t1')],
@@ -459,12 +565,13 @@ test('teardownForPluginDisable unsubscribes events, hides viewport, and resets U
   await store.hydrate()
   store.openSidePane()
   store.openFind()
-  await store.attachViewport({ x: 0, y: 0, width: 420, height: 700, dpr: 2 })
-  store.pushOverlay()
+  const detach = store.attachViewport({ x: 0, y: 0, width: 420, height: 700, dpr: 2 })
+  const releaseOverlay = store.pushOverlay()
 
   assert.equal(bridge.listeners.status.size, 1)
   assert.equal(store.sidePaneOpen, true)
   assert.equal(store.findOpen, true)
+  assert.equal(store.overlayCount, 1)
 
   await store.teardownForPluginDisable()
 
@@ -473,12 +580,17 @@ test('teardownForPluginDisable unsubscribes events, hides viewport, and resets U
   assert.equal(store.sidePaneOpen, false)
   assert.equal(store.surfaceMode, 'hidden')
   assert.equal(store.viewportMounted, false)
-  assert.equal(store.overlayCount, 0)
+  assert.equal(store.overlayCount, 1, 'teardown preserves overlay ref-count owned by mounted overlays')
   assert.equal(store.findOpen, false)
   assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], false)
+
+  // Stale detach is a safe no-op and closing the mounted overlay decrements back to 0 cleanly.
+  detach()
+  releaseOverlay()
+  assert.equal(store.overlayCount, 0)
 })
 
-test('keyboard shortcut helper handles browser chords and ignores IME composition', () => {
+test('keyboard shortcut helper handles browser chords and guards IME 229, defaultPrevented, and overlaySuppressed', () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '132.0.0' },
     tabs: [makeTab('t1')],
@@ -491,7 +603,7 @@ test('keyboard shortcut helper handles browser chords and ignores IME compositio
   let focused = false
   let prevented = false
   const handled = store.handleKeydown(
-    { key: 'l', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, preventDefault() { prevented = true } },
+    { key: 'l', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, keyCode: 76, preventDefault() { prevented = true } },
     { focusAddressBar() { focused = true } },
   )
   assert.equal(handled, true)
@@ -499,10 +611,30 @@ test('keyboard shortcut helper handles browser chords and ignores IME compositio
   assert.equal(prevented, true)
 
   const imeIgnored = store.handleKeydown(
-    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: true, preventDefault() {} },
+    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: true, defaultPrevented: false, keyCode: 70, preventDefault() {} },
   )
   assert.equal(imeIgnored, false)
   assert.equal(store.findOpen, false)
+
+  const webkitImeIgnored = store.handleKeydown(
+    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, keyCode: 229, preventDefault() {} },
+  )
+  assert.equal(webkitImeIgnored, false)
+  assert.equal(store.findOpen, false)
+
+  const defaultPreventedIgnored = store.handleKeydown(
+    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: true, keyCode: 70, preventDefault() {} },
+  )
+  assert.equal(defaultPreventedIgnored, false)
+  assert.equal(store.findOpen, false)
+
+  const releaseOverlay = store.pushOverlay()
+  const overlayIgnored = store.handleKeydown(
+    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, keyCode: 70, preventDefault() {} },
+  )
+  assert.equal(overlayIgnored, false)
+  assert.equal(store.findOpen, false)
+  releaseOverlay()
 })
 
 test('Browser UI components SSR-render cleanly with no chevrons and proper RTL support', async () => {
@@ -548,7 +680,17 @@ test('Browser UI components SSR-render cleanly with no chevrons and proper RTL s
   assert.ok(settingsHtml.includes('Uninstall Engine'))
   assert.ok(settingsHtml.includes('Allow AI browser access'))
   assert.ok(settingsHtml.includes('role="switch"'))
+  assert.ok(settingsHtml.includes('chrome://'))
+  assert.ok(settingsHtml.includes('devtools://'))
+  assert.ok(settingsHtml.includes('wails://'))
+  assert.ok(settingsHtml.includes('internal MCP loopback server'))
+  assert.ok(!settingsHtml.includes('loopback/private network addresses'))
   assert.ok(!/[▸▼▶▾]/.test(settingsHtml))
+
+  // Verify default settings match Go DefaultSettings()
+  assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.aiAccessEnabled, true)
+  assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.searchEngine, 'google')
+  assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.defaultViewportPreset, 'responsive')
 
   // Verify formatBrowserBytes utility
   assert.equal(browserApiModule.formatBrowserBytes(150 * 1024 * 1024), '150 MB')

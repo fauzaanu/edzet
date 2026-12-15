@@ -55,7 +55,7 @@
   const isSecure = $derived(activeUrl.startsWith('https://'))
   const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
   const activeAppearance = $derived<BrowserAppearance>(activeTab?.appearance ?? store.settings.defaultAppearance ?? 'system')
-  const activeViewport = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? store.settings.defaultViewportPreset ?? 'desktop')
+  const activeViewport = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? store.settings.defaultViewportPreset ?? 'responsive')
   const activeProfile = $derived(store.activeProfile)
   const aiDriving = $derived(store.aiDrivingActiveTab)
   const canHandBack = $derived(store.canHandBackActiveTab)
@@ -179,7 +179,7 @@
         oninput={event => { addressDraft = event.currentTarget.value }}
         onblur={() => { editingAddress = false }}
         onkeydown={event => {
-          if (event.key === 'Escape' && !event.isComposing) {
+          if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
             event.preventDefault()
             addressDraft = activeUrl
             editingAddress = false

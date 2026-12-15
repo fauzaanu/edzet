@@ -35,9 +35,7 @@ type browserSnapshotInput struct {
 	InteractiveOnly bool   `json:"interactiveOnly,omitempty" jsonschema:"Return only interactive/referenceable accessibility nodes"`
 	MaxDepth        int    `json:"maxDepth,omitempty" jsonschema:"Maximum accessibility tree depth"`
 	MaxNodes        int    `json:"maxNodes,omitempty" jsonschema:"Maximum accessibility nodes to return"`
-	Selector        string `json:"selector,omitempty" jsonschema:"Optional CSS selector scope"`
 	IncludeText     *bool  `json:"includeText,omitempty" jsonschema:"Include bounded visible page text (default true)"`
-	IncludeBounds   bool   `json:"includeBounds,omitempty" jsonschema:"Include element bounding boxes when available"`
 }
 
 type browserOpenInput struct {
@@ -52,23 +50,27 @@ type browserNavigateInput struct {
 }
 
 type browserActInput struct {
-	TabID     string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
-	Action    string   `json:"action" jsonschema:"Action to perform: click, type, hover, select, drag, press, scroll, or upload"`
-	Ref       string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
-	Selector  string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
-	Text      string   `json:"text,omitempty" jsonschema:"Text to type when action is type"`
-	Key       string   `json:"key,omitempty" jsonschema:"Key name when action is press (e.g. Enter, Tab, Escape)"`
-	Value     string   `json:"value,omitempty" jsonschema:"Option value when action is select"`
-	Values    []string `json:"values,omitempty" jsonschema:"File paths for upload or option values for select"`
-	X         *float64 `json:"x,omitempty" jsonschema:"Optional viewport X coordinate"`
-	Y         *float64 `json:"y,omitempty" jsonschema:"Optional viewport Y coordinate"`
-	DeltaX    float64  `json:"deltaX,omitempty" jsonschema:"Horizontal scroll delta"`
-	DeltaY    float64  `json:"deltaY,omitempty" jsonschema:"Vertical scroll delta"`
-	Button    string   `json:"button,omitempty" jsonschema:"Mouse button: left, right, or middle"`
-	Modifiers []string `json:"modifiers,omitempty" jsonschema:"Keyboard modifiers: Alt, Control, Meta, Shift"`
-	Submit    bool     `json:"submit,omitempty" jsonschema:"Press Enter after typing"`
-	Epoch     uint64   `json:"epoch,omitempty" jsonschema:"Optional snapshot epoch guard to reject stale refs"`
-	TimeoutMs int      `json:"timeoutMs,omitempty" jsonschema:"Optional action timeout in milliseconds"`
+	TabID      string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	Action     string   `json:"action" jsonschema:"Action to perform: click, type, hover, select, drag, press, or scroll"`
+	Ref        string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
+	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
+	Text       string   `json:"text,omitempty" jsonschema:"Text to type when action is type"`
+	Key        string   `json:"key,omitempty" jsonschema:"Key name when action is press (e.g. Enter, Tab, Escape)"`
+	Value      string   `json:"value,omitempty" jsonschema:"Option value when action is select"`
+	Values     []string `json:"values,omitempty" jsonschema:"Option values when action is select"`
+	X          *float64 `json:"x,omitempty" jsonschema:"Optional viewport X coordinate"`
+	Y          *float64 `json:"y,omitempty" jsonschema:"Optional viewport Y coordinate"`
+	ToRef      string   `json:"toRef,omitempty" jsonschema:"Destination aria-ref when action is drag"`
+	ToSelector string   `json:"toSelector,omitempty" jsonschema:"Destination CSS selector when action is drag"`
+	ToX        *float64 `json:"toX,omitempty" jsonschema:"Destination viewport X coordinate when action is drag"`
+	ToY        *float64 `json:"toY,omitempty" jsonschema:"Destination viewport Y coordinate when action is drag"`
+	DeltaX     float64  `json:"deltaX,omitempty" jsonschema:"Horizontal scroll delta"`
+	DeltaY     float64  `json:"deltaY,omitempty" jsonschema:"Vertical scroll delta"`
+	Button     string   `json:"button,omitempty" jsonschema:"Mouse button: left, right, or middle"`
+	Modifiers  []string `json:"modifiers,omitempty" jsonschema:"Keyboard modifiers: Alt, Control, Meta, Shift"`
+	Submit     bool     `json:"submit,omitempty" jsonschema:"Press Enter after typing"`
+	Epoch      uint64   `json:"epoch,omitempty" jsonschema:"Optional snapshot epoch guard to reject stale refs"`
+	TimeoutMs  int      `json:"timeoutMs,omitempty" jsonschema:"Optional action timeout in milliseconds"`
 }
 
 type browserWaitForInput struct {
@@ -137,13 +139,20 @@ func resolveBrowserTabID(mgr *browser.Manager, tabID string) (string, error) {
 }
 
 func requireBrowserAgentWrite(mgr *browser.Manager, tabID, agentID string) error {
-	if !mgr.PluginEnabled() {
-		return browser.NewError(browser.ErrPluginDisabled, "the Browser plugin is disabled")
+	return mgr.EnsureAgentWrite(tabID, agentID)
+}
+
+func redactTabState(tab browser.TabState) browser.TabState {
+	tab.URL = browser.RedactURL(tab.URL)
+	if tab.FaviconURL != "" {
+		tab.FaviconURL = browser.RedactURL(tab.FaviconURL)
 	}
-	if _, err := mgr.GetTab(tabID); err != nil {
-		return err
+	if tab.Dialog != nil && tab.Dialog.URL != "" {
+		d := *tab.Dialog
+		d.URL = browser.RedactURL(d.URL)
+		tab.Dialog = &d
 	}
-	return mgr.Control().EnsureAgentWrite(tabID, agentID)
+	return tab
 }
 
 func registerBrowserTools(cat *toolCatalog) {
@@ -154,9 +163,26 @@ func registerBrowserTools(cat *toolCatalog) {
 	mgr := cat.browser
 
 	tool(cat, category, "browser_status", "Get the embedded Edzet Browser engine installation state, open tabs, active tab, profiles, and whether AI browser access is enabled. Never downloads the browser runtime.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (browserStatusResult, error) {
-		tabs := mgr.ListTabs()
-		if tabs == nil {
-			tabs = []browser.TabState{}
+		allowAI := mgr.GetSettings().AllowAIAccess
+		if !allowAI {
+			builtinProfiles := []browser.BrowserProfile{}
+			for _, p := range mgr.ListProfiles() {
+				if p.BuiltIn {
+					builtinProfiles = append(builtinProfiles, p)
+				}
+			}
+			return browserStatusResult{
+				Engine:        mgr.EngineStatus(),
+				Tabs:          []browser.TabState{},
+				ActiveTabID:   "",
+				Profiles:      builtinProfiles,
+				AllowAIAccess: false,
+			}, nil
+		}
+		rawTabs := mgr.ListTabs()
+		tabs := make([]browser.TabState, len(rawTabs))
+		for i, t := range rawTabs {
+			tabs[i] = redactTabState(t)
 		}
 		profiles := mgr.ListProfiles()
 		if profiles == nil {
@@ -167,7 +193,7 @@ func registerBrowserTools(cat *toolCatalog) {
 			Tabs:          tabs,
 			ActiveTabID:   mgr.ActiveTabID(),
 			Profiles:      profiles,
-			AllowAIAccess: mgr.GetSettings().AllowAIAccess,
+			AllowAIAccess: true,
 		}, nil
 	})
 
@@ -184,9 +210,7 @@ func registerBrowserTools(cat *toolCatalog) {
 			InteractiveOnly: in.InteractiveOnly,
 			MaxDepth:        in.MaxDepth,
 			MaxNodes:        in.MaxNodes,
-			Selector:        in.Selector,
 			IncludeText:     includeText,
-			IncludeBounds:   in.IncludeBounds,
 		})
 		if err != nil {
 			return browserSnapshotOutput{}, err
@@ -197,7 +221,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}
 		return browserSnapshotOutput{
 			TabID:      res.TabID,
-			URL:        res.URL,
+			URL:        browser.RedactURL(res.URL),
 			Title:      res.Title,
 			Epoch:      res.Epoch,
 			Text:       res.Text,
@@ -224,28 +248,32 @@ func registerBrowserTools(cat *toolCatalog) {
 		return mgr.AgentNavigate(ctx, tabID, browserAgentID(ctx), in.URL)
 	})
 
-	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll, upload) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
+	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
 		tabID, err := resolveBrowserTabID(mgr, in.TabID)
 		if err != nil {
 			return browser.ActionResult{}, err
 		}
 		return mgr.AgentAct(ctx, tabID, browserAgentID(ctx), browser.ActionRequest{
-			Action:    in.Action,
-			Ref:       in.Ref,
-			Selector:  in.Selector,
-			Text:      in.Text,
-			Key:       in.Key,
-			Value:     in.Value,
-			Values:    in.Values,
-			X:         in.X,
-			Y:         in.Y,
-			DeltaX:    in.DeltaX,
-			DeltaY:    in.DeltaY,
-			Button:    in.Button,
-			Modifiers: in.Modifiers,
-			Submit:    in.Submit,
-			Epoch:     in.Epoch,
-			TimeoutMs: in.TimeoutMs,
+			Action:     in.Action,
+			Ref:        in.Ref,
+			Selector:   in.Selector,
+			Text:       in.Text,
+			Key:        in.Key,
+			Value:      in.Value,
+			Values:     in.Values,
+			X:          in.X,
+			Y:          in.Y,
+			ToRef:      in.ToRef,
+			ToSelector: in.ToSelector,
+			ToX:        in.ToX,
+			ToY:        in.ToY,
+			DeltaX:     in.DeltaX,
+			DeltaY:     in.DeltaY,
+			Button:     in.Button,
+			Modifiers:  in.Modifiers,
+			Submit:     in.Submit,
+			Epoch:      in.Epoch,
+			TimeoutMs:  in.TimeoutMs,
 		})
 	})
 

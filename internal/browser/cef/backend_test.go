@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"edzet/internal/browser"
+	"edzet/internal/model"
 )
 
 type fakeLoader struct {
 	loadErr       error
+	initialized   bool
 	loadedPath    string
 	unloaded      bool
 	pumpCalls     int
@@ -24,6 +26,7 @@ type fakeLoader struct {
 
 func newFakeLoader() *fakeLoader {
 	return &fakeLoader{
+		initialized: true,
 		nextViewID:  100,
 		viewBounds:  make(map[uintptr]browser.ViewportRect),
 		viewVisible: make(map[uintptr]bool),
@@ -41,6 +44,7 @@ func (f *fakeLoader) LoadRuntime(frameworkPath, helperPath string) (*RuntimeHand
 		HelperPath:    helperPath,
 		HasLoadSymbol: true,
 		HasPumpSymbol: true,
+		Initialized:   f.initialized,
 	}, nil
 }
 
@@ -256,5 +260,39 @@ func TestBackendLifecycleRequestContextsPopupsAndBounds(t *testing.T) {
 	}
 	if !loader.unloaded || len(loader.destroyedView) != 2 {
 		t.Fatalf("expected runtime unloaded and child views destroyed, unloaded=%v destroyed=%v", loader.unloaded, loader.destroyedView)
+	}
+}
+
+func TestBackendRejectsUninitializedRuntimeWithoutPumping(t *testing.T) {
+	dir := t.TempDir()
+	fakeFramework := filepath.Join(dir, "libcef.fake")
+	if err := os.WriteFile(fakeFramework, []byte("cef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := newFakeLoader()
+	loader.initialized = false
+	be := NewBackend(BackendOptions{
+		Loader:              loader,
+		GOOS:                "darwin",
+		GOARCH:              "arm64",
+		SkipAppProtocolHook: true,
+	})
+
+	err := be.Init(context.Background(), browser.BackendConfig{
+		RuntimeDir:    dir,
+		FrameworkPath: fakeFramework,
+	})
+	if !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("expected model.ErrUnavailable for uninitialized CEF runtime, got %v", err)
+	}
+	if loader.pumpCalls != 0 {
+		t.Fatalf("expected 0 pump calls when cef_initialize has not succeeded, got %d", loader.pumpCalls)
+	}
+	if !loader.unloaded {
+		t.Fatalf("expected uninitialized runtime handle to be unloaded")
+	}
+	if be.LoadStatus().Loaded {
+		t.Fatalf("expected Loaded == false when CEF context is uninitialized")
 	}
 }

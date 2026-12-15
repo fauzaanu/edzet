@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/browser"
 	"edzet/internal/browser/cef"
@@ -17,7 +19,8 @@ import (
 )
 
 type mcpStubBrowserBackend struct {
-	tabs map[string]browser.TabState
+	tabs        map[string]browser.TabState
+	lastActReq  browser.ActionRequest
 }
 
 func newMCPStubBrowserBackend() *mcpStubBrowserBackend {
@@ -90,6 +93,7 @@ func (b *mcpStubBrowserBackend) Snapshot(_ context.Context, tabID string, opts b
 	return res, nil
 }
 func (b *mcpStubBrowserBackend) Act(_ context.Context, tabID string, req browser.ActionRequest) (browser.ActionResult, error) {
+	b.lastActReq = req
 	return browser.ActionResult{OK: true, URL: b.tabs[tabID].URL, Message: "acted:" + req.Action}, nil
 }
 func (b *mcpStubBrowserBackend) WaitFor(context.Context, string, browser.WaitRequest) error { return nil }
@@ -434,6 +438,163 @@ func TestBrowserMCPHumanControlAIDisabledAndURLBlocking(t *testing.T) {
 		res := call(t, sess, "call_tool", viaCallTool(tc.name, tc.args))
 		if code := browserErrorCode(t, res); code != browser.ErrAIDisabled {
 			t.Fatalf("expected %q for %s with ai_disabled, got %q", browser.ErrAIDisabled, tc.name, code)
+		}
+	}
+}
+
+func TestBrowserMCPRejectsUploadAndVerifiesHonestSchemas(t *testing.T) {
+	backend := newMCPStubBrowserBackend()
+	loop, _, _ := setupBrowserMCPTest(t, backend)
+	searchSess := overHTTP(t, loop.URL, loop.Token)
+	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+
+	listed, err := fullSess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	toolsByName := make(map[string]*sdk.Tool, len(listed.Tools))
+	for _, tl := range listed.Tools {
+		toolsByName[tl.Name] = tl
+	}
+
+	// 1. edzet_browser_act schema/description must NOT advertise "upload" and MUST include drag destination fields.
+	actTool := toolsByName["edzet_browser_act"]
+	if actTool == nil {
+		t.Fatal("missing edzet_browser_act in catalog")
+	}
+	actJSON, _ := json.Marshal(actTool)
+	if strings.Contains(strings.ToLower(string(actJSON)), "upload") {
+		t.Fatalf("edzet_browser_act schema/description must not expose upload: %s", actJSON)
+	}
+	for _, dragField := range []string{"toRef", "toSelector", "toX", "toY"} {
+		if !strings.Contains(string(actJSON), `"`+dragField+`"`) {
+			t.Fatalf("edzet_browser_act schema missing drag field %q: %s", dragField, actJSON)
+		}
+	}
+
+	// 2. edzet_browser_snapshot schema must NOT expose unimplemented selector/includeBounds fields.
+	snapTool := toolsByName["edzet_browser_snapshot"]
+	if snapTool == nil {
+		t.Fatal("missing edzet_browser_snapshot in catalog")
+	}
+	snapJSON, _ := json.Marshal(snapTool)
+	for _, removed := range []string{`"selector"`, `"includeBounds"`} {
+		if strings.Contains(string(snapJSON), removed) {
+			t.Fatalf("edzet_browser_snapshot schema must not expose unimplemented %s: %s", removed, snapJSON)
+		}
+	}
+
+	// 3. Calling edzet_browser_act with action: "upload" is rejected with ErrUnauthorized.
+	var opened browser.TabState
+	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)), &opened); err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, searchSess, "call_tool", viaCallTool("edzet_browser_act", `{"tabId":"`+opened.ID+`","action":"upload","selector":"input[type=file]","values":["/etc/passwd"]}`))
+	if code := browserErrorCode(t, res); code != model.ErrUnauthorized {
+		t.Fatalf("expected %q for upload action, got %q", model.ErrUnauthorized, code)
+	}
+	if !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "file uploads must be performed directly by the user in the browser") {
+		t.Fatalf("unexpected upload rejection message: %s", res.Content[0].(*sdk.TextContent).Text)
+	}
+
+	// 4. Calling edzet_browser_act with drag forwards toRef/toSelector/toX/toY.
+	successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_act", `{"tabId":"`+opened.ID+`","action":"drag","ref":"aria-ref=t1-1-1","toRef":"aria-ref=t1-1-2","toSelector":"#drop","toX":250,"toY":180}`))
+	if backend.lastActReq.ToRef != "aria-ref=t1-1-2" || backend.lastActReq.ToSelector != "#drop" ||
+		backend.lastActReq.ToX == nil || *backend.lastActReq.ToX != 250 ||
+		backend.lastActReq.ToY == nil || *backend.lastActReq.ToY != 180 {
+		t.Fatalf("drag destination fields not forwarded: %+v", backend.lastActReq)
+	}
+}
+
+func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
+	ctx := context.Background()
+	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+
+	// Create a user custom profile and open a human tab with secret URL credentials/query.
+	if _, err := mgr.CreateProfile("Private Banking"); err != nil {
+		t.Fatal(err)
+	}
+	secretURL := "https://alice:hunter2@example.com/oauth?code=oauth_secret_999&api_key=key_secret_888&page=2#access_token=frag_secret_777"
+	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: secretURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var evMu sync.Mutex
+	var events []ai.Event
+	grant, revoke := loop.Grant(ctx, false, nil, func(ev ai.Event) {
+		evMu.Lock()
+		events = append(events, ev)
+		evMu.Unlock()
+	})
+	defer revoke()
+
+	sess := overHTTP(t, grant.URL, grant.Token)
+
+	// 1. With AllowAIAccess == true, status and snapshot redact URL secrets.
+	var statusOn browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOn); err != nil {
+		t.Fatal(err)
+	}
+	if !statusOn.AllowAIAccess || len(statusOn.Tabs) != 1 {
+		t.Fatalf("unexpected status with AI on: %+v", statusOn)
+	}
+	for _, leak := range []string{"hunter2", "oauth_secret_999", "key_secret_888", "frag_secret_777"} {
+		if strings.Contains(statusOn.Tabs[0].URL, leak) {
+			t.Fatalf("edzet_browser_status leaked %q in URL %q", leak, statusOn.Tabs[0].URL)
+		}
+	}
+	if !strings.Contains(statusOn.Tabs[0].URL, "page=2") {
+		t.Fatalf("expected non-sensitive query param preserved, got %q", statusOn.Tabs[0].URL)
+	}
+
+	var snap browserSnapshotOutput
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_snapshot", `{"tabId":"`+tab.ID+`"}`)), &snap); err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"hunter2", "oauth_secret_999", "key_secret_888", "frag_secret_777"} {
+		if strings.Contains(snap.URL, leak) {
+			t.Fatalf("edzet_browser_snapshot leaked %q in URL %q", leak, snap.URL)
+		}
+	}
+
+	// 2. Activity log redacts browser MCP tool arguments (URL query secrets, cookies, bearer tokens).
+	successful(t, sess, "call_tool", viaCallTool("edzet_browser_navigate", `{"tabId":"`+tab.ID+`","url":`+jsonQuote(secretURL)+`}`))
+	successful(t, sess, "call_tool", viaCallTool("edzet_browser_evaluate", `{"tabId":"`+tab.ID+`","expression":"document.cookie = 'sid=cookie_secret_555'; fetch('https://example.com/?code=eval_code_444', {headers:{Authorization:'Bearer bearer_secret_333'}});"}`))
+
+	evMu.Lock()
+	captured := append([]ai.Event(nil), events...)
+	evMu.Unlock()
+	if len(captured) == 0 {
+		t.Fatal("expected observed MCP activity events")
+	}
+	for _, ev := range captured {
+		for _, leak := range []string{"hunter2", "oauth_secret_999", "key_secret_888", "frag_secret_777", "cookie_secret_555", "eval_code_444", "bearer_secret_333"} {
+			if strings.Contains(ev.Arguments, leak) {
+				t.Fatalf("MCP activity event for %s leaked %q in arguments: %s", ev.ToolName, leak, ev.Arguments)
+			}
+		}
+	}
+
+	// 3. With AllowAIAccess == false, edzet_browser_status hides open tabs, activeTabId, and custom profiles.
+	settings := mgr.GetSettings()
+	settings.AllowAIAccess = false
+	if _, err := mgr.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	var statusOff browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOff); err != nil {
+		t.Fatal(err)
+	}
+	if statusOff.AllowAIAccess {
+		t.Fatalf("expected AllowAIAccess == false")
+	}
+	if len(statusOff.Tabs) != 0 || statusOff.ActiveTabID != "" {
+		t.Fatalf("edzet_browser_status leaked open tabs when AI access is disabled: tabs=%+v active=%q", statusOff.Tabs, statusOff.ActiveTabID)
+	}
+	for _, p := range statusOff.Profiles {
+		if !p.BuiltIn || p.Name == "Private Banking" {
+			t.Fatalf("edzet_browser_status leaked user profile when AI access is disabled: %+v", p)
 		}
 	}
 }

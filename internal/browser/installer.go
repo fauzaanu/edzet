@@ -36,6 +36,7 @@ const (
 	defaultMaxEntries   = 10_000
 	defaultIdleTimeout  = 60 * time.Second
 	maxRuntimeRedirects = 5
+	diskUsageCacheTTL   = 15 * time.Second
 )
 
 var officialRuntimeHosts = []string{
@@ -103,12 +104,16 @@ type Installer struct {
 	maxDownloadBytes int64
 	extractLimits    ExtractLimits
 
-	mu       sync.Mutex
-	state    EngineState
-	progress EngineProgress
-	lastErr  string
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
+	mu                sync.Mutex
+	state             EngineState
+	progress          EngineProgress
+	lastErr           string
+	cancel            context.CancelFunc
+	uninstalling      bool
+	diskUsageCached   DiskUsage
+	diskUsageCachedAt time.Time
+	diskUsageValid    bool
+	wg                sync.WaitGroup
 }
 
 // NewInstaller constructs an Installer rooted under opts.AppDataDir.
@@ -298,25 +303,100 @@ func (i *Installer) Status() EngineStatus {
 // VerifyIntegrity validates the installed runtime directory, marker metadata,
 // and platform binary/helper layout.
 func (i *Installer) VerifyIntegrity() error {
+	_, err := i.VerifyIntegrityCount()
+	return err
+}
+
+// VerifyIntegrityCount validates the installed runtime directory, marker
+// metadata, and platform binary/helper layout, returning the number of files
+// verified.
+func (i *Installer) VerifyIntegrityCount() (int, error) {
+	if IsUnpublishedSHA256(i.manifest.SHA256) {
+		return 0, NewError(ErrEngineNotInstalled, "browser runtime is not installed")
+	}
 	installDir := i.InstallDir()
 	markerData, err := os.ReadFile(filepath.Join(installDir, installMarkerFile))
 	if err != nil {
-		return NewError(ErrEngineNotInstalled, "browser runtime is not installed")
+		return 0, NewError(ErrEngineNotInstalled, "browser runtime is not installed")
 	}
 	var marker installMarker
 	if err := json.Unmarshal(markerData, &marker); err != nil {
-		return NewError(ErrEngineNotInstalled, "browser runtime metadata is corrupted")
+		return 0, NewError(ErrEngineNotInstalled, "browser runtime metadata is corrupted")
 	}
+	checked := 1
 	if marker.Version != i.manifest.CEFVersion ||
 		marker.Platform != i.manifest.Platform ||
 		!strings.EqualFold(marker.SHA256, i.manifest.SHA256) {
-		return NewError(ErrEngineNotInstalled, "installed browser runtime does not match the pinned manifest")
+		return checked, NewError(ErrEngineNotInstalled, "installed browser runtime does not match the pinned manifest")
 	}
-	return i.manifest.VerifyLayout(installDir)
+	layoutChecked, err := i.manifest.VerifyLayoutCount(installDir)
+	return checked + layoutChecked, err
 }
 
-// DiskUsage returns separate byte counts for the browser runtime and profiles.
+// InstalledVersion returns the CEF version recorded in the installed runtime
+// marker for the current platform, or "" when no runtime is installed.
+func (i *Installer) InstalledVersion() string {
+	if marker, ok := i.readMarkerFile(filepath.Join(i.InstallDir(), installMarkerFile)); ok && marker.Platform == i.manifest.Platform {
+		return marker.Version
+	}
+	entries, err := os.ReadDir(i.runtimeDir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), stagingDirPrefix) {
+			continue
+		}
+		if marker, ok := i.readMarkerFile(filepath.Join(i.runtimeDir, entry.Name(), installMarkerFile)); ok &&
+			marker.Platform == i.manifest.Platform && marker.Version != "" {
+			return marker.Version
+		}
+	}
+	return ""
+}
+
+// UpdateAvailable reports whether a previously installed runtime version
+// differs from the pinned manifest CEFVersion. Returns false when equal or
+// uninstalled.
+func (i *Installer) UpdateAvailable() bool {
+	installed := i.InstalledVersion()
+	if installed == "" {
+		return false
+	}
+	return installed != i.manifest.CEFVersion
+}
+
+func (i *Installer) readMarkerFile(markerPath string) (installMarker, bool) {
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		return installMarker{}, false
+	}
+	var marker installMarker
+	if err := json.Unmarshal(data, &marker); err != nil {
+		return installMarker{}, false
+	}
+	return marker, true
+}
+
+// InvalidateDiskUsageCache forces the next DiskUsage call to re-scan disk.
+func (i *Installer) InvalidateDiskUsageCache() {
+	i.mu.Lock()
+	i.diskUsageValid = false
+	i.mu.Unlock()
+}
+
+// DiskUsage returns separate byte counts for the browser runtime and profiles,
+// using a short TTL cache invalidated on install, uninstall, and profile
+// mutations.
 func (i *Installer) DiskUsage() (DiskUsage, error) {
+	i.mu.Lock()
+	if i.diskUsageValid && time.Since(i.diskUsageCachedAt) < diskUsageCacheTTL {
+		cached := i.diskUsageCached
+		i.mu.Unlock()
+		return cached, nil
+	}
+	i.mu.Unlock()
+
 	engineBytes, err := dirSizeBytes(i.runtimeDir)
 	if err != nil {
 		return DiskUsage{}, err
@@ -325,11 +405,18 @@ func (i *Installer) DiskUsage() (DiskUsage, error) {
 	if err != nil {
 		return DiskUsage{}, err
 	}
-	return DiskUsage{
+	usage := DiskUsage{
 		EngineBytes:   engineBytes,
 		ProfilesBytes: profilesBytes,
 		TotalBytes:    engineBytes + profilesBytes,
-	}, nil
+	}
+
+	i.mu.Lock()
+	i.diskUsageCached = usage
+	i.diskUsageCachedAt = time.Now()
+	i.diskUsageValid = true
+	i.mu.Unlock()
+	return usage, nil
 }
 
 // Install downloads, SHA-256 verifies, extracts, and atomically installs the
@@ -339,13 +426,20 @@ func (i *Installer) Install(ctx context.Context) (EngineStatus, error) {
 	if i.VerifyIntegrity() == nil {
 		return i.Status(), nil
 	}
+	if IsUnpublishedSHA256(i.manifest.SHA256) {
+		err := NewError(model.ErrUnavailable, fmt.Sprintf("browser runtime release archive for %s is not published yet; set %s or configure a signed runtime manifest", i.manifest.Platform, EnvRuntimeBaseURL))
+		i.mu.Lock()
+		i.lastErr = err.Message
+		i.mu.Unlock()
+		return i.Status(), err
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	i.mu.Lock()
-	if isBusyEngineState(i.state) {
+	if isBusyEngineState(i.state) || i.uninstalling {
 		i.mu.Unlock()
 		cancel()
-		return i.Status(), NewError(model.ErrBusy, "browser runtime installation is already in progress")
+		return i.Status(), NewError(model.ErrBusy, "browser runtime installation or uninstall is already in progress")
 	}
 	i.state = EngineStateDownloading
 	i.lastErr = ""
@@ -369,6 +463,7 @@ func (i *Installer) Install(ctx context.Context) (EngineStatus, error) {
 	i.emitProgress(initial)
 
 	err := i.runInstall(runCtx)
+	i.InvalidateDiskUsageCache()
 
 	i.mu.Lock()
 	i.cancel = nil
@@ -419,16 +514,36 @@ func (i *Installer) Cancel() {
 	}
 }
 
+// Wait blocks until any active runtime installation goroutine has exited.
+func (i *Installer) Wait() {
+	i.wg.Wait()
+}
+
 // Uninstall cancels any active download, invokes the BeforeUninstall hook to
 // stop tabs/engine gracefully, removes <appData>/browser-runtime/, and removes
 // <appData>/browser-profiles/ only when deleteProfiles is true.
 func (i *Installer) Uninstall(ctx context.Context, deleteProfiles bool) error {
-	i.Cancel()
-	i.wg.Wait()
-
 	i.mu.Lock()
+	if i.uninstalling {
+		i.mu.Unlock()
+		return NewError(model.ErrBusy, "browser runtime uninstall is already in progress")
+	}
+	i.uninstalling = true
+	cancel := i.cancel
 	hook := i.beforeUninstall
 	i.mu.Unlock()
+
+	defer func() {
+		i.InvalidateDiskUsageCache()
+		i.mu.Lock()
+		i.uninstalling = false
+		i.mu.Unlock()
+	}()
+
+	if cancel != nil {
+		cancel()
+	}
+	i.wg.Wait()
 
 	if hook != nil {
 		if err := hook(ctx); err != nil {
@@ -445,6 +560,7 @@ func (i *Installer) Uninstall(ctx context.Context, deleteProfiles bool) error {
 		}
 	}
 
+	i.InvalidateDiskUsageCache()
 	i.mu.Lock()
 	i.state = EngineStateNotInstalled
 	i.lastErr = ""
@@ -461,6 +577,9 @@ func (i *Installer) Uninstall(ctx context.Context, deleteProfiles bool) error {
 }
 
 func (i *Installer) runInstall(ctx context.Context) error {
+	if IsUnpublishedSHA256(i.manifest.SHA256) {
+		return NewError(model.ErrUnavailable, fmt.Sprintf("browser runtime release archive for %s is not published yet; set %s or configure a signed runtime manifest", i.manifest.Platform, EnvRuntimeBaseURL))
+	}
 	expectedSum, ok := parseSHA256Hex(i.manifest.SHA256)
 	if !ok {
 		return NewError(model.ErrValidation, "runtime manifest has an invalid SHA-256 digest")

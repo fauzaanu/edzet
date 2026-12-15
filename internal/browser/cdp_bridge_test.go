@@ -329,3 +329,71 @@ func TestNewCDPBridgeRejectsNonLoopbackEndpoint(t *testing.T) {
 		t.Fatalf("expected ErrURLBlocked for non-loopback CDP endpoint, got %v", err)
 	}
 }
+
+func TestCDPBridgeDragResizeAppearanceAndUploadRejected(t *testing.T) {
+	ctx := context.Background()
+	peer := newFakeCDPPeer()
+	peer.handle("DOM.resolveNode", func(json.RawMessage) (any, *cdp.ProtocolError) {
+		return map[string]any{"object": map[string]any{"objectId": "obj-1"}}, nil
+	})
+	peer.handle("DOM.getBoxModel", func(json.RawMessage) (any, *cdp.ProtocolError) {
+		return map[string]any{
+			"model": map[string]any{
+				"content": []float64{10, 10, 50, 10, 50, 50, 10, 50},
+			},
+		}, nil
+	})
+
+	bridge := NewCDPBridgeWithTransport(func(tabID string) (string, error) {
+		return "ws://127.0.0.1:9222/devtools/page/" + tabID, nil
+	}, func(_ context.Context, _ string) (cdp.Transport, error) {
+		return peer.serve(t), nil
+	})
+	defer bridge.Close()
+
+	// Upload is rejected with ErrUnauthorized before touching CDP.
+	if _, err := bridge.Act(ctx, "", "tab-1", ActionRequest{
+		Action: "upload",
+		Values: []string{"/etc/passwd"},
+	}); !errors.Is(err, model.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized for upload, got %v", err)
+	}
+
+	// Drag forwards ToX/ToY destination coordinates to CDP mouse events.
+	x1, y1, x2, y2 := 10.0, 20.0, 200.0, 300.0
+	res, err := bridge.Act(ctx, "", "tab-1", ActionRequest{
+		Action: "drag",
+		X:      &x1,
+		Y:      &y1,
+		ToX:    &x2,
+		ToY:    &y2,
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("drag failed: res=%+v err=%v", res, err)
+	}
+	if peer.callCount("Input.dispatchMouseEvent") < 4 {
+		t.Fatalf("expected drag mouse events, got %d", peer.callCount("Input.dispatchMouseEvent"))
+	}
+
+	// Resize forwards to Emulation.setDeviceMetricsOverride and clearDeviceMetricsOverride.
+	if err := bridge.Resize(ctx, "", "tab-1", ViewportSetting{Preset: "mobile", Width: 390, Height: 844, DeviceScaleFactor: 3, Mobile: true}); err != nil {
+		t.Fatalf("Resize mobile: %v", err)
+	}
+	if peer.callCount("Emulation.setDeviceMetricsOverride") != 1 {
+		t.Fatalf("expected 1 Emulation.setDeviceMetricsOverride, got %d", peer.callCount("Emulation.setDeviceMetricsOverride"))
+	}
+	if err := bridge.Resize(ctx, "", "tab-1", ViewportSetting{Preset: "responsive"}); err != nil {
+		t.Fatalf("Resize responsive: %v", err)
+	}
+	if peer.callCount("Emulation.clearDeviceMetricsOverride") != 1 {
+		t.Fatalf("expected 1 Emulation.clearDeviceMetricsOverride, got %d", peer.callCount("Emulation.clearDeviceMetricsOverride"))
+	}
+
+	// SetAppearance forwards to Emulation.setEmulatedMedia.
+	if err := bridge.SetAppearance(ctx, "", "tab-1", AppearanceDark); err != nil {
+		t.Fatalf("SetAppearance dark: %v", err)
+	}
+	if peer.callCount("Emulation.setEmulatedMedia") != 1 {
+		t.Fatalf("expected 1 Emulation.setEmulatedMedia, got %d", peer.callCount("Emulation.setEmulatedMedia"))
+	}
+}

@@ -3,12 +3,28 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"edzet/internal/ai"
+	"edzet/internal/browser"
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+var embeddedBrowserURLRe = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'` + "`" + `<>]+`)
+
+func redactBrowserArgumentString(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return s
+	}
+	if !strings.ContainsAny(trimmed, " \t\r\n") && strings.Contains(trimmed, "://") {
+		return browser.RedactSecrets(browser.RedactURL(trimmed))
+	}
+	out := embeddedBrowserURLRe.ReplaceAllStringFunc(s, browser.RedactURL)
+	return browser.RedactSecrets(out)
+}
 
 func resolveActivityCall(name string, rawArgs json.RawMessage) (string, json.RawMessage) {
 	if name != callToolName {
@@ -37,8 +53,14 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				return next(ctx, method, request)
 			}
 			toolName, rawArgs := resolveActivityCall(call.Params.Name, json.RawMessage(call.Params.Arguments))
+			argRedact := redact
+			if strings.HasPrefix(toolName, "edzet_browser_") {
+				argRedact = func(s string) string {
+					return redact(redactBrowserArgumentString(s))
+				}
+			}
 			event := ai.Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: redact(toolName), Status: "Running",
-				Arguments: ai.RedactArguments(rawArgs, redact)}
+				Arguments: ai.RedactArguments(rawArgs, argRedact)}
 			emit(event)
 			result, err := next(ctx, method, request)
 			event.Status = "Done"

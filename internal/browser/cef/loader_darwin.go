@@ -97,7 +97,16 @@ func (darwinLoader) LoadRuntime(frameworkPath, helperPath string) (*RuntimeHandl
 		HelperPath:    helperPath,
 		HasLoadSymbol: hasLoad != 0,
 		HasPumpSymbol: hasPump != 0,
+		Initialized:   C.edzet_cef_is_initialized() != 0,
 	}, nil
+}
+
+func computeDarwinFlippedY(parentHeight float64, parentIsFlipped bool, y, height float64) float64 {
+	flipped := C.int(0)
+	if parentIsFlipped {
+		flipped = 1
+	}
+	return float64(C.edzet_cef_flip_y(C.double(parentHeight), flipped, C.double(y), C.double(height)))
 }
 
 func (darwinLoader) UnloadRuntime(handle *RuntimeHandle) error {

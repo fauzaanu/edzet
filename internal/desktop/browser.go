@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,12 +163,10 @@ type BrowserService struct {
 	core
 	manager *browser.Manager
 
-	mu              sync.RWMutex
-	lastBounds      *browser.ViewportRect
-	verifiedAt      string
-	useCustomSearch bool
-	customSearchURL string
-	agentOwned      map[string]string
+	mu         sync.RWMutex
+	lastBounds *browser.ViewportRect
+	verifiedAt string
+	agentOwned map[string]string
 }
 
 // NewBrowserService constructs a BrowserService bound behind gate.
@@ -240,10 +237,11 @@ func (s *BrowserService) VerifyEngine(ctx context.Context) (BrowserVerifyResult,
 	if err != nil {
 		return BrowserVerifyResult{}, err
 	}
-	if verifyErr := mgr.Installer().VerifyIntegrity(); verifyErr != nil {
+	checked, verifyErr := mgr.Installer().VerifyIntegrityCount()
+	if verifyErr != nil {
 		return BrowserVerifyResult{
 			OK:           false,
-			CheckedFiles: 0,
+			CheckedFiles: checked,
 			Message:      "Browser engine verification failed.",
 			Error:        browser.RedactError(verifyErr),
 		}, nil
@@ -253,7 +251,7 @@ func (s *BrowserService) VerifyEngine(ctx context.Context) (BrowserVerifyResult,
 	s.mu.Unlock()
 	return BrowserVerifyResult{
 		OK:           true,
-		CheckedFiles: 3,
+		CheckedFiles: checked,
 		Message:      "Browser engine integrity verified.",
 	}, nil
 }
@@ -692,22 +690,12 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	}
 
 	next := mgr.GetSettings()
-	s.mu.RLock()
-	useCustom := s.useCustomSearch
-	customURL := s.customSearchURL
-	s.mu.RUnlock()
 
 	if patch.SearchEngine != nil {
-		se := strings.ToLower(strings.TrimSpace(*patch.SearchEngine))
-		if se == "custom" {
-			useCustom = true
-		} else {
-			useCustom = false
-			next.SearchEngine = browser.SearchEngine(se)
-		}
+		next.SearchEngine = browser.SearchEngine(strings.ToLower(strings.TrimSpace(*patch.SearchEngine)))
 	}
 	if patch.CustomSearchURL != nil {
-		customURL = strings.TrimSpace(*patch.CustomSearchURL)
+		next.CustomSearchURL = strings.TrimSpace(*patch.CustomSearchURL)
 	}
 	if patch.DefaultZoom != nil {
 		next.DefaultZoom = *patch.DefaultZoom
@@ -725,18 +713,7 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 		next.DefaultProfileID = strings.TrimSpace(*patch.DefaultProfileID)
 	}
 
-	s.mu.Lock()
-	prevUseCustom := s.useCustomSearch
-	prevCustomURL := s.customSearchURL
-	s.useCustomSearch = useCustom
-	s.customSearchURL = customURL
-	s.mu.Unlock()
-
 	if _, err := mgr.UpdateSettings(next); err != nil {
-		s.mu.Lock()
-		s.useCustomSearch = prevUseCustom
-		s.customSearchURL = prevCustomURL
-		s.mu.Unlock()
 		return BrowserSettings{}, err
 	}
 
@@ -773,10 +750,14 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 			s.agentOwned = make(map[string]string)
 			s.mu.Unlock()
 		}
-		emit(BrowserStatusEvent, s.buildStatus(s.manager))
-		emit(BrowserTabsEvent, s.buildTabList(s.manager))
 		if ev.Operation == "engine_changed" {
-			emit(BrowserProfilesEvent, s.buildProfiles(s.manager))
+			profiles := s.buildProfiles(s.manager)
+			emit(BrowserStatusEvent, s.buildStatusWithProfiles(s.manager, profiles))
+			emit(BrowserTabsEvent, s.buildTabList(s.manager))
+			emit(BrowserProfilesEvent, profiles)
+		} else {
+			emit(BrowserStatusEvent, s.buildStatus(s.manager))
+			emit(BrowserTabsEvent, s.buildTabList(s.manager))
 		}
 	case "tab_opened", "tab_closed", "tab_activated":
 		if ev.Operation == "tab_closed" && ev.TabID != "" {
@@ -794,17 +775,25 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 		}
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
 	case "profile_created", "profile_deleted", "profile_cleared":
-		emit(BrowserProfilesEvent, s.buildProfiles(s.manager))
-		emit(BrowserStatusEvent, s.buildStatus(s.manager))
+		profiles := s.buildProfiles(s.manager)
+		emit(BrowserProfilesEvent, profiles)
+		emit(BrowserStatusEvent, s.buildStatusWithProfiles(s.manager, profiles))
 	case "settings_updated":
 		emit(BrowserSettingsEvent, s.buildSettings(s.manager))
 	}
 }
 
 func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
+	return s.buildStatusWithProfiles(mgr, nil)
+}
+
+func (s *BrowserService) buildStatusWithProfiles(mgr *browser.Manager, prebuiltProfiles []BrowserProfile) BrowserEngineStatus {
 	st := mgr.EngineStatus()
 	manifest := mgr.Installer().Manifest()
-	profiles := mgr.ListProfiles()
+	profileCount := len(prebuiltProfiles)
+	if prebuiltProfiles == nil {
+		profileCount = len(mgr.ListProfiles())
+	}
 
 	s.mu.RLock()
 	verifiedAt := s.verifiedAt
@@ -824,7 +813,7 @@ func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
 		Installed:         st.Installed,
 		Version:           st.Version,
 		LatestVersion:     manifest.CEFVersion,
-		UpdateAvailable:   false,
+		UpdateAvailable:   mgr.Installer().UpdateAvailable(),
 		DownloadSizeBytes: manifest.Size,
 		SHA256:            manifest.SHA256,
 		InstallPath:       st.InstallDir,
@@ -832,7 +821,7 @@ func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
 			EngineBytes:   st.EngineBytes,
 			ProfilesBytes: st.ProfilesBytes,
 			TotalBytes:    st.EngineBytes + st.ProfilesBytes,
-			ProfileCount:  len(profiles),
+			ProfileCount:  profileCount,
 		},
 		Progress:   progress,
 		Error:      st.Error,
@@ -884,7 +873,7 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 	}
 	preset := t.Viewport.Preset
 	if preset == "" {
-		preset = "desktop"
+		preset = "responsive"
 	}
 	return BrowserTab{
 		ID:             t.ID,
@@ -941,22 +930,13 @@ func (s *BrowserService) mapProfile(mgr *browser.Manager, p browser.BrowserProfi
 
 func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 	st := mgr.GetSettings()
-	s.mu.RLock()
-	useCustom := s.useCustomSearch
-	customURL := s.customSearchURL
-	s.mu.RUnlock()
-
-	searchEngine := string(st.SearchEngine)
-	if useCustom {
-		searchEngine = "custom"
-	}
 	preset := st.DefaultViewport.Preset
 	if preset == "" {
-		preset = "desktop"
+		preset = "responsive"
 	}
 	return BrowserSettings{
-		SearchEngine:          searchEngine,
-		CustomSearchURL:       customURL,
+		SearchEngine:          string(st.SearchEngine),
+		CustomSearchURL:       st.CustomSearchURL,
 		DefaultZoom:           st.DefaultZoom,
 		DefaultAppearance:     string(st.DefaultAppearance),
 		DefaultViewportPreset: preset,
@@ -979,37 +959,8 @@ func (s *BrowserService) recordAgentOwner(tabID, agentID string) {
 }
 
 func (s *BrowserService) normalizeAddressInput(mgr *browser.Manager, input string) (string, error) {
-	trimmed := strings.TrimSpace(input)
-	if trimmed == "" {
-		return "", browser.NewError(model.ErrValidation, "address input cannot be empty")
-	}
-	s.mu.RLock()
-	useCustom := s.useCustomSearch
-	customURL := s.customSearchURL
-	s.mu.RUnlock()
-
-	if useCustom && customURL != "" {
-		// Explicit URLs/schemes still go straight through URLPolicy validation.
-		if validated, err := mgr.URLPolicy().ValidateNavigationURL(trimmed); err == nil {
-			return validated, nil
-		}
-		if strings.Contains(trimmed, "://") || strings.HasPrefix(strings.ToLower(trimmed), "file:") ||
-			strings.HasPrefix(strings.ToLower(trimmed), "javascript:") || strings.HasPrefix(strings.ToLower(trimmed), "about:") {
-			return mgr.URLPolicy().ValidateNavigationURL(trimmed)
-		}
-		if !strings.ContainsAny(trimmed, " \t\n\r") && strings.Contains(trimmed, ".") {
-			return mgr.URLPolicy().NormalizeAddressInput(trimmed, mgr.GetSettings().SearchEngine)
-		}
-		query := url.QueryEscape(trimmed)
-		var target string
-		if strings.Contains(customURL, "%s") {
-			target = strings.ReplaceAll(customURL, "%s", query)
-		} else {
-			target = customURL + query
-		}
-		return mgr.URLPolicy().ValidateNavigationURL(target)
-	}
-	return mgr.URLPolicy().NormalizeAddressInput(trimmed, mgr.GetSettings().SearchEngine)
+	settings := mgr.GetSettings()
+	return mgr.URLPolicy().NormalizeAddressInputWithCustom(input, settings.SearchEngine, settings.CustomSearchURL)
 }
 
 func mapEngineState(state browser.EngineState) string {

@@ -167,6 +167,7 @@ func runDesktop() error {
 	go updates.CleanUp()
 	exports := app.NewExports(domain, dir)
 	// Registry changes made over MCP reach the open webview through this event.
+	browserPluginSyncCh := make(chan struct{}, 1)
 	var pluginManager *plugins.Manager
 	pluginManager = plugins.NewManager(dir, func(event plugins.ChangedEvent) {
 		if desktopApp != nil {
@@ -174,10 +175,11 @@ func runDesktop() error {
 			// Plugins ship skills, so any registry change can change the catalog.
 			desktopApp.Event.Emit(skills.Changed, skills.ChangedEvent{Operation: "plugins"})
 		}
-		if browserManager != nil && (event.PluginID == "" || event.PluginID == plugins.Browser) {
-			go func() {
-				_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
-			}()
+		if event.PluginID == "" || event.PluginID == plugins.Browser {
+			select {
+			case browserPluginSyncCh <- struct{}{}:
+			default:
+			}
 		}
 	})
 	// A plugin tool called over MCP runs in the webview, where plugins live.
@@ -292,6 +294,8 @@ func runDesktop() error {
 	dhivehiMgr.SetCompleter(desktop.NewDhivehiCompleter(runner))
 	loopback.SetDhivehi(dhivehiMgr)
 	cefBackend := cef.NewBackend(cef.BackendOptions{})
+	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
+	browserSyncDone := make(chan struct{})
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
 		AppDataDir: dir,
 		Backend:    cefBackend,
@@ -314,6 +318,7 @@ func runDesktop() error {
 		},
 	}); bmErr != nil {
 		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
+		close(browserSyncDone)
 	} else {
 		browserManager = bm
 		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
@@ -321,6 +326,17 @@ func runDesktop() error {
 		}
 		_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
 		loopback.SetBrowser(browserManager)
+		go func(mgr *browser.Manager) {
+			defer close(browserSyncDone)
+			for {
+				select {
+				case <-browserSyncCtx.Done():
+					return
+				case <-browserPluginSyncCh:
+					_ = mgr.SetPluginEnabled(browserSyncCtx, pluginManager.IsEnabled(plugins.Browser))
+				}
+			}
+		}(bm)
 	}
 	browserService = desktop.NewBrowserService(coreGate, browserManager)
 	// Native shells can terminate the process before Run returns. The shutdown hook
@@ -329,6 +345,8 @@ func runDesktop() error {
 	watchDone := make(chan struct{})
 	closeWorkspace := sync.OnceFunc(func() {
 		updates.Close()
+		stopBrowserSync()
+		<-browserSyncDone
 		stopWatching()
 		<-watchDone
 		if browserManager != nil {

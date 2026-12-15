@@ -11,6 +11,7 @@ type RuntimeHandle struct {
 	HelperPath    string
 	HasLoadSymbol bool
 	HasPumpSymbol bool
+	Initialized   bool
 }
 
 // Loader abstracts platform-specific dynamic loading of the CEF shared library,

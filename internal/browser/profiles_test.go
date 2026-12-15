@@ -122,4 +122,37 @@ func TestProfileStoreLifecycleAndIncognitoNeverTouchesDisk(t *testing.T) {
 	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
 		t.Fatalf("expected deleted profile dir to be removed")
 	}
+
+	// Default settings alignment and custom search URL persistence + validation.
+	defaults := DefaultSettings()
+	if !defaults.AllowAIAccess || defaults.SearchEngine != SearchEngineGoogle || defaults.DefaultViewport.Preset != "responsive" {
+		t.Fatalf("DefaultSettings misaligned: %+v", defaults)
+	}
+	customSettings := defaults
+	customSettings.SearchEngine = SearchEngineCustom
+	customSettings.CustomSearchURL = "https://search.example.org/?q={query}"
+	if _, err := reloaded.UpdateSettings(customSettings); err != nil {
+		t.Fatalf("UpdateSettings custom search: %v", err)
+	}
+	reloaded2, err := NewProfileStore(appData)
+	if err != nil {
+		t.Fatalf("reload NewProfileStore 2: %v", err)
+	}
+	if got := reloaded2.GetSettings(); got.SearchEngine != SearchEngineCustom || got.CustomSearchURL != "https://search.example.org/?q={query}" {
+		t.Fatalf("custom search settings did not persist: %+v", got)
+	}
+
+	// Reject custom engine without URL and blocked custom URL schemes.
+	badEmpty := defaults
+	badEmpty.SearchEngine = SearchEngineCustom
+	badEmpty.CustomSearchURL = ""
+	if _, err := reloaded2.UpdateSettings(badEmpty); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("expected ErrValidation for empty customSearchUrl, got %v", err)
+	}
+	badScheme := defaults
+	badScheme.SearchEngine = SearchEngineCustom
+	badScheme.CustomSearchURL = "javascript:alert({query})"
+	if _, err := reloaded2.UpdateSettings(badScheme); !errors.Is(err, ErrURLBlocked) {
+		t.Fatalf("expected ErrURLBlocked for javascript: customSearchUrl, got %v", err)
+	}
 }

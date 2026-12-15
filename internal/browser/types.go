@@ -167,6 +167,7 @@ const (
 	SearchEngineDuckDuckGo SearchEngine = "duckduckgo"
 	SearchEngineBing       SearchEngine = "bing"
 	SearchEngineKagi       SearchEngine = "kagi"
+	SearchEngineCustom     SearchEngine = "custom"
 )
 
 // DialogState captures an active JavaScript dialog on a tab.
@@ -245,22 +246,26 @@ type SnapshotResult struct {
 
 // ActionRequest describes an interactive browser action invoked by an agent.
 type ActionRequest struct {
-	Action    string   `json:"action"`
-	Ref       string   `json:"ref,omitempty"`
-	Selector  string   `json:"selector,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Key       string   `json:"key,omitempty"`
-	Value     string   `json:"value,omitempty"`
-	Values    []string `json:"values,omitempty"`
-	X         *float64 `json:"x,omitempty"`
-	Y         *float64 `json:"y,omitempty"`
-	DeltaX    float64  `json:"deltaX,omitempty"`
-	DeltaY    float64  `json:"deltaY,omitempty"`
-	Button    string   `json:"button,omitempty"`
-	Modifiers []string `json:"modifiers,omitempty"`
-	Submit    bool     `json:"submit,omitempty"`
-	Epoch     uint64   `json:"epoch,omitempty"`
-	TimeoutMs int      `json:"timeoutMs,omitempty"`
+	Action     string   `json:"action"`
+	Ref        string   `json:"ref,omitempty"`
+	Selector   string   `json:"selector,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Key        string   `json:"key,omitempty"`
+	Value      string   `json:"value,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	X          *float64 `json:"x,omitempty"`
+	Y          *float64 `json:"y,omitempty"`
+	ToRef      string   `json:"toRef,omitempty"`
+	ToSelector string   `json:"toSelector,omitempty"`
+	ToX        *float64 `json:"toX,omitempty"`
+	ToY        *float64 `json:"toY,omitempty"`
+	DeltaX     float64  `json:"deltaX,omitempty"`
+	DeltaY     float64  `json:"deltaY,omitempty"`
+	Button     string   `json:"button,omitempty"`
+	Modifiers  []string `json:"modifiers,omitempty"`
+	Submit     bool     `json:"submit,omitempty"`
+	Epoch      uint64   `json:"epoch,omitempty"`
+	TimeoutMs  int      `json:"timeoutMs,omitempty"`
 }
 
 // ActionResult summarizes the outcome of an ActionRequest.
@@ -310,6 +315,7 @@ type BrowserSettings struct {
 	AllowAIAccess     bool            `json:"allowAIAccess"`
 	DefaultProfileID  string          `json:"defaultProfileId"`
 	SearchEngine      SearchEngine    `json:"searchEngine"`
+	CustomSearchURL   string          `json:"customSearchUrl,omitempty"`
 	DefaultZoom       float64         `json:"defaultZoom"`
 	DefaultAppearance Appearance      `json:"defaultAppearance"`
 	DefaultViewport   ViewportSetting `json:"defaultViewport"`

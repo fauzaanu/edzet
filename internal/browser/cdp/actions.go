@@ -1044,6 +1044,9 @@ func (s *PageSession) WaitFor(ctx context.Context, req WaitRequest) error {
 
 	matched, err := s.checkWaitConditions(waitCtx, req, urlRE)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return fmt.Errorf("%w: %v", ErrWaitTimeout, err)
+		}
 		return err
 	}
 	if matched {
@@ -1056,7 +1059,7 @@ func (s *PageSession) WaitFor(ctx context.Context, req WaitRequest) error {
 	for {
 		select {
 		case <-waitCtx.Done():
-			if errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+			if errors.Is(waitCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 				return fmt.Errorf("%w: %v", ErrWaitTimeout, waitCtx.Err())
 			}
 			return waitCtx.Err()
@@ -1065,6 +1068,9 @@ func (s *PageSession) WaitFor(ctx context.Context, req WaitRequest) error {
 		case <-ticker.C:
 			matched, err := s.checkWaitConditions(waitCtx, req, urlRE)
 			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					return fmt.Errorf("%w: %v", ErrWaitTimeout, err)
+				}
 				return err
 			}
 			if matched {

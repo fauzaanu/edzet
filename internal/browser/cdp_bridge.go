@@ -219,6 +219,11 @@ func (b *CDPBridge) Snapshot(ctx context.Context, endpoint, tabID string, opts S
 // Act maps a browser.ActionRequest to cdp.PageSession.Act and optionally
 // presses Enter when Submit is set on a "type" action.
 func (b *CDPBridge) Act(ctx context.Context, endpoint, tabID string, req ActionRequest) (ActionResult, error) {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "upload" {
+		return ActionResult{}, NewError(model.ErrUnauthorized, "file uploads must be performed directly by the user in the browser")
+	}
+
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
 		return ActionResult{}, err
@@ -231,24 +236,25 @@ func (b *CDPBridge) Act(ctx context.Context, endpoint, tabID string, req ActionR
 		defer cancel()
 	}
 
-	action := strings.ToLower(strings.TrimSpace(req.Action))
 	cdpReq := cdp.ActionRequest{
-		Action:    action,
-		Ref:       req.Ref,
-		Selector:  req.Selector,
-		X:         req.X,
-		Y:         req.Y,
-		Button:    req.Button,
-		Text:      req.Text,
-		Value:     req.Value,
-		Key:       req.Key,
-		Modifiers: req.Modifiers,
-		DeltaX:    req.DeltaX,
-		DeltaY:    req.DeltaY,
+		Action:     action,
+		Ref:        req.Ref,
+		Selector:   req.Selector,
+		X:          req.X,
+		Y:          req.Y,
+		ToRef:      req.ToRef,
+		ToSelector: req.ToSelector,
+		ToX:        req.ToX,
+		ToY:        req.ToY,
+		Button:     req.Button,
+		Text:       req.Text,
+		Value:      req.Value,
+		Key:        req.Key,
+		Modifiers:  req.Modifiers,
+		DeltaX:     req.DeltaX,
+		DeltaY:     req.DeltaY,
 	}
-	if action == "upload" && len(req.Values) > 0 {
-		cdpReq.Files = req.Values
-	} else if action == "select" && cdpReq.Value == "" && len(req.Values) > 0 {
+	if action == "select" && cdpReq.Value == "" && len(req.Values) > 0 {
 		cdpReq.Value = req.Values[0]
 	}
 
@@ -350,6 +356,55 @@ func (b *CDPBridge) HandleDialog(ctx context.Context, endpoint, tabID string, ac
 		return err
 	}
 	if err := sess.HandleDialog(ctx, accept, promptText); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// Resize applies responsive or emulated viewport metrics via CDP Emulation.
+func (b *CDPBridge) Resize(ctx context.Context, endpoint, tabID string, viewport ViewportSetting) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	preset := strings.ToLower(strings.TrimSpace(viewport.Preset))
+	var req cdp.ResizeRequest
+	switch {
+	case preset == "responsive" || (preset == "" && viewport.Width == 0 && viewport.Height == 0):
+		req = cdp.ResizeRequest{Mode: "fill"}
+	case viewport.Width > 0 && viewport.Height > 0:
+		mobile := viewport.Mobile
+		req = cdp.ResizeRequest{
+			Mode:   "freeform",
+			Width:  viewport.Width,
+			Height: viewport.Height,
+			Scale:  viewport.DeviceScaleFactor,
+			Mobile: &mobile,
+		}
+	default:
+		req = cdp.ResizeRequest{
+			Mode:   "preset",
+			Preset: preset,
+			Scale:  viewport.DeviceScaleFactor,
+		}
+		if viewport.Mobile {
+			mobile := true
+			req.Mobile = &mobile
+		}
+	}
+	if err := sess.Resize(ctx, req); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// SetAppearance emulates prefers-color-scheme on tabID via CDP Emulation.
+func (b *CDPBridge) SetAppearance(ctx context.Context, endpoint, tabID string, appearance Appearance) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.SetAppearance(ctx, string(appearance)); err != nil {
 		return mapCDPError(err)
 	}
 	return nil

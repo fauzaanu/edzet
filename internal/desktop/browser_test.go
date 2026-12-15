@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -309,5 +311,156 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	})
 	if prog.Stage != "installed" || prog.Percent != 100 {
 		t.Fatalf("MapBrowserEngineProgress: %+v", prog)
+	}
+}
+
+func TestBrowserServiceCustomSearchPersistenceAndBlockedSchemes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	newSvc := func() (*BrowserService, *browser.Manager) {
+		mgr, err := browser.NewManager(browser.ManagerOptions{
+			AppDataDir: dir,
+			Backend:    newStubBrowserBackend(),
+			InstallerOptions: &browser.InstallerOptions{
+				GOOS:   "darwin",
+				GOARCH: "arm64",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = mgr.Close() })
+		return NewBrowserService(NewTestCoreGate(), mgr), mgr
+	}
+
+	svc1, _ := newSvc()
+
+	// Default settings align: aiAccessEnabled=true, searchEngine=google, defaultViewportPreset=responsive.
+	def, err := svc1.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !def.AIAccessEnabled || def.SearchEngine != "google" || def.DefaultViewportPreset != "responsive" {
+		t.Fatalf("unexpected default desktop BrowserSettings: %+v", def)
+	}
+
+	// Reject blocked custom search URL.
+	custom := "custom"
+	badCustom := "javascript:alert({query})"
+	if _, err := svc1.UpdateSettings(ctx, BrowserSettingsPatch{
+		SearchEngine:    &custom,
+		CustomSearchURL: &badCustom,
+	}); !errors.Is(err, browser.ErrURLBlocked) {
+		t.Fatalf("expected ErrURLBlocked for javascript: customSearchUrl, got %v", err)
+	}
+
+	// Persist custom search URL with {query} placeholder across service/manager reload.
+	tpl := "https://kagi.example.com/search?q={query}"
+	if _, err := svc1.UpdateSettings(ctx, BrowserSettingsPatch{
+		SearchEngine:    &custom,
+		CustomSearchURL: &tpl,
+	}); err != nil {
+		t.Fatalf("UpdateSettings custom: %v", err)
+	}
+
+	svc2, _ := newSvc()
+	reloaded, err := svc2.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.SearchEngine != "custom" || reloaded.CustomSearchURL != tpl {
+		t.Fatalf("custom search settings did not survive reload: %+v", reloaded)
+	}
+
+	tab, err := svc2.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	navTab, err := svc2.Navigate(ctx, tab.ID, "dhivehi search")
+	if err != nil || navTab.URL != "https://kagi.example.com/search?q=dhivehi+search" {
+		t.Fatalf("Navigate with persisted {query} template = (%+v, %v)", navTab, err)
+	}
+
+	// Blocked explicit schemes never fall through to custom search.
+	for _, blocked := range []string{"data:text/html,hi", "blob:https://example.com/1", "vbscript:x", "view-source:https://example.com", "file:///etc/passwd"} {
+		if _, err := svc2.Navigate(ctx, tab.ID, blocked); !errors.Is(err, browser.ErrURLBlocked) {
+			t.Fatalf("Navigate(%q) err = %v, want ErrURLBlocked", blocked, err)
+		}
+	}
+}
+
+func TestBrowserServiceVerifyCountAndUpdateAvailable(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	manifest := browser.RuntimeManifest{
+		Platform:        "linux/amd64",
+		CEFVersion:      "135.0.0",
+		ChromiumVersion: "135.0.0.0",
+		ArchiveName:     "Edzet-browser-runtime-linux-amd64.tar.gz",
+		Size:            1024,
+		SHA256:          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		BinaryRelPath:   "libcef.so",
+		HelperRelPath:   "edzet-browser-helper",
+	}
+
+	// Seed an older installed marker to test UpdateAvailable == true.
+	oldDir := filepath.Join(dir, "browser-runtime", "134.0.0")
+	if err := os.MkdirAll(oldDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldDir, ".installed.json"), []byte(`{"version":"134.0.0","platform":"linux/amd64","sha256":"aaaa"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		AppDataDir: dir,
+		Backend:    newStubBrowserBackend(),
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:     "linux",
+			GOARCH:   "amd64",
+			Manifest: &manifest,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	svc := NewBrowserService(NewTestCoreGate(), mgr)
+	status, err := svc.GetStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable == true when older version marker is installed")
+	}
+
+	// Install matching version files and verify CheckedFiles == 3 and UpdateAvailable == false.
+	curDir := mgr.Installer().InstallDir()
+	if err := os.MkdirAll(curDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, ".installed.json"), []byte(`{"version":"135.0.0","platform":"linux/amd64","sha256":"`+manifest.SHA256+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, "libcef.so"), []byte("lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, "edzet-browser-helper"), []byte("hlp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	verifyRes, err := svc.VerifyEngine(ctx)
+	if err != nil || !verifyRes.OK || verifyRes.CheckedFiles != 3 {
+		t.Fatalf("VerifyEngine = (%+v, %v), want OK=true CheckedFiles=3", verifyRes, err)
+	}
+	status2, err := svc.GetStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status2.UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable == false when installed version matches manifest")
 	}
 }

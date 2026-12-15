@@ -15,7 +15,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+
+	"edzet/internal/model"
 )
 
 type archiveEntry struct {
@@ -523,4 +526,154 @@ func TestInstallerRejectsPathTraversalAndSymlinkEscapes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstallerRefusesUnpublishedManifestSHA256(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// Default pinned manifests have empty SHA256 (unpublished) and must refuse downloading.
+	inst, err := NewInstaller(InstallerOptions{
+		AppDataDir: t.TempDir(),
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		BaseURL:    srv.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewInstaller: %v", err)
+	}
+	if !IsUnpublishedSHA256(inst.Manifest().SHA256) {
+		t.Fatalf("expected pinned manifest SHA256 to be unpublished, got %q", inst.Manifest().SHA256)
+	}
+	_, err = inst.Install(context.Background())
+	if !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable for unpublished manifest, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "not published yet") {
+		t.Fatalf("unexpected unpublished error message: %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected zero HTTP requests for unpublished manifest, got %d", hits.Load())
+	}
+}
+
+func TestInstallerUninstallBlocksConcurrentInstallAndCachesDiskUsage(t *testing.T) {
+	payload, sum := buildTarGz(t, []archiveEntry{
+		{name: "libcef.so", body: []byte("elf-fake"), mode: 0o755},
+		{name: "edzet-browser-helper", body: []byte("elf-helper"), mode: 0o755},
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	appData := t.TempDir()
+	manifest := RuntimeManifest{
+		Platform:        "linux/amd64",
+		CEFVersion:      "134.3.9-cache",
+		ChromiumVersion: "134.0.6998.178",
+		ArchiveName:     "Edzet-browser-runtime-linux-amd64.tar.gz",
+		Size:            int64(len(payload)),
+		SHA256:          sum,
+		BinaryRelPath:   "libcef.so",
+		HelperRelPath:   "edzet-browser-helper",
+	}
+
+	uninstallStarted := make(chan struct{})
+	uninstallRelease := make(chan struct{})
+	inst, err := NewInstaller(InstallerOptions{
+		AppDataDir: appData,
+		GOOS:       "linux",
+		GOARCH:     "amd64",
+		Manifest:   &manifest,
+		BaseURL:    srv.URL,
+		BeforeUninstall: func(context.Context) error {
+			close(uninstallStarted)
+			<-uninstallRelease
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// UpdateAvailable is false when uninstalled.
+	if inst.UpdateAvailable() {
+		t.Fatalf("expected UpdateAvailable == false when uninstalled")
+	}
+
+	if _, err := inst.Install(context.Background()); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	// VerifyIntegrityCount reports 3 verified files (marker + libcef.so + helper).
+	checked, err := inst.VerifyIntegrityCount()
+	if err != nil || checked != 3 {
+		t.Fatalf("VerifyIntegrityCount = (%d, %v), want (3, nil)", checked, err)
+	}
+	if inst.UpdateAvailable() {
+		t.Fatalf("expected UpdateAvailable == false when installed version matches manifest")
+	}
+
+	// DiskUsage caches within TTL and refreshes immediately on InvalidateDiskUsageCache.
+	u1, err := inst.DiskUsage()
+	if err != nil || u1.EngineBytes == 0 {
+		t.Fatalf("DiskUsage 1: %+v, %v", u1, err)
+	}
+	extraFile := filepath.Join(inst.ProfilesDir(), "default", "extra.dat")
+	if err := os.MkdirAll(filepath.Dir(extraFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extraFile, bytes.Repeat([]byte("z"), 2048), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uCached, _ := inst.DiskUsage()
+	if uCached.ProfilesBytes != u1.ProfilesBytes {
+		t.Fatalf("expected cached DiskUsage within TTL, got %d vs %d", uCached.ProfilesBytes, u1.ProfilesBytes)
+	}
+	inst.InvalidateDiskUsageCache()
+	uFresh, _ := inst.DiskUsage()
+	if uFresh.ProfilesBytes != 2048 {
+		t.Fatalf("expected refreshed DiskUsage=2048 after invalidate, got %d", uFresh.ProfilesBytes)
+	}
+
+	// UpdateAvailable detects older installed marker version.
+	newerManifest := manifest
+	newerManifest.CEFVersion = "135.0.0-new"
+	newerInst, err := NewInstaller(InstallerOptions{
+		AppDataDir: appData,
+		GOOS:       "linux",
+		GOARCH:     "amd64",
+		Manifest:   &newerManifest,
+		BaseURL:    srv.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !newerInst.UpdateAvailable() {
+		t.Fatalf("expected UpdateAvailable == true when older runtime marker exists")
+	}
+
+	// Uninstall blocks concurrent Install with model.ErrBusy.
+	// Remove marker first so Install doesn't short-circuit on VerifyIntegrity() == nil.
+	_ = os.Remove(filepath.Join(inst.InstallDir(), installMarkerFile))
+	uninstallErrCh := make(chan error, 1)
+	go func() {
+		uninstallErrCh <- inst.Uninstall(context.Background(), false)
+	}()
+	<-uninstallStarted
+
+	if _, err := inst.Install(context.Background()); !errors.Is(err, model.ErrBusy) {
+		t.Fatalf("expected ErrBusy for Install racing Uninstall, got %v", err)
+	}
+	close(uninstallRelease)
+	if err := <-uninstallErrCh; err != nil {
+		t.Fatalf("Uninstall failed: %v", err)
+	}
+	inst.Wait()
 }

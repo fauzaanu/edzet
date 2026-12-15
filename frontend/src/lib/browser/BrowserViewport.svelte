@@ -27,7 +27,7 @@
 
   onMount(() => {
     const initial = measure()
-    void store.attachViewport(initial ?? undefined)
+    const detach = store.attachViewport(initial ?? undefined)
 
     const observer = typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => pushBounds())
@@ -42,7 +42,7 @@
       observer?.disconnect()
       window.removeEventListener('resize', onWindowChange)
       window.removeEventListener('scroll', onWindowChange, true)
-      void store.detachViewport()
+      detach()
     }
   })
 

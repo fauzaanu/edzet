@@ -4,6 +4,7 @@
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
+#import <pthread.h>
 #import <stdatomic.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -25,7 +26,11 @@ static _Atomic int g_hook_installed = 0;
 static _Atomic int g_handling_send_event = 0;
 static _Atomic int g_modal_loop_depth = 0;
 static _Atomic int g_pump_scheduled = 0;
+static _Atomic int g_cef_initialized = 0;
+static _Atomic int g_shutting_down = 0;
+static _Atomic int g_pump_in_flight = 0;
 static _Atomic(edzet_cef_do_message_loop_work_fn) g_active_pump_fn = NULL;
+static pthread_mutex_t g_pump_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static BOOL edzet_nsapp_isHandlingSendEvent(id self, SEL _cmd) {
     (void)self;
@@ -185,8 +190,22 @@ uintptr_t edzet_cef_load_runtime(const char *framework_path,
     if (has_pump_symbol != NULL) {
         *has_pump_symbol = pumpFn != NULL ? 1 : 0;
     }
+    // Keep g_cef_initialized == 0 until a real cef_initialize() call succeeds.
+    atomic_store(&g_cef_initialized, 0);
     atomic_store(&g_active_pump_fn, pumpFn);
     return (uintptr_t)rt;
+}
+
+void edzet_cef_set_initialized(int initialized) {
+    atomic_store(&g_cef_initialized, initialized ? 1 : 0);
+}
+
+int edzet_cef_is_initialized(void) {
+    return atomic_load(&g_cef_initialized);
+}
+
+void edzet_cef_set_shutting_down(int shutting_down) {
+    atomic_store(&g_shutting_down, shutting_down ? 1 : 0);
 }
 
 void edzet_cef_unload_runtime(uintptr_t handle) {
@@ -194,7 +213,19 @@ void edzet_cef_unload_runtime(uintptr_t handle) {
         return;
     }
     edzet_cef_runtime_t *rt = (edzet_cef_runtime_t *)handle;
+    // Prevent any new or queued main-queue pump tick from touching the dylib.
+    atomic_store(&g_cef_initialized, 0);
     atomic_store(&g_active_pump_fn, NULL);
+    atomic_store(&g_pump_scheduled, 0);
+
+    // Wait for any in-flight cef_do_message_loop_work() invocation to finish
+    // before unmapping the framework with dlclose. Avoid self-deadlock if
+    // called re-entrantly on the main thread during a pump tick.
+    if (![NSThread isMainThread] || atomic_load(&g_pump_in_flight) == 0) {
+        pthread_mutex_lock(&g_pump_lock);
+        pthread_mutex_unlock(&g_pump_lock);
+    }
+
     if (rt->called_load_library && rt->unload_library != NULL) {
         rt->unload_library();
     }
@@ -206,17 +237,24 @@ void edzet_cef_unload_runtime(uintptr_t handle) {
 
 static void edzet_cef_pump_tick(void) {
     atomic_store(&g_pump_scheduled, 0);
-    if (atomic_load(&g_modal_loop_depth) > 0) {
+    if (atomic_load(&g_cef_initialized) == 0 || atomic_load(&g_modal_loop_depth) > 0) {
         return;
     }
-    edzet_cef_do_message_loop_work_fn pumpFn = atomic_load(&g_active_pump_fn);
-    if (pumpFn != NULL) {
-        pumpFn();
+    pthread_mutex_lock(&g_pump_lock);
+    edzet_cef_do_message_loop_work_fn pumpFn = NULL;
+    if (atomic_load(&g_cef_initialized) != 0 && atomic_load(&g_modal_loop_depth) == 0) {
+        pumpFn = atomic_load(&g_active_pump_fn);
     }
+    if (pumpFn != NULL) {
+        atomic_fetch_add(&g_pump_in_flight, 1);
+        pumpFn();
+        atomic_fetch_sub(&g_pump_in_flight, 1);
+    }
+    pthread_mutex_unlock(&g_pump_lock);
 }
 
 void edzet_cef_schedule_message_pump_work(int64_t delay_ms) {
-    if (atomic_load(&g_active_pump_fn) == NULL) {
+    if (atomic_load(&g_cef_initialized) == 0 || atomic_load(&g_active_pump_fn) == NULL) {
         return;
     }
     if (atomic_load(&g_modal_loop_depth) > 0) {
@@ -262,15 +300,51 @@ int edzet_cef_modal_loop_depth(void) {
 static void edzet_run_on_main_sync(dispatch_block_t block) {
     if ([NSThread isMainThread]) {
         block();
+    } else if (atomic_load(&g_shutting_down) != 0) {
+        // Avoid deadlocking when Wails OnShutdown is waiting on the main thread.
+        dispatch_async(dispatch_get_main_queue(), block);
     } else {
         dispatch_sync(dispatch_get_main_queue(), block);
     }
 }
 
+static void edzet_run_on_main_async(dispatch_block_t block) {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
+}
+
+double edzet_cef_flip_y(double parent_height, int parent_is_flipped, double y, double height) {
+    if (height < 0) {
+        height = 0;
+    }
+    if (parent_is_flipped != 0) {
+        return y;
+    }
+    return parent_height - y - height;
+}
+
+static NSRect edzet_cef_frame_in_parent(NSView *parent, double x, double y, double width, double height) {
+    if (width < 0) {
+        width = 0;
+    }
+    if (height < 0) {
+        height = 0;
+    }
+    double flippedY = y;
+    if (parent != nil) {
+        NSRect parentBounds = [parent bounds];
+        flippedY = edzet_cef_flip_y(parentBounds.size.height, [parent isFlipped] ? 1 : 0, y, height);
+    }
+    return NSMakeRect(x, flippedY, width, height);
+}
+
 uintptr_t edzet_cef_create_child_view(uintptr_t parent_nsview,
                                       double x, double y,
                                       double width, double height) {
-    if (parent_nsview == 0) {
+    if (parent_nsview == 0 || atomic_load(&g_shutting_down) != 0) {
         return 0;
     }
     if (width < 0) {
@@ -282,7 +356,7 @@ uintptr_t edzet_cef_create_child_view(uintptr_t parent_nsview,
     __block uintptr_t retained = 0;
     edzet_run_on_main_sync(^{
         NSView *parent = (__bridge NSView *)(void *)parent_nsview;
-        NSRect frame = NSMakeRect(x, y, width, height);
+        NSRect frame = edzet_cef_frame_in_parent(parent, x, y, width, height);
         NSView *child = [[NSView alloc] initWithFrame:frame];
         [child setWantsLayer:YES];
         [child setAutoresizingMask:NSViewNotSizable];
@@ -304,9 +378,10 @@ void edzet_cef_set_child_view_bounds(uintptr_t child_nsview,
     if (height < 0) {
         height = 0;
     }
-    edzet_run_on_main_sync(^{
+    edzet_run_on_main_async(^{
         NSView *child = (__bridge NSView *)(void *)child_nsview;
-        [child setFrame:NSMakeRect(x, y, width, height)];
+        NSView *parent = [child superview];
+        [child setFrame:edzet_cef_frame_in_parent(parent, x, y, width, height)];
     });
 }
 
@@ -314,7 +389,7 @@ void edzet_cef_set_child_view_visible(uintptr_t child_nsview, int visible) {
     if (child_nsview == 0) {
         return;
     }
-    edzet_run_on_main_sync(^{
+    edzet_run_on_main_async(^{
         NSView *child = (__bridge NSView *)(void *)child_nsview;
         [child setHidden:(visible == 0 ? YES : NO)];
     });
@@ -324,7 +399,9 @@ void edzet_cef_destroy_child_view(uintptr_t child_nsview) {
     if (child_nsview == 0) {
         return;
     }
-    edzet_run_on_main_sync(^{
+    // Always dispatch asynchronously off-main-thread during teardown so
+    // Wails OnShutdown cannot deadlock waiting on the main queue.
+    edzet_run_on_main_async(^{
         NSView *child = (NSView *)CFBridgingRelease((void *)child_nsview);
         [child removeFromSuperview];
     });

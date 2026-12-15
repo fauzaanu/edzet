@@ -174,3 +174,119 @@ func TestRedactionHelpers(t *testing.T) {
 		t.Fatalf("RedactURL should preserve non-sensitive query params, got %q", redactedURL)
 	}
 }
+
+func TestURLPolicyBlocksAllFourLoopbackBypasses(t *testing.T) {
+	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
+
+	bypasses := []string{
+		// 1. Leading-zero ports.
+		"http://127.0.0.1:049152/mcp",
+		"http://localhost:0049152/mcp",
+		"http://[::1]:049152/mcp",
+		// 2. Backslash authority confusion.
+		`http://127.0.0.1:49152\@example.com/`,
+		`https://example.com\foo`,
+		// 3. IPv6 zone IDs and IPv4-mapped IPv6.
+		"http://[::1%25lo0]:49152/mcp",
+		"http://[::ffff:127.0.0.1]:49152/mcp",
+		"http://[::ffff:7f00:1]:49152/mcp",
+		// 4. Non-canonical IPv4 literals accepted by Chromium / WHATWG URL.
+		"http://127.1:49152/mcp",
+		"http://0x7f000001:49152/mcp",
+		"http://2130706433:49152/mcp",
+		"http://0177.0.0.1:49152/mcp",
+		"http://0x7f.0.0.1:49152/mcp",
+		"http://0:49152/mcp",
+		"http://0.0.0.0:49152/mcp",
+		"http://0.1:49152/mcp",
+	}
+
+	for _, raw := range bypasses {
+		if _, err := policy.ValidateNavigationURL(raw); !errors.Is(err, ErrURLBlocked) {
+			t.Fatalf("ValidateNavigationURL(%q) = %v, want ErrURLBlocked", raw, err)
+		}
+		if err := policy.ValidateResourceURL(raw); !errors.Is(err, ErrURLBlocked) {
+			t.Fatalf("ValidateResourceURL(%q) = %v, want ErrURLBlocked", raw, err)
+		}
+	}
+
+	// Unescaped %lo0 is also rejected (invalid URL in net/url) and isLoopbackHost recognizes both forms.
+	if _, err := policy.ValidateNavigationURL("http://[::1%lo0]:49152/mcp"); err == nil {
+		t.Fatal("expected unescaped IPv6 zone literal to be rejected")
+	}
+	if err := policy.ValidateResourceURL("http://[::1%lo0]:49152/mcp"); err == nil {
+		t.Fatal("expected unescaped IPv6 zone resource URL to be rejected")
+	}
+	if !isLoopbackHost("::1%lo0") || !isLoopbackHost("::1%25lo0") {
+		t.Fatal("expected isLoopbackHost to recognize ::1%lo0 and ::1%25lo0")
+	}
+
+	// Subresource ws/blob variants with bypass payloads must also be blocked.
+	for _, raw := range []string{
+		"ws://127.0.0.1:049152/mcp",
+		"ws://127.1:49152/mcp",
+		"ws://[::1%25lo0]:49152/mcp",
+		`blob:http://127.0.0.1:49152\@example.com/uuid`,
+		"blob:http://0x7f000001:49152/uuid",
+	} {
+		if err := policy.ValidateResourceURL(raw); !errors.Is(err, ErrURLBlocked) {
+			t.Fatalf("ValidateResourceURL(%q) = %v, want ErrURLBlocked", raw, err)
+		}
+	}
+
+	// Unescaped %lo0 is also rejected (invalid URL in net/url) and isLoopbackHost recognizes both forms.
+	if _, err := policy.ValidateNavigationURL("http://[::1%lo0]:49152/mcp"); err == nil {
+		t.Fatal("expected unescaped IPv6 zone literal to be rejected")
+	}
+	if err := policy.ValidateResourceURL("http://[::1%lo0]:49152/mcp"); err == nil {
+		t.Fatal("expected unescaped IPv6 zone resource URL to be rejected")
+	}
+	if !isLoopbackHost("::1%lo0") || !isLoopbackHost("::1%25lo0") {
+		t.Fatal("expected isLoopbackHost to recognize ::1%lo0 and ::1%25lo0")
+	}
+}
+
+func TestCustomSearchURLAndBlockedSchemesNeverFallThroughToSearch(t *testing.T) {
+	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
+
+	// Both {query} and %s placeholders expand cleanly.
+	gotBraces, err := policy.NormalizeAddressInputWithCustom("dhivehi docs", SearchEngineCustom, "https://search.example.com/q?text={query}")
+	if err != nil || gotBraces != "https://search.example.com/q?text=dhivehi+docs" {
+		t.Fatalf("custom {query} expansion = (%q, %v)", gotBraces, err)
+	}
+	gotPercent, err := policy.NormalizeAddressInputWithCustom("dhivehi docs", SearchEngineCustom, "https://search.example.com/q?text=%s")
+	if err != nil || gotPercent != "https://search.example.com/q?text=dhivehi+docs" {
+		t.Fatalf("custom %%s expansion = (%q, %v)", gotPercent, err)
+	}
+
+	// Blocked custom search templates are rejected.
+	for _, badTpl := range []string{
+		"javascript:alert({query})",
+		"file:///etc/{query}",
+		"http://127.0.0.1:49152/search?q={query}",
+		`https://example.com\?q={query}`,
+	} {
+		if _, err := policy.ValidateCustomSearchURL(badTpl); err == nil {
+			t.Fatalf("expected ValidateCustomSearchURL(%q) to fail", badTpl)
+		}
+	}
+
+	// Blocked explicit schemes (including nested :// like blob:https:// and view-source:https://)
+	// must NEVER fall through to custom search.
+	for _, blocked := range []string{
+		"data:text/html,<script>alert(1)</script>",
+		"data:text/html,https://example.com",
+		"blob:https://example.com/uuid-1234",
+		"vbscript:msgbox(1)",
+		"view-source:https://example.com",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"127.1:49152/mcp",
+		"0x7f000001:49152/mcp",
+	} {
+		got, err := policy.NormalizeAddressInputWithCustom(blocked, SearchEngineCustom, "https://search.example.com/?q={query}")
+		if !errors.Is(err, ErrURLBlocked) {
+			t.Fatalf("NormalizeAddressInputWithCustom(%q) = (%q, %v), want ErrURLBlocked", blocked, got, err)
+		}
+	}
+}

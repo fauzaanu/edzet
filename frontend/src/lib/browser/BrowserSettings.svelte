@@ -28,7 +28,6 @@
   let creatingProfile = $state(false)
   let uninstallModalOpen = $state(false)
   let deleteProfilesOnUninstall = $state(false)
-  let uninstallOverlayRelease: (() => void) | null = null
 
   const status = $derived(store.status)
   const settings = $derived(store.settings)
@@ -51,13 +50,10 @@
   function openUninstallModal() {
     deleteProfilesOnUninstall = false
     uninstallModalOpen = true
-    uninstallOverlayRelease = store.pushOverlay()
   }
 
   function closeUninstallModal() {
     uninstallModalOpen = false
-    uninstallOverlayRelease?.()
-    uninstallOverlayRelease = null
   }
 
   async function confirmUninstall() {
@@ -329,7 +325,7 @@
         <strong>Take Control anytime:</strong> Tabs driven by an agent show an <em>AI driving</em> badge and a <strong>Take Control</strong> button. Clicking it pauses agent actions so you can sign in, handle dialogs, or browse yourself, then <strong>Hand Back</strong> when ready.
       </p>
       <p>
-        <strong>URL security rules:</strong> AI navigation is restricted to public <code>http://</code> and <code>https://</code> pages. Local files (<code>file://</code>), internal browser pages, loopback/private network addresses, and saved credentials are blocked.
+        <strong>URL security rules:</strong> Navigation allows <code>http://</code> and <code>https://</code> pages (including local dev servers). Local files (<code>file://</code>), internal browser schemes (<code>chrome://</code>, <code>devtools://</code>, <code>wails://</code>), and Edzet's internal MCP loopback server are blocked.
       </p>
     </div>
   </section>

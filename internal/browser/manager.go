@@ -269,6 +269,7 @@ func (m *Manager) CreateProfile(name string) (BrowserProfile, error) {
 	if err != nil {
 		return BrowserProfile{}, err
 	}
+	m.installer.InvalidateDiskUsageCache()
 	m.emitChanged(ChangedEvent{Operation: "profile_created", ProfileID: prof.ID})
 	return prof, nil
 }
@@ -292,6 +293,7 @@ func (m *Manager) DeleteProfile(ctx context.Context, profileID string) error {
 	if err := m.profiles.DeleteProfile(profileID); err != nil {
 		return err
 	}
+	m.installer.InvalidateDiskUsageCache()
 	m.emitChanged(ChangedEvent{Operation: "profile_deleted", ProfileID: profileID})
 	return nil
 }
@@ -308,6 +310,7 @@ func (m *Manager) ClearProfileData(ctx context.Context, profileID string) error 
 	if err := m.profiles.ClearProfileData(profileID); err != nil {
 		return err
 	}
+	m.installer.InvalidateDiskUsageCache()
 	m.emitChanged(ChangedEvent{Operation: "profile_cleared", ProfileID: profileID})
 	return nil
 }
@@ -317,6 +320,13 @@ func (m *Manager) GetSettings() BrowserSettings {
 }
 
 func (m *Manager) UpdateSettings(next BrowserSettings) (BrowserSettings, error) {
+	if strings.TrimSpace(next.CustomSearchURL) != "" {
+		validatedCustom, err := m.policy.ValidateCustomSearchURL(next.CustomSearchURL)
+		if err != nil {
+			return BrowserSettings{}, err
+		}
+		next.CustomSearchURL = validatedCustom
+	}
 	updated, err := m.profiles.UpdateSettings(next)
 	if err != nil {
 		return BrowserSettings{}, err
@@ -453,6 +463,18 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 
 	var prevActiveID string
 	m.mu.Lock()
+	if m.closed || !m.pluginEnabled || !m.backendReady {
+		closed := m.closed
+		m.mu.Unlock()
+		m.control.RemoveTab(tabID)
+		if m.backend != nil {
+			_ = m.backend.CloseTab(ctx, tabID)
+		}
+		if closed {
+			return TabState{}, NewError(model.ErrUnavailable, "browser manager is closed")
+		}
+		return TabState{}, NewError(ErrPluginDisabled, "the Browser plugin is disabled")
+	}
 	if !opts.Background || m.activeTabID == "" {
 		if m.activeTabID != "" && m.activeTabID != tabID {
 			prevActiveID = m.activeTabID
@@ -611,8 +633,8 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 // NavigateAddress normalizes address-bar input using the configured search
 // engine and navigates tabID.
 func (m *Manager) NavigateAddress(ctx context.Context, tabID, input string) (TabState, error) {
-	engine := m.profiles.GetSettings().SearchEngine
-	normalized, err := m.policy.NormalizeAddressInput(input, engine)
+	settings := m.profiles.GetSettings()
+	normalized, err := m.policy.NormalizeAddressInputWithCustom(input, settings.SearchEngine, settings.CustomSearchURL)
 	if err != nil {
 		return TabState{}, err
 	}
@@ -753,6 +775,11 @@ func (m *Manager) SetAppearance(ctx context.Context, tabID string, appearance Ap
 	if err := m.backend.SetAppearance(ctx, tabID, appearance); err != nil {
 		return err
 	}
+	if cdp, endpoint := m.resolveCDP(ctx, tabID); cdp != nil && endpoint != "" {
+		if err := cdp.SetAppearance(ctx, endpoint, tabID, appearance); err != nil {
+			return err
+		}
+	}
 	m.mutateTab(tabID, func(t *TabState) { t.Appearance = appearance })
 	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID})
 	return nil
@@ -773,6 +800,11 @@ func (m *Manager) SetViewport(ctx context.Context, tabID string, viewport Viewpo
 	}
 	if err := m.backend.SetViewport(ctx, tabID, viewport); err != nil {
 		return err
+	}
+	if cdp, endpoint := m.resolveCDP(ctx, tabID); cdp != nil && endpoint != "" {
+		if err := cdp.Resize(ctx, endpoint, tabID, viewport); err != nil {
+			return err
+		}
 	}
 	epoch := m.control.BumpEpoch(tabID, "viewport")
 	m.mutateTab(tabID, func(t *TabState) {
@@ -902,6 +934,39 @@ func (m *Manager) ClaimAgent(tabID, agentID string) (TabState, error) {
 	return updated, nil
 }
 
+// EnsureAgentWrite enforces turn-taking for tabID and emits control_changed
+// whenever an unclaimed tab transitions to ControllerAgent.
+func (m *Manager) EnsureAgentWrite(tabID, agentID string) error {
+	if err := m.requirePluginEnabled(); err != nil {
+		return err
+	}
+	if _, err := m.GetTab(tabID); err != nil {
+		return err
+	}
+	return m.ensureAgentWrite(tabID, agentID)
+}
+
+func (m *Manager) ensureAgentWrite(tabID, agentID string) error {
+	ctrl, newlyClaimed, err := m.control.EnsureAgentWriteClaim(tabID, agentID)
+	if err != nil {
+		return err
+	}
+	if newlyClaimed {
+		m.mutateTab(tabID, func(t *TabState) {
+			t.Controller = ctrl.Controller
+			t.AgentID = ctrl.AgentID
+			t.Epoch = ctrl.Epoch
+		})
+		m.emitChanged(ChangedEvent{
+			Operation:  "control_changed",
+			TabID:      tabID,
+			Epoch:      ctrl.Epoch,
+			Controller: ctrl.Controller,
+		})
+	}
+	return nil
+}
+
 // Agent automation operations (enforce plugin enabled, AI access, session
 // control, URL policy, and optional CDPProvider delegation).
 
@@ -912,7 +977,7 @@ func (m *Manager) AgentNavigate(ctx context.Context, tabID, agentID, rawURL stri
 	if _, err := m.GetTab(tabID); err != nil {
 		return TabState{}, err
 	}
-	if err := m.control.EnsureAgentWrite(tabID, agentID); err != nil {
+	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return TabState{}, err
 	}
 	return m.Navigate(ctx, tabID, rawURL)
@@ -956,10 +1021,13 @@ func (m *Manager) AgentAct(ctx context.Context, tabID, agentID string, req Actio
 	if err := m.requirePluginEnabled(); err != nil {
 		return ActionResult{}, err
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Action), "upload") {
+		return ActionResult{}, NewError(model.ErrUnauthorized, "file uploads must be performed directly by the user in the browser")
+	}
 	if _, err := m.GetTab(tabID); err != nil {
 		return ActionResult{}, err
 	}
-	if err := m.control.EnsureAgentWrite(tabID, agentID); err != nil {
+	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return ActionResult{}, err
 	}
 	if req.Epoch != 0 && req.Epoch != m.control.Epoch(tabID) {
@@ -1011,7 +1079,7 @@ func (m *Manager) AgentEvaluate(ctx context.Context, tabID, agentID string, req 
 	if _, err := m.GetTab(tabID); err != nil {
 		return EvalResult{}, err
 	}
-	if err := m.control.EnsureAgentWrite(tabID, agentID); err != nil {
+	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return EvalResult{}, err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1054,7 +1122,7 @@ func (m *Manager) AgentHandleDialog(ctx context.Context, tabID, agentID string, 
 	if _, err := m.GetTab(tabID); err != nil {
 		return err
 	}
-	if err := m.control.EnsureAgentWrite(tabID, agentID); err != nil {
+	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return err
 	}
 	return m.HandleDialog(ctx, tabID, accept, promptText)
@@ -1073,6 +1141,7 @@ func (m *Manager) Close() error {
 	m.mu.Unlock()
 
 	m.installer.Cancel()
+	m.installer.Wait()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

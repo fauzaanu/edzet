@@ -346,10 +346,19 @@ func (c *Client) dispatchResponse(id int64, result json.RawMessage, protoErr *Pr
 	}
 }
 
+const maxQueuedEvents = 4096
+
 func (c *Client) enqueueEvent(evt queuedEvent) {
 	c.eventQueueMu.Lock()
 	if !c.eventClosed {
-		c.eventQueue = append(c.eventQueue, evt)
+		if len(c.eventQueue) >= maxQueuedEvents {
+			// Drop oldest event to cap memory growth on noisy pages.
+			c.eventQueue[0] = queuedEvent{}
+			copy(c.eventQueue, c.eventQueue[1:])
+			c.eventQueue[len(c.eventQueue)-1] = evt
+		} else {
+			c.eventQueue = append(c.eventQueue, evt)
+		}
 		c.eventQueueCond.Signal()
 	}
 	c.eventQueueMu.Unlock()
@@ -370,6 +379,13 @@ func (c *Client) eventLoop() {
 		evt := c.eventQueue[0]
 		c.eventQueue[0] = queuedEvent{}
 		c.eventQueue = c.eventQueue[1:]
+		if len(c.eventQueue) == 0 {
+			if cap(c.eventQueue) > 256 {
+				c.eventQueue = nil
+			} else {
+				c.eventQueue = c.eventQueue[:0]
+			}
+		}
 		c.eventQueueMu.Unlock()
 
 		c.deliverEvent(evt)

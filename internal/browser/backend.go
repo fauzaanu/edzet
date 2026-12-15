@@ -98,6 +98,8 @@ type CDPProvider interface {
 	WaitFor(ctx context.Context, endpoint, tabID string, req WaitRequest) error
 	Evaluate(ctx context.Context, endpoint, tabID string, req EvalRequest) (EvalResult, error)
 	HandleDialog(ctx context.Context, endpoint, tabID string, accept bool, promptText string) error
+	Resize(ctx context.Context, endpoint, tabID string, viewport ViewportSetting) error
+	SetAppearance(ctx context.Context, endpoint, tabID string, appearance Appearance) error
 	InvalidateRefs(tabID string, epoch uint64)
 	CloseTab(tabID string) error
 	Close() error

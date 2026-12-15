@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -60,6 +61,9 @@ func (p *URLPolicy) BlockLoopbackURL(rawURL string) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return NewError(model.ErrValidation, "loopback URL cannot be empty")
+	}
+	if strings.ContainsRune(rawURL, '\\') {
+		return NewError(ErrURLBlocked, "loopback URL contains backslashes")
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Host == "" {
@@ -132,6 +136,9 @@ func (p *URLPolicy) ValidateNavigationURL(rawURL string) (string, error) {
 	if strings.ContainsAny(trimmed, "\r\n\x00") {
 		return "", NewError(ErrURLBlocked, "URL contains control characters")
 	}
+	if strings.ContainsRune(trimmed, '\\') {
+		return "", NewError(ErrURLBlocked, "URL contains backslashes")
+	}
 	if strings.EqualFold(trimmed, "about:blank") {
 		return "about:blank", nil
 	}
@@ -182,6 +189,9 @@ func (p *URLPolicy) ValidateResourceURL(rawURL string) error {
 	if strings.ContainsAny(trimmed, "\r\n\x00") {
 		return NewError(ErrURLBlocked, "resource URL contains control characters")
 	}
+	if strings.ContainsRune(trimmed, '\\') {
+		return NewError(ErrURLBlocked, "resource URL contains backslashes")
+	}
 	if strings.EqualFold(trimmed, "about:blank") {
 		return nil
 	}
@@ -194,6 +204,12 @@ func (p *URLPolicy) ValidateResourceURL(rawURL string) error {
 	case "http", "https", "ws", "wss":
 		if parsed.Hostname() == "" {
 			return NewError(model.ErrValidation, "resource URL must include a host")
+		}
+		if portStr := parsed.Port(); portStr != "" {
+			portNum, err := strconv.Atoi(portStr)
+			if err != nil || portNum < 1 || portNum > 65535 {
+				return NewError(model.ErrValidation, "resource URL has an invalid port")
+			}
 		}
 		if p != nil && p.IsBlockedOrigin(parsed) {
 			return NewError(ErrURLBlocked, "access to Edzet's internal loopback origin is blocked")
@@ -229,18 +245,55 @@ func ValidateSearchEngine(engine SearchEngine) (SearchEngine, error) {
 		return SearchEngineGoogle, nil
 	}
 	switch normalized {
-	case SearchEngineGoogle, SearchEngineDuckDuckGo, SearchEngineBing, SearchEngineKagi:
+	case SearchEngineGoogle, SearchEngineDuckDuckGo, SearchEngineBing, SearchEngineKagi, SearchEngineCustom:
 		return normalized, nil
 	default:
 		return "", NewError(model.ErrValidation, fmt.Sprintf("unsupported search engine %q", engine))
 	}
 }
 
+// ValidateCustomSearchURL verifies that a custom search URL template resolves
+// to a permitted http:// or https:// navigation URL under URLPolicy.
+func (p *URLPolicy) ValidateCustomSearchURL(rawTemplate string) (string, error) {
+	trimmed := strings.TrimSpace(rawTemplate)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", NewError(ErrURLBlocked, "custom search URL contains control characters")
+	}
+	if strings.ContainsRune(trimmed, '\\') {
+		return "", NewError(ErrURLBlocked, "custom search URL contains backslashes")
+	}
+	probe := buildCustomSearchURL(trimmed, "edzet")
+	validated, err := p.ValidateNavigationURL(probe)
+	if err != nil {
+		return "", err
+	}
+	if validated == "about:blank" {
+		return "", NewError(model.ErrValidation, "custom search URL must use http:// or https://")
+	}
+	return trimmed, nil
+}
+
+// ValidateCustomSearchURL validates a custom search template using the default policy.
+func ValidateCustomSearchURL(rawTemplate string) (string, error) {
+	return (*URLPolicy)(nil).ValidateCustomSearchURL(rawTemplate)
+}
+
 // NormalizeAddressInput converts user address-bar input into a validated
 // navigation URL, using engine when the input is a search query rather than a
 // URL or hostname. Dangerous schemes (file:, chrome:, devtools:, wails:,
-// javascript:, etc.) are rejected instead of being forwarded to search.
+// javascript:, data:, blob:, vbscript:, view-source:, etc.) are rejected
+// instead of being forwarded to search.
 func (p *URLPolicy) NormalizeAddressInput(input string, engine SearchEngine) (string, error) {
+	return p.NormalizeAddressInputWithCustom(input, engine, "")
+}
+
+// NormalizeAddressInputWithCustom converts user address-bar input into a
+// validated navigation URL, expanding customSearchURL (supporting both {query}
+// and %s placeholders) when engine is SearchEngineCustom.
+func (p *URLPolicy) NormalizeAddressInputWithCustom(input string, engine SearchEngine, customSearchURL string) (string, error) {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" {
 		return "", NewError(model.ErrValidation, "address input cannot be empty")
@@ -258,7 +311,8 @@ func (p *URLPolicy) NormalizeAddressInput(input string, engine SearchEngine) (st
 	}
 
 	// Explicit scheme inputs (e.g. https://..., file:///..., javascript:...,
-	// chrome://..., devtools://..., wails://...) must go straight through
+	// data:..., blob:..., vbscript:..., view-source:..., chrome://...,
+	// devtools://..., wails://...) must go straight through
 	// ValidateNavigationURL so blocked schemes are never silently searched.
 	if hasExplicitScheme(trimmed) {
 		return p.ValidateNavigationURL(trimmed)
@@ -275,6 +329,16 @@ func (p *URLPolicy) NormalizeAddressInput(input string, engine SearchEngine) (st
 	}
 
 	// Otherwise treat as a search query.
+	if resolvedEngine == SearchEngineCustom {
+		tpl := strings.TrimSpace(customSearchURL)
+		if tpl != "" {
+			if _, err := p.ValidateCustomSearchURL(tpl); err != nil {
+				return "", err
+			}
+			return p.ValidateNavigationURL(buildCustomSearchURL(tpl, trimmed))
+		}
+		resolvedEngine = SearchEngineGoogle
+	}
 	searchURL := buildSearchURL(resolvedEngine, trimmed)
 	return p.ValidateNavigationURL(searchURL)
 }
@@ -282,6 +346,16 @@ func (p *URLPolicy) NormalizeAddressInput(input string, engine SearchEngine) (st
 // NormalizeAddressInput converts address-bar input using the default URL policy.
 func NormalizeAddressInput(input string, engine SearchEngine) (string, error) {
 	return (*URLPolicy)(nil).NormalizeAddressInput(input, engine)
+}
+
+func buildCustomSearchURL(template, query string) string {
+	escaped := url.QueryEscape(query)
+	if strings.Contains(template, "{query}") || strings.Contains(template, "%s") {
+		out := strings.ReplaceAll(template, "{query}", escaped)
+		out = strings.ReplaceAll(out, "%s", escaped)
+		return out
+	}
+	return template + escaped
 }
 
 func buildSearchURL(engine SearchEngine, query string) string {
@@ -299,9 +373,8 @@ func buildSearchURL(engine SearchEngine, query string) string {
 }
 
 func hasExplicitScheme(input string) bool {
-	if strings.Contains(input, "://") {
-		idx := strings.Index(input, "://")
-		return idx > 0 && isValidSchemePrefix(input[:idx])
+	if idx := strings.Index(input, "://"); idx > 0 && isValidSchemePrefix(input[:idx]) {
+		return true
 	}
 	colon := strings.IndexByte(input, ':')
 	if colon <= 0 {
@@ -312,7 +385,8 @@ func hasExplicitScheme(input string) bool {
 		return false
 	}
 	// Distinguish host:port (like localhost:3000 or example.com:8080) from
-	// scheme:opaque (like javascript:alert(1), about:settings, file:/etc/passwd).
+	// scheme:opaque (like javascript:alert(1), about:settings, file:/etc/passwd,
+	// blob:https://..., view-source:https://..., data:text/html,...).
 	rest := input[colon+1:]
 	if prefix == "localhost" || strings.Contains(prefix, ".") {
 		return false
@@ -323,8 +397,6 @@ func hasExplicitScheme(input string) bool {
 	if prefix == "about" || prefix == "mailto" || prefix == "tel" || prefix == "http" || prefix == "https" {
 		return true
 	}
-	// If what follows ':' starts with digits (port), treat as host:port only if
-	// it actually parses as port(/path); otherwise treat as scheme if no spaces.
 	if rest != "" && rest[0] >= '0' && rest[0] <= '9' {
 		return false
 	}
@@ -362,26 +434,33 @@ func looksLikeBareURL(input string) bool {
 	if authority == "" {
 		return false
 	}
-	// Bracketed IPv6 literal, optionally with :port.
+	// Bracketed IPv6 literal, optionally with :port (and optional %zone).
 	if strings.HasPrefix(authority, "[") {
 		host, _, err := net.SplitHostPort(authority)
 		if err != nil {
 			host = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]")
 		}
-		return net.ParseIP(host) != nil
+		_, ok := parseHostIP(host)
+		return ok
 	}
 	host := authority
+	hasPort := false
 	if h, port, err := net.SplitHostPort(authority); err == nil {
 		if portNum, pErr := strconv.Atoi(port); pErr != nil || portNum < 1 || portNum > 65535 {
 			return false
 		}
 		host = h
+		hasPort = true
 	}
 	lower := strings.ToLower(host)
 	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
 		return true
 	}
-	if net.ParseIP(host) != nil {
+	if hasPort {
+		if _, ok := parseHostIP(host); ok {
+			return true
+		}
+	} else if net.ParseIP(host) != nil {
 		return true
 	}
 	if !strings.Contains(host, ".") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
@@ -417,6 +496,9 @@ func isBareLoopbackInput(input string) bool {
 
 func normalizedPort(u *url.URL) string {
 	if p := u.Port(); p != "" {
+		if portNum, err := strconv.Atoi(p); err == nil && portNum >= 1 && portNum <= 65535 {
+			return strconv.Itoa(portNum)
+		}
 		return p
 	}
 	switch strings.ToLower(u.Scheme) {
@@ -431,14 +513,131 @@ func normalizedPort(u *url.URL) string {
 
 func isLoopbackHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	if ip == nil {
+	addr, ok := parseHostIP(host)
+	if !ok {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsUnspecified()
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsUnspecified() {
+		return true
+	}
+	// Treat 0.0.0.0/8 as unspecified/loopback because OS stacks and Chromium
+	// commonly route 0.0.0.0/8 (e.g. 0, 0.0.0.0, 0.1) to local interfaces.
+	if addr.Is4() && addr.As4()[0] == 0 {
+		return true
+	}
+	return false
+}
+
+// parseHostIP parses canonical IPv4/IPv6 addresses (stripping any %zone ID
+// such as ::1%lo0 or ::1%25lo0) as well as WHATWG/Chromium non-canonical IPv4
+// literals (127.1, 0x7f000001, 2130706433, 0177.0.0.1, 0, etc.).
+func parseHostIP(host string) (netip.Addr, bool) {
+	clean := strings.TrimSpace(host)
+	clean = strings.TrimPrefix(clean, "[")
+	clean = strings.TrimSuffix(clean, "]")
+	if idx := strings.IndexByte(clean, '%'); idx >= 0 {
+		clean = clean[:idx]
+	}
+	clean = strings.TrimSuffix(clean, ".")
+	if clean == "" {
+		return netip.Addr{}, false
+	}
+	if addr, err := netip.ParseAddr(clean); err == nil {
+		return addr, true
+	}
+	return parseNonCanonicalIPv4(clean)
+}
+
+// parseNonCanonicalIPv4 implements the WHATWG URL / Chromium IPv4 host parser
+// so shorthand, decimal, hex, and octal IPv4 literals resolve identically to
+// how Chromium routes them.
+func parseNonCanonicalIPv4(host string) (netip.Addr, bool) {
+	if host == "" {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	nums := make([]uint64, len(parts))
+	for i, part := range parts {
+		if part == "" {
+			return netip.Addr{}, false
+		}
+		v, ok := parseIPv4Number(part)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		nums[i] = v
+	}
+	for i := 0; i < len(nums)-1; i++ {
+		if nums[i] > 255 {
+			return netip.Addr{}, false
+		}
+	}
+	// Last component must fit in the remaining 5-len(nums) bytes.
+	var maxLast uint64 = 1 << (8 * uint(5-len(nums)))
+	if nums[len(nums)-1] >= maxLast {
+		return netip.Addr{}, false
+	}
+	var ip uint32
+	for i := 0; i < len(nums)-1; i++ {
+		ip |= uint32(nums[i]) << uint(8*(3-i))
+	}
+	ip |= uint32(nums[len(nums)-1])
+	return netip.AddrFrom4([4]byte{
+		byte(ip >> 24),
+		byte(ip >> 16),
+		byte(ip >> 8),
+		byte(ip),
+	}), true
+}
+
+func parseIPv4Number(part string) (uint64, bool) {
+	if part == "" {
+		return 0, false
+	}
+	base := 10
+	digits := part
+	if len(part) >= 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X') {
+		base = 16
+		digits = part[2:]
+		if digits == "" {
+			return 0, true
+		}
+	} else if len(part) >= 2 && part[0] == '0' {
+		base = 8
+		digits = part[1:]
+	}
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		switch base {
+		case 8:
+			if c < '0' || c > '7' {
+				return 0, false
+			}
+		case 10:
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+		case 16:
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return 0, false
+			}
+		}
+	}
+	v, err := strconv.ParseUint(digits, base, 64)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
 }
 
 // Secret and cookie redaction helpers for logs and errors.

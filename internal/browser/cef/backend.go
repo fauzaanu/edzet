@@ -61,6 +61,7 @@ type RequestContextState struct {
 // LoadStatus reports the dynamic CEF runtime loading state.
 type LoadStatus struct {
 	Loaded          bool   `json:"loaded"`
+	Initialized     bool   `json:"initialized"`
 	RuntimeDir      string `json:"runtimeDir,omitempty"`
 	FrameworkPath   string `json:"frameworkPath,omitempty"`
 	HelperPath      string `json:"helperPath,omitempty"`
@@ -177,6 +178,7 @@ func (b *Backend) LoadStatus() LoadStatus {
 	if b.handle != nil {
 		st.HasLoadSymbol = b.handle.HasLoadSymbol
 		st.HasPumpSymbol = b.handle.HasPumpSymbol
+		st.Initialized = b.handle.Initialized
 	}
 	return st
 }
@@ -282,6 +284,14 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 		b.recordLoadError(err)
 		return err
 	}
+	if handle == nil || !handle.Initialized {
+		if handle != nil {
+			_ = b.loader.UnloadRuntime(handle)
+		}
+		err := browser.NewError(model.ErrUnavailable, "CEF runtime library loaded without an initialized CEF context (cef_initialize has not succeeded)")
+		b.recordLoadError(err)
+		return err
+	}
 
 	chromiumVer := cfg.ChromiumVersion
 	if chromiumVer == "" {
@@ -298,8 +308,18 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 	b.lastErr = ""
 	b.mu.Unlock()
 
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	return nil
+}
+
+func (b *Backend) schedulePump(delayMs int64) {
+	b.mu.RLock()
+	ready := b.loaded && b.handle != nil && b.handle.Initialized
+	b.mu.RUnlock()
+	if !ready {
+		return
+	}
+	b.loader.ScheduleMessagePumpWork(delayMs)
 }
 
 // Shutdown destroys any remaining child views, clears RequestContext state, and
@@ -461,7 +481,7 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	}
 	b.mu.Unlock()
 
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	return tabState, nil
 }
 
@@ -523,7 +543,7 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	canFwd := tab.state.CanGoForward
 	b.mu.Unlock()
 
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	if onEvent != nil {
 		onEvent(browser.TabEvent{
 			Kind:         browser.TabEventNavigated,
@@ -549,7 +569,7 @@ func (b *Backend) Reload(_ context.Context, tabID string, _ bool) error {
 	}
 	tab.state.Status = browser.NavStatusLoading
 	b.mu.Unlock()
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	return nil
 }
 
@@ -585,7 +605,7 @@ func (b *Backend) GoBack(_ context.Context, tabID string) error {
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
 	b.mu.Unlock()
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	return nil
 }
 
@@ -606,7 +626,7 @@ func (b *Backend) GoForward(_ context.Context, tabID string) error {
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
 	b.mu.Unlock()
-	b.loader.ScheduleMessagePumpWork(0)
+	b.schedulePump(0)
 	return nil
 }
 

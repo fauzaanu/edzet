@@ -24,7 +24,15 @@ const (
 	DefaultCEFVersion        = "134.3.9+g50230c8+chromium-134.0.6998.178"
 	DefaultChromiumVersion   = "134.0.6998.178"
 	DefaultRuntimeReleaseTag = "browser-runtime-v134.3.9"
+	UnpublishedSHA256        = "UNPUBLISHED"
 )
+
+// IsUnpublishedSHA256 reports whether digest is empty or marked unpublished
+// (meaning no signed release archive digest has been pinned yet).
+func IsUnpublishedSHA256(digest string) bool {
+	trimmed := strings.TrimSpace(digest)
+	return trimmed == "" || strings.EqualFold(trimmed, UnpublishedSHA256)
+}
 
 // pinnedManifests holds the pinned CEF Chrome-runtime archive metadata for each
 // supported platform. Release builds update Size and SHA256 using
@@ -37,7 +45,7 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-macos-arm64.tar.gz",
 		Size:            148_500_000,
-		SHA256:          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		SHA256:          "",
 		BinaryRelPath:   "Chromium Embedded Framework.framework/Chromium Embedded Framework",
 		HelperRelPath:   "Edzet Helper.app/Contents/MacOS/Edzet Helper",
 	},
@@ -48,7 +56,7 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-windows-amd64.zip",
 		Size:            156_200_000,
-		SHA256:          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		SHA256:          "",
 		BinaryRelPath:   "libcef.dll",
 		HelperRelPath:   "edzet-browser-helper.exe",
 	},
@@ -59,7 +67,7 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-linux-amd64.tar.gz",
 		Size:            151_800_000,
-		SHA256:          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		SHA256:          "",
 		BinaryRelPath:   "libcef.so",
 		HelperRelPath:   "edzet-browser-helper",
 	},
@@ -70,7 +78,7 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-linux-arm64.tar.gz",
 		Size:            149_400_000,
-		SHA256:          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		SHA256:          "",
 		BinaryRelPath:   "libcef.so",
 		HelperRelPath:   "edzet-browser-helper",
 	},
@@ -146,16 +154,23 @@ func (m RuntimeManifest) ExpectedHelperPath(installDir string) string {
 // VerifyLayout checks that installDir contains the expected CEF binary and
 // helper files for this manifest's platform, strictly confined under installDir.
 func (m RuntimeManifest) VerifyLayout(installDir string) error {
+	_, err := m.VerifyLayoutCount(installDir)
+	return err
+}
+
+// VerifyLayoutCount verifies the expected platform layout inside installDir and
+// returns the number of runtime files successfully verified.
+func (m RuntimeManifest) VerifyLayoutCount(installDir string) (int, error) {
 	if installDir == "" {
-		return NewError(model.ErrValidation, "runtime install directory is empty")
+		return 0, NewError(model.ErrValidation, "runtime install directory is empty")
 	}
 	absRoot, err := filepath.Abs(installDir)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	rootInfo, err := os.Stat(absRoot)
 	if err != nil || !rootInfo.IsDir() {
-		return NewError(ErrEngineNotInstalled, "browser runtime directory is missing")
+		return 0, NewError(ErrEngineNotInstalled, "browser runtime directory is missing")
 	}
 
 	checks := []struct {
@@ -168,26 +183,28 @@ func (m RuntimeManifest) VerifyLayout(installDir string) error {
 	}
 
 	isWindows := strings.HasPrefix(m.Platform, "windows/")
+	checked := 0
 	for _, check := range checks {
 		if check.rel == "" {
-			return NewError(model.ErrValidation, "runtime manifest is missing "+check.label+" path")
+			return checked, NewError(model.ErrValidation, "runtime manifest is missing "+check.label+" path")
 		}
 		full := filepath.Join(absRoot, filepath.FromSlash(check.rel))
 		if !isWithinDir(absRoot, full) {
-			return NewError(model.ErrValidation, "runtime path escapes install directory")
+			return checked, NewError(model.ErrValidation, "runtime path escapes install directory")
 		}
 		info, err := os.Stat(full)
 		if err != nil {
-			return NewError(ErrEngineNotInstalled, fmt.Sprintf("missing %s (%s)", check.label, check.rel))
+			return checked, NewError(ErrEngineNotInstalled, fmt.Sprintf("missing %s (%s)", check.label, check.rel))
 		}
 		if !info.Mode().IsRegular() || info.Size() == 0 {
-			return NewError(ErrEngineNotInstalled, fmt.Sprintf("invalid %s (%s)", check.label, check.rel))
+			return checked, NewError(ErrEngineNotInstalled, fmt.Sprintf("invalid %s (%s)", check.label, check.rel))
 		}
 		if check.executable && !isWindows && runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-			return NewError(ErrEngineNotInstalled, fmt.Sprintf("%s is not executable (%s)", check.label, check.rel))
+			return checked, NewError(ErrEngineNotInstalled, fmt.Sprintf("%s is not executable (%s)", check.label, check.rel))
 		}
+		checked++
 	}
-	return nil
+	return checked, nil
 }
 
 func isWithinDir(root, target string) bool {

@@ -19,6 +19,9 @@ uintptr_t edzet_cef_load_runtime(const char *framework_path,
                                  char *err_buf,
                                  size_t err_buf_len);
 void edzet_cef_unload_runtime(uintptr_t handle);
+void edzet_cef_set_initialized(int initialized);
+int edzet_cef_is_initialized(void);
+void edzet_cef_set_shutting_down(int shutting_down);
 
 // External message pump GCD main-queue bridge and modal-loop nesting guard.
 void edzet_cef_schedule_message_pump_work(int64_t delay_ms);
@@ -27,6 +30,7 @@ void edzet_cef_leave_modal_loop(void);
 int edzet_cef_modal_loop_depth(void);
 
 // Native NSView child-view helpers for SetAsChild embedding.
+double edzet_cef_flip_y(double parent_height, int parent_is_flipped, double y, double height);
 uintptr_t edzet_cef_create_child_view(uintptr_t parent_nsview,
                                       double x, double y,
                                       double width, double height);

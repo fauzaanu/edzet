@@ -56,9 +56,11 @@ func LeaveModalLoop() {
 func ModalLoopDepth() int { return int(modalLoopDepth.Load()) }
 
 type windowsLoader struct {
-	mu       sync.Mutex
-	loaded   map[uintptr]*syscall.DLL
-	pumpProc *syscall.Proc
+	mu          sync.Mutex
+	pumpMu      sync.Mutex
+	loaded      map[uintptr]*syscall.DLL
+	pumpProc    *syscall.Proc
+	initialized bool
 }
 
 func newNativeLoader() Loader {
@@ -93,6 +95,7 @@ func (l *windowsLoader) LoadRuntime(frameworkPath, helperPath string) (*RuntimeH
 	h := uintptr(dll.Handle)
 	l.mu.Lock()
 	l.loaded[h] = dll
+	l.initialized = false
 	if pumpErr == nil {
 		l.pumpProc = pumpProc
 	}
@@ -104,6 +107,7 @@ func (l *windowsLoader) LoadRuntime(frameworkPath, helperPath string) (*RuntimeH
 		HelperPath:    helperPath,
 		HasLoadSymbol: initErr == nil,
 		HasPumpSymbol: pumpErr == nil,
+		Initialized:   false,
 	}, nil
 }
 
@@ -115,9 +119,14 @@ func (l *windowsLoader) UnloadRuntime(handle *RuntimeHandle) error {
 	dll := l.loaded[handle.Handle]
 	delete(l.loaded, handle.Handle)
 	if len(l.loaded) == 0 {
+		l.initialized = false
 		l.pumpProc = nil
 	}
 	l.mu.Unlock()
+
+	// Synchronize with any in-flight pump tick before FreeLibrary.
+	l.pumpMu.Lock()
+	l.pumpMu.Unlock()
 
 	handle.Handle = 0
 	if dll != nil {
@@ -130,8 +139,14 @@ func (l *windowsLoader) ScheduleMessagePumpWork(_ int64) {
 	if modalLoopDepth.Load() > 0 {
 		return
 	}
+	l.pumpMu.Lock()
+	defer l.pumpMu.Unlock()
+
 	l.mu.Lock()
-	pump := l.pumpProc
+	var pump *syscall.Proc
+	if l.initialized {
+		pump = l.pumpProc
+	}
 	l.mu.Unlock()
 	if pump != nil {
 		_, _, _ = pump.Call()

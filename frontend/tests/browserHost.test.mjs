@@ -415,10 +415,22 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
     const mastheadOnBrowserTab = render(Masthead, { props: { ...mastheadProps, active: false, page: 'Browser' } }).body
     assert.ok(!mastheadOnBrowserTab.includes('id="browser-pane-toggle"'))
 
-    // Settings modal exposes a Browser section tab when enabled.
+    // Settings modal exposes a single top-level Browser section tab and does NOT duplicate browser in Plugins.
     workspaceModeStore.set('documents')
     const settingsEnabled = render(Settings, { props: {} }).body
     assert.ok(settingsEnabled.includes('-tab-browser'))
+    assert.ok(!settingsEnabled.includes('-tab-plugins'), 'Browser alone must not trigger a duplicate Plugins section')
+
+    // When another plugin also has settings, Plugins section appears but omits Browser.
+    pluginsStore.list = [
+      { id: 'browser', name: 'Browser', enabled: true, error: '' },
+      { id: 'other', name: 'Other Plugin', enabled: true, error: '', settingsSchema: [{ key: 'k', label: 'K', type: 'string' }] },
+    ]
+    const settingsWithOtherPlugin = render(Settings, { props: { initialSection: 'plugins' } }).body
+    assert.ok(settingsWithOtherPlugin.includes('-tab-browser'))
+    assert.ok(settingsWithOtherPlugin.includes('-tab-plugins'))
+    assert.ok(!settingsWithOtherPlugin.includes('<option value="browser"'))
+    pluginsStore.list = [{ id: 'browser', name: 'Browser', enabled: true, error: '' }]
 
     // PluginSettingsHost host-mounts BrowserSettings for BROWSER_SETTINGS_KEY.
     const hostHtml = render(PluginSettingsHost, {
@@ -453,9 +465,11 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
   const modal = read('../src/lib/components/Modal.svelte')
   const popover = read('../src/lib/components/Popover.svelte')
   const picker = read('../src/lib/components/ModelPicker.svelte')
+  const browserSettingsSrc = read('../src/lib/browser/BrowserSettings.svelte')
   assert.match(modal, /browserStore\.pushOverlay\(\)/)
   assert.match(popover, /browserStore\.pushOverlay\(\)/)
   assert.match(picker, /browserStore\.pushOverlay\(\)/)
+  assert.doesNotMatch(browserSettingsSrc, /pushOverlay\(/, 'BrowserSettings relies on Modal.svelte for overlay ref-counting')
 
   // Confirm zero disclosure chevrons and zero circular status dots across browser UI files.
   const browserFiles = [

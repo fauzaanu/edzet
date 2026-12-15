@@ -67,6 +67,9 @@ export class BrowserStore {
   private listeners: Unsubscribe[] = []
   private started = false
   private lastVisibilitySent: boolean | null = null
+  private viewportMountSeq = 0
+  private viewportTokens = new Set<number>()
+  private viewportMountCount = $state(0)
 
   status = $state.raw<BrowserEngineStatus>(DEFAULT_BROWSER_STATUS)
   progress = $state.raw<BrowserEngineProgress | null>(null)
@@ -91,7 +94,6 @@ export class BrowserStore {
   findActiveOrdinal = $state(0)
 
   overlayCount = $state(0)
-  viewportMounted = $state(false)
   lastBounds = $state.raw<BrowserViewportRect | null>(null)
 
   constructor(api: BrowserBridge = browserApi, hostHooks: BrowserHostHooks = {}) {
@@ -136,6 +138,10 @@ export class BrowserStore {
 
   get overlaySuppressed(): boolean {
     return this.overlayCount > 0
+  }
+
+  get viewportMounted(): boolean {
+    return this.viewportMountCount > 0
   }
 
   get viewportVisible(): boolean {
@@ -220,6 +226,9 @@ export class BrowserStore {
     } else if (stage === 'installed') {
       this.status = { ...this.status, state: 'installed', installed: true, progress: null, error: '' }
       this.progress = null
+    } else if (stage === 'not_installed') {
+      this.status = { ...this.status, state: 'not_installed', installed: false, progress: null }
+      this.progress = null
     } else if (stage === 'error') {
       this.status = { ...this.status, state: 'error', error: progress.message || this.status.error }
       if (progress.message) this.error = progress.message
@@ -234,6 +243,12 @@ export class BrowserStore {
       // Preserve current active tab if still present.
     } else {
       this.activeTabId = tabs[0]?.id ?? null
+    }
+    if (!tabs.length) {
+      this.findOpen = false
+      this.findQuery = ''
+      this.findMatches = 0
+      this.findActiveOrdinal = 0
     }
     void this.syncViewportVisibility()
   }
@@ -418,22 +433,16 @@ export class BrowserStore {
     try {
       await this.api.closeTab(tabId)
       const index = this.tabs.findIndex(tab => tab.id === tabId)
-      if (index === -1) return
+      if (index === -1) {
+        await this.syncViewportVisibility()
+        return
+      }
       const remaining = this.tabs.filter(tab => tab.id !== tabId)
-      this.tabs = remaining
-      if (this.activeTabId === tabId) {
-        const fallback = remaining[Math.min(index, remaining.length - 1)] ?? null
-        this.activeTabId = fallback?.id ?? null
-        if (this.activeTabId) {
-          await this.api.activateTab(this.activeTabId)
-        }
-      }
-      if (!remaining.length) {
-        this.findOpen = false
-        this.findQuery = ''
-        this.findMatches = 0
-        this.findActiveOrdinal = 0
-      }
+      const nextActive =
+        this.activeTabId === tabId
+          ? (remaining[Math.min(index, remaining.length - 1)]?.id ?? null)
+          : this.activeTabId
+      this.applyTabs(remaining, nextActive)
       await this.syncViewportVisibility()
     } catch (cause) {
       this.error = errorMessage(cause)
@@ -795,20 +804,35 @@ export class BrowserStore {
     })
   }
 
-  async attachViewport(rect?: BrowserViewportRect): Promise<void> {
-    this.viewportMounted = true
-    if (rect) {
-      this.lastBounds = rect
-      if (this.installed) {
-        try { await this.api.syncBounds(rect) } catch { /* Ignore transient mount race. */ }
+  /**
+   * Registers an active `BrowserViewport` mount and returns an idempotent
+   * detach disposer tied to its unique mount token so an outgoing viewport
+   * unmounting after an incoming viewport mounts never hides the active view.
+   */
+  attachViewport(rect?: BrowserViewportRect): Unsubscribe {
+    return untrack(() => {
+      const token = ++this.viewportMountSeq
+      this.viewportTokens.add(token)
+      this.viewportMountCount = this.viewportTokens.size
+      if (rect) {
+        this.lastBounds = rect
+        if (this.installed) {
+          void Promise.resolve(this.api.syncBounds(rect)).catch(() => {
+            // Ignore transient mount race.
+          })
+        }
       }
-    }
-    await this.syncViewportVisibility()
-  }
-
-  async detachViewport(): Promise<void> {
-    this.viewportMounted = false
-    await this.syncViewportVisibility(false)
+      void this.syncViewportVisibility()
+      return () => {
+        untrack(() => {
+          if (!this.viewportTokens.delete(token)) return
+          this.viewportMountCount = this.viewportTokens.size
+          if (this.viewportMountCount === 0) {
+            void this.syncViewportVisibility(false)
+          }
+        })
+      }
+    })
   }
 
   async syncBounds(rect: BrowserViewportRect): Promise<void> {
@@ -857,7 +881,7 @@ export class BrowserStore {
   // ---- Keyboard shortcuts ----
 
   handleKeydown(event: KeyboardEvent, options: { focusAddressBar?: () => void } = {}): boolean {
-    if (event.isComposing) return false
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.overlaySuppressed) return false
     const mod = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
 
@@ -950,8 +974,8 @@ export class BrowserStore {
     this.stop()
     this.sidePaneOpen = false
     this.surfaceMode = 'hidden'
-    this.viewportMounted = false
-    this.overlayCount = 0
+    this.viewportTokens.clear()
+    this.viewportMountCount = 0
     this.findOpen = false
     this.findQuery = ''
     this.findMatches = 0

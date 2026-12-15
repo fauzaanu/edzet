@@ -196,14 +196,8 @@ func (c *SessionControl) ClaimAgent(tabID, agentID string) (ControlState, error)
 	default:
 		st.Controller = ControllerAgent
 		st.AgentID = agentID
-		st.Epoch++
 		snapshot := *st
-		cb := c.onInvalidate
 		c.mu.Unlock()
-
-		if cb != nil {
-			cb(tabID, snapshot.Epoch, "claim_agent")
-		}
 		return snapshot, nil
 	}
 }
@@ -214,11 +208,19 @@ func (c *SessionControl) ClaimAgent(tabID, agentID string) (ControlState, error)
 //   - ErrHumanControl when a human owns tabID
 //   - model.ErrBusy when a different agent owns tabID
 func (c *SessionControl) EnsureAgentWrite(tabID, agentID string) error {
+	_, _, err := c.EnsureAgentWriteClaim(tabID, agentID)
+	return err
+}
+
+// EnsureAgentWriteClaim enforces turn-taking like EnsureAgentWrite and also
+// reports whether the tab newly transitioned to ControllerAgent so callers can
+// emit a control_changed event without bumping the snapshot epoch.
+func (c *SessionControl) EnsureAgentWriteClaim(tabID, agentID string) (ControlState, bool, error) {
 	if strings.TrimSpace(tabID) == "" {
-		return NewError(model.ErrValidation, "tabId is required")
+		return ControlState{}, false, NewError(model.ErrValidation, "tabId is required")
 	}
 	if !c.isAIAllowed() {
-		return NewError(ErrAIDisabled, "AI browser access is disabled in settings")
+		return ControlState{}, false, NewError(ErrAIDisabled, "AI browser access is disabled in settings")
 	}
 
 	c.mu.Lock()
@@ -226,30 +228,27 @@ func (c *SessionControl) EnsureAgentWrite(tabID, agentID string) error {
 	switch st.Controller {
 	case ControllerHuman:
 		c.mu.Unlock()
-		return NewError(ErrHumanControl, "a human currently has control of this tab; hand back control before agent actions")
+		return ControlState{}, false, NewError(ErrHumanControl, "a human currently has control of this tab; hand back control before agent actions")
 	case ControllerAgent:
 		if agentID != "" && st.AgentID != "" && st.AgentID != agentID {
 			other := st.AgentID
 			c.mu.Unlock()
-			return NewError(model.ErrBusy, fmt.Sprintf("tab is currently controlled by agent %q", other))
+			return ControlState{}, false, NewError(model.ErrBusy, fmt.Sprintf("tab is currently controlled by agent %q", other))
 		}
+		claimed := false
 		if st.AgentID == "" && agentID != "" {
 			st.AgentID = agentID
+			claimed = true
 		}
+		snapshot := *st
 		c.mu.Unlock()
-		return nil
+		return snapshot, claimed, nil
 	default:
 		st.Controller = ControllerAgent
 		st.AgentID = agentID
-		st.Epoch++
-		epoch := st.Epoch
-		cb := c.onInvalidate
+		snapshot := *st
 		c.mu.Unlock()
-
-		if cb != nil {
-			cb(tabID, epoch, "claim_agent")
-		}
-		return nil
+		return snapshot, true, nil
 	}
 }
 

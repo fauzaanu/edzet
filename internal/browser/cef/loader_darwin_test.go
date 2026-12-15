@@ -67,3 +67,22 @@ func TestDarwinNativeLoaderMissingAndInvalidBinary(t *testing.T) {
 		t.Fatalf("expected ErrUnavailable for non-library file, got %v", err)
 	}
 }
+
+func TestDarwinFlipYAndUninitializedPumpGuard(t *testing.T) {
+	// Non-flipped AppKit parent (origin bottom-left): y_ns = parentHeight - y_css - h.
+	if got := computeDarwinFlippedY(800, false, 40, 600); got != 160 {
+		t.Fatalf("non-flipped y = %v, want 160", got)
+	}
+	if got := computeDarwinFlippedY(800, false, 0, 800); got != 0 {
+		t.Fatalf("full-height non-flipped y = %v, want 0", got)
+	}
+	// Flipped parent (origin top-left): y_ns = y_css.
+	if got := computeDarwinFlippedY(800, true, 40, 600); got != 40 {
+		t.Fatalf("flipped y = %v, want 40", got)
+	}
+
+	// Scheduling pump work when CEF is not initialized must be a safe no-op.
+	loader := newNativeLoader()
+	loader.ScheduleMessagePumpWork(0)
+	loader.ScheduleMessagePumpWork(10)
+}

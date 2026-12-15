@@ -347,6 +347,16 @@ func (s *ProfileStore) normalizeSettingsLocked(in BrowserSettings) (BrowserSetti
 		return BrowserSettings{}, err
 	}
 	out.SearchEngine = engine
+	out.CustomSearchURL = strings.TrimSpace(out.CustomSearchURL)
+	if out.CustomSearchURL != "" {
+		validatedCustom, err := ValidateCustomSearchURL(out.CustomSearchURL)
+		if err != nil {
+			return BrowserSettings{}, err
+		}
+		out.CustomSearchURL = validatedCustom
+	} else if out.SearchEngine == SearchEngineCustom {
+		return BrowserSettings{}, NewError(model.ErrValidation, "customSearchUrl is required when searchEngine is custom")
+	}
 
 	if out.DefaultZoom == 0 {
 		out.DefaultZoom = 1.0

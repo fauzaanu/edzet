@@ -264,3 +264,94 @@ func TestClientEventHandlerCanCallWithoutDeadlock(t *testing.T) {
 		t.Fatal("deadlock: nested Call inside OnEvent timed out")
 	}
 }
+
+func TestClientEventQueueBoundedAndResetsBackingArray(t *testing.T) {
+	tr := NewChannelTransport()
+	client := NewClient(tr)
+	defer client.Close()
+
+	// Block the event dispatcher so events accumulate in eventQueue.
+	blocker := make(chan struct{})
+	firstEntered := make(chan struct{})
+	var mu sync.Mutex
+	var received []int
+	var firstOnce sync.Once
+	client.OnEvent("Flood.event", func(_ string, params json.RawMessage) {
+		firstOnce.Do(func() {
+			close(firstEntered)
+			<-blocker
+		})
+		var payload struct {
+			Seq int `json:"seq"`
+		}
+		if err := json.Unmarshal(params, &payload); err == nil {
+			mu.Lock()
+			received = append(received, payload.Seq)
+			mu.Unlock()
+		}
+	})
+
+	// Trigger the first event to park eventLoop inside the handler.
+	client.enqueueEvent(queuedEvent{method: "Flood.event", params: json.RawMessage(`{"seq":0}`)})
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for eventLoop to enter handler")
+	}
+
+	// Flood more than maxQueuedEvents events while eventLoop is blocked.
+	const totalExtra = maxQueuedEvents + 250
+	for i := 1; i <= totalExtra; i++ {
+		client.enqueueEvent(queuedEvent{
+			method: "Flood.event",
+			params: json.RawMessage(fmt.Sprintf(`{"seq":%d}`, i)),
+		})
+	}
+
+	client.eventQueueMu.Lock()
+	queuedLen := len(client.eventQueue)
+	client.eventQueueMu.Unlock()
+	if queuedLen != maxQueuedEvents {
+		t.Fatalf("expected eventQueue capped at %d, got %d", maxQueuedEvents, queuedLen)
+	}
+
+	// Unblock and wait for all queued events to drain.
+	close(blocker)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(received)
+		mu.Unlock()
+		if n == 1+maxQueuedEvents {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotCount := len(received)
+	lastSeq := -1
+	secondSeq := -1
+	if gotCount > 1 {
+		secondSeq = received[1]
+		lastSeq = received[gotCount-1]
+	}
+	mu.Unlock()
+
+	if gotCount != 1+maxQueuedEvents {
+		t.Fatalf("expected %d delivered events (1 + cap), got %d", 1+maxQueuedEvents, gotCount)
+	}
+	// Oldest 250 overflow events (1..250) should have been dropped; newest (totalExtra) retained.
+	if secondSeq != 251 || lastSeq != totalExtra {
+		t.Fatalf("expected oldest dropped (first queued seq=251, last=%d), got second=%d last=%d", totalExtra, secondSeq, lastSeq)
+	}
+
+	// Verify empty queue released large backing array.
+	client.eventQueueMu.Lock()
+	afterLen := len(client.eventQueue)
+	afterCap := cap(client.eventQueue)
+	client.eventQueueMu.Unlock()
+	if afterLen != 0 || afterCap > 256 {
+		t.Fatalf("expected empty eventQueue with released backing array, got len=%d cap=%d", afterLen, afterCap)
+	}
+}

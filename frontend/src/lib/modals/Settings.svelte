@@ -33,7 +33,9 @@
   let { initialSection }: { initialSection?: Section } = $props()
 
   // Enabled plugins with settings of their own: declared fields, or pages they draw themselves.
+  // Browser has its own top-level section in Settings, so exclude it from the Plugins list here.
   const pluginsWithSettings = $derived(plugins.list.filter(plugin => plugin.enabled && !plugin.error &&
+    plugin.id !== BROWSER_PLUGIN &&
     (!!plugin.settingsSchema?.length || plugins.settingsTabs.some(tab => tab.pluginId === plugin.id))))
   // Edzet's own sections always come first; Plugins shows only while a plugin has settings.
   const sections = $derived<readonly { id: Section; label: string; icon: typeof Palette }[]>([

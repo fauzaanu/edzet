@@ -24,6 +24,7 @@
   })
 
   function handleKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || store.overlaySuppressed) return
     store.handleKeydown(event, {
       focusAddressBar: () => toolbar?.focusAddressBar?.(),
     })
