@@ -19,9 +19,12 @@ uintptr_t edzet_cef_load_runtime(const char *framework_path,
                                  char *err_buf,
                                  size_t err_buf_len);
 void edzet_cef_unload_runtime(uintptr_t handle);
+void *edzet_cef_runtime_dl_handle(uintptr_t handle);
+int edzet_cef_probe_core_symbols(uintptr_t handle, char *missing_buf, size_t missing_buf_len);
 void edzet_cef_set_initialized(int initialized);
 int edzet_cef_is_initialized(void);
 void edzet_cef_set_shutting_down(int shutting_down);
+int edzet_cef_is_shutting_down(void);
 
 // External message pump GCD main-queue bridge and modal-loop nesting guard.
 void edzet_cef_schedule_message_pump_work(int64_t delay_ms);

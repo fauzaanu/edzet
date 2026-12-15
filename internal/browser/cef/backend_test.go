@@ -2,10 +2,17 @@ package cef
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"edzet/internal/browser"
@@ -294,5 +301,246 @@ func TestBackendRejectsUninitializedRuntimeWithoutPumping(t *testing.T) {
 	}
 	if be.LoadStatus().Loaded {
 		t.Fatalf("expected Loaded == false when CEF context is uninitialized")
+	}
+}
+
+type fakeLiveLoader struct {
+	*fakeLoader
+	mu          sync.Mutex
+	initCfg     LiveInitConfig
+	cb          LiveCallbacks
+	openedTabs  []LiveTabConfig
+	navCalls    map[string]string
+	zoomLevels  map[string]float64
+	mutedStates map[string]bool
+	findCalls   []string
+	stopFinds   int
+	shutdowns   int
+}
+
+func newFakeLiveLoader() *fakeLiveLoader {
+	return &fakeLiveLoader{
+		fakeLoader:  newFakeLoader(),
+		navCalls:    make(map[string]string),
+		zoomLevels:  make(map[string]float64),
+		mutedStates: make(map[string]bool),
+	}
+}
+
+func (f *fakeLiveLoader) InitCEF(handle *RuntimeHandle, cfg LiveInitConfig, cb LiveCallbacks) error {
+	f.mu.Lock()
+	f.initCfg = cfg
+	f.cb = cb
+	f.mu.Unlock()
+	handle.Initialized = true
+	return nil
+}
+
+func (f *fakeLiveLoader) ShutdownCEF() error {
+	f.mu.Lock()
+	f.shutdowns++
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) OpenLiveTab(cfg LiveTabConfig) error {
+	f.mu.Lock()
+	f.openedTabs = append(f.openedTabs, cfg)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) CloseLiveTab(string) error { return nil }
+
+func (f *fakeLiveLoader) NavigateLiveTab(tabID, u string) error {
+	f.mu.Lock()
+	f.navCalls[tabID] = u
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) GoBackLiveTab(string) error         { return nil }
+func (f *fakeLiveLoader) GoForwardLiveTab(string) error      { return nil }
+func (f *fakeLiveLoader) ReloadLiveTab(string, bool) error   { return nil }
+func (f *fakeLiveLoader) StopLiveTab(string) error           { return nil }
+func (f *fakeLiveLoader) SetBoundsLiveTab(string, browser.ViewportRect) error { return nil }
+func (f *fakeLiveLoader) SetVisibleLiveTab(string, bool) error                { return nil }
+func (f *fakeLiveLoader) ResolveJSDialogLiveTab(string, bool, string) error   { return nil }
+func (f *fakeLiveLoader) ClearProfileLive(string) error                       { return nil }
+
+func (f *fakeLiveLoader) SetZoomLiveTab(tabID string, level float64) error {
+	f.mu.Lock()
+	f.zoomLevels[tabID] = level
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) SetMutedLiveTab(tabID string, muted bool) error {
+	f.mu.Lock()
+	f.mutedStates[tabID] = muted
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) FindLiveTab(tabID, query string, _, _, _ bool) error {
+	f.mu.Lock()
+	f.findCalls = append(f.findCalls, tabID+":"+query)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeLiveLoader) StopFindLiveTab(string, bool) error {
+	f.mu.Lock()
+	f.stopFinds++
+	f.mu.Unlock()
+	return nil
+}
+
+func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	fakeFramework := filepath.Join(dir, "Chromium Embedded Framework.framework", "Chromium Embedded Framework")
+	if err := os.MkdirAll(filepath.Dir(fakeFramework), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeFramework, []byte("cef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock loopback DevTools /json/list server.
+	devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/list" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]devToolsTarget{
+			{
+				ID:                   "page-1",
+				Type:                 "page",
+				Title:                "Example Domain",
+				URL:                  "https://example.com/",
+				WebSocketDebuggerURL: "ws://127.0.0.1:9222/devtools/page/page-1",
+			},
+		})
+	}))
+	defer devSrv.Close()
+	parsedDev, _ := url.Parse(devSrv.URL)
+	devPort, _ := strconv.Atoi(parsedDev.Port())
+
+	loader := newFakeLiveLoader()
+	be := NewBackend(BackendOptions{
+		Loader:              loader,
+		GOOS:                "darwin",
+		GOARCH:              "arm64",
+		SkipAppProtocolHook: true,
+	})
+
+	var (
+		evMu      sync.Mutex
+		events    []browser.TabEvent
+		popups    []browser.PopupRequest
+		lazyWinID uintptr = 0xCAFE
+	)
+
+	if err := be.Init(context.Background(), browser.BackendConfig{
+		RuntimeDir:                 dir,
+		FrameworkPath:              fakeFramework,
+		HelperPath:                 filepath.Join(dir, "Edzet Helper.app/Contents/MacOS/Edzet Helper"),
+		ChromiumVersion:            browser.DefaultChromiumVersion,
+		ProfilesRoot:               filepath.Join(dir, "browser-profiles"),
+		URLPolicy:                  browser.NewURLPolicy("http://127.0.0.1:54321/mcp"),
+		ParentWindowHandleProvider: func() uintptr { return lazyWinID },
+		OnTabEvent: func(ev browser.TabEvent) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		},
+		OnPopupRequested: func(req browser.PopupRequest) {
+			evMu.Lock()
+			popups = append(popups, req)
+			evMu.Unlock()
+		},
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if loader.initCfg.RemoteDebugPort <= 0 {
+		t.Fatalf("expected ephemeral remote debugging port > 0, got %d", loader.initCfg.RemoteDebugPort)
+	}
+
+	// Point remoteDebugPort at mock /json/list server for deterministic discovery test.
+	be.mu.Lock()
+	be.remoteDebugPort = devPort
+	be.mu.Unlock()
+
+	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
+		TabID:      "t-live",
+		ProfileID:  "default",
+		ProfileDir: filepath.Join(dir, "browser-profiles", "default"),
+		URL:        "https://example.com/",
+		Zoom:       1.0,
+		Visible:    true,
+	}); err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+	if len(loader.openedTabs) != 1 || loader.openedTabs[0].ParentWindowHandle != 0xCAFE {
+		t.Fatalf("expected lazy parent window handle 0xCAFE forwarded to OpenLiveTab, got %+v", loader.openedTabs)
+	}
+
+	// Zoom factor -> CEF zoom level conversion: log(1.44)/log(1.2) == 2.0.
+	if err := be.SetZoom(context.Background(), "t-live", 1.44); err != nil {
+		t.Fatalf("SetZoom: %v", err)
+	}
+	if diff := math.Abs(loader.zoomLevels["t-live"] - 2.0); diff > 1e-9 {
+		t.Fatalf("zoom level = %v, want 2.0", loader.zoomLevels["t-live"])
+	}
+
+	if err := be.SetMuted(context.Background(), "t-live", true); err != nil {
+		t.Fatalf("SetMuted: %v", err)
+	}
+	if !loader.mutedStates["t-live"] {
+		t.Fatalf("expected muted state propagated to live bridge")
+	}
+
+	if _, err := be.FindInPage(context.Background(), "t-live", "hello", true, false); err != nil {
+		t.Fatalf("FindInPage: %v", err)
+	}
+	if _, err := be.FindInPage(context.Background(), "t-live", "", true, false); err != nil {
+		t.Fatalf("StopFindInPage: %v", err)
+	}
+	if len(loader.findCalls) != 1 || loader.stopFinds != 1 {
+		t.Fatalf("unexpected find calls=%v stopFinds=%d", loader.findCalls, loader.stopFinds)
+	}
+
+	// Live DevTools WebSocket discovery via /json/list.
+	ep, err := be.DevToolsEndpoint(context.Background(), "t-live")
+	if err != nil || ep != "ws://127.0.0.1:9222/devtools/page/page-1" {
+		t.Fatalf("DevToolsEndpoint = (%q, %v), want ws://127.0.0.1:9222/devtools/page/page-1", ep, err)
+	}
+
+	// Simulate live CEF callbacks (title, crash, find, popup).
+	loader.cb.OnTitleChange("t-live", "Example Domain")
+	loader.cb.OnFindResult("t-live", 3, 1, true)
+	loader.cb.OnRenderProcessTerminated("t-live", 2, 11, "Renderer crashed")
+	if !loader.cb.OnBeforeBrowse("t-live", "http://127.0.0.1:54321/mcp", true, true, false) {
+		t.Fatalf("expected OnBeforeBrowse to block MCP loopback URL")
+	}
+	if !loader.cb.OnBeforePopup("t-live", "https://edzet.com/docs", PopupDispositionNewForegroundTab, true) {
+		t.Fatalf("expected target=_blank popup cancelled in CEF and routed to OnPopupRequested")
+	}
+	if loader.cb.OnBeforePopup("t-live", "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=https://example.com", PopupDispositionNewPopup, true) {
+		t.Fatalf("expected OAuth window.open popup allowed natively to preserve window.opener")
+	}
+
+	evMu.Lock()
+	gotEvents := len(events)
+	evMu.Unlock()
+	if gotEvents < 3 {
+		t.Fatalf("expected >= 3 forwarded tab events, got %d", gotEvents)
+	}
+
+	if err := be.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if loader.shutdowns != 1 {
+		t.Fatalf("expected ShutdownCEF called once, got %d", loader.shutdowns)
 	}
 }

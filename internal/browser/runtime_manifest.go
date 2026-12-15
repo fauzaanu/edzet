@@ -21,9 +21,9 @@ const (
 
 	DefaultDownloadOrigin    = "https://github.com"
 	EnvRuntimeBaseURL        = "EDZET_BROWSER_RUNTIME_BASE_URL"
-	DefaultCEFVersion        = "134.3.9+g50230c8+chromium-134.0.6998.178"
-	DefaultChromiumVersion   = "134.0.6998.178"
-	DefaultRuntimeReleaseTag = "browser-runtime-v134.3.9"
+	DefaultCEFVersion        = "156.0.35+gee5e2fa+chromium-156.0.8078.149"
+	DefaultChromiumVersion   = "156.0.8078.149"
+	DefaultRuntimeReleaseTag = "browser-runtime-v156.0.35"
 	UnpublishedSHA256        = "UNPUBLISHED"
 )
 
@@ -44,10 +44,16 @@ var pinnedManifests = map[string]RuntimeManifest{
 		ChromiumVersion: DefaultChromiumVersion,
 		ReleaseTag:      DefaultRuntimeReleaseTag,
 		ArchiveName:     "Edzet-browser-runtime-macos-arm64.tar.gz",
-		Size:            148_500_000,
-		SHA256:          "",
+		Size:            145_932_523,
+		SHA256:          "ad58a480275f8ccd76cef4204f8166d9c5e7c64e272be77bfdcfef813e9eb940",
 		BinaryRelPath:   "Chromium Embedded Framework.framework/Chromium Embedded Framework",
 		HelperRelPath:   "Edzet Helper.app/Contents/MacOS/Edzet Helper",
+		ExtraHelperRelPaths: []string{
+			"Edzet Helper (GPU).app/Contents/MacOS/Edzet Helper (GPU)",
+			"Edzet Helper (Renderer).app/Contents/MacOS/Edzet Helper (Renderer)",
+			"Edzet Helper (Plugin).app/Contents/MacOS/Edzet Helper (Plugin)",
+			"Edzet Helper (Alerts).app/Contents/MacOS/Edzet Helper (Alerts)",
+		},
 	},
 	"windows/amd64": {
 		Platform:        "windows/amd64",
@@ -173,13 +179,21 @@ func (m RuntimeManifest) VerifyLayoutCount(installDir string) (int, error) {
 		return 0, NewError(ErrEngineNotInstalled, "browser runtime directory is missing")
 	}
 
-	checks := []struct {
+	type layoutCheck struct {
 		label      string
 		rel        string
 		executable bool
-	}{
+	}
+	checks := []layoutCheck{
 		{label: "CEF library", rel: m.BinaryRelPath, executable: false},
 		{label: "browser helper", rel: m.HelperRelPath, executable: true},
+	}
+	for _, extra := range m.ExtraHelperRelPaths {
+		checks = append(checks, layoutCheck{
+			label:      "browser helper variant",
+			rel:        extra,
+			executable: true,
+		})
 	}
 
 	isWindows := strings.HasPrefix(m.Platform, "windows/")

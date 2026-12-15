@@ -15,16 +15,18 @@ import (
 
 // ManagerOptions configures a browser Manager.
 type ManagerOptions struct {
-	AppDataDir         string
-	Installer          *Installer
-	InstallerOptions   *InstallerOptions
-	Profiles           *ProfileStore
-	URLPolicy          *URLPolicy
-	Backend            Backend
-	CDP                CDPProvider
-	ParentWindowHandle uintptr
-	OnChanged          func(ChangedEvent)
-	OnEngineProgress   func(EngineProgress)
+	AppDataDir                 string
+	Installer                  *Installer
+	InstallerOptions           *InstallerOptions
+	Profiles                   *ProfileStore
+	URLPolicy                  *URLPolicy
+	Backend                    Backend
+	CDP                        CDPProvider
+	ParentWindowHandle         uintptr
+	ParentWindowHandleProvider func() uintptr
+	OnChanged                  func(ChangedEvent)
+	OnEngineProgress           func(EngineProgress)
+	OnFindResult               func(tabID string, result FindResult)
 }
 
 // OpenTabOptions configures opening a new tab through Manager.
@@ -40,14 +42,16 @@ type OpenTabOptions struct {
 // persistence, URL confinement, human vs. agent session control, tab lifecycle,
 // plugin enable/disable teardown, and optional CDP automation delegation.
 type Manager struct {
-	installer          *Installer
-	profiles           *ProfileStore
-	policy             *URLPolicy
-	control            *SessionControl
-	backend            Backend
-	parentWindowHandle uintptr
-	onChanged          func(ChangedEvent)
-	onEngineProgress   func(EngineProgress)
+	installer                  *Installer
+	profiles                   *ProfileStore
+	policy                     *URLPolicy
+	control                    *SessionControl
+	backend                    Backend
+	parentWindowHandle         uintptr
+	parentWindowHandleProvider func() uintptr
+	onChanged                  func(ChangedEvent)
+	onEngineProgress           func(EngineProgress)
+	onFindResult               func(tabID string, result FindResult)
 
 	initMu sync.Mutex
 
@@ -83,15 +87,17 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 
 	m := &Manager{
-		profiles:           profiles,
-		policy:             policy,
-		backend:            opts.Backend,
-		cdp:                opts.CDP,
-		parentWindowHandle: opts.ParentWindowHandle,
-		onChanged:          opts.OnChanged,
-		onEngineProgress:   opts.OnEngineProgress,
-		pluginEnabled:      true,
-		tabs:               make(map[string]*TabState),
+		profiles:                   profiles,
+		policy:                     policy,
+		backend:                    opts.Backend,
+		cdp:                        opts.CDP,
+		parentWindowHandle:         opts.ParentWindowHandle,
+		parentWindowHandleProvider: opts.ParentWindowHandleProvider,
+		onChanged:                  opts.OnChanged,
+		onEngineProgress:           opts.OnEngineProgress,
+		onFindResult:               opts.OnFindResult,
+		pluginEnabled:              true,
+		tabs:                       make(map[string]*TabState),
 	}
 
 	m.control = NewSessionControl(
@@ -1207,17 +1213,23 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) error {
 		return NewError(ErrEngineNotInstalled, "no browser engine backend is configured")
 	}
 
+	parentHandle := m.parentWindowHandle
+	if parentHandle == 0 && m.parentWindowHandleProvider != nil {
+		parentHandle = m.parentWindowHandleProvider()
+	}
 	manifest := m.installer.Manifest()
 	installDir := m.installer.InstallDir()
 	cfg := BackendConfig{
-		RuntimeDir:         installDir,
-		FrameworkPath:      manifest.ExpectedBinaryPath(installDir),
-		HelperPath:         manifest.ExpectedHelperPath(installDir),
-		ChromiumVersion:    manifest.ChromiumVersion,
-		ProfilesRoot:       m.profiles.RootDir(),
-		URLPolicy:          m.policy,
-		ParentWindowHandle: m.parentWindowHandle,
-		OnTabEvent:         m.handleTabEvent,
+		RuntimeDir:                 installDir,
+		FrameworkPath:              manifest.ExpectedBinaryPath(installDir),
+		HelperPath:                 manifest.ExpectedHelperPath(installDir),
+		ChromiumVersion:            manifest.ChromiumVersion,
+		ProfilesRoot:               m.profiles.RootDir(),
+		URLPolicy:                  m.policy,
+		ParentWindowHandle:         parentHandle,
+		ParentWindowHandleProvider: m.parentWindowHandleProvider,
+		OnTabEvent:                 m.handleTabEvent,
+		OnPopupRequested:           m.handlePopupRequested,
 	}
 	if err := m.backend.Init(ctx, cfg); err != nil {
 		return err
@@ -1229,8 +1241,75 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) error {
 	return nil
 }
 
+func (m *Manager) handlePopupRequested(req PopupRequest) {
+	if strings.TrimSpace(req.URL) == "" {
+		return
+	}
+	var bounds *ViewportRect
+	if req.ParentTabID != "" {
+		if parent, err := m.GetTab(req.ParentTabID); err == nil && parent.Bounds != nil {
+			b := *parent.Bounds
+			bounds = &b
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = m.OpenTab(ctx, OpenTabOptions{
+		ProfileID:  req.ProfileID,
+		URL:        req.URL,
+		Background: req.Background,
+		Bounds:     bounds,
+	})
+}
+
 func (m *Manager) handleTabEvent(ev TabEvent) {
 	if ev.TabID == "" {
+		return
+	}
+	if ev.Kind == TabEventFind {
+		if ev.Find != nil && m.onFindResult != nil {
+			m.onFindResult(ev.TabID, *ev.Find)
+		}
+		return
+	}
+	if ev.Kind == TabEventClosed {
+		m.mu.Lock()
+		tab, ok := m.tabs[ev.TabID]
+		if !ok {
+			m.mu.Unlock()
+			return
+		}
+		profileID := tab.ProfileID
+		delete(m.tabs, ev.TabID)
+		m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == ev.TabID })
+		var nextActiveID string
+		if m.activeTabID == ev.TabID {
+			m.activeTabID = ""
+			if len(m.tabOrder) > 0 {
+				nextActiveID = m.tabOrder[len(m.tabOrder)-1]
+				m.activeTabID = nextActiveID
+				if next, exists := m.tabs[nextActiveID]; exists {
+					next.Active = true
+					next.Visible = true
+				}
+			}
+		}
+		cdp := m.cdp
+		backendReady := m.backendReady
+		m.mu.Unlock()
+
+		m.control.RemoveTab(ev.TabID)
+		if cdp != nil {
+			_ = cdp.CloseTab(ev.TabID)
+		}
+		if nextActiveID != "" && backendReady && m.backend != nil {
+			_ = m.backend.SetVisible(context.Background(), nextActiveID, true)
+		}
+		m.emitChanged(ChangedEvent{
+			Operation: "tab_closed",
+			TabID:     ev.TabID,
+			ProfileID: profileID,
+		})
 		return
 	}
 	var epoch uint64
@@ -1255,6 +1334,9 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	}
 	if ev.Status != "" {
 		tab.Status = ev.Status
+		if ev.Status == NavStatusLoading {
+			tab.LastError = ""
+		}
 	}
 	if ev.CanGoBack != nil {
 		tab.CanGoBack = *ev.CanGoBack

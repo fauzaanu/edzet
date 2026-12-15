@@ -3,9 +3,16 @@
 package cef
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"edzet/internal/browser"
@@ -85,4 +92,113 @@ func TestDarwinFlipYAndUninitializedPumpGuard(t *testing.T) {
 	loader := newNativeLoader()
 	loader.ScheduleMessagePumpWork(0)
 	loader.ScheduleMessagePumpWork(10)
+}
+
+func TestDarwinPackagedRuntimeArchiveSymbolsAndCodeSignHeadless(t *testing.T) {
+	// Locate the locally packaged macOS arm64 CEF 156 archive if present.
+	archivePath := filepath.Join("..", "..", "..", "release", "browser-runtime", "Edzet-browser-runtime-macos-arm64.tar.gz")
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		t.Skipf("local packaged CEF runtime archive not present at %s (expected in CI without CEF): %v", archivePath, err)
+	}
+
+	manifest, err := browser.ManifestForPlatform("darwin", "arm64")
+	if err != nil {
+		t.Fatalf("ManifestForPlatform darwin/arm64: %v", err)
+	}
+
+	// 1. Verify archive size and SHA-256 match pinned manifest verbatim.
+	if info.Size() != manifest.Size {
+		t.Fatalf("archive size = %d, pinned manifest Size = %d", info.Size(), manifest.Size)
+	}
+	raw, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
+	sum := sha256.Sum256(raw)
+	gotHex := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(gotHex, manifest.SHA256) {
+		t.Fatalf("archive SHA-256 = %s, pinned manifest SHA256 = %s", gotHex, manifest.SHA256)
+	}
+
+	// 2. Install via real browser.Installer over loopback HTTP and verify layout count.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+manifest.ArchiveName {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, archivePath)
+	}))
+	defer srv.Close()
+
+	appData := t.TempDir()
+	inst, err := browser.NewInstaller(browser.InstallerOptions{
+		AppDataDir: appData,
+		GOOS:       "darwin",
+		GOARCH:     "arm64",
+		BaseURL:    srv.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewInstaller: %v", err)
+	}
+	st, err := inst.Install(context.Background())
+	if err != nil {
+		t.Fatalf("Installer.Install against real CEF 156 archive failed: %v", err)
+	}
+	if !st.Installed || st.State != browser.EngineStateReady {
+		t.Fatalf("unexpected installed status: %+v", st)
+	}
+	checked, err := manifest.VerifyLayoutCount(inst.InstallDir())
+	if err != nil || checked != 6 {
+		t.Fatalf("VerifyLayoutCount = (%d, %v), want (6, nil)", checked, err)
+	}
+
+	// 3. Verify all 5 macOS helper bundles are arm64 Mach-O and pass codesign --verify --strict.
+	helpers := []struct {
+		bundle string
+		exe    string
+	}{
+		{"Edzet Helper.app", "Edzet Helper"},
+		{"Edzet Helper (GPU).app", "Edzet Helper (GPU)"},
+		{"Edzet Helper (Renderer).app", "Edzet Helper (Renderer)"},
+		{"Edzet Helper (Plugin).app", "Edzet Helper (Plugin)"},
+		{"Edzet Helper (Alerts).app", "Edzet Helper (Alerts)"},
+	}
+	for _, h := range helpers {
+		bundlePath := filepath.Join(inst.InstallDir(), h.bundle)
+		exePath := filepath.Join(bundlePath, "Contents", "MacOS", h.exe)
+
+		fileOut, err := exec.Command("file", exePath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("file %s: %v (%s)", exePath, err, string(fileOut))
+		}
+		if !strings.Contains(string(fileOut), "Mach-O 64-bit executable arm64") {
+			t.Fatalf("unexpected Mach-O type for %s: %s", exePath, string(fileOut))
+		}
+
+		csOut, err := exec.Command("codesign", "--verify", "--strict", bundlePath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("codesign --verify --strict %s failed: %v (%s)", bundlePath, err, string(csOut))
+		}
+	}
+	fwBundle := filepath.Join(inst.InstallDir(), "Chromium Embedded Framework.framework")
+	if csOut, err := exec.Command("codesign", "--verify", "--strict", fwBundle).CombinedOutput(); err != nil {
+		t.Fatalf("codesign --verify --strict framework failed: %v (%s)", err, string(csOut))
+	}
+
+	// 4. Dynamically load the real CEF 156 framework via dlopen and verify all core C-API symbols resolve.
+	loader := newNativeLoader()
+	handle, err := loader.LoadRuntime(manifest.ExpectedBinaryPath(inst.InstallDir()), manifest.ExpectedHelperPath(inst.InstallDir()))
+	if err != nil {
+		t.Fatalf("LoadRuntime against real CEF 156 framework failed: %v", err)
+	}
+	defer func() {
+		_ = loader.UnloadRuntime(handle)
+	}()
+	if !handle.HasLoadSymbol || !handle.HasPumpSymbol {
+		t.Fatalf("expected HasLoadSymbol and HasPumpSymbol == true, got %+v", handle)
+	}
+	if err := ProbeCoreSymbols(handle); err != nil {
+		t.Fatalf("ProbeCoreSymbols failed on real CEF 156 framework: %v", err)
+	}
 }

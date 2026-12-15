@@ -10,6 +10,9 @@ set -euo pipefail
 #   linux-amd64    -> Edzet-browser-runtime-linux-amd64.tar.gz
 #   linux-arm64    -> Edzet-browser-runtime-linux-arm64.tar.gz
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "${SCRIPT_DIR}/../.." && pwd)
+
 usage() {
     cat <<'EOF'
 Usage: package-runtime.sh --platform <platform> --source-dir <dir> [options]
@@ -17,10 +20,12 @@ Usage: package-runtime.sh --platform <platform> --source-dir <dir> [options]
 Required:
   --platform <name>       One of: macos-arm64, windows-amd64, linux-amd64, linux-arm64
   --source-dir <dir>      Directory containing the staged CEF Chrome-runtime payload
+                          (on macos-arm64, may point directly to "Chromium Embedded Framework.framework"
+                           or to a parent directory containing it)
 
 Options:
   --out-dir <dir>         Output directory for archive and SHA256SUMS.txt (default: release/browser-runtime)
-  --sign-identity <id>    macOS codesign identity (default: "-" for ad-hoc signing)
+  --sign-identity <id>    macOS codesign identity (default: EDZET_CODESIGN_IDENTITY or "-" for ad-hoc signing)
   --skip-sign             Skip macOS codesign (e.g. when cross-packaging on non-macOS)
   --epoch <unix-seconds>  Fixed timestamp for reproducible archives (default: SOURCE_DATE_EPOCH or 1735689600)
   -h, --help              Show this help message
@@ -30,7 +35,7 @@ EOF
 PLATFORM=""
 SOURCE_DIR=""
 OUT_DIR="release/browser-runtime"
-SIGN_IDENTITY="-"
+SIGN_IDENTITY="${EDZET_CODESIGN_IDENTITY:--}"
 SKIP_SIGN=0
 EPOCH="${SOURCE_DATE_EPOCH:-1735689600}"
 
@@ -117,8 +122,108 @@ mkdir -p "$PAYLOAD"
 
 # Copy payload while preserving symlinks (needed for macOS .framework layout)
 # and stripping macOS Finder/AppleDouble metadata.
-COPYFILE_DISABLE=1 cp -a "${SOURCE_DIR}/." "$PAYLOAD/"
+if [ "$PLATFORM" = "macos-arm64" ] && [ "$(basename "$SOURCE_DIR")" = "Chromium Embedded Framework.framework" ]; then
+    mkdir -p "${PAYLOAD}/Chromium Embedded Framework.framework"
+    COPYFILE_DISABLE=1 cp -a "${SOURCE_DIR}/." "${PAYLOAD}/Chromium Embedded Framework.framework/"
+else
+    COPYFILE_DISABLE=1 cp -a "${SOURCE_DIR}/." "$PAYLOAD/"
+fi
 find "$PAYLOAD" \( -name '.DS_Store' -o -name '._*' -o -name '__MACOSX' \) -exec rm -rf {} +
+
+# Build the 5 macOS arm64 helper .app bundles from helper_darwin.c if not already staged.
+build_macos_helpers() {
+    local helper_src="${SCRIPT_DIR}/helper_darwin.c"
+    local cef_headers="${REPO_ROOT}/internal/browser/cef/cefheaders"
+    if [ ! -f "$helper_src" ]; then
+        echo "Missing macOS helper source: $helper_src" >&2
+        exit 1
+    fi
+    if [ ! -d "$cef_headers" ]; then
+        echo "Missing CEF C API headers directory: $cef_headers" >&2
+        exit 1
+    fi
+
+    local helper_bin="${STAGE}/edzet-helper-arm64"
+    clang -arch arm64 -mmacosx-version-min=15.0 -O2 -Wall -Wextra -Werror \
+        -I"$cef_headers" \
+        "$helper_src" \
+        -o "$helper_bin"
+
+    local edzet_version="1.0.0"
+    if [ -f "${REPO_ROOT}/internal/version/VERSION" ]; then
+        edzet_version=$(tr -d '[:space:]' < "${REPO_ROOT}/internal/version/VERSION")
+    fi
+
+    local specs=(
+        "Edzet Helper|com.edzet.app.helper"
+        "Edzet Helper (GPU)|com.edzet.app.helper.gpu"
+        "Edzet Helper (Renderer)|com.edzet.app.helper.renderer"
+        "Edzet Helper (Plugin)|com.edzet.app.helper.plugin"
+        "Edzet Helper (Alerts)|com.edzet.app.helper.alerts"
+    )
+
+    local spec name bundle_id app_dir macos_dir plist_path
+    for spec in "${specs[@]}"; do
+        name="${spec%%|*}"
+        bundle_id="${spec##*|}"
+        app_dir="${PAYLOAD}/${name}.app"
+        macos_dir="${app_dir}/Contents/MacOS"
+        plist_path="${app_dir}/Contents/Info.plist"
+
+        rm -rf "$app_dir"
+        mkdir -p "$macos_dir"
+        cp "$helper_bin" "${macos_dir}/${name}"
+        chmod 0755 "${macos_dir}/${name}"
+
+        cat > "$plist_path" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>${name}</string>
+	<key>CFBundleExecutable</key>
+	<string>${name}</string>
+	<key>CFBundleIdentifier</key>
+	<string>${bundle_id}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>${name}</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${edzet_version}</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleVersion</key>
+	<string>${edzet_version}</string>
+	<key>LSBackgroundOnly</key>
+	<true/>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+        if command -v plutil >/dev/null 2>&1; then
+            plutil -lint "$plist_path" >/dev/null
+        fi
+    done
+}
+
+if [ "$PLATFORM" = "macos-arm64" ] && [ ! -f "${PAYLOAD}/${REQUIRED_HELPER}" ]; then
+    if [ "$(uname -s)" != "Darwin" ]; then
+        echo "Building macOS CEF helper bundles requires macOS." >&2
+        exit 1
+    fi
+    build_macos_helpers
+fi
 
 if [ ! -f "${PAYLOAD}/${REQUIRED_BINARY}" ]; then
     echo "Missing required CEF binary: ${REQUIRED_BINARY}" >&2
@@ -145,16 +250,39 @@ if [ "$PLATFORM" = "macos-arm64" ] && [ "$SKIP_SIGN" -eq 0 ]; then
         CODESIGN_FLAGS+=(--options runtime --timestamp)
     fi
 
-    # Sign nested framework first, then helper bundles.
+    # Sign nested framework dylibs first, then the framework bundle itself.
+    if [ -d "${PAYLOAD}/Chromium Embedded Framework.framework/Libraries" ]; then
+        for dylib in "${PAYLOAD}/Chromium Embedded Framework.framework/Libraries"/*.dylib; do
+            if [ -f "$dylib" ]; then
+                codesign "${CODESIGN_FLAGS[@]}" "$dylib"
+            fi
+        done
+    fi
     codesign "${CODESIGN_FLAGS[@]}" "${PAYLOAD}/Chromium Embedded Framework.framework"
-    for helper in "${PAYLOAD}"/Edzet\ Helper*.app; do
-        if [ -d "$helper" ]; then
-            codesign "${CODESIGN_FLAGS[@]}" "$helper"
+
+    # Sign all 5 macOS helper bundles and strictly verify each one.
+    for helper in \
+        "Edzet Helper.app" \
+        "Edzet Helper (GPU).app" \
+        "Edzet Helper (Renderer).app" \
+        "Edzet Helper (Plugin).app" \
+        "Edzet Helper (Alerts).app"; do
+        if [ -d "${PAYLOAD}/${helper}" ]; then
+            codesign "${CODESIGN_FLAGS[@]}" "${PAYLOAD}/${helper}"
         fi
     done
 
     codesign --verify --strict "${PAYLOAD}/Chromium Embedded Framework.framework"
-    codesign --verify --strict "${PAYLOAD}/Edzet Helper.app"
+    for helper in \
+        "Edzet Helper.app" \
+        "Edzet Helper (GPU).app" \
+        "Edzet Helper (Renderer).app" \
+        "Edzet Helper (Plugin).app" \
+        "Edzet Helper (Alerts).app"; do
+        if [ -d "${PAYLOAD}/${helper}" ]; then
+            codesign --verify --strict "${PAYLOAD}/${helper}"
+        fi
+    done
 fi
 
 # Normalize mtimes for reproducible archives.

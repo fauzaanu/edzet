@@ -84,16 +84,17 @@ type EngineStatus struct {
 // RuntimeManifest pins the Chromium Embedded Framework (CEF) Chrome-runtime
 // archive for a single OS/architecture platform.
 type RuntimeManifest struct {
-	Platform        string `json:"platform"`
-	CEFVersion      string `json:"cefVersion"`
-	ChromiumVersion string `json:"chromiumVersion"`
-	ReleaseTag      string `json:"releaseTag"`
-	ArchiveName     string `json:"archiveName"`
-	Size            int64  `json:"size"`
-	SHA256          string `json:"sha256"`
-	DownloadURL     string `json:"downloadUrl"`
-	BinaryRelPath   string `json:"binaryRelPath"`
-	HelperRelPath   string `json:"helperRelPath"`
+	Platform            string   `json:"platform"`
+	CEFVersion          string   `json:"cefVersion"`
+	ChromiumVersion     string   `json:"chromiumVersion"`
+	ReleaseTag          string   `json:"releaseTag"`
+	ArchiveName         string   `json:"archiveName"`
+	Size                int64    `json:"size"`
+	SHA256              string   `json:"sha256"`
+	DownloadURL         string   `json:"downloadUrl"`
+	BinaryRelPath       string   `json:"binaryRelPath"`
+	HelperRelPath       string   `json:"helperRelPath"`
+	ExtraHelperRelPaths []string `json:"extraHelperRelPaths,omitempty"`
 }
 
 // Built-in profile identifiers.

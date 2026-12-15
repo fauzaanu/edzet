@@ -536,11 +536,12 @@ func TestInstallerRefusesUnpublishedManifestSHA256(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Default pinned manifests have empty SHA256 (unpublished) and must refuse downloading.
+	// Unpublished platforms (e.g. windows/amd64 before CI signs them) have empty
+	// SHA256 and must refuse downloading.
 	inst, err := NewInstaller(InstallerOptions{
 		AppDataDir: t.TempDir(),
-		GOOS:       "darwin",
-		GOARCH:     "arm64",
+		GOOS:       "windows",
+		GOARCH:     "amd64",
 		BaseURL:    srv.URL,
 	})
 	if err != nil {

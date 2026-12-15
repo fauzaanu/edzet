@@ -11,6 +11,7 @@ const (
 	TabEventFavicon   TabEventKind = "favicon"
 	TabEventStatus    TabEventKind = "status"
 	TabEventDialog    TabEventKind = "dialog"
+	TabEventFind      TabEventKind = "find"
 	TabEventClosed    TabEventKind = "closed"
 	TabEventError     TabEventKind = "error"
 )
@@ -26,19 +27,33 @@ type TabEvent struct {
 	CanGoBack    *bool        `json:"canGoBack,omitempty"`
 	CanGoForward *bool        `json:"canGoForward,omitempty"`
 	Dialog       *DialogState `json:"dialog,omitempty"`
+	Find         *FindResult  `json:"find,omitempty"`
 	Error        string       `json:"error,omitempty"`
+}
+
+// PopupRequest describes a popup or target="_blank" navigation that the native
+// backend asks Manager to open as a managed tab in the parent's profile.
+type PopupRequest struct {
+	ParentTabID    string
+	ProfileID      string
+	URL            string
+	Background     bool
+	IsOAuth        bool
+	PreserveOpener bool
 }
 
 // BackendConfig supplies runtime paths, policy, and callbacks to Backend.Init.
 type BackendConfig struct {
-	RuntimeDir         string
-	FrameworkPath      string
-	HelperPath         string
-	ChromiumVersion    string
-	ProfilesRoot       string
-	URLPolicy          *URLPolicy
-	ParentWindowHandle uintptr
-	OnTabEvent         func(TabEvent)
+	RuntimeDir                 string
+	FrameworkPath              string
+	HelperPath                 string
+	ChromiumVersion            string
+	ProfilesRoot               string
+	URLPolicy                  *URLPolicy
+	ParentWindowHandle         uintptr
+	ParentWindowHandleProvider func() uintptr
+	OnTabEvent                 func(TabEvent)
+	OnPopupRequested           func(PopupRequest)
 }
 
 // OpenTabRequest carries parameters needed by a Backend to create a browser tab.

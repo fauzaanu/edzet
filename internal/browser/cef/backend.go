@@ -2,10 +2,15 @@ package cef
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -99,14 +104,18 @@ type BackendOptions struct {
 }
 
 type cefTab struct {
-	state            browser.TabState
-	viewHandle       uintptr
-	bounds           browser.ViewportRect
-	dpr              float64
-	devToolsEndpoint string
-	history          []string
-	historyIndex     int
-	dialog           *browser.DialogState
+	state             browser.TabState
+	browserID         int
+	viewHandle        uintptr
+	bounds            browser.ViewportRect
+	dpr               float64
+	devToolsEndpoint  string
+	history           []string
+	historyIndex      int
+	dialog            *browser.DialogState
+	lastFindQuery     string
+	lastFindMatchCase bool
+	lastFindResult    browser.FindResult
 }
 
 // Backend implements browser.Backend backed by a dynamically loaded CEF
@@ -116,10 +125,13 @@ type Backend struct {
 	goos                string
 	goarch              string
 	skipAppProtocolHook bool
+	httpClient          *http.Client
 
 	mu              sync.RWMutex
 	loaded          bool
 	handle          *RuntimeHandle
+	liveBridge      LiveBridge
+	remoteDebugPort int
 	cfg             browser.BackendConfig
 	chromiumVersion string
 	userAgent       string
@@ -154,6 +166,7 @@ func NewBackend(opts BackendOptions) *Backend {
 		goos:                goos,
 		goarch:              goarch,
 		skipAppProtocolHook: opts.SkipAppProtocolHook,
+		httpClient:          &http.Client{Timeout: 2 * time.Second},
 		chromiumVersion:     chromiumVer,
 		userAgent:           BuildUserAgent(chromiumVer, goos, goarch),
 		clientHints:         BuildClientHints(chromiumVer, goos, goarch),
@@ -284,7 +297,58 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 		b.recordLoadError(err)
 		return err
 	}
-	if handle == nil || !handle.Initialized {
+
+	chromiumVer := cfg.ChromiumVersion
+	if chromiumVer == "" {
+		chromiumVer = b.chromiumVersion
+	}
+	userAgent := BuildUserAgent(chromiumVer, b.goos, b.goarch)
+	clientHints := BuildClientHints(chromiumVer, b.goos, b.goarch)
+
+	var (
+		liveBridge      LiveBridge
+		remoteDebugPort int
+	)
+	if bridge, ok := b.loader.(LiveBridge); ok {
+		port, portErr := pickLoopbackPort()
+		if portErr != nil {
+			_ = b.loader.UnloadRuntime(handle)
+			b.recordLoadError(portErr)
+			return portErr
+		}
+		rootCache := strings.TrimSpace(cfg.ProfilesRoot)
+		if rootCache != "" {
+			if mkErr := os.MkdirAll(rootCache, 0o700); mkErr != nil {
+				_ = b.loader.UnloadRuntime(handle)
+				b.recordLoadError(mkErr)
+				return mkErr
+			}
+		}
+
+		// Store cfg before InitCEF so policy/event callbacks see it immediately.
+		b.mu.Lock()
+		b.cfg = cfg
+		b.chromiumVersion = chromiumVer
+		b.userAgent = userAgent
+		b.clientHints = clientHints
+		b.mu.Unlock()
+
+		initCfg := LiveInitConfig{
+			RuntimeDir:      cfg.RuntimeDir,
+			FrameworkDir:    filepath.Dir(cfg.FrameworkPath),
+			HelperPath:      cfg.HelperPath,
+			RootCachePath:   rootCache,
+			UserAgent:       userAgent,
+			RemoteDebugPort: port,
+		}
+		if initErr := bridge.InitCEF(handle, initCfg, b.buildLiveCallbacks()); initErr != nil {
+			_ = b.loader.UnloadRuntime(handle)
+			b.recordLoadError(initErr)
+			return initErr
+		}
+		liveBridge = bridge
+		remoteDebugPort = port
+	} else if handle == nil || !handle.Initialized {
 		if handle != nil {
 			_ = b.loader.UnloadRuntime(handle)
 		}
@@ -293,18 +357,15 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 		return err
 	}
 
-	chromiumVer := cfg.ChromiumVersion
-	if chromiumVer == "" {
-		chromiumVer = b.chromiumVersion
-	}
-
 	b.mu.Lock()
 	b.loaded = true
 	b.handle = handle
+	b.liveBridge = liveBridge
+	b.remoteDebugPort = remoteDebugPort
 	b.cfg = cfg
 	b.chromiumVersion = chromiumVer
-	b.userAgent = BuildUserAgent(chromiumVer, b.goos, b.goarch)
-	b.clientHints = BuildClientHints(chromiumVer, b.goos, b.goarch)
+	b.userAgent = userAgent
+	b.clientHints = clientHints
 	b.lastErr = ""
 	b.mu.Unlock()
 
@@ -331,14 +392,23 @@ func (b *Backend) Shutdown(_ context.Context) error {
 	b.contexts = make(map[string]*RequestContextState)
 	handle := b.handle
 	b.handle = nil
+	live := b.liveBridge
+	b.liveBridge = nil
+	b.remoteDebugPort = 0
 	b.loaded = false
 	b.mu.Unlock()
 
 	var firstErr error
-	for _, tab := range tabs {
-		if tab.viewHandle != 0 {
-			if err := b.loader.DestroyChildView(tab.viewHandle); err != nil && firstErr == nil {
-				firstErr = err
+	if live != nil {
+		if err := live.ShutdownCEF(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	} else {
+		for _, tab := range tabs {
+			if tab.viewHandle != 0 {
+				if err := b.loader.DestroyChildView(tab.viewHandle); err != nil && firstErr == nil {
+					firstErr = err
+				}
 			}
 		}
 	}
@@ -442,15 +512,7 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	}
 
 	bounds := normalizeBounds(req.Bounds)
-	var childHandle uintptr
-	if b.parentHandle() != 0 {
-		h, err := b.loader.CreateChildView(b.parentHandle(), bounds)
-		if err != nil {
-			return browser.TabState{}, err
-		}
-		childHandle = h
-		_ = b.loader.SetChildViewVisible(childHandle, req.Visible)
-	}
+	live := b.currentLiveBridge()
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	tabState := browser.TabState{
@@ -465,12 +527,27 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
+	if live != nil && validated != "" && validated != "about:blank" {
+		tabState.Status = browser.NavStatusLoading
+	}
 	bCopy := bounds
 	tabState.Bounds = &bCopy
+
+	var childHandle uintptr
+	if live == nil && b.parentHandle() != 0 {
+		h, err := b.loader.CreateChildView(b.parentHandle(), bounds)
+		if err != nil {
+			return browser.TabState{}, err
+		}
+		childHandle = h
+		_ = b.loader.SetChildViewVisible(childHandle, req.Visible)
+	}
 
 	b.mu.Lock()
 	rc := b.ensureRequestContextLocked(req.ProfileID, req.ProfileDir, req.Ephemeral)
 	rc.TabCount++
+	cachePath := rc.CachePath
+	ephemeral := rc.Ephemeral
 	b.tabs[req.TabID] = &cefTab{
 		state:        tabState,
 		viewHandle:   childHandle,
@@ -480,6 +557,34 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		historyIndex: 0,
 	}
 	b.mu.Unlock()
+
+	if live != nil {
+		if !ephemeral && cachePath != "" {
+			_ = os.MkdirAll(cachePath, 0o700)
+		}
+		openErr := live.OpenLiveTab(LiveTabConfig{
+			TabID:              req.TabID,
+			ProfileID:          req.ProfileID,
+			CachePath:          cachePath,
+			Ephemeral:          ephemeral,
+			URL:                validated,
+			ParentWindowHandle: b.parentHandle(),
+			Bounds:             bounds,
+			Visible:            req.Visible,
+		})
+		if openErr != nil {
+			b.mu.Lock()
+			delete(b.tabs, req.TabID)
+			if r, ok := b.contexts[req.ProfileID]; ok && r.TabCount > 0 {
+				r.TabCount--
+				if r.Ephemeral && r.TabCount == 0 {
+					delete(b.contexts, req.ProfileID)
+				}
+			}
+			b.mu.Unlock()
+			return browser.TabState{}, openErr
+		}
+	}
 
 	b.schedulePump(0)
 	return tabState, nil
@@ -500,8 +605,12 @@ func (b *Backend) CloseTab(_ context.Context, tabID string) error {
 		}
 	}
 	viewHandle := tab.viewHandle
+	live := b.liveBridge
 	b.mu.Unlock()
 
+	if live != nil {
+		return live.CloseLiveTab(tabID)
+	}
 	if viewHandle != 0 {
 		return b.loader.DestroyChildView(viewHandle)
 	}
@@ -541,7 +650,16 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	onEvent := b.cfg.OnTabEvent
 	canBack := tab.state.CanGoBack
 	canFwd := tab.state.CanGoForward
+	live := b.liveBridge
 	b.mu.Unlock()
+
+	if live != nil {
+		if err := live.NavigateLiveTab(tabID, validated); err != nil {
+			return err
+		}
+		b.schedulePump(0)
+		return nil
+	}
 
 	b.schedulePump(0)
 	if onEvent != nil {
@@ -557,7 +675,7 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	return nil
 }
 
-func (b *Backend) Reload(_ context.Context, tabID string, _ bool) error {
+func (b *Backend) Reload(_ context.Context, tabID string, ignoreCache bool) error {
 	if err := b.requireLoaded(); err != nil {
 		return err
 	}
@@ -568,7 +686,13 @@ func (b *Backend) Reload(_ context.Context, tabID string, _ bool) error {
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	tab.state.Status = browser.NavStatusLoading
+	live := b.liveBridge
 	b.mu.Unlock()
+	if live != nil {
+		if err := live.ReloadLiveTab(tabID, ignoreCache); err != nil {
+			return err
+		}
+	}
 	b.schedulePump(0)
 	return nil
 }
@@ -584,7 +708,11 @@ func (b *Backend) Stop(_ context.Context, tabID string) error {
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	tab.state.Status = browser.NavStatusIdle
+	live := b.liveBridge
 	b.mu.Unlock()
+	if live != nil {
+		return live.StopLiveTab(tabID)
+	}
 	return nil
 }
 
@@ -598,13 +726,19 @@ func (b *Backend) GoBack(_ context.Context, tabID string) error {
 		b.mu.Unlock()
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
-	if tab.historyIndex > 0 {
+	live := b.liveBridge
+	if live == nil && tab.historyIndex > 0 {
 		tab.historyIndex--
 		tab.state.URL = tab.history[tab.historyIndex]
 		tab.state.CanGoBack = tab.historyIndex > 0
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
 	b.mu.Unlock()
+	if live != nil {
+		if err := live.GoBackLiveTab(tabID); err != nil {
+			return err
+		}
+	}
 	b.schedulePump(0)
 	return nil
 }
@@ -619,13 +753,19 @@ func (b *Backend) GoForward(_ context.Context, tabID string) error {
 		b.mu.Unlock()
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
-	if tab.historyIndex < len(tab.history)-1 {
+	live := b.liveBridge
+	if live == nil && tab.historyIndex < len(tab.history)-1 {
 		tab.historyIndex++
 		tab.state.URL = tab.history[tab.historyIndex]
 		tab.state.CanGoBack = tab.historyIndex > 0
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
 	b.mu.Unlock()
+	if live != nil {
+		if err := live.GoForwardLiveTab(tabID); err != nil {
+			return err
+		}
+	}
 	b.schedulePump(0)
 	return nil
 }
@@ -635,12 +775,18 @@ func (b *Backend) SetZoom(_ context.Context, tabID string, zoom float64) error {
 		return err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	tab, ok := b.tabs[tabID]
 	if !ok {
+		b.mu.Unlock()
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	tab.state.Zoom = zoom
+	live := b.liveBridge
+	b.mu.Unlock()
+	if live != nil && zoom > 0 {
+		zoomLevel := math.Log(zoom) / math.Log(1.2)
+		return live.SetZoomLiveTab(tabID, zoomLevel)
+	}
 	return nil
 }
 
@@ -649,12 +795,17 @@ func (b *Backend) SetMuted(_ context.Context, tabID string, muted bool) error {
 		return err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	tab, ok := b.tabs[tabID]
 	if !ok {
+		b.mu.Unlock()
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	tab.state.Muted = muted
+	live := b.liveBridge
+	b.mu.Unlock()
+	if live != nil {
+		return live.SetMutedLiveTab(tabID, muted)
+	}
 	return nil
 }
 
@@ -706,8 +857,12 @@ func (b *Backend) SetBounds(_ context.Context, tabID string, bounds browser.View
 	bCopy := norm
 	tab.state.Bounds = &bCopy
 	viewHandle := tab.viewHandle
+	live := b.liveBridge
 	b.mu.Unlock()
 
+	if live != nil {
+		return live.SetBoundsLiveTab(tabID, norm)
+	}
 	if viewHandle != 0 {
 		return b.loader.SetChildViewBounds(viewHandle, norm)
 	}
@@ -726,28 +881,51 @@ func (b *Backend) SetVisible(_ context.Context, tabID string, visible bool) erro
 	}
 	tab.state.Visible = visible
 	viewHandle := tab.viewHandle
+	live := b.liveBridge
 	b.mu.Unlock()
 
+	if live != nil {
+		return live.SetVisibleLiveTab(tabID, visible)
+	}
 	if viewHandle != 0 {
 		return b.loader.SetChildViewVisible(viewHandle, visible)
 	}
 	return nil
 }
 
-func (b *Backend) FindInPage(_ context.Context, tabID, _ string, _, _ bool) (browser.FindResult, error) {
+func (b *Backend) FindInPage(_ context.Context, tabID, query string, forward, matchCase bool) (browser.FindResult, error) {
 	if err := b.requireLoaded(); err != nil {
 		return browser.FindResult{}, err
 	}
-	b.mu.RLock()
-	_, ok := b.tabs[tabID]
-	b.mu.RUnlock()
+	b.mu.Lock()
+	tab, ok := b.tabs[tabID]
 	if !ok {
+		b.mu.Unlock()
 		return browser.FindResult{}, browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
+	}
+	live := b.liveBridge
+	findNext := tab.lastFindQuery == query && tab.lastFindMatchCase == matchCase && query != ""
+	tab.lastFindQuery = query
+	tab.lastFindMatchCase = matchCase
+	lastRes := tab.lastFindResult
+	b.mu.Unlock()
+
+	if live != nil {
+		if query == "" {
+			if err := live.StopFindLiveTab(tabID, true); err != nil {
+				return browser.FindResult{}, err
+			}
+			return browser.FindResult{Final: true}, nil
+		}
+		if err := live.FindLiveTab(tabID, query, forward, matchCase, findNext); err != nil {
+			return browser.FindResult{}, err
+		}
+		return lastRes, nil
 	}
 	return browser.FindResult{Final: true}, nil
 }
 
-func (b *Backend) DevToolsEndpoint(_ context.Context, tabID string) (string, error) {
+func (b *Backend) DevToolsEndpoint(ctx context.Context, tabID string) (string, error) {
 	if err := b.requireLoaded(); err != nil {
 		return "", err
 	}
@@ -758,8 +936,28 @@ func (b *Backend) DevToolsEndpoint(_ context.Context, tabID string) (string, err
 		return "", browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	endpoint := tab.devToolsEndpoint
+	port := b.remoteDebugPort
+	tabURL := tab.state.URL
+	tabTitle := tab.state.Title
 	b.mu.RUnlock()
-	return endpoint, nil
+
+	if endpoint != "" {
+		return endpoint, nil
+	}
+	if port <= 0 {
+		return "", nil
+	}
+
+	resolved, err := b.discoverDevToolsEndpoint(ctx, port, tabID, tabURL, tabTitle)
+	if err != nil || resolved == "" {
+		return "", err
+	}
+	b.mu.Lock()
+	if t, exists := b.tabs[tabID]; exists {
+		t.devToolsEndpoint = resolved
+	}
+	b.mu.Unlock()
+	return resolved, nil
 }
 
 func (b *Backend) Snapshot(_ context.Context, tabID string, _ browser.SnapshotOptions) (browser.SnapshotResult, error) {
@@ -821,26 +1019,36 @@ func (b *Backend) Evaluate(_ context.Context, tabID string, _ browser.EvalReques
 	return browser.EvalResult{}, browser.NewError(model.ErrUnavailable, "CDP automation provider is not attached to this CEF tab")
 }
 
-func (b *Backend) HandleDialog(_ context.Context, tabID string, _ bool, _ string) error {
+func (b *Backend) HandleDialog(_ context.Context, tabID string, accept bool, promptText string) error {
 	if err := b.requireLoaded(); err != nil {
 		return err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	tab, ok := b.tabs[tabID]
 	if !ok {
+		b.mu.Unlock()
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	tab.dialog = nil
 	tab.state.Dialog = nil
+	live := b.liveBridge
+	b.mu.Unlock()
+
+	if live != nil {
+		return live.ResolveJSDialogLiveTab(tabID, accept, promptText)
+	}
 	return nil
 }
 
 func (b *Backend) ClearProfileData(_ context.Context, profileID string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if rc, ok := b.contexts[profileID]; ok {
 		rc.Generation++
+	}
+	live := b.liveBridge
+	b.mu.Unlock()
+	if live != nil {
+		return live.ClearProfileLive(profileID)
 	}
 	return nil
 }
@@ -886,8 +1094,387 @@ func (b *Backend) urlPolicy() *browser.URLPolicy {
 
 func (b *Backend) parentHandle() uintptr {
 	b.mu.RLock()
+	h := b.cfg.ParentWindowHandle
+	provider := b.cfg.ParentWindowHandleProvider
+	b.mu.RUnlock()
+	if h != 0 {
+		return h
+	}
+	if provider != nil {
+		return provider()
+	}
+	return 0
+}
+
+func (b *Backend) currentLiveBridge() LiveBridge {
+	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.cfg.ParentWindowHandle
+	return b.liveBridge
+}
+
+func (b *Backend) buildLiveCallbacks() LiveCallbacks {
+	return LiveCallbacks{
+		OnAfterCreated: func(tabID string, browserID int, viewHandle uintptr) {
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.browserID = browserID
+				tab.viewHandle = viewHandle
+			}
+			b.mu.Unlock()
+		},
+		OnBeforeClose: func(tabID string) {
+			b.mu.Lock()
+			_, existed := b.tabs[tabID]
+			if existed {
+				delete(b.tabs, tabID)
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if existed && onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:  browser.TabEventClosed,
+					TabID: tabID,
+				})
+			}
+		},
+		OnAddressChange: func(tabID, newURL string) {
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.URL = newURL
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:  browser.TabEventNavigated,
+					TabID: tabID,
+					URL:   newURL,
+				})
+			}
+		},
+		OnTitleChange: func(tabID, title string) {
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.Title = title
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:  browser.TabEventTitle,
+					TabID: tabID,
+					Title: title,
+				})
+			}
+		},
+		OnFaviconChange: func(tabID, faviconURL string) {
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.FaviconURL = faviconURL
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:       browser.TabEventFavicon,
+					TabID:      tabID,
+					FaviconURL: faviconURL,
+				})
+			}
+		},
+		OnLoadingStateChange: func(tabID string, isLoading, canGoBack, canGoForward bool) {
+			status := browser.NavStatusLoaded
+			if isLoading {
+				status = browser.NavStatusLoading
+			}
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.Status = status
+				tab.state.CanGoBack = canGoBack
+				tab.state.CanGoForward = canGoForward
+				if isLoading {
+					tab.state.LastError = ""
+				}
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				cb, cf := canGoBack, canGoForward
+				onEvent(browser.TabEvent{
+					Kind:         browser.TabEventStatus,
+					TabID:        tabID,
+					Status:       status,
+					CanGoBack:    &cb,
+					CanGoForward: &cf,
+				})
+			}
+		},
+		OnLoadError: func(tabID string, errorCode int, errorText, failedURL string) {
+			msg := strings.TrimSpace(errorText)
+			if msg == "" {
+				msg = fmt.Sprintf("Failed to load page (CEF error %d)", errorCode)
+			}
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.Status = browser.NavStatusError
+				tab.state.LastError = msg
+				if failedURL != "" {
+					tab.state.URL = failedURL
+				}
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:   browser.TabEventError,
+					TabID:  tabID,
+					URL:    failedURL,
+					Status: browser.NavStatusError,
+					Error:  msg,
+				})
+			}
+		},
+		OnBeforeBrowse: func(tabID, rawURL string, isMainFrame, userGesture, _ bool) bool {
+			if !isMainFrame {
+				// Subframes must still respect resource confinement (blocks MCP loopback & file://).
+				return b.OnBeforeResourceLoad(tabID, rawURL, "subframe") != nil
+			}
+			return b.OnBeforeBrowse(tabID, rawURL, userGesture) != nil
+		},
+		OnBeforeResourceLoad: func(tabID, rawURL string) bool {
+			return b.OnBeforeResourceLoad(tabID, rawURL, "") != nil
+		},
+		OnBeforePopup: func(tabID, targetURL string, disposition PopupDisposition, userGesture bool) bool {
+			dec, err := b.OnBeforePopup(tabID, targetURL, disposition, userGesture)
+			if err != nil || dec.Action == PopupActionBlock {
+				return true // cancel popup
+			}
+			switch dec.Action {
+			case PopupActionNavigate:
+				if live := b.currentLiveBridge(); live != nil {
+					_ = live.NavigateLiveTab(tabID, dec.TargetURL)
+				}
+				return true
+			case PopupActionOAuthTab:
+				if disposition == PopupDispositionNewPopup && dec.PreserveOpener {
+					// Allow native Alloy OAuth popup so window.opener.postMessage works seamlessly
+					// while sharing the parent tab's RequestContext and profile cookies.
+					return false
+				}
+				b.dispatchPopupRequest(browser.PopupRequest{
+					ParentTabID:    tabID,
+					ProfileID:      dec.ProfileID,
+					URL:            dec.TargetURL,
+					Background:     disposition == PopupDispositionNewBackgroundTab,
+					IsOAuth:        true,
+					PreserveOpener: dec.PreserveOpener,
+				})
+				return true
+			default:
+				b.dispatchPopupRequest(browser.PopupRequest{
+					ParentTabID:    tabID,
+					ProfileID:      dec.ProfileID,
+					URL:            dec.TargetURL,
+					Background:     disposition == PopupDispositionNewBackgroundTab,
+					IsOAuth:        false,
+					PreserveOpener: dec.PreserveOpener,
+				})
+				return true
+			}
+		},
+		OnRenderProcessTerminated: func(tabID string, status, errorCode int, errorText string) {
+			reason := strings.TrimSpace(errorText)
+			if reason == "" {
+				reason = fmt.Sprintf("Renderer process terminated (status=%d, code=%d)", status, errorCode)
+			}
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.state.Status = browser.NavStatusError
+				tab.state.LastError = reason
+				tab.devToolsEndpoint = ""
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:   browser.TabEventError,
+					TabID:  tabID,
+					Status: browser.NavStatusError,
+					Error:  reason,
+				})
+			}
+		},
+		OnFindResult: func(tabID string, count, activeMatch int, finalUpdate bool) {
+			res := browser.FindResult{
+				Count:       count,
+				ActiveMatch: activeMatch,
+				Final:       finalUpdate,
+			}
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.lastFindResult = res
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				r := res
+				onEvent(browser.TabEvent{
+					Kind:  browser.TabEventFind,
+					TabID: tabID,
+					Find:  &r,
+				})
+			}
+		},
+		OnJSDialog: func(tabID, originURL, dialogType, message, defaultPrompt string) {
+			d := browser.DialogState{
+				Open:          true,
+				Type:          dialogType,
+				Message:       message,
+				DefaultPrompt: defaultPrompt,
+				URL:           originURL,
+			}
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				dCopy := d
+				tab.dialog = &dCopy
+				tab.state.Dialog = &dCopy
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				dCopy := d
+				onEvent(browser.TabEvent{
+					Kind:   browser.TabEventDialog,
+					TabID:  tabID,
+					Dialog: &dCopy,
+				})
+			}
+		},
+		OnDialogClosed: func(tabID string) {
+			b.mu.Lock()
+			if tab, ok := b.tabs[tabID]; ok {
+				tab.dialog = nil
+				tab.state.Dialog = nil
+			}
+			onEvent := b.cfg.OnTabEvent
+			b.mu.Unlock()
+			if onEvent != nil {
+				onEvent(browser.TabEvent{
+					Kind:   browser.TabEventDialog,
+					TabID:  tabID,
+					Dialog: nil,
+				})
+			}
+		},
+	}
+}
+
+func (b *Backend) dispatchPopupRequest(req browser.PopupRequest) {
+	b.mu.RLock()
+	cb := b.cfg.OnPopupRequested
+	b.mu.RUnlock()
+	if cb != nil {
+		go cb(req)
+	}
+}
+
+type devToolsTarget struct {
+	ID                   string `json:"id"`
+	Type                 string `json:"type"`
+	Title                string `json:"title"`
+	URL                  string `json:"url"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+}
+
+func (b *Backend) discoverDevToolsEndpoint(ctx context.Context, port int, tabID, tabURL, tabTitle string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	listURL := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, listURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := b.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("DevTools /json/list returned HTTP %d", resp.StatusCode)
+	}
+	var targets []devToolsTarget
+	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil {
+		return "", err
+	}
+
+	// Collect endpoints already assigned to other tabs so multiple tabs at the
+	// same URL don't alias onto the same WebSocket target.
+	assigned := make(map[string]bool)
+	b.mu.RLock()
+	for id, t := range b.tabs {
+		if id != tabID && t.devToolsEndpoint != "" {
+			assigned[t.devToolsEndpoint] = true
+		}
+	}
+	b.mu.RUnlock()
+
+	var candidates []devToolsTarget
+	for _, tgt := range targets {
+		if tgt.Type != "page" || tgt.WebSocketDebuggerURL == "" {
+			continue
+		}
+		if !isLoopbackWSURL(tgt.WebSocketDebuggerURL) {
+			continue
+		}
+		if assigned[tgt.WebSocketDebuggerURL] {
+			continue
+		}
+		candidates = append(candidates, tgt)
+	}
+
+	for _, tgt := range candidates {
+		if tabURL != "" && tgt.URL == tabURL {
+			return tgt.WebSocketDebuggerURL, nil
+		}
+	}
+	for _, tgt := range candidates {
+		if tabTitle != "" && tgt.Title == tabTitle {
+			return tgt.WebSocketDebuggerURL, nil
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0].WebSocketDebuggerURL, nil
+	}
+	return "", nil
+}
+
+func isLoopbackWSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "ws" && u.Scheme != "wss" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+func pickLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("pick loopback remote debugging port: %w", err)
+	}
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	_ = ln.Close()
+	if !ok || addr.Port <= 0 {
+		return 0, fmt.Errorf("failed to resolve ephemeral TCP port")
+	}
+	return addr.Port, nil
 }
 
 func (b *Backend) recordLoadError(err error) {

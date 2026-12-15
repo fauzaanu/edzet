@@ -134,7 +134,7 @@ uintptr_t edzet_cef_load_runtime(const char *framework_path,
     }
 
     dlerror(); // Clear any prior dlerror state.
-    void *dl = dlopen(framework_path, RTLD_LAZY | RTLD_LOCAL);
+    void *dl = dlopen(framework_path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
     if (dl == NULL) {
         const char *dlerr = dlerror();
         if (err_buf != NULL && err_buf_len > 0) {
@@ -185,7 +185,7 @@ uintptr_t edzet_cef_load_runtime(const char *framework_path,
     }
 
     if (has_load_symbol != NULL) {
-        *has_load_symbol = loadFn != NULL ? 1 : 0;
+        *has_load_symbol = (loadFn != NULL || initSym != NULL) ? 1 : 0;
     }
     if (has_pump_symbol != NULL) {
         *has_pump_symbol = pumpFn != NULL ? 1 : 0;
@@ -206,6 +206,56 @@ int edzet_cef_is_initialized(void) {
 
 void edzet_cef_set_shutting_down(int shutting_down) {
     atomic_store(&g_shutting_down, shutting_down ? 1 : 0);
+}
+
+int edzet_cef_is_shutting_down(void) {
+    return atomic_load(&g_shutting_down);
+}
+
+void *edzet_cef_runtime_dl_handle(uintptr_t handle) {
+    if (handle == 0) {
+        return NULL;
+    }
+    edzet_cef_runtime_t *rt = (edzet_cef_runtime_t *)handle;
+    return rt->dl_handle;
+}
+
+int edzet_cef_probe_core_symbols(uintptr_t handle, char *missing_buf, size_t missing_buf_len) {
+    if (missing_buf != NULL && missing_buf_len > 0) {
+        missing_buf[0] = '\0';
+    }
+    void *dl = edzet_cef_runtime_dl_handle(handle);
+    if (dl == NULL) {
+        if (missing_buf != NULL && missing_buf_len > 0) {
+            snprintf(missing_buf, missing_buf_len, "null dl handle");
+        }
+        return -1;
+    }
+    static const char *const kRequired[] = {
+        "cef_api_hash",
+        "cef_initialize",
+        "cef_shutdown",
+        "cef_do_message_loop_work",
+        "cef_browser_host_create_browser",
+        "cef_request_context_create_context",
+        "cef_string_utf8_to_utf16",
+        "cef_string_utf16_to_utf8",
+        "cef_string_utf16_clear",
+        "cef_string_utf8_clear",
+        "cef_string_userfree_utf16_free",
+        "cef_string_list_size",
+        "cef_string_list_value",
+    };
+    size_t count = sizeof(kRequired) / sizeof(kRequired[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (dlsym(dl, kRequired[i]) == NULL) {
+            if (missing_buf != NULL && missing_buf_len > 0) {
+                snprintf(missing_buf, missing_buf_len, "%s", kRequired[i]);
+            }
+            return -1;
+        }
+    }
+    return 0;
 }
 
 void edzet_cef_unload_runtime(uintptr_t handle) {

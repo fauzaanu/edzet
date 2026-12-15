@@ -302,6 +302,12 @@ func runDesktop() error {
 		CDP: browser.NewCDPBridge(func(tabID string) (string, error) {
 			return cefBackend.DevToolsEndpoint(context.Background(), tabID)
 		}),
+		ParentWindowHandleProvider: func() uintptr {
+			if window == nil {
+				return 0
+			}
+			return uintptr(window.NativeWindow())
+		},
 		OnChanged: func(event browser.ChangedEvent) {
 			if desktopApp != nil {
 				desktopApp.Event.Emit(browser.ChangedEventName, event)
@@ -314,6 +320,16 @@ func runDesktop() error {
 			if desktopApp != nil {
 				desktopApp.Event.Emit(browser.EngineProgressEventName, progress)
 				desktopApp.Event.Emit(desktop.BrowserProgressEvent, desktop.MapBrowserEngineProgress(progress))
+			}
+		},
+		OnFindResult: func(tabID string, result browser.FindResult) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(desktop.BrowserFindResultEvent, desktop.BrowserFindResult{
+					TabID:              tabID,
+					ActiveMatchOrdinal: result.ActiveMatch,
+					Matches:            result.Count,
+					FinalUpdate:        result.Final,
+				})
 			}
 		},
 	}); bmErr != nil {
