@@ -97,10 +97,10 @@ func (w *Workspace) EditPresentationWithUpgrade(ctx context.Context, id string, 
 	}
 	var revisionID string
 	if wasV1 && (upgradeToV2 || deck.Settings.Design >= 2) {
-		rev, snapErr := w.CreateSnapshot(ctx, model.SnapshotRequest{
-			VersionedID: model.VersionedID{ID: document.ID, Version: document.Version},
-			Label:       presentationUpgradeLabel,
-			Source:      model.RevisionUser,
+		rev, snapErr := w.createSnapshotWithMeta(ctx, document.ID, document.Version, model.RevisionMeta{
+			Label:  presentationUpgradeLabel,
+			Source: actorSourceOrUser(ctx),
+			Kind:   model.RevisionKindUpgrade,
 		})
 		if snapErr != nil {
 			return model.Document{}, presentations.Deck{}, "", snapErr

@@ -58,8 +58,11 @@ type InlineTarget struct {
 }
 
 type inlineReviewTarget struct {
-	target InlineTarget
-	action string
+	target  InlineTarget
+	action  string
+	harness string
+	model   string
+	summary string
 }
 
 type InlineSelection struct {
@@ -139,6 +142,9 @@ func (a *AI) SetSkills(list func() []ai.SkillSummary) { a.skills = list }
 func (a *AI) SetSkillReader(read func(name string) (string, error)) { a.readSkill = read }
 
 func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
+	if workspace != nil && runner != nil {
+		runner.OnTerminal(workspace.FinishAIRun)
+	}
 	return &AI{workspace: workspace, runner: runner}
 }
 
@@ -358,6 +364,7 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
+		PromptSummary: summarizePrompt(task),
 		ReadOnly: role == "research" || role == "review", Prompt: ai.SubagentPrompt(writing, scope, role, task)}
 	if role == "image" {
 		if folderErr != nil {
@@ -433,6 +440,7 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	writing.Delegation, writing.SubagentResults = turn.delegation, turn.results
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
 		SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
+		PromptSummary: summarizePrompt(request.Message),
 		Prompt: ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	a.useVault(ctx, &run)
 	return run, nil
@@ -573,8 +581,10 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		selection := *target.Selection
 		target.Selection = &selection
 	}
+	inlineSummary := summarizePrompt(cmp.Or(request.ActionLabel, request.Instruction, request.Action))
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, ReadOnly: true,
-		ReviewTarget: inlineReviewTarget{target: target, action: request.Action}}
+		PromptSummary: inlineSummary,
+		ReviewTarget:  inlineReviewTarget{target: target, action: request.Action, harness: request.Harness, model: request.Model, summary: inlineSummary}}
 	if request.Action == "design_html" {
 		writingContext, err := a.writingContext(ctx, scope, nil)
 		if err != nil {
@@ -655,10 +665,11 @@ func (a *AI) ApplyInlineAction(ctx context.Context, request ApplyInlineRequest) 
 		}
 		request.Text = css
 	}
-	return a.workspace.applyInline(ctx, reviewed.target, request.Text, request.ReplaceBody, design)
+	return a.workspace.applyInline(ctx, reviewed, request.RunID, request.Text, request.ReplaceBody, design)
 }
 
-func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accepted string, replaceBody, design bool) (model.Document, error) {
+func (w *Workspace) applyInline(ctx context.Context, reviewed inlineReviewTarget, runID, accepted string, replaceBody, design bool) (model.Document, error) {
+	target := reviewed.target
 	var result model.Document
 	if !utf8.ValidString(accepted) || len(accepted) > 2<<20 {
 		return result, invalid("invalid replacement text")
@@ -668,7 +679,21 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		if err != nil {
 			return err
 		}
-		snapshot, err := tx.CreateSnapshot(ctx, doc.ID, target.Version, "Before inline AI edit", model.RevisionAI)
+		var tools []string
+		if reviewed.action != "" {
+			tools = []string{"inline:" + reviewed.action}
+		}
+		beforeSnap, err := tx.CreateSnapshotWithMeta(ctx, doc.ID, target.Version, model.RevisionMeta{
+			Label:     "Before inline AI edit",
+			Source:    model.RevisionAI,
+			Kind:      model.RevisionKindAIBefore,
+			RunID:     runID,
+			Harness:   reviewed.harness,
+			Model:     reviewed.model,
+			Summary:   reviewed.summary,
+			Tools:     tools,
+			CreatedAt: w.nowTimestamp(),
+		})
 		if err != nil {
 			return err
 		}
@@ -686,8 +711,23 @@ func (w *Workspace) applyInline(ctx context.Context, target InlineTarget, accept
 		if err != nil {
 			return err
 		}
+		afterSnap, err := tx.CreateSnapshotWithMeta(ctx, result.ID, result.Version, model.RevisionMeta{
+			Label:     "Inline AI edit",
+			Source:    model.RevisionAI,
+			Kind:      model.RevisionKindAIAfter,
+			RunID:     runID,
+			Harness:   reviewed.harness,
+			Model:     reviewed.model,
+			Summary:   reviewed.summary,
+			Tools:     tools,
+			CreatedAt: w.nowTimestamp(),
+		})
+		if err != nil {
+			return err
+		}
 		event.document(result)
-		event.entity(snapshot.ID, 0)
+		event.entity(beforeSnap.ID, 0)
+		event.entity(afterSnap.ID, 0)
 		return nil
 	})
 	return result, err

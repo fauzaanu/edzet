@@ -64,7 +64,11 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 		if revision.DocumentID != request.ID {
 			return failure(model.ErrValidation, "revision belongs to a different document")
 		}
-		before, err := scoped.CreateSnapshot(ctx, request.ID, request.Version, "Before restore", model.RevisionRestore)
+		before, err := scoped.CreateSnapshotWithMeta(ctx, request.ID, request.Version, model.RevisionMeta{
+			Label:  "Before restore",
+			Source: model.RevisionRestore,
+			Kind:   model.RevisionKindRestoreBefore,
+		})
 		if err != nil {
 			return err
 		}
@@ -92,7 +96,11 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 		if err != nil {
 			return err
 		}
-		after, err := scoped.CreateSnapshot(ctx, result.ID, result.Version, "Restored revision", model.RevisionRestore)
+		after, err := scoped.CreateSnapshotWithMeta(ctx, result.ID, result.Version, model.RevisionMeta{
+			Label:  "Restored revision",
+			Source: model.RevisionRestore,
+			Kind:   model.RevisionKindRestoreAfter,
+		})
 		revisionIDs[1] = after.ID
 		return err
 	})

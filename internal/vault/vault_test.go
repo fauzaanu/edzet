@@ -216,8 +216,9 @@ func TestExternalResyncAndSwitching(t *testing.T) {
 	if reopened.Workspace.ID != id || !reflect.DeepEqual(require[[]string](t)(w.ListRecentFolders(ctx)), []string{root, other.Path}) {
 		t.Fatal("reopening lost workspace identity or recent paths")
 	}
-	if len(require[[]model.Revision](t)(w.ListRevisions(ctx, doc.ID))) != 1 || len(*events) < 7 {
-		t.Fatal("sidecar revision or change events were lost")
+	revisions := require[[]model.Revision](t)(w.ListRevisions(ctx, doc.ID))
+	if len(revisions) != 2 || revisions[0].Kind != model.RevisionKindExternalBefore || revisions[1].Label != "before move" || len(*events) < 7 {
+		t.Fatalf("sidecar revisions or change events were lost: %+v (events=%d)", revisions, len(*events))
 	}
 	check(t, os.Remove(filepath.Join(root, "Renamed Folder", "Renamed.fuse")))
 	require[model.WorkspaceChangedEvent](t)(w.RefreshVault(ctx))

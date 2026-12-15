@@ -60,10 +60,14 @@ type Workspace struct {
 	vaultSyncs int
 	// index is the read-only vault index plugins query. See index.go.
 	index VaultIndex
+	// history tracks automatic edit-history checkpoints across turns and edits.
+	history *historyState
+	// rollbacks holds in-memory checkpoint cleanups for an in-flight batch tx.
+	rollbacks *[]func()
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
-	return &Workspace{store: s, events: events}
+	return &Workspace{store: s, events: events, history: newHistoryState()}
 }
 
 func change(operation string) changeSet {

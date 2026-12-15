@@ -96,7 +96,7 @@ test('merged version maps keep the highest version of each entity', () => {
 const ids = {}
 for (const [file, names] of Object.entries({
   workspaceservice: ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
-  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisions'],
+  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
 })) {
   const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
@@ -115,7 +115,7 @@ const reply = {
   ListDocuments: (_project, folder) => backend.documents.filter(item => (item.folderId ?? null) === folder),
   ListProjectDocuments: () => backend.documents,
   GetDocument: id => structuredClone(backend.documents.find(item => item.id === id)),
-  ListRevisions: () => [],
+  ListRevisionSummaries: () => [],
   ListTemplates: () => [],
 }
 // A held call answers only once released, so a test can overlap refreshes.
@@ -309,7 +309,7 @@ test('a superseded refresh hands its documents and versions to the one replacing
   assert.equal(await second, true)
   assert.equal(editor.draft.document.body, 'superseded but kept')
   assert.equal(count('ListDocuments'), 2, 'the replacement reloads the same folder')
-  assert.equal(count('ListRevisions'), 1)
+  assert.equal(count('ListRevisionSummaries'), 1)
 })
 
 test('events covered by a full refresh still reload a newer open document', async () => {

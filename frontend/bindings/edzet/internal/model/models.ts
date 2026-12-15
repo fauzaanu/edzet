@@ -15,6 +15,20 @@ export interface Backlink {
 }
 
 /**
+ * CellDiffItem describes one changed cell in a spreadsheet comparison.
+ */
+export interface CellDiffItem {
+    "cellRef": string;
+    "before": string;
+    "after": string;
+
+    /**
+     * value, formula, cleared
+     */
+    "kind": string;
+}
+
+/**
  * Command carries one typed mutation payload. Version is the expected version
  * for update operations whose payload has no version of its own. Delete and
  * duplicate operations name their row in Target.
@@ -34,6 +48,34 @@ export interface Command {
     "template"?: Template | null;
     "applyTemplate"?: TemplateApplication | null;
     "settings"?: SettingUpdate[] | null;
+}
+
+/**
+ * DeckDiff holds a structured presentation comparison.
+ */
+export interface DeckDiff {
+    "themeChanged": boolean;
+    "fromTheme"?: string;
+    "toTheme"?: string;
+    "fromSlideCount": number;
+    "toSlideCount": number;
+    "addedCount": number;
+    "removedCount": number;
+    "modifiedCount": number;
+    "reorderedCount": number;
+    "unchangedCount": number;
+    "slides": SlideDiffItem[] | null;
+}
+
+/**
+ * DeckPreview summarizes a presentation revision's theme and slides.
+ */
+export interface DeckPreview {
+    "design": number;
+    "themeName"?: string;
+    "size"?: string;
+    "slideCount": number;
+    "slides": SlidePreviewItem[] | null;
 }
 
 export interface Document {
@@ -66,6 +108,16 @@ export interface Document {
     "preset"?: string;
     "styleId": string | null;
     "position": number;
+}
+
+/**
+ * DocumentDiff holds Markdown document bodies and line-level diff stats.
+ */
+export interface DocumentDiff {
+    "fromBody": string;
+    "toBody": string;
+    "addedLines": number;
+    "removedLines": number;
 }
 
 export enum DocumentDirection {
@@ -417,8 +469,71 @@ export interface Revision {
     "version": number;
     "label": string;
     "source": RevisionSource;
+    "kind": RevisionKind;
+    "runId"?: string;
+    "threadId"?: string;
+    "parentRunId"?: string;
+    "harness"?: string;
+    "model"?: string;
+    "summary"?: string;
+    "tools"?: string[] | null;
+    "contentHash"?: string;
+    "byteSize"?: number;
     "snapshot": DocumentSnapshot;
     "createdAt": string;
+}
+
+/**
+ * RevisionDiff is a mode-aware comparison between two revisions (or between
+ * a revision and the live document when ToRevisionID is empty).
+ */
+export interface RevisionDiff {
+    "documentId": string;
+    "kind": DocumentKind;
+    "fromRevisionId": string;
+    "toRevisionId"?: string;
+    "titleChanged": boolean;
+    "fromTitle": string;
+    "toTitle": string;
+    "directionChanged": boolean;
+    "layoutChanged": boolean;
+    "cssChanged": boolean;
+    "doc"?: DocumentDiff | null;
+    "slides"?: DeckDiff | null;
+    "spreadsheet"?: SpreadsheetDiff | null;
+}
+
+export enum RevisionKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    RevisionKindManual = "manual",
+    RevisionKindAutoHuman = "auto_human",
+    RevisionKindAIBefore = "ai_before",
+    RevisionKindAIAfter = "ai_after",
+    RevisionKindMCPBefore = "mcp_before",
+    RevisionKindRestoreBefore = "restore_before",
+    RevisionKindRestoreAfter = "restore_after",
+    RevisionKindUpgrade = "upgrade",
+    RevisionKindExternalBefore = "external_before",
+};
+
+/**
+ * RevisionPreview is a bounded, mode-aware preview of a saved revision.
+ * Spreadsheets are capped so large workbooks are never shipped raw to the UI.
+ */
+export interface RevisionPreview {
+    "revision": RevisionSummary;
+    "kind": DocumentKind;
+    "title": string;
+    "direction"?: DocumentDirection;
+    "body"?: string;
+    "layout"?: { [_ in string]?: any } | null;
+    "htmlCss"?: string | null;
+    "deck"?: DeckPreview | null;
+    "workbook"?: WorkbookPreview | null;
 }
 
 export enum RevisionSource {
@@ -432,6 +547,28 @@ export enum RevisionSource {
     RevisionMCP = "mcp",
     RevisionRestore = "restore",
 };
+
+/**
+ * RevisionSummary carries a revision's metadata without its snapshot payload.
+ */
+export interface RevisionSummary {
+    "id": string;
+    "documentId": string;
+    "version": number;
+    "label": string;
+    "source": RevisionSource;
+    "kind": RevisionKind;
+    "runId"?: string;
+    "threadId"?: string;
+    "parentRunId"?: string;
+    "harness"?: string;
+    "model"?: string;
+    "summary"?: string;
+    "tools"?: string[] | null;
+    "contentHash"?: string;
+    "byteSize"?: number;
+    "createdAt": string;
+}
 
 /**
  * SearchFilter narrows a full-text document search with the vault index.
@@ -505,10 +642,81 @@ export interface SettingUpdate {
     "version": number;
 }
 
+/**
+ * SheetDiffItem holds cell-level diffs for one sheet (capped per sheet).
+ */
+export interface SheetDiffItem {
+    "name": string;
+    "previousName"?: string;
+
+    /**
+     * added, removed, renamed, modified, unchanged
+     */
+    "status": string;
+    "changedCells": number;
+    "truncated"?: boolean;
+    "cells": CellDiffItem[] | null;
+}
+
+/**
+ * SheetPreviewItem holds bounded preview rows (at most 80 rows x 26 cols) for one sheet.
+ */
+export interface SheetPreviewItem {
+    "name": string;
+    "rtl"?: boolean;
+    "rowCount": number;
+    "colCount": number;
+    "previewRows": (string[] | null)[] | null;
+    "truncated"?: boolean;
+}
+
+/**
+ * SheetRename maps a sheet's prior name to its new name.
+ */
+export interface SheetRename {
+    "from": string;
+    "to": string;
+}
+
 export interface SiblingOrder {
     "projectId": string;
     "parentId": string | null;
     "items": VersionedID[] | null;
+}
+
+/**
+ * SlideDiffItem describes how one slide changed between two deck states.
+ */
+export interface SlideDiffItem {
+    /**
+     * added, removed, modified, reordered, unchanged
+     */
+    "status": string;
+    "slideId"?: string;
+    "fromIndex": number;
+    "toIndex": number;
+    "title": string;
+    "fromLayout"?: string;
+    "toLayout"?: string;
+    "fromText"?: string;
+    "toText"?: string;
+    "notesChanged"?: boolean;
+    "fromNotes"?: string;
+    "toNotes"?: string;
+}
+
+/**
+ * SlidePreviewItem summarizes one slide in a presentation revision preview.
+ */
+export interface SlidePreviewItem {
+    "index": number;
+    "id": string;
+    "layout": string;
+    "title": string;
+    "text": string;
+    "notes"?: string;
+    "hidden"?: boolean;
+    "section"?: string;
 }
 
 export interface SnapshotRequest {
@@ -516,6 +724,17 @@ export interface SnapshotRequest {
     "version": number;
     "label": string;
     "source": RevisionSource;
+}
+
+/**
+ * SpreadsheetDiff holds a structured workbook comparison with bounded cell diffs.
+ */
+export interface SpreadsheetDiff {
+    "sheetsAdded": string[] | null;
+    "sheetsRemoved": string[] | null;
+    "sheetsRenamed": SheetRename[] | null;
+    "totalChangedCells": number;
+    "sheets": SheetDiffItem[] | null;
 }
 
 export interface StoryOutline {
@@ -650,6 +869,14 @@ export interface WikiLink {
     "line": number;
     "offset": number;
     "resolvedId"?: string;
+}
+
+/**
+ * WorkbookPreview is a bounded preview of a spreadsheet revision.
+ */
+export interface WorkbookPreview {
+    "sheetCount": number;
+    "sheets": SheetPreviewItem[] | null;
 }
 
 export interface Workspace {

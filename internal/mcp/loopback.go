@@ -13,6 +13,7 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/dhivehi"
+	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -169,8 +170,27 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
 	cat := l.runCatalog(readOnly, files)
+	var trackedRunID string
 	if options, ok := ai.GrantOptionsFromContext(ctx); ok {
 		cat = cat.forRun(options)
+		if !readOnly && options.RunID != "" && l.workspace != nil {
+			kind := "chat"
+			if options.Depth > 0 {
+				kind = "subagent"
+			}
+			l.workspace.BeginAIRun(model.MutationActor{
+				Source:         model.RevisionAI,
+				Kind:           kind,
+				RunID:          options.RunID,
+				ThreadID:       options.ThreadID,
+				ParentThreadID: options.ParentThreadID,
+				ParentRunID:    options.ParentRunID,
+				Harness:        options.Harness,
+				Model:          options.Model,
+				Prompt:         options.PromptSummary,
+			}, options.ProjectID, options.DocumentID)
+			trackedRunID = options.RunID
+		}
 	}
 	redact := ai.TextRedactor(l.Token, token)
 	var observe func(*sdk.Server)
@@ -186,6 +206,9 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 		l.mu.Lock()
 		delete(l.runs, token)
 		l.mu.Unlock()
+		if trackedRunID != "" && l.workspace != nil {
+			l.workspace.UnregisterActiveRun(trackedRunID)
+		}
 	}
 }
 

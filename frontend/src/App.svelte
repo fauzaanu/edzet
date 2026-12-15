@@ -863,7 +863,7 @@
                             layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
-                            oninput={body => editor.editDocument({ body })} onsetup={openSetup} />
+                            oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
                         </fieldset>
                       </article>
                       {#if editor.pagesView && !hostView && !replacing}

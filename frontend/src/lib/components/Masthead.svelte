@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
-  import { t, uiLanguage } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, RotateCcw } from '@lucide/svelte'
+  import { t } from '../i18n.svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { editor } from '../stores/editor.svelte'
+  import { historyPreview } from '../stores/historyPreview.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
@@ -12,8 +13,7 @@
   import { printDocument } from '../api/exports'
   import { exportDocumentUnified } from '../export/pipeline'
   import { resolvePluginIcon } from '../plugins/icons'
-  import { ExportFormat, type Revision } from '../api/workspace'
-  import { writing } from '../api/writing'
+  import { ExportFormat } from '../api/workspace'
   import { hooks } from '../plugins/core.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
@@ -93,60 +93,49 @@
   let noticeTimer: ReturnType<typeof setTimeout>
   // The version preview and its diff load on first use.
   const snapshotPreview = lazy(() => import('./SnapshotPreview.svelte'))
-  let previewRevision = $state<Revision | null>(null)
-  let previewLoading = $state(false)
   let previewBusy = $state(false)
   let previewError = $state('')
-  let previewRequest = 0
-  const previewTitle = $derived(previewRevision
-    ? previewRevision.label || t('version') + ' ' + previewRevision.version
-    : t('snapshot'))
+  let previewReady = $state(false)
+  const previewTarget = $derived(historyPreview.target)
+  const previewTitle = $derived(previewTarget?.title || t('snapshot'))
+  const restoreLabel = $derived(previewTarget?.turn ? 'Revert to before this turn' : 'Restore this version')
   onDestroy(() => clearTimeout(noticeTimer))
 
   $effect(() => {
     const id = studio.document?.id
-    if (previewRevision && previewRevision.documentId !== id) {
-      previewRequest++
-      previewRevision = null
-      previewLoading = false
+    if (previewTarget && previewTarget.documentId !== id) {
+      historyPreview.close()
       previewError = ''
+      previewReady = false
     }
   })
 
-  async function openRevision(item: Revision) {
-    const request = ++previewRequest
-    previewRevision = item
-    previewLoading = true
-    previewError = ''
-    void snapshotPreview.load().catch(cause => { if (request === previewRequest) previewError = errorMessage(cause) })
-    try {
-      const full = await writing.GetRevision(item.id)
-      if (request === previewRequest && studio.document?.id === full.documentId) {
-        previewRevision = full
-      }
-    } catch (cause) {
-      if (request === previewRequest) previewError = errorMessage(cause)
-    } finally {
-      if (request === previewRequest) previewLoading = false
+  $effect(() => {
+    if (!previewTarget) {
+      previewError = ''
+      previewReady = false
+      return
     }
-  }
+    previewError = ''
+    previewReady = false
+    void snapshotPreview.load().catch(cause => { previewError = errorMessage(cause) })
+  })
 
   function closePreview() {
     if (previewBusy) return
-    previewRequest++
-    previewRevision = null
-    previewLoading = false
+    historyPreview.close()
     previewError = ''
+    previewReady = false
   }
 
   async function restorePreview() {
-    const target = previewRevision
-    if (!target || previewBusy || previewLoading || editor.locked || studio.switching) return
+    const target = previewTarget
+    if (!target || previewBusy || !previewReady || editor.locked || studio.switching) return
     previewBusy = true
     previewError = ''
     try {
-      if (await editor.restore(target.id)) {
-        previewRevision = null
+      if (await editor.restore(target.fromRevisionId)) {
+        historyPreview.close()
         report(t('revisionRestored'))
       } else {
         previewError = editor.error || t('resolveFirst')
@@ -330,6 +319,16 @@
     {#if active}
       <span class="masthead-sep" aria-hidden="true"></span>
       <div class="masthead-group">
+        <button type="button" class="icon ghost" aria-label="Undo" title="Undo (⌘Z)"
+          disabled={studio.switching || editor.locked || !editor.canUndo}
+          onpointerdown={event => event.preventDefault()} onclick={() => editor.undo()}>
+          <Undo2 size={15} strokeWidth={1.75} />
+        </button>
+        <button type="button" class="icon ghost" aria-label="Redo" title="Redo (⇧⌘Z)"
+          disabled={studio.switching || editor.locked || !editor.canRedo}
+          onpointerdown={event => event.preventDefault()} onclick={() => editor.redo()}>
+          <Redo2 size={15} strokeWidth={1.75} />
+        </button>
         <button type="button" class="ghost labelled" aria-label="Page setup" title="Page and styles" aria-haspopup="dialog"
           disabled={studio.switching || editor.locked} onclick={() => { editor.pageSetup = 'page' }}>
           <FileCog size={15} strokeWidth={1.75} /><span class="action-label">Page</span>
@@ -351,11 +350,11 @@
     {/if}
     <span class="masthead-sep" aria-hidden="true"></span>
     <div class="masthead-group">
-      {#if documentShown}
+      {#if titleShown}
         {#key studio.document?.id}
-          <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="21rem">
+          <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="23.5rem">
             {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
-            {#snippet children(close)}<HistoryOptions onpreview={item => { close(); void openRevision(item) }} />{/snippet}
+            {#snippet children(close)}<HistoryOptions onclose={close} />{/snippet}
           </Popover>
         {/key}
       {/if}
@@ -373,13 +372,21 @@
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
 
-{#if previewRevision}
-  <Modal title={previewTitle} onclose={closePreview} footer={previewFooter}>
-    <p class="revision-meta">
-      {t('version')} {previewRevision.version} · {new Date(previewRevision.createdAt).toLocaleString(uiLanguage)} · {previewRevision.source}
-    </p>
-    {#if !previewLoading && snapshotPreview.component}
-      <snapshotPreview.component snapshot={previewRevision.snapshot} />
+{#if previewTarget}
+  <Modal title={previewTitle} size="wide" onclose={closePreview} footer={previewFooter}>
+    {#if snapshotPreview.component}
+      {#key previewTarget.fromRevisionId + ':' + previewTarget.toRevisionId}
+        <snapshotPreview.component
+          documentId={previewTarget.documentId}
+          fromRevisionId={previewTarget.fromRevisionId}
+          toRevisionId={previewTarget.toRevisionId}
+          initialTab={previewTarget.initialTab}
+          revision={previewTarget.revision}
+          turn={previewTarget.turn}
+          onready={ready => { previewReady = ready }}
+          onerror={message => { previewError = message }}
+        />
+      {/key}
     {:else if !previewError}
       <p role="status">{t('loadingHistory')}</p>
     {/if}
@@ -389,14 +396,13 @@
 
 {#snippet previewFooter()}
   <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
-  <button class="primary" type="button" disabled={previewBusy || previewLoading || !snapshotPreview.component || editor.locked || studio.switching}
+  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || editor.locked || studio.switching}
     onclick={() => void restorePreview()}>
-    <RotateCcw size={14} strokeWidth={1.75} /> {t('restore')}
+    <RotateCcw size={14} strokeWidth={1.75} /> {restoreLabel}
   </button>
 {/snippet}
 
 <style>
-  .revision-meta { color: var(--muted); font-size: .8125rem; }
   .plugin-button { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
   .plugin-button :global(svg) { flex: none; }
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

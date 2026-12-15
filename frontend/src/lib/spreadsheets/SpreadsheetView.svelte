@@ -90,6 +90,7 @@
       if (!doc.workbook) throw new Error('The spreadsheet has no workbook')
       ctl.load(doc.workbook)
       version = doc.version
+      editor.syncExternalVersion(documentId, doc.version)
       loaded = true
       loadError = ''
       await tick()
@@ -121,6 +122,7 @@
           const snapshot = structuredClone(ctl.wb)
           const saved = await saveWorkbook(documentId, version, snapshot)
           version = saved.version
+          editor.syncExternalVersion(documentId, saved.version)
         }
         saveError = ''
         return true
@@ -153,6 +155,7 @@
       if (!doc.workbook) return
       ctl.replace(doc.workbook)
       version = doc.version
+      editor.syncExternalVersion(documentId, doc.version)
       dirty = false
       conflict = false
       saveError = ''
