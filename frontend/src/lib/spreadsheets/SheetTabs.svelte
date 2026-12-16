@@ -148,12 +148,9 @@
   }
   .tab[aria-selected="true"] { background: var(--paper); border-block-end-color: var(--accent-solid); color: var(--ink); box-shadow: var(--raise-1); font-weight: 600; }
   .tab :global(svg) { color: var(--muted); }
-  /* AI presence on the touched tab: a soft emerald sweep for reads, a gradient rim for writes. */
-  .tab.ai-glow { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), 0 0 14px color-mix(in srgb, var(--ai-halo) 30%, transparent); }
-  .tab.ai-glow[data-ai='read'] { animation: tab-read 1.4s ease-in-out infinite alternate; }
+  /* Keep the label steady while the grid signals activity. */
+  .tab.ai-glow { transition: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), 0 0 14px color-mix(in srgb, var(--ai-halo) 30%, transparent); }
   .tab.ai-glow[data-ai='write'] { box-shadow: 0 0 0 2px var(--ai-green), 0 0 16px color-mix(in srgb, var(--ai-teal) 55%, transparent); }
-  @keyframes tab-read { to { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 60%, transparent), 0 0 20px color-mix(in srgb, var(--ai-halo) 42%, transparent); } }
-  @media (prefers-reduced-motion: reduce) { .tab.ai-glow { animation: none; } }
   @media print { .tab.ai-glow { box-shadow: none; } }
   .tab bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab:hover:not([aria-selected="true"]) { background: var(--pill); color: var(--ink); }

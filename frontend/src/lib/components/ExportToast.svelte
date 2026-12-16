@@ -8,6 +8,7 @@
   } = $props()
 
   let toast: HTMLDivElement
+  let visibilityState = $state<DocumentVisibilityState>()
   let hovering = $state(false)
   let focused = $state(false)
   let busy = $state(false)
@@ -19,7 +20,7 @@
   const revealTitle = $derived(t(platform === 'darwin' ? 'showInFinder' : platform === 'windows' ? 'showInExplorer' : 'showInFiles'))
 
   $effect(() => {
-    if (hovering || focused || busy) return
+    if (visibilityState !== 'visible' || hovering || focused || busy) return
     const started = performance.now()
     const timer = setTimeout(onclose, remaining)
     return () => {
@@ -52,6 +53,7 @@
   }
 </script>
 
+<svelte:document bind:visibilityState />
 <svelte:window onkeydown={shortcuts} />
 
 <div class="toast" bind:this={toast} role="group" aria-label={t('export')}
@@ -98,6 +100,14 @@
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
     font-size: var(--fs-13);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .toast { animation: toast-in 160ms var(--ease); }
+    .actions button :global(svg) { transition: transform 120ms var(--ease); }
+    .actions button:active:not(:focus-visible, [aria-disabled="true"]) :global(svg) { transform: scale(.92); }
+  }
+  @keyframes toast-in {
+    from { opacity: 0; translate: 0 4px; }
   }
   .summary { display: flex; align-items: center; gap: 10px; min-inline-size: 0; font-weight: 500; }
   .summary p { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

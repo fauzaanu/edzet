@@ -399,7 +399,7 @@
         title={isFormula(barValue) ? 'Formula' : 'Cell input'} />
     </div>
 
-    <div class="body" class:ai-glow={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
+    <div class="body" class:ai-frame={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
       {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
       <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
       {#if charts.length && showCharts}
@@ -513,35 +513,13 @@
   .formula { flex: 1; min-inline-size: 0; }
   .body { position: relative; flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
 
-  /* AI presence on the grid: a calm emerald halo while a run holds the
-     workbook, a soft sweep for reads and a gradient rim for writes. Never printed. */
-  .body.ai-glow::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 3;
-    pointer-events: none;
+  .body.ai-frame::after { z-index: 3; }
+  .body.ai-frame[data-ai='work']::after {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 28%, transparent), inset 0 0 24px color-mix(in srgb, var(--ai-halo) 12%, transparent);
-    transition: box-shadow 240ms var(--ease);
   }
-  .body.ai-glow[data-ai='read']::after {
+  .body.ai-frame[data-ai='read']::after {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), inset 0 0 36px color-mix(in srgb, var(--ai-halo) 22%, transparent);
-    animation: grid-read 1.4s ease-in-out infinite alternate;
   }
-  .body.ai-glow[data-ai='write']::after {
-    padding: 2px;
-    background: var(--ai-rim) 0 0 / 300% 300%;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    box-shadow: none;
-    animation: grid-rim 2.2s linear infinite;
-  }
-  @keyframes grid-read { to { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 60%, transparent), inset 0 0 48px color-mix(in srgb, var(--ai-halo) 30%, transparent); } }
-  @keyframes grid-rim { to { background-position: 300% 50%; } }
-  @media (prefers-reduced-motion: reduce) { .body.ai-glow::after { animation: none; transition: none; } }
-  @media print { .body.ai-glow::after { display: none; } }
   .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
   .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }

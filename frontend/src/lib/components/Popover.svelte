@@ -19,9 +19,11 @@
   let anchor: HTMLButtonElement
   let surface = $state<HTMLDivElement>()
   let open = $state(false)
+  let pointerOpen = $state(false)
 
-  export function openPopover() {
+  export function openPopover(fromPointer = false) {
     if (disabled || open) return
+    pointerOpen = fromPointer
     open = true
     onopen?.()
   }
@@ -61,6 +63,7 @@
       const above = rect.top - gap - edge
       const needed = panel.scrollHeight + 2
       const placeAbove = needed > below && above > below
+      panel.style.setProperty('--entry-y', placeAbove ? '2px' : '-2px')
       panel.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px'
       const { width, height } = panel.getBoundingClientRect()
       const rtl = getComputedStyle(anchor).direction === 'rtl'
@@ -111,11 +114,11 @@
 
 <button bind:this={anchor} type="button" class={triggerClass} {disabled} {title} aria-label={label}
   aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
-  onclick={() => { if (open) close(); else { open = true; onopen?.() } }}>
+  onclick={event => { if (open) close(); else openPopover(event.detail > 0) }}>
   {@render trigger()}
 </button>
 {#if open}
-  <div bind:this={surface} {id} popover="manual" role="dialog" aria-label={label} tabindex="-1" style:--popover-width={width}>
+  <div class:pointerOpen bind:this={surface} {id} popover="manual" role="dialog" aria-label={label} tabindex="-1" style:--popover-width={width}>
     <div class="popover-content">{@render children(close)}</div>
   </div>
 {/if}
@@ -135,13 +138,11 @@
     border: 0;
     border-radius: 10px;
     box-shadow: var(--raise-popover);
-    animation: popover-in 120ms var(--ease) both;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [popover].pointerOpen { animation: popover-in 120ms var(--ease); }
   }
   @keyframes popover-in {
-    from { opacity: 0; translate: 0 -2px; }
-    to { opacity: 1; translate: 0 0; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    [popover] { animation: none; }
+    from { opacity: 0; translate: 0 var(--entry-y, -2px); }
   }
 </style>

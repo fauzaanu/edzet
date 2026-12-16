@@ -850,9 +850,8 @@
     min-block-size: 32px;
     padding-inline-end: 6px;
     border-radius: var(--r-control);
-    transition: background-color 80ms ease-out;
   }
-  .model-row:hover { background: var(--hover); }
+  .model-list:not(.keyboard) .model-row:hover { background: var(--hover); }
   .model-list.keyboard .model-row.highlighted { background: var(--selection); }
   .model-row.unavailable .model-select { color: var(--muted); }
 
@@ -942,9 +941,9 @@
     background: transparent;
     color: var(--quiet);
     opacity: 0;
-    transition: opacity 90ms ease-out, color 90ms ease-out, background-color 90ms ease-out;
+    transition: none;
   }
-  .model-row:hover .pin-toggle,
+  .model-list:not(.keyboard) .model-row:hover .pin-toggle,
   .model-list.keyboard .model-row.highlighted .pin-toggle,
   .pin-toggle:focus-visible,
   .pin-toggle.pinned {
@@ -963,7 +962,6 @@
     text-align: end;
     font-variant-numeric: tabular-nums;
     opacity: 0;
-    transition: opacity 90ms ease-out;
   }
   .model-list.keyboard .model-row.highlighted .shortcut-hint { opacity: 1; }
   .check-slot {
@@ -1101,7 +1099,7 @@
     to { transform: rotate(360deg); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .trigger-chevron { transition: none; }
+    .trigger-chevron, .search-bar { transition: none; }
     :global(.spinning) { animation: none; }
   }
 </style>

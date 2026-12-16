@@ -3285,32 +3285,27 @@
       linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--ai-green) 22%, transparent) 46%, color-mix(in srgb, var(--ai-green) 26%, transparent) 50%, color-mix(in srgb, var(--ai-green) 22%, transparent) 54%, transparent 70%) 0 0 / 250% 100% no-repeat,
       linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 9%, transparent), color-mix(in srgb, var(--ai-teal) 6%, transparent));
     box-shadow: 0 0 22px 2px color-mix(in srgb, var(--ai-halo) 20%, transparent);
-    animation: ai-sweep 1.6s linear infinite;
   }
   .ai-glow[data-ai='write']::before {
-    background:
-      linear-gradient(105deg, transparent 25%, color-mix(in srgb, var(--ai-green) 30%, transparent) 45%, color-mix(in srgb, var(--ai-lime) 26%, transparent) 50%, color-mix(in srgb, var(--ai-teal) 30%, transparent) 55%, transparent 75%) 0 0 / 250% 100% no-repeat,
-      linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 16%, transparent), color-mix(in srgb, var(--ai-teal) 12%, transparent) 50%, color-mix(in srgb, var(--ai-lime) 10%, transparent));
+    background: linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 16%, transparent), color-mix(in srgb, var(--ai-teal) 12%, transparent) 50%, color-mix(in srgb, var(--ai-lime) 10%, transparent));
     box-shadow: 0 0 30px 6px color-mix(in srgb, var(--ai-halo) 32%, transparent);
-    animation: ai-sweep 1.1s linear infinite, ai-breathe 1.1s ease-in-out infinite alternate;
   }
   /* Writing draws a gradient rim around the paragraph. */
   .ai-glow[data-ai='write']::after {
     padding: 1.5px;
-    background: var(--ai-rim) 0 0 / 300% 300%;
+    background: var(--ai-rim);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     mask-composite: exclude;
-    animation: ai-rim 2.4s linear infinite;
   }
   @keyframes ai-sweep { from { background-position: 150% 0, 0 0; } to { background-position: -150% 0, 0 0; } }
-  @keyframes ai-breathe { from { box-shadow: 0 0 18px 2px color-mix(in srgb, var(--ai-halo) 22%, transparent); } to { box-shadow: 0 0 34px 8px color-mix(in srgb, var(--ai-halo) 40%, transparent); } }
-  @keyframes ai-rim { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
-
+  @media (prefers-reduced-motion: no-preference) {
+    .ai-glow[data-ai='read']::before { animation: ai-sweep 1.6s linear infinite; }
+    .ai-glow[data-ai='write']::before { animation: ai-pulse 1.4s ease-in-out infinite alternate; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .margin-mark { transition: none; }
-    .ai-glow::before, .ai-glow::after { animation: none; }
   }
   /* Plugin notes: a quiet icon in the end margin and a subtle underline on the
      decorated words. Severity shows as the icon shape and its label. */

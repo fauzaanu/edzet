@@ -520,8 +520,37 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
+/* Paint large workspace halos once. Only the light changes intensity, never the content. */
+.ai-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 22%, transparent), 0 0 28px 2px color-mix(in srgb, var(--ai-halo) 14%, transparent);
+}
+.ai-frame[data-ai='read']::after {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 50%, transparent), 0 0 40px 6px color-mix(in srgb, var(--ai-halo) 28%, transparent);
+}
+.ai-frame[data-ai='write']::after {
+  padding: 2px;
+  background: var(--ai-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ai-frame[data-ai='read']::after, .ai-frame[data-ai='write']::after {
+    animation: ai-pulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes ai-pulse { to { opacity: .68; } }
+@media print { .ai-frame::after { display: none; } }
+
 /* Popover rows (28px compact). */
 .popover-row {
+  transition: none;
   flex: none;
   inline-size: 100%;
   min-block-size: var(--h-compact);

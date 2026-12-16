@@ -1002,7 +1002,7 @@
           ondragover={event => { if (event.dataTransfer?.types.includes('Files') && !locked) { event.preventDefault(); event.stopPropagation() } }}
           ondrop={dropOnCanvas}>
           {#if canvasWidth > 0 && (deckEditor.slide || deckEditor.master)}
-            <div class="canvas-frame" class:ai-glow={aiRuns.length > 0 || !!canvasGlow} data-ai={canvasGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
+            <div class="canvas-frame" class:ai-frame={aiRuns.length > 0 || !!canvasGlow} data-ai={canvasGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
               <SlideCanvas bind:this={canvas} editor={deckEditor} width={canvasWidth} disabled={locked} {mediaVersion}
                 ontextarea={field => { textField = field }} />
             </div>
@@ -1026,7 +1026,7 @@
       <ol class="sorter" role="listbox" aria-label="Slide sorter">
         {#each deck.slides as slide, index (slide.id)}
           <li role="option" aria-selected={index === deckEditor.current} class:hidden-slide={slide.hidden}
-            class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+            class:ai-frame={slideGlow.has(index)} data-ai={slideGlow.get(index)}
             class:drop-target={dropAt === index && dragFrom !== index}
             draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
             ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
@@ -1058,7 +1058,7 @@
 {#snippet thumbnail(slide: Slide, index: number)}
   <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
     class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
-    class:ai-glow={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+    class:ai-frame={slideGlow.has(index)} data-ai={slideGlow.get(index)}
     draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
     ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
     onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
@@ -1367,43 +1367,9 @@
   .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -3px; block-size: 2px; background: var(--accent); }
   .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
 
-  /* AI presence: a calm emerald halo while a run holds the deck, a soft sweep
-     for reads and a gradient rim for writes, on the canvas and the touched
-     thumbnails. Never printed or exported. */
   .canvas-frame { position: relative; display: grid; place-items: center; }
-  .canvas-frame.ai-glow::after, li.ai-glow::after {
-    content: '';
-    position: absolute;
-    inset: -3px;
-    border-radius: 6px;
-    pointer-events: none;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 22%, transparent), 0 0 28px 2px color-mix(in srgb, var(--ai-halo) 14%, transparent);
-    transition: box-shadow 240ms var(--ease);
-  }
-  .filmstrip li.ai-glow::after { inset-block: 2px; inset-inline: calc(var(--number-gutter) - 3px) 3px; }
-  .canvas-frame.ai-glow[data-ai='read']::after, li.ai-glow[data-ai='read']::after {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 40%, transparent), 0 0 40px 6px color-mix(in srgb, var(--ai-halo) 24%, transparent);
-    animation: ai-read 1.4s ease-in-out infinite alternate;
-  }
-  .canvas-frame.ai-glow[data-ai='write']::after, li.ai-glow[data-ai='write']::after {
-    padding: 2px;
-    background: var(--ai-rim) 0 0 / 300% 300%;
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    mask-composite: exclude;
-    box-shadow: none;
-    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--ai-halo) 55%, transparent));
-    animation: ai-rim 2.2s linear infinite;
-  }
-  @keyframes ai-read { to { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 55%, transparent), 0 0 56px 12px color-mix(in srgb, var(--ai-halo) 32%, transparent); } }
-  @keyframes ai-rim { to { background-position: 300% 50%; } }
-  @media (prefers-reduced-motion: reduce) {
-    .canvas-frame.ai-glow::after, li.ai-glow::after { animation: none; transition: none; }
-  }
-  @media print {
-    .canvas-frame.ai-glow::after, li.ai-glow::after { display: none; }
-  }
+  .canvas-frame.ai-frame::after, li.ai-frame::after { inset: -3px; border-radius: 6px; }
+  .filmstrip li.ai-frame::after { inset-block: 2px; inset-inline: calc(var(--number-gutter) - 3px) 3px; }
   .stage {
     flex: 1; min-inline-size: 0; min-block-size: 0;
     display: grid; place-items: center; overflow: hidden;
