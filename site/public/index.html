@@ -39,15 +39,15 @@
   <header class="top">
     <div class="wrap">
       <a class="brand" href="/">
-        <img src="/img/edzet-icon.png" width="30" height="30" alt="Edzet logo">
+        <img src="/img/edzet-icon.png" width="30" height="30" alt="">
         <span>Edzet</span>
       </a>
       <nav aria-label="Primary">
-        <a href="#mcp">MCP</a>
-        <a class="opt" href="/#workspace">Use cases</a>
+        <a class="opt" href="#workspace">Workspace</a>
+        <a class="opt" href="#features">Features</a>
         <a class="opt opt-wide" href="/#providers">Providers</a>
-        <a class="opt" href="/#plugins">Plugins</a>
-        <a class="opt opt-wide" href="/#benchmarks">Benchmarks</a>
+        <a class="opt opt-wide" href="#mcp">MCP</a>
+        <a class="opt opt-wide" href="#benchmarks">Benchmarks</a>
         <a class="opt" href="/#faq">FAQ</a>
         <a class="opt" href="https://github.com/fauzaanu/edzet">GitHub</a>
         <a class="nav-cta" href="/#download">Download</a>
@@ -74,46 +74,121 @@
       <p class="demo-note demo-note-center">Content shown in these screenshots is fictional and used only for demonstrative purposes.</p>
     </div>
 
-    <section class="wrap workflow" aria-label="Working in Edzet">
-      <div id="browser">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
-        <h2>Browse the sources</h2>
-        <p>Ask your agent to compare sources in separate Edzet Browser tabs. Follow the active tab, pin notes and revisit earlier pages in the trail.</p>
-      </div>
-      <div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V5q0-2 2-2h14q2 0 2 2v11q0 2-2 2H8l-5 4zM8 8h8m-8 5h5"/></svg>
-        <h2>Keep one project chat</h2>
-        <p>Move between research, drafts and slides without starting over. Watch the workspace follow the file your agent is reading or editing.</p>
-      </div>
-      <div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7l-5-5v5h5M9 12h6m-6 5h4"/></svg>
-        <h2>Edit and export</h2>
-        <p>Mix right-to-left Thaana and English on the same page. Review edits, restore earlier versions and export your finished work.</p>
+    <section id="workspace" class="wrap" aria-labelledby="workspace-title">
+      <h2 id="workspace-title">Four file types, one <em>project.</em></h2>
+      <p class="section-intro">Keep sources, writing, slides and data in the same folder. Work offline on local <code>.edzet</code> files and bring your AI into the project when you need it.</p>
+      <div class="files">
+        <article>
+          <svg viewBox="0 0 240 144" aria-hidden="true">
+            <g transform="rotate(-8 120 72)">
+              <rect class="shade" x="85" y="28" width="84" height="102" rx="6"/>
+              <rect x="76" y="18" width="84" height="102" rx="6"/>
+              <path class="solid" d="M90 35h38v7H90z"/>
+              <path d="M90 54h56M90 62h56M90 70h40M90 84h56M90 92h56M90 100h29"/>
+            </g>
+          </svg>
+          <h3>Documents</h3>
+          <p>Set page margins, styles and footnotes. Preview the printed page or export to DOCX, PDF, HTML or Markdown.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 240 144" aria-hidden="true">
+            <g transform="rotate(-8 120 72)">
+              <rect class="shade" x="70" y="42" width="116" height="76" rx="6"/>
+              <rect x="60" y="32" width="116" height="76" rx="6"/>
+              <circle class="shade" cx="144" cy="56" r="12"/>
+              <path class="solid" d="m71 96 34-38 19 21 10-10 30 27z"/>
+              <path d="M72 45h34M72 51h21"/>
+            </g>
+          </svg>
+          <h3>Presentations</h3>
+          <p>Choose a theme and mirror layouts for right-to-left slides. Run a design check before exporting to PowerPoint.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 240 144" aria-hidden="true">
+            <g transform="rotate(-8 120 72)">
+              <rect class="shade" x="74" y="40" width="108" height="82" rx="6"/>
+              <rect x="64" y="30" width="108" height="82" rx="6"/>
+              <path class="shade" d="M64 47h108v16H64z"/>
+              <path d="M100 47v65M136 47v65M64 79h108M64 95h108"/>
+              <rect class="solid" x="100" y="79" width="36" height="16"/>
+              <path d="M76 39h18"/>
+            </g>
+          </svg>
+          <h3>Sheets</h3>
+          <p>Import CSV or Excel files, calculate across sheets with formulas and export the whole workbook as XLSX.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 240 144" aria-hidden="true">
+            <g transform="rotate(-8 120 72)">
+              <rect class="shade" x="69" y="40" width="118" height="82" rx="6"/>
+              <rect x="59" y="30" width="118" height="82" rx="6"/>
+              <path d="M59 47h118M70 39h1m6 0h1m6 0h1"/>
+              <circle class="shade" cx="118" cy="79" r="23"/>
+              <ellipse cx="118" cy="79" rx="10" ry="23" fill="none"/>
+              <path d="M95 79h46M98 68h40M98 90h40"/>
+            </g>
+          </svg>
+          <h3>Browser</h3>
+          <p>Browse alongside your work and take over from the agent at any time. <strong>Coming next</strong> — save the trail of pages and your notes as a project file.</p>
+        </article>
       </div>
     </section>
 
-    <section id="workspace" class="wrap" aria-label="Use cases">
-      <h2 id="students">For students</h2>
-      <h2 id="teachers">For teachers</h2>
-      <h2 id="business">For business owners</h2>
-      <h2 id="researchers">For researchers</h2>
+    <section class="language" aria-labelledby="language-title">
+      <div class="wrap">
+        <div>
+          <p lang="dv" dir="rtl">ދިވެހި</p>
+          <h2 id="language-title">Dhivehi and English<br>on the same page.</h2>
+        </div>
+        <div class="language-copy">
+          <h3>Switch direction as you write</h3>
+          <p>Edzet detects the direction of your text. Override it when needed and choose separate fonts for Thaana and Latin text within a single style.</p>
+          <h3>Look up a word without leaving the draft</h3>
+          <p>Hold Option or Alt and hover over a word to see its entry in the offline Radheef dictionary. Check Thaana spelling and orthography as you edit.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap workflow" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">Work with AI <em>in your files.</em></h2>
+      <ol>
+        <li>
+          <h3>Keep one project chat</h3>
+          <p>Move between sources, drafts and slides in the same conversation. The workspace follows the file or tab your agent is working on.</p>
+        </li>
+        <li>
+          <h3>Review each edit</h3>
+          <p>Open the changes from a chat turn to compare versions. Restore an earlier document, presentation or sheet from its history.</p>
+        </li>
+        <li>
+          <h3>Publish from your data</h3>
+          <p>Connect fields in a document to columns in a sheet. Mail merge creates a copy for each row and exports the batch as PDF, DOCX or HTML.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="wrap audiences" aria-label="Who uses Edzet">
+      <h2 id="students">Students</h2>
+      <h2 id="teachers">Teachers</h2>
+      <h2 id="business">Business owners</h2>
+      <h2 id="researchers">Researchers</h2>
     </section>
 
     <section id="features" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 id="features-title">Inside the workspace</h2>
+        <h2 id="features-title">More tools in Edzet</h2>
         <div class="tools">
           <article>
-            <h3>Scheduled tasks</h3>
-            <p>Ask the agent to check a source later or follow up on unfinished work. The task keeps the project conversation and original file together.</p>
+            <h3>Scheduled tasks · Upcoming</h3>
+            <p>Schedule one follow-up in the current chat. It runs when Edzet is open and the conversation is idle.</p>
           </article>
           <article>
             <h3>Voice and reading</h3>
-            <p>Dictate into a document or a chat. Use Read aloud to listen to a draft while you edit. Language support depends on your voice provider.</p>
+            <p>Dictate in a document or chat. After a one-time voice download, Read Aloud can play an English draft offline.</p>
           </article>
           <article>
             <h3>Local files</h3>
-            <p>Keep projects on your computer and write offline. Choose when to use an online AI provider and which material to share with it.</p>
+            <p>Open a folder on your computer. Edzet stores your documents as Markdown with page settings in the file, so you can read the text in another editor.</p>
           </article>
           <article id="plugins">
             <h3>Plugins</h3>
@@ -137,7 +212,7 @@
 
     <section id="providers" class="wrap" aria-labelledby="providers-title">
       <h2 id="providers-title">Choose your AI provider</h2>
-      <p class="section-intro">Sign in through an installed CLI or use an OpenRouter API key. Your provider’s terms and usage charges apply.</p>
+      <p class="section-intro">Use your existing command-line login or an OpenRouter API key. Your provider’s terms and usage charges apply. Select a provider for pricing.</p>
         <div class="strip strip-4">
           <a class="strip-cell" href="https://claude.com/pricing" rel="noopener" title="Claude pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-claude"/></svg>
@@ -156,6 +231,7 @@
             <span class="strip-text"><strong>OpenRouter</strong><span>API key</span></span>
           </a>
         </div>
+      <p class="access-note"><strong>Use trusted material with a connected CLI.</strong> It can run commands, access files outside your project and use the network without asking. AI requests may send project content to your provider.</p>
     </section>
 
     <details class="wrap" id="benchmarks">
@@ -166,7 +242,7 @@
               <span class="bm-card-title">FENVARU · Dhivehi NLP</span>
               <span class="bm-card-by">by Mohamed Jailam</span>
             </button>
-            <a class="bm-card-link" href="https://github.com/muhammedjailam/fenvaru" target="_blank" rel="noopener">github.com/muhammedjailam/fenvaru ↗</a>
+            <a class="bm-card-link" href="https://github.com/muhammedjailam/fenvaru" target="_blank" rel="noopener">FENVARU on GitHub ↗</a>
           </div>
           <div class="bm-card">
             <button type="button" class="bm-card-btn" role="tab" id="bm-tab-ocr" aria-controls="bm-panel-ocr" aria-selected="false" tabindex="-1">
@@ -274,12 +350,12 @@
       <div class="wrap">
         <div class="closing">
           <h2 id="download-title">Download <em>Edzet</em></h2>
-          <p class="lead">Choose the installer for your computer.</p>
+          <p class="lead">Free and open source for macOS, Windows and Linux.</p>
         </div>
         <div class="strip strip-3" id="platforms" role="group" aria-label="All platforms">
           <div class="strip-cell dl-os" data-os="macos">
             <h3>macOS <span class="dl-you">Your system</span></h3>
-            <p class="dl-row"><span>Apple Silicon</span>
+            <p class="dl-row"><span>Apple Silicon · macOS 15+</span>
               <a href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg" aria-label="Apple Silicon, macOS disk image .dmg">.dmg</a>
               <a href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.zip" title="Download Edzet-macos-arm64.zip" aria-label="Apple Silicon, macOS .zip archive">.zip</a></p>
           </div>
