@@ -83,8 +83,8 @@ function createFakeBridge(initial = {}) {
     tabs: new Set(),
     tabUpdate: new Set(),
     find: new Set(),
-    profiles: new Set(),
     settings: new Set(),
+    annotation: new Set(),
   }
   const status = {
     state: 'installed',
@@ -98,18 +98,24 @@ function createFakeBridge(initial = {}) {
   }
   let tabs = [...(initial.tabs ?? [makeTab('t1')])]
   let activeTabId = initial.activeTabId ?? tabs[0]?.id ?? null
-  const profiles = [
-    { id: 'default', name: 'Default', kind: 'default', sizeBytes: 14 * 1024 * 1024 },
-    { id: 'incognito', name: 'Incognito', kind: 'incognito', sizeBytes: 0 },
-  ]
   const settings = {
-    searchEngine: 'duckduckgo',
+    searchEngine: 'google',
     customSearchUrl: '',
     defaultZoom: 1,
     defaultAppearance: 'system',
-    defaultViewportPreset: 'desktop',
-    aiAccessEnabled: false,
-    defaultProfileId: 'default',
+    defaultViewportPreset: 'responsive',
+    aiAccessEnabled: true,
+    adBlockEnabled: true,
+    adBlockAllowlist: [],
+    hideAnnotationPins: false,
+  }
+  const adBlockStatus = {
+    enabled: true,
+    paused: false,
+    host: 'example.com',
+    blockedCount: 0,
+    allowlist: [],
+    ruleCount: 1000,
   }
 
   return {
@@ -121,10 +127,11 @@ function createFakeBridge(initial = {}) {
     async verifyEngine() { calls.push(['verifyEngine']); return { ok: true, checkedFiles: 42, message: 'OK' } },
     async updateEngine() { calls.push(['updateEngine']); return status },
     async uninstallEngine(opts) { calls.push(['uninstallEngine', opts]); return { ...status, state: 'not_installed', installed: false } },
+    async clearBrowsingData() { calls.push(['clearBrowsingData']) },
     async listTabs() { calls.push(['listTabs']); return { tabs, activeTabId } },
     async openTab(opts = {}) {
       calls.push(['openTab', opts])
-      const tab = makeTab(`new-${++tabSeq}`, { url: opts.url ?? 'about:blank', profileId: opts.profileId ?? 'default' })
+      const tab = makeTab(`new-${++tabSeq}`, { url: opts.url ?? 'about:blank' })
       tabs = [...tabs, tab]
       if (opts.activate !== false) activeTabId = tab.id
       return tab
@@ -146,10 +153,18 @@ function createFakeBridge(initial = {}) {
     async setViewportVisible(visible) { calls.push(['setViewportVisible', visible]) },
     async takeControl(id) { calls.push(['takeControl', id]); return makeTab(id, { controller: 'human', agentOwned: true }) },
     async handBack(id) { calls.push(['handBack', id]); return makeTab(id, { controller: 'ai', agentOwned: true }) },
-    async listProfiles() { calls.push(['listProfiles']); return profiles },
-    async createProfile(name) { calls.push(['createProfile', name]); return { id: name.toLowerCase(), name, kind: 'named', sizeBytes: 0 } },
-    async deleteProfile(id) { calls.push(['deleteProfile', id]) },
-    async clearProfileData(id) { calls.push(['clearProfileData', id]) },
+    async getAdBlockStatus(id = '') { calls.push(['getAdBlockStatus', id]); return adBlockStatus },
+    async setAdBlockEnabled(enabled) { calls.push(['setAdBlockEnabled', enabled]); return { ...adBlockStatus, enabled } },
+    async toggleAdBlockSite(host) { calls.push(['toggleAdBlockSite', host]); return { ...adBlockStatus, paused: true, host } },
+    async syncAnnotations(id, anns, visible, nodeId) { calls.push(['syncAnnotations', id, anns, visible, nodeId]) },
+    async startPinMode(id, repinId = '') { calls.push(['startPinMode', id, repinId]) },
+    async cancelPinMode(id) { calls.push(['cancelPinMode', id]) },
+    async focusAnnotation(id, annId) { calls.push(['focusAnnotation', id, annId]) },
+    async setPinsVisible(id, visible) { calls.push(['setPinsVisible', id, visible]) },
+    async createBrowserFile(req) { calls.push(['createBrowserFile', req]); return { id: 'b1', projectId: 'p1', folderId: null, title: req.title || 'Browser', version: 1, updatedAt: '', meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
+    async getBrowserFile(docId) { calls.push(['getBrowserFile', docId]); return { id: docId, projectId: 'p1', folderId: null, title: 'Browser', version: 1, updatedAt: '', meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
+    async saveBrowserFile(docId, payload) { calls.push(['saveBrowserFile', docId, payload]); return { id: docId, projectId: 'p1', folderId: null, title: 'Browser', version: payload.version + 1, updatedAt: '', meta: payload.meta, nodes: payload.nodes, annotations: payload.annotations } },
+    async extractBrowserNode(docId, nodeId, title = '') { calls.push(['extractBrowserNode', docId, nodeId, title]); return { id: 'b2', projectId: 'p1', folderId: null, title: title || 'Extracted', version: 1, updatedAt: '', meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
     async getSettings() { calls.push(['getSettings']); return settings },
     async updateSettings(patch) { calls.push(['updateSettings', patch]); return { ...settings, ...patch } },
     onStatusChange(fn) { listeners.status.add(fn); return () => listeners.status.delete(fn) },
@@ -157,8 +172,8 @@ function createFakeBridge(initial = {}) {
     onTabsChange(fn) { listeners.tabs.add(fn); return () => listeners.tabs.delete(fn) },
     onTabUpdate(fn) { listeners.tabUpdate.add(fn); return () => listeners.tabUpdate.delete(fn) },
     onFindResult(fn) { listeners.find.add(fn); return () => listeners.find.delete(fn) },
-    onProfilesChange(fn) { listeners.profiles.add(fn); return () => listeners.profiles.delete(fn) },
     onSettingsChange(fn) { listeners.settings.add(fn); return () => listeners.settings.delete(fn) },
+    onAnnotationEvent(fn) { listeners.annotation.add(fn); return () => listeners.annotation.delete(fn) },
   }
 }
 
@@ -219,10 +234,16 @@ test('handleBrowserCommand routes all bundled browser plugin commands and teardo
   assert.equal(store.sidePaneOpen, false)
 
   // New Browser Tab when neither surface is open activates the workspace tab and opens a tab.
-  assert.equal(handleBrowserCommand(store, { action: 'new-tab', url: 'https://edzet.com/docs' }, actions), true)
+  // Deprecated `profileId` passed at runtime is gracefully ignored.
+  assert.equal(
+    handleBrowserCommand(store, { action: 'new-tab', url: 'https://edzet.com/docs', profileId: 'deprecated-profile' }, actions),
+    true,
+  )
   assert.equal(workspaceTabOpen, true)
   await Promise.resolve()
-  assert.ok(bridge.calls.some(c => c[0] === 'openTab' && c[1]?.url === 'https://edzet.com/docs'))
+  const openTabCall = bridge.calls.find(c => c[0] === 'openTab' && c[1]?.url === 'https://edzet.com/docs')
+  assert.ok(openTabCall)
+  assert.notEqual(openTabCall[1]?.profileId, 'deprecated-profile', 'deprecated profileId from command detail is ignored')
 
   // Browser Settings command opens Settings modal directly to Browser.
   assert.equal(handleBrowserCommand(store, { action: 'open-settings' }, actions), true)
@@ -355,6 +376,62 @@ test('routeBrowserShortcut guards IME composition and never intercepts Edzet cor
   assert.equal(routeBrowserShortcut(store, reloadEvent, {
     enabled: true, active: false, overlayOpen: false, studioViewOpen: false, typing: false,
   }), false)
+
+  // One-shot Pin shortcut (Cmd+Shift+M / Ctrl+Shift+M) is NOT swallowed by isEdzetCoreShortcut
+  // and routes to context.startPinMode or store.startPinMode().
+  const { isBrowserPinShortcut } = hostMod
+  const macPin = makeKey('m', { metaKey: true, shiftKey: true, code: 'KeyM' })
+  const winPin = makeKey('M', { ctrlKey: true, shiftKey: true, code: 'KeyM' })
+  const thaanaPin = makeKey('މ', { metaKey: true, shiftKey: true, code: 'KeyM' })
+  const plainModM = makeKey('m', { metaKey: true, code: 'KeyM' })
+
+  assert.equal(isEdzetCoreShortcut(macPin), false, 'Cmd+Shift+M is not a core Edzet shortcut')
+  assert.equal(isEdzetCoreShortcut(winPin), false, 'Ctrl+Shift+M is not a core Edzet shortcut')
+  assert.equal(isBrowserPinShortcut(macPin), true)
+  assert.equal(isBrowserPinShortcut(winPin), true)
+  assert.equal(isBrowserPinShortcut(thaanaPin), true)
+  assert.equal(isBrowserPinShortcut(plainModM), false)
+
+  let pinCalls = 0
+  assert.equal(routeBrowserShortcut(store, macPin, {
+    enabled: true, active: true, overlayOpen: false, studioViewOpen: false, typing: false,
+    startPinMode: () => { pinCalls += 1 },
+  }), true)
+  assert.equal(macPin.prevented, true)
+  assert.equal(pinCalls, 1)
+
+  assert.equal(routeBrowserShortcut(store, winPin, {
+    enabled: true, active: true, overlayOpen: false, studioViewOpen: false, typing: true,
+    startPinMode: () => { pinCalls += 1 },
+  }), true)
+  assert.equal(winPin.prevented, true)
+  assert.equal(pinCalls, 2)
+
+  // Falls back to store.startPinMode() when context.startPinMode is omitted.
+  let storePinCalls = 0
+  store.startPinMode = () => { storePinCalls += 1 }
+  assert.equal(routeBrowserShortcut(store, thaanaPin, {
+    enabled: true, active: true, overlayOpen: false, studioViewOpen: false, typing: false,
+  }), true)
+  assert.equal(thaanaPin.prevented, true)
+  assert.equal(storePinCalls, 1)
+
+  // Guarded when overlay is open or IME composing.
+  const blockedPin = makeKey('m', { metaKey: true, shiftKey: true, code: 'KeyM' })
+  assert.equal(routeBrowserShortcut(store, blockedPin, {
+    enabled: true, active: true, overlayOpen: true, studioViewOpen: false, typing: false,
+    startPinMode: () => { pinCalls += 1 },
+  }), false)
+  assert.equal(blockedPin.prevented, false)
+  assert.equal(pinCalls, 2)
+
+  // Without any startPinMode callback on context or store, does not preventDefault.
+  store.startPinMode = undefined
+  const unhandledPin = makeKey('m', { metaKey: true, shiftKey: true, code: 'KeyM' })
+  assert.equal(routeBrowserShortcut(store, unhandledPin, {
+    enabled: true, active: true, overlayOpen: false, studioViewOpen: false, typing: false,
+  }), false)
+  assert.equal(unhandledPin.prevented, false)
 })
 
 test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host controls accurately', () => {
@@ -479,7 +556,9 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
     '../src/lib/browser/BrowserSidePane.svelte',
     '../src/lib/browser/BrowserSettings.svelte',
     '../src/lib/browser/BrowserToolbar.svelte',
-    '../src/lib/browser/BrowserTabStrip.svelte',
+    '../src/lib/browser/BrowserTrailPopover.svelte',
+    '../src/lib/browser/BrowserAnnotationsPopover.svelte',
+    '../src/lib/browser/BrowserAdBlockPopover.svelte',
     '../src/lib/browser/BrowserFindBar.svelte',
     '../src/lib/browser/BrowserViewport.svelte',
   ]

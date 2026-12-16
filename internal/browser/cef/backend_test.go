@@ -159,6 +159,8 @@ func TestBackendLifecycleRequestContextsPopupsAndBounds(t *testing.T) {
 		SkipAppProtocolHook: true,
 	})
 
+	var adBlockCalls []string
+	var contextMenuCalls []string
 	policy := browser.NewURLPolicy("http://127.0.0.1:54321/mcp")
 	if err := be.Init(context.Background(), browser.BackendConfig{
 		RuntimeDir:         dir,
@@ -167,6 +169,13 @@ func TestBackendLifecycleRequestContextsPopupsAndBounds(t *testing.T) {
 		ChromiumVersion:    "134.0.6998.178",
 		URLPolicy:          policy,
 		ParentWindowHandle: 0x1000,
+		OnAdBlockCheck: func(tabID, reqURL, pageURL, resourceType string) bool {
+			adBlockCalls = append(adBlockCalls, tabID+"|"+resourceType+"|"+reqURL+"|"+pageURL)
+			return strings.Contains(reqURL, "doubleclick.net")
+		},
+		OnContextMenuAddNote: func(tabID string, x, y int) {
+			contextMenuCalls = append(contextMenuCalls, tabID+":"+strconv.Itoa(x)+","+strconv.Itoa(y))
+		},
 	}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -176,58 +185,68 @@ func TestBackendLifecycleRequestContextsPopupsAndBounds(t *testing.T) {
 		t.Fatalf("unexpected LoadStatus: %+v", status)
 	}
 
-	// Open persistent and ephemeral tabs.
+	// Open persistent tabs in the single default session.
 	tab1, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
 		TabID:      "t1",
-		ProfileID:  "work",
-		ProfileDir: filepath.Join(dir, "profiles", "work"),
+		ProfileDir: filepath.Join(dir, "profiles", "default"),
 		URL:        "https://example.com",
 		Bounds:     &browser.ViewportRect{X: 10, Y: 20, Width: 1200, Height: 800, DeviceScaleFactor: 2.0},
 		Visible:    true,
 	})
 	if err != nil {
-		t.Fatalf("OpenTab persistent: %v", err)
+		t.Fatalf("OpenTab 1: %v", err)
 	}
 	if tab1.URL != "https://example.com" {
 		t.Fatalf("unexpected tab1 URL: %q", tab1.URL)
 	}
 
-	rcWork, ok := be.RequestContext("work")
-	if !ok || rcWork.Ephemeral || rcWork.CachePath == "" || rcWork.TabCount != 1 {
-		t.Fatalf("unexpected work RequestContext: %+v (ok=%v)", rcWork, ok)
+	rcDefault, ok := be.RequestContext(browser.DefaultProfileID)
+	if !ok || rcDefault.CachePath == "" || rcDefault.TabCount != 1 {
+		t.Fatalf("unexpected default RequestContext: %+v (ok=%v)", rcDefault, ok)
 	}
 
 	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
-		TabID:     "t2",
-		ProfileID: browser.IncognitoProfileID,
-		Ephemeral: true,
-		URL:       "https://edzet.com",
-		Visible:   false,
+		TabID:      "t2",
+		ProfileDir: filepath.Join(dir, "profiles", "default"),
+		URL:        "https://edzet.com",
+		Visible:    false,
 	}); err != nil {
-		t.Fatalf("OpenTab incognito: %v", err)
-	}
-	rcInc, ok := be.RequestContext(browser.IncognitoProfileID)
-	if !ok || !rcInc.Ephemeral || rcInc.CachePath != "" {
-		t.Fatalf("incognito RequestContext must be ephemeral with empty CachePath: %+v", rcInc)
+		t.Fatalf("OpenTab 2: %v", err)
 	}
 
-	// URL confinement on browse & subresource loads.
+	// URL confinement on browse & subresource loads (URLPolicy MUST run before OnAdBlockCheck).
 	if err := be.OnBeforeBrowse("t1", "http://localhost:54321/mcp", true); !errors.Is(err, browser.ErrURLBlocked) {
 		t.Fatalf("expected OnBeforeBrowse to block MCP loopback, got %v", err)
 	}
 	if err := be.OnBeforeBrowse("t1", "file:///etc/passwd", true); !errors.Is(err, browser.ErrURLBlocked) {
 		t.Fatalf("expected OnBeforeBrowse to block file://, got %v", err)
 	}
+	adBlockCalls = nil
 	if err := be.OnBeforeResourceLoad("t1", "http://127.0.0.1:54321/mcp", "xhr"); !errors.Is(err, browser.ErrURLBlocked) {
 		t.Fatalf("expected OnBeforeResourceLoad to block MCP loopback, got %v", err)
+	}
+	if len(adBlockCalls) != 0 {
+		t.Fatalf("URLPolicy must reject MCP loopback BEFORE calling OnAdBlockCheck, got calls=%v", adBlockCalls)
+	}
+	if err := be.OnBeforeResourceLoad("t1", "https://doubleclick.net/ads.js", "script"); !errors.Is(err, browser.ErrURLBlocked) {
+		t.Fatalf("expected ad blocker to cancel doubleclick.net script, got %v", err)
+	}
+	if len(adBlockCalls) != 1 || adBlockCalls[0] != "t1|script|https://doubleclick.net/ads.js|https://example.com" {
+		t.Fatalf("unexpected OnAdBlockCheck args: %v", adBlockCalls)
 	}
 	if err := be.OnBeforeResourceLoad("t1", "https://cdn.example.com/app.js", "script"); err != nil {
 		t.Fatalf("expected normal HTTPS resource allowed, got %v", err)
 	}
 
-	// OAuth popup policy preserves parent tab's profile & opener.
+	// Context menu "Add note here" forwards coordinates.
+	be.OnContextMenuAddNote("t1", 125, 240)
+	if len(contextMenuCalls) != 1 || contextMenuCalls[0] != "t1:125,240" {
+		t.Fatalf("unexpected OnContextMenuAddNote calls: %v", contextMenuCalls)
+	}
+
+	// OAuth popup policy preserves opener.
 	oauthDec, err := be.OnBeforePopup("t1", "https://accounts.google.com/o/oauth2/v2/auth?client_id=abc&redirect_uri=https://example.com/cb", PopupDispositionNewPopup, true)
-	if err != nil || oauthDec.Action != PopupActionOAuthTab || oauthDec.ProfileID != "work" || !oauthDec.PreserveOpener {
+	if err != nil || oauthDec.Action != PopupActionOAuthTab || !oauthDec.PreserveOpener {
 		t.Fatalf("unexpected OAuth popup decision: %+v err=%v", oauthDec, err)
 	}
 
@@ -254,12 +273,14 @@ func TestBackendLifecycleRequestContextsPopupsAndBounds(t *testing.T) {
 		t.Fatalf("unexpected TabView state: %+v", tv)
 	}
 
-	// Closing incognito tab removes ephemeral RequestContext.
 	if err := be.CloseTab(context.Background(), "t2"); err != nil {
 		t.Fatalf("CloseTab t2: %v", err)
 	}
-	if _, ok := be.RequestContext(browser.IncognitoProfileID); ok {
-		t.Fatalf("expected ephemeral incognito RequestContext removed after last tab closed")
+	if rcAfter, ok := be.RequestContext(browser.DefaultProfileID); !ok || rcAfter.TabCount != 1 {
+		t.Fatalf("expected default RequestContext TabCount=1 after closing t2, got %+v (ok=%v)", rcAfter, ok)
+	}
+	if err := be.ClearBrowsingData(context.Background()); err != nil {
+		t.Fatalf("ClearBrowsingData: %v", err)
 	}
 
 	if err := be.Shutdown(context.Background()); err != nil {
@@ -435,10 +456,11 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 	})
 
 	var (
-		evMu      sync.Mutex
-		events    []browser.TabEvent
-		popups    []browser.PopupRequest
-		lazyWinID uintptr = 0xCAFE
+		evMu          sync.Mutex
+		events        []browser.TabEvent
+		popups        []browser.PopupRequest
+		addNoteEvents []string
+		lazyWinID     uintptr = 0xCAFE
 	)
 
 	if err := be.Init(context.Background(), browser.BackendConfig{
@@ -459,6 +481,14 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 			popups = append(popups, req)
 			evMu.Unlock()
 		},
+		OnAdBlockCheck: func(tabID, reqURL, pageURL, resourceType string) bool {
+			return resourceType == "script" && strings.Contains(reqURL, "ads.tracker.example")
+		},
+		OnContextMenuAddNote: func(tabID string, x, y int) {
+			evMu.Lock()
+			addNoteEvents = append(addNoteEvents, tabID+":"+strconv.Itoa(x)+","+strconv.Itoa(y))
+			evMu.Unlock()
+		},
 	}); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -473,7 +503,6 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 
 	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
 		TabID:      "t-live",
-		ProfileID:  "default",
 		ProfileDir: filepath.Join(dir, "browser-profiles", "default"),
 		URL:        "https://example.com/",
 		Zoom:       1.0,
@@ -519,12 +548,25 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 		t.Fatalf("DevToolsEndpoint = (%q, %v), want ws://127.0.0.1:9222/devtools/page/page-1", ep, err)
 	}
 
-	// Simulate live CEF callbacks (title, crash, find, popup).
+	// Simulate live CEF callbacks (title, crash, find, adblock resource load, context menu, popup).
 	loader.cb.OnTitleChange("t-live", "Example Domain")
 	loader.cb.OnFindResult("t-live", 3, 1, true)
 	loader.cb.OnRenderProcessTerminated("t-live", 2, 11, "Renderer crashed")
 	if !loader.cb.OnBeforeBrowse("t-live", "http://127.0.0.1:54321/mcp", true, true, false) {
 		t.Fatalf("expected OnBeforeBrowse to block MCP loopback URL")
+	}
+	if !loader.cb.OnBeforeResourceLoad("t-live", "https://ads.tracker.example/banner.js", "script") {
+		t.Fatalf("expected live OnBeforeResourceLoad to cancel ad script")
+	}
+	if loader.cb.OnBeforeResourceLoad("t-live", "https://example.com/main.js", "script") {
+		t.Fatalf("expected live OnBeforeResourceLoad to allow first-party script")
+	}
+	loader.cb.OnContextMenuAddNote("t-live", 90, 145)
+	evMu.Lock()
+	gotNotes := append([]string(nil), addNoteEvents...)
+	evMu.Unlock()
+	if len(gotNotes) != 1 || gotNotes[0] != "t-live:90,145" {
+		t.Fatalf("expected OnContextMenuAddNote forwarded, got %v", gotNotes)
 	}
 	if !loader.cb.OnBeforePopup("t-live", "https://edzet.com/docs", PopupDispositionNewForegroundTab, true) {
 		t.Fatalf("expected target=_blank popup cancelled in CEF and routed to OnPopupRequested")

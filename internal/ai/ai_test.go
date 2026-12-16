@@ -257,3 +257,62 @@ func TestTranslationPromptCarriesTheChosenRegister(t *testing.T) {
 		t.Fatalf("register must precede the source text:\n%s", styled)
 	}
 }
+
+func TestChatPromptIncludesBrowserWorkspaceContext(t *testing.T) {
+	scope := Scope{ProjectID: "project-1", DocumentID: "browser-1"}
+	bare := ChatPrompt(WritingContext{Kind: model.DocumentBrowser}, scope, "Summarize")
+	if !strings.Contains(bare, "browser research workspace") || !strings.Contains(bare, "edzet_get_document") {
+		t.Fatalf("bare browser prompt unexpected:\n%s", bare)
+	}
+
+	rich := ChatPrompt(WritingContext{
+		Kind: model.DocumentBrowser,
+		Open: &OpenItem{
+			ID:    "browser-1",
+			Title: "Energy Storage Research",
+			Browser: &OpenBrowser{
+				ActiveNode: "n2",
+				Pages: []OpenBrowserPage{
+					{ID: "n1", Title: "Wikipedia: Energy Storage", URL: "https://en.wikipedia.org/wiki/Energy_storage"},
+					{ID: "n2", Title: "Grid-Scale Batteries", URL: "https://en.wikipedia.org/wiki/Battery_storage_power_station", Active: true},
+				},
+				Annotations: []OpenBrowserAnnotation{
+					{
+						ID:     "c1",
+						NodeID: "n2",
+						Quote:  "Grid-scale battery installations doubled globally in 2025.",
+						Body:   "Use this stat in the intro paragraph.",
+					},
+					{
+						ID:           "c2",
+						NodeID:       "n1",
+						ElementLabel: "Capacity Chart",
+						Body:         "Compare against hydro.",
+						Unanchored:   true,
+					},
+					{
+						ID:        "c3",
+						NodeID:    "n2",
+						PageLevel: true,
+						Body:      "Key overview source.",
+					},
+				},
+			},
+		},
+	}, scope, "Draft an intro paragraph using my annotations.")
+
+	for _, want := range []string{
+		`Open browser workspace: id=browser-1 title="Energy Storage Research" (2 pages, 3 annotations)`,
+		"Trail pages:",
+		"- [n1] Wikipedia: Energy Storage (https://en.wikipedia.org/wiki/Energy_storage)",
+		"- [n2] Grid-Scale Batteries (https://en.wikipedia.org/wiki/Battery_storage_power_station) (active)",
+		"Annotations:",
+		`[c1 on n2] "Grid-scale battery installations doubled globally in 2025." — Use this stat in the intro paragraph.`,
+		`[c2 on n1] [unanchored] [Element: Capacity Chart] — Compare against hydro.`,
+		`[c3 on n2] [Page note] — Key overview source.`,
+	} {
+		if !strings.Contains(rich, want) {
+			t.Errorf("browser prompt missing %q:\n%s", want, rich)
+		}
+	}
+}

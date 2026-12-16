@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"gopkg.in/yaml.v3"
 )
@@ -445,6 +446,44 @@ func (f *File) SetDirection(direction model.DocumentDirection) error {
 		return nil
 	}
 	return f.Set(directionKey, string(normalized))
+}
+
+// BrowserMeta decodes browser workspace frontmatter keys (active_node, zoom,
+// appearance, viewport) with defaults applied.
+func (f File) BrowserMeta() trail.BrowserSettingsMeta {
+	raw := map[string]any{}
+	for _, key := range []string{
+		trail.FrontmatterActiveNode,
+		trail.FrontmatterZoom,
+		trail.FrontmatterAppearance,
+		trail.FrontmatterViewport,
+	} {
+		var v any
+		if ok, err := f.Decode(key, &v); ok && err == nil {
+			raw[key] = v
+		}
+	}
+	return trail.ParseMetaFromFrontmatter(raw)
+}
+
+// SetBrowserMeta writes browser workspace frontmatter keys while preserving
+// unrelated YAML keys, formatting, and comments.
+func (f *File) SetBrowserMeta(meta trail.BrowserSettingsMeta) error {
+	meta.Normalize()
+	if meta.ActiveNode != "" {
+		if err := f.Set(trail.FrontmatterActiveNode, meta.ActiveNode); err != nil {
+			return err
+		}
+	} else {
+		f.Delete(trail.FrontmatterActiveNode)
+	}
+	if err := f.Set(trail.FrontmatterZoom, meta.Zoom); err != nil {
+		return err
+	}
+	if err := f.Set(trail.FrontmatterAppearance, meta.Appearance); err != nil {
+		return err
+	}
+	return f.Set(trail.FrontmatterViewport, meta.Viewport)
 }
 
 func (f File) Title(name string) string {

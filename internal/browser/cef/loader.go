@@ -61,12 +61,13 @@ type LiveCallbacks struct {
 	OnLoadingStateChange      func(tabID string, isLoading, canGoBack, canGoForward bool)
 	OnLoadError               func(tabID string, errorCode int, errorText, failedURL string)
 	OnBeforeBrowse            func(tabID, url string, isMainFrame, userGesture, isRedirect bool) bool
-	OnBeforeResourceLoad      func(tabID, url string) bool
+	OnBeforeResourceLoad      func(tabID, url, resourceType string) bool
 	OnBeforePopup             func(tabID, targetURL string, disposition PopupDisposition, userGesture bool) bool
 	OnRenderProcessTerminated func(tabID string, status, errorCode int, errorText string)
 	OnFindResult              func(tabID string, count, activeMatch int, finalUpdate bool)
 	OnJSDialog                func(tabID, originURL, dialogType, message, defaultPrompt string)
 	OnDialogClosed            func(tabID string)
+	OnContextMenuAddNote      func(tabID string, x, y int)
 }
 
 // LiveBridge is optionally implemented by platform Loaders that support full

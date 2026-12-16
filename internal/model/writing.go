@@ -43,6 +43,9 @@ const (
 	// DocumentSpreadsheet is a workbook: its body is a stored workbook (see
 	// internal/spreadsheets), not Markdown.
 	DocumentSpreadsheet DocumentKind = "spreadsheet"
+	// DocumentBrowser is a File-over-App research browser workspace stored as
+	// Trail and Annotations Markdown (see internal/browser/trail).
+	DocumentBrowser DocumentKind = "browser"
 )
 
 // BuiltinDocumentKinds lists the core document kinds shipped with Edzet.
@@ -55,6 +58,7 @@ var BuiltinDocumentKinds = []DocumentKind{
 	DocumentKindCustom,
 	DocumentPresentation,
 	DocumentSpreadsheet,
+	DocumentBrowser,
 }
 
 var documentKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)

@@ -23,12 +23,14 @@
 #include "include/capi/cef_browser_process_handler_capi.h"
 #include "include/capi/cef_client_capi.h"
 #include "include/capi/cef_command_line_capi.h"
+#include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
 #include "include/capi/cef_find_handler_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_jsdialog_handler_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
 #include "include/capi/cef_load_handler_capi.h"
+#include "include/capi/cef_menu_model_capi.h"
 #include "include/capi/cef_request_context_capi.h"
 #include "include/capi/cef_request_handler_capi.h"
 #include "include/capi/cef_resource_request_handler_capi.h"
@@ -828,6 +830,31 @@ typedef struct {
 
 EDZET_IMPL_REFCOUNT(edzet_resource_request_handler_t, handler)
 
+static const char *edzet_resource_type_str(cef_resource_type_t rt) {
+    switch (rt) {
+    case RT_MAIN_FRAME:
+        return "main_frame";
+    case RT_SUB_FRAME:
+        return "subdocument";
+    case RT_STYLESHEET:
+        return "stylesheet";
+    case RT_SCRIPT:
+        return "script";
+    case RT_IMAGE:
+        return "image";
+    case RT_FONT_RESOURCE:
+        return "font";
+    case RT_MEDIA:
+        return "media";
+    case RT_XHR:
+        return "xhr";
+    case RT_PING:
+        return "ping";
+    default:
+        return "other";
+    }
+}
+
 static cef_return_value_t CEF_CALLBACK edzet_rrh_on_before_resource_load(
     struct _cef_resource_request_handler_t *self,
     struct _cef_browser_t *browser,
@@ -840,7 +867,12 @@ static cef_return_value_t CEF_CALLBACK edzet_rrh_on_before_resource_load(
         cef_string_userfree_t u16 = request->get_url(request);
         if (u16 != NULL) {
             char *u8 = edzet_utf8_from_cef_str(u16);
-            cancel = edzetGoOnBeforeResourceLoad(h->tab_id, u8);
+            cef_resource_type_t rt = RT_SUB_RESOURCE;
+            if (request->get_resource_type != NULL) {
+                rt = request->get_resource_type(request);
+            }
+            const char *rt_str = edzet_resource_type_str(rt);
+            cancel = edzetGoOnBeforeResourceLoad(h->tab_id, u8, (char *)rt_str);
             free(u8);
             if (g_api.userfree_utf16_free != NULL) {
                 g_api.userfree_utf16_free(u16);
@@ -1088,6 +1120,73 @@ static void CEF_CALLBACK edzet_jsh_on_dialog_closed(
     edzet_release_cef_obj(browser);
 }
 
+// --- ContextMenuHandler ---
+enum {
+    EDZET_MENU_ID_ADD_NOTE = MENU_ID_USER_FIRST + 1,
+};
+
+typedef struct {
+    cef_context_menu_handler_t handler;
+    _Atomic int ref_count;
+    char tab_id[96];
+} edzet_context_menu_handler_t;
+
+EDZET_IMPL_REFCOUNT(edzet_context_menu_handler_t, handler)
+
+static void CEF_CALLBACK edzet_cmh_on_before_context_menu(
+    struct _cef_context_menu_handler_t *self,
+    struct _cef_browser_t *browser,
+    struct _cef_frame_t *frame,
+    struct _cef_context_menu_params_t *params,
+    struct _cef_menu_model_t *model) {
+    (void)self;
+    int is_popup = (browser != NULL && browser->is_popup != NULL && browser->is_popup(browser));
+    if (!is_popup && model != NULL && model->add_item != NULL) {
+        if (model->get_count != NULL && model->get_count(model) > 0 && model->add_separator != NULL) {
+            model->add_separator(model);
+        }
+        cef_string_t label;
+        edzet_cef_str_from_utf8("Add note here", &label);
+        model->add_item(model, EDZET_MENU_ID_ADD_NOTE, &label);
+        edzet_cef_str_clear(&label);
+    }
+    edzet_release_cef_obj(model);
+    edzet_release_cef_obj(params);
+    edzet_release_cef_obj(frame);
+    edzet_release_cef_obj(browser);
+}
+
+static int CEF_CALLBACK edzet_cmh_on_context_menu_command(
+    struct _cef_context_menu_handler_t *self,
+    struct _cef_browser_t *browser,
+    struct _cef_frame_t *frame,
+    struct _cef_context_menu_params_t *params,
+    int command_id,
+    cef_event_flags_t event_flags) {
+    (void)event_flags;
+    edzet_context_menu_handler_t *h = (edzet_context_menu_handler_t *)self;
+    int handled = 0;
+    int is_popup = (browser != NULL && browser->is_popup != NULL && browser->is_popup(browser));
+    if (!is_popup && command_id == EDZET_MENU_ID_ADD_NOTE) {
+        int x = 0;
+        int y = 0;
+        if (params != NULL) {
+            if (params->get_xcoord != NULL) {
+                x = params->get_xcoord(params);
+            }
+            if (params->get_ycoord != NULL) {
+                y = params->get_ycoord(params);
+            }
+        }
+        edzetGoOnContextMenuAddNote(h->tab_id, x, y);
+        handled = 1;
+    }
+    edzet_release_cef_obj(params);
+    edzet_release_cef_obj(frame);
+    edzet_release_cef_obj(browser);
+    return handled;
+}
+
 // --- Client ---
 typedef struct {
     cef_client_t client;
@@ -1098,6 +1197,7 @@ typedef struct {
     edzet_request_handler_t *rh;
     edzet_find_handler_t *fh;
     edzet_jsdialog_handler_t *jsh;
+    edzet_context_menu_handler_t *cmh;
 } edzet_client_t;
 
 static void CEF_CALLBACK edzet_client_add_ref(cef_base_ref_counted_t *self) {
@@ -1115,6 +1215,7 @@ static int CEF_CALLBACK edzet_client_release(cef_base_ref_counted_t *self) {
         if (obj->rh) edzet_release_cef_obj(&obj->rh->handler);
         if (obj->fh) edzet_release_cef_obj(&obj->fh->handler);
         if (obj->jsh) edzet_release_cef_obj(&obj->jsh->handler);
+        if (obj->cmh) edzet_release_cef_obj(&obj->cmh->handler);
         free(obj);
         return 1;
     }
@@ -1165,6 +1266,12 @@ static struct _cef_jsdialog_handler_t *CEF_CALLBACK edzet_client_get_jsh(struct 
     edzet_client_t *c = (edzet_client_t *)self;
     c->jsh->handler.base.add_ref(&c->jsh->handler.base);
     return &c->jsh->handler;
+}
+
+static struct _cef_context_menu_handler_t *CEF_CALLBACK edzet_client_get_cmh(struct _cef_client_t *self) {
+    edzet_client_t *c = (edzet_client_t *)self;
+    c->cmh->handler.base.add_ref(&c->cmh->handler.base);
+    return &c->cmh->handler;
 }
 
 static edzet_client_t *edzet_client_create(const char *tab_id) {
@@ -1233,12 +1340,19 @@ static edzet_client_t *edzet_client_create(const char *tab_id) {
     c->jsh->handler.on_reset_dialog_state = edzet_jsh_on_reset_dialog_state;
     c->jsh->handler.on_dialog_closed = edzet_jsh_on_dialog_closed;
 
+    c->cmh = (edzet_context_menu_handler_t *)calloc(1, sizeof(edzet_context_menu_handler_t));
+    edzet_context_menu_handler_t_init_base(c->cmh);
+    edzet_copy_str(c->cmh->tab_id, sizeof(c->cmh->tab_id), tab_id);
+    c->cmh->handler.on_before_context_menu = edzet_cmh_on_before_context_menu;
+    c->cmh->handler.on_context_menu_command = edzet_cmh_on_context_menu_command;
+
     c->client.get_life_span_handler = edzet_client_get_lsh;
     c->client.get_display_handler = edzet_client_get_dh;
     c->client.get_load_handler = edzet_client_get_lh;
     c->client.get_request_handler = edzet_client_get_rh;
     c->client.get_find_handler = edzet_client_get_fh;
     c->client.get_jsdialog_handler = edzet_client_get_jsh;
+    c->client.get_context_menu_handler = edzet_client_get_cmh;
     return c;
 }
 

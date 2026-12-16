@@ -1,0 +1,480 @@
+<script lang="ts">
+  import {
+    Eye,
+    EyeOff,
+    FileText,
+    MapPin,
+    MessageSquarePlus,
+    StickyNote,
+    Trash2,
+    TriangleAlert,
+  } from '@lucide/svelte'
+  import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import type { AnnotationColor, BrowserAnnotation } from './trail'
+
+  let {
+    store = browserStore,
+    onclose,
+  }: {
+    store?: BrowserStore
+    onclose?: () => void
+  } = $props()
+
+  let scope = $state<'page' | 'trail'>('page')
+
+  const scopedAnnotations = $derived<BrowserAnnotation[]>(
+    scope === 'page' ? store.activeNodeAnnotations : store.allAnnotations,
+  )
+  const unanchoredNotes = $derived(scopedAnnotations.filter(ann => Boolean(ann.unanchored)))
+  const regularNotes = $derived(scopedAnnotations.filter(ann => !ann.unanchored))
+  const pinsVisible = $derived(store.pinsVisible)
+  const nodeTitles = $derived.by(() => {
+    const map = new Map<string, string>()
+    for (const node of store.activeFile?.nodes ?? []) {
+      map.set(node.id, node.title || node.url || node.id)
+    }
+    return map
+  })
+
+  function colorCss(color?: AnnotationColor | string): string {
+    switch (color) {
+      case 'blue': return 'var(--accent-solid)'
+      case 'green': return 'var(--success)'
+      case 'rose': return 'var(--danger)'
+      case 'violet': return '#7c3aed'
+      default: return 'var(--warning)'
+    }
+  }
+
+  function quotePreview(ann: BrowserAnnotation): string {
+    if (ann.quote) return ann.quote
+    if (ann.exact) return ann.exact
+    if (ann.elementLabel) return `Element: ${ann.elementLabel}`
+    return ''
+  }
+
+  async function handleRepin(annId: string) {
+    onclose?.()
+    await store.startPinMode(annId)
+  }
+
+  async function handleFocus(annId: string) {
+    onclose?.()
+    await store.focusAnnotation(annId)
+  }
+
+  async function handleStartPin() {
+    onclose?.()
+    await store.startPinMode()
+  }
+</script>
+
+<div class="ann-popover" data-browser-annotations-popover>
+  <div class="ann-header">
+    <div class="scope-switch" role="group" aria-label="Annotation scope">
+      <button
+        type="button"
+        class="ghost sm scope-btn"
+        aria-pressed={scope === 'page'}
+        onclick={() => { scope = 'page' }}
+      >This page</button>
+      <button
+        type="button"
+        class="ghost sm scope-btn"
+        aria-pressed={scope === 'trail'}
+        onclick={() => { scope = 'trail' }}
+      >Whole trail</button>
+    </div>
+
+    <button
+      type="button"
+      class="ghost sm quiet-btn"
+      aria-pressed={!pinsVisible}
+      title={pinsVisible ? 'Hide pin markers on pages' : 'Show pin markers on pages'}
+      onclick={() => void store.toggleHidePins()}
+    >
+      {#if pinsVisible}
+        <EyeOff size={13} strokeWidth={1.75} />
+        <span>Hide pins</span>
+      {:else}
+        <Eye size={13} strokeWidth={1.75} />
+        <span>Show pins</span>
+      {/if}
+    </button>
+  </div>
+
+  <div class="ann-scroll">
+    {#if unanchoredNotes.length > 0}
+      <section class="unanchored-section" aria-label="Page changed — unanchored">
+        <div class="section-banner">
+          <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
+          <span class="section-title">Page changed — unanchored</span>
+          <span class="section-count">{unanchoredNotes.length}</span>
+        </div>
+
+        <ul class="ann-list" role="list">
+          {#each unanchoredNotes as ann (ann.id)}
+            {@const quote = quotePreview(ann)}
+            {@const pageTitle = nodeTitles.get(ann.node)}
+            <li class="ann-card unanchored" style:--note-color={colorCss(ann.color)}>
+              {#if scope === 'trail' && pageTitle}
+                <div class="ann-page" dir="auto">{pageTitle}</div>
+              {/if}
+              {#if quote}
+                <blockquote class="ann-quote" dir="auto">{quote}</blockquote>
+              {/if}
+              {#if ann.body}
+                <p class="ann-body" dir="auto">{ann.body}</p>
+              {/if}
+              <div class="unanchored-actions">
+                <button
+                  type="button"
+                  class="primary sm action-chip"
+                  title="Pick a new element on the page for this note"
+                  onclick={() => void handleRepin(ann.id)}
+                >
+                  <MapPin size={12} strokeWidth={1.9} />
+                  <span>Re-pin</span>
+                </button>
+                <button
+                  type="button"
+                  class="sm action-chip"
+                  title="Keep this note attached to the page without an element pin"
+                  onclick={() => void store.keepAsPageNote(ann.id)}
+                >
+                  <StickyNote size={12} strokeWidth={1.75} />
+                  <span>Keep as page note</span>
+                </button>
+                <button
+                  type="button"
+                  class="ghost sm danger action-chip"
+                  title="Delete note"
+                  onclick={() => void store.deleteAnnotation(ann.id)}
+                >
+                  <Trash2 size={12} strokeWidth={1.75} />
+                  <span>Delete</span>
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if regularNotes.length > 0}
+      <section class="notes-section" aria-label="Saved notes">
+        {#if unanchoredNotes.length > 0}
+          <div class="section-label">Anchored &amp; page notes</div>
+        {/if}
+        <ul class="ann-list" role="list">
+          {#each regularNotes as ann (ann.id)}
+            {@const quote = quotePreview(ann)}
+            {@const pageTitle = nodeTitles.get(ann.node)}
+            <li class="ann-card" style:--note-color={colorCss(ann.color)}>
+              <div class="ann-card-row">
+                <button
+                  type="button"
+                  class="ghost ann-jump"
+                  title={ann.pageLevel ? 'Open page note' : 'Jump to pinned element on page'}
+                  onclick={() => void handleFocus(ann.id)}
+                >
+                  <span class="ann-meta">
+                    {#if ann.pageLevel}
+                      <span class="ann-kind"><FileText size={11} strokeWidth={1.75} aria-hidden="true" />Page note</span>
+                    {:else if ann.elementLabel && !ann.quote}
+                      <span class="ann-kind"><MapPin size={11} strokeWidth={1.75} aria-hidden="true" />{ann.elementLabel}</span>
+                    {/if}
+                    {#if scope === 'trail' && pageTitle}
+                      <bdi class="ann-page-inline" dir="auto">{pageTitle}</bdi>
+                    {/if}
+                  </span>
+                  {#if quote && !(ann.elementLabel && !ann.quote)}
+                    <span class="ann-quote inline" dir="auto">{quote}</span>
+                  {/if}
+                  {#if ann.body}
+                    <span class="ann-body" dir="auto">{ann.body}</span>
+                  {/if}
+                </button>
+
+                <button
+                  type="button"
+                  class="ghost icon ann-delete"
+                  title="Delete note"
+                  aria-label="Delete note"
+                  onclick={() => void store.deleteAnnotation(ann.id)}
+                >
+                  <Trash2 size={12} strokeWidth={1.75} />
+                </button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    {#if scopedAnnotations.length === 0}
+      <div class="ann-empty">
+        <p>
+          {scope === 'page'
+            ? 'No notes on this page yet. Pin a note to any element or highlight text to comment.'
+            : 'No notes saved in this browser trail yet.'}
+        </p>
+        {#if store.activeTab && store.activeFile}
+          <button
+            type="button"
+            class="primary sm"
+            onclick={() => void handleStartPin()}
+          >
+            <MessageSquarePlus size={13} strokeWidth={1.9} />
+            <span>Pin note</span>
+          </button>
+        {/if}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .ann-popover {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px;
+    min-inline-size: 0;
+  }
+
+  .ann-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-block-end: 6px;
+    border-block-end: 1px solid var(--line);
+  }
+
+  .scope-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+  }
+
+  .scope-btn {
+    min-block-size: 24px;
+    padding: 2px 8px;
+    font-size: var(--fs-12);
+    border-radius: 6px;
+    color: var(--muted);
+  }
+  .scope-btn[aria-pressed='true'] {
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+  }
+
+  .quiet-btn {
+    min-block-size: 26px;
+    padding: 2px 8px;
+    font-size: var(--fs-12);
+    color: var(--muted);
+    gap: 5px;
+  }
+
+  .ann-scroll {
+    max-block-size: 480px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .unanchored-section,
+  .notes-section {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .section-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: var(--r-chip);
+    background: var(--warning-tint);
+    color: var(--warning);
+    font-size: var(--fs-12);
+    font-weight: 600;
+  }
+
+  .section-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .section-count {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .section-label {
+    flex: none;
+    padding-inline: 4px;
+    font-size: var(--fs-11);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--quiet);
+  }
+
+  .ann-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ann-card {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 9px;
+    border-radius: var(--r-control);
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--note-color, var(--warning));
+    background: var(--paper);
+  }
+
+  .ann-card.unanchored {
+    background: color-mix(in srgb, var(--warning-tint) 35%, var(--paper));
+    border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
+  }
+
+  .ann-card-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .ann-jump {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 0;
+    text-align: start;
+    white-space: normal;
+    background: transparent;
+    border-radius: 4px;
+  }
+  .ann-jump:hover:not(:disabled) {
+    background: transparent;
+  }
+
+  .ann-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ann-meta:empty {
+    display: none;
+  }
+
+  .ann-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
+  }
+
+  .ann-page,
+  .ann-page-inline {
+    font-size: var(--fs-11);
+    color: var(--quiet);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ann-quote {
+    margin: 0;
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.4;
+    word-break: break-word;
+  }
+
+  .ann-body {
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--fs-13);
+    font-weight: 400;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+
+  .unanchored-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block-start: 2px;
+  }
+
+  .action-chip {
+    min-block-size: 24px;
+    padding: 2px 8px;
+    font-size: var(--fs-11);
+    gap: 4px;
+  }
+
+  .ann-delete {
+    flex: none;
+    inline-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--quiet);
+  }
+  .ann-delete:hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--danger-tint);
+  }
+
+  .ann-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 12px;
+    text-align: center;
+  }
+  .ann-empty p {
+    margin: 0;
+    font-size: var(--fs-12);
+    line-height: 1.45;
+    color: var(--muted);
+  }
+</style>

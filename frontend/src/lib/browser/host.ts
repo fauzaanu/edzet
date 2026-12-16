@@ -10,7 +10,6 @@ export type BrowserCommandAction =
 export interface BrowserCommandDetail {
   action?: string
   url?: string
-  profileId?: string
 }
 
 export interface BrowserHostActions {
@@ -52,6 +51,7 @@ export interface BrowserShortcutContext {
   studioViewOpen: boolean
   typing: boolean
   focusAddressBar?: () => void
+  startPinMode?: () => void
 }
 
 /**
@@ -100,7 +100,6 @@ export function handleBrowserCommand(
       if (store.installed) {
         void store.openTab({
           ...(detail?.url ? { url: detail.url } : {}),
-          ...(detail?.profileId ? { profileId: detail.profileId } : {}),
           activate: true,
         })
       }
@@ -152,6 +151,18 @@ export function isEdzetCoreShortcut(event: BrowserShortcutEvent): boolean {
 }
 
 /**
+ * Whether the keyboard event matches the one-shot Element Pin shortcut
+ * (`⌘⇧M` / `Ctrl+Shift+M`).
+ */
+export function isBrowserPinShortcut(event: BrowserShortcutEvent): boolean {
+  const mod = event.metaKey || event.ctrlKey
+  if (!mod || !event.shiftKey || event.altKey) return false
+  const key = event.key.toLowerCase()
+  const code = event.code ?? ''
+  return key === 'm' || code === 'KeyM'
+}
+
+/**
  * Routes a global window keydown to BrowserStore when the embedded Browser is
  * active or focused, while preserving IME composition and Edzet core chords.
  */
@@ -171,6 +182,20 @@ export function routeBrowserShortcut(
   }
   const mod = event.metaKey || event.ctrlKey
   if (!mod && !event.altKey && context.typing && event.key !== 'Escape') {
+    return false
+  }
+  if (isBrowserPinShortcut(event)) {
+    const storeWithPin = store as BrowserStore & { startPinMode?: () => void }
+    const triggerPin = context.startPinMode ?? (
+      typeof storeWithPin.startPinMode === 'function'
+        ? () => storeWithPin.startPinMode?.()
+        : undefined
+    )
+    if (triggerPin) {
+      event.preventDefault()
+      triggerPin()
+      return true
+    }
     return false
   }
   return store.handleKeydown(

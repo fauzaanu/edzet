@@ -60,12 +60,12 @@ func init() {
 	application.RegisterEvent[chat.SubagentChanged](chat.SubagentEvent)
 	application.RegisterEvent[browser.ChangedEvent](browser.ChangedEventName)
 	application.RegisterEvent[browser.EngineProgress](browser.EngineProgressEventName)
+	application.RegisterEvent[browser.AnnotationEvent](browser.AnnotationEventName)
 	application.RegisterEvent[desktop.BrowserEngineStatus](desktop.BrowserStatusEvent)
 	application.RegisterEvent[desktop.BrowserEngineProgress](desktop.BrowserProgressEvent)
 	application.RegisterEvent[desktop.BrowserTabList](desktop.BrowserTabsEvent)
 	application.RegisterEvent[desktop.BrowserTab](desktop.BrowserTabUpdatedEvent)
 	application.RegisterEvent[desktop.BrowserFindResult](desktop.BrowserFindResultEvent)
-	application.RegisterEvent[[]desktop.BrowserProfile](desktop.BrowserProfilesEvent)
 	application.RegisterEvent[desktop.BrowserSettings](desktop.BrowserSettingsEvent)
 	application.RegisterEvent[desktop.MailMergeProgress](desktop.MailMergeProgressEvent)
 }
@@ -334,6 +334,11 @@ func runDesktop() error {
 				})
 			}
 		},
+		OnAnnotation: func(event browser.AnnotationEvent) {
+			if desktopApp != nil {
+				desktopApp.Event.Emit(browser.AnnotationEventName, event)
+			}
+		},
 	}); bmErr != nil {
 		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
 		close(browserSyncDone)
@@ -357,6 +362,7 @@ func runDesktop() error {
 		}(bm)
 	}
 	browserService = desktop.NewBrowserService(coreGate, browserManager)
+	desktop.AttachBrowserWorkspace(browserService, domain)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())

@@ -44,23 +44,19 @@ const (
 	PopupActionNavigate  PopupAction = "navigate"
 )
 
-// PopupDecision is returned by OnBeforePopup to direct tab creation while
-// preserving the parent tab's RequestContext/ProfileID.
+// PopupDecision is returned by OnBeforePopup to direct tab creation.
 type PopupDecision struct {
 	Action         PopupAction `json:"action"`
-	ProfileID      string      `json:"profileId,omitempty"`
 	TargetURL      string      `json:"targetUrl,omitempty"`
 	PreserveOpener bool        `json:"preserveOpener,omitempty"`
 	Reason         string      `json:"reason,omitempty"`
 }
 
-// RequestContextState tracks a CEF RequestContext bound to a single profile.
+// RequestContextState tracks CEF's default RequestContext state.
 type RequestContextState struct {
-	ProfileID string `json:"profileId"`
-	CachePath string `json:"cachePath"`
-	Ephemeral bool   `json:"ephemeral"`
+	CachePath  string `json:"cachePath"`
 	Generation uint64 `json:"generation"`
-	TabCount  int    `json:"tabCount"`
+	TabCount   int    `json:"tabCount"`
 }
 
 // LoadStatus reports the dynamic CEF runtime loading state.
@@ -79,18 +75,17 @@ type LoadStatus struct {
 
 // TabViewState captures native child-view geometry, DPR, and visibility for a tab.
 type TabViewState struct {
-	TabID             string               `json:"tabId"`
-	ProfileID         string               `json:"profileId"`
-	ChildViewHandle   uintptr              `json:"childViewHandle"`
-	Bounds            browser.ViewportRect `json:"bounds"`
-	DeviceScaleFactor float64              `json:"deviceScaleFactor"`
-	Visible           bool                 `json:"visible"`
-	URL               string               `json:"url"`
-	Zoom              float64              `json:"zoom"`
-	Muted             bool                 `json:"muted"`
-	Appearance        browser.Appearance   `json:"appearance"`
-	Viewport          browser.ViewportSetting `json:"viewport"`
-	DevToolsEndpoint  string               `json:"devToolsEndpoint,omitempty"`
+	TabID             string                    `json:"tabId"`
+	ChildViewHandle   uintptr                   `json:"childViewHandle"`
+	Bounds            browser.ViewportRect      `json:"bounds"`
+	DeviceScaleFactor float64                   `json:"deviceScaleFactor"`
+	Visible           bool                      `json:"visible"`
+	URL               string                    `json:"url"`
+	Zoom              float64                   `json:"zoom"`
+	Muted             bool                      `json:"muted"`
+	Appearance        browser.Appearance        `json:"appearance"`
+	Viewport          browser.ViewportSetting   `json:"viewport"`
+	DevToolsEndpoint  string                    `json:"devToolsEndpoint,omitempty"`
 }
 
 // BackendOptions configures a cef.Backend.
@@ -233,7 +228,6 @@ func (b *Backend) TabView(tabID string) (TabViewState, bool) {
 	}
 	return TabViewState{
 		TabID:             tab.state.ID,
-		ProfileID:         tab.state.ProfileID,
 		ChildViewHandle:   tab.viewHandle,
 		Bounds:            tab.bounds,
 		DeviceScaleFactor: tab.dpr,
@@ -428,21 +422,45 @@ func (b *Backend) OnBeforeBrowse(_ string, rawURL string, _ bool) error {
 	return err
 }
 
-// OnBeforeResourceLoad enforces URLPolicy confinement for subresource requests
-// (fetch, XHR, scripts, stylesheets, images, WebSockets) so web pages can never
-// probe Edzet's internal MCP loopback server or local files.
-func (b *Backend) OnBeforeResourceLoad(_ string, rawURL, _ string) error {
+// OnBeforeResourceLoad enforces URLPolicy confinement FIRST (strict security
+// invariant so pages can never probe Edzet's internal MCP loopback server or
+// local files), and THEN delegates to the optional built-in ad blocker check.
+func (b *Backend) OnBeforeResourceLoad(tabID, rawURL, resourceType string) error {
 	policy := b.urlPolicy()
-	return policy.ValidateResourceURL(rawURL)
+	if err := policy.ValidateResourceURL(rawURL); err != nil {
+		return err
+	}
+	b.mu.RLock()
+	onAdBlock := b.cfg.OnAdBlockCheck
+	var pageURL string
+	if tab, ok := b.tabs[tabID]; ok {
+		pageURL = tab.state.URL
+	}
+	b.mu.RUnlock()
+	if onAdBlock != nil && onAdBlock(tabID, rawURL, pageURL, resourceType) {
+		return browser.NewError(browser.ErrURLBlocked, "request blocked by built-in ad blocker")
+	}
+	return nil
+}
+
+// OnContextMenuAddNote forwards a right-click "Add note here" context menu
+// command at viewport DIP coordinates (x, y) to BackendConfig.OnContextMenuAddNote.
+func (b *Backend) OnContextMenuAddNote(tabID string, x, y int) {
+	b.mu.RLock()
+	cb := b.cfg.OnContextMenuAddNote
+	b.mu.RUnlock()
+	if cb != nil {
+		cb(tabID, x, y)
+	}
 }
 
 // OnBeforePopup enforces URL confinement and Edzet's OAuth popup/tab policy:
 //   - Blocked schemes and Edzet's loopback MCP origin are always refused.
-//   - OAuth/SSO popups open as a managed OAuth tab sharing the parent tab's
-//     RequestContext (so cookies and login state stay in the same profile).
-//   - User-gesture popups and new tabs open as managed tabs in the parent profile.
+//   - OAuth/SSO popups open as a managed OAuth tab sharing the default
+//     RequestContext (so cookies and login state stay in the same session).
+//   - User-gesture popups and new tabs open as managed tabs.
 //   - Unsolicited non-gesture popups are blocked.
-func (b *Backend) OnBeforePopup(parentTabID, targetURL string, disposition PopupDisposition, userGesture bool) (PopupDecision, error) {
+func (b *Backend) OnBeforePopup(_ string, targetURL string, disposition PopupDisposition, userGesture bool) (PopupDecision, error) {
 	validated, err := b.urlPolicy().ValidateNavigationURL(targetURL)
 	if err != nil {
 		return PopupDecision{
@@ -451,28 +469,18 @@ func (b *Backend) OnBeforePopup(parentTabID, targetURL string, disposition Popup
 		}, err
 	}
 
-	b.mu.RLock()
-	parent, ok := b.tabs[parentTabID]
-	profileID := browser.DefaultProfileID
-	if ok {
-		profileID = parent.state.ProfileID
-	}
-	b.mu.RUnlock()
-
 	if isLikelyOAuthURL(validated) {
 		return PopupDecision{
 			Action:         PopupActionOAuthTab,
-			ProfileID:      profileID,
 			TargetURL:      validated,
 			PreserveOpener: true,
-			Reason:         "OAuth flow routed to managed tab in parent profile",
+			Reason:         "OAuth flow routed to managed tab",
 		}, nil
 	}
 
 	if disposition == PopupDispositionCurrentTab {
 		return PopupDecision{
 			Action:    PopupActionNavigate,
-			ProfileID: profileID,
 			TargetURL: validated,
 		}, nil
 	}
@@ -480,7 +488,6 @@ func (b *Backend) OnBeforePopup(parentTabID, targetURL string, disposition Popup
 	if !userGesture && (disposition == PopupDispositionNewPopup || disposition == PopupDispositionNewWindow) {
 		return PopupDecision{
 			Action:    PopupActionBlock,
-			ProfileID: profileID,
 			TargetURL: validated,
 			Reason:    "unsolicited popup blocked without user gesture",
 		}, nil
@@ -488,7 +495,6 @@ func (b *Backend) OnBeforePopup(parentTabID, targetURL string, disposition Popup
 
 	return PopupDecision{
 		Action:         PopupActionNewTab,
-		ProfileID:      profileID,
 		TargetURL:      validated,
 		PreserveOpener: disposition == PopupDispositionNewPopup,
 	}, nil
@@ -517,7 +523,6 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	now := time.Now().UTC().Format(time.RFC3339)
 	tabState := browser.TabState{
 		ID:         req.TabID,
-		ProfileID:  req.ProfileID,
 		URL:        validated,
 		Status:     browser.NavStatusIdle,
 		Zoom:       req.Zoom,
@@ -544,10 +549,8 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	}
 
 	b.mu.Lock()
-	rc := b.ensureRequestContextLocked(req.ProfileID, req.ProfileDir, req.Ephemeral)
+	rc := b.ensureRequestContextLocked(req.ProfileDir)
 	rc.TabCount++
-	cachePath := rc.CachePath
-	ephemeral := rc.Ephemeral
 	b.tabs[req.TabID] = &cefTab{
 		state:        tabState,
 		viewHandle:   childHandle,
@@ -559,19 +562,13 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	b.mu.Unlock()
 
 	if live != nil {
-		liveCachePath := cachePath
-		if !ephemeral && (strings.EqualFold(req.ProfileID, browser.DefaultProfileID) || strings.EqualFold(filepath.Base(cachePath), browser.DefaultProfileID)) {
-			// The built-in "default" profile uses Chromium's global default
-			// RequestContext opened at <rootCache>/Default during cef_initialize.
-			liveCachePath = ""
-		} else if !ephemeral && liveCachePath != "" {
-			_ = os.MkdirAll(liveCachePath, 0o700)
-		}
+		// Edzet Browser uses Chromium's single persistent global default
+		// RequestContext opened at <rootCache>/Default during cef_initialize.
 		openErr := live.OpenLiveTab(LiveTabConfig{
 			TabID:              req.TabID,
-			ProfileID:          req.ProfileID,
-			CachePath:          liveCachePath,
-			Ephemeral:          ephemeral,
+			ProfileID:          browser.DefaultProfileID,
+			CachePath:          "",
+			Ephemeral:          false,
 			URL:                validated,
 			ParentWindowHandle: b.parentHandle(),
 			Bounds:             bounds,
@@ -580,11 +577,8 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		if openErr != nil {
 			b.mu.Lock()
 			delete(b.tabs, req.TabID)
-			if r, ok := b.contexts[req.ProfileID]; ok && r.TabCount > 0 {
+			if r, ok := b.contexts[browser.DefaultProfileID]; ok && r.TabCount > 0 {
 				r.TabCount--
-				if r.Ephemeral && r.TabCount == 0 {
-					delete(b.contexts, req.ProfileID)
-				}
 			}
 			b.mu.Unlock()
 			return browser.TabState{}, openErr
@@ -603,11 +597,8 @@ func (b *Backend) CloseTab(_ context.Context, tabID string) error {
 		return browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
 	delete(b.tabs, tabID)
-	if rc, exists := b.contexts[tab.state.ProfileID]; exists && rc.TabCount > 0 {
+	if rc, exists := b.contexts[browser.DefaultProfileID]; exists && rc.TabCount > 0 {
 		rc.TabCount--
-		if rc.Ephemeral && rc.TabCount == 0 {
-			delete(b.contexts, tab.state.ProfileID)
-		}
 	}
 	viewHandle := tab.viewHandle
 	live := b.liveBridge
@@ -1045,35 +1036,28 @@ func (b *Backend) HandleDialog(_ context.Context, tabID string, accept bool, pro
 	return nil
 }
 
-func (b *Backend) ClearProfileData(_ context.Context, profileID string) error {
+func (b *Backend) ClearBrowsingData(_ context.Context) error {
 	b.mu.Lock()
-	if rc, ok := b.contexts[profileID]; ok {
+	if rc, ok := b.contexts[browser.DefaultProfileID]; ok {
 		rc.Generation++
 	}
 	live := b.liveBridge
 	b.mu.Unlock()
 	if live != nil {
-		return live.ClearProfileLive(profileID)
+		return live.ClearProfileLive(browser.DefaultProfileID)
 	}
 	return nil
 }
 
-func (b *Backend) ensureRequestContextLocked(profileID, profileDir string, ephemeral bool) *RequestContextState {
-	if rc, ok := b.contexts[profileID]; ok {
+func (b *Backend) ensureRequestContextLocked(profileDir string) *RequestContextState {
+	if rc, ok := b.contexts[browser.DefaultProfileID]; ok {
 		return rc
 	}
-	cachePath := profileDir
-	if ephemeral || profileID == browser.IncognitoProfileID {
-		cachePath = ""
-		ephemeral = true
-	}
 	rc := &RequestContextState{
-		ProfileID:  profileID,
-		CachePath:  cachePath,
-		Ephemeral:  ephemeral,
+		CachePath:  profileDir,
 		Generation: 1,
 	}
-	b.contexts[profileID] = rc
+	b.contexts[browser.DefaultProfileID] = rc
 	return rc
 }
 
@@ -1241,13 +1225,14 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 		},
 		OnBeforeBrowse: func(tabID, rawURL string, isMainFrame, userGesture, _ bool) bool {
 			if !isMainFrame {
-				// Subframes must still respect resource confinement (blocks MCP loopback & file://).
-				return b.OnBeforeResourceLoad(tabID, rawURL, "subframe") != nil
+				// Subframes must still respect resource confinement (blocks MCP loopback & file://)
+				// and the built-in ad blocker.
+				return b.OnBeforeResourceLoad(tabID, rawURL, "subdocument") != nil
 			}
 			return b.OnBeforeBrowse(tabID, rawURL, userGesture) != nil
 		},
-		OnBeforeResourceLoad: func(tabID, rawURL string) bool {
-			return b.OnBeforeResourceLoad(tabID, rawURL, "") != nil
+		OnBeforeResourceLoad: func(tabID, rawURL, resourceType string) bool {
+			return b.OnBeforeResourceLoad(tabID, rawURL, resourceType) != nil
 		},
 		OnBeforePopup: func(tabID, targetURL string, disposition PopupDisposition, userGesture bool) bool {
 			dec, err := b.OnBeforePopup(tabID, targetURL, disposition, userGesture)
@@ -1263,12 +1248,11 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 			case PopupActionOAuthTab:
 				if disposition == PopupDispositionNewPopup && dec.PreserveOpener {
 					// Allow native Alloy OAuth popup so window.opener.postMessage works seamlessly
-					// while sharing the parent tab's RequestContext and profile cookies.
+					// while sharing the default RequestContext cookies.
 					return false
 				}
 				b.dispatchPopupRequest(browser.PopupRequest{
 					ParentTabID:    tabID,
-					ProfileID:      dec.ProfileID,
 					URL:            dec.TargetURL,
 					Background:     disposition == PopupDispositionNewBackgroundTab,
 					IsOAuth:        true,
@@ -1278,7 +1262,6 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 			default:
 				b.dispatchPopupRequest(browser.PopupRequest{
 					ParentTabID:    tabID,
-					ProfileID:      dec.ProfileID,
 					URL:            dec.TargetURL,
 					Background:     disposition == PopupDispositionNewBackgroundTab,
 					IsOAuth:        false,
@@ -1370,6 +1353,9 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 					Dialog: nil,
 				})
 			}
+		},
+		OnContextMenuAddNote: func(tabID string, x, y int) {
+			b.OnContextMenuAddNote(tabID, x, y)
 		},
 	}
 }

@@ -3,22 +3,26 @@
     ArrowLeft,
     ArrowRight,
     Bot,
-    Check,
-    EyeOff,
+    ChevronDown,
+    GitBranch,
     Globe,
     Hand,
     Lock,
     Maximize2,
+    MessageSquare,
+    MessageSquarePlus,
     Monitor,
     Moon,
     PanelRight,
     RotateCw,
     Search,
+    Settings,
+    Shield,
+    ShieldOff,
     SlidersHorizontal,
     Smartphone,
     Sun,
     Tablet,
-    User,
     X,
     ZoomIn,
     ZoomOut,
@@ -31,6 +35,9 @@
   } from '../api/browser'
   import Popover from '../components/Popover.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import BrowserAdBlockPopover from './BrowserAdBlockPopover.svelte'
+  import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
 
   let {
     store = browserStore,
@@ -49,14 +56,32 @@
   let addressEl: HTMLInputElement | undefined
   let editingAddress = $state(false)
   let addressDraft = $state('')
+  let openPopoverCount = 0
 
   const activeTab = $derived(store.activeTab)
-  const activeUrl = $derived(activeTab?.url ?? '')
+  const activeUrl = $derived(activeTab?.url ?? store.activeTrailNode?.url ?? '')
   const isSecure = $derived(activeUrl.startsWith('https://'))
+  const displayUrl = $derived.by(() => {
+    const raw = activeUrl.trim()
+    if (!raw || raw === 'about:blank') return ''
+    return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '')
+  })
+
+  const hasFile = $derived(Boolean(store.activeFile))
+  const trailCount = $derived(hasFile ? store.flatTrailItems.length : store.tabs.length)
+  const noteCount = $derived(store.activeNodeAnnotations.length)
+  const totalNoteCount = $derived(store.allAnnotations.length)
+  const unanchoredCount = $derived(store.unanchoredCount)
+  const pinActive = $derived(store.pinModeActive)
+
+  const adBlockEnabled = $derived(store.settings.adBlockEnabled && store.adBlockStatus.enabled)
+  const adBlockPaused = $derived(store.effectiveAdBlockPaused)
+  const blockedCount = $derived(store.effectiveBlockedCount)
+  const adBlockActive = $derived(adBlockEnabled && !adBlockPaused)
+
   const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
   const activeAppearance = $derived<BrowserAppearance>(activeTab?.appearance ?? store.settings.defaultAppearance ?? 'system')
   const activeViewport = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? store.settings.defaultViewportPreset ?? 'responsive')
-  const activeProfile = $derived(store.activeProfile)
   const aiDriving = $derived(store.aiDrivingActiveTab)
   const canHandBack = $derived(store.canHandBackActiveTab)
 
@@ -85,12 +110,27 @@
     return { destroy: release }
   }
 
+  function onPopoverOpen() {
+    openPopoverCount += 1
+    store.setToolbarPopoverOpen(true)
+  }
+
+  function onPopoverClose() {
+    openPopoverCount = Math.max(0, openPopoverCount - 1)
+    if (openPopoverCount === 0) store.setToolbarPopoverOpen(false)
+  }
+
   function submitAddress(event: SubmitEvent) {
     event.preventDefault()
     const target = addressDraft.trim()
     editingAddress = false
     addressEl?.blur()
     if (target) void store.navigate(target)
+  }
+
+  function handlePinToggle() {
+    if (pinActive) void store.cancelPinMode()
+    else void store.startPinMode()
   }
 
   function switchSurface() {
@@ -108,7 +148,7 @@
     <div class="nav-group">
       <button
         type="button"
-        class="ghost sm icon"
+        class="ghost sm icon nav-btn"
         disabled={!activeTab?.canGoBack}
         aria-label="Back"
         title="Back (Cmd/Ctrl+[)"
@@ -119,7 +159,7 @@
 
       <button
         type="button"
-        class="ghost sm icon"
+        class="ghost sm icon nav-btn"
         disabled={!activeTab?.canGoForward}
         aria-label="Forward"
         title="Forward (Cmd/Ctrl+])"
@@ -131,7 +171,7 @@
       {#if activeTab?.loading}
         <button
           type="button"
-          class="ghost sm icon"
+          class="ghost sm icon nav-btn"
           aria-label="Stop loading"
           title="Stop loading (Escape)"
           onclick={() => void store.stopLoading()}
@@ -141,7 +181,7 @@
       {:else}
         <button
           type="button"
-          class="ghost sm icon"
+          class="ghost sm icon nav-btn"
           disabled={!activeTab}
           aria-label="Reload"
           title="Reload (Cmd/Ctrl+R)"
@@ -152,12 +192,35 @@
       {/if}
     </div>
 
+    <Popover
+      label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
+      title={hasFile ? `Switch pages in trail (${trailCount})` : `Open tabs (${trailCount})`}
+      triggerClass={compact ? 'ghost sm trail-trigger compact-trigger' : 'ghost sm trail-trigger'}
+      width="25rem"
+      onopen={onPopoverOpen}
+      onclose={onPopoverClose}
+    >
+      {#snippet trigger()}
+        <GitBranch size={13} strokeWidth={1.8} />
+        {#if !compact}
+          <span class="trigger-text">{hasFile ? 'Trail' : 'Tabs'}</span>
+        {/if}
+        <span class="trigger-count">{trailCount}</span>
+        <ChevronDown size={12} strokeWidth={1.9} />
+      {/snippet}
+      {#snippet children(close)}
+        <div use:holdOverlay>
+          <BrowserTrailPopover {store} onclose={close} />
+        </div>
+      {/snippet}
+    </Popover>
+
     <form class="address-form" onsubmit={submitAddress}>
       <span class="origin-icon" class:secure={isSecure} aria-hidden="true" title={isSecure ? 'HTTPS connection' : 'Page address'}>
         {#if isSecure}
-          <Lock size={13} strokeWidth={1.75} />
+          <Lock size={12} strokeWidth={1.85} />
         {:else}
-          <Globe size={13} strokeWidth={1.75} />
+          <Globe size={12} strokeWidth={1.85} />
         {/if}
       </span>
       <input
@@ -170,7 +233,7 @@
         spellcheck="false"
         placeholder="Search or enter URL"
         aria-label="Address or search"
-        value={editingAddress ? addressDraft : activeUrl}
+        value={editingAddress ? addressDraft : displayUrl}
         onfocus={event => {
           addressDraft = activeUrl
           editingAddress = true
@@ -218,51 +281,74 @@
     {/if}
 
     <div class="tools-group">
+      <div class="pin-split" class:active={pinActive}>
+        <button
+          type="button"
+          class={compact ? 'ghost sm icon pin-btn' : 'ghost sm pin-btn'}
+          disabled={!activeTab}
+          aria-pressed={pinActive}
+          aria-label={pinActive ? 'Cancel pin mode' : 'Pin note to page element'}
+          title={pinActive ? 'Click any element to pin a note (Esc to cancel)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
+          onclick={handlePinToggle}
+        >
+          <MessageSquarePlus size={14} strokeWidth={1.75} />
+          {#if !compact}
+            <span class="trigger-text">Pin</span>
+          {/if}
+        </button>
+
+        <Popover
+          label={unanchoredCount > 0 ? `Notes (${noteCount}, ${unanchoredCount} unanchored)` : `Notes (${noteCount})`}
+          title={unanchoredCount > 0
+            ? `${noteCount} notes on this page · ${unanchoredCount} unanchored`
+            : `${noteCount} notes on this page (${totalNoteCount} in trail)`}
+          triggerClass={compact ? 'ghost sm notes-trigger compact-trigger' : 'ghost sm notes-trigger'}
+          width="24.5rem"
+          onopen={onPopoverOpen}
+          onclose={onPopoverClose}
+        >
+          {#snippet trigger()}
+            <MessageSquare size={13} strokeWidth={1.75} />
+            {#if noteCount > 0 || totalNoteCount > 0}
+              <span class="trigger-count">{noteCount}</span>
+            {/if}
+            {#if !compact && unanchoredCount > 0}
+              <span class="unanchored-tag">· {unanchoredCount} unanchored</span>
+            {/if}
+            <ChevronDown size={11} strokeWidth={1.9} />
+          {/snippet}
+          {#snippet children(close)}
+            <div use:holdOverlay>
+              <BrowserAnnotationsPopover {store} onclose={close} />
+            </div>
+          {/snippet}
+        </Popover>
+      </div>
+
       <Popover
-        label="Browser profile"
-        title={`Profile: ${activeProfile.name}`}
-        triggerClass={compact ? 'ghost sm icon' : 'ghost sm profile-trigger'}
-        width="15rem"
+        label={adBlockActive ? `Ad blocker active (${blockedCount} blocked)` : 'Ad blocker paused or off'}
+        title={adBlockActive ? `Ad Blocker: ${blockedCount} blocked on this page` : 'Ad Blocker'}
+        triggerClass={blockedCount > 0 && adBlockActive ? 'ghost sm shield-trigger has-count' : 'ghost sm icon shield-trigger'}
+        width="17rem"
+        onopen={() => {
+          onPopoverOpen()
+          void store.refreshAdBlockStatus()
+        }}
+        onclose={onPopoverClose}
       >
         {#snippet trigger()}
-          {#if activeProfile.kind === 'incognito'}
-            <EyeOff size={14} strokeWidth={1.75} />
+          {#if adBlockActive}
+            <Shield size={14} strokeWidth={1.75} />
+            {#if blockedCount > 0}
+              <span class="trigger-count">{blockedCount}</span>
+            {/if}
           {:else}
-            <User size={14} strokeWidth={1.75} />
-          {/if}
-          {#if !compact}
-            <span class="profile-label" dir="auto">{activeProfile.name}</span>
+            <ShieldOff size={14} strokeWidth={1.75} />
           {/if}
         {/snippet}
         {#snippet children(close)}
-          <div class="menu" use:holdOverlay>
-            <div class="menu-heading">Open tab in profile</div>
-            <div class="menu-scroll">
-              <div class="menu-list">
-                {#each store.profiles as profile (profile.id)}
-                  {@const current = profile.id === activeProfile.id}
-                  <button
-                    type="button"
-                    class="ghost sm menu-item"
-                    aria-pressed={current}
-                    onclick={() => {
-                      void store.openTab({ profileId: profile.id, activate: true })
-                      close()
-                    }}
-                  >
-                    {#if profile.kind === 'incognito'}
-                      <EyeOff size={14} strokeWidth={1.75} />
-                    {:else}
-                      <User size={14} strokeWidth={1.75} />
-                    {/if}
-                    <span class="menu-item-label" dir="auto">{profile.name}</span>
-                    {#if current}
-                      <Check size={13} strokeWidth={1.75} />
-                    {/if}
-                  </button>
-                {/each}
-              </div>
-            </div>
+          <div use:holdOverlay>
+            <BrowserAdBlockPopover {store} onclose={close} />
           </div>
         {/snippet}
       </Popover>
@@ -272,6 +358,8 @@
         title={`View options (${zoomPercent}%)`}
         triggerClass={zoomPercent !== 100 && !compact ? 'ghost sm zoom-trigger' : 'ghost sm icon'}
         width="17rem"
+        onopen={onPopoverOpen}
+        onclose={onPopoverClose}
       >
         {#snippet trigger()}
           <SlidersHorizontal size={14} strokeWidth={1.75} />
@@ -279,7 +367,7 @@
             <span class="zoom-readout">{zoomPercent}%</span>
           {/if}
         {/snippet}
-        {#snippet children(_close)}
+        {#snippet children(close)}
           <div class="menu" use:holdOverlay>
             <div class="menu-section">
               <div class="menu-heading">Zoom</div>
@@ -363,13 +451,27 @@
                 {/each}
               </div>
             </div>
+
+            <div class="menu-footer">
+              <button
+                type="button"
+                class="ghost sm menu-item settings-item"
+                onclick={() => {
+                  close()
+                  store.openSettings()
+                }}
+              >
+                <Settings size={13} strokeWidth={1.75} />
+                <span class="menu-item-label">Browser settings</span>
+              </button>
+            </div>
           </div>
         {/snippet}
       </Popover>
 
       <button
         type="button"
-        class="ghost sm icon"
+        class="ghost sm icon tool-btn"
         disabled={!activeTab}
         aria-pressed={store.findOpen}
         aria-label="Find in page"
@@ -385,7 +487,7 @@
       {#if showSurfaceSwitch}
         <button
           type="button"
-          class="ghost sm icon"
+          class="ghost sm icon tool-btn"
           aria-label={surface === 'workspace' ? 'Dock to side pane' : 'Open in full tab'}
           title={surface === 'workspace' ? 'Dock to side pane' : 'Open in full tab'}
           onclick={switchSurface}
@@ -437,21 +539,23 @@
     flex-direction: column;
     background: var(--paper);
     border-block-end: 1px solid var(--line);
+    min-inline-size: 0;
   }
 
   .browser-toolbar {
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
-    gap: 6px;
+    gap: 5px;
     min-block-size: 40px;
     padding: 4px 8px;
     min-inline-size: 0;
+    overflow: hidden;
   }
   .compact .browser-toolbar {
-    gap: 4px;
+    gap: 3px;
     min-block-size: 36px;
-    padding: 3px 6px;
+    padding: 3px 5px;
   }
 
   .nav-group,
@@ -463,21 +567,69 @@
     gap: 2px;
   }
   .ai-inline {
-    gap: 6px;
+    gap: 5px;
+  }
+  .compact .nav-group,
+  .compact .tools-group {
+    gap: 1px;
+  }
+
+  .compact :global(.nav-btn),
+  .compact :global(.tool-btn),
+  .compact :global(.pin-btn),
+  .compact :global(.shield-trigger:not(.has-count)) {
+    inline-size: 24px;
+    min-block-size: 26px;
+  }
+
+  :global(button.trail-trigger) {
+    flex: none;
+    min-block-size: 28px;
+    padding: 2px 8px;
+    gap: 4px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  :global(button.trail-trigger:hover:not(:disabled)) {
+    background: var(--hover);
+  }
+  :global(button.trail-trigger.compact-trigger) {
+    min-block-size: 26px;
+    padding: 2px 6px;
+    gap: 3px;
+  }
+
+  .trigger-text {
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  .trigger-count {
+    font-size: var(--fs-11);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
   }
 
   .address-form {
-    flex: 1 1 auto;
-    min-inline-size: 0;
+    flex: 1 1 60px;
+    min-inline-size: 56px;
     display: flex;
     align-items: center;
-    gap: 6px;
-    block-size: 30px;
+    gap: 5px;
+    block-size: 28px;
     padding-inline: 8px;
     border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--surface);
     transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
+  }
+  .compact .address-form {
+    block-size: 26px;
+    padding-inline: 6px;
+    gap: 4px;
   }
   .address-form:focus-within {
     border-color: var(--focus-ring);
@@ -505,9 +657,62 @@
     font-size: var(--fs-13);
     color: var(--ink);
   }
+  .compact .address-input {
+    font-size: var(--fs-12);
+  }
   .address-input:focus-visible,
   .address-input:hover {
     border-color: transparent;
+  }
+
+  .pin-split {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--r-control);
+    background: transparent;
+  }
+  .pin-split.active {
+    background: var(--selection);
+  }
+
+  .pin-btn {
+    min-block-size: 28px;
+    padding: 2px 7px;
+    gap: 4px;
+  }
+  .compact .pin-btn {
+    padding: 0;
+  }
+
+  :global(button.notes-trigger) {
+    flex: none;
+    min-block-size: 28px;
+    padding: 2px 6px;
+    gap: 4px;
+    font-size: var(--fs-12);
+  }
+  :global(button.notes-trigger.compact-trigger) {
+    min-block-size: 26px;
+    padding: 2px 4px;
+    gap: 2px;
+  }
+
+  .unanchored-tag {
+    font-size: var(--fs-11);
+    font-weight: 600;
+    color: var(--warning);
+    white-space: nowrap;
+  }
+
+  :global(button.shield-trigger.has-count) {
+    min-block-size: 28px;
+    padding: 2px 6px;
+    gap: 3px;
+  }
+  .compact :global(button.shield-trigger.has-count) {
+    min-block-size: 26px;
+    padding: 2px 5px;
   }
 
   .ai-pill {
@@ -542,18 +747,6 @@
     color: var(--muted);
   }
 
-  :global(button.profile-trigger) {
-    max-inline-size: 132px;
-    padding-inline: 8px;
-  }
-  .profile-label {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--fs-12);
-  }
-
   :global(button.zoom-trigger) {
     padding-inline: 7px;
   }
@@ -579,20 +772,21 @@
     letter-spacing: 0.04em;
     color: var(--quiet);
   }
-  .menu-scroll {
-    max-block-size: 220px;
-    overflow-y: auto;
-  }
-  .menu-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .menu-footer {
+    padding-block-start: 6px;
+    border-block-start: 1px solid var(--line);
   }
   .menu-item {
     flex: none;
     inline-size: 100%;
     justify-content: flex-start;
     padding-inline: 8px;
+  }
+  .settings-item {
+    color: var(--muted);
+  }
+  .settings-item:hover:not(:disabled) {
+    color: var(--ink);
   }
   .menu-item-label {
     flex: 1 1 auto;

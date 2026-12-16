@@ -13,6 +13,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as annotations$0 from "../browser/annotations/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 /**
@@ -30,10 +34,18 @@ export function CancelInstall(): $CancellablePromise<void> {
 }
 
 /**
- * ClearProfileData wipes stored cookies, cache, and site data for profileID.
+ * CancelPinMode exits crosshair pin mode in tabID's page overlay.
  */
-export function ClearProfileData(profileID: string): $CancellablePromise<void> {
-    return $Call.ByID(3043386533, profileID);
+export function CancelPinMode(tabID: string): $CancellablePromise<void> {
+    return $Call.ByID(3498539483, tabID);
+}
+
+/**
+ * ClearBrowsingData wipes cookies, cache, and site storage for the default
+ * persistent browser session.
+ */
+export function ClearBrowsingData(): $CancellablePromise<void> {
+    return $Call.ByID(2296591309);
 }
 
 /**
@@ -44,17 +56,18 @@ export function CloseTab(tabID: string): $CancellablePromise<void> {
 }
 
 /**
- * CreateProfile creates a new persistent named browser profile.
+ * CreateBrowserFile creates a new kind: browser .edzet workspace file in the vault.
  */
-export function CreateProfile(name: string): $CancellablePromise<$models.BrowserProfile> {
-    return $Call.ByID(2083039816, name);
+export function CreateBrowserFile(req: $models.BrowserCreateFileRequest): $CancellablePromise<$models.BrowserFileDTO> {
+    return $Call.ByID(3248605435, req);
 }
 
 /**
- * DeleteProfile deletes a custom browser profile and closes its open tabs.
+ * ExtractBrowserNode extracts a single Trail node and its annotations into a
+ * standalone kind: browser .edzet file in the same folder.
  */
-export function DeleteProfile(profileID: string): $CancellablePromise<void> {
-    return $Call.ByID(1607679833, profileID);
+export function ExtractBrowserNode(docID: string, nodeID: string, title: string): $CancellablePromise<$models.BrowserFileDTO> {
+    return $Call.ByID(974527472, docID, nodeID, title);
 }
 
 /**
@@ -65,7 +78,31 @@ export function FindInPage(tabID: string, query: string, options: $models.Browse
 }
 
 /**
- * GetSettings returns the current browser defaults and AI access preference.
+ * FocusAnnotation scrolls to, pulses, and opens the popover for annotationID on tabID.
+ */
+export function FocusAnnotation(tabID: string, annotationID: string): $CancellablePromise<void> {
+    return $Call.ByID(1430227884, tabID, annotationID);
+}
+
+/**
+ * GetAdBlockStatus returns the current ad-blocker status, pause state, allowlist,
+ * and blocked request count for tabID (or the active tab when tabID is empty).
+ */
+export function GetAdBlockStatus(tabID: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
+    return $Call.ByID(4276379671, tabID);
+}
+
+/**
+ * GetBrowserFile loads a kind: browser .edzet workspace file with its parsed
+ * settings metadata, Trail tree nodes, and Annotations.
+ */
+export function GetBrowserFile(docID: string): $CancellablePromise<$models.BrowserFileDTO> {
+    return $Call.ByID(2896863133, docID);
+}
+
+/**
+ * GetSettings returns the current browser defaults, ad-blocker, annotation, and
+ * AI access preferences.
  */
 export function GetSettings(): $CancellablePromise<$models.BrowserSettings> {
     return $Call.ByID(1181914484);
@@ -108,13 +145,6 @@ export function InstallEngine(): $CancellablePromise<$models.BrowserEngineStatus
 }
 
 /**
- * ListProfiles lists the built-in and custom browser profiles.
- */
-export function ListProfiles(): $CancellablePromise<$models.BrowserProfile[] | null> {
-    return $Call.ByID(3087985729);
-}
-
-/**
  * ListTabs returns all open tabs and the active tab ID.
  */
 export function ListTabs(): $CancellablePromise<$models.BrowserTabList> {
@@ -143,6 +173,21 @@ export function Reload(tabID: string, ignoreCache: boolean): $CancellablePromise
 }
 
 /**
+ * SaveBrowserFile persists updated settings metadata, Trail nodes, and
+ * Annotations for a kind: browser .edzet file at the expected version.
+ */
+export function SaveBrowserFile(docID: string, payload: $models.BrowserFileSavePayload): $CancellablePromise<$models.BrowserFileDTO> {
+    return $Call.ByID(4038124664, docID, payload);
+}
+
+/**
+ * SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
+ */
+export function SetAdBlockEnabled(enabled: boolean): $CancellablePromise<$models.BrowserAdBlockStatus> {
+    return $Call.ByID(2071046674, enabled);
+}
+
+/**
  * SetAppearance updates preferred color-scheme emulation for tabID.
  */
 export function SetAppearance(tabID: string, appearance: string): $CancellablePromise<void> {
@@ -154,6 +199,13 @@ export function SetAppearance(tabID: string, appearance: string): $CancellablePr
  */
 export function SetMuted(tabID: string, muted: boolean): $CancellablePromise<void> {
     return $Call.ByID(3103737216, tabID, muted);
+}
+
+/**
+ * SetPinsVisible toggles annotation pin visibility (quiet view) on tabID.
+ */
+export function SetPinsVisible(tabID: string, visible: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3973040593, tabID, visible);
 }
 
 /**
@@ -178,6 +230,13 @@ export function SetZoom(tabID: string, zoomFactor: number): $CancellablePromise<
 }
 
 /**
+ * StartPinMode activates one-shot crosshair pin mode in tabID's page overlay.
+ */
+export function StartPinMode(tabID: string, repinAnnotationID: string): $CancellablePromise<void> {
+    return $Call.ByID(3934336855, tabID, repinAnnotationID);
+}
+
+/**
  * Stop halts an active page load in tabID.
  */
 export function Stop(tabID: string): $CancellablePromise<void> {
@@ -189,6 +248,13 @@ export function Stop(tabID: string): $CancellablePromise<void> {
  */
 export function StopFindInPage(tabID: string): $CancellablePromise<void> {
     return $Call.ByID(3428345576, tabID);
+}
+
+/**
+ * SyncAnnotations reconciles the Shadow DOM annotation overlay for tabID.
+ */
+export function SyncAnnotations(tabID: string, anns: annotations$0.OverlayAnnotation[] | null, visible: boolean, activeNodeID: string): $CancellablePromise<void> {
+    return $Call.ByID(1948944138, tabID, anns, visible, activeNodeID);
 }
 
 /**
@@ -206,11 +272,19 @@ export function TakeControl(tabID: string): $CancellablePromise<$models.BrowserT
 }
 
 /**
- * UninstallEngine stops active browser tabs, removes the runtime binaries, and
- * deletes user profiles only when deleteProfiles is true.
+ * ToggleAdBlockSite pauses or resumes ad blocking for hostOrURL, persists the
+ * updated allowlist, and returns the updated ad-blocker status.
  */
-export function UninstallEngine(deleteProfiles: boolean): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByID(1597025213, deleteProfiles);
+export function ToggleAdBlockSite(hostOrURL: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
+    return $Call.ByID(3465075048, hostOrURL);
+}
+
+/**
+ * UninstallEngine stops active browser tabs, removes the runtime binaries, and
+ * deletes stored session data only when deleteSessionData is true.
+ */
+export function UninstallEngine(deleteSessionData: boolean): $CancellablePromise<$models.BrowserEngineStatus> {
+    return $Call.ByID(1597025213, deleteSessionData);
 }
 
 /**

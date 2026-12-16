@@ -166,6 +166,12 @@ export enum DocumentKind {
      * internal/spreadsheets), not Markdown.
      */
     DocumentSpreadsheet = "spreadsheet",
+
+    /**
+     * DocumentBrowser is a File-over-App research browser workspace stored as
+     * Trail and Annotations Markdown (see internal/browser/trail).
+     */
+    DocumentBrowser = "browser",
 };
 
 /**

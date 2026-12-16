@@ -545,6 +545,8 @@ func (w *Workspace) resyncVault(ctx context.Context, tx *store.Store, disk *vaul
 				if row.Body, err = workbookFromFile(item.File); err != nil {
 					return fmt.Errorf("%s: %w", item.Path, err)
 				}
+			case model.DocumentBrowser:
+				row.Body = browserFromFile(item.File)
 			}
 			if old.ID != "" {
 				row.Version = 1 // identifies an existing indexed row

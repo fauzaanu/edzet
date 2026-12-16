@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"edzet/internal/browser/annotations"
 	"edzet/internal/browser/cdp"
 	"edzet/internal/model"
 )
@@ -58,14 +59,16 @@ func (t *tabCDPSession) close() error {
 }
 
 // CDPBridge adapts Edzet's pure-Go internal/browser/cdp client and PageSession
-// to browser.CDPProvider, connecting lazily per tab on first automation call.
+// to browser.CDPProvider, connecting lazily per tab on first automation or
+// overlay call.
 type CDPBridge struct {
 	endpointFn       func(tabID string) (string, error)
 	transportFactory TransportFactory
 
-	mu       sync.Mutex
-	closed   bool
-	sessions map[string]*tabCDPSession
+	mu           sync.Mutex
+	closed       bool
+	sessions     map[string]*tabCDPSession
+	onAnnotation func(tabID string, ev annotations.OverlayEvent)
 }
 
 // NewCDPBridge constructs a CDPProvider that lazily connects to each tab's
@@ -84,6 +87,23 @@ func NewCDPBridgeWithTransport(endpointFn func(tabID string) (string, error), fa
 		endpointFn:       endpointFn,
 		transportFactory: factory,
 		sessions:         make(map[string]*tabCDPSession),
+	}
+}
+
+// SetAnnotationHandler registers a callback invoked whenever any connected
+// tab's Shadow DOM annotation overlay sends an event over Runtime.bindingCalled.
+func (b *CDPBridge) SetAnnotationHandler(fn func(tabID string, ev annotations.OverlayEvent)) {
+	b.mu.Lock()
+	b.onAnnotation = fn
+	b.mu.Unlock()
+}
+
+func (b *CDPBridge) dispatchAnnotationEvent(tabID string, ev annotations.OverlayEvent) {
+	b.mu.Lock()
+	cb := b.onAnnotation
+	b.mu.Unlock()
+	if cb != nil {
+		cb(tabID, ev)
 	}
 }
 
@@ -148,6 +168,9 @@ func (b *CDPBridge) getOrConnect(ctx context.Context, endpoint, tabID string) (*
 		cdp.WithRefNamespace(refNamespaceForTab(tabID)),
 		cdp.WithChromiumVersion(DefaultChromiumVersion),
 	)
+	sess.OnAnnotationEvent(func(ev annotations.OverlayEvent) {
+		b.dispatchAnnotationEvent(tabID, ev)
+	})
 	if err := sess.Init(ctx); err != nil {
 		_ = sess.Close()
 		_ = client.Close()
@@ -410,6 +433,103 @@ func (b *CDPBridge) SetAppearance(ctx context.Context, endpoint, tabID string, a
 		return err
 	}
 	if err := sess.SetAppearance(ctx, string(appearance)); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// EnsureOverlay installs the persistent __edzetAnnotationEvent binding and
+// Shadow DOM annotation overlay on tabID (idempotent).
+func (b *CDPBridge) EnsureOverlay(ctx context.Context, endpoint, tabID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.EnsureOverlay(ctx); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// SyncAnnotations reconciles the page overlay annotations for tabID.
+func (b *CDPBridge) SyncAnnotations(ctx context.Context, endpoint, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.SyncAnnotations(ctx, anns, visible, activeNodeID); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// StartPinMode enters one-shot crosshair pin mode on tabID.
+func (b *CDPBridge) StartPinMode(ctx context.Context, endpoint, tabID, repinAnnotationID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.StartPinMode(ctx, repinAnnotationID); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// CancelPinMode exits crosshair pin mode on tabID.
+func (b *CDPBridge) CancelPinMode(ctx context.Context, endpoint, tabID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.CancelPinMode(ctx); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// AddNoteAtPoint opens the inline note composer at viewport DIP coordinates (x, y) on tabID.
+func (b *CDPBridge) AddNoteAtPoint(ctx context.Context, endpoint, tabID string, x, y float64) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.AddNoteAtPoint(ctx, x, y); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// FocusAnnotation scrolls to, pulses, and opens the popover for annotationID on tabID.
+func (b *CDPBridge) FocusAnnotation(ctx context.Context, endpoint, tabID, annotationID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.FocusAnnotation(ctx, annotationID); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// SetPinsVisible toggles annotation pin visibility (quiet view) on tabID.
+func (b *CDPBridge) SetPinsVisible(ctx context.Context, endpoint, tabID string, visible bool) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.SetPinsVisible(ctx, visible); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// SyncCosmeticCSS injects or clears the domain-scoped ad-blocker cosmetic CSS on tabID.
+func (b *CDPBridge) SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.SyncCosmeticCSS(ctx, css); err != nil {
 		return mapCDPError(err)
 	}
 	return nil

@@ -9,8 +9,12 @@ import (
 	"reflect"
 	"testing"
 
+	"edzet/internal/app"
 	"edzet/internal/browser"
+	"edzet/internal/browser/annotations"
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
+	"edzet/internal/store"
 )
 
 type recordedBoundsCall struct {
@@ -38,7 +42,6 @@ func (b *stubBrowserBackend) Shutdown(context.Context) error                    
 func (b *stubBrowserBackend) OpenTab(_ context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
 	st := browser.TabState{
 		ID:         req.TabID,
-		ProfileID:  req.ProfileID,
 		URL:        req.URL,
 		Title:      "Tab " + req.TabID,
 		Status:     browser.NavStatusLoaded,
@@ -108,7 +111,7 @@ func (b *stubBrowserBackend) Evaluate(context.Context, string, browser.EvalReque
 	return browser.EvalResult{}, nil
 }
 func (b *stubBrowserBackend) HandleDialog(context.Context, string, bool, string) error { return nil }
-func (b *stubBrowserBackend) ClearProfileData(context.Context, string) error           { return nil }
+func (b *stubBrowserBackend) ClearBrowsingData(context.Context) error                  { return nil }
 
 func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	gate, err := NewCoreGate()
@@ -117,13 +120,16 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	}
 	svc := NewBrowserService(gate, nil)
 
-	// Every method called in frontend/src/lib/api/browser.ts must exist on BrowserService.
+	// Every Wails RPC method exposed on BrowserService must exist and enforce CoreGate.
 	expectedMethods := []string{
 		"GetStatus", "InstallEngine", "CancelInstall", "VerifyEngine", "UpdateEngine", "UninstallEngine",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
 		"SyncBounds", "SetViewportVisible", "TakeControl", "HandBack",
-		"ListProfiles", "CreateProfile", "DeleteProfile", "ClearProfileData",
+		"ClearBrowsingData",
+		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
+		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
+		"CreateBrowserFile", "GetBrowserFile", "SaveBrowserFile", "ExtractBrowserNode",
 		"GetSettings", "UpdateSettings",
 	}
 	val := reflect.ValueOf(svc)
@@ -205,7 +211,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetStatus: %v", err)
 	}
-	if status.State != "not_installed" || status.Installed || status.DownloadSizeBytes <= 0 || status.DiskUsage.ProfileCount != 2 {
+	if status.State != "not_installed" || status.Installed || status.DownloadSizeBytes <= 0 {
 		t.Fatalf("unexpected status: %+v", status)
 	}
 	verifyRes, err := svc.VerifyEngine(ctx)
@@ -213,18 +219,9 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 		t.Fatalf("VerifyEngine when not installed: %+v, %v", verifyRes, err)
 	}
 
-	// Profiles.
-	profiles, err := svc.ListProfiles(ctx)
-	if err != nil || len(profiles) != 2 || profiles[0].Kind != "default" || profiles[1].Kind != "incognito" {
-		t.Fatalf("ListProfiles: %+v, %v", profiles, err)
-	}
-	workProf, err := svc.CreateProfile(ctx, "Work")
-	if err != nil || workProf.Kind != "named" || workProf.Name != "Work" {
-		t.Fatalf("CreateProfile: %+v, %v", workProf, err)
-	}
-
 	// Settings partial patch & JSON field names.
 	aiOff := false
+	hidePins := true
 	preset := "tablet"
 	custom := "custom"
 	customURL := "https://search.example.com/?q=%s"
@@ -233,12 +230,14 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 		DefaultViewportPreset: &preset,
 		SearchEngine:          &custom,
 		CustomSearchURL:       &customURL,
+		HideAnnotationPins:    &hidePins,
 	})
 	if err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	if updatedSettings.AIAccessEnabled || updatedSettings.DefaultViewportPreset != "tablet" ||
-		updatedSettings.SearchEngine != "custom" || updatedSettings.CustomSearchURL != customURL {
+		updatedSettings.SearchEngine != "custom" || updatedSettings.CustomSearchURL != customURL ||
+		!updatedSettings.AdBlockEnabled || !updatedSettings.HideAnnotationPins {
 		t.Fatalf("unexpected updatedSettings: %+v", updatedSettings)
 	}
 	if lastSettingsEvent.SearchEngine != "custom" || lastSettingsEvent.CustomSearchURL != customURL {
@@ -247,20 +246,54 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	rawSettings, _ := json.Marshal(updatedSettings)
 	var settingsJSON map[string]any
 	_ = json.Unmarshal(rawSettings, &settingsJSON)
-	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "defaultProfileId"} {
+	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins"} {
 		if _, ok := settingsJSON[key]; !ok {
 			t.Errorf("BrowserSettings JSON missing key %q: %s", key, rawSettings)
 		}
 	}
 
-	// Tabs, navigation, bounds, visibility, find, and TakeControl/HandBack.
-	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com", ProfileID: workProf.ID})
-	if err != nil || tab.URL != "https://example.com" || tab.ProfileID != workProf.ID {
+	// Tabs, navigation, bounds, visibility, find, adblock, overlay, and TakeControl/HandBack.
+	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com"})
+	if err != nil || tab.URL != "https://example.com" || tab.AdBlockHost != "example.com" {
 		t.Fatalf("OpenTab: %+v, %v", tab, err)
 	}
 	tabList, err := svc.ListTabs(ctx)
 	if err != nil || len(tabList.Tabs) != 1 || tabList.ActiveTabID == nil || *tabList.ActiveTabID != tab.ID {
 		t.Fatalf("ListTabs: %+v, %v", tabList, err)
+	}
+
+	// Ad blocker methods.
+	adStatus, err := svc.GetAdBlockStatus(ctx, tab.ID)
+	if err != nil || !adStatus.Enabled || adStatus.Paused || adStatus.Host != "example.com" || adStatus.RuleCount == 0 {
+		t.Fatalf("GetAdBlockStatus: %+v, %v", adStatus, err)
+	}
+	pausedStatus, err := svc.ToggleAdBlockSite(ctx, "https://example.com/page")
+	if err != nil || !pausedStatus.Paused || pausedStatus.Host != "example.com" {
+		t.Fatalf("ToggleAdBlockSite pause: %+v, %v", pausedStatus, err)
+	}
+	disabledAd, err := svc.SetAdBlockEnabled(ctx, false)
+	if err != nil || disabledAd.Enabled {
+		t.Fatalf("SetAdBlockEnabled(false): %+v, %v", disabledAd, err)
+	}
+	if _, err := svc.SetAdBlockEnabled(ctx, true); err != nil {
+		t.Fatalf("SetAdBlockEnabled(true): %v", err)
+	}
+
+	// Annotation overlay methods succeed cleanly on open tab.
+	if err := svc.SyncAnnotations(ctx, tab.ID, []annotations.OverlayAnnotation{{ID: "c1", Body: "hi"}}, true, "n1"); err != nil {
+		t.Fatalf("SyncAnnotations: %v", err)
+	}
+	if err := svc.StartPinMode(ctx, tab.ID, ""); err != nil {
+		t.Fatalf("StartPinMode: %v", err)
+	}
+	if err := svc.CancelPinMode(ctx, tab.ID); err != nil {
+		t.Fatalf("CancelPinMode: %v", err)
+	}
+	if err := svc.FocusAnnotation(ctx, tab.ID, "c1"); err != nil {
+		t.Fatalf("FocusAnnotation: %v", err)
+	}
+	if err := svc.SetPinsVisible(ctx, tab.ID, true); err != nil {
+		t.Fatalf("SetPinsVisible: %v", err)
 	}
 
 	// Custom search URL resolves search queries.
@@ -318,11 +351,8 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	if err := svc.CloseTab(ctx, tab.ID); err != nil {
 		t.Fatalf("CloseTab: %v", err)
 	}
-	if err := svc.ClearProfileData(ctx, workProf.ID); err != nil {
-		t.Fatalf("ClearProfileData: %v", err)
-	}
-	if err := svc.DeleteProfile(ctx, workProf.ID); err != nil {
-		t.Fatalf("DeleteProfile: %v", err)
+	if err := svc.ClearBrowsingData(ctx); err != nil {
+		t.Fatalf("ClearBrowsingData: %v", err)
 	}
 	if len(emitted) == 0 {
 		t.Fatal("expected fine-grained browser events to be emitted")
@@ -581,5 +611,78 @@ func TestBrowserServiceBoundsReappliedOnActivateAndVisibilityRestore(t *testing.
 	}
 	if !tab2SawWider {
 		t.Fatalf("expected CloseTab promotion to apply latest bounds (720x920) to %s, got %+v", tab2.ID, backend.boundsCalls)
+	}
+}
+
+func TestBrowserServiceWorkspaceFileMethods(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := app.NewWorkspace(db, nil)
+	if err := w.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewBrowserService(NewTestCoreGate(), nil)
+	AttachBrowserWorkspace(svc, w)
+
+	created, err := svc.CreateBrowserFile(ctx, BrowserCreateFileRequest{
+		Title:      "Research Session",
+		InitialURL: "https://example.com/start",
+		PageTitle:  "Start Page",
+	})
+	if err != nil {
+		t.Fatalf("CreateBrowserFile: %v", err)
+	}
+	if created.ID == "" || created.Title != "Research Session" || len(created.Nodes) != 1 || created.Nodes[0].ID != "n1" {
+		t.Fatalf("unexpected created BrowserFileDTO: %+v", created)
+	}
+
+	loaded, err := svc.GetBrowserFile(ctx, created.ID)
+	if err != nil || loaded.ID != created.ID || len(loaded.Nodes) != 1 {
+		t.Fatalf("GetBrowserFile: %+v, %v", loaded, err)
+	}
+
+	// Save an added child node + annotation.
+	saved, err := svc.SaveBrowserFile(ctx, loaded.ID, BrowserFileSavePayload{
+		Version: loaded.Version,
+		Meta: trail.BrowserSettingsMeta{
+			ActiveNode: "n2",
+			Zoom:       1.25,
+			Appearance: "dark",
+			Viewport:   "desktop",
+		},
+		Nodes: []trail.TrailNode{
+			{ID: "n1", Title: "Start Page", URL: "https://example.com/start"},
+			{ID: "n2", ParentID: "n1", Title: "Deep Dive", URL: "https://example.com/deep", Active: true},
+		},
+		Annotations: []trail.Annotation{
+			{ID: "c1", NodeID: "n2", Selector: "article h1", Body: "Key takeaway", Color: "green"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveBrowserFile: %v", err)
+	}
+	if saved.Version <= loaded.Version || len(saved.Nodes) != 2 || len(saved.Annotations) != 1 || saved.Meta.Zoom != 1.25 {
+		t.Fatalf("unexpected saved BrowserFileDTO: %+v", saved)
+	}
+
+	// Extract n2 into its own standalone kind: browser file.
+	extracted, err := svc.ExtractBrowserNode(ctx, saved.ID, "n2", "Extracted Deep Dive")
+	if err != nil {
+		t.Fatalf("ExtractBrowserNode: %v", err)
+	}
+	if extracted.ID == saved.ID || extracted.Title != "Extracted Deep Dive" || len(extracted.Nodes) != 1 || len(extracted.Annotations) != 1 {
+		t.Fatalf("unexpected extracted BrowserFileDTO: %+v", extracted)
+	}
+	if extracted.Nodes[0].ID != "n1" || extracted.Annotations[0].NodeID != "n1" {
+		t.Fatalf("expected extracted node and annotation remapped to n1, got %+v", extracted)
 	}
 }

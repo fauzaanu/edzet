@@ -184,6 +184,8 @@ func validateMailMergeDocumentKind(kind model.DocumentKind) error {
 		return invalid("presentations cannot be used for mail merge")
 	case model.DocumentSpreadsheet:
 		return invalid("spreadsheets cannot be used as mail merge templates; choose a document instead")
+	case model.DocumentBrowser:
+		return invalid("browser workspaces cannot be used for mail merge")
 	default:
 		return nil
 	}

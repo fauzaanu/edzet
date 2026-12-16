@@ -7,61 +7,48 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
-	"github.com/google/uuid"
-
+	"edzet/internal/browser/adblock"
 	"edzet/internal/model"
 )
 
 const (
-	profilesFileName = "profiles.json"
 	settingsFileName = "settings.json"
 	minZoomLevel     = 0.25
 	maxZoomLevel     = 5.0
 )
 
-var validProfileIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-
 // DefaultSettings returns the default Browser plugin settings.
 func DefaultSettings() BrowserSettings {
 	return BrowserSettings{
 		AllowAIAccess:     true,
-		DefaultProfileID:  DefaultProfileID,
 		SearchEngine:      SearchEngineGoogle,
 		DefaultZoom:       1.0,
 		DefaultAppearance: AppearanceSystem,
 		DefaultViewport: ViewportSetting{
 			Preset: "responsive",
 		},
+		AdBlockEnabled:     true,
+		AdBlockAllowlist:   []string{},
+		HideAnnotationPins: false,
 	}
 }
 
-type persistedProfilesFile struct {
-	Version  int              `json:"version"`
-	Profiles []BrowserProfile `json:"profiles"`
-}
-
-// ProfileStore manages persistent browser profiles under
-// <appData>/browser-profiles/<profileId>/, plus atomic profiles.json and
-// settings.json. The built-in "default" profile is always available, and the
-// ephemeral "incognito" profile is never written to disk.
+// ProfileStore manages Edzet Browser's single persistent default session
+// directory (<appData>/browser-profiles/default/) and atomic settings.json.
 type ProfileStore struct {
 	rootDir      string
-	profilesPath string
 	settingsPath string
 
 	mu       sync.RWMutex
-	custom   map[string]BrowserProfile
 	settings BrowserSettings
 }
 
-// NewProfileStore opens or initializes the browser profile store under
-// <appData>/browser-profiles/.
+// NewProfileStore opens or initializes the browser session and settings store
+// under <appData>/browser-profiles/.
 func NewProfileStore(appDataDir string) (*ProfileStore, error) {
 	if strings.TrimSpace(appDataDir) == "" {
 		return nil, NewError(model.ErrValidation, "app data directory is required")
@@ -73,9 +60,7 @@ func NewProfileStore(appDataDir string) (*ProfileStore, error) {
 	root := filepath.Join(absAppData, profilesDirName)
 	store := &ProfileStore{
 		rootDir:      root,
-		profilesPath: filepath.Join(root, profilesFileName),
 		settingsPath: filepath.Join(root, settingsFileName),
-		custom:       make(map[string]BrowserProfile),
 		settings:     DefaultSettings(),
 	}
 	if err := store.Reload(); err != nil {
@@ -87,38 +72,21 @@ func NewProfileStore(appDataDir string) (*ProfileStore, error) {
 // RootDir returns <appData>/browser-profiles.
 func (s *ProfileStore) RootDir() string { return s.rootDir }
 
-// Reload reads profiles.json and settings.json from disk, falling back to
-// defaults when the directory or files do not exist yet.
+// Reload reads settings.json from disk, falling back to defaults when the
+// directory or file does not exist yet. Legacy keys such as defaultProfileId
+// are ignored cleanly.
 func (s *ProfileStore) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.custom = make(map[string]BrowserProfile)
 	s.settings = DefaultSettings()
-
-	if data, err := os.ReadFile(s.profilesPath); err == nil {
-		var file persistedProfilesFile
-		if err := json.Unmarshal(data, &file); err != nil {
-			return fmt.Errorf("parse %s: %w", profilesFileName, err)
-		}
-		for _, prof := range file.Profiles {
-			if prof.ID == DefaultProfileID || prof.ID == IncognitoProfileID || !validProfileIDRe.MatchString(prof.ID) {
-				continue
-			}
-			prof.BuiltIn = false
-			prof.Ephemeral = false
-			s.custom[prof.ID] = prof
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 
 	if data, err := os.ReadFile(s.settingsPath); err == nil {
 		loaded := DefaultSettings()
 		if err := json.Unmarshal(data, &loaded); err != nil {
 			return fmt.Errorf("parse %s: %w", settingsFileName, err)
 		}
-		if normalized, err := s.normalizeSettingsLocked(loaded); err == nil {
+		if normalized, err := normalizeSettings(loaded); err == nil {
 			s.settings = normalized
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -128,189 +96,37 @@ func (s *ProfileStore) Reload() error {
 	return nil
 }
 
-// ListProfiles returns the built-in "default" profile, all persistent custom
-// profiles sorted by name/ID, and the ephemeral "incognito" profile.
-func (s *ProfileStore) ListProfiles() []BrowserProfile {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	out := make([]BrowserProfile, 0, len(s.custom)+2)
-	out = append(out, builtInDefaultProfile())
-
-	custom := make([]BrowserProfile, 0, len(s.custom))
-	for _, p := range s.custom {
-		custom = append(custom, p)
-	}
-	sort.Slice(custom, func(i, j int) bool {
-		if custom[i].Name != custom[j].Name {
-			return strings.ToLower(custom[i].Name) < strings.ToLower(custom[j].Name)
-		}
-		return custom[i].ID < custom[j].ID
-	})
-	out = append(out, custom...)
-	out = append(out, builtInIncognitoProfile())
-	return out
-}
-
-// GetProfile returns the profile metadata for id.
-func (s *ProfileStore) GetProfile(id string) (BrowserProfile, error) {
-	switch id {
-	case DefaultProfileID:
-		return builtInDefaultProfile(), nil
-	case IncognitoProfileID:
-		return builtInIncognitoProfile(), nil
-	}
-	s.mu.RLock()
-	prof, ok := s.custom[id]
-	s.mu.RUnlock()
-	if !ok {
-		return BrowserProfile{}, NewError(model.ErrNotFound, fmt.Sprintf("browser profile %q not found", id))
-	}
-	return prof, nil
-}
-
-// CreateProfile creates a new persistent profile with its own isolated data
-// directory and persists profiles.json atomically.
-func (s *ProfileStore) CreateProfile(name string) (BrowserProfile, error) {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return BrowserProfile{}, NewError(model.ErrValidation, "profile name is required")
-	}
-	if len(trimmed) > 80 {
-		return BrowserProfile{}, NewError(model.ErrValidation, "profile name is too long")
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for _, existing := range s.custom {
-		if strings.EqualFold(existing.Name, trimmed) {
-			return BrowserProfile{}, NewError(model.ErrConflict, fmt.Sprintf("profile %q already exists", trimmed))
-		}
-	}
-	if strings.EqualFold(trimmed, "default") || strings.EqualFold(trimmed, "incognito") {
-		return BrowserProfile{}, NewError(model.ErrConflict, fmt.Sprintf("profile name %q is reserved", trimmed))
-	}
-
-	id := makeProfileID(trimmed)
-	for {
-		if _, exists := s.custom[id]; !exists && id != DefaultProfileID && id != IncognitoProfileID {
-			break
-		}
-		id = "p-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	prof := BrowserProfile{
-		ID:        id,
-		Name:      trimmed,
-		BuiltIn:   false,
-		Ephemeral: false,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-
-	dir := filepath.Join(s.rootDir, id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return BrowserProfile{}, fmt.Errorf("create profile directory: %w", err)
-	}
-
-	s.custom[id] = prof
-	if err := s.saveProfilesLocked(); err != nil {
-		delete(s.custom, id)
-		_ = os.RemoveAll(dir)
-		return BrowserProfile{}, err
-	}
-	return prof, nil
-}
-
-// DeleteProfile deletes a custom profile and its on-disk data directory. It
-// refuses to delete built-in "default" or "incognito" profiles.
-func (s *ProfileStore) DeleteProfile(id string) error {
-	if id == DefaultProfileID || id == IncognitoProfileID {
-		return NewError(model.ErrValidation, fmt.Sprintf("built-in profile %q cannot be deleted", id))
-	}
-	if !validProfileIDRe.MatchString(id) {
-		return NewError(model.ErrValidation, "invalid profile id")
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if _, ok := s.custom[id]; !ok {
-		return NewError(model.ErrNotFound, fmt.Sprintf("browser profile %q not found", id))
-	}
-
-	prev := s.custom[id]
-	delete(s.custom, id)
-	if err := s.saveProfilesLocked(); err != nil {
-		s.custom[id] = prev
-		return err
-	}
-
-	// Reset default profile setting if it pointed to the deleted profile.
-	if s.settings.DefaultProfileID == id {
-		s.settings.DefaultProfileID = DefaultProfileID
-		_ = s.saveSettingsLocked()
-	}
-
-	dir := filepath.Join(s.rootDir, id)
-	if isWithinDir(s.rootDir, dir) {
-		if err := os.RemoveAll(dir); err != nil {
-			return fmt.Errorf("delete profile directory: %w", err)
-		}
-	}
-	return nil
-}
-
-// ClearProfileData wipes stored cookies, cache, and site storage for a
-// persistent profile while keeping the profile registered. For "incognito",
-// this is a no-op on disk because incognito never persists data.
-func (s *ProfileStore) ClearProfileData(id string) error {
-	if id == IncognitoProfileID {
-		return nil
-	}
-	if _, err := s.GetProfile(id); err != nil {
-		return err
-	}
-	dir := filepath.Join(s.rootDir, id)
+// SessionDir returns the persistent default browser session directory
+// (<appData>/browser-profiles/default/), creating it if needed.
+func (s *ProfileStore) SessionDir() (string, error) {
+	dir := filepath.Join(s.rootDir, DefaultProfileID)
 	if !isWithinDir(s.rootDir, dir) {
-		return NewError(model.ErrValidation, "invalid profile path")
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("clear profile data: %w", err)
-	}
-	return os.MkdirAll(dir, 0o700)
-}
-
-// ProfileDir returns the on-disk directory for a persistent profile, creating
-// it if needed. For the ephemeral "incognito" profile, it returns "" and never
-// creates a directory on disk.
-func (s *ProfileStore) ProfileDir(id string) (string, error) {
-	if id == IncognitoProfileID {
-		return "", nil
-	}
-	if _, err := s.GetProfile(id); err != nil {
-		return "", err
-	}
-	if !validProfileIDRe.MatchString(id) {
-		return "", NewError(model.ErrValidation, "invalid profile id")
-	}
-	dir := filepath.Join(s.rootDir, id)
-	if !isWithinDir(s.rootDir, dir) {
-		return "", NewError(model.ErrValidation, "profile path escapes profile root")
+		return "", NewError(model.ErrValidation, "session path escapes browser data root")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("prepare profile directory: %w", err)
+		return "", fmt.Errorf("prepare browser session directory: %w", err)
 	}
 	return dir, nil
 }
 
-// GetSettings returns the current BrowserSettings.
+// ClearBrowsingData wipes stored cookies, cache, and site storage for the
+// default browser session while preserving settings.json.
+func (s *ProfileStore) ClearBrowsingData() error {
+	dir := filepath.Join(s.rootDir, DefaultProfileID)
+	if !isWithinDir(s.rootDir, dir) {
+		return NewError(model.ErrValidation, "invalid browser session path")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("clear browsing data: %w", err)
+	}
+	return os.MkdirAll(dir, 0o700)
+}
+
+// GetSettings returns a copy of the current BrowserSettings.
 func (s *ProfileStore) GetSettings() BrowserSettings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.settings
+	return cloneSettings(s.settings)
 }
 
 // UpdateSettings validates and atomically persists BrowserSettings.
@@ -318,7 +134,7 @@ func (s *ProfileStore) UpdateSettings(next BrowserSettings) (BrowserSettings, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	normalized, err := s.normalizeSettingsLocked(next)
+	normalized, err := normalizeSettings(next)
 	if err != nil {
 		return BrowserSettings{}, err
 	}
@@ -328,19 +144,21 @@ func (s *ProfileStore) UpdateSettings(next BrowserSettings) (BrowserSettings, er
 		s.settings = prev
 		return BrowserSettings{}, err
 	}
-	return normalized, nil
+	return cloneSettings(normalized), nil
 }
 
-func (s *ProfileStore) normalizeSettingsLocked(in BrowserSettings) (BrowserSettings, error) {
+func cloneSettings(in BrowserSettings) BrowserSettings {
 	out := in
-	if out.DefaultProfileID == "" {
-		out.DefaultProfileID = DefaultProfileID
+	if len(in.AdBlockAllowlist) == 0 {
+		out.AdBlockAllowlist = []string{}
+	} else {
+		out.AdBlockAllowlist = append([]string(nil), in.AdBlockAllowlist...)
 	}
-	if out.DefaultProfileID != DefaultProfileID && out.DefaultProfileID != IncognitoProfileID {
-		if _, ok := s.custom[out.DefaultProfileID]; !ok {
-			return BrowserSettings{}, NewError(model.ErrValidation, fmt.Sprintf("default profile %q does not exist", out.DefaultProfileID))
-		}
-	}
+	return out
+}
+
+func normalizeSettings(in BrowserSettings) (BrowserSettings, error) {
+	out := in
 
 	engine, err := ValidateSearchEngine(out.SearchEngine)
 	if err != nil {
@@ -383,23 +201,30 @@ func (s *ProfileStore) normalizeSettingsLocked(in BrowserSettings) (BrowserSetti
 	if out.DefaultViewport.DeviceScaleFactor < 0 || out.DefaultViewport.DeviceScaleFactor > 4 {
 		return BrowserSettings{}, NewError(model.ErrValidation, "viewport deviceScaleFactor must be between 0 and 4")
 	}
+
+	out.AdBlockAllowlist = normalizeAllowlist(out.AdBlockAllowlist)
 	return out, nil
 }
 
-func (s *ProfileStore) saveProfilesLocked() error {
-	list := make([]BrowserProfile, 0, len(s.custom))
-	for _, p := range s.custom {
-		if p.Ephemeral || p.ID == IncognitoProfileID || p.ID == DefaultProfileID {
+func normalizeAllowlist(raw []string) []string {
+	if len(raw) == 0 {
+		return []string{}
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		host := adblock.NormalizeHost(entry)
+		if host == "" {
 			continue
 		}
-		list = append(list, p)
+		if _, exists := seen[host]; exists {
+			continue
+		}
+		seen[host] = struct{}{}
+		out = append(out, host)
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
-	payload := persistedProfilesFile{
-		Version:  1,
-		Profiles: list,
-	}
-	return writeJSONAtomic(s.profilesPath, payload)
+	sort.Strings(out)
+	return out
 }
 
 func (s *ProfileStore) saveSettingsLocked() error {
@@ -449,45 +274,4 @@ func writeJSONAtomic(targetPath string, v any) error {
 	}
 	cleanup = false
 	return nil
-}
-
-func builtInDefaultProfile() BrowserProfile {
-	return BrowserProfile{
-		ID:        DefaultProfileID,
-		Name:      "Default",
-		BuiltIn:   true,
-		Ephemeral: false,
-	}
-}
-
-func builtInIncognitoProfile() BrowserProfile {
-	return BrowserProfile{
-		ID:        IncognitoProfileID,
-		Name:      "Incognito",
-		BuiltIn:   true,
-		Ephemeral: true,
-	}
-}
-
-func makeProfileID(name string) string {
-	var b strings.Builder
-	lastDash := false
-	for _, r := range strings.ToLower(name) {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
-			lastDash = false
-		case !lastDash && b.Len() > 0:
-			b.WriteByte('-')
-			lastDash = true
-		}
-		if b.Len() >= 32 {
-			break
-		}
-	}
-	slug := strings.Trim(b.String(), "-")
-	if slug == "" || slug == DefaultProfileID || slug == IncognitoProfileID || !validProfileIDRe.MatchString(slug) {
-		return "p-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	}
-	return slug
 }

@@ -5,9 +5,12 @@
 export const CORE_MODES = ['documents', 'presentations', 'spreadsheets'] as const
 /** Docs, Slides and Sheets: the modes Edzet owns. Files live only in these. */
 export type CoreWorkspaceMode = (typeof CORE_MODES)[number]
-/** A plugin's workspace tab or page: plugin:<plugin id>:<tab or page>:<id>. It holds no files. */
+/** A plugin's workspace tab or page: plugin:<plugin id>:<tab or page>:<id>. */
 export type PluginWorkspaceMode = `plugin:${string}:${string}`
 export type WorkspaceMode = CoreWorkspaceMode | PluginWorkspaceMode
+
+/** The bundled Browser plugin's workspace mode (`plugin:browser:tab:browser`). */
+export const BROWSER_WORKSPACE_MODE: PluginWorkspaceMode = 'plugin:browser:tab:browser'
 
 export function isCoreMode(mode: unknown): mode is CoreWorkspaceMode {
   return (CORE_MODES as readonly unknown[]).includes(mode)
@@ -17,32 +20,57 @@ export function isPluginMode(mode: unknown): mode is PluginWorkspaceMode {
   return typeof mode === 'string' && /^plugin:[^:]+:.+$/.test(mode)
 }
 
-/** The document kind each mode owns; Documents takes every other kind. */
+/** Whether a document kind represents an Edzet Browser research workspace (`kind: browser`). */
+export function isBrowserKind(kind: string | undefined): boolean {
+  return kind === 'browser'
+}
+
+/** The document kind each core mode owns; Documents takes every other core kind. */
 const modeKinds: Readonly<Record<string, CoreWorkspaceMode>> = { presentation: 'presentations', spreadsheet: 'spreadsheets' }
 
 /**
- * The mode a document of this kind opens in. Always Docs, Slides or Sheets:
- * a plugin's document kind is a Document subtype and opens in Docs.
+ * The core studio mode for a document kind (Docs, Slides or Sheets).
+ * For workspace routing that also maps `kind: 'browser'` to the Browser
+ * plugin space, use `modeForDocumentKind`.
  */
 export function modeForKind(kind: string | undefined): CoreWorkspaceMode {
   return (kind && modeKinds[kind]) || 'documents'
 }
 
-/** Whether a document of this kind belongs to a mode. */
-export function kindInMode(kind: string | undefined, mode: WorkspaceMode) {
-  return modeForKind(kind) === mode
+/**
+ * The workspace mode a document of this kind opens in: Slides, Sheets, the
+ * bundled Browser space (`plugin:browser:tab:browser`) for `kind: 'browser'`,
+ * and Docs for every other document kind.
+ */
+export function modeForDocumentKind(
+  kind: string | undefined,
+  browserMode: WorkspaceMode = BROWSER_WORKSPACE_MODE,
+): WorkspaceMode {
+  if (isBrowserKind(kind)) return browserMode
+  return modeForKind(kind)
 }
 
-export type KindBadge = 'doc' | 'ppt' | 'sheet'
+/** Whether a document of this kind belongs to a workspace mode. */
+export function kindInMode(kind: string | undefined, mode: WorkspaceMode) {
+  return modeForDocumentKind(kind) === mode
+}
+
+export type KindBadge = 'doc' | 'ppt' | 'sheet' | 'web'
 
 /** The micro-badge a file row shows for its kind. */
 export function kindBadge(kind: string | undefined): KindBadge {
-  return kind === 'presentation' ? 'ppt' : kind === 'spreadsheet' ? 'sheet' : 'doc'
+  if (kind === 'presentation') return 'ppt'
+  if (kind === 'spreadsheet') return 'sheet'
+  if (isBrowserKind(kind)) return 'web'
+  return 'doc'
 }
 
 /** The full word behind a badge, for tooltips and screen readers. */
 export function kindName(kind: string | undefined) {
-  return kind === 'presentation' ? 'Presentation' : kind === 'spreadsheet' ? 'Spreadsheet' : 'Document'
+  if (kind === 'presentation') return 'Presentation'
+  if (kind === 'spreadsheet') return 'Spreadsheet'
+  if (isBrowserKind(kind)) return 'Browser'
+  return 'Document'
 }
 
 /** The one primary action of a mode with nothing in it yet. Plugin tabs hold no items. */
@@ -56,10 +84,10 @@ type Listed = { id: string; kind?: string; updatedAt?: string }
  * The item a mode opens: the one last opened in it when it still exists,
  * otherwise the most recently updated item of that mode. Null when the mode
  * has nothing, which shows the blank canvas. Nothing is ever created here.
- * A plugin tab opens no item.
+ * Arbitrary plugin tabs open no item; the bundled Browser mode opens `kind: 'browser'` files.
  */
 export function pickForMode(documents: readonly Listed[], mode: WorkspaceMode, lastId?: string | null): string | null {
-  if (!isCoreMode(mode)) return null
+  if (!isCoreMode(mode) && mode !== BROWSER_WORKSPACE_MODE) return null
   const own = documents.filter(item => kindInMode(item.kind, mode))
   if (lastId && own.some(item => item.id === lastId)) return lastId
   let newest: Listed | undefined

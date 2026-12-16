@@ -9,7 +9,6 @@
   } from '../stores/browser.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
-  import BrowserTabStrip from './BrowserTabStrip.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
@@ -149,7 +148,6 @@
     {#if !store.installed}
       <BrowserSetup {store} compact />
     {:else}
-      <BrowserTabStrip {store} compact />
       <BrowserToolbar
         bind:this={toolbar}
         {store}

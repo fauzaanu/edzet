@@ -32,7 +32,6 @@ func (b *mcpStubBrowserBackend) Shutdown(context.Context) error                 
 func (b *mcpStubBrowserBackend) OpenTab(_ context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
 	st := browser.TabState{
 		ID:         req.TabID,
-		ProfileID:  req.ProfileID,
 		URL:        req.URL,
 		Title:      "Page " + req.URL,
 		Status:     browser.NavStatusLoaded,
@@ -101,7 +100,7 @@ func (b *mcpStubBrowserBackend) Evaluate(_ context.Context, _ string, req browse
 	return browser.EvalResult{Value: "eval:" + req.Expression, Type: "string"}, nil
 }
 func (b *mcpStubBrowserBackend) HandleDialog(context.Context, string, bool, string) error { return nil }
-func (b *mcpStubBrowserBackend) ClearProfileData(context.Context, string) error           { return nil }
+func (b *mcpStubBrowserBackend) ClearBrowsingData(context.Context) error                  { return nil }
 
 func setupBrowserMCPTest(t *testing.T, backend browser.Backend) (*Loopback, *plugins.Manager, *browser.Manager) {
 	t.Helper()
@@ -162,6 +161,8 @@ var allBrowserToolNames = []string{
 	"edzet_browser_set_appearance",
 	"edzet_browser_dialog",
 	"edzet_browser_close",
+	"edzet_browser_list_annotations",
+	"edzet_browser_add_annotation",
 }
 
 func browserErrorCode(t *testing.T, res *sdk.CallToolResult) model.ErrorCode {
@@ -184,13 +185,13 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	searchSess := overHTTP(t, loop.URL, loop.Token)
 	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
-	// 1. Search Mode discovers all 11 browser tools in the "browser" category.
+	// 1. Search Mode discovers all 13 browser tools in the "browser" category.
 	var catRes searchToolsResult
 	if err := json.Unmarshal(successful(t, searchSess, "search_tools", `{"category":"browser"}`), &catRes); err != nil {
 		t.Fatal(err)
 	}
-	if catRes.TotalTools != 11 {
-		t.Fatalf("expected 11 browser tools, got %+v", catRes)
+	if catRes.TotalTools != 13 {
+		t.Fatalf("expected 13 browser tools, got %+v", catRes)
 	}
 	fullCat := catalog(t, fullSess)
 	for _, name := range allBrowserToolNames {
@@ -199,17 +200,17 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		}
 	}
 
-	// 2. Execute all 11 tools via edzet_call_tool.
+	// 2. Execute browser tools via edzet_call_tool (including deprecated profile_id tolerance).
 	var statusOut browserStatusResult
-	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOut); err != nil {
+	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_status", `{"profile_id":"legacy"}`)), &statusOut); err != nil {
 		t.Fatal(err)
 	}
-	if !statusOut.AllowAIAccess || len(statusOut.Profiles) < 2 {
+	if !statusOut.AllowAIAccess || !statusOut.AdBlockEnabled || statusOut.BlockedCount != 0 {
 		t.Fatalf("unexpected browser_status: %+v", statusOut)
 	}
 
 	var opened browser.TabState
-	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)), &opened); err != nil {
+	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com","profile_id":"incognito"}`)), &opened); err != nil {
 		t.Fatal(err)
 	}
 	if opened.ID == "" || opened.URL != "https://example.com" {
@@ -304,20 +305,20 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		}
 	}
 
-	// 4. Read-only run grant exposes ONLY edzet_browser_status and edzet_browser_snapshot.
+	// 4. Read-only run grant exposes ONLY edzet_browser_status, edzet_browser_snapshot, and edzet_browser_list_annotations.
 	roAccess, revoke := loop.Grant(ctx, true, nil, nil)
 	defer revoke()
 	roFull := catalog(t, overHTTP(t, loop.URL+"?mode=full", roAccess.Token))
-	if _, ok := roFull["edzet_browser_status"]; !ok {
-		t.Fatal("read-only grant missing edzet_browser_status")
-	}
-	if _, ok := roFull["edzet_browser_snapshot"]; !ok {
-		t.Fatal("read-only grant missing edzet_browser_snapshot")
+	for _, roName := range []string{"edzet_browser_status", "edzet_browser_snapshot", "edzet_browser_list_annotations"} {
+		if _, ok := roFull[roName]; !ok {
+			t.Fatalf("read-only grant missing %s", roName)
+		}
 	}
 	for _, mutating := range []string{
 		"edzet_browser_open", "edzet_browser_navigate", "edzet_browser_act",
 		"edzet_browser_wait_for", "edzet_browser_evaluate", "edzet_browser_resize",
 		"edzet_browser_set_appearance", "edzet_browser_dialog", "edzet_browser_close",
+		"edzet_browser_add_annotation",
 	} {
 		if _, ok := roFull[mutating]; ok {
 			t.Fatalf("read-only grant unexpectedly exposed mutating tool %s", mutating)
@@ -328,11 +329,14 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	if err := json.Unmarshal(successful(t, roSearch, "search_tools", `{"category":"browser"}`), &roCat); err != nil {
 		t.Fatal(err)
 	}
-	if roCat.TotalTools != 2 {
-		t.Fatalf("read-only browser category expected 2 tools, got %+v", roCat)
+	if roCat.TotalTools != 3 {
+		t.Fatalf("read-only browser category expected 3 tools, got %+v", roCat)
 	}
 	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_open, got %+v", res)
+	}
+	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_add_annotation", `{"body":"nope"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
+		t.Fatalf("expected read-only rejection for edzet_browser_add_annotation, got %+v", res)
 	}
 }
 
@@ -510,10 +514,7 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 	ctx := context.Background()
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 
-	// Create a user custom profile and open a human tab with secret URL credentials/query.
-	if _, err := mgr.CreateProfile("Private Banking"); err != nil {
-		t.Fatal(err)
-	}
+	// Open a human tab with secret URL credentials/query.
 	secretURL := "https://alice:hunter2@example.com/oauth?code=oauth_secret_999&api_key=key_secret_888&page=2#access_token=frag_secret_777"
 	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: secretURL})
 	if err != nil {
@@ -576,7 +577,7 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 		}
 	}
 
-	// 3. With AllowAIAccess == false, edzet_browser_status hides open tabs, activeTabId, and custom profiles.
+	// 3. With AllowAIAccess == false, edzet_browser_status hides open tabs and activeTabId.
 	settings := mgr.GetSettings()
 	settings.AllowAIAccess = false
 	if _, err := mgr.UpdateSettings(settings); err != nil {
@@ -589,12 +590,90 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 	if statusOff.AllowAIAccess {
 		t.Fatalf("expected AllowAIAccess == false")
 	}
-	if len(statusOff.Tabs) != 0 || statusOff.ActiveTabID != "" {
-		t.Fatalf("edzet_browser_status leaked open tabs when AI access is disabled: tabs=%+v active=%q", statusOff.Tabs, statusOff.ActiveTabID)
+	if len(statusOff.Tabs) != 0 || statusOff.ActiveTabID != "" || statusOff.BlockedCount != 0 {
+		t.Fatalf("edzet_browser_status leaked open tabs when AI access is disabled: tabs=%+v active=%q blocked=%d", statusOff.Tabs, statusOff.ActiveTabID, statusOff.BlockedCount)
 	}
-	for _, p := range statusOff.Profiles {
-		if !p.BuiltIn || p.Name == "Private Banking" {
-			t.Fatalf("edzet_browser_status leaked user profile when AI access is disabled: %+v", p)
+}
+
+func TestBrowserMCPAnnotationsToolsAndLayoutRejection(t *testing.T) {
+	ctx := context.Background()
+	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	sess := overHTTP(t, loop.URL, loop.Token)
+	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+
+	// Confirm browser tool descriptions do not advertise removed profiles/incognito.
+	listed, err := fullSess.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range listed.Tools {
+		if tl.Name == "edzet_browser_status" || tl.Name == "edzet_browser_open" {
+			lower := strings.ToLower(tl.Description)
+			if strings.Contains(lower, "profiles") || strings.Contains(lower, "incognito") {
+				t.Fatalf("%s description still mentions profiles/incognito: %s", tl.Name, tl.Description)
+			}
 		}
+	}
+
+	// Create a kind: browser workspace file via Workspace and test MCP annotation tools + layout rejection.
+	created, err := loop.workspace.CreateBrowserFile(ctx, app.CreateBrowserFileRequest{
+		Title:      "AI Research",
+		InitialURL: "https://example.com/paper",
+		PageTitle:  "Paper",
+	})
+	if err != nil {
+		t.Fatalf("CreateBrowserFile: %v", err)
+	}
+
+	// Verify rich doc layout/block tools reject DocumentBrowser cleanly.
+	if res := call(t, sess, "call_tool", viaCallTool("edzet_update_document_layout", `{"id":"`+created.ID+`","version":1,"patch":{"page":{"size":"A5"}}}`)); !res.IsError {
+		t.Fatalf("expected edzet_update_document_layout to reject DocumentBrowser, got %+v", res)
+	}
+	if res := call(t, sess, "call_tool", viaCallTool("edzet_edit_document_blocks", `{"id":"`+created.ID+`","version":1,"operations":[{"op":"delete","ref":"p1"}]}`)); !res.IsError {
+		t.Fatalf("expected edzet_edit_document_blocks to reject DocumentBrowser, got %+v", res)
+	}
+	if res := call(t, sess, "call_tool", viaCallTool("edzet_batch", `{"commands":[{"operation":"update_document_layout","layoutPatch":{"id":"`+created.ID+`","version":1,"patch":{"page":{"size":"A5"}}}}]}`)); !res.IsError {
+		t.Fatalf("expected batch update_document_layout to reject DocumentBrowser, got %+v", res)
+	}
+
+	// Add a page-level annotation and a selector-anchored annotation via MCP.
+	var add1 browserAddAnnotationResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_add_annotation", `{"documentId":"`+created.ID+`","body":"Great overview of the protocol."}`)), &add1); err != nil {
+		t.Fatal(err)
+	}
+	if add1.Annotation.ID != "c1" || !add1.Annotation.PageLevel || add1.Annotation.NodeID != "n1" {
+		t.Fatalf("unexpected page-level annotation: %+v", add1)
+	}
+
+	// Omitting documentId targets the matching/most recent browser workspace file.
+	var add2 browserAddAnnotationResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_add_annotation", `{"selector":"article h2:nth-of-type(1)","elementLabel":"heading 'Results'","color":"blue","body":"Check numbers in Table 2."}`)), &add2); err != nil {
+		t.Fatal(err)
+	}
+	if add2.DocumentID != created.ID || add2.Annotation.ID != "c2" || add2.Annotation.PageLevel || add2.Annotation.Selector != "article h2:nth-of-type(1)" || add2.Annotation.Color != "blue" {
+		t.Fatalf("unexpected selector-anchored annotation: %+v", add2)
+	}
+
+	// List annotations returns both Trail nodes and Annotations.
+	var listRes browserListAnnotationsResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_list_annotations", `{}`)), &listRes); err != nil {
+		t.Fatal(err)
+	}
+	if listRes.DocumentID != created.ID || len(listRes.Nodes) != 1 || len(listRes.Annotations) != 2 {
+		t.Fatalf("unexpected edzet_browser_list_annotations result: %+v", listRes)
+	}
+
+	// Also confirm edzet_browser_status reports live blockedCount for active tab.
+	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: "https://example.com/paper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.AdBlock().ShouldBlock(tab.ID, "https://doubleclick.net/ads.js", "https://example.com/paper", "script")
+	var statusOut browserStatusResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &statusOut); err != nil {
+		t.Fatal(err)
+	}
+	if !statusOut.AdBlockEnabled || statusOut.BlockedCount != 1 {
+		t.Fatalf("expected edzet_browser_status blockedCount=1, got %+v", statusOut)
 	}
 }

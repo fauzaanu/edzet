@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"edzet/internal/browser/trail"
 	"edzet/internal/export"
 	"edzet/internal/model"
 
@@ -302,6 +303,9 @@ func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *s
 	if body != nil {
 		snapshot.Body = *body
 	}
+	if snapshot.Kind == model.DocumentBrowser {
+		_, snapshot.Body, _ = trail.SplitStored(snapshot.Body)
+	}
 	if title != nil {
 		snapshot.Title = *title
 	}
@@ -340,6 +344,11 @@ func exportKindAllowed(kind model.DocumentKind, format model.ExportFormat) error
 		switch format {
 		case model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF:
 			return &model.Error{Code: model.ErrValidation, Message: "Presentations export as PowerPoint, Markdown or HTML. Use edzet_export_presentation."}
+		}
+	case model.DocumentBrowser:
+		switch format {
+		case model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF, model.ExportPPTX:
+			return &model.Error{Code: model.ErrValidation, Message: "Browser workspaces export as Markdown or HTML."}
 		}
 	}
 	return nil

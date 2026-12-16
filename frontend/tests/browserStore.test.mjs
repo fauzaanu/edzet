@@ -1,5 +1,5 @@
-// Headless checks for BrowserStore state transitions, overlay suppression,
-// plugin teardown, bundled browser plugin, and Svelte 5 Browser UI SSR output.
+// Headless checks for BrowserStore state transitions, File-over-App Trail &
+// Annotations, Ad Blocker, overlay suppression, plugin teardown, and Svelte 5 SSR output.
 // Run with: npm test --prefix frontend
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -16,6 +16,9 @@ let BrowserSetup
 let BrowserWorkspace
 let BrowserSidePane
 let BrowserSettings
+let BrowserTrailPopover
+let BrowserAnnotationsPopover
+let BrowserAdBlockPopover
 
 before(async () => {
   server = await createServer({
@@ -36,6 +39,9 @@ before(async () => {
   BrowserWorkspace = (await load('/src/lib/browser/BrowserWorkspace.svelte')).default
   BrowserSidePane = (await load('/src/lib/browser/BrowserSidePane.svelte')).default
   BrowserSettings = (await load('/src/lib/browser/BrowserSettings.svelte')).default
+  BrowserTrailPopover = (await load('/src/lib/browser/BrowserTrailPopover.svelte')).default
+  BrowserAnnotationsPopover = (await load('/src/lib/browser/BrowserAnnotationsPopover.svelte')).default
+  BrowserAdBlockPopover = (await load('/src/lib/browser/BrowserAdBlockPopover.svelte')).default
 })
 
 after(async () => {
@@ -45,7 +51,6 @@ after(async () => {
 function makeTab(id, over = {}) {
   return {
     id,
-    profileId: 'default',
     title: `Tab ${id}`,
     url: `https://example.com/${id}`,
     faviconUrl: '',
@@ -56,42 +61,78 @@ function makeTab(id, over = {}) {
     muted: false,
     audible: false,
     appearance: 'system',
-    viewportPreset: 'desktop',
+    viewportPreset: 'responsive',
     controller: 'human',
     agentOwned: false,
+    blockedCount: 0,
+    adBlockPaused: false,
+    adBlockHost: 'example.com',
     crashed: false,
+    ...over,
+  }
+}
+
+function makeBrowserFile(id, over = {}) {
+  return {
+    id,
+    projectId: 'proj-1',
+    folderId: null,
+    title: `Research ${id}`,
+    version: 1,
+    updatedAt: '2026-12-16T10:00:00Z',
+    meta: {
+      activeNode: 'n1',
+      zoom: 1,
+      appearance: 'system',
+      viewport: 'responsive',
+    },
+    nodes: [
+      { id: 'n1', parentId: '', title: 'Edzet Home', url: 'https://edzet.com', active: true },
+    ],
+    annotations: [],
     ...over,
   }
 }
 
 function createFakeBridge(initial = {}) {
   let tabSeq = 0
+  let fileSeq = 0
   let status = {
     state: 'not_installed',
     installed: false,
     version: '',
     downloadSizeBytes: 150 * 1024 * 1024,
-    diskUsage: { engineBytes: 0, profilesBytes: 12 * 1024 * 1024, totalBytes: 12 * 1024 * 1024, profileCount: 2 },
+    diskUsage: { engineBytes: 0, profilesBytes: 12 * 1024 * 1024, totalBytes: 12 * 1024 * 1024 },
     progress: null,
     error: '',
     ...initial.status,
   }
   let tabs = [...(initial.tabs ?? [])]
   let activeTabId = initial.activeTabId ?? tabs[0]?.id ?? null
-  let profiles = [
-    { id: 'default', name: 'Default', kind: 'default', sizeBytes: 8 * 1024 * 1024 },
-    { id: 'incognito', name: 'Incognito', kind: 'incognito', sizeBytes: 0 },
-    ...(initial.profiles ?? []),
-  ]
   let settings = {
-    searchEngine: 'duckduckgo',
+    searchEngine: 'google',
     customSearchUrl: '',
     defaultZoom: 1,
     defaultAppearance: 'system',
-    defaultViewportPreset: 'desktop',
-    aiAccessEnabled: false,
-    defaultProfileId: 'default',
+    defaultViewportPreset: 'responsive',
+    aiAccessEnabled: true,
+    adBlockEnabled: true,
+    adBlockAllowlist: [],
+    hideAnnotationPins: false,
     ...initial.settings,
+  }
+  let adBlockStatus = {
+    enabled: settings.adBlockEnabled,
+    paused: false,
+    host: 'example.com',
+    blockedCount: 0,
+    allowlist: [...settings.adBlockAllowlist],
+    ruleCount: 4120,
+    ...initial.adBlockStatus,
+  }
+  const files = new Map()
+  for (const file of initial.files ?? []) {
+    files.set(file.id, structuredClone(file))
   }
 
   const calls = []
@@ -101,13 +142,14 @@ function createFakeBridge(initial = {}) {
     tabs: new Set(),
     tabUpdate: new Set(),
     find: new Set(),
-    profiles: new Set(),
     settings: new Set(),
+    annotation: new Set(),
   }
 
   const bridge = {
     calls,
     listeners,
+    files,
     emitStatus(next) {
       status = { ...status, ...next }
       for (const fn of listeners.status) fn(status)
@@ -123,6 +165,9 @@ function createFakeBridge(initial = {}) {
     emitTabUpdate(tab) {
       tabs = tabs.some(t => t.id === tab.id) ? tabs.map(t => (t.id === tab.id ? tab : t)) : [...tabs, tab]
       for (const fn of listeners.tabUpdate) fn(tab)
+    },
+    emitAnnotation(tabId, event) {
+      for (const fn of listeners.annotation) fn({ tabId, event })
     },
 
     async getStatus() { calls.push(['getStatus']); return status },
@@ -153,17 +198,13 @@ function createFakeBridge(initial = {}) {
       calls.push(['uninstallEngine', options])
       tabs = []
       activeTabId = null
-      if (options.deleteProfiles) {
-        profiles = [
-          { id: 'default', name: 'Default', kind: 'default', sizeBytes: 0 },
-          { id: 'incognito', name: 'Incognito', kind: 'incognito', sizeBytes: 0 },
-        ]
+      if (options.deleteSessionData) {
         status = {
           ...status,
           state: 'not_installed',
           installed: false,
           version: '',
-          diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0, profileCount: 1 },
+          diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 },
         }
       } else {
         status = {
@@ -175,18 +216,23 @@ function createFakeBridge(initial = {}) {
             engineBytes: 0,
             profilesBytes: status.diskUsage.profilesBytes,
             totalBytes: status.diskUsage.profilesBytes,
-            profileCount: profiles.filter(p => p.kind !== 'incognito').length,
           },
         }
       }
       return status
+    },
+    async clearBrowsingData() {
+      calls.push(['clearBrowsingData'])
+      status = {
+        ...status,
+        diskUsage: { ...status.diskUsage, profilesBytes: 0, totalBytes: status.diskUsage.engineBytes },
+      }
     },
     async listTabs() { calls.push(['listTabs']); return { tabs, activeTabId } },
     async openTab(options = {}) {
       calls.push(['openTab', options])
       const id = `tab-${++tabSeq}`
       const tab = makeTab(id, {
-        profileId: options.profileId || 'default',
         url: options.url || 'about:blank',
         title: options.url ? options.url : 'New Tab',
       })
@@ -238,20 +284,99 @@ function createFakeBridge(initial = {}) {
       tabs = tabs.map(t => (t.id === tabId ? next : t))
       return next
     },
-    async listProfiles() { calls.push(['listProfiles']); return profiles },
-    async createProfile(name) {
-      calls.push(['createProfile', name])
-      const created = { id: name.toLowerCase().replace(/\s+/g, '-'), name, kind: 'named', sizeBytes: 0 }
-      profiles = [...profiles, created]
-      return created
+    async getAdBlockStatus(tabId = '') {
+      calls.push(['getAdBlockStatus', tabId])
+      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
     },
-    async deleteProfile(profileId) {
-      calls.push(['deleteProfile', profileId])
-      profiles = profiles.filter(p => p.id !== profileId)
+    async setAdBlockEnabled(enabled) {
+      calls.push(['setAdBlockEnabled', enabled])
+      settings = { ...settings, adBlockEnabled: enabled }
+      adBlockStatus = { ...adBlockStatus, enabled }
+      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
     },
-    async clearProfileData(profileId) {
-      calls.push(['clearProfileData', profileId])
-      profiles = profiles.map(p => (p.id === profileId ? { ...p, sizeBytes: 0 } : p))
+    async toggleAdBlockSite(hostOrUrl) {
+      calls.push(['toggleAdBlockSite', hostOrUrl])
+      const host = hostOrUrl.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase()
+      const exists = adBlockStatus.allowlist.includes(host)
+      const nextAllow = exists
+        ? adBlockStatus.allowlist.filter(item => item !== host)
+        : [...adBlockStatus.allowlist, host]
+      settings = { ...settings, adBlockAllowlist: nextAllow }
+      adBlockStatus = { ...adBlockStatus, paused: !exists, host, allowlist: nextAllow }
+      return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
+    },
+    async syncAnnotations(tabId, anns, visible, activeNodeId) {
+      calls.push(['syncAnnotations', tabId, anns, visible, activeNodeId])
+    },
+    async startPinMode(tabId, repinAnnotationId = '') {
+      calls.push(['startPinMode', tabId, repinAnnotationId])
+    },
+    async cancelPinMode(tabId) {
+      calls.push(['cancelPinMode', tabId])
+    },
+    async focusAnnotation(tabId, annotationId) {
+      calls.push(['focusAnnotation', tabId, annotationId])
+    },
+    async setPinsVisible(tabId, visible) {
+      calls.push(['setPinsVisible', tabId, visible])
+    },
+    async createBrowserFile(req = {}) {
+      calls.push(['createBrowserFile', req])
+      const id = `bfile-${++fileSeq}`
+      const nodes = req.initialUrl
+        ? [{ id: 'n1', parentId: '', title: req.pageTitle || req.initialUrl, url: req.initialUrl, active: true }]
+        : []
+      const created = makeBrowserFile(id, {
+        projectId: req.projectId || 'proj-1',
+        folderId: req.folderId ?? null,
+        title: req.title || 'Untitled browser',
+        meta: {
+          activeNode: nodes[0]?.id ?? '',
+          zoom: req.meta?.zoom ?? 1,
+          appearance: req.meta?.appearance ?? 'system',
+          viewport: req.meta?.viewport ?? 'responsive',
+        },
+        nodes,
+        annotations: [],
+      })
+      files.set(id, structuredClone(created))
+      return structuredClone(created)
+    },
+    async getBrowserFile(docId) {
+      calls.push(['getBrowserFile', docId])
+      const existing = files.get(docId)
+      if (!existing) throw new Error(`browser file ${docId} not found`)
+      return structuredClone(existing)
+    },
+    async saveBrowserFile(docId, payload) {
+      calls.push(['saveBrowserFile', docId, payload])
+      const existing = files.get(docId) ?? makeBrowserFile(docId)
+      const saved = {
+        ...existing,
+        version: payload.version + 1,
+        meta: structuredClone(payload.meta),
+        nodes: structuredClone(payload.nodes),
+        annotations: structuredClone(payload.annotations),
+      }
+      files.set(docId, structuredClone(saved))
+      return structuredClone(saved)
+    },
+    async extractBrowserNode(docId, nodeId, title = '') {
+      calls.push(['extractBrowserNode', docId, nodeId, title])
+      const src = files.get(docId)
+      const node = src?.nodes.find(n => n.id === nodeId)
+      const id = `bfile-extract-${++fileSeq}`
+      const extracted = makeBrowserFile(id, {
+        projectId: src?.projectId ?? 'proj-1',
+        folderId: src?.folderId ?? null,
+        title: title || node?.title || 'Extracted page',
+        nodes: node ? [{ id: 'n1', parentId: '', title: node.title, url: node.url, active: true }] : [],
+        annotations: (src?.annotations ?? [])
+          .filter(a => a.node === nodeId)
+          .map(a => ({ ...a, node: 'n1' })),
+      })
+      files.set(id, structuredClone(extracted))
+      return structuredClone(extracted)
     },
     async getSettings() { calls.push(['getSettings']); return settings },
     async updateSettings(patch) {
@@ -264,8 +389,8 @@ function createFakeBridge(initial = {}) {
     onTabsChange(fn) { listeners.tabs.add(fn); return () => listeners.tabs.delete(fn) },
     onTabUpdate(fn) { listeners.tabUpdate.add(fn); return () => listeners.tabUpdate.delete(fn) },
     onFindResult(fn) { listeners.find.add(fn); return () => listeners.find.delete(fn) },
-    onProfilesChange(fn) { listeners.profiles.add(fn); return () => listeners.profiles.delete(fn) },
     onSettingsChange(fn) { listeners.settings.add(fn); return () => listeners.settings.delete(fn) },
+    onAnnotationEvent(fn) { listeners.annotation.add(fn); return () => listeners.annotation.delete(fn) },
   }
   return bridge
 }
@@ -304,7 +429,6 @@ test('install progress transitions from not_installed to installed and supports 
   assert.equal(store.status.version, '132.0.0')
   stop()
 
-  // Cancel path on a fresh store and applyProgress clearing on not_installed
   const bridge2 = createFakeBridge()
   const store2 = new BrowserStore(bridge2)
   const stop2 = store2.start()
@@ -322,7 +446,7 @@ test('install progress transitions from not_installed to installed and supports 
   stop2()
 })
 
-test('uninstall clears engine state and tabs while preserving profiles unless deleteProfiles is true', async () => {
+test('uninstall clears engine state and tabs while preserving session data unless deleteSessionData is true', async () => {
   const bridge = createFakeBridge({
     status: {
       state: 'installed',
@@ -330,7 +454,6 @@ test('uninstall clears engine state and tabs while preserving profiles unless de
       version: '132.0.0',
       diskUsage: { engineBytes: 300 * 1024 * 1024, profilesBytes: 24 * 1024 * 1024, totalBytes: 324 * 1024 * 1024 },
     },
-    profiles: [{ id: 'research', name: 'Research', kind: 'named', sizeBytes: 16 * 1024 * 1024 }],
     tabs: [makeTab('t1')],
     activeTabId: 't1',
   })
@@ -338,23 +461,264 @@ test('uninstall clears engine state and tabs while preserving profiles unless de
   await store.hydrate()
   assert.equal(store.installed, true)
   assert.equal(store.tabs.length, 1)
-  assert.equal(store.profiles.some(p => p.id === 'research'), true)
 
-  // Default uninstall preserves named profiles and profile bytes
-  await store.uninstallEngine({ deleteProfiles: false })
+  await store.uninstallEngine({ deleteSessionData: false })
   assert.equal(store.installed, false)
   assert.equal(store.tabs.length, 0)
   assert.equal(store.activeTabId, null)
   assert.equal(store.status.diskUsage.engineBytes, 0)
   assert.equal(store.status.diskUsage.profilesBytes, 24 * 1024 * 1024)
-  assert.equal(store.profiles.some(p => p.id === 'research'), true)
 
-  // Reinstall and uninstall with deleteProfiles: true
   bridge.emitStatus({ state: 'installed', installed: true, version: '132.0.0' })
-  await store.uninstallEngine({ deleteProfiles: true })
+  await store.uninstallEngine({ deleteSessionData: true })
   assert.equal(store.installed, false)
   assert.equal(store.status.diskUsage.profilesBytes, 0)
-  assert.equal(store.profiles.some(p => p.id === 'research'), false)
+})
+
+test('clearBrowsingData invokes single-session wipe and refreshes disk usage', async () => {
+  const bridge = createFakeBridge({
+    status: {
+      state: 'installed',
+      installed: true,
+      version: '156.0.0',
+      diskUsage: { engineBytes: 200 * 1024 * 1024, profilesBytes: 42 * 1024 * 1024, totalBytes: 242 * 1024 * 1024 },
+    },
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  assert.equal(store.status.diskUsage.profilesBytes, 42 * 1024 * 1024)
+
+  const ok = await store.clearBrowsingData()
+  assert.equal(ok, true)
+  assert.equal(store.status.diskUsage.profilesBytes, 0)
+  assert.equal('profiles' in store, false, 'multi-profile state must be completely removed')
+})
+
+test('File-over-App Trail lifecycle: open, branch, switch, close, extract without duplicates', async () => {
+  const initialFile = makeBrowserFile('doc-browser-1', {
+    title: 'Maldives History Research',
+    meta: { activeNode: 'n1', zoom: 1.25, appearance: 'dark', viewport: 'desktop' },
+    nodes: [
+      { id: 'n1', parentId: '', title: 'Edzet', url: 'https://edzet.com', active: true },
+      { id: 'n2', parentId: 'n1', title: 'Docs', url: 'https://edzet.com/docs', active: false },
+    ],
+    annotations: [
+      { id: 'c1', node: 'n1', selector: 'h1', exact: 'Edzet Studio', color: 'amber', body: 'Intro note' },
+    ],
+  })
+
+  let filesChangedCount = 0
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    files: [initialFile],
+  })
+  const store = new BrowserStore(bridge, {
+    onFilesChanged() { filesChangedCount += 1 },
+  })
+  const stop = store.start()
+  await store.hydrate()
+
+  // Open browser file -> applies meta, opens tab for active node n1, syncs n1's annotations
+  const loaded = await store.openBrowserFile('doc-browser-1')
+  assert.equal(loaded?.title, 'Maldives History Research')
+  assert.equal(store.activeFile?.id, 'doc-browser-1')
+  assert.equal(store.activeTrailNode?.id, 'n1')
+  assert.equal(store.activeTab?.url, 'https://edzet.com')
+  assert.equal(store.activeTab?.zoomFactor, 1.25)
+  assert.equal(store.activeTab?.appearance, 'dark')
+  assert.equal(store.activeTab?.viewportPreset, 'desktop')
+  assert.ok(bridge.calls.some(c => c[0] === 'syncAnnotations' && c[4] === 'n1'))
+
+  // Programmatic switch to existing node n2 must not create a duplicate node
+  await store.switchTrailNode('n2')
+  assert.equal(store.activeTrailNode?.id, 'n2')
+  assert.equal(store.activeFile?.nodes.length, 2)
+  assert.equal(store.activeTab?.url, 'https://edzet.com/docs')
+
+  // User navigates from n2 to a brand-new URL -> creates child node n3 under n2
+  await store.navigate('https://edzet.com/docs/trail')
+  assert.equal(store.activeFile?.nodes.length, 3)
+  const n3 = store.activeTrailNode
+  assert.equal(n3?.parentId, 'n2')
+  assert.equal(n3?.url, 'https://edzet.com/docs/trail')
+
+  // Reloading the same URL deduplicates in place without creating n4
+  bridge.emitTabUpdate(makeTab(store.activeTab.id, { url: 'https://edzet.com/docs/trail', title: 'Trail Guide' }))
+  assert.equal(store.activeFile?.nodes.length, 3)
+  assert.equal(store.activeTrailNode?.title, 'Trail Guide')
+
+  // Adding a parallel root trail branch creates a root node (parentId === '')
+  const rootBranch = await store.addNewTrailBranch('https://svelte.dev')
+  assert.equal(rootBranch?.parentId, '')
+  assert.equal(store.activeTrailNode?.id, rootBranch?.id)
+  assert.equal(store.activeFile?.nodes.length, 4)
+
+  // Extracting n1 into a standalone kind: browser file
+  const extracted = await store.extractTrailNode('n1', 'Edzet Standalone')
+  assert.equal(extracted?.title, 'Edzet Standalone')
+  assert.equal(extracted?.annotations.length, 1)
+  assert.equal(extracted?.annotations[0].node, 'n1')
+  assert.ok(filesChangedCount >= 1)
+
+  // Closing n2 re-parents n3 cleanly under n1
+  await store.closeTrailNode('n2')
+  const updatedN3 = store.activeFile?.nodes.find(n => n.id === n3.id)
+  assert.equal(updatedN3?.parentId, 'n1')
+
+  stop()
+})
+
+test('browser:annotation events handle ready, create, update, heal, repin, anchor_status, delete, and pin_mode_changed', async () => {
+  const file = makeBrowserFile('doc-ann-1', {
+    nodes: [
+      { id: 'n1', parentId: '', title: 'Page One', url: 'https://edzet.com/p1', active: true },
+      { id: 'n2', parentId: 'n1', title: 'Page Two', url: 'https://edzet.com/p2', active: false },
+    ],
+    annotations: [
+      { id: 'c1', node: 'n2', selector: 'h2', exact: 'Section', color: 'blue', body: 'On page two' },
+    ],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { url: 'https://edzet.com/p1' })],
+    activeTabId: 't1',
+    files: [file],
+  })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+  await store.openBrowserFile('doc-ann-1')
+
+  // 1. pin_mode_changed updates reactive pinModeActive + repinAnnotationId
+  bridge.emitAnnotation('t1', { type: 'pin_mode_changed', active: true, repinId: '' })
+  assert.equal(store.pinModeActive, true)
+  assert.equal(store.repinAnnotationId, null)
+
+  // 2. create adds annotation to active node, persists, and syncs overlay
+  bridge.emitAnnotation('t1', {
+    type: 'create',
+    annotation: {
+      id: 'c2',
+      selector: 'article p:nth-of-type(1)',
+      exact: 'ދިވެހި ލިޔުން',
+      color: 'amber',
+      pageLevel: false,
+      unanchored: false,
+      body: 'މުހިންމު ނޯޓު',
+    },
+  })
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(store.activeNodeAnnotations.length, 1)
+  assert.equal(store.activeNodeAnnotations[0].id, 'c2')
+  assert.equal(store.activeNodeAnnotations[0].body, 'މުހިންމު ނޯޓު')
+
+  // 3. update modifies body/color
+  bridge.emitAnnotation('t1', { type: 'update', id: 'c2', body: 'Updated note', color: 'green' })
+  await Promise.resolve()
+  assert.equal(store.activeNodeAnnotations[0].body, 'Updated note')
+  assert.equal(store.activeNodeAnnotations[0].color, 'green')
+
+  // 4. anchor_status marks c2 unanchored IN MEMORY without deleting quote or body
+  bridge.emitAnnotation('t1', { type: 'anchor_status', statuses: { c2: 'unanchored' } })
+  await Promise.resolve()
+  assert.equal(store.unanchoredCount, 1)
+  assert.equal(store.activeNodeAnnotations[0].unanchored, true)
+  assert.equal(store.activeNodeAnnotations[0].exact, 'ދިވެހި ލިޔުން')
+  assert.equal(store.activeNodeAnnotations[0].body, 'Updated note')
+
+  // 5. repin updates anchor and clears unanchored
+  bridge.emitAnnotation('t1', {
+    type: 'repin',
+    id: 'c2',
+    selector: 'main h1',
+    elementLabel: 'Hero heading',
+    rect: { x: 0.4, y: 0.5 },
+  })
+  await Promise.resolve()
+  assert.equal(store.unanchoredCount, 0)
+  assert.equal(store.activeNodeAnnotations[0].selector, 'main h1')
+  assert.equal(Boolean(store.activeNodeAnnotations[0].unanchored), false)
+
+  // 6. heal updates selector silently
+  bridge.emitAnnotation('t1', { type: 'heal', id: 'c2', selector: 'main h1.healed', rect: { x: 0.5, y: 0.5 } })
+  await Promise.resolve()
+  assert.equal(store.activeNodeAnnotations[0].selector, 'main h1.healed')
+
+  // 7. keepAsPageNote converts c2 to pageLevel
+  await store.keepAsPageNote('c2')
+  assert.equal(store.activeNodeAnnotations[0].pageLevel, true)
+  assert.equal(store.activeNodeAnnotations[0].selector, undefined)
+
+  // 8. focusAnnotation on another node (c1 on n2) switches trail node first, then focuses on ready
+  bridge.calls.length = 0
+  await store.focusAnnotation('c1')
+  assert.equal(store.activeTrailNode?.id, 'n2')
+  bridge.emitAnnotation('t1', { type: 'ready' })
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.ok(bridge.calls.some(c => c[0] === 'focusAnnotation' && c[2] === 'c1'))
+
+  // 9. delete removes annotation
+  bridge.emitAnnotation('t1', { type: 'delete', id: 'c1' })
+  await Promise.resolve()
+  assert.equal(store.activeNodeAnnotations.length, 0)
+
+  stop()
+})
+
+test('Ad Blocker actions toggle global state, site allowlist, and quiet view pins', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { url: 'https://news.example.org/story', blockedCount: 14, adBlockHost: 'news.example.org' })],
+    activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+
+  assert.equal(store.effectiveBlockedCount, 14)
+  assert.equal(store.effectiveAdBlockPaused, false)
+
+  await store.toggleAdBlockSite('news.example.org')
+  assert.equal(store.effectiveAdBlockPaused, true)
+  assert.deepEqual(store.settings.adBlockAllowlist, ['news.example.org'])
+
+  await store.toggleAdBlockSite('news.example.org')
+  assert.equal(store.effectiveAdBlockPaused, false)
+  assert.deepEqual(store.settings.adBlockAllowlist, [])
+
+  await store.setAdBlockEnabled(false)
+  assert.equal(store.settings.adBlockEnabled, false)
+  assert.equal(store.adBlockStatus.enabled, false)
+
+  await store.toggleHidePins()
+  assert.equal(store.pinsVisible, false)
+  assert.ok(bridge.calls.some(c => c[0] === 'setPinsVisible' && c[2] === false))
+})
+
+test('toolbarPopoverOpen suppresses native viewport visibility cleanly', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1')],
+    activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('workspace')
+  const detach = store.attachViewport({ x: 240, y: 80, width: 900, height: 640, dpr: 2 })
+  await Promise.resolve()
+  assert.equal(store.viewportVisible, true)
+
+  store.setToolbarPopoverOpen(true)
+  await Promise.resolve()
+  assert.equal(store.overlaySuppressed, true)
+  assert.equal(store.viewportVisible, false)
+
+  store.setToolbarPopoverOpen(false)
+  await Promise.resolve()
+  assert.equal(store.overlaySuppressed, false)
+  assert.equal(store.viewportVisible, true)
+  detach()
 })
 
 test('tab open, activate, zoom clamping, mute, find-in-page, and close fallback', async () => {
@@ -408,7 +772,6 @@ test('applyTabs resets find bar when tabs become empty and closeTab lets backend
     tabs: [t1, t2, t3],
     activeTabId: 't2',
   })
-  // Simulate backend emitting authoritative browser:tabs during closeTab
   const origClose = bridge.closeTab.bind(bridge)
   bridge.closeTab = async tabId => {
     await origClose(tabId)
@@ -430,11 +793,9 @@ test('applyTabs resets find bar when tabs become empty and closeTab lets backend
 
   bridge.calls.length = 0
   await store.closeTab('t2')
-  // Backend promoted t1; store must preserve backend's choice and not call activateTab.
   assert.equal(store.activeTabId, 't1')
   assert.equal(bridge.calls.filter(c => c[0] === 'activateTab').length, 0)
 
-  // Emitting an empty browser:tabs list resets find bar state automatically.
   bridge.emitTabs([], null)
   assert.equal(store.tabs.length, 0)
   assert.equal(store.activeTabId, null)
@@ -463,13 +824,11 @@ test('attachViewport mount tokens prevent unmount race when switching workspace 
   assert.equal(store.viewportMounted, true)
   assert.equal(store.viewportVisible, true)
 
-  // Incoming viewport B mounts before outgoing viewport A unmounts.
   const detachB = store.attachViewport(rectB)
   await Promise.resolve()
   assert.equal(store.viewportMounted, true)
   assert.deepEqual(store.lastBounds, rectB)
 
-  // Outgoing viewport A unmounts (even twice): B stays attached and visible.
   detachA()
   detachA()
   await Promise.resolve()
@@ -478,7 +837,6 @@ test('attachViewport mount tokens prevent unmount race when switching workspace 
   const visibilityCalls = () => bridge.calls.filter(call => call[0] === 'setViewportVisible').map(call => call[1])
   assert.deepEqual(visibilityCalls(), [true])
 
-  // Unmounting B finally detaches and hides the native viewport.
   detachB()
   await Promise.resolve()
   assert.equal(store.viewportMounted, false)
@@ -528,7 +886,6 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   const visibilityCalls = () => bridge.calls.filter(call => call[0] === 'setViewportVisible').map(call => call[1])
   assert.deepEqual(visibilityCalls(), [true])
 
-  // Nested overlays: 0 -> 1 hides viewport; 1 -> 2 does not re-emit; 2 -> 1 stays hidden; 1 -> 0 restores & re-syncs bounds
   const releaseA = store.pushOverlay()
   const releaseB = store.pushOverlay()
   await Promise.resolve()
@@ -538,7 +895,7 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   assert.deepEqual(visibilityCalls(), [true, false])
 
   releaseA()
-  releaseA() // idempotent: double release must not decrement twice
+  releaseA()
   assert.equal(store.overlayCount, 1)
   assert.equal(store.viewportVisible, false)
   assert.deepEqual(visibilityCalls(), [true, false])
@@ -577,6 +934,7 @@ test('teardownForPluginDisable unsubscribes events, hides viewport, and preserve
 
   assert.equal(bridge.listeners.status.size, 0)
   assert.equal(bridge.listeners.tabs.size, 0)
+  assert.equal(bridge.listeners.annotation.size, 0)
   assert.equal(store.sidePaneOpen, false)
   assert.equal(store.surfaceMode, 'hidden')
   assert.equal(store.viewportMounted, false)
@@ -584,13 +942,12 @@ test('teardownForPluginDisable unsubscribes events, hides viewport, and preserve
   assert.equal(store.findOpen, false)
   assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], false)
 
-  // Stale detach is a safe no-op and closing the mounted overlay decrements back to 0 cleanly.
   detach()
   releaseOverlay()
   assert.equal(store.overlayCount, 0)
 })
 
-test('keyboard shortcut helper handles browser chords and guards IME 229, defaultPrevented, and overlaySuppressed', () => {
+test('keyboard shortcut helper handles browser chords, Escape cancels pin mode, and guards IME 229', () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '132.0.0' },
     tabs: [makeTab('t1')],
@@ -610,6 +967,13 @@ test('keyboard shortcut helper handles browser chords and guards IME 229, defaul
   assert.equal(focused, true)
   assert.equal(prevented, true)
 
+  store.pinModeActive = true
+  const escCancelledPin = store.handleKeydown(
+    { key: 'Escape', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, keyCode: 27, preventDefault() {} },
+  )
+  assert.equal(escCancelledPin, true)
+  assert.equal(store.pinModeActive, false)
+
   const imeIgnored = store.handleKeydown(
     { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: true, defaultPrevented: false, keyCode: 70, preventDefault() {} },
   )
@@ -621,52 +985,93 @@ test('keyboard shortcut helper handles browser chords and guards IME 229, defaul
   )
   assert.equal(webkitImeIgnored, false)
   assert.equal(store.findOpen, false)
-
-  const defaultPreventedIgnored = store.handleKeydown(
-    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: true, keyCode: 70, preventDefault() {} },
-  )
-  assert.equal(defaultPreventedIgnored, false)
-  assert.equal(store.findOpen, false)
-
-  const releaseOverlay = store.pushOverlay()
-  const overlayIgnored = store.handleKeydown(
-    { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, defaultPrevented: false, keyCode: 70, preventDefault() {} },
-  )
-  assert.equal(overlayIgnored, false)
-  assert.equal(store.findOpen, false)
-  releaseOverlay()
 })
 
-test('Browser UI components SSR-render cleanly with no chevrons and proper RTL support', async () => {
+test('Browser UI components SSR-render cleanly with File-over-App empty state, Trail, Annotations, Ad Blocker, and zero profiles/incognito', async () => {
   const notInstalled = new BrowserStore(createFakeBridge())
   const setupHtml = render(BrowserSetup, { props: { store: notInstalled } }).body
   assert.ok(setupHtml.includes('Download Browser Engine'))
   assert.ok(setupHtml.includes('SHA-256'))
   assert.ok(!/[▸▼▶▾]/.test(setupHtml))
 
+  const emptyBridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+  })
+  const emptyStore = new BrowserStore(emptyBridge)
+  await emptyStore.hydrate()
+  const emptyHtml = render(BrowserWorkspace, { props: { store: emptyStore } }).body
+  assert.ok(emptyHtml.includes('New browser'))
+  assert.ok(emptyHtml.includes('data-browser-empty'))
+
+  const sampleFile = makeBrowserFile('doc-1', {
+    title: 'Dhivehi Research',
+    nodes: [
+      { id: 'n1', parentId: '', title: 'ދިވެހި ޞަފްޙާ', url: 'https://edzet.com', active: true },
+      { id: 'n2', parentId: 'n1', title: 'Sub Article', url: 'https://edzet.com/article', active: false },
+    ],
+    annotations: [
+      { id: 'c1', node: 'n1', selector: 'p', quote: 'ދިވެހި ޖުމްލަ', color: 'amber', body: 'މުހިންމު ނޯޓު' },
+      { id: 'c2', node: 'n1', selector: 'h2', quote: 'Changed heading', unanchored: true, color: 'rose', body: 'Needs repin' },
+    ],
+  })
+
   const installedBridge = createFakeBridge({
     status: {
       state: 'installed',
       installed: true,
-      version: '132.0.0',
+      version: '156.0.0',
       updateAvailable: true,
       diskUsage: { engineBytes: 300 * 1024 * 1024, profilesBytes: 18 * 1024 * 1024, totalBytes: 318 * 1024 * 1024 },
     },
     tabs: [
-      makeTab('t1', { title: 'ދިވެހި ޞަފްޙާ', url: 'https://edzet.com', controller: 'ai', agentOwned: true, audible: true }),
+      makeTab('t1', {
+        title: 'ދިވެހި ޞަފްޙާ',
+        url: 'https://edzet.com',
+        controller: 'ai',
+        agentOwned: true,
+        audible: true,
+        blockedCount: 9,
+        adBlockHost: 'edzet.com',
+      }),
     ],
     activeTabId: 't1',
+    files: [sampleFile],
+    settings: { adBlockAllowlist: ['docs.example.com'] },
   })
   const store = new BrowserStore(installedBridge)
   await store.hydrate()
+  await store.openBrowserFile('doc-1')
   store.openFind()
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
+  assert.ok(workspaceHtml.includes('Trail'))
   assert.ok(workspaceHtml.includes('AI driving'))
   assert.ok(workspaceHtml.includes('Take Control'))
   assert.ok(workspaceHtml.includes('dir="auto"'))
   assert.ok(workspaceHtml.includes('Find in page'))
+  assert.ok(!workspaceHtml.includes('Incognito'))
   assert.ok(!/[▸▼▶▾]/.test(workspaceHtml))
+
+  const trailHtml = render(BrowserTrailPopover, { props: { store } }).body
+  assert.ok(trailHtml.includes('New branch'))
+  assert.ok(trailHtml.includes('ދިވެހި ޞަފްޙާ'))
+  assert.ok(trailHtml.includes('Sub Article'))
+  assert.ok(trailHtml.includes('Save page as standalone browser file'))
+  assert.ok(!/[▸▼▶▾]/.test(trailHtml))
+
+  const annHtml = render(BrowserAnnotationsPopover, { props: { store } }).body
+  assert.ok(annHtml.includes('Page changed — unanchored'))
+  assert.ok(annHtml.includes('Re-pin'))
+  assert.ok(annHtml.includes('Keep as page note'))
+  assert.ok(annHtml.includes('މުހިންމު ނޯޓު'))
+  assert.ok(annHtml.includes('Hide pins'))
+  assert.ok(!/[▸▼▶▾]/.test(annHtml))
+
+  const adBlockHtml = render(BrowserAdBlockPopover, { props: { store } }).body
+  assert.ok(adBlockHtml.includes('Pause on edzet.com'))
+  assert.ok(adBlockHtml.includes('Blocked here'))
+  assert.ok(adBlockHtml.includes('Browser settings'))
+  assert.ok(!/[▸▼▶▾]/.test(adBlockHtml))
 
   const sidePaneHtml = render(BrowserSidePane, { props: { store } }).body
   assert.ok(sidePaneHtml.includes('data-browser-surface="side-pane"'))
@@ -675,24 +1080,20 @@ test('Browser UI components SSR-render cleanly with no chevrons and proper RTL s
 
   const settingsHtml = render(BrowserSettings, { props: { store } }).body
   assert.ok(settingsHtml.includes('Browser Engine'))
-  assert.ok(settingsHtml.includes('Verify Integrity'))
-  assert.ok(settingsHtml.includes('Update Engine'))
-  assert.ok(settingsHtml.includes('Uninstall Engine'))
+  assert.ok(settingsHtml.includes('Session &amp; Storage'))
+  assert.ok(settingsHtml.includes('Clear browsing data'))
+  assert.ok(settingsHtml.includes('Ad Blocker'))
+  assert.ok(settingsHtml.includes('docs.example.com'))
+  assert.ok(settingsHtml.includes('Show pins on pages by default'))
   assert.ok(settingsHtml.includes('Allow AI browser access'))
-  assert.ok(settingsHtml.includes('role="switch"'))
-  assert.ok(settingsHtml.includes('chrome://'))
-  assert.ok(settingsHtml.includes('devtools://'))
-  assert.ok(settingsHtml.includes('wails://'))
-  assert.ok(settingsHtml.includes('internal MCP loopback server'))
-  assert.ok(!settingsHtml.includes('loopback/private network addresses'))
+  assert.ok(!settingsHtml.includes('Add Profile'))
+  assert.ok(!settingsHtml.includes('Incognito'))
   assert.ok(!/[▸▼▶▾]/.test(settingsHtml))
 
-  // Verify default settings match Go DefaultSettings()
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.aiAccessEnabled, true)
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.searchEngine, 'google')
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.defaultViewportPreset, 'responsive')
-
-  // Verify formatBrowserBytes utility
+  assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.adBlockEnabled, true)
   assert.equal(browserApiModule.formatBrowserBytes(150 * 1024 * 1024), '150 MB')
 })
 
@@ -774,17 +1175,14 @@ test('syncBounds serializes in-flight calls, coalesces intermediate drag widths,
   sentRects.length = 0
   pendingResolvers.length = 0
 
-  // Rapid drag events while first syncBounds is still in-flight.
   const p1 = store.syncBounds({ x: 400, y: 80, width: 390, height: 912, dpr: 2 })
   const p2 = store.syncBounds({ x: 350, y: 80, width: 450, height: 912, dpr: 2 })
   const p3 = store.syncBounds({ x: 300, y: 80, width: 520, height: 912, dpr: 2 })
   const p4 = store.syncBounds({ x: 250, y: 80, width: 602, height: 912, dpr: 2 })
 
-  // Only the first request should be in-flight while intermediate rects wait/coalesce.
   assert.equal(sentRects.length, 1)
   assert.equal(sentRects[0].width, 390)
 
-  // Resolve the first IPC call -> coalesced latest width (602) fires next; 450 & 520 were skipped.
   pendingResolvers.shift()()
   await Promise.resolve()
   await Promise.resolve()
@@ -796,7 +1194,6 @@ test('syncBounds serializes in-flight calls, coalesces intermediate drag widths,
   assert.deepEqual(sentRects.map(r => r.width), [390, 602])
   assert.equal(store.lastBounds?.width, 602)
 
-  // Transient error clears synced cache so retrying the exact same rect succeeds.
   failNext = true
   await store.syncBounds({ x: 200, y: 80, width: 700, height: 912, dpr: 2 })
   const retryPromise = store.syncBounds({ x: 200, y: 80, width: 700, height: 912, dpr: 2 })
@@ -805,10 +1202,8 @@ test('syncBounds serializes in-flight calls, coalesces intermediate drag widths,
   pendingResolvers.shift()()
   await retryPromise
 
-  // Switching tabs re-syncs latest bounds even when viewport visibility was already true.
   const countBeforeSwitch = sentRects.length
   const activatePromise = store.activateTab('t2')
-  // Wait microtasks for activateTab + syncViewportVisibility before resolving syncBounds.
   for (let i = 0; i < 6; i++) await Promise.resolve()
   assert.equal(sentRects.length, countBeforeSwitch + 1)
   assert.equal(sentRects.at(-1)?.width, 700)

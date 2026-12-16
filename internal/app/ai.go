@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"edzet/internal/ai"
+	"edzet/internal/browser/trail"
 	"edzet/internal/chat"
 	"edzet/internal/export"
 	"edzet/internal/model"
@@ -776,6 +777,40 @@ func openItem(doc model.Document) *ai.OpenItem {
 		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title, Sheets: []string{}}
 		for _, sheet := range spreadsheets.FromStored(doc.Body).SheetInfos() {
 			item.Sheets = append(item.Sheets, sheet.Name)
+		}
+		return item
+	case model.DocumentBrowser:
+		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title}
+		if parsed, err := trail.Parse(doc.Body); err == nil {
+			ob := &ai.OpenBrowser{
+				ActiveNode:  parsed.Meta.ActiveNode,
+				Pages:       make([]ai.OpenBrowserPage, 0, len(parsed.Nodes)),
+				Annotations: make([]ai.OpenBrowserAnnotation, 0, len(parsed.Annotations)),
+			}
+			for _, n := range parsed.Nodes {
+				ob.Pages = append(ob.Pages, ai.OpenBrowserPage{
+					ID:     n.ID,
+					Title:  n.Title,
+					URL:    n.URL,
+					Active: n.Active,
+				})
+			}
+			for _, a := range parsed.Annotations {
+				quote := a.Quote
+				if quote == "" && !a.PageLevel && a.ElementLabel == "" && a.Exact != "" {
+					quote = a.Exact
+				}
+				ob.Annotations = append(ob.Annotations, ai.OpenBrowserAnnotation{
+					ID:           a.ID,
+					NodeID:       a.NodeID,
+					Quote:        quote,
+					ElementLabel: a.ElementLabel,
+					Body:         a.Body,
+					PageLevel:    a.PageLevel,
+					Unanchored:   a.Unanchored,
+				})
+			}
+			item.Browser = ob
 		}
 		return item
 	}

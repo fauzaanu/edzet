@@ -1,6 +1,10 @@
 package browser
 
-import "context"
+import (
+	"context"
+
+	"edzet/internal/browser/annotations"
+)
 
 // TabEventKind categorizes asynchronous notifications from a Backend about a tab.
 type TabEventKind string
@@ -32,10 +36,9 @@ type TabEvent struct {
 }
 
 // PopupRequest describes a popup or target="_blank" navigation that the native
-// backend asks Manager to open as a managed tab in the parent's profile.
+// backend asks Manager to open as a managed tab.
 type PopupRequest struct {
 	ParentTabID    string
-	ProfileID      string
 	URL            string
 	Background     bool
 	IsOAuth        bool
@@ -54,14 +57,14 @@ type BackendConfig struct {
 	ParentWindowHandleProvider func() uintptr
 	OnTabEvent                 func(TabEvent)
 	OnPopupRequested           func(PopupRequest)
+	OnAdBlockCheck             func(tabID, reqURL, pageURL, resourceType string) bool
+	OnContextMenuAddNote       func(tabID string, x, y int)
 }
 
 // OpenTabRequest carries parameters needed by a Backend to create a browser tab.
 type OpenTabRequest struct {
 	TabID      string
-	ProfileID  string
 	ProfileDir string
-	Ephemeral  bool
 	URL        string
 	Zoom       float64
 	Appearance Appearance
@@ -99,13 +102,13 @@ type Backend interface {
 	Evaluate(ctx context.Context, tabID string, req EvalRequest) (EvalResult, error)
 	HandleDialog(ctx context.Context, tabID string, accept bool, promptText string) error
 
-	ClearProfileData(ctx context.Context, profileID string) error
+	ClearBrowsingData(ctx context.Context) error
 }
 
-// CDPProvider is an optional automation hook wired in Wave 2 from
+// CDPProvider is an optional automation & overlay hook wired from
 // internal/browser/cdp. When attached to Manager and the Backend exposes a
-// DevTools WebSocket endpoint for a tab, Snapshot, Act, WaitFor, Evaluate, and
-// HandleDialog delegate to CDPProvider and ref caches are invalidated whenever
+// DevTools WebSocket endpoint for a tab, automation and Shadow DOM overlay
+// commands delegate to CDPProvider and ref caches are invalidated whenever
 // SessionControl bumps a tab's epoch.
 type CDPProvider interface {
 	Snapshot(ctx context.Context, endpoint, tabID string, opts SnapshotOptions) (SnapshotResult, error)
@@ -115,6 +118,15 @@ type CDPProvider interface {
 	HandleDialog(ctx context.Context, endpoint, tabID string, accept bool, promptText string) error
 	Resize(ctx context.Context, endpoint, tabID string, viewport ViewportSetting) error
 	SetAppearance(ctx context.Context, endpoint, tabID string, appearance Appearance) error
+	SetAnnotationHandler(fn func(tabID string, ev annotations.OverlayEvent))
+	EnsureOverlay(ctx context.Context, endpoint, tabID string) error
+	SyncAnnotations(ctx context.Context, endpoint, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error
+	StartPinMode(ctx context.Context, endpoint, tabID, repinAnnotationID string) error
+	CancelPinMode(ctx context.Context, endpoint, tabID string) error
+	AddNoteAtPoint(ctx context.Context, endpoint, tabID string, x, y float64) error
+	FocusAnnotation(ctx context.Context, endpoint, tabID, annotationID string) error
+	SetPinsVisible(ctx context.Context, endpoint, tabID string, visible bool) error
+	SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css string) error
 	InvalidateRefs(tabID string, epoch uint64)
 	CloseTab(tabID string) error
 	Close() error

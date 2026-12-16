@@ -39,7 +39,7 @@ export function activate(api) {
       return renderFallback(
         container,
         'Browser',
-        'Edzet Browser runs inside the desktop host view. Open Settings → Browser to manage the embedded browser engine and profiles.',
+        'Edzet Browser runs inside the desktop host view. Open Settings → Browser to manage the embedded browser engine, ad blocker, and defaults.',
       )
     },
   })
@@ -53,7 +53,7 @@ export function activate(api) {
       return renderFallback(
         container,
         'Browser Settings',
-        'Manage the embedded Chromium engine, browser profiles, defaults, and AI browser access in the Edzet desktop host.',
+        'Manage the embedded Chromium engine, built-in ad blocker, annotation pins, defaults, and AI browser access in the Edzet desktop host.',
       )
     },
   })
@@ -100,7 +100,7 @@ export function activate(api) {
   registerCommand(
     'browser-settings',
     'Browser Settings',
-    'Open Browser engine, profile, and AI access settings',
+    'Open Browser engine, ad blocker, and AI access settings',
     () => {
       dispatchBrowserCommand('open-settings')
     },

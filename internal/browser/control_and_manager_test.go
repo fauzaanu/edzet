@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"edzet/internal/browser/annotations"
 	"edzet/internal/browser/cdp"
 	"edzet/internal/model"
 )
@@ -16,6 +18,7 @@ import (
 type mockBackend struct {
 	mu           sync.Mutex
 	inited       bool
+	cfg          BackendConfig
 	shutdownCnt  int
 	closedTabs   []string
 	visibleCalls map[string]bool
@@ -23,7 +26,7 @@ type mockBackend struct {
 	endpoints    map[string]string
 	tabs         map[string]TabState
 	lastEval     string
-	clearedProfs []string
+	clearedCount int
 }
 
 func newMockBackend() *mockBackend {
@@ -35,10 +38,11 @@ func newMockBackend() *mockBackend {
 	}
 }
 
-func (b *mockBackend) Init(_ context.Context, _ BackendConfig) error {
+func (b *mockBackend) Init(_ context.Context, cfg BackendConfig) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.inited = true
+	b.cfg = cfg
 	return nil
 }
 
@@ -54,12 +58,11 @@ func (b *mockBackend) OpenTab(_ context.Context, req OpenTabRequest) (TabState, 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := TabState{
-		ID:        req.TabID,
-		ProfileID: req.ProfileID,
-		URL:       req.URL,
-		Status:    NavStatusLoaded,
-		Bounds:    req.Bounds,
-		Visible:   req.Visible,
+		ID:      req.TabID,
+		URL:     req.URL,
+		Status:  NavStatusLoaded,
+		Bounds:  req.Bounds,
+		Visible: req.Visible,
 	}
 	b.tabs[req.TabID] = st
 	b.visibleCalls[req.TabID] = req.Visible
@@ -137,10 +140,10 @@ func (b *mockBackend) Evaluate(_ context.Context, _ string, req EvalRequest) (Ev
 
 func (b *mockBackend) HandleDialog(_ context.Context, _ string, _ bool, _ string) error { return nil }
 
-func (b *mockBackend) ClearProfileData(_ context.Context, profileID string) error {
+func (b *mockBackend) ClearBrowsingData(_ context.Context) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.clearedProfs = append(b.clearedProfs, profileID)
+	b.clearedCount++
 	return nil
 }
 
@@ -155,6 +158,15 @@ type mockCDP struct {
 	resizeHits      int
 	lastAppearance  Appearance
 	appearanceHits  int
+	onAnnotation    func(tabID string, ev annotations.OverlayEvent)
+	ensureOverlay   int
+	syncAnnotations int
+	startPinMode    []string
+	cancelPinMode   int
+	addNoteCalls    [][2]float64
+	focusCalls      []string
+	pinsVisible     []bool
+	cosmeticCSS     []string
 }
 
 func newMockCDP() *mockCDP {
@@ -191,6 +203,59 @@ func (c *mockCDP) SetAppearance(_ context.Context, _, _ string, appearance Appea
 	c.mu.Lock()
 	c.appearanceHits++
 	c.lastAppearance = appearance
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) SetAnnotationHandler(fn func(tabID string, ev annotations.OverlayEvent)) {
+	c.mu.Lock()
+	c.onAnnotation = fn
+	c.mu.Unlock()
+}
+func (c *mockCDP) EnsureOverlay(_ context.Context, _, _ string) error {
+	c.mu.Lock()
+	c.ensureOverlay++
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) SyncAnnotations(_ context.Context, _, _ string, _ []annotations.OverlayAnnotation, _ bool, _ string) error {
+	c.mu.Lock()
+	c.syncAnnotations++
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) StartPinMode(_ context.Context, _, _, repinID string) error {
+	c.mu.Lock()
+	c.startPinMode = append(c.startPinMode, repinID)
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) CancelPinMode(_ context.Context, _, _ string) error {
+	c.mu.Lock()
+	c.cancelPinMode++
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) AddNoteAtPoint(_ context.Context, _, _ string, x, y float64) error {
+	c.mu.Lock()
+	c.addNoteCalls = append(c.addNoteCalls, [2]float64{x, y})
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) FocusAnnotation(_ context.Context, _, _, id string) error {
+	c.mu.Lock()
+	c.focusCalls = append(c.focusCalls, id)
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) SetPinsVisible(_ context.Context, _, _ string, visible bool) error {
+	c.mu.Lock()
+	c.pinsVisible = append(c.pinsVisible, visible)
+	c.mu.Unlock()
+	return nil
+}
+func (c *mockCDP) SyncCosmeticCSS(_ context.Context, _, _, css string) error {
+	c.mu.Lock()
+	c.cosmeticCSS = append(c.cosmeticCSS, css)
 	c.mu.Unlock()
 	return nil
 }
@@ -321,7 +386,7 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 	}
 
 	// Opening a second foreground tab hides tab1 and activates tab2.
-	tab2, err := mgr.OpenTab(ctx, OpenTabOptions{ProfileID: IncognitoProfileID, URL: "https://edzet.com"})
+	tab2, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://edzet.com"})
 	if err != nil {
 		t.Fatalf("OpenTab 2: %v", err)
 	}
@@ -708,4 +773,168 @@ func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
 	if gotTab2Bounds.Width != 800 || gotTab2Bounds.Height != 920 {
 		t.Fatalf("expected CloseTab promotion to apply 800x920 to tab2, got %+v", gotTab2Bounds)
 	}
+}
+
+func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	cdpMock := newMockCDP()
+
+	var annEvents []AnnotationEvent
+	var annMu sync.Mutex
+	var changedEvents []ChangedEvent
+	var changedMu sync.Mutex
+
+	mgr, err := NewManager(ManagerOptions{
+		AppDataDir: t.TempDir(),
+		Backend:    be,
+		CDP:        cdpMock,
+		OnChanged: func(ev ChangedEvent) {
+			changedMu.Lock()
+			changedEvents = append(changedEvents, ev)
+			changedMu.Unlock()
+		},
+		OnAnnotation: func(ev AnnotationEvent) {
+			annMu.Lock()
+			annEvents = append(annEvents, ev)
+			annMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://news.example.com/article"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	be.endpoints[tab.ID] = "ws://127.0.0.1:9222/devtools/page/1"
+	cfg := be.cfg
+	be.mu.Unlock()
+
+	if cfg.OnAdBlockCheck == nil || cfg.OnContextMenuAddNote == nil {
+		t.Fatalf("expected OnAdBlockCheck and OnContextMenuAddNote callbacks to be wired in BackendConfig")
+	}
+
+	// Ad blocker blocks known ad tracker and increments tab blocked count.
+	if !cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
+		t.Fatalf("expected doubleclick.net script to be blocked by built-in ad blocker")
+	}
+	if cfg.OnAdBlockCheck(tab.ID, "https://news.example.com/app.js", "https://news.example.com/article", "script") {
+		t.Fatalf("expected first-party app.js not to be blocked")
+	}
+
+	st := mgr.GetAdBlockStatus(tab.ID)
+	if !st.Enabled || st.Paused || st.Host != "news.example.com" || st.BlockedCount != 1 || st.RuleCount == 0 {
+		t.Fatalf("unexpected GetAdBlockStatus: %+v", st)
+	}
+	gotTab, err := mgr.GetTab(tab.ID)
+	if err != nil || gotTab.BlockedCount != 1 || gotTab.AdBlockPaused || gotTab.AdBlockHost != "news.example.com" {
+		t.Fatalf("unexpected TabState adblock fields: %+v, err=%v", gotTab, err)
+	}
+
+	// Pause site via ToggleAdBlockSite -> allowlist persists and blocking pauses for that host.
+	pausedSt, err := mgr.ToggleAdBlockSite(ctx, "https://news.example.com/article")
+	if err != nil || !pausedSt.Paused || pausedSt.Host != "news.example.com" {
+		t.Fatalf("ToggleAdBlockSite pause: %+v, err=%v", pausedSt, err)
+	}
+	if cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
+		t.Fatalf("expected ad blocking to be paused on news.example.com")
+	}
+
+	// Resume site and test SetAdBlockEnabled(false).
+	resumedSt, err := mgr.ToggleAdBlockSite(ctx, "news.example.com")
+	if err != nil || resumedSt.Paused {
+		t.Fatalf("ToggleAdBlockSite resume: %+v, err=%v", resumedSt, err)
+	}
+	disabledSt, err := mgr.SetAdBlockEnabled(ctx, false)
+	if err != nil || disabledSt.Enabled {
+		t.Fatalf("SetAdBlockEnabled(false): %+v, err=%v", disabledSt, err)
+	}
+	if cfg.OnAdBlockCheck(tab.ID, "https://doubleclick.net/ads.js", "https://news.example.com/article", "script") {
+		t.Fatalf("expected ad blocking to be disabled globally")
+	}
+	if _, err := mgr.SetAdBlockEnabled(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// TabEventNavigated resets per-tab blocked count and triggers EnsureOverlay + SyncCosmeticCSS.
+	cfg.OnTabEvent(TabEvent{
+		Kind:  TabEventNavigated,
+		TabID: tab.ID,
+		URL:   "https://another.example.org/post",
+	})
+	if mgr.AdBlock().BlockedCount(tab.ID) != 0 {
+		t.Fatalf("expected BlockedCount reset on TabEventNavigated")
+	}
+
+	// Right-click "Add note here" triggers Manager.AddNoteAtPoint -> CDP.AddNoteAtPoint.
+	cfg.OnContextMenuAddNote(tab.ID, 320, 180)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cdpMock.mu.Lock()
+		nAdd := len(cdpMock.addNoteCalls)
+		nEnsure := cdpMock.ensureOverlay
+		cdpMock.mu.Unlock()
+		if nAdd > 0 && nEnsure > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cdpMock.mu.Lock()
+	addCalls := append([][2]float64(nil), cdpMock.addNoteCalls...)
+	ensureCount := cdpMock.ensureOverlay
+	cdpMock.mu.Unlock()
+	if len(addCalls) == 0 || addCalls[0][0] != 320 || addCalls[0][1] != 180 {
+		t.Fatalf("expected AddNoteAtPoint(320, 180) from context menu, got %+v", addCalls)
+	}
+	if ensureCount == 0 {
+		t.Fatalf("expected EnsureOverlay to be called after TabEventNavigated")
+	}
+
+	// Overlay methods delegate cleanly through Manager -> CDPProvider.
+	if err := mgr.SyncAnnotations(ctx, tab.ID, []annotations.OverlayAnnotation{{ID: "c1", Body: "hi"}}, true, "n1"); err != nil {
+		t.Fatalf("SyncAnnotations: %v", err)
+	}
+	if err := mgr.StartPinMode(ctx, tab.ID, "c1"); err != nil {
+		t.Fatalf("StartPinMode: %v", err)
+	}
+	if err := mgr.CancelPinMode(ctx, tab.ID); err != nil {
+		t.Fatalf("CancelPinMode: %v", err)
+	}
+	if err := mgr.FocusAnnotation(ctx, tab.ID, "c1"); err != nil {
+		t.Fatalf("FocusAnnotation: %v", err)
+	}
+	if err := mgr.SetPinsVisible(ctx, tab.ID, false); err != nil {
+		t.Fatalf("SetPinsVisible: %v", err)
+	}
+
+	// CDP annotation event forwards to Manager OnAnnotation callback.
+	cdpMock.mu.Lock()
+	handler := cdpMock.onAnnotation
+	cdpMock.mu.Unlock()
+	if handler == nil {
+		t.Fatalf("expected CDP annotation handler to be registered")
+	}
+	handler(tab.ID, annotations.OverlayEvent{Type: annotations.EventReady})
+	annMu.Lock()
+	gotAnn := append([]AnnotationEvent(nil), annEvents...)
+	annMu.Unlock()
+	if len(gotAnn) != 1 || gotAnn[0].TabID != tab.ID || gotAnn[0].Event.Type != annotations.EventReady {
+		t.Fatalf("unexpected annotation events: %+v", gotAnn)
+	}
+
+	// ClearBrowsingData delegates to backend and wipes default session dir.
+	if err := mgr.ClearBrowsingData(ctx); err != nil {
+		t.Fatalf("ClearBrowsingData: %v", err)
+	}
+	be.mu.Lock()
+	cleared := be.clearedCount
+	be.mu.Unlock()
+	if cleared != 1 {
+		t.Fatalf("expected backend ClearBrowsingData count 1, got %d", cleared)
+	}
+	_ = changedEvents
 }

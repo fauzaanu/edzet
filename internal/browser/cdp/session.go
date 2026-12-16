@@ -199,18 +199,28 @@ type PageSession struct {
 	cancel context.CancelFunc
 	bgWG   sync.WaitGroup
 
-	mu             sync.RWMutex
-	mainFrameID    string
-	currentURL     string
-	frameToSession map[string]string
-	childSessions  map[string]FrameSessionInfo
-	consoleBuf     *RingBuffer[ConsoleEntry]
-	networkBuf     *RingBuffer[NetworkEntry]
-	requests       map[string]trackedRequest
-	requestOrder   []string
-	dialog         *DialogInfo
-	unsubs         []func()
-	closed         bool
+	mu               sync.RWMutex
+	mainFrameID      string
+	currentURL       string
+	frameToSession   map[string]string
+	childSessions    map[string]FrameSessionInfo
+	consoleBuf       *RingBuffer[ConsoleEntry]
+	networkBuf       *RingBuffer[NetworkEntry]
+	requests         map[string]trackedRequest
+	requestOrder     []string
+	dialog           *DialogInfo
+	nextBindingID    uint64
+	bindingHandlers  map[string][]bindingHandlerEntry
+	overlayMu        sync.Mutex
+	overlayBindingOn bool
+	overlayDocScript bool
+	unsubs           []func()
+	closed           bool
+}
+
+type bindingHandlerEntry struct {
+	id uint64
+	fn func(payload string)
 }
 
 // NewPageSession creates a PageSession bound to client and optional target sessionID.
@@ -226,9 +236,10 @@ func NewPageSession(client *Client, sessionID string, opts ...SessionOption) *Pa
 		cancel:          cancel,
 		frameToSession: make(map[string]string),
 		childSessions:  make(map[string]FrameSessionInfo),
-		consoleBuf:     NewRingBuffer[ConsoleEntry](DefaultDiagnosticCap),
-		networkBuf:     NewRingBuffer[NetworkEntry](DefaultDiagnosticCap),
-		requests:       make(map[string]trackedRequest),
+		consoleBuf:      NewRingBuffer[ConsoleEntry](DefaultDiagnosticCap),
+		networkBuf:      NewRingBuffer[NetworkEntry](DefaultDiagnosticCap),
+		requests:        make(map[string]trackedRequest),
+		bindingHandlers: make(map[string][]bindingHandlerEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -551,6 +562,7 @@ func (s *PageSession) subscribeEvents() {
 		s.client.OnEvent("Page.javascriptDialogClosed", s.handleDialogClosed),
 		s.client.OnEvent("Fetch.authRequired", s.handleAuthRequired),
 		s.client.OnEvent("Network.authRequired", s.handleAuthRequired),
+		s.client.OnEvent("Runtime.bindingCalled", s.handleBindingCalled),
 	}
 	s.mu.Lock()
 	s.unsubs = append(s.unsubs, subs...)
@@ -1039,6 +1051,76 @@ func (s *PageSession) handleAuthRequired(sessionID string, params json.RawMessag
 		HumanOnly: true,
 	}
 	s.mu.Unlock()
+}
+
+// OnBindingCalled registers fn to receive Runtime.bindingCalled payloads for
+// the named binding on this session's main frame. The returned function
+// removes the subscription and is safe to call multiple times.
+func (s *PageSession) OnBindingCalled(name string, fn func(payload string)) func() {
+	if fn == nil || strings.TrimSpace(name) == "" {
+		return func() {}
+	}
+	s.mu.Lock()
+	s.nextBindingID++
+	id := s.nextBindingID
+	if s.bindingHandlers == nil {
+		s.bindingHandlers = make(map[string][]bindingHandlerEntry)
+	}
+	s.bindingHandlers[name] = append(s.bindingHandlers[name], bindingHandlerEntry{id: id, fn: fn})
+	s.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			list := s.bindingHandlers[name]
+			for i, entry := range list {
+				if entry.id == id {
+					list = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			if len(list) == 0 {
+				delete(s.bindingHandlers, name)
+			} else {
+				s.bindingHandlers[name] = list
+			}
+		})
+	}
+}
+
+func (s *PageSession) handleBindingCalled(sessionID string, params json.RawMessage) {
+	if sessionID != s.sessionID {
+		return
+	}
+	var evt struct {
+		Name               string `json:"name"`
+		Payload            string `json:"payload"`
+		ExecutionContextID int    `json:"executionContextId"`
+	}
+	if err := json.Unmarshal(params, &evt); err != nil || evt.Name == "" {
+		return
+	}
+	s.mu.RLock()
+	if s.closed {
+		s.mu.RUnlock()
+		return
+	}
+	entries := s.bindingHandlers[evt.Name]
+	if len(entries) == 0 {
+		s.mu.RUnlock()
+		return
+	}
+	callbacks := make([]func(string), len(entries))
+	for i, e := range entries {
+		callbacks[i] = e.fn
+	}
+	s.mu.RUnlock()
+
+	for _, fn := range callbacks {
+		fn(evt.Payload)
+	}
 }
 
 func cdpTimestamp(ts float64) time.Time {

@@ -81,7 +81,7 @@ extern int edzetGoOnBeforeBrowse(char *tabID,
                                  int isMainFrame,
                                  int userGesture,
                                  int isRedirect);
-extern int edzetGoOnBeforeResourceLoad(char *tabID, char *url);
+extern int edzetGoOnBeforeResourceLoad(char *tabID, char *url, char *resourceType);
 extern int edzetGoOnBeforePopup(char *tabID,
                                 char *targetURL,
                                 int disposition,
@@ -100,5 +100,6 @@ extern void edzetGoOnJSDialog(char *tabID,
                               char *message,
                               char *defaultPrompt);
 extern void edzetGoOnDialogClosed(char *tabID);
+extern void edzetGoOnContextMenuAddNote(char *tabID, int x, int y);
 
 #endif // EDZET_CEF_BRIDGE_DARWIN_H

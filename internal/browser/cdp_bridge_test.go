@@ -8,7 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"edzet/internal/browser/annotations"
 	"edzet/internal/browser/cdp"
 	"edzet/internal/model"
 )
@@ -395,5 +397,78 @@ func TestCDPBridgeDragResizeAppearanceAndUploadRejected(t *testing.T) {
 	}
 	if peer.callCount("Emulation.setEmulatedMedia") != 1 {
 		t.Fatalf("expected 1 Emulation.setEmulatedMedia, got %d", peer.callCount("Emulation.setEmulatedMedia"))
+	}
+}
+
+func TestCDPBridgeOverlayAndBindingEvents(t *testing.T) {
+	ctx := context.Background()
+	peer := newFakeCDPPeer()
+	tr := peer.serve(t)
+
+	bridge := NewCDPBridgeWithTransport(func(tabID string) (string, error) {
+		return "ws://127.0.0.1:9222/devtools/page/" + tabID, nil
+	}, func(_ context.Context, _ string) (cdp.Transport, error) {
+		return tr, nil
+	})
+	defer bridge.Close()
+
+	gotCh := make(chan annotations.OverlayEvent, 2)
+	bridge.SetAnnotationHandler(func(tabID string, ev annotations.OverlayEvent) {
+		if tabID == "tab-overlay" {
+			gotCh <- ev
+		}
+	})
+
+	if err := bridge.EnsureOverlay(ctx, "", "tab-overlay"); err != nil {
+		t.Fatalf("EnsureOverlay: %v", err)
+	}
+	if err := bridge.SyncAnnotations(ctx, "", "tab-overlay", []annotations.OverlayAnnotation{{ID: "c1", Body: "Note"}}, true, "n1"); err != nil {
+		t.Fatalf("SyncAnnotations: %v", err)
+	}
+	if err := bridge.StartPinMode(ctx, "", "tab-overlay", ""); err != nil {
+		t.Fatalf("StartPinMode: %v", err)
+	}
+	if err := bridge.CancelPinMode(ctx, "", "tab-overlay"); err != nil {
+		t.Fatalf("CancelPinMode: %v", err)
+	}
+	if err := bridge.AddNoteAtPoint(ctx, "", "tab-overlay", 42, 84); err != nil {
+		t.Fatalf("AddNoteAtPoint: %v", err)
+	}
+	if err := bridge.FocusAnnotation(ctx, "", "tab-overlay", "c1"); err != nil {
+		t.Fatalf("FocusAnnotation: %v", err)
+	}
+	if err := bridge.SetPinsVisible(ctx, "", "tab-overlay", false); err != nil {
+		t.Fatalf("SetPinsVisible: %v", err)
+	}
+	if err := bridge.SyncCosmeticCSS(ctx, "", "tab-overlay", ".ad{display:none!important}"); err != nil {
+		t.Fatalf("SyncCosmeticCSS: %v", err)
+	}
+
+	if peer.callCount("Runtime.addBinding") != 1 {
+		t.Fatalf("expected 1 Runtime.addBinding call, got %d", peer.callCount("Runtime.addBinding"))
+	}
+	if peer.callCount("Page.addScriptToEvaluateOnNewDocument") != 1 {
+		t.Fatalf("expected 1 Page.addScriptToEvaluateOnNewDocument call, got %d", peer.callCount("Page.addScriptToEvaluateOnNewDocument"))
+	}
+
+	// Send a Runtime.bindingCalled event from the peer transport and confirm delivery.
+	evtRaw, _ := json.Marshal(map[string]any{
+		"method": "Runtime.bindingCalled",
+		"params": map[string]any{
+			"name":    annotations.BindingName,
+			"payload": `{"type":"pin_mode_changed","active":true}`,
+		},
+	})
+	if err := tr.Peer().Send(ctx, evtRaw); err != nil {
+		t.Fatalf("send bindingCalled event: %v", err)
+	}
+
+	select {
+	case ev := <-gotCh:
+		if ev.Type != annotations.EventPinModeChanged || !ev.Active {
+			t.Fatalf("unexpected overlay event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for annotation event from CDPBridge")
 	}
 }

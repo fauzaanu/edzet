@@ -2,15 +2,14 @@ package desktop
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"edzet/internal/app"
 	"edzet/internal/browser"
+	"edzet/internal/browser/annotations"
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 )
 
@@ -21,8 +20,8 @@ const (
 	BrowserTabsEvent       = "browser:tabs"
 	BrowserTabUpdatedEvent = "browser:tab_updated"
 	BrowserFindResultEvent = "browser:find_result"
-	BrowserProfilesEvent   = "browser:profiles"
 	BrowserSettingsEvent   = "browser:settings"
+	BrowserAnnotationEvent = browser.AnnotationEventName
 )
 
 // BrowserEngineProgress matches BrowserEngineProgress in frontend/src/lib/api/browser.ts.
@@ -39,7 +38,6 @@ type BrowserDiskUsage struct {
 	EngineBytes   int64 `json:"engineBytes"`
 	ProfilesBytes int64 `json:"profilesBytes"`
 	TotalBytes    int64 `json:"totalBytes"`
-	ProfileCount  int   `json:"profileCount,omitempty"`
 }
 
 // BrowserEngineStatus matches BrowserEngineStatus in frontend/src/lib/api/browser.ts.
@@ -66,19 +64,20 @@ type BrowserVerifyResult struct {
 	Error        string `json:"error,omitempty"`
 }
 
-// BrowserProfile matches BrowserProfile in frontend/src/lib/api/browser.ts.
-type BrowserProfile struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	SizeBytes int64  `json:"sizeBytes,omitempty"`
-	CreatedAt string `json:"createdAt,omitempty"`
+// BrowserAdBlockStatus reports the built-in ad blocker status and counters for
+// the frontend toolbar and settings.
+type BrowserAdBlockStatus struct {
+	Enabled      bool     `json:"enabled"`
+	Paused       bool     `json:"paused"`
+	Host         string   `json:"host,omitempty"`
+	BlockedCount int      `json:"blockedCount"`
+	Allowlist    []string `json:"allowlist"`
+	RuleCount    int      `json:"ruleCount"`
 }
 
 // BrowserTab matches BrowserTab in frontend/src/lib/api/browser.ts.
 type BrowserTab struct {
 	ID             string  `json:"id"`
-	ProfileID      string  `json:"profileId"`
 	Title          string  `json:"title"`
 	URL            string  `json:"url"`
 	FaviconURL     string  `json:"faviconUrl,omitempty"`
@@ -93,6 +92,9 @@ type BrowserTab struct {
 	Controller     string  `json:"controller"`
 	AgentOwned     bool    `json:"agentOwned,omitempty"`
 	AgentLabel     string  `json:"agentLabel,omitempty"`
+	BlockedCount   int     `json:"blockedCount"`
+	AdBlockPaused  bool    `json:"adBlockPaused"`
+	AdBlockHost    string  `json:"adBlockHost,omitempty"`
 	Crashed        bool    `json:"crashed"`
 	CrashReason    string  `json:"crashReason,omitempty"`
 }
@@ -105,24 +107,28 @@ type BrowserTabList struct {
 
 // BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
 type BrowserSettings struct {
-	SearchEngine          string  `json:"searchEngine"`
-	CustomSearchURL       string  `json:"customSearchUrl,omitempty"`
-	DefaultZoom           float64 `json:"defaultZoom"`
-	DefaultAppearance     string  `json:"defaultAppearance"`
-	DefaultViewportPreset string  `json:"defaultViewportPreset"`
-	AIAccessEnabled       bool    `json:"aiAccessEnabled"`
-	DefaultProfileID      string  `json:"defaultProfileId"`
+	SearchEngine          string   `json:"searchEngine"`
+	CustomSearchURL       string   `json:"customSearchUrl,omitempty"`
+	DefaultZoom           float64  `json:"defaultZoom"`
+	DefaultAppearance     string   `json:"defaultAppearance"`
+	DefaultViewportPreset string   `json:"defaultViewportPreset"`
+	AIAccessEnabled       bool     `json:"aiAccessEnabled"`
+	AdBlockEnabled        bool     `json:"adBlockEnabled"`
+	AdBlockAllowlist      []string `json:"adBlockAllowlist"`
+	HideAnnotationPins    bool     `json:"hideAnnotationPins"`
 }
 
 // BrowserSettingsPatch matches Partial<BrowserSettings> in frontend/src/lib/api/browser.ts.
 type BrowserSettingsPatch struct {
-	SearchEngine          *string  `json:"searchEngine,omitempty"`
-	CustomSearchURL       *string  `json:"customSearchUrl,omitempty"`
-	DefaultZoom           *float64 `json:"defaultZoom,omitempty"`
-	DefaultAppearance     *string  `json:"defaultAppearance,omitempty"`
-	DefaultViewportPreset *string  `json:"defaultViewportPreset,omitempty"`
-	AIAccessEnabled       *bool    `json:"aiAccessEnabled,omitempty"`
-	DefaultProfileID      *string  `json:"defaultProfileId,omitempty"`
+	SearchEngine          *string   `json:"searchEngine,omitempty"`
+	CustomSearchURL       *string   `json:"customSearchUrl,omitempty"`
+	DefaultZoom           *float64  `json:"defaultZoom,omitempty"`
+	DefaultAppearance     *string   `json:"defaultAppearance,omitempty"`
+	DefaultViewportPreset *string   `json:"defaultViewportPreset,omitempty"`
+	AIAccessEnabled       *bool     `json:"aiAccessEnabled,omitempty"`
+	AdBlockEnabled        *bool     `json:"adBlockEnabled,omitempty"`
+	AdBlockAllowlist      *[]string `json:"adBlockAllowlist,omitempty"`
+	HideAnnotationPins    *bool     `json:"hideAnnotationPins,omitempty"`
 }
 
 // BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
@@ -152,16 +158,48 @@ type BrowserFindResult struct {
 
 // BrowserOpenTabOptions matches OpenTabOptions in frontend/src/lib/api/browser.ts.
 type BrowserOpenTabOptions struct {
-	URL       string `json:"url,omitempty"`
-	ProfileID string `json:"profileId,omitempty"`
-	Activate  *bool  `json:"activate,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Activate *bool  `json:"activate,omitempty"`
+}
+
+// BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
+type BrowserCreateFileRequest struct {
+	ProjectID  string                     `json:"projectId,omitempty"`
+	FolderID   *string                    `json:"folderId,omitempty"`
+	Title      string                     `json:"title,omitempty"`
+	InitialURL string                     `json:"initialUrl,omitempty"`
+	PageTitle  string                     `json:"pageTitle,omitempty"`
+	Meta       *trail.BrowserSettingsMeta `json:"meta,omitempty"`
+}
+
+// BrowserFileDTO returns a parsed kind: browser .edzet file for the desktop UI.
+type BrowserFileDTO struct {
+	ID          string                    `json:"id"`
+	ProjectID   string                    `json:"projectId"`
+	FolderID    *string                   `json:"folderId"`
+	Title       string                    `json:"title"`
+	Version     int                       `json:"version"`
+	UpdatedAt   string                    `json:"updatedAt"`
+	Meta        trail.BrowserSettingsMeta `json:"meta"`
+	Nodes       []trail.TrailNode         `json:"nodes"`
+	Annotations []trail.Annotation        `json:"annotations"`
+}
+
+// BrowserFileSavePayload carries the updated Trail, Annotations, and settings
+// metadata for SaveBrowserFile.
+type BrowserFileSavePayload struct {
+	Version     int                       `json:"version"`
+	Meta        trail.BrowserSettingsMeta `json:"meta"`
+	Nodes       []trail.TrailNode         `json:"nodes"`
+	Annotations []trail.Annotation        `json:"annotations"`
 }
 
 // BrowserService exposes Edzet's built-in Chromium browser to the desktop
 // webview, strictly behind CoreGate.
 type BrowserService struct {
 	core
-	manager *browser.Manager
+	manager   *browser.Manager
+	workspace *app.Workspace
 
 	mu         sync.RWMutex
 	lastBounds *browser.ViewportRect
@@ -178,11 +216,27 @@ func NewBrowserService(gate *CoreGate, manager *browser.Manager) *BrowserService
 	}
 }
 
+// AttachBrowserWorkspace wires *app.Workspace into BrowserService for
+// File-over-App kind: browser document CRUD operations.
+func AttachBrowserWorkspace(s *BrowserService, workspace *app.Workspace) {
+	if s == nil {
+		return
+	}
+	s.workspace = workspace
+}
+
 func (s *BrowserService) requireManager() (*browser.Manager, error) {
 	if s.manager == nil {
 		return nil, &model.Error{Code: model.ErrUnavailable, Message: "Edzet Browser is not available on this platform"}
 	}
 	return s.manager, nil
+}
+
+func (s *BrowserService) requireWorkspace() (*app.Workspace, error) {
+	if s.workspace == nil {
+		return nil, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	return s.workspace, nil
 }
 
 // GetStatus returns the current on-demand browser engine status and disk usage.
@@ -274,8 +328,8 @@ func (s *BrowserService) UpdateEngine(ctx context.Context) (BrowserEngineStatus,
 }
 
 // UninstallEngine stops active browser tabs, removes the runtime binaries, and
-// deletes user profiles only when deleteProfiles is true.
-func (s *BrowserService) UninstallEngine(ctx context.Context, deleteProfiles bool) (BrowserEngineStatus, error) {
+// deletes stored session data only when deleteSessionData is true.
+func (s *BrowserService) UninstallEngine(ctx context.Context, deleteSessionData bool) (BrowserEngineStatus, error) {
 	if err := s.check(ctx); err != nil {
 		return BrowserEngineStatus{}, err
 	}
@@ -283,7 +337,7 @@ func (s *BrowserService) UninstallEngine(ctx context.Context, deleteProfiles boo
 	if err != nil {
 		return BrowserEngineStatus{}, err
 	}
-	if err := mgr.UninstallEngine(ctx, deleteProfiles); err != nil {
+	if err := mgr.UninstallEngine(ctx, deleteSessionData); err != nil {
 		return s.buildStatus(mgr), err
 	}
 	s.mu.Lock()
@@ -328,7 +382,6 @@ func (s *BrowserService) OpenTab(ctx context.Context, options BrowserOpenTabOpti
 
 	background := options.Activate != nil && !*options.Activate
 	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{
-		ProfileID:  options.ProfileID,
 		URL:        targetURL,
 		Background: background,
 		Bounds:     bounds,
@@ -628,36 +681,9 @@ func (s *BrowserService) HandBack(ctx context.Context, tabID string) (BrowserTab
 	return s.mapTab(tab), nil
 }
 
-// ListProfiles lists the built-in and custom browser profiles.
-func (s *BrowserService) ListProfiles(ctx context.Context) ([]BrowserProfile, error) {
-	if err := s.check(ctx); err != nil {
-		return nil, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return nil, err
-	}
-	return s.buildProfiles(mgr), nil
-}
-
-// CreateProfile creates a new persistent named browser profile.
-func (s *BrowserService) CreateProfile(ctx context.Context, name string) (BrowserProfile, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserProfile{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserProfile{}, err
-	}
-	prof, err := mgr.CreateProfile(name)
-	if err != nil {
-		return BrowserProfile{}, err
-	}
-	return s.mapProfile(mgr, prof), nil
-}
-
-// DeleteProfile deletes a custom browser profile and closes its open tabs.
-func (s *BrowserService) DeleteProfile(ctx context.Context, profileID string) error {
+// ClearBrowsingData wipes cookies, cache, and site storage for the default
+// persistent browser session.
+func (s *BrowserService) ClearBrowsingData(ctx context.Context) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
@@ -665,11 +691,57 @@ func (s *BrowserService) DeleteProfile(ctx context.Context, profileID string) er
 	if err != nil {
 		return err
 	}
-	return mgr.DeleteProfile(ctx, profileID)
+	return mgr.ClearBrowsingData(ctx)
 }
 
-// ClearProfileData wipes stored cookies, cache, and site data for profileID.
-func (s *BrowserService) ClearProfileData(ctx context.Context, profileID string) error {
+// GetAdBlockStatus returns the current ad-blocker status, pause state, allowlist,
+// and blocked request count for tabID (or the active tab when tabID is empty).
+func (s *BrowserService) GetAdBlockStatus(ctx context.Context, tabID string) (BrowserAdBlockStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	return mapAdBlockStatus(mgr.GetAdBlockStatus(tabID)), nil
+}
+
+// SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
+func (s *BrowserService) SetAdBlockEnabled(ctx context.Context, enabled bool) (BrowserAdBlockStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	st, err := mgr.SetAdBlockEnabled(ctx, enabled)
+	if err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	return mapAdBlockStatus(st), nil
+}
+
+// ToggleAdBlockSite pauses or resumes ad blocking for hostOrURL, persists the
+// updated allowlist, and returns the updated ad-blocker status.
+func (s *BrowserService) ToggleAdBlockSite(ctx context.Context, hostOrURL string) (BrowserAdBlockStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	st, err := mgr.ToggleAdBlockSite(ctx, hostOrURL)
+	if err != nil {
+		return BrowserAdBlockStatus{}, err
+	}
+	return mapAdBlockStatus(st), nil
+}
+
+// SyncAnnotations reconciles the Shadow DOM annotation overlay for tabID.
+func (s *BrowserService) SyncAnnotations(ctx context.Context, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
@@ -677,10 +749,142 @@ func (s *BrowserService) ClearProfileData(ctx context.Context, profileID string)
 	if err != nil {
 		return err
 	}
-	return mgr.ClearProfileData(ctx, profileID)
+	return mgr.SyncAnnotations(ctx, tabID, anns, visible, activeNodeID)
 }
 
-// GetSettings returns the current browser defaults and AI access preference.
+// StartPinMode activates one-shot crosshair pin mode in tabID's page overlay.
+func (s *BrowserService) StartPinMode(ctx context.Context, tabID, repinAnnotationID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.StartPinMode(ctx, tabID, repinAnnotationID)
+}
+
+// CancelPinMode exits crosshair pin mode in tabID's page overlay.
+func (s *BrowserService) CancelPinMode(ctx context.Context, tabID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.CancelPinMode(ctx, tabID)
+}
+
+// FocusAnnotation scrolls to, pulses, and opens the popover for annotationID on tabID.
+func (s *BrowserService) FocusAnnotation(ctx context.Context, tabID, annotationID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.FocusAnnotation(ctx, tabID, annotationID)
+}
+
+// SetPinsVisible toggles annotation pin visibility (quiet view) on tabID.
+func (s *BrowserService) SetPinsVisible(ctx context.Context, tabID string, visible bool) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.SetPinsVisible(ctx, tabID, visible)
+}
+
+// CreateBrowserFile creates a new kind: browser .edzet workspace file in the vault.
+func (s *BrowserService) CreateBrowserFile(ctx context.Context, req BrowserCreateFileRequest) (BrowserFileDTO, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserFileDTO{}, err
+	}
+	w, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	doc, err := w.CreateBrowserFile(ctx, app.CreateBrowserFileRequest{
+		ProjectID:  req.ProjectID,
+		FolderID:   req.FolderID,
+		Title:      req.Title,
+		InitialURL: req.InitialURL,
+		PageTitle:  req.PageTitle,
+		Meta:       req.Meta,
+	})
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	return mapBrowserFileDTO(doc), nil
+}
+
+// GetBrowserFile loads a kind: browser .edzet workspace file with its parsed
+// settings metadata, Trail tree nodes, and Annotations.
+func (s *BrowserService) GetBrowserFile(ctx context.Context, docID string) (BrowserFileDTO, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserFileDTO{}, err
+	}
+	w, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	doc, err := w.GetBrowserFile(ctx, docID)
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	return mapBrowserFileDTO(doc), nil
+}
+
+// SaveBrowserFile persists updated settings metadata, Trail nodes, and
+// Annotations for a kind: browser .edzet file at the expected version.
+func (s *BrowserService) SaveBrowserFile(ctx context.Context, docID string, payload BrowserFileSavePayload) (BrowserFileDTO, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserFileDTO{}, err
+	}
+	w, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	tdoc := trail.Document{
+		Meta:        payload.Meta,
+		Nodes:       payload.Nodes,
+		Annotations: payload.Annotations,
+	}
+	saved, err := w.SaveBrowserFile(ctx, docID, payload.Version, tdoc)
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	return mapBrowserFileDTO(saved), nil
+}
+
+// ExtractBrowserNode extracts a single Trail node and its annotations into a
+// standalone kind: browser .edzet file in the same folder.
+func (s *BrowserService) ExtractBrowserNode(ctx context.Context, docID, nodeID, title string) (BrowserFileDTO, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserFileDTO{}, err
+	}
+	w, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	extracted, err := w.ExtractBrowserNode(ctx, app.ExtractBrowserNodeRequest{
+		DocumentID: docID,
+		NodeID:     nodeID,
+		Title:      title,
+	})
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	return mapBrowserFileDTO(extracted), nil
+}
+
+// GetSettings returns the current browser defaults, ad-blocker, annotation, and
+// AI access preferences.
 func (s *BrowserService) GetSettings(ctx context.Context) (BrowserSettings, error) {
 	if err := s.check(ctx); err != nil {
 		return BrowserSettings{}, err
@@ -722,8 +926,14 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	if patch.AIAccessEnabled != nil {
 		next.AllowAIAccess = *patch.AIAccessEnabled
 	}
-	if patch.DefaultProfileID != nil {
-		next.DefaultProfileID = strings.TrimSpace(*patch.DefaultProfileID)
+	if patch.AdBlockEnabled != nil {
+		next.AdBlockEnabled = *patch.AdBlockEnabled
+	}
+	if patch.AdBlockAllowlist != nil {
+		next.AdBlockAllowlist = append([]string(nil), (*patch.AdBlockAllowlist)...)
+	}
+	if patch.HideAnnotationPins != nil {
+		next.HideAnnotationPins = *patch.HideAnnotationPins
 	}
 
 	if _, err := mgr.UpdateSettings(next); err != nil {
@@ -763,15 +973,8 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 			s.agentOwned = make(map[string]string)
 			s.mu.Unlock()
 		}
-		if ev.Operation == "engine_changed" {
-			profiles := s.buildProfiles(s.manager)
-			emit(BrowserStatusEvent, s.buildStatusWithProfiles(s.manager, profiles))
-			emit(BrowserTabsEvent, s.buildTabList(s.manager))
-			emit(BrowserProfilesEvent, profiles)
-		} else {
-			emit(BrowserStatusEvent, s.buildStatus(s.manager))
-			emit(BrowserTabsEvent, s.buildTabList(s.manager))
-		}
+		emit(BrowserStatusEvent, s.buildStatus(s.manager))
+		emit(BrowserTabsEvent, s.buildTabList(s.manager))
 	case "tab_opened", "tab_closed", "tab_activated":
 		if ev.Operation == "tab_closed" && ev.TabID != "" {
 			s.mu.Lock()
@@ -787,26 +990,16 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 			}
 		}
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
-	case "profile_created", "profile_deleted", "profile_cleared":
-		profiles := s.buildProfiles(s.manager)
-		emit(BrowserProfilesEvent, profiles)
-		emit(BrowserStatusEvent, s.buildStatusWithProfiles(s.manager, profiles))
+	case "browsing_data_cleared":
+		emit(BrowserStatusEvent, s.buildStatus(s.manager))
 	case "settings_updated":
 		emit(BrowserSettingsEvent, s.buildSettings(s.manager))
 	}
 }
 
 func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
-	return s.buildStatusWithProfiles(mgr, nil)
-}
-
-func (s *BrowserService) buildStatusWithProfiles(mgr *browser.Manager, prebuiltProfiles []BrowserProfile) BrowserEngineStatus {
 	st := mgr.EngineStatus()
 	manifest := mgr.Installer().Manifest()
-	profileCount := len(prebuiltProfiles)
-	if prebuiltProfiles == nil {
-		profileCount = len(mgr.ListProfiles())
-	}
 
 	s.mu.RLock()
 	verifiedAt := s.verifiedAt
@@ -834,7 +1027,6 @@ func (s *BrowserService) buildStatusWithProfiles(mgr *browser.Manager, prebuiltP
 			EngineBytes:   st.EngineBytes,
 			ProfilesBytes: st.ProfilesBytes,
 			TotalBytes:    st.EngineBytes + st.ProfilesBytes,
-			ProfileCount:  profileCount,
 		},
 		Progress:   progress,
 		Error:      st.Error,
@@ -890,7 +1082,6 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 	}
 	return BrowserTab{
 		ID:             t.ID,
-		ProfileID:      t.ProfileID,
 		Title:          t.Title,
 		URL:            t.URL,
 		FaviconURL:     t.FaviconURL,
@@ -905,39 +1096,11 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 		Controller:     controller,
 		AgentOwned:     agentOwned,
 		AgentLabel:     agentLabel,
+		BlockedCount:   t.BlockedCount,
+		AdBlockPaused:  t.AdBlockPaused,
+		AdBlockHost:    t.AdBlockHost,
 		Crashed:        t.Status == browser.NavStatusError,
 		CrashReason:    t.LastError,
-	}
-}
-
-func (s *BrowserService) buildProfiles(mgr *browser.Manager) []BrowserProfile {
-	raw := mgr.ListProfiles()
-	out := make([]BrowserProfile, 0, len(raw))
-	for _, p := range raw {
-		out = append(out, s.mapProfile(mgr, p))
-	}
-	return out
-}
-
-func (s *BrowserService) mapProfile(mgr *browser.Manager, p browser.BrowserProfile) BrowserProfile {
-	kind := "named"
-	switch {
-	case p.ID == browser.DefaultProfileID:
-		kind = "default"
-	case p.Ephemeral || p.ID == browser.IncognitoProfileID:
-		kind = "incognito"
-	}
-	var sizeBytes int64
-	if !p.Ephemeral && mgr != nil {
-		dir := filepath.Join(mgr.Profiles().RootDir(), p.ID)
-		sizeBytes = profileDirSizeBytes(dir)
-	}
-	return BrowserProfile{
-		ID:        p.ID,
-		Name:      p.Name,
-		Kind:      kind,
-		SizeBytes: sizeBytes,
-		CreatedAt: p.CreatedAt,
 	}
 }
 
@@ -947,6 +1110,10 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 	if preset == "" {
 		preset = "responsive"
 	}
+	allowlist := st.AdBlockAllowlist
+	if allowlist == nil {
+		allowlist = []string{}
+	}
 	return BrowserSettings{
 		SearchEngine:          string(st.SearchEngine),
 		CustomSearchURL:       st.CustomSearchURL,
@@ -954,7 +1121,46 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 		DefaultAppearance:     string(st.DefaultAppearance),
 		DefaultViewportPreset: preset,
 		AIAccessEnabled:       st.AllowAIAccess,
-		DefaultProfileID:      st.DefaultProfileID,
+		AdBlockEnabled:        st.AdBlockEnabled,
+		AdBlockAllowlist:      allowlist,
+		HideAnnotationPins:    st.HideAnnotationPins,
+	}
+}
+
+func mapAdBlockStatus(st browser.AdBlockStatus) BrowserAdBlockStatus {
+	al := st.Allowlist
+	if al == nil {
+		al = []string{}
+	}
+	return BrowserAdBlockStatus{
+		Enabled:      st.Enabled,
+		Paused:       st.Paused,
+		Host:         st.Host,
+		BlockedCount: st.BlockedCount,
+		Allowlist:    al,
+		RuleCount:    st.RuleCount,
+	}
+}
+
+func mapBrowserFileDTO(doc app.BrowserFileDocument) BrowserFileDTO {
+	nodes := doc.Document.Nodes
+	if nodes == nil {
+		nodes = []trail.TrailNode{}
+	}
+	anns := doc.Document.Annotations
+	if anns == nil {
+		anns = []trail.Annotation{}
+	}
+	return BrowserFileDTO{
+		ID:          doc.ID,
+		ProjectID:   doc.ProjectID,
+		FolderID:    doc.FolderID,
+		Title:       doc.Title,
+		Version:     doc.Version,
+		UpdatedAt:   doc.UpdatedAt,
+		Meta:        doc.Document.Meta,
+		Nodes:       nodes,
+		Annotations: anns,
 	}
 }
 
@@ -1014,28 +1220,4 @@ func viewportSettingFromPreset(preset string) browser.ViewportSetting {
 	default:
 		return browser.ViewportSetting{Preset: strings.TrimSpace(preset)}
 	}
-}
-
-func profileDirSizeBytes(root string) int64 {
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() {
-		return 0
-	}
-	var total int64
-	_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if errors.Is(walkErr, fs.ErrNotExist) {
-				return nil
-			}
-			return nil
-		}
-		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		if fi, err := d.Info(); err == nil {
-			total += fi.Size()
-		}
-		return nil
-	})
-	return total
 }

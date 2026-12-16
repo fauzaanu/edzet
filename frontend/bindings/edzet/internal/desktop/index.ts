@@ -35,13 +35,16 @@ export {
 };
 
 export type {
+    BrowserAdBlockStatus,
+    BrowserCreateFileRequest,
     BrowserDiskUsage,
     BrowserEngineProgress,
     BrowserEngineStatus,
+    BrowserFileDTO,
+    BrowserFileSavePayload,
     BrowserFindOptions,
     BrowserFindResult,
     BrowserOpenTabOptions,
-    BrowserProfile,
     BrowserSettings,
     BrowserSettingsPatch,
     BrowserTab,

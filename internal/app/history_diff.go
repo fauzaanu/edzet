@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -35,6 +36,9 @@ func (w *Workspace) PreviewRevision(ctx context.Context, revisionID string) (mod
 	case model.DocumentSpreadsheet:
 		wb := spreadsheets.FromStored(snap.Body)
 		preview.Workbook = spreadsheets.BuildPreview(wb, spreadsheets.DefaultPreviewMaxRows, spreadsheets.DefaultPreviewMaxCols)
+	case model.DocumentBrowser:
+		_, cleanBody, _ := trail.SplitStored(snap.Body)
+		preview.Body = cleanBody
 	default:
 		preview.Body = snap.Body
 		preview.Layout = snap.Layout
@@ -118,6 +122,9 @@ func (w *Workspace) CompareRevisions(ctx context.Context, documentID, fromRevID,
 		toWB := spreadsheets.FromStored(toSnap.Body)
 		result.Spreadsheet = spreadsheets.DiffWorkbooks(fromWB, toWB, spreadsheets.DefaultDiffMaxCells)
 		return result, nil
+	case model.DocumentBrowser:
+		_, fromSnap.Body, _ = trail.SplitStored(fromSnap.Body)
+		_, toSnap.Body, _ = trail.SplitStored(toSnap.Body)
 	}
 
 	added, removed := countLineDiff(fromSnap.Body, toSnap.Body)

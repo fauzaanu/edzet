@@ -444,12 +444,12 @@ func edzetGoOnBeforeBrowse(cTabID *C.char, cURL *C.char, isMainFrame, userGestur
 }
 
 //export edzetGoOnBeforeResourceLoad
-func edzetGoOnBeforeResourceLoad(cTabID *C.char, cURL *C.char) C.int {
+func edzetGoOnBeforeResourceLoad(cTabID *C.char, cURL *C.char, cResourceType *C.char) C.int {
 	cb := currentDarwinCallbacks()
 	if cb == nil || cb.OnBeforeResourceLoad == nil {
 		return 0
 	}
-	if cb.OnBeforeResourceLoad(C.GoString(cTabID), C.GoString(cURL)) {
+	if cb.OnBeforeResourceLoad(C.GoString(cTabID), C.GoString(cURL), C.GoString(cResourceType)) {
 		return 1
 	}
 	return 0
@@ -514,6 +514,18 @@ func edzetGoOnDialogClosed(cTabID *C.char) {
 	enqueueDarwinEvent(func(cb *LiveCallbacks) {
 		if cb.OnDialogClosed != nil {
 			cb.OnDialogClosed(tabID)
+		}
+	})
+}
+
+//export edzetGoOnContextMenuAddNote
+func edzetGoOnContextMenuAddNote(cTabID *C.char, x, y C.int) {
+	tabID := C.GoString(cTabID)
+	px := int(x)
+	py := int(y)
+	enqueueDarwinEvent(func(cb *LiveCallbacks) {
+		if cb.OnContextMenuAddNote != nil {
+			cb.OnContextMenuAddNote(tabID, px, py)
 		}
 	})
 }

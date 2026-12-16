@@ -49,7 +49,7 @@
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
-  import { lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
+  import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
   import { leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
 
   const RAIL_WIDTH = 40
@@ -158,21 +158,69 @@
    */
   const browserWorkspaceView = lazy(() => import('./lib/browser/BrowserWorkspace.svelte'))
   const browserSidePaneView = lazy(() => import('./lib/browser/BrowserSidePane.svelte'))
-  const hostWorkspaceTabs: Record<string, Lazy<Component<{ onswitchtosidepane?: () => void }>>> = {
+  const hostWorkspaceTabs: Record<string, Lazy<Component<{
+    onswitchtosidepane?: () => void
+    oncreatefile?: (initialUrl?: string) => void | Promise<void>
+  }>>> = {
     [BROWSER_TAB_KEY]: browserWorkspaceView,
     [BROWSER_TAB_MODE]: browserWorkspaceView,
   }
   const hostWorkspaceTab = $derived(
     pluginTab && browserFeature.enabled && pluginTab.key in hostWorkspaceTabs ? pluginTab : undefined,
   )
+  const mastheadPage = $derived(
+    hostWorkspaceTab
+      ? (browserStore.activeFileTitle || pluginTab?.title || 'Browser')
+      : (pluginTab?.title ?? ''),
+  )
   const showBrowserSidePane = $derived(
     browserFeature.enabled && browserStore.sidePaneOpen && !hostWorkspaceTab && !studioView,
   )
+
+  let triedBrowserOpen = $state('')
 
   function openBrowserWorkspaceTab() {
     if (!browserFeature.enabled) return
     studioView = null
     changeMode(browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE)
+  }
+
+  async function openBrowserFile(docId: string) {
+    if (!browserFeature.enabled) {
+      await studio.selectDocument(docId)
+      return
+    }
+    studioView = null
+    const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
+    if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
+    const opened = await browserStore.openBrowserFile(docId)
+    if (opened && vaultPath) {
+      triedBrowserOpen = ''
+      rememberOpened(vaultPath, BROWSER_WORKSPACE_MODE, opened.id)
+    }
+  }
+
+  async function createBrowserFileInVault(folderId: string | null = null, initialUrl?: string) {
+    const projectId = studio.projectId
+    if (!projectId || !browserFeature.enabled) return
+    studioView = null
+    const siblings = studio.documents.filter(item => item.folderId === folderId)
+    const taken = new Set(siblings.map(item => item.title))
+    let title = 'Untitled browser'
+    for (let index = 2; taken.has(title); index++) title = `Untitled browser ${index}`
+    const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
+    if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
+    const created = await browserStore.createBrowserFile({
+      projectId,
+      folderId,
+      title,
+      ...(initialUrl ? { initialUrl } : {}),
+    })
+    if (created) {
+      triedBrowserOpen = ''
+      if (vaultPath) rememberOpened(vaultPath, BROWSER_WORKSPACE_MODE, created.id)
+      await studio.refresh()
+    }
   }
 
   function dockBrowserToSidePane() {
@@ -208,6 +256,7 @@
         browserStore.setHostHooks({
           onOpenWorkspaceTab: openBrowserWorkspaceTab,
           onOpenSettings: openBrowserSettings,
+          onFilesChanged: () => { void studio.refresh() },
         })
         browserStore.start()
       } else if (browserWasEnabled) {
@@ -376,8 +425,58 @@
   $effect(() => {
     const kind = openKind
     // Opening another item from the Files sidebar also leaves a plugin tab for that item's mode.
-    void openDocument
-    if (kind) untrack(() => { if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind)) })
+    const docId = openDocument
+    if (!kind) return
+    untrack(() => {
+      if (isBrowserKind(kind) && browserFeature.enabled && docId) {
+        void openBrowserFile(docId)
+        return
+      }
+      if (!kindInMode(kind, workspaceMode.current)) workspaceMode.set(modeForKind(kind))
+    })
+  })
+  // Keep BrowserStore's active file synchronized with vault switches, renames, deletes, and Browser mode entry.
+  $effect(() => {
+    const enabled = browserFeature.enabled
+    const inBrowserMode = browserFeature.workspaceTabOpen
+    const projectId = studio.projectId
+    const docs = studio.documents
+    const loading = studio.loading
+    const active = browserStore.activeFile
+    const path = vaultPath
+    if (!enabled) return
+    untrack(() => {
+      if (active && projectId && active.projectId !== projectId) {
+        browserStore.clearActiveFile()
+        triedBrowserOpen = ''
+        return
+      }
+      if (active && !loading && projectId === active.projectId) {
+        const listed = docs.find(item => item.id === active.id)
+        if (!listed) {
+          browserStore.clearActiveFile()
+        } else if (listed.title && listed.title !== active.title) {
+          browserStore.syncActiveFileTitle(listed.title)
+        }
+      }
+      if (inBrowserMode && !loading && projectId && !browserStore.activeFile && !browserStore.fileLoading) {
+        const targetId = pickForMode(
+          docs.filter(item => item.projectId === projectId),
+          BROWSER_WORKSPACE_MODE,
+          path ? lastOpened(path, BROWSER_WORKSPACE_MODE) : null,
+        )
+        const attempt = path + '|' + targetId
+        if (targetId && attempt !== triedBrowserOpen) {
+          triedBrowserOpen = attempt
+          void browserStore.openBrowserFile(targetId).then(loaded => {
+            if (loaded && path) {
+              triedBrowserOpen = ''
+              rememberOpened(path, BROWSER_WORKSPACE_MODE, loaded.id)
+            }
+          })
+        }
+      }
+    })
   })
   // A plugin tab opened by the plugin itself comes forward like one the user clicked.
   $effect(() => {
@@ -914,7 +1013,7 @@
               <Masthead {chatOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
                 ontogglechat={toggleChat} ontogglebrowser={toggleBrowserSidePane}
                 active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
-                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={pluginTab?.title ?? ''} onmode={changeMode}
+                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage} onmode={changeMode}
                 onreview={() => { panel = 'conflict' }}
                 onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
                 onopen={value => { panel = value }} onexported={file => { exported = file }} />
@@ -934,7 +1033,7 @@
                 {#if pluginTab && !hostWorkspaceTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
                 {#if hostWorkspaceTab && !studioView}
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
-                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} /></div>{/if}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} oncreatefile={url => void createBrowserFileInVault(null, url)} /></div>{/if}
                 {/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
@@ -1036,6 +1135,8 @@
                 heading={item.id === 'files' ? vaultHeading : undefined} lead={item.id === 'files' ? modeLead : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
                   <DocumentTree viewActive={!!studioView} benchmarkOpen={studioView === 'benchmark'} onselectitem={() => { studioView = null }}
+                    onselectbrowser={id => void openBrowserFile(id)}
+                    oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
                     onopenbenchmark={() => toggleStudio('benchmark')} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
                 {:else if item.id === 'outline'}
                   <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />

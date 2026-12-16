@@ -1,18 +1,21 @@
 // Package browser implements Edzet's built-in Browser domain: on-demand native
-// Chromium (CEF) runtime installation, persistent and ephemeral profiles,
-// strict URL/origin confinement, human vs. agent turn-taking, and tab lifecycle
-// orchestration.
+// Chromium (CEF) runtime installation, persistent session storage, built-in ad
+// blocking, always-on Shadow DOM page annotations, strict URL/origin
+// confinement, human vs. agent turn-taking, and tab lifecycle orchestration.
 package browser
 
 import (
+	"edzet/internal/browser/annotations"
 	"edzet/internal/model"
 )
 
 // Event names emitted to the frontend over Wails events. Payloads carry only
-// metadata and progress—never cookies, credentials, or page text.
+// metadata, annotation events, and progress—never cookies, credentials, or
+// full page text.
 const (
 	ChangedEventName        = "browser:changed"
 	EngineProgressEventName = "browser:engine-progress"
+	AnnotationEventName     = "browser:annotation"
 )
 
 // Browser-specific structured error codes built on model.ErrorCode so Wails and
@@ -97,20 +100,28 @@ type RuntimeManifest struct {
 	ExtraHelperRelPaths []string `json:"extraHelperRelPaths,omitempty"`
 }
 
-// Built-in profile identifiers.
+// DefaultProfileID is the internal directory name under
+// <appData>/browser-profiles/default/ used for Edzet Browser's single
+// persistent Chromium session.
 const (
-	DefaultProfileID   = "default"
-	IncognitoProfileID = "incognito"
+	DefaultProfileID = "default"
 )
 
-// BrowserProfile describes a persistent or ephemeral browser profile.
-type BrowserProfile struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	BuiltIn   bool   `json:"builtIn"`
-	Ephemeral bool   `json:"ephemeral"`
-	CreatedAt string `json:"createdAt,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+// AdBlockStatus reports the current built-in ad blocker state and counters.
+type AdBlockStatus struct {
+	Enabled      bool     `json:"enabled"`
+	Paused       bool     `json:"paused"`
+	Host         string   `json:"host,omitempty"`
+	BlockedCount int      `json:"blockedCount"`
+	Allowlist    []string `json:"allowlist"`
+	RuleCount    int      `json:"ruleCount"`
+}
+
+// AnnotationEvent is emitted as browser:annotation whenever a tab's Shadow DOM
+// annotation overlay sends an event over the CDP runtime binding.
+type AnnotationEvent struct {
+	TabID string                   `json:"tabId"`
+	Event annotations.OverlayEvent `json:"event"`
 }
 
 // NavStatus represents a tab's navigation progress state.
@@ -182,28 +193,30 @@ type DialogState struct {
 
 // TabState is the snapshot of a browser tab exposed to the UI and MCP tools.
 type TabState struct {
-	ID           string          `json:"id"`
-	ProfileID    string          `json:"profileId"`
-	URL          string          `json:"url"`
-	Title        string          `json:"title"`
-	FaviconURL   string          `json:"faviconUrl,omitempty"`
-	Status       NavStatus       `json:"status"`
-	CanGoBack    bool            `json:"canGoBack"`
-	CanGoForward bool            `json:"canGoForward"`
-	Zoom         float64         `json:"zoom"`
-	Muted        bool            `json:"muted"`
-	Appearance   Appearance      `json:"appearance"`
-	Viewport     ViewportSetting `json:"viewport"`
-	Bounds       *ViewportRect   `json:"bounds,omitempty"`
-	Active       bool            `json:"active"`
-	Visible      bool            `json:"visible"`
-	Controller   ControllerKind  `json:"controller"`
-	AgentID      string          `json:"agentId,omitempty"`
-	Epoch        uint64          `json:"epoch"`
-	Dialog       *DialogState    `json:"dialog,omitempty"`
-	LastError    string          `json:"lastError,omitempty"`
-	CreatedAt    string          `json:"createdAt"`
-	UpdatedAt    string          `json:"updatedAt"`
+	ID            string          `json:"id"`
+	URL           string          `json:"url"`
+	Title         string          `json:"title"`
+	FaviconURL    string          `json:"faviconUrl,omitempty"`
+	Status        NavStatus       `json:"status"`
+	CanGoBack     bool            `json:"canGoBack"`
+	CanGoForward  bool            `json:"canGoForward"`
+	Zoom          float64         `json:"zoom"`
+	Muted         bool            `json:"muted"`
+	Appearance    Appearance      `json:"appearance"`
+	Viewport      ViewportSetting `json:"viewport"`
+	Bounds        *ViewportRect   `json:"bounds,omitempty"`
+	Active        bool            `json:"active"`
+	Visible       bool            `json:"visible"`
+	Controller    ControllerKind  `json:"controller"`
+	AgentID       string          `json:"agentId,omitempty"`
+	Epoch         uint64          `json:"epoch"`
+	Dialog        *DialogState    `json:"dialog,omitempty"`
+	BlockedCount  int             `json:"blockedCount"`
+	AdBlockPaused bool            `json:"adBlockPaused"`
+	AdBlockHost   string          `json:"adBlockHost,omitempty"`
+	LastError     string          `json:"lastError,omitempty"`
+	CreatedAt     string          `json:"createdAt"`
+	UpdatedAt     string          `json:"updatedAt"`
 }
 
 // SnapshotOptions configures accessibility/DOM snapshot capture for AI tools.
@@ -313,22 +326,23 @@ type FindResult struct {
 
 // BrowserSettings stores user-configurable defaults for the Browser plugin.
 type BrowserSettings struct {
-	AllowAIAccess     bool            `json:"allowAIAccess"`
-	DefaultProfileID  string          `json:"defaultProfileId"`
-	SearchEngine      SearchEngine    `json:"searchEngine"`
-	CustomSearchURL   string          `json:"customSearchUrl,omitempty"`
-	DefaultZoom       float64         `json:"defaultZoom"`
-	DefaultAppearance Appearance      `json:"defaultAppearance"`
-	DefaultViewport   ViewportSetting `json:"defaultViewport"`
+	AllowAIAccess      bool            `json:"allowAIAccess"`
+	SearchEngine       SearchEngine    `json:"searchEngine"`
+	CustomSearchURL    string          `json:"customSearchUrl,omitempty"`
+	DefaultZoom        float64         `json:"defaultZoom"`
+	DefaultAppearance  Appearance      `json:"defaultAppearance"`
+	DefaultViewport    ViewportSetting `json:"defaultViewport"`
+	AdBlockEnabled     bool            `json:"adBlockEnabled"`
+	AdBlockAllowlist   []string        `json:"adBlockAllowlist"`
+	HideAnnotationPins bool            `json:"hideAnnotationPins"`
 }
 
-// ChangedEvent is emitted as browser:changed whenever tab, profile, control,
+// ChangedEvent is emitted as browser:changed whenever tab, control, ad-block,
 // engine, plugin, or settings state changes. It never carries page content,
 // cookies, or tokens.
 type ChangedEvent struct {
 	Operation     string         `json:"operation"`
 	TabID         string         `json:"tabId,omitempty"`
-	ProfileID     string         `json:"profileId,omitempty"`
 	Epoch         uint64         `json:"epoch,omitempty"`
 	Controller    ControllerKind `json:"controller,omitempty"`
 	EngineState   EngineState    `json:"engineState,omitempty"`

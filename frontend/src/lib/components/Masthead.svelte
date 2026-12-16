@@ -249,6 +249,17 @@
       <bdi class="file-title">{studioViewTitle}</bdi>
     {:else if page}
       <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
+      {#if browserFeature.workspaceTabOpen && browserStore.activeFile}
+        <span class="save-status" class:pending={browserStore.fileSaving} class:saving={browserStore.fileSaving}
+          title={browserStore.fileSaving ? t('saving') : t('saved')} role="status">
+          {#if browserStore.fileSaving}
+            <LoaderCircle size={13} strokeWidth={2} aria-hidden="true" />
+          {:else}
+            <Check size={13} strokeWidth={2.25} aria-hidden="true" />
+          {/if}
+          <span class="save-text">{browserStore.fileSaving ? t('saving') : t('saved')}</span>
+        </span>
+      {/if}
     {:else if titleShown}
       <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
       {#if saveFailed}

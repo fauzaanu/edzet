@@ -58,11 +58,13 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
+  import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
+  import { browserStore } from '../stores/browser.svelte'
   import { workspaceMode } from '../stores/mode.svelte'
-  import { kindBadge, kindName, newItemLabels } from '../modeOpen'
+  import { isBrowserKind, kindBadge, kindName, newItemLabels } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
   import { createFromStarter } from '../api/presentations'
   import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
@@ -81,12 +83,16 @@
   import SidebarUsage from './SidebarUsage.svelte'
   import { itemCurrent } from '../studioView'
 
-  let { onimport, onexported, onopenbenchmark, onselectitem, viewActive = false, benchmarkOpen = false }: {
+  let { onimport, onexported, onopenbenchmark, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false, benchmarkOpen = false }: {
     onimport: () => void
     /** Toggles the Benchmark studio view. */
     onopenbenchmark?: () => void
     /** A row was picked, the open item's own row included: the studio view steps aside for it. */
     onselectitem?: () => void
+    /** A `kind: 'browser'` file was clicked while the Browser plugin is enabled. */
+    onselectbrowser?: (id: string) => void | Promise<void>
+    /** Create a new `kind: 'browser'` workspace file in `folderId` and open it in Browser space. */
+    oncreatebrowser?: (folderId: string | null) => void | Promise<void>
     /** A studio view fills the canvas: no row is the current one. */
     viewActive?: boolean
     benchmarkOpen?: boolean
@@ -320,10 +326,33 @@
     })
   }
 
+  const activeDocumentId = $derived(
+    browserFeature.workspaceTabOpen ? browserStore.activeFile?.id : editor.draft?.document.id,
+  )
+
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
+    const listed = studio.documents.find(item => item.id === id)
+    if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
+      await onselectbrowser(id)
+      return
+    }
     await studio.selectDocument(id)
+  }
+
+  async function createBrowserInTree(parent: string | null = null) {
+    const projectId = studio.projectId
+    if (!projectId || !browserFeature.enabled) return
+    query = ''
+    if (oncreatebrowser) {
+      await oncreatebrowser(parent)
+      return
+    }
+    const siblings = studio.documents.filter(item => item.folderId === parent)
+    const title = uniqueName('Untitled browser', siblings.map(item => item.title))
+    await browserStore.createBrowserFile({ projectId, folderId: parent, title })
+    await studio.refresh()
   }
 
   async function move() {
@@ -676,7 +705,7 @@
 {#snippet documents(parent: string | null, depth: number)}
   {#each childDocuments(parent) as document (document.id)}
     {@const title = titleOf(document)}
-    {@const active = itemCurrent(viewActive, editor.draft?.document.id, document.id)}
+    {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
     <li class="ft-row" class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
@@ -790,6 +819,11 @@
                   <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
                     <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
                   </button>
+                  {#if browserFeature.enabled}
+                    <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
+                      <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
+                    </button>
+                  {/if}
                   <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
                     <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
                   </button>
@@ -822,7 +856,7 @@
 {#snippet result(document: Document, snippet: string | undefined)}
   {@const title = titleOf(document)}
   {@const folder = folderName(document.folderId)}
-  {@const active = itemCurrent(viewActive, editor.draft?.document.id, document.id)}
+  {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
   <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
     <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
@@ -1203,6 +1237,11 @@
     letter-spacing: .025em;
     text-align: center;
     text-transform: uppercase;
+  }
+  .kind-badge[data-kind='web'] {
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--hover));
+    background: color-mix(in srgb, var(--accent-tint) 60%, var(--surface));
+    color: var(--accent);
   }
   .current .kind-badge { border-color: var(--accent-tint); background: var(--accent-tint); color: var(--accent); }
   .result .kind-badge { align-self: start; }

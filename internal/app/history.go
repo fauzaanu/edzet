@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"edzet/internal/ai"
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -613,6 +614,14 @@ func isSignificantDelta(current, next model.Document) bool {
 		nextMeta, _ := spreadsheets.SplitStored(next.Body)
 		if len(curMeta.Sheets) != len(nextMeta.Sheets) {
 			return true
+		}
+	case model.DocumentBrowser:
+		curDoc, errA := trail.Parse(current.Body)
+		nextDoc, errB := trail.Parse(next.Body)
+		if errA == nil && errB == nil {
+			if len(curDoc.Nodes) != len(nextDoc.Nodes) || len(curDoc.Annotations) != len(nextDoc.Annotations) {
+				return true
+			}
 		}
 	}
 	return false

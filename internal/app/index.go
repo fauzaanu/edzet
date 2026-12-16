@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -279,7 +280,11 @@ func newIndexEntry(document model.Document, file *vault.File) *indexEntry {
 	}
 	// A deck or a workbook stores structured data, not prose to scan.
 	if document.Kind != model.DocumentPresentation && document.Kind != model.DocumentSpreadsheet {
-		parsed := vault.ParseIndex(document.Body)
+		indexBody := document.Body
+		if document.Kind == model.DocumentBrowser {
+			_, indexBody, _ = trail.SplitStored(document.Body)
+		}
+		parsed := vault.ParseIndex(indexBody)
 		entry.tasks = parsed.Tasks
 		if parsed.Links != nil {
 			entry.doc.Links = parsed.Links

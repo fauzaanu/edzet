@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  kindBadge, kindInMode, kindName, lastOpened, modeForKind, newItemLabels, pickForMode, rememberOpened,
+  BROWSER_WORKSPACE_MODE, isBrowserKind, kindBadge, kindInMode, kindName, lastOpened,
+  modeForDocumentKind, modeForKind, newItemLabels, pickForMode, rememberOpened,
 } from '../src/lib/modeOpen.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -27,6 +28,20 @@ test('every kind belongs to one mode', () => {
   for (const kind of ['note', 'essay', 'article', 'letter', 'story', 'custom', undefined, '']) assert.equal(modeForKind(kind), 'documents')
   assert.equal(kindInMode('spreadsheet', 'spreadsheets'), true)
   assert.equal(kindInMode('spreadsheet', 'documents'), false)
+  // Browser files belong to the bundled Browser plugin workspace mode, never Docs.
+  assert.equal(isBrowserKind('browser'), true)
+  assert.equal(isBrowserKind('note'), false)
+  assert.equal(isBrowserKind(undefined), false)
+  assert.equal(modeForDocumentKind('browser'), BROWSER_WORKSPACE_MODE)
+  assert.equal(modeForDocumentKind('browser', 'plugin:browser:tab:custom'), 'plugin:browser:tab:custom')
+  assert.equal(modeForDocumentKind('presentation'), 'presentations')
+  assert.equal(modeForDocumentKind('spreadsheet'), 'spreadsheets')
+  assert.equal(modeForDocumentKind('note'), 'documents')
+  assert.equal(kindInMode('browser', BROWSER_WORKSPACE_MODE), true)
+  assert.equal(kindInMode('browser', 'documents'), false)
+  assert.equal(kindInMode('browser', 'presentations'), false)
+  assert.equal(kindInMode('browser', 'spreadsheets'), false)
+  assert.equal(kindInMode('note', BROWSER_WORKSPACE_MODE), false)
 })
 
 test('a mode opens its last-used item, else its most recently updated one, else nothing', () => {
@@ -38,6 +53,20 @@ test('a mode opens its last-used item, else its most recently updated one, else 
   assert.equal(pickForMode(documents, 'spreadsheets'), null, 'an empty mode opens nothing and creates nothing')
   assert.equal(pickForMode([], 'documents', 'anything'), null)
   assert.equal(pickForMode([{ id: 'undated', kind: 'note' }], 'documents'), 'undated')
+  // Browser files are never picked in Docs mode and are picked cleanly in Browser mode.
+  const withBrowser = [
+    ...documents,
+    { id: 'web-old', kind: 'browser', updatedAt: '2026-04-01T00:00:00Z' },
+    { id: 'web-new', kind: 'browser', updatedAt: '2026-05-01T00:00:00Z' },
+  ]
+  assert.equal(pickForMode(withBrowser, 'documents'), 'essay-new', 'Docs never picks a newer browser file')
+  assert.equal(pickForMode(withBrowser, 'documents', 'web-new'), 'essay-new', 'Docs ignores a browser lastId')
+  assert.equal(pickForMode([{ id: 'web-only', kind: 'browser', updatedAt: '2026-05-01T00:00:00Z' }], 'documents'), null)
+  assert.equal(pickForMode(withBrowser, BROWSER_WORKSPACE_MODE), 'web-new')
+  assert.equal(pickForMode(withBrowser, BROWSER_WORKSPACE_MODE, 'web-old'), 'web-old')
+  assert.equal(pickForMode(withBrowser, BROWSER_WORKSPACE_MODE, 'essay-new'), 'web-new')
+  assert.equal(pickForMode(documents, BROWSER_WORKSPACE_MODE), null)
+  assert.equal(pickForMode(withBrowser, 'plugin:other:tab:view', 'web-new'), null)
 })
 
 test('the last opened item is kept per folder and mode', () => {
@@ -67,8 +96,12 @@ test('the last opened item is kept per folder and mode', () => {
 test('file rows carry doc, ppt and sheet badges', () => {
   assert.equal(kindBadge('presentation'), 'ppt')
   assert.equal(kindBadge('spreadsheet'), 'sheet')
+  assert.equal(kindBadge('browser'), 'web')
   for (const kind of ['note', 'essay', 'article', 'letter', 'story', 'custom', undefined]) assert.equal(kindBadge(kind), 'doc')
-  assert.deepEqual([kindName('note'), kindName('presentation'), kindName('spreadsheet')], ['Document', 'Presentation', 'Spreadsheet'])
+  assert.deepEqual(
+    [kindName('note'), kindName('presentation'), kindName('spreadsheet'), kindName('browser')],
+    ['Document', 'Presentation', 'Spreadsheet', 'Browser'],
+  )
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /<span class="kind-badge" data-kind=\{kindBadge\(document\.kind\)\}[^>]*>\{kindBadge\(document\.kind\)\}<\/span>/)
@@ -90,6 +123,7 @@ test('the folder card plus offers every kind and creates exactly what it names',
     ['Document', "() => createInTree('document')"],
     ['Presentation', "() => createInTree('presentation')"],
     ['Spreadsheet', "() => createInTree('spreadsheet')"],
+    ['Browser', '() => createBrowserInTree(null)'],
     ['Folder', "() => createInTree('folder')"],
     ['Import', 'onimport'],
   ])

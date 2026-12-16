@@ -1,15 +1,16 @@
 <script lang="ts">
   import {
     Bot,
+    Check,
     Download,
     Eraser,
-    EyeOff,
-    Plus,
+    HardDrive,
+    MapPin,
     RefreshCw,
+    Shield,
     ShieldCheck,
     Trash2,
     TriangleAlert,
-    User,
     X,
   } from '@lucide/svelte'
   import {
@@ -24,13 +25,16 @@
 
   let { store = browserStore }: { store?: BrowserStore } = $props()
 
-  let newProfileName = $state('')
-  let creatingProfile = $state(false)
   let uninstallModalOpen = $state(false)
-  let deleteProfilesOnUninstall = $state(false)
+  let deleteSessionOnUninstall = $state(false)
+  let confirmingClear = $state(false)
+  let clearingData = $state(false)
+  let clearNotice = $state('')
 
   const status = $derived(store.status)
   const settings = $derived(store.settings)
+  const adBlock = $derived(store.adBlockStatus)
+  const allowlist = $derived(settings.adBlockAllowlist ?? [])
   const busy = $derived(store.installing || store.engineBusy)
   const progress = $derived(store.progress ?? status.progress ?? null)
   const percent = $derived(Math.min(100, Math.max(0, Math.round(progress?.percent ?? 0))))
@@ -48,7 +52,7 @@
   const zoomOptions = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
 
   function openUninstallModal() {
-    deleteProfilesOnUninstall = false
+    deleteSessionOnUninstall = false
     uninstallModalOpen = true
   }
 
@@ -57,21 +61,21 @@
   }
 
   async function confirmUninstall() {
-    const deleteProfiles = deleteProfilesOnUninstall
+    const deleteSessionData = deleteSessionOnUninstall
     closeUninstallModal()
-    await store.uninstallEngine({ deleteProfiles })
+    await store.uninstallEngine({ deleteSessionData })
   }
 
-  async function handleCreateProfile(event: SubmitEvent) {
-    event.preventDefault()
-    const clean = newProfileName.trim()
-    if (!clean || creatingProfile) return
-    creatingProfile = true
+  async function confirmClearBrowsingData() {
+    if (clearingData) return
+    clearingData = true
+    clearNotice = ''
     try {
-      const created = await store.createProfile(clean)
-      if (created) newProfileName = ''
+      const ok = await store.clearBrowsingData()
+      confirmingClear = false
+      if (ok) clearNotice = 'Cookies, cache, and site storage cleared.'
     } finally {
-      creatingProfile = false
+      clearingData = false
     }
   }
 </script>
@@ -97,7 +101,7 @@
         <dd>{formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}</dd>
       </div>
       <div>
-        <dt>Profiles disk usage</dt>
+        <dt>Session data disk usage</dt>
         <dd>{formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)}</dd>
       </div>
     </dl>
@@ -157,77 +161,139 @@
     </div>
   </section>
 
-  <section class="settings-section" aria-labelledby="browser-profiles-heading">
-    <h3 id="browser-profiles-heading">Profiles</h3>
+  <section class="settings-section" aria-labelledby="browser-session-heading">
+    <h3 id="browser-session-heading">Session &amp; Storage</h3>
     <p class="helper">
-      Each named profile keeps its own cookies, sessions, and storage. Incognito tabs never write session data to disk.
+      Edzet keeps one local persistent browser session for cookies, logins, and site storage. Research trails and annotations live in your vault files.
     </p>
 
-    <ul class="profile-list">
-      {#each store.profiles as profile (profile.id)}
-        <li class="profile-row">
-          <div class="profile-meta">
-            <span class="profile-icon" aria-hidden="true">
-              {#if profile.kind === 'incognito'}
-                <EyeOff size={14} strokeWidth={1.75} />
-              {:else}
-                <User size={14} strokeWidth={1.75} />
-              {/if}
-            </span>
-            <div class="profile-text">
-              <span class="profile-name" dir="auto">{profile.name}</span>
-              {#if profile.kind === 'incognito'}
-                <span class="profile-detail">Temporary session — cookies and history clear when tabs close.</span>
-              {:else}
-                <span class="profile-detail">
-                  {profile.kind === 'default' ? 'Default profile' : 'Named profile'}
-                  {#if profile.sizeBytes !== undefined}
-                    · {formatBrowserBytes(profile.sizeBytes)}
-                  {/if}
-                </span>
-              {/if}
-            </div>
-          </div>
+    <div class="session-card">
+      <div class="session-meta">
+        <span class="session-icon" aria-hidden="true">
+          <HardDrive size={15} strokeWidth={1.75} />
+        </span>
+        <div class="session-text">
+          <span class="session-title">Local browser session</span>
+          <span class="session-detail">
+            {formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)} stored on disk
+          </span>
+        </div>
+      </div>
 
-          <div class="profile-actions">
-            {#if profile.kind !== 'incognito'}
+      {#if confirmingClear}
+        <div class="inline-confirm" role="group" aria-label="Confirm clear browsing data">
+          <span class="confirm-copy">Clear cookies, cache, and site storage?</span>
+          <div class="confirm-buttons">
+            <button
+              type="button"
+              class="sm"
+              disabled={clearingData}
+              onclick={() => { confirmingClear = false }}
+            >Cancel</button>
+            <button
+              type="button"
+              class="sm danger solid"
+              disabled={clearingData}
+              onclick={() => void confirmClearBrowsingData()}
+            >
+              <Eraser size={13} strokeWidth={1.85} />
+              <span>{clearingData ? 'Clearing…' : 'Clear data'}</span>
+            </button>
+          </div>
+        </div>
+      {:else}
+        <button
+          type="button"
+          class="sm"
+          disabled={clearingData}
+          onclick={() => {
+            clearNotice = ''
+            confirmingClear = true
+          }}
+        >
+          <Eraser size={13} strokeWidth={1.75} />
+          <span>Clear browsing data</span>
+        </button>
+      {/if}
+    </div>
+
+    {#if clearNotice}
+      <p class="status-note" role="status">
+        <Check size={14} strokeWidth={2} />
+        <span>{clearNotice}</span>
+      </p>
+    {/if}
+  </section>
+
+  <section class="settings-section" aria-labelledby="browser-adblock-heading">
+    <h3 id="browser-adblock-heading">Ad Blocker</h3>
+    <div class="toggle-row">
+      <div class="toggle-copy">
+        <span id="browser-adblock-toggle-label" class="toggle-title">
+          <Shield size={15} strokeWidth={1.75} />Block ads and trackers
+        </span>
+        <p class="helper tight">
+          Blocks ad networks, trackers, and cosmetic ad containers using Edzet's built-in filter list
+          {#if adBlock.ruleCount > 0}
+            ({adBlock.ruleCount.toLocaleString()} active rules)
+          {/if}.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={settings.adBlockEnabled}
+        aria-labelledby="browser-adblock-toggle-label"
+        onclick={() => void store.setAdBlockEnabled(!settings.adBlockEnabled)}
+      ></button>
+    </div>
+
+    <div class="allowlist-block">
+      <div class="allowlist-heading">Paused sites</div>
+      {#if allowlist.length === 0}
+        <p class="helper">No sites are paused. Pause ad blocking on any site from the toolbar shield menu.</p>
+      {:else}
+        <ul class="allowlist" role="list" aria-label="Paused ad blocker sites">
+          {#each allowlist as host (host)}
+            <li class="allowlist-row">
+              <span class="allowlist-host" dir="ltr">{host}</span>
               <button
                 type="button"
                 class="ghost sm"
-                title={`Clear cookies, cache, and storage for ${profile.name}`}
-                onclick={() => void store.clearProfileData(profile.id)}
+                title={`Resume ad blocking on ${host}`}
+                onclick={() => void store.toggleAdBlockSite(host)}
               >
-                <Eraser size={13} strokeWidth={1.75} />Clear Data
+                <X size={13} strokeWidth={1.9} />
+                <span>Resume</span>
               </button>
-            {/if}
-            {#if profile.kind === 'named'}
-              <button
-                type="button"
-                class="ghost sm danger icon"
-                aria-label={`Delete profile ${profile.name}`}
-                title={`Delete profile ${profile.name}`}
-                onclick={() => void store.deleteProfile(profile.id)}
-              >
-                <Trash2 size={13} strokeWidth={1.75} />
-              </button>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ul>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  </section>
 
-    <form class="create-profile" onsubmit={handleCreateProfile}>
-      <input
-        type="text"
-        dir="auto"
-        placeholder="New profile name (e.g. Research)"
-        aria-label="New profile name"
-        bind:value={newProfileName}
-      />
-      <button type="submit" class="sm" disabled={!newProfileName.trim() || creatingProfile}>
-        <Plus size={14} strokeWidth={1.75} />Add Profile
-      </button>
-    </form>
+  <section class="settings-section" aria-labelledby="browser-annotations-heading">
+    <h3 id="browser-annotations-heading">Annotations</h3>
+    <div class="toggle-row">
+      <div class="toggle-copy">
+        <span id="browser-pins-toggle-label" class="toggle-title">
+          <MapPin size={15} strokeWidth={1.75} />Show pins on pages by default
+        </span>
+        <p class="helper tight">
+          Display anchored note pins and quote highlights directly on visited pages. You can still toggle quiet view per session from the toolbar.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="switch"
+        role="switch"
+        aria-checked={!settings.hideAnnotationPins}
+        aria-labelledby="browser-pins-toggle-label"
+        onclick={() => void store.toggleHidePins()}
+      ></button>
+    </div>
   </section>
 
   <section class="settings-section" aria-labelledby="browser-defaults-heading">
@@ -338,9 +404,9 @@
         This removes the downloaded Chromium engine ({formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}) from Edzet app data and closes open browser tabs. You can download it again anytime.
       </p>
       <label class="checkbox-row">
-        <input type="checkbox" bind:checked={deleteProfilesOnUninstall} />
+        <input type="checkbox" bind:checked={deleteSessionOnUninstall} />
         <span>
-          Also delete saved browser profiles ({formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)})
+          Also delete saved browsing data ({formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)})
         </span>
       </label>
     </div>
@@ -465,7 +531,77 @@
     gap: 8px;
   }
 
-  .profile-list {
+  .session-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--paper);
+  }
+  .session-meta {
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .session-icon {
+    flex: none;
+    inline-size: 30px;
+    block-size: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .session-text {
+    min-inline-size: 0;
+    display: grid;
+    gap: 1px;
+  }
+  .session-title {
+    font-size: var(--fs-13);
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .session-detail {
+    font-size: var(--fs-12);
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .inline-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .confirm-copy {
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .confirm-buttons {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .allowlist-block {
+    display: grid;
+    gap: 6px;
+    padding-block-start: 4px;
+  }
+  .allowlist-heading {
+    font-size: var(--fs-12);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .allowlist {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -475,65 +611,24 @@
     border-radius: var(--r-control);
     background: var(--paper);
   }
-  .profile-row {
+  .allowlist-row {
     flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 9px 10px;
+    padding: 7px 10px;
   }
-  .profile-row + .profile-row {
+  .allowlist-row + .allowlist-row {
     border-block-start: 1px solid var(--line);
   }
-  .profile-meta {
+  .allowlist-host {
     min-inline-size: 0;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-  }
-  .profile-icon {
-    flex: none;
-    inline-size: 28px;
-    block-size: 28px;
-    display: grid;
-    place-items: center;
-    border-radius: 7px;
-    background: var(--surface);
-    color: var(--muted);
-  }
-  .profile-text {
-    min-inline-size: 0;
-    display: grid;
-    gap: 1px;
-  }
-  .profile-name {
     font-size: var(--fs-13);
-    font-weight: 500;
     color: var(--ink);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .profile-detail {
-    font-size: var(--fs-12);
-    color: var(--muted);
-  }
-  .profile-actions {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .create-profile {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .create-profile input {
-    flex: 1 1 auto;
-    min-inline-size: 0;
   }
 
   .form-grid {

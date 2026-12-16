@@ -3,14 +3,19 @@ import {
   browserApi,
   BROWSER_ZOOM_STEP,
   clampBrowserZoom,
+  DEFAULT_ADBLOCK_STATUS,
   DEFAULT_BROWSER_SETTINGS,
   DEFAULT_BROWSER_STATUS,
+  type BrowserAdBlockStatus,
+  type BrowserAnnotation,
+  type BrowserAnnotationEvent,
   type BrowserAppearance,
   type BrowserBridge,
+  type BrowserCreateFileRequest,
   type BrowserEngineProgress,
   type BrowserEngineStatus,
+  type BrowserFileDTO,
   type BrowserFindResult,
-  type BrowserProfile,
   type BrowserSettings,
   type BrowserTab,
   type BrowserViewportPreset,
@@ -20,6 +25,29 @@ import {
   type Unsubscribe,
 } from '../api/browser'
 import { errorMessage } from '../api/errors'
+import {
+  activateTrailNode,
+  activeTrailNode as getActiveTrailNode,
+  addAnnotation as addTrailAnnotation,
+  addRootNode,
+  annotationsForNode,
+  buildTrailTree,
+  convertAnnotationToPageNote,
+  deleteAnnotation as deleteTrailAnnotation,
+  displayDomain,
+  flattenTrailTree,
+  healAnnotationSelector,
+  navigateFromNode,
+  normalizeBrowserDocument,
+  removeTrailNode,
+  setAnnotationStatuses,
+  updateAnnotation as updateTrailAnnotation,
+  updateTrailNodeMeta,
+  type AnnotationStatus,
+  type BrowserTrailDocument,
+  type TrailNode,
+  type TrailTreeItem,
+} from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
 
@@ -27,11 +55,7 @@ export const MIN_SIDE_PANE_WIDTH = 320
 export const MAX_SIDE_PANE_WIDTH = 960
 export const DEFAULT_SIDE_PANE_WIDTH = 460
 const SIDE_PANE_WIDTH_KEY = 'edzet.browser.side-pane-width'
-
-export const DEFAULT_BROWSER_PROFILES: readonly BrowserProfile[] = [
-  { id: 'default', name: 'Default', kind: 'default' },
-  { id: 'incognito', name: 'Incognito', kind: 'incognito' },
-]
+const FILE_SAVE_DEBOUNCE_MS = 350
 
 function clampSidePaneWidth(width: number): number {
   if (!Number.isFinite(width)) return DEFAULT_SIDE_PANE_WIDTH
@@ -71,9 +95,15 @@ function sameViewportRect(a: BrowserViewportRect | null, b: BrowserViewportRect 
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.dpr === b.dpr
 }
 
+function isBlankUrl(url?: string | null): boolean {
+  const clean = (url ?? '').trim().toLowerCase()
+  return !clean || clean === 'about:blank'
+}
+
 export interface BrowserHostHooks {
   onOpenWorkspaceTab?: () => void
   onOpenSettings?: () => void
+  onFilesChanged?: () => void
 }
 
 export class BrowserStore {
@@ -89,6 +119,13 @@ export class BrowserStore {
   private viewportTokens = new Set<number>()
   private viewportMountCount = $state(0)
 
+  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private saveDirty = false
+  private savePromise: Promise<void> | null = null
+  private programmaticNav: { tabId: string; url: string; nodeId: string } | null = null
+  private pendingFocusAnnotationId: string | null = null
+  private activeFileLoadSeq = 0
+
   status = $state.raw<BrowserEngineStatus>(DEFAULT_BROWSER_STATUS)
   progress = $state.raw<BrowserEngineProgress | null>(null)
   engineBusy = $state(false)
@@ -98,8 +135,16 @@ export class BrowserStore {
   tabs = $state.raw<readonly BrowserTab[]>([])
   activeTabId = $state<string | null>(null)
 
-  profiles = $state.raw<readonly BrowserProfile[]>(DEFAULT_BROWSER_PROFILES)
   settings = $state.raw<BrowserSettings>(DEFAULT_BROWSER_SETTINGS)
+  adBlockStatus = $state.raw<BrowserAdBlockStatus>({ ...DEFAULT_ADBLOCK_STATUS, allowlist: [] })
+
+  activeFile = $state.raw<BrowserFileDTO | null>(null)
+  fileLoading = $state(false)
+  fileSaving = $state(false)
+
+  pinModeActive = $state(false)
+  repinAnnotationId = $state<string | null>(null)
+  toolbarPopoverOpen = $state(false)
 
   surfaceMode = $state<BrowserSurfaceMode>('hidden')
   sidePaneOpen = $state(false)
@@ -150,13 +195,77 @@ export class BrowserStore {
     return this.tabs[0] ?? null
   }
 
-  get activeProfile(): BrowserProfile {
-    const id = this.activeTab?.profileId || this.settings.defaultProfileId || 'default'
-    return this.profiles.find(profile => profile.id === id) ?? this.profiles[0] ?? DEFAULT_BROWSER_PROFILES[0]
+  get trailDocument(): BrowserTrailDocument | null {
+    const file = this.activeFile
+    if (!file) return null
+    return {
+      meta: file.meta,
+      nodes: file.nodes,
+      annotations: file.annotations,
+    }
+  }
+
+  get trailTree(): TrailTreeItem[] {
+    const doc = this.trailDocument
+    return doc ? buildTrailTree(doc) : []
+  }
+
+  get flatTrailItems(): TrailTreeItem[] {
+    return flattenTrailTree(this.trailTree)
+  }
+
+  get activeTrailNode(): TrailNode | null {
+    const doc = this.trailDocument
+    return doc ? getActiveTrailNode(doc) : null
+  }
+
+  get activeNodeAnnotations(): BrowserAnnotation[] {
+    const doc = this.trailDocument
+    const node = this.activeTrailNode
+    if (!doc || !node) return []
+    return annotationsForNode(doc, node.id)
+  }
+
+  get allAnnotations(): BrowserAnnotation[] {
+    return this.activeFile?.annotations ?? []
+  }
+
+  get unanchoredCount(): number {
+    return this.activeNodeAnnotations.filter(ann => Boolean(ann.unanchored)).length
+  }
+
+  get totalUnanchoredCount(): number {
+    return this.allAnnotations.filter(ann => Boolean(ann.unanchored)).length
+  }
+
+  get pinsVisible(): boolean {
+    return !this.settings.hideAnnotationPins
+  }
+
+  get activeFileTitle(): string {
+    return this.activeFile?.title || this.activeTrailNode?.title || this.activeTab?.title || ''
+  }
+
+  get effectiveBlockedCount(): number {
+    if (typeof this.activeTab?.blockedCount === 'number') {
+      return Math.max(0, this.activeTab.blockedCount)
+    }
+    return Math.max(0, this.adBlockStatus.blockedCount)
+  }
+
+  get effectiveAdBlockPaused(): boolean {
+    if (typeof this.activeTab?.adBlockPaused === 'boolean') {
+      return this.activeTab.adBlockPaused
+    }
+    return Boolean(this.adBlockStatus.paused)
+  }
+
+  get effectiveAdBlockHost(): string {
+    return this.activeTab?.adBlockHost || this.adBlockStatus.host || displayDomain(this.activeTab?.url ?? '')
   }
 
   get overlaySuppressed(): boolean {
-    return this.overlayCount > 0
+    return this.overlayCount > 0 || this.toolbarPopoverOpen
   }
 
   get viewportMounted(): boolean {
@@ -188,9 +297,11 @@ export class BrowserStore {
       this.api.onTabsChange(list => this.applyTabs(list.tabs, list.activeTabId)),
       this.api.onTabUpdate(tab => this.upsertTab(tab)),
       this.api.onFindResult(result => this.applyFindResult(result)),
-      this.api.onProfilesChange(profiles => this.applyProfiles(profiles)),
       this.api.onSettingsChange(settings => {
         this.settings = { ...DEFAULT_BROWSER_SETTINGS, ...settings }
+      }),
+      this.api.onAnnotationEvent(payload => {
+        void this.handleAnnotationEvent(payload)
       }),
     ]
     void this.hydrate()
@@ -199,6 +310,10 @@ export class BrowserStore {
 
   stop(): void {
     this.started = false
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
     for (const unsub of this.listeners.splice(0)) {
       try { unsub() } catch { /* Ignore cleanup failure. */ }
     }
@@ -207,9 +322,9 @@ export class BrowserStore {
   async hydrate(): Promise<void> {
     await Promise.allSettled([
       this.refreshStatus(),
-      this.refreshProfiles(),
       this.refreshSettings(),
       this.refreshTabs(),
+      this.refreshAdBlockStatus(),
     ])
   }
 
@@ -268,6 +383,8 @@ export class BrowserStore {
       this.findQuery = ''
       this.findMatches = 0
       this.findActiveOrdinal = 0
+      this.pinModeActive = false
+      this.repinAnnotationId = null
     }
     void this.syncViewportVisibility()
   }
@@ -282,7 +399,183 @@ export class BrowserStore {
       next[index] = tab
       this.tabs = next
     }
+
+    if (tab.id === this.activeTab?.id) {
+      if (
+        typeof tab.blockedCount === 'number' ||
+        typeof tab.adBlockPaused === 'boolean' ||
+        tab.adBlockHost !== undefined
+      ) {
+        this.adBlockStatus = {
+          ...this.adBlockStatus,
+          ...(typeof tab.blockedCount === 'number' ? { blockedCount: Math.max(0, tab.blockedCount) } : {}),
+          ...(typeof tab.adBlockPaused === 'boolean' ? { paused: tab.adBlockPaused } : {}),
+          ...(tab.adBlockHost !== undefined ? { host: tab.adBlockHost } : {}),
+        }
+      }
+      this.reconcileTrailWithTab(tab)
+    }
     void this.syncViewportVisibility()
+  }
+
+  private reconcileTrailWithTab(tab: BrowserTab): void {
+    const file = this.activeFile
+    if (!file) return
+    const doc = this.trailDocument
+    if (!doc) return
+
+    const cleanUrl = (tab.url ?? '').trim()
+    const cleanTitle = (tab.title ?? '').trim()
+    const current = getActiveTrailNode(doc)
+
+    // Guard programmatic navigation (openBrowserFile / switchTrailNode / addNewTrailBranch)
+    // so switching nodes or loading the active node never creates duplicate branches.
+    if (this.programmaticNav && this.programmaticNav.tabId === tab.id) {
+      const prog = this.programmaticNav
+      const targetNode = doc.nodes.find(n => n.id === prog.nodeId)
+      if (targetNode) {
+        const patch: { url?: string; title?: string } = {}
+        if (!isBlankUrl(cleanUrl) && !tab.loading && cleanUrl !== targetNode.url) {
+          patch.url = cleanUrl
+        }
+        if (cleanTitle && cleanTitle !== 'about:blank' && cleanTitle !== targetNode.title) {
+          patch.title = cleanTitle
+        }
+        if (patch.url || patch.title) {
+          const updated = updateTrailNodeMeta(doc, targetNode.id, patch)
+          this.applyTrailDocument(updated, { scheduleSave: true })
+        }
+      }
+      if (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url))) {
+        this.programmaticNav = null
+      }
+      return
+    }
+
+    if (isBlankUrl(cleanUrl)) return
+
+    if (!current) {
+      const { doc: nextDoc } = addRootNode(doc, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+      this.applyTrailDocument(nextDoc, { scheduleSave: true })
+      void this.syncActiveAnnotations(tab.id)
+      return
+    }
+
+    // Replace an initial blank trail node in place on first real navigation.
+    if (isBlankUrl(current.url)) {
+      const updated = updateTrailNodeMeta(doc, current.id, {
+        url: cleanUrl,
+        title: cleanTitle || displayDomain(cleanUrl),
+      })
+      this.applyTrailDocument(updated, { scheduleSave: true })
+      return
+    }
+
+    // Same URL reload or title refinement: update in place without branching.
+    if (current.url === cleanUrl) {
+      if (cleanTitle && cleanTitle !== current.title) {
+        const updated = updateTrailNodeMeta(doc, current.id, { title: cleanTitle })
+        this.applyTrailDocument(updated, { scheduleSave: true })
+      }
+      return
+    }
+
+    // New URL reached from current node: branch via pure navigateFromNode helper.
+    const { doc: nextDoc } = navigateFromNode(doc, current.id, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+    this.applyTrailDocument(nextDoc, { scheduleSave: true })
+    void this.syncActiveAnnotations(tab.id)
+  }
+
+  private applyTrailDocument(
+    nextDoc: BrowserTrailDocument,
+    options: { scheduleSave?: boolean; saveNow?: boolean } = {},
+  ): void {
+    const file = this.activeFile
+    if (!file) return
+    const normalized = normalizeBrowserDocument(nextDoc)
+    this.activeFile = {
+      ...file,
+      meta: normalized.meta,
+      nodes: normalized.nodes,
+      annotations: normalized.annotations,
+    }
+    if (options.saveNow) {
+      void this.saveActiveFileNow()
+    } else if (options.scheduleSave) {
+      this.scheduleSaveActiveFile()
+    }
+  }
+
+  private scheduleSaveActiveFile(): void {
+    if (!this.activeFile) return
+    this.saveDirty = true
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer)
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      void this.flushActiveFileSave()
+    }, FILE_SAVE_DEBOUNCE_MS)
+  }
+
+  async saveActiveFileNow(): Promise<void> {
+    if (!this.activeFile) return
+    this.saveDirty = true
+    await this.flushActiveFileSave()
+  }
+
+  async flushActiveFileSave(): Promise<void> {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    if (!this.saveDirty || !this.activeFile) {
+      if (this.savePromise) await this.savePromise
+      return
+    }
+    if (!this.savePromise) {
+      this.savePromise = this.drainFileSave()
+    }
+    await this.savePromise
+  }
+
+  private async drainFileSave(): Promise<void> {
+    this.fileSaving = true
+    try {
+      while (this.saveDirty && this.activeFile) {
+        const current = this.activeFile
+        this.saveDirty = false
+        try {
+          const saved = await this.api.saveBrowserFile(current.id, {
+            version: current.version,
+            meta: current.meta,
+            nodes: current.nodes,
+            annotations: current.annotations,
+          })
+          if (this.activeFile?.id === current.id) {
+            if (!this.saveDirty) {
+              this.activeFile = {
+                ...saved,
+                title: this.activeFile.title || saved.title,
+              }
+            } else {
+              this.activeFile = {
+                ...this.activeFile,
+                version: saved.version,
+                updatedAt: saved.updatedAt,
+              }
+            }
+          }
+        } catch (cause) {
+          this.error = errorMessage(cause)
+          return
+        }
+      }
+    } finally {
+      this.fileSaving = false
+      this.savePromise = null
+      if (this.saveDirty && this.activeFile) {
+        this.savePromise = this.drainFileSave()
+      }
+    }
   }
 
   private applyFindResult(result: BrowserFindResult): void {
@@ -292,8 +585,529 @@ export class BrowserStore {
     this.findActiveOrdinal = Math.max(0, result.activeMatchOrdinal)
   }
 
-  private applyProfiles(profiles: readonly BrowserProfile[]): void {
-    this.profiles = profiles.length ? [...profiles] : [...DEFAULT_BROWSER_PROFILES]
+  // ---- File-over-App (`kind: browser`) & Trail ----
+
+  syncActiveFileTitle(title: string): void {
+    const file = this.activeFile
+    if (!file || !title || file.title === title) return
+    this.activeFile = { ...file, title }
+  }
+
+  clearActiveFile(): void {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    this.saveDirty = false
+    this.activeFile = null
+    this.pinModeActive = false
+    this.repinAnnotationId = null
+    this.programmaticNav = null
+    this.pendingFocusAnnotationId = null
+    void this.syncViewportVisibility()
+  }
+
+  async openBrowserFile(docId: string): Promise<BrowserFileDTO | null> {
+    const cleanId = docId.trim()
+    if (!cleanId) return null
+    const seq = ++this.activeFileLoadSeq
+    if (this.activeFile && this.activeFile.id !== cleanId) {
+      await this.flushActiveFileSave()
+    }
+    this.fileLoading = true
+    this.error = ''
+    try {
+      const loaded = await this.api.getBrowserFile(cleanId)
+      if (seq !== this.activeFileLoadSeq) return null
+      const normalized = normalizeBrowserDocument({
+        meta: loaded.meta,
+        nodes: loaded.nodes,
+        annotations: loaded.annotations,
+      })
+      const dto: BrowserFileDTO = {
+        ...loaded,
+        meta: normalized.meta,
+        nodes: normalized.nodes,
+        annotations: normalized.annotations,
+      }
+      this.activeFile = dto
+      this.pinModeActive = false
+      this.repinAnnotationId = null
+      this.pendingFocusAnnotationId = null
+
+      const activeNode = getActiveTrailNode(normalized)
+      if (this.installed) {
+        const targetUrl = activeNode?.url?.trim() || ''
+        let tab = this.activeTab
+        if (targetUrl) {
+          if (!tab) {
+            this.programmaticNav = { tabId: '', url: targetUrl, nodeId: activeNode?.id ?? '' }
+            tab = await this.openTab({ url: targetUrl, activate: true })
+            if (tab && activeNode) {
+              this.programmaticNav = { tabId: tab.id, url: targetUrl, nodeId: activeNode.id }
+            }
+          } else if (tab.url !== targetUrl) {
+            this.programmaticNav = { tabId: tab.id, url: targetUrl, nodeId: activeNode?.id ?? '' }
+            try {
+              const updated = await this.api.navigate(tab.id, targetUrl)
+              this.upsertTab(updated)
+              tab = updated
+            } catch (cause) {
+              this.programmaticNav = null
+              this.error = errorMessage(cause)
+            }
+          }
+        }
+        if (tab) {
+          await this.applyFileMetaToTab(tab, dto.meta)
+          await this.syncActiveAnnotations(tab.id)
+          await this.refreshAdBlockStatus(tab.id)
+        }
+      }
+      await this.syncViewportVisibility()
+      return dto
+    } catch (cause) {
+      this.error = errorMessage(cause)
+      return null
+    } finally {
+      if (seq === this.activeFileLoadSeq) this.fileLoading = false
+    }
+  }
+
+  async createBrowserFile(req: BrowserCreateFileRequest = {}): Promise<BrowserFileDTO | null> {
+    if (this.activeFile) {
+      await this.flushActiveFileSave()
+    }
+    this.error = ''
+    try {
+      const created = await this.api.createBrowserFile(req)
+      const normalized = normalizeBrowserDocument({
+        meta: created.meta,
+        nodes: created.nodes,
+        annotations: created.annotations,
+      })
+      const dto: BrowserFileDTO = {
+        ...created,
+        meta: normalized.meta,
+        nodes: normalized.nodes,
+        annotations: normalized.annotations,
+      }
+      this.activeFile = dto
+      this.pinModeActive = false
+      this.repinAnnotationId = null
+      this.hostHooks.onFilesChanged?.()
+
+      const activeNode = getActiveTrailNode(normalized)
+      const initialUrl = activeNode?.url?.trim() || req.initialUrl?.trim() || ''
+      if (this.installed) {
+        if (initialUrl) {
+          await this.navigateTabProgrammatically(initialUrl, activeNode?.id ?? '')
+        } else if (!this.activeTab) {
+          await this.openTab({ url: 'about:blank', activate: true })
+        }
+        if (this.activeTab) {
+          await this.applyFileMetaToTab(this.activeTab, dto.meta)
+          await this.syncActiveAnnotations(this.activeTab.id)
+          await this.refreshAdBlockStatus(this.activeTab.id)
+        }
+      }
+      await this.syncViewportVisibility()
+      return dto
+    } catch (cause) {
+      this.error = errorMessage(cause)
+      return null
+    }
+  }
+
+  private async applyFileMetaToTab(tab: BrowserTab, meta: BrowserFileDTO['meta']): Promise<void> {
+    const tasks: Promise<unknown>[] = []
+    const zoom = clampBrowserZoom(meta.zoom)
+    if (Math.abs((tab.zoomFactor || 1) - zoom) > 0.005) {
+      tasks.push(this.api.setZoom(tab.id, zoom).catch(() => undefined))
+    }
+    if (meta.appearance && tab.appearance !== meta.appearance) {
+      tasks.push(this.api.setAppearance(tab.id, meta.appearance).catch(() => undefined))
+    }
+    const preset = (meta.viewport || 'responsive') as BrowserViewportPreset
+    if (tab.viewportPreset !== preset) {
+      tasks.push(this.api.setViewport(tab.id, preset).catch(() => undefined))
+    }
+    if (tasks.length) {
+      this.upsertTab({ ...tab, zoomFactor: zoom, appearance: meta.appearance, viewportPreset: preset })
+      await Promise.allSettled(tasks)
+    }
+  }
+
+  private async navigateTabProgrammatically(url: string, nodeId: string): Promise<BrowserTab | null> {
+    if (!this.installed) return null
+    let tab = this.activeTab
+    if (!tab) {
+      this.programmaticNav = { tabId: '', url, nodeId }
+      tab = await this.openTab({ url: url || 'about:blank', activate: true })
+      if (tab) {
+        this.programmaticNav = { tabId: tab.id, url, nodeId }
+      }
+      return tab
+    }
+    if (!url) return tab
+    if (tab.url === url) {
+      this.programmaticNav = null
+      return tab
+    }
+    this.programmaticNav = { tabId: tab.id, url, nodeId }
+    try {
+      const updated = await this.api.navigate(tab.id, url)
+      this.upsertTab(updated)
+      return updated
+    } catch (cause) {
+      this.programmaticNav = null
+      this.error = errorMessage(cause)
+      return tab
+    }
+  }
+
+  async switchTrailNode(nodeId: string): Promise<void> {
+    const doc = this.trailDocument
+    if (!doc) return
+    const target = doc.nodes.find(n => n.id === nodeId)
+    if (!target) return
+    const nextDoc = activateTrailNode(doc, nodeId)
+    this.applyTrailDocument(nextDoc, { saveNow: true })
+    if (this.installed) {
+      const tab = await this.navigateTabProgrammatically(target.url, target.id)
+      if (tab) {
+        await this.syncActiveAnnotations(tab.id)
+        await this.refreshAdBlockStatus(tab.id)
+      }
+    }
+  }
+
+  async addNewTrailBranch(url = ''): Promise<TrailNode | null> {
+    const cleanUrl = url.trim()
+    const doc = this.trailDocument
+    if (!doc) {
+      await this.openTab({ url: cleanUrl || 'about:blank', activate: true })
+      return null
+    }
+    const { doc: nextDoc, node } = addRootNode(
+      doc,
+      cleanUrl || 'about:blank',
+      cleanUrl ? displayDomain(cleanUrl) : 'New Tab',
+    )
+    this.applyTrailDocument(nextDoc, { saveNow: true })
+    if (this.installed) {
+      const tab = await this.navigateTabProgrammatically(cleanUrl || 'about:blank', node.id)
+      if (tab) {
+        await this.syncActiveAnnotations(tab.id)
+        await this.refreshAdBlockStatus(tab.id)
+      }
+    }
+    return node
+  }
+
+  async closeTrailNode(nodeId: string): Promise<void> {
+    const doc = this.trailDocument
+    if (!doc) return
+    const prevActiveId = this.activeTrailNode?.id ?? ''
+    const nextDoc = removeTrailNode(doc, nodeId)
+    this.applyTrailDocument(nextDoc, { saveNow: true })
+    const nextActive = getActiveTrailNode(nextDoc)
+    if (nextActive) {
+      if (nextActive.id !== prevActiveId && this.installed) {
+        const tab = await this.navigateTabProgrammatically(nextActive.url, nextActive.id)
+        if (tab) {
+          await this.syncActiveAnnotations(tab.id)
+          await this.refreshAdBlockStatus(tab.id)
+        }
+      }
+    } else if (this.activeTab) {
+      await this.closeTab(this.activeTab.id)
+    }
+  }
+
+  async extractTrailNode(nodeId: string, title = ''): Promise<BrowserFileDTO | null> {
+    const file = this.activeFile
+    if (!file) return null
+    await this.flushActiveFileSave()
+    try {
+      const extracted = await this.api.extractBrowserNode(file.id, nodeId, title)
+      this.hostHooks.onFilesChanged?.()
+      return extracted
+    } catch (cause) {
+      this.error = errorMessage(cause)
+      return null
+    }
+  }
+
+  // ---- Annotations & Pin Mode ----
+
+  async syncActiveAnnotations(tabId = this.activeTab?.id): Promise<void> {
+    if (!tabId || !this.installed) return
+    const node = this.activeTrailNode
+    const anns = node ? this.activeNodeAnnotations : []
+    try {
+      await this.api.syncAnnotations(tabId, anns, this.pinsVisible, node?.id ?? '')
+    } catch {
+      // Page may still be loading; overlay will request sync on `ready`.
+    }
+  }
+
+  async startPinMode(repinAnnotationId = ''): Promise<void> {
+    const tabId = this.activeTab?.id
+    if (!tabId || !this.installed) return
+    if (repinAnnotationId && this.activeFile) {
+      const targetAnn = this.activeFile.annotations.find(a => a.id === repinAnnotationId)
+      if (targetAnn && targetAnn.node && targetAnn.node !== this.activeTrailNode?.id) {
+        await this.switchTrailNode(targetAnn.node)
+      }
+    }
+    const currentTabId = this.activeTab?.id ?? tabId
+    this.pinModeActive = true
+    this.repinAnnotationId = repinAnnotationId || null
+    try {
+      await this.api.startPinMode(currentTabId, repinAnnotationId)
+    } catch (cause) {
+      this.pinModeActive = false
+      this.repinAnnotationId = null
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async cancelPinMode(): Promise<void> {
+    const tabId = this.activeTab?.id
+    this.pinModeActive = false
+    this.repinAnnotationId = null
+    if (!tabId || !this.installed) return
+    try {
+      await this.api.cancelPinMode(tabId)
+    } catch {
+      // Ignore if tab closed or overlay inactive.
+    }
+  }
+
+  async focusAnnotation(annotationId: string): Promise<void> {
+    const file = this.activeFile
+    if (!file) return
+    const ann = file.annotations.find(item => item.id === annotationId)
+    if (!ann) return
+    const activeNodeId = this.activeTrailNode?.id ?? ''
+    if (ann.node && ann.node !== activeNodeId) {
+      this.pendingFocusAnnotationId = annotationId
+      await this.switchTrailNode(ann.node)
+      return
+    }
+    const tabId = this.activeTab?.id
+    if (!tabId || !this.installed) return
+    try {
+      await this.api.focusAnnotation(tabId, annotationId)
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async keepAsPageNote(annotationId: string): Promise<void> {
+    const doc = this.trailDocument
+    if (!doc) return
+    const nextDoc = convertAnnotationToPageNote(doc, annotationId)
+    this.applyTrailDocument(nextDoc, { saveNow: true })
+    await this.syncActiveAnnotations()
+  }
+
+  async deleteAnnotation(annotationId: string): Promise<void> {
+    const doc = this.trailDocument
+    if (!doc) return
+    const nextDoc = deleteTrailAnnotation(doc, annotationId)
+    this.applyTrailDocument(nextDoc, { saveNow: true })
+    await this.syncActiveAnnotations()
+  }
+
+  async toggleHidePins(): Promise<void> {
+    const nextHidden = !this.settings.hideAnnotationPins
+    await this.updateSettings({ hideAnnotationPins: nextHidden })
+    const tabId = this.activeTab?.id
+    if (tabId && this.installed) {
+      try {
+        await this.api.setPinsVisible(tabId, !nextHidden)
+      } catch (cause) {
+        this.error = errorMessage(cause)
+      }
+    }
+  }
+
+  private async handleAnnotationEvent(payload: BrowserAnnotationEvent): Promise<void> {
+    if (!payload || !payload.event) return
+    const { tabId, event } = payload
+    if (tabId && this.activeTab?.id && tabId !== this.activeTab.id) return
+
+    switch (event.type) {
+      case 'ready': {
+        await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        const pendingId = this.pendingFocusAnnotationId
+        if (pendingId) {
+          this.pendingFocusAnnotationId = null
+          const targetTab = tabId || this.activeTab?.id
+          if (targetTab) {
+            try { await this.api.focusAnnotation(targetTab, pendingId) } catch { /* Ignore. */ }
+          }
+        }
+        return
+      }
+
+      case 'pin_mode_changed': {
+        this.pinModeActive = Boolean(event.active)
+        this.repinAnnotationId = event.active ? (event.repinId || null) : null
+        return
+      }
+
+      case 'create': {
+        if (!this.activeFile || !event.annotation) return
+        let doc = this.trailDocument
+        if (!doc) return
+        let node = getActiveTrailNode(doc)
+        if (!node && this.activeTab?.url) {
+          const added = addRootNode(doc, this.activeTab.url, this.activeTab.title || displayDomain(this.activeTab.url))
+          doc = added.doc
+          node = added.node
+        }
+        if (!node) return
+        const ann = event.annotation
+        const { doc: nextDoc } = addTrailAnnotation(doc, {
+          id: ann.id || undefined,
+          node: node.id,
+          selector: ann.selector,
+          exact: ann.exact,
+          elementLabel: ann.elementLabel,
+          prefix: ann.prefix,
+          suffix: ann.suffix,
+          rect: ann.rect ?? undefined,
+          color: ann.color,
+          pageLevel: Boolean(ann.pageLevel),
+          unanchored: Boolean(ann.unanchored),
+          quote: ann.quote,
+          body: ann.body ?? '',
+        })
+        this.pinModeActive = false
+        this.repinAnnotationId = null
+        this.applyTrailDocument(nextDoc, { saveNow: true })
+        await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        return
+      }
+
+      case 'update': {
+        const doc = this.trailDocument
+        if (!doc || !event.id) return
+        const nextDoc = updateTrailAnnotation(doc, event.id, {
+          ...(event.body !== undefined ? { body: event.body } : {}),
+          ...(event.color !== undefined ? { color: event.color } : {}),
+        })
+        this.applyTrailDocument(nextDoc, { saveNow: true })
+        await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        return
+      }
+
+      case 'delete': {
+        const doc = this.trailDocument
+        if (!doc || !event.id) return
+        const nextDoc = deleteTrailAnnotation(doc, event.id)
+        this.applyTrailDocument(nextDoc, { saveNow: true })
+        await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        return
+      }
+
+      case 'heal': {
+        const doc = this.trailDocument
+        if (!doc || !event.id) return
+        const nextDoc = healAnnotationSelector(doc, event.id, event.selector ?? '', event.rect ?? undefined)
+        this.applyTrailDocument(nextDoc, { scheduleSave: true })
+        return
+      }
+
+      case 'repin': {
+        const doc = this.trailDocument
+        if (!doc || !event.id) return
+        const nextDoc = updateTrailAnnotation(doc, event.id, {
+          selector: event.selector ?? '',
+          exact: event.exact ?? '',
+          elementLabel: event.elementLabel ?? '',
+          prefix: event.prefix ?? '',
+          suffix: event.suffix ?? '',
+          rect: event.rect ?? null,
+          unanchored: false,
+          pageLevel: false,
+        })
+        this.pinModeActive = false
+        this.repinAnnotationId = null
+        this.applyTrailDocument(nextDoc, { saveNow: true })
+        await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        return
+      }
+
+      case 'anchor_status': {
+        const doc = this.trailDocument
+        if (!doc || !event.statuses) return
+        const statuses: Record<string, AnnotationStatus> = {}
+        for (const [id, raw] of Object.entries(event.statuses)) {
+          if (raw === 'anchored' || raw === 'unanchored' || raw === 'page_level') {
+            statuses[id] = raw
+          }
+        }
+        // Update unanchored flags in memory without deleting notes/quotes.
+        const nextDoc = setAnnotationStatuses(doc, statuses)
+        this.applyTrailDocument(nextDoc)
+        return
+      }
+    }
+  }
+
+  // ---- Ad Blocker ----
+
+  async refreshAdBlockStatus(tabId = this.activeTab?.id ?? ''): Promise<BrowserAdBlockStatus> {
+    try {
+      const next = await this.api.getAdBlockStatus(tabId)
+      this.adBlockStatus = next
+      return next
+    } catch {
+      return this.adBlockStatus
+    }
+  }
+
+  async setAdBlockEnabled(enabled: boolean): Promise<void> {
+    this.adBlockStatus = { ...this.adBlockStatus, enabled }
+    this.settings = { ...this.settings, adBlockEnabled: enabled }
+    try {
+      const next = await this.api.setAdBlockEnabled(enabled)
+      this.adBlockStatus = next
+      this.settings = {
+        ...this.settings,
+        adBlockEnabled: next.enabled,
+        adBlockAllowlist: [...next.allowlist],
+      }
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async toggleAdBlockSite(hostOrUrl?: string): Promise<void> {
+    const target = (hostOrUrl ?? this.activeTab?.url ?? this.effectiveAdBlockHost).trim()
+    if (!target) return
+    try {
+      const next = await this.api.toggleAdBlockSite(target)
+      this.adBlockStatus = next
+      this.settings = {
+        ...this.settings,
+        adBlockEnabled: next.enabled,
+        adBlockAllowlist: [...next.allowlist],
+      }
+      if (this.activeTab && (!hostOrUrl || displayDomain(this.activeTab.url) === displayDomain(target))) {
+        this.upsertTab({
+          ...this.activeTab,
+          adBlockPaused: next.paused,
+          adBlockHost: next.host || this.activeTab.adBlockHost,
+        })
+      }
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
   }
 
   // ---- Engine lifecycle ----
@@ -386,15 +1200,17 @@ export class BrowserStore {
     this.error = ''
     this.verifyMessage = ''
     try {
-      const deleteProfiles = Boolean(options.deleteProfiles)
+      const deleteSessionData = Boolean(options.deleteSessionData)
       await this.syncViewportVisibility(false)
-      const next = await this.api.uninstallEngine({ deleteProfiles })
+      const next = await this.api.uninstallEngine({ deleteSessionData })
       this.tabs = []
       this.activeTabId = null
       this.findOpen = false
       this.findQuery = ''
       this.findMatches = 0
       this.findActiveOrdinal = 0
+      this.pinModeActive = false
+      this.repinAnnotationId = null
       this.applyStatus({
         ...next,
         installed: false,
@@ -403,21 +1219,28 @@ export class BrowserStore {
         diskUsage: {
           ...next.diskUsage,
           engineBytes: 0,
-          profilesBytes: deleteProfiles ? 0 : next.diskUsage?.profilesBytes ?? this.status.diskUsage.profilesBytes,
-          totalBytes: deleteProfiles ? 0 : next.diskUsage?.profilesBytes ?? this.status.diskUsage.profilesBytes,
+          profilesBytes: deleteSessionData ? 0 : next.diskUsage?.profilesBytes ?? this.status.diskUsage.profilesBytes,
+          totalBytes: deleteSessionData ? 0 : next.diskUsage?.profilesBytes ?? this.status.diskUsage.profilesBytes,
         },
       })
-      if (deleteProfiles) {
-        this.profiles = [...DEFAULT_BROWSER_PROFILES]
-      } else {
-        await this.refreshProfiles()
-      }
       return this.status
     } catch (cause) {
       this.error = errorMessage(cause)
       return this.status
     } finally {
       this.engineBusy = false
+    }
+  }
+
+  async clearBrowsingData(): Promise<boolean> {
+    this.error = ''
+    try {
+      await this.api.clearBrowsingData()
+      await this.refreshStatus()
+      return true
+    } catch (cause) {
+      this.error = errorMessage(cause)
+      return false
     }
   }
 
@@ -434,8 +1257,7 @@ export class BrowserStore {
 
   async openTab(options: OpenTabOptions = {}): Promise<BrowserTab | null> {
     try {
-      const profileId = options.profileId ?? this.activeTab?.profileId ?? this.settings.defaultProfileId ?? 'default'
-      const tab = await this.api.openTab({ ...options, profileId, activate: options.activate ?? true })
+      const tab = await this.api.openTab({ ...options, activate: options.activate ?? true })
       this.upsertTab(tab)
       if (options.activate !== false) {
         this.activeTabId = tab.id
@@ -484,6 +1306,7 @@ export class BrowserStore {
         await this.syncBounds(this.lastBounds, { force: true })
       }
       this.requestBoundsSync()
+      void this.refreshAdBlockStatus(tabId)
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -492,6 +1315,7 @@ export class BrowserStore {
   async navigate(input: string, tabId = this.activeTab?.id): Promise<void> {
     const trimmed = input.trim()
     if (!trimmed) return
+    this.programmaticNav = null
     let targetId = tabId
     if (!targetId) {
       const opened = await this.openTab({ url: trimmed, activate: true })
@@ -539,6 +1363,10 @@ export class BrowserStore {
     const nextZoom = clampBrowserZoom(zoomFactor)
     const tab = this.tabs.find(item => item.id === tabId)
     if (tab) this.upsertTab({ ...tab, zoomFactor: nextZoom })
+    if (this.activeFile && tabId === this.activeTab?.id) {
+      this.activeFile = { ...this.activeFile, meta: { ...this.activeFile.meta, zoom: nextZoom } }
+      this.scheduleSaveActiveFile()
+    }
     try {
       await this.api.setZoom(tabId, nextZoom)
     } catch (cause) {
@@ -581,6 +1409,10 @@ export class BrowserStore {
     if (!tabId) return
     const tab = this.tabs.find(item => item.id === tabId)
     if (tab) this.upsertTab({ ...tab, appearance })
+    if (this.activeFile && tabId === this.activeTab?.id) {
+      this.activeFile = { ...this.activeFile, meta: { ...this.activeFile.meta, appearance } }
+      this.scheduleSaveActiveFile()
+    }
     try {
       await this.api.setAppearance(tabId, appearance)
     } catch (cause) {
@@ -592,6 +1424,10 @@ export class BrowserStore {
     if (!tabId) return
     const tab = this.tabs.find(item => item.id === tabId)
     if (tab) this.upsertTab({ ...tab, viewportPreset: preset })
+    if (this.activeFile && tabId === this.activeTab?.id) {
+      this.activeFile = { ...this.activeFile, meta: { ...this.activeFile.meta, viewport: preset } }
+      this.scheduleSaveActiveFile()
+    }
     try {
       await this.api.setViewport(tabId, preset)
       this.requestBoundsSync()
@@ -686,52 +1522,7 @@ export class BrowserStore {
     }
   }
 
-  // ---- Profiles & settings ----
-
-  async refreshProfiles(): Promise<void> {
-    try {
-      const list = await this.api.listProfiles()
-      this.applyProfiles(list ?? [])
-    } catch (cause) {
-      this.error = errorMessage(cause)
-    }
-  }
-
-  async createProfile(name: string): Promise<BrowserProfile | null> {
-    const clean = name.trim()
-    if (!clean) return null
-    try {
-      const created = await this.api.createProfile(clean)
-      this.profiles = [...this.profiles.filter(p => p.id !== created.id), created]
-      return created
-    } catch (cause) {
-      this.error = errorMessage(cause)
-      return null
-    }
-  }
-
-  async deleteProfile(profileId: string): Promise<void> {
-    if (profileId === 'default' || profileId === 'incognito') return
-    try {
-      await this.api.deleteProfile(profileId)
-      this.profiles = this.profiles.filter(profile => profile.id !== profileId)
-      await this.refreshStatus()
-    } catch (cause) {
-      this.error = errorMessage(cause)
-    }
-  }
-
-  async clearProfileData(profileId: string): Promise<void> {
-    try {
-      await this.api.clearProfileData(profileId)
-      this.profiles = this.profiles.map(profile =>
-        profile.id === profileId ? { ...profile, sizeBytes: 0 } : profile,
-      )
-      await this.refreshStatus()
-    } catch (cause) {
-      this.error = errorMessage(cause)
-    }
-  }
+  // ---- Settings ----
 
   async refreshSettings(): Promise<void> {
     try {
@@ -800,6 +1591,12 @@ export class BrowserStore {
 
   // ---- Native viewport bounds & overlay suppression ----
 
+  setToolbarPopoverOpen(open: boolean): void {
+    if (this.toolbarPopoverOpen === open) return
+    this.toolbarPopoverOpen = open
+    void this.syncViewportVisibility()
+  }
+
   /**
    * Increments the active Edzet overlay counter and hides the native Chromium
    * subview while any modal, popover, or command palette is open over it.
@@ -807,7 +1604,7 @@ export class BrowserStore {
    */
   pushOverlay(): Unsubscribe {
     return untrack(() => {
-      const wasSuppressed = this.overlayCount > 0
+      const wasSuppressed = this.overlaySuppressed
       this.overlayCount += 1
       if (!wasSuppressed) {
         void this.syncViewportVisibility(false)
@@ -825,7 +1622,7 @@ export class BrowserStore {
     untrack(() => {
       if (this.overlayCount <= 0) return
       this.overlayCount -= 1
-      if (this.overlayCount === 0) {
+      if (!this.overlaySuppressed) {
         void this.syncViewportVisibility()
       }
     })
@@ -933,6 +1730,11 @@ export class BrowserStore {
     const key = event.key.toLowerCase()
 
     if (event.key === 'Escape') {
+      if (this.pinModeActive) {
+        event.preventDefault()
+        void this.cancelPinMode()
+        return true
+      }
       if (this.findOpen) {
         event.preventDefault()
         void this.closeFind()
@@ -954,13 +1756,20 @@ export class BrowserStore {
       }
       if (key === 't' && !event.shiftKey) {
         event.preventDefault()
-        void this.openTab()
+        void this.addNewTrailBranch()
         return true
       }
-      if (key === 'w' && !event.shiftKey && this.activeTab) {
-        event.preventDefault()
-        void this.closeTab(this.activeTab.id)
-        return true
+      if (key === 'w' && !event.shiftKey) {
+        if (this.activeFile && this.activeTrailNode) {
+          event.preventDefault()
+          void this.closeTrailNode(this.activeTrailNode.id)
+          return true
+        }
+        if (this.activeTab) {
+          event.preventDefault()
+          void this.closeTab(this.activeTab.id)
+          return true
+        }
       }
       if (key === 'r' && this.activeTab) {
         event.preventDefault()
@@ -1027,6 +1836,12 @@ export class BrowserStore {
     this.findQuery = ''
     this.findMatches = 0
     this.findActiveOrdinal = 0
+    this.pinModeActive = false
+    this.repinAnnotationId = null
+    this.toolbarPopoverOpen = false
+    this.activeFile = null
+    this.programmaticNav = null
+    this.pendingFocusAnnotationId = null
     this.error = ''
     this.verifyMessage = ''
     this.lastBounds = null

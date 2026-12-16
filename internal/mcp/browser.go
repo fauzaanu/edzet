@@ -2,21 +2,30 @@ package mcp
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	"edzet/internal/ai"
+	"edzet/internal/app"
 	"edzet/internal/browser"
+	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type browserStatusInput struct {
+	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+}
+
 type browserStatusResult struct {
-	Engine        browser.EngineStatus     `json:"engine"`
-	Tabs          []browser.TabState       `json:"tabs"`
-	ActiveTabID   string                   `json:"activeTabId,omitempty"`
-	Profiles      []browser.BrowserProfile `json:"profiles"`
-	AllowAIAccess bool                     `json:"allowAIAccess"`
+	Engine         browser.EngineStatus `json:"engine"`
+	Tabs           []browser.TabState   `json:"tabs"`
+	ActiveTabID    string               `json:"activeTabId,omitempty"`
+	AllowAIAccess  bool                 `json:"allowAIAccess"`
+	AdBlockEnabled bool                 `json:"adBlockEnabled"`
+	BlockedCount   int                  `json:"blockedCount"`
 }
 
 type browserSnapshotOutput struct {
@@ -39,9 +48,10 @@ type browserSnapshotInput struct {
 }
 
 type browserOpenInput struct {
-	URL        string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
-	ProfileID  string `json:"profileId,omitempty" jsonschema:"Browser profile ID (default, incognito, or custom); omit for default"`
-	Background bool   `json:"background,omitempty" jsonschema:"Open the tab in the background without activating it"`
+	URL            string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
+	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+	Background     bool   `json:"background,omitempty" jsonschema:"Open the tab in the background without activating it"`
 }
 
 type browserNavigateInput struct {
@@ -115,6 +125,48 @@ type browserCloseInput struct {
 	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; omit for the active tab"`
 }
 
+type browserListAnnotationsInput struct {
+	DocumentID string `json:"documentId,omitempty" jsonschema:"Browser workspace document ID (kind: browser); omit to inspect the matching or most recent browser file in the open vault"`
+	NodeID     string `json:"nodeId,omitempty" jsonschema:"Optional Trail node ID filter (e.g. n1)"`
+}
+
+type browserTrailNode struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId,omitempty"`
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	Active   bool   `json:"active,omitempty"`
+}
+
+type browserListAnnotationsResult struct {
+	DocumentID  string                    `json:"documentId"`
+	Title       string                    `json:"title"`
+	Version     int                       `json:"version"`
+	Meta        trail.BrowserSettingsMeta `json:"meta"`
+	Nodes       []browserTrailNode        `json:"nodes"`
+	Annotations []trail.Annotation        `json:"annotations"`
+}
+
+type browserAddAnnotationInput struct {
+	DocumentID   string `json:"documentId,omitempty" jsonschema:"Browser workspace document ID (kind: browser); omit to target the matching or most recent browser file in the open vault"`
+	NodeID       string `json:"nodeId,omitempty" jsonschema:"Trail node ID to attach the annotation to; defaults to the file's active node"`
+	Body         string `json:"body" jsonschema:"Annotation note body text"`
+	Quote        string `json:"quote,omitempty" jsonschema:"Optional highlighted quote text"`
+	Selector     string `json:"selector,omitempty" jsonschema:"Optional CSS selector anchoring the annotation to a DOM element"`
+	ElementLabel string `json:"elementLabel,omitempty" jsonschema:"Optional human-readable element label"`
+	Exact        string `json:"exact,omitempty" jsonschema:"Optional exact anchor text"`
+	Prefix       string `json:"prefix,omitempty" jsonschema:"Optional preceding text context"`
+	Suffix       string `json:"suffix,omitempty" jsonschema:"Optional following text context"`
+	Color        string `json:"color,omitempty" jsonschema:"Highlight color: amber, blue, green, rose, or violet (default amber)"`
+	PageLevel    *bool  `json:"pageLevel,omitempty" jsonschema:"Mark as a page-level note (defaults to true when no selector, quote, or exact text is provided)"`
+}
+
+type browserAddAnnotationResult struct {
+	DocumentID string           `json:"documentId"`
+	Version    int              `json:"version"`
+	Annotation trail.Annotation `json:"annotation"`
+}
+
 func browserAgentID(ctx context.Context) string {
 	if opts, ok := ai.GrantOptionsFromContext(ctx); ok {
 		if opts.RunID != "" {
@@ -155,28 +207,61 @@ func redactTabState(tab browser.TabState) browser.TabState {
 	return tab
 }
 
+func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Manager, docID string) (app.BrowserFileDocument, error) {
+	if w == nil {
+		return app.BrowserFileDocument{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	if trimmed := strings.TrimSpace(docID); trimmed != "" {
+		return w.GetBrowserFile(ctx, trimmed)
+	}
+	files, err := w.ListBrowserFiles(ctx, "")
+	if err != nil {
+		return app.BrowserFileDocument{}, err
+	}
+	if len(files) == 0 {
+		return app.BrowserFileDocument{}, &model.Error{Code: model.ErrNotFound, Message: "no browser workspace files found in the open vault"}
+	}
+
+	var activeURL string
+	if mgr != nil {
+		if activeID := mgr.ActiveTabID(); activeID != "" {
+			if tab, err := mgr.GetTab(activeID); err == nil {
+				activeURL = strings.TrimSpace(tab.URL)
+			}
+		}
+	}
+	if activeURL != "" {
+		for _, f := range files {
+			if strings.TrimSpace(f.ActiveURL) == activeURL {
+				return w.GetBrowserFile(ctx, f.ID)
+			}
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		return files[i].UpdatedAt > files[j].UpdatedAt
+	})
+	return w.GetBrowserFile(ctx, files[0].ID)
+}
+
 func registerBrowserTools(cat *toolCatalog) {
 	if cat.browser == nil {
 		return
 	}
 	const category = "browser"
 	mgr := cat.browser
+	w := cat.workspace
 
-	tool(cat, category, "browser_status", "Get the embedded Edzet Browser engine installation state, open tabs, active tab, profiles, and whether AI browser access is enabled. Never downloads the browser runtime.", func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (browserStatusResult, error) {
-		allowAI := mgr.GetSettings().AllowAIAccess
+	tool(cat, category, "browser_status", "Get the embedded Edzet Browser engine installation state, open tabs, active tab, ad blocker status, and whether AI browser access is enabled. Never downloads the browser runtime.", func(_ context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
+		settings := mgr.GetSettings()
+		allowAI := settings.AllowAIAccess
 		if !allowAI {
-			builtinProfiles := []browser.BrowserProfile{}
-			for _, p := range mgr.ListProfiles() {
-				if p.BuiltIn {
-					builtinProfiles = append(builtinProfiles, p)
-				}
-			}
 			return browserStatusResult{
-				Engine:        mgr.EngineStatus(),
-				Tabs:          []browser.TabState{},
-				ActiveTabID:   "",
-				Profiles:      builtinProfiles,
-				AllowAIAccess: false,
+				Engine:         mgr.EngineStatus(),
+				Tabs:           []browser.TabState{},
+				ActiveTabID:    "",
+				AllowAIAccess:  false,
+				AdBlockEnabled: settings.AdBlockEnabled,
+				BlockedCount:   0,
 			}, nil
 		}
 		rawTabs := mgr.ListTabs()
@@ -184,16 +269,15 @@ func registerBrowserTools(cat *toolCatalog) {
 		for i, t := range rawTabs {
 			tabs[i] = redactTabState(t)
 		}
-		profiles := mgr.ListProfiles()
-		if profiles == nil {
-			profiles = []browser.BrowserProfile{}
-		}
+		activeID := mgr.ActiveTabID()
+		adStatus := mgr.GetAdBlockStatus(activeID)
 		return browserStatusResult{
-			Engine:        mgr.EngineStatus(),
-			Tabs:          tabs,
-			ActiveTabID:   mgr.ActiveTabID(),
-			Profiles:      profiles,
-			AllowAIAccess: true,
+			Engine:         mgr.EngineStatus(),
+			Tabs:           tabs,
+			ActiveTabID:    activeID,
+			AllowAIAccess:  true,
+			AdBlockEnabled: adStatus.Enabled,
+			BlockedCount:   adStatus.BlockedCount,
 		}, nil
 	})
 
@@ -231,9 +315,8 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_open", "Open a new tab in the embedded Edzet Browser (http://, https://, or about:blank only). Requires the browser engine to be installed and AI browser access enabled; never downloads the engine automatically.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+	tool(cat, category, "browser_open", "Open a new tab in the embedded Edzet Browser default session (http://, https://, or about:blank only). Requires the browser engine to be installed and AI browser access enabled; never downloads the engine automatically.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
 		return mgr.OpenTab(ctx, browser.OpenTabOptions{
-			ProfileID:  in.ProfileID,
 			URL:        in.URL,
 			Background: in.Background,
 			AgentID:    browserAgentID(ctx),
@@ -365,6 +448,87 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
+	tool(cat, category, "browser_list_annotations", "Read the Trail tree and page/element annotations from a kind: browser workspace file (or the active/most recent browser file in the open vault). Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserListAnnotationsInput) (browserListAnnotationsResult, error) {
+		doc, err := resolveBrowserFile(ctx, w, mgr, in.DocumentID)
+		if err != nil {
+			return browserListAnnotationsResult{}, err
+		}
+		anns := doc.Document.Annotations
+		if nodeFilter := strings.TrimSpace(in.NodeID); nodeFilter != "" {
+			anns = doc.Document.AnnotationsForNode(nodeFilter)
+		}
+		if anns == nil {
+			anns = []trail.Annotation{}
+		}
+		nodes := make([]browserTrailNode, 0, len(doc.Document.Nodes))
+		for _, n := range doc.Document.Nodes {
+			nodes = append(nodes, browserTrailNode{
+				ID:       n.ID,
+				ParentID: n.ParentID,
+				Title:    n.Title,
+				URL:      n.URL,
+				Active:   n.Active,
+			})
+		}
+		return browserListAnnotationsResult{
+			DocumentID:  doc.ID,
+			Title:       doc.Title,
+			Version:     doc.Version,
+			Meta:        doc.Document.Meta,
+			Nodes:       nodes,
+			Annotations: anns,
+		}, nil
+	})
+
+	tool(cat, category, "browser_add_annotation", "Add a page-level or selector-anchored annotation to a kind: browser workspace file.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserAddAnnotationInput) (browserAddAnnotationResult, error) {
+		if strings.TrimSpace(in.Body) == "" {
+			return browserAddAnnotationResult{}, &model.Error{Code: model.ErrValidation, Message: "annotation body is required"}
+		}
+		doc, err := resolveBrowserFile(ctx, w, mgr, in.DocumentID)
+		if err != nil {
+			return browserAddAnnotationResult{}, err
+		}
+		var added trail.Annotation
+		updated, err := w.EditBrowserFile(ctx, doc.ID, doc.Version, func(tdoc *trail.Document) error {
+			nodeID := strings.TrimSpace(in.NodeID)
+			if nodeID == "" {
+				nodeID = tdoc.Meta.ActiveNode
+			}
+			if nodeID == "" && len(tdoc.Nodes) > 0 {
+				nodeID = tdoc.Nodes[0].ID
+			}
+			if nodeID == "" {
+				return &model.Error{Code: model.ErrValidation, Message: "browser workspace has no trail nodes to attach an annotation to"}
+			}
+			pageLevel := strings.TrimSpace(in.Selector) == "" && strings.TrimSpace(in.Quote) == "" && strings.TrimSpace(in.Exact) == ""
+			if in.PageLevel != nil {
+				pageLevel = *in.PageLevel
+			}
+			var addErr error
+			added, addErr = tdoc.AddAnnotation(trail.Annotation{
+				NodeID:       nodeID,
+				Selector:     strings.TrimSpace(in.Selector),
+				Exact:        in.Exact,
+				ElementLabel: strings.TrimSpace(in.ElementLabel),
+				Prefix:       in.Prefix,
+				Suffix:       in.Suffix,
+				Color:        in.Color,
+				PageLevel:    pageLevel,
+				Quote:        in.Quote,
+				Body:         strings.TrimSpace(in.Body),
+			})
+			return addErr
+		})
+		if err != nil {
+			return browserAddAnnotationResult{}, err
+		}
+		return browserAddAnnotationResult{
+			DocumentID: updated.ID,
+			Version:    updated.Version,
+			Annotation: added,
+		}, nil
+	})
+
 	cat.gate(plugins.Browser,
 		"edzet_browser_status",
 		"edzet_browser_snapshot",
@@ -377,5 +541,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		"edzet_browser_set_appearance",
 		"edzet_browser_dialog",
 		"edzet_browser_close",
+		"edzet_browser_list_annotations",
+		"edzet_browser_add_annotation",
 	)
 }

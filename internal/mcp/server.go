@@ -255,7 +255,7 @@ func readTool(name string) bool {
 	// and inspect_* are pure reads.
 	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
-		name == "browser_status" || name == "browser_snapshot" ||
+		name == "browser_status" || name == "browser_snapshot" || name == "browser_list_annotations" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 
