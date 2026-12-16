@@ -816,9 +816,11 @@
   {@const Icon = icons[kindBadge(document.kind)]}
   {@const age = elapsed(now, Date.parse(document.updatedAt))}
   {@const working = running.get(document.id)}
+  {#if working}
+    <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
+  {/if}
   <div class="file-info">
     {#if working}
-      <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
       <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
     {:else}
       {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
@@ -1459,9 +1461,6 @@
   .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
   .ft-row.current, .ft-row.current:hover { --row-bg: var(--selection); }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
-  .file-card.live:not(:focus-within, .menu-open) {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-green) 32%, transparent);
-  }
   .file-card .ft-item { min-block-size: 0; padding: 0; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */

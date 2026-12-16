@@ -358,7 +358,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .masthead-title.live {
   padding: 4px 10px;
   border-radius: 9px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-green) 32%, transparent);
 }
 .masthead-title .file-title {
   flex: 0 1 auto;

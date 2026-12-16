@@ -205,7 +205,7 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   assert.doesNotMatch(read('../src/lib/i18n.svelte.ts'), /folders:|stylesAndRegisters|documentRegister|startScreen|showWorkspace/)
 })
 
-test('each working file owns one rounded trace and announces its provider even with the dock hidden', () => {
+test('each working file has a steady rim and announces its provider even with the dock hidden', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
   const tree = read('../src/lib/components/DocumentTree.svelte')
@@ -217,10 +217,9 @@ test('each working file owns one rounded trace and announces its provider even w
   assert.doesNotMatch(indicator, /ProviderIcon|ai-logo|ai-wave|progressbar|ai-orbit/)
   assert.match(indicator, /class="sr-only" role="status"[^>]*>\{spoken\}/)
   assert.match(indicator, /providerName \+ ' ' \+ verb/)
-  assert.match(indicator, /<svg class="file-glow" aria-hidden="true"/)
-  assert.match(indicator, /<rect [^>]*pathLength="100"/)
-  assert.match(indicator, /stroke-dashoffset: -100/)
-  assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none; stroke-dasharray: none;/)
+  assert.match(indicator, /<span class="file-glow" aria-hidden="true"/)
+  assert.doesNotMatch(indicator, /stroke-dash|pathLength|animation: trace/)
+  assert.match(indicator, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.file-glow::after \{ animation: halo/)
   assert.match(indicator, /@media print \{ \.file-glow \{ display: none; \} \}/)
   assert.doesNotMatch(tree + masthead, /<span class="file-glow"/)
   assert.match(tree, /Working <time>\{elapsed\(now, working.startedAt\)\}/)

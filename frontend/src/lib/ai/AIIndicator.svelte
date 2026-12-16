@@ -4,7 +4,6 @@
 
   let { documentId, run, noun }: { documentId: string; run: PresenceRun; noun: string } = $props()
 
-  const gradientId = $props.id()
   const activity = $derived.by(() => {
     const glow = presence.glow(documentId)
     const modes = [glow.page, ...glow.blocks.values(), ...presence.items(documentId).map(item => item.mode)]
@@ -17,38 +16,38 @@
 </script>
 
 <span class="sr-only" role="status" lang="en" dir="ltr">{spoken}</span>
-
-<!-- Normalized path length keeps the rounded corners at the same speed as the
-     straight edges, even as the card grows, shrinks or changes density. -->
-<svg class="file-glow" aria-hidden="true" focusable="false">
-  <defs>
-    <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="var(--ai-lime)" />
-      <stop offset=".45" stop-color="var(--ai-green)" />
-      <stop offset="1" stop-color="var(--ai-teal)" />
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" rx="8" fill="none" stroke={'url(#' + gradientId + ')'}
-    stroke-width="2" stroke-linecap="round" pathLength="100" />
-</svg>
+<span class="file-glow" aria-hidden="true"></span>
 
 <style>
-  .file-glow {
+  .file-glow, .file-glow::before, .file-glow::after {
     position: absolute;
-    inset: 1px;
-    inline-size: calc(100% - 2px);
-    block-size: calc(100% - 2px);
-    overflow: visible;
+    inset: 0;
+    border-radius: inherit;
     pointer-events: none;
-    filter: drop-shadow(0 0 2px var(--ai-halo));
   }
-  rect {
-    stroke-dasharray: 34 66;
-    animation: trace 1.35s linear infinite;
+  .file-glow { z-index: 1; }
+  /* Keep the rim stationary. Only the diffuse light outside the card changes. */
+  .file-glow::before {
+    content: '';
+    padding: 1px;
+    background: var(--ai-rim);
+    opacity: 0.55;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
   }
-  @keyframes trace { to { stroke-dashoffset: -100; } }
-  @media (prefers-reduced-motion: reduce) {
-    rect { animation: none; stroke-dasharray: none; }
+  .file-glow::after {
+    content: '';
+    box-shadow: 0 0 6px var(--ai-halo);
+    opacity: 0.16;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .file-glow::after { animation: halo 6s ease-in-out infinite; }
+  }
+  @keyframes halo {
+    0%, 100% { opacity: 0.12; }
+    50% { opacity: 0.24; }
   }
   @media print { .file-glow { display: none; } }
 </style>
