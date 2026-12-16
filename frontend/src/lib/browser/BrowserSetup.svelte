@@ -45,49 +45,61 @@
       </div>
     </div>
 
-    <ul class="setup-facts">
-      <li>
-        <Download size={14} strokeWidth={1.75} />
-        <span>One-time download of about <strong>{downloadSizeLabel}</strong>. Stored locally in Edzet app data.</span>
-      </li>
-      <li>
-        <ShieldCheck size={14} strokeWidth={1.75} />
-        <span>Every archive is verified against its pinned <strong>SHA-256</strong> checksum before extraction.</span>
-      </li>
-    </ul>
-
-    {#if busy}
-      <div class="progress-block" role="status" aria-live="polite">
-        <div class="progress-head">
-          <span class="stage">{stageLabel}</span>
-          <span class="metrics">{progressDetail}</span>
-        </div>
-        <progress class="progress-bar" max="100" value={percent}></progress>
-        <div class="actions">
-          <button type="button" class="sm" onclick={() => void store.cancelInstall()}>
-            <X size={14} strokeWidth={1.75} />Cancel
-          </button>
-        </div>
+    {#if store.status.systemManaged}
+      <div class="error-box" role="alert">
+        <TriangleAlert size={15} strokeWidth={1.75} />
+        <p dir="auto">{store.error || store.status.error || 'Install or repair Microsoft Edge WebView2 Runtime in Windows, then check again.'}</p>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary lg" onclick={() => void store.refreshStatus()}>
+          <RefreshCw size={15} strokeWidth={1.75} />Check again
+        </button>
       </div>
     {:else}
-      {#if store.error || store.status.state === 'error'}
-        <div class="error-box" role="alert">
-          <TriangleAlert size={15} strokeWidth={1.75} />
-          <p dir="auto">{store.error || store.status.error || 'Could not download the browser engine.'}</p>
+      <ul class="setup-facts">
+        <li>
+          <Download size={14} strokeWidth={1.75} />
+          <span>One-time download of about <strong>{downloadSizeLabel}</strong>. Stored locally in Edzet app data.</span>
+        </li>
+        <li>
+          <ShieldCheck size={14} strokeWidth={1.75} />
+          <span>Every archive is verified against its pinned <strong>SHA-256</strong> checksum before extraction.</span>
+        </li>
+      </ul>
+
+      {#if busy}
+        <div class="progress-block" role="status" aria-live="polite">
+          <div class="progress-head">
+            <span class="stage">{stageLabel}</span>
+            <span class="metrics">{progressDetail}</span>
+          </div>
+          <progress class="progress-bar" max="100" value={percent}></progress>
+          <div class="actions">
+            <button type="button" class="sm" onclick={() => void store.cancelInstall()}>
+              <X size={14} strokeWidth={1.75} />Cancel
+            </button>
+          </div>
+        </div>
+      {:else}
+        {#if store.error || store.status.state === 'error'}
+          <div class="error-box" role="alert">
+            <TriangleAlert size={15} strokeWidth={1.75} />
+            <p dir="auto">{store.error || store.status.error || 'Could not download the browser engine.'}</p>
+          </div>
+        {/if}
+
+        <div class="actions">
+          {#if store.error || store.status.state === 'error'}
+            <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
+              <RefreshCw size={15} strokeWidth={1.75} />Retry Download
+            </button>
+          {:else}
+            <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
+              <Download size={15} strokeWidth={1.75} />Download Browser Engine
+            </button>
+          {/if}
         </div>
       {/if}
-
-      <div class="actions">
-        {#if store.error || store.status.state === 'error'}
-          <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
-            <RefreshCw size={15} strokeWidth={1.75} />Retry Download
-          </button>
-        {:else}
-          <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
-            <Download size={15} strokeWidth={1.75} />Download Browser Engine
-          </button>
-        {/if}
-      </div>
     {/if}
   </div>
 </section>

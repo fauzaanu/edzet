@@ -90,6 +90,7 @@ type installMarker struct {
 // atomic installation, integrity verification, disk accounting, and removal of
 // Edzet's native Chromium (CEF) runtime.
 type Installer struct {
+	systemVersion    func() (string, error)
 	appDataDir       string
 	runtimeDir       string
 	profilesDir      string
@@ -167,6 +168,21 @@ func NewInstaller(opts InstallerOptions) (*Installer, error) {
 		}
 	}
 
+	inst := &Installer{
+		appDataDir:      absAppData,
+		runtimeDir:      filepath.Join(absAppData, runtimeDirName),
+		profilesDir:     filepath.Join(absAppData, profilesDirName),
+		goos:            goos,
+		goarch:          goarch,
+		manifest:        manifest,
+		beforeUninstall: opts.BeforeUninstall,
+		state:           EngineStateNotInstalled,
+	}
+	if manifest.SystemManaged {
+		inst.systemVersion = webView2Version
+		return inst, nil
+	}
+
 	var customOrigin *url.URL
 	if baseURL != "" {
 		u, err := url.Parse(strings.TrimSuffix(baseURL, "/"))
@@ -200,21 +216,11 @@ func NewInstaller(opts InstallerOptions) (*Installer, error) {
 		limits.MaxBytes = defaultMaxUnpacked
 	}
 
-	inst := &Installer{
-		appDataDir:       absAppData,
-		runtimeDir:       filepath.Join(absAppData, runtimeDirName),
-		profilesDir:      filepath.Join(absAppData, profilesDirName),
-		goos:             goos,
-		goarch:           goarch,
-		manifest:         manifest,
-		customOrigin:     customOrigin,
-		onProgress:       opts.OnProgress,
-		beforeUninstall:  opts.BeforeUninstall,
-		idleTimeout:      idleTimeout,
-		maxDownloadBytes: maxDownload,
-		extractLimits:    limits,
-		state:            EngineStateNotInstalled,
-	}
+	inst.customOrigin = customOrigin
+	inst.onProgress = opts.OnProgress
+	inst.idleTimeout = idleTimeout
+	inst.maxDownloadBytes = maxDownload
+	inst.extractLimits = limits
 
 	var transport http.RoundTripper
 	if opts.HTTPClient != nil {
@@ -244,6 +250,9 @@ func (i *Installer) RuntimeDir() string { return i.runtimeDir }
 
 // InstallDir returns <appData>/browser-runtime/<version>.
 func (i *Installer) InstallDir() string {
+	if i.systemVersion != nil {
+		return ""
+	}
 	return filepath.Join(i.runtimeDir, i.manifest.CEFVersion)
 }
 
@@ -260,6 +269,23 @@ func (i *Installer) SetBeforeUninstall(fn func(ctx context.Context) error) {
 // Status returns the current EngineStatus including disk usage.
 func (i *Installer) Status() EngineStatus {
 	usage, _ := i.DiskUsage()
+	if i.systemVersion != nil {
+		version, err := i.checkSystemRuntime()
+		status := EngineStatus{
+			Platform:      i.manifest.Platform,
+			State:         EngineStateReady,
+			Installed:     err == nil,
+			Version:       version,
+			ProfilesBytes: usage.ProfilesBytes,
+			PluginEnabled: true,
+		}
+		if err != nil {
+			status.State = EngineStateNotInstalled
+			status.Error = err.Error()
+		}
+		status.Progress = EngineProgress{Stage: status.State, Version: version}
+		return status
+	}
 	verified := i.VerifyIntegrity() == nil
 
 	i.mu.Lock()
@@ -300,6 +326,16 @@ func (i *Installer) Status() EngineStatus {
 	}
 }
 
+// The same WebView2 loader used to create a Windows browser must find a
+// runtime. Recheck on every request so a repair is picked up without restart.
+func (i *Installer) checkSystemRuntime() (string, error) {
+	version, err := i.systemVersion()
+	if err != nil || strings.TrimSpace(version) == "" {
+		return "", NewError(ErrEngineNotInstalled, "Install or repair Microsoft Edge WebView2 Runtime in Windows, then check again.")
+	}
+	return version, nil
+}
+
 // VerifyIntegrity validates the installed runtime directory, marker metadata,
 // and platform binary/helper layout.
 func (i *Installer) VerifyIntegrity() error {
@@ -311,6 +347,10 @@ func (i *Installer) VerifyIntegrity() error {
 // metadata, and platform binary/helper layout, returning the number of files
 // verified.
 func (i *Installer) VerifyIntegrityCount() (int, error) {
+	if i.systemVersion != nil {
+		_, err := i.checkSystemRuntime()
+		return 0, err
+	}
 	if IsUnpublishedSHA256(i.manifest.SHA256) {
 		return 0, NewError(ErrEngineNotInstalled, "browser runtime is not installed")
 	}
@@ -336,6 +376,10 @@ func (i *Installer) VerifyIntegrityCount() (int, error) {
 // InstalledVersion returns the CEF version recorded in the installed runtime
 // marker for the current platform, or "" when no runtime is installed.
 func (i *Installer) InstalledVersion() string {
+	if i.systemVersion != nil {
+		version, _ := i.checkSystemRuntime()
+		return version
+	}
 	if marker, ok := i.readMarkerFile(filepath.Join(i.InstallDir(), installMarkerFile)); ok && marker.Platform == i.manifest.Platform {
 		return marker.Version
 	}
@@ -359,6 +403,9 @@ func (i *Installer) InstalledVersion() string {
 // differs from the pinned manifest CEFVersion. Returns false when equal or
 // uninstalled.
 func (i *Installer) UpdateAvailable() bool {
+	if i.systemVersion != nil {
+		return false
+	}
 	installed := i.InstalledVersion()
 	if installed == "" {
 		return false
@@ -397,9 +444,13 @@ func (i *Installer) DiskUsage() (DiskUsage, error) {
 	}
 	i.mu.Unlock()
 
-	engineBytes, err := dirSizeBytes(i.runtimeDir)
-	if err != nil {
-		return DiskUsage{}, err
+	var engineBytes int64
+	if i.systemVersion == nil {
+		var err error
+		engineBytes, err = dirSizeBytes(i.runtimeDir)
+		if err != nil {
+			return DiskUsage{}, err
+		}
 	}
 	profilesBytes, err := dirSizeBytes(i.profilesDir)
 	if err != nil {
@@ -423,6 +474,13 @@ func (i *Installer) DiskUsage() (DiskUsage, error) {
 // pinned CEF runtime. Any failure, corruption, or cancellation cleans up its
 // staging directory so zero partial files are left behind.
 func (i *Installer) Install(ctx context.Context) (EngineStatus, error) {
+	if i.systemVersion != nil {
+		status := i.Status()
+		if !status.Installed {
+			return status, NewError(ErrEngineNotInstalled, status.Error)
+		}
+		return status, nil
+	}
 	if i.VerifyIntegrity() == nil {
 		return i.Status(), nil
 	}
@@ -523,6 +581,9 @@ func (i *Installer) Wait() {
 // stop tabs/engine gracefully, removes <appData>/browser-runtime/, and removes
 // <appData>/browser-profiles/ only when deleteProfiles is true.
 func (i *Installer) Uninstall(ctx context.Context, deleteProfiles bool) error {
+	if i.systemVersion != nil {
+		return NewError(model.ErrUnavailable, "Windows manages the Microsoft Edge WebView2 Runtime.")
+	}
 	i.mu.Lock()
 	if i.uninstalling {
 		i.mu.Unlock()

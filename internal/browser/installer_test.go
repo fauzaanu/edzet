@@ -125,8 +125,8 @@ func buildZip(t *testing.T, entries []archiveEntry) ([]byte, string) {
 
 func TestManifestForPlatformsAndEnvOverride(t *testing.T) {
 	platforms := SupportedPlatforms()
-	if len(platforms) != 4 {
-		t.Fatalf("expected 4 supported platforms, got %v", platforms)
+	if len(platforms) != 5 {
+		t.Fatalf("expected 5 supported platforms, got %v", platforms)
 	}
 
 	t.Setenv(EnvRuntimeBaseURL, "")
@@ -536,11 +536,10 @@ func TestInstallerRefusesUnpublishedManifestSHA256(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Unpublished platforms (e.g. windows/amd64 before CI signs them) have empty
-	// SHA256 and must refuse downloading.
+	// Refuse an unpublished CEF archive, even with a custom mirror.
 	inst, err := NewInstaller(InstallerOptions{
 		AppDataDir: t.TempDir(),
-		GOOS:       "windows",
+		GOOS:       "linux",
 		GOARCH:     "amd64",
 		BaseURL:    srv.URL,
 	})
@@ -677,4 +676,53 @@ func TestInstallerUninstallBlocksConcurrentInstallAndCachesDiskUsage(t *testing.
 		t.Fatalf("Uninstall failed: %v", err)
 	}
 	inst.Wait()
+}
+
+func TestWindowsUsesSystemWebView2WithoutArchives(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			t.Setenv(EnvRuntimeBaseURL, "invalid CEF mirror")
+			inst, err := NewInstaller(InstallerOptions{AppDataDir: t.TempDir(), GOOS: "windows", GOARCH: arch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := inst.Manifest()
+			if !m.SystemManaged || m.DownloadURL != "" || m.ArchiveName != "" || m.Size != 0 || inst.InstallDir() != "" || inst.systemVersion == nil {
+				t.Fatalf("expected system runtime, got %+v", m)
+			}
+			for _, probe := range []func() (string, error){
+				func() (string, error) { return "", nil },
+				func() (string, error) { return "", errors.New("loader failure") },
+			} {
+				inst.systemVersion = probe
+				status, err := inst.Install(t.Context())
+				if !errors.Is(err, ErrEngineNotInstalled) || status.State != EngineStateNotInstalled || status.Installed || !strings.Contains(status.Error, "WebView2") {
+					t.Fatalf("missing system engine: %+v, %v", status, err)
+				}
+			}
+			// Checking again after Windows repairs the runtime must not require
+			// restarting Edzet, downloading an archive or creating a marker.
+			const version = "152.0.1.2"
+			inst.systemVersion = func() (string, error) { return version, nil }
+			status, err := inst.Install(t.Context())
+			if err != nil || !status.Installed || status.State != EngineStateReady || status.Version != version || status.InstallDir != "" || status.Error != "" || inst.UpdateAvailable() || inst.InstalledVersion() != version {
+				t.Fatalf("repaired system engine: %+v, %v", status, err)
+			}
+			if err := inst.VerifyIntegrity(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(inst.RuntimeDir()); !os.IsNotExist(err) {
+				t.Fatalf("unexpected private runtime directory: %v", err)
+			}
+			if err := os.MkdirAll(inst.ProfilesDir(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := inst.Uninstall(t.Context(), true); !errors.Is(err, model.ErrUnavailable) {
+				t.Fatalf("uninstall system runtime: %v", err)
+			}
+			if _, err := os.Stat(inst.ProfilesDir()); err != nil {
+				t.Fatalf("uninstall touched profiles: %v", err)
+			}
+		})
+	}
 }

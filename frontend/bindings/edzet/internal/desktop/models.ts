@@ -54,6 +54,7 @@ export interface BrowserEngineProgress {
  * BrowserEngineStatus matches BrowserEngineStatus in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserEngineStatus {
+    "systemManaged"?: boolean;
     "state": string;
     "installed": boolean;
     "version": string;

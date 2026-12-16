@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"edzet/internal/app"
@@ -701,5 +702,26 @@ func TestBrowserServiceWorkspaceFileMethods(t *testing.T) {
 	}
 	if extracted.Nodes[0].ID != "n1" || extracted.Annotations[0].NodeID != "n1" {
 		t.Fatalf("expected extracted node and annotation remapped to n1, got %+v", extracted)
+	}
+}
+
+
+func TestWindowsBrowserStatusUsesSystemRuntime(t *testing.T) {
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		AppDataDir:       t.TempDir(),
+		Backend:          newStubBrowserBackend(),
+		InstallerOptions: &browser.InstallerOptions{GOOS: "windows", GOARCH: "amd64"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	svc := NewBrowserService(NewTestCoreGate(), mgr)
+	status, err := svc.GetStatus(t.Context())
+	if err != nil || !status.SystemManaged || status.DownloadSizeBytes != 0 || status.SHA256 != "" || status.InstallPath != "" || status.UpdateAvailable {
+		t.Fatalf("system runtime status: %+v, %v", status, err)
+	}
+	if !status.Installed && !strings.Contains(status.Error, "WebView2") {
+		t.Fatalf("no repair guidance: %+v", status)
 	}
 }

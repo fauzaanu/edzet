@@ -83,9 +83,9 @@ type EngineStatus struct {
 	PluginEnabled   bool           `json:"pluginEnabled"`
 }
 
-// RuntimeManifest pins the Chromium Embedded Framework (CEF) Chrome-runtime
-// archive for a single OS/architecture platform.
+// RuntimeManifest identifies a system runtime or a pinned CEF archive.
 type RuntimeManifest struct {
+	SystemManaged       bool     `json:"systemManaged,omitempty"`
 	Platform            string   `json:"platform"`
 	CEFVersion          string   `json:"cefVersion"`
 	ChromiumVersion     string   `json:"chromiumVersion"`

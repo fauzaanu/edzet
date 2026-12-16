@@ -84,7 +84,11 @@
   <section class="settings-section" aria-labelledby="browser-engine-heading">
     <h3 id="browser-engine-heading">Browser Engine</h3>
     <p class="helper">
-      Edzet downloads the embedded Chromium engine on demand into app data and checks its SHA-256 digest before use.
+      {#if status.systemManaged}
+        Edzet uses Microsoft Edge WebView2 Runtime. Windows manages installation and updates.
+      {:else}
+        Edzet downloads the embedded Chromium engine on demand into app data and checks its SHA-256 digest before use.
+      {/if}
     </p>
 
     <dl class="facts">
@@ -94,12 +98,14 @@
       </div>
       <div>
         <dt>Engine version</dt>
-        <dd>{store.installed && status.version ? status.version : `Not installed (~${downloadSizeLabel})`}</dd>
+        <dd>{store.installed && status.version ? status.version : status.systemManaged ? 'Unavailable' : `Not installed (~${downloadSizeLabel})`}</dd>
       </div>
-      <div>
-        <dt>Engine disk usage</dt>
-        <dd>{formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}</dd>
-      </div>
+      {#if !status.systemManaged}
+        <div>
+          <dt>Engine disk usage</dt>
+          <dd>{formatBrowserBytes(status.diskUsage?.engineBytes ?? 0)}</dd>
+        </div>
+      {/if}
       <div>
         <dt>Session data disk usage</dt>
         <dd>{formatBrowserBytes(status.diskUsage?.profilesBytes ?? 0)}</dd>
@@ -137,7 +143,11 @@
     {/if}
 
     <div class="actions">
-      {#if store.installing}
+      {#if status.systemManaged}
+        <button type="button" class="sm" onclick={() => void store.refreshStatus()}>
+          <RefreshCw size={14} strokeWidth={1.75} />{store.installed ? 'Check version' : 'Check again'}
+        </button>
+      {:else if store.installing}
         <button type="button" class="sm" onclick={() => void store.cancelInstall()}>
           <X size={14} strokeWidth={1.75} />Cancel
         </button>

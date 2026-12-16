@@ -42,6 +42,7 @@ type BrowserDiskUsage struct {
 
 // BrowserEngineStatus matches BrowserEngineStatus in frontend/src/lib/api/browser.ts.
 type BrowserEngineStatus struct {
+	SystemManaged     bool                   `json:"systemManaged,omitempty"`
 	State             string                 `json:"state"`
 	Installed         bool                   `json:"installed"`
 	Version           string                 `json:"version"`
@@ -297,6 +298,9 @@ func (s *BrowserService) VerifyEngine(ctx context.Context) (BrowserVerifyResult,
 			Message:      "Browser engine verification failed.",
 			Error:        browser.RedactError(verifyErr),
 		}, nil
+	}
+	if mgr.Installer().Manifest().SystemManaged {
+		return BrowserVerifyResult{OK: true, Message: "Microsoft Edge WebView2 Runtime is available."}, nil
 	}
 	s.mu.Lock()
 	s.verifiedAt = time.Now().UTC().Format(time.RFC3339)
@@ -987,6 +991,7 @@ func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
 	}
 
 	return BrowserEngineStatus{
+		SystemManaged:     manifest.SystemManaged,
 		State:             state,
 		Installed:         st.Installed,
 		Version:           st.Version,

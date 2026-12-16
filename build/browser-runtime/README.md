@@ -1,15 +1,16 @@
 # Edzet Browser Runtime Packaging
 
-Edzet ships its native Chromium Embedded Framework (CEF) Chrome-runtime engine as an **on-demand download** so the main Edzet desktop installer stays small (~31 MB) and has zero link-time CEF dependency.
+For platforms using CEF, Edzet packages its native Chromium Embedded Framework (CEF) Chrome-runtime engine as an **on-demand download** so the main Edzet desktop installer stays small (~31 MB) and has zero link-time CEF dependency.
 
 The runtime is installed into `<appData>/browser-runtime/<cef-version>/` (outside any user vault) and verified against the pinned SHA-256 checksum in `internal/browser/runtime_manifest.go` before extraction.
+
+Windows amd64 and arm64 use the system Microsoft Edge WebView2 Runtime already required by the desktop shell. Edzet checks the installed version through the WebView2 loader. No CEF download, mirror, or helper is needed on Windows.
 
 ## Supported Platforms & Archive Names
 
 | Go Platform | Package Platform | Release Asset Name | Required Layout |
 | --- | --- | --- | --- |
 | `darwin/arm64` | `macos-arm64` | `Edzet-browser-runtime-macos-arm64.tar.gz` | `Chromium Embedded Framework.framework/Chromium Embedded Framework`, `Edzet Helper.app`, `Edzet Helper (GPU).app`, `Edzet Helper (Renderer).app`, `Edzet Helper (Plugin).app`, `Edzet Helper (Alerts).app` |
-| `windows/amd64` | `windows-amd64` | `Edzet-browser-runtime-windows-amd64.zip` | `libcef.dll`, `edzet-browser-helper.exe`, `chrome_elf.dll`, `icudtl.dat`, `*.pak`, `locales/` |
 | `linux/amd64` | `linux-amd64` | `Edzet-browser-runtime-linux-amd64.tar.gz` | `libcef.so`, `edzet-browser-helper`, `icudtl.dat`, `*.pak`, `locales/` |
 | `linux/arm64` | `linux-arm64` | `Edzet-browser-runtime-linux-arm64.tar.gz` | `libcef.so`, `edzet-browser-helper`, `icudtl.dat`, `*.pak`, `locales/` |
 

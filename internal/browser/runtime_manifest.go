@@ -34,8 +34,8 @@ func IsUnpublishedSHA256(digest string) bool {
 	return trimmed == "" || strings.EqualFold(trimmed, UnpublishedSHA256)
 }
 
-// pinnedManifests holds the pinned CEF Chrome-runtime archive metadata for each
-// supported platform. Release builds update Size and SHA256 using
+// pinnedManifests describes the runtime source for each
+// supported platform. For CEF builds, update Size and SHA256 using
 // build/browser-runtime/package-runtime.sh.
 var pinnedManifests = map[string]RuntimeManifest{
 	"darwin/arm64": {
@@ -55,17 +55,10 @@ var pinnedManifests = map[string]RuntimeManifest{
 			"Edzet Helper (Alerts).app/Contents/MacOS/Edzet Helper (Alerts)",
 		},
 	},
-	"windows/amd64": {
-		Platform:        "windows/amd64",
-		CEFVersion:      DefaultCEFVersion,
-		ChromiumVersion: DefaultChromiumVersion,
-		ReleaseTag:      DefaultRuntimeReleaseTag,
-		ArchiveName:     "Edzet-browser-runtime-windows-amd64.zip",
-		Size:            156_200_000,
-		SHA256:          "",
-		BinaryRelPath:   "libcef.dll",
-		HelperRelPath:   "edzet-browser-helper.exe",
-	},
+	// Edzet itself hosts Windows views with the installed WebView2 runtime.
+	// These entries never resolve an archive or consume a CEF mirror override.
+	"windows/amd64": {Platform: "windows/amd64", SystemManaged: true, BinaryRelPath: "WebView2"},
+	"windows/arm64": {Platform: "windows/arm64", SystemManaged: true, BinaryRelPath: "WebView2"},
 	"linux/amd64": {
 		Platform:        "linux/amd64",
 		CEFVersion:      DefaultCEFVersion,
@@ -90,8 +83,7 @@ var pinnedManifests = map[string]RuntimeManifest{
 	},
 }
 
-// SupportedPlatforms returns the sorted list of OS/arch keys that ship a pinned
-// CEF runtime manifest.
+// SupportedPlatforms returns the sorted list of OS/arch keys with a known runtime.
 func SupportedPlatforms() []string {
 	platforms := make([]string, 0, len(pinnedManifests))
 	for k := range pinnedManifests {
@@ -127,6 +119,9 @@ func CurrentManifest() (RuntimeManifest, error) {
 // <baseURL>/<ArchiveName>; otherwise it uses the official fauzaanu/edzet GitHub
 // release URL.
 func (m RuntimeManifest) ResolveDownloadURL(baseURL string) (string, error) {
+	if m.SystemManaged {
+		return "", nil
+	}
 	if m.ArchiveName == "" {
 		return "", NewError(model.ErrValidation, "runtime manifest has no archive name")
 	}

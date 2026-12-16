@@ -62,6 +62,7 @@ export interface BrowserDiskUsage {
 }
 
 export interface BrowserEngineStatus {
+  systemManaged?: boolean
   state: BrowserEngineState
   installed: boolean
   version: string

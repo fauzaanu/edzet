@@ -2005,3 +2005,21 @@ test('reused tab keeps navigable Pages before a browser file is attached, withou
   assert.deepEqual(bridge.files.get('research').nodes.map(n => n.url), ['https://edzet.com', first.url, second.url])
   stop()
 })
+
+test('Windows WebView2 can be rechecked without a CEF download or uninstall', async () => {
+  const bridge = createFakeBridge()
+  bridge.getStatus = async () => ({ systemManaged: true, installed: true, version: '152.0.1.2', state: 'installed' })
+  const store = new BrowserStore(bridge)
+  store.status = { ...store.status, systemManaged: true, error: 'Repair Microsoft Edge WebView2 Runtime.' }
+  for (const Component of [BrowserSetup, BrowserSettings]) {
+    const html = render(Component, { props: { store } }).body
+    assert.match(html, /WebView2/)
+    assert.match(html, /Check again/)
+    assert.doesNotMatch(html, /Download Engine|Retry Download|Download Browser Engine|SHA-256|Uninstall Engine/)
+  }
+  await store.refreshStatus()
+  assert.equal(store.installed, true)
+  const html = render(BrowserSettings, { props: { store } }).body
+  assert.match(html, /152\.0\.1\.2/)
+  assert.doesNotMatch(html, /Verify Integrity|Uninstall Engine|Update Engine|SHA-256/)
+})
