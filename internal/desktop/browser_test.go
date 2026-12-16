@@ -13,8 +13,20 @@ import (
 	"edzet/internal/model"
 )
 
+type recordedBoundsCall struct {
+	tabID string
+	rect  browser.ViewportRect
+}
+
+type recordedVisibleCall struct {
+	tabID   string
+	visible bool
+}
+
 type stubBrowserBackend struct {
-	tabs map[string]browser.TabState
+	tabs         map[string]browser.TabState
+	boundsCalls  []recordedBoundsCall
+	visibleCalls []recordedVisibleCall
 }
 
 func newStubBrowserBackend() *stubBrowserBackend {
@@ -61,10 +73,23 @@ func (b *stubBrowserBackend) SetAppearance(context.Context, string, browser.Appe
 func (b *stubBrowserBackend) SetViewport(context.Context, string, browser.ViewportSetting) error {
 	return nil
 }
-func (b *stubBrowserBackend) SetBounds(context.Context, string, browser.ViewportRect) error {
+func (b *stubBrowserBackend) SetBounds(_ context.Context, tabID string, rect browser.ViewportRect) error {
+	b.boundsCalls = append(b.boundsCalls, recordedBoundsCall{tabID: tabID, rect: rect})
+	if st, ok := b.tabs[tabID]; ok {
+		r := rect
+		st.Bounds = &r
+		b.tabs[tabID] = st
+	}
 	return nil
 }
-func (b *stubBrowserBackend) SetVisible(context.Context, string, bool) error { return nil }
+func (b *stubBrowserBackend) SetVisible(_ context.Context, tabID string, visible bool) error {
+	b.visibleCalls = append(b.visibleCalls, recordedVisibleCall{tabID: tabID, visible: visible})
+	if st, ok := b.tabs[tabID]; ok {
+		st.Visible = visible
+		b.tabs[tabID] = st
+	}
+	return nil
+}
 func (b *stubBrowserBackend) FindInPage(_ context.Context, _, query string, _, _ bool) (browser.FindResult, error) {
 	if query == "" {
 		return browser.FindResult{Final: true}, nil
@@ -462,5 +487,99 @@ func TestBrowserServiceVerifyCountAndUpdateAvailable(t *testing.T) {
 	}
 	if status2.UpdateAvailable {
 		t.Fatalf("expected UpdateAvailable == false when installed version matches manifest")
+	}
+}
+
+func TestBrowserServiceBoundsReappliedOnActivateAndVisibilityRestore(t *testing.T) {
+	ctx := context.Background()
+	backend := newStubBrowserBackend()
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		AppDataDir: t.TempDir(),
+		Backend:    backend,
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:   "darwin",
+			GOARCH: "arm64",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	svc := NewBrowserService(NewTestCoreGate(), mgr)
+
+	// Initial bounds recorded before any tab opens (narrow 390x844 pane).
+	narrow := BrowserViewportRect{X: 100, Y: 60, Width: 390, Height: 844, DPR: 2}
+	if err := svc.SyncBounds(ctx, narrow); err != nil {
+		t.Fatalf("initial SyncBounds: %v", err)
+	}
+
+	tab1, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com/1"})
+	if err != nil {
+		t.Fatalf("OpenTab 1: %v", err)
+	}
+	tab2, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com/2"})
+	if err != nil {
+		t.Fatalf("OpenTab 2: %v", err)
+	}
+
+	// User widens side pane while tab2 is active.
+	wide := BrowserViewportRect{X: 100, Y: 60, Width: 602, Height: 912, DPR: 2}
+	if err := svc.SyncBounds(ctx, wide); err != nil {
+		t.Fatalf("wide SyncBounds: %v", err)
+	}
+
+	// Switching back to tab1 must re-apply the latest 602x912 bounds to tab1.
+	backend.boundsCalls = nil
+	if err := svc.ActivateTab(ctx, tab1.ID); err != nil {
+		t.Fatalf("ActivateTab(tab1): %v", err)
+	}
+	var tab1SawWide bool
+	for _, call := range backend.boundsCalls {
+		if call.tabID == tab1.ID && call.rect.Width == 602 && call.rect.Height == 912 {
+			tab1SawWide = true
+		}
+	}
+	if !tab1SawWide {
+		t.Fatalf("expected ActivateTab to re-apply latest bounds (602x912) to %s, got calls=%+v", tab1.ID, backend.boundsCalls)
+	}
+	if got, err := mgr.GetTab(tab1.ID); err != nil || got.Bounds == nil || got.Bounds.Width != 602 || got.Bounds.Height != 912 {
+		t.Fatalf("tab1 state bounds = %+v (err=%v), want 602x912", got.Bounds, err)
+	}
+
+	// Hiding and restoring viewport visibility must re-apply latest bounds to the active tab.
+	if err := svc.SetViewportVisible(ctx, false); err != nil {
+		t.Fatalf("SetViewportVisible(false): %v", err)
+	}
+	backend.boundsCalls = nil
+	backend.visibleCalls = nil
+	if err := svc.SetViewportVisible(ctx, true); err != nil {
+		t.Fatalf("SetViewportVisible(true): %v", err)
+	}
+	if len(backend.boundsCalls) == 0 || backend.boundsCalls[len(backend.boundsCalls)-1].tabID != tab1.ID ||
+		backend.boundsCalls[len(backend.boundsCalls)-1].rect.Width != 602 {
+		t.Fatalf("expected SetViewportVisible(true) to re-apply latest bounds to %s, got %+v", tab1.ID, backend.boundsCalls)
+	}
+	if len(backend.visibleCalls) == 0 || !backend.visibleCalls[len(backend.visibleCalls)-1].visible {
+		t.Fatalf("expected SetVisible(true) call, got %+v", backend.visibleCalls)
+	}
+
+	// Closing tab1 promotes tab2 and applies latest bounds.
+	wider := BrowserViewportRect{X: 80, Y: 60, Width: 720, Height: 920, DPR: 2}
+	if err := svc.SyncBounds(ctx, wider); err != nil {
+		t.Fatalf("wider SyncBounds: %v", err)
+	}
+	backend.boundsCalls = nil
+	if err := svc.CloseTab(ctx, tab1.ID); err != nil {
+		t.Fatalf("CloseTab(tab1): %v", err)
+	}
+	var tab2SawWider bool
+	for _, call := range backend.boundsCalls {
+		if call.tabID == tab2.ID && call.rect.Width == 720 && call.rect.Height == 920 {
+			tab2SawWider = true
+		}
+	}
+	if !tab2SawWider {
+		t.Fatalf("expected CloseTab promotion to apply latest bounds (720x920) to %s, got %+v", tab2.ID, backend.boundsCalls)
 	}
 }

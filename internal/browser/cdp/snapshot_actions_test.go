@@ -732,3 +732,103 @@ func TestResizePresetsAndSetAppearance(t *testing.T) {
 		t.Fatalf("expected ErrInvalidAction for unknown appearance, got: %v", err)
 	}
 }
+
+func TestResizeMobileUserAgentAndTouchEmulation(t *testing.T) {
+	srv := newMockCDPServer()
+	client := srv.attachChannel(t)
+	sess := NewPageSession(client, "", WithChromiumVersion("156.0.8078.149"))
+	defer sess.Close()
+
+	ctx := context.Background()
+
+	// 1. Mobile preset enables touch emulation and sets a realistic mobile Chrome UA + metadata.
+	if err := sess.Resize(ctx, ResizeRequest{Mode: "preset", Preset: "mobile"}); err != nil {
+		t.Fatalf("Resize(mobile) failed: %v", err)
+	}
+	metricCalls := srv.CallsByMethod("Emulation.setDeviceMetricsOverride")
+	if len(metricCalls) != 1 {
+		t.Fatalf("expected 1 setDeviceMetricsOverride call, got %d", len(metricCalls))
+	}
+	var mParams struct {
+		Width        int  `json:"width"`
+		Height       int  `json:"height"`
+		ScreenWidth  int  `json:"screenWidth"`
+		ScreenHeight int  `json:"screenHeight"`
+		Mobile       bool `json:"mobile"`
+	}
+	_ = json.Unmarshal(metricCalls[0].Params, &mParams)
+	if mParams.Width != 390 || mParams.Height != 844 || mParams.ScreenWidth != 390 || mParams.ScreenHeight != 844 || !mParams.Mobile {
+		t.Fatalf("unexpected mobile device metrics: %+v", mParams)
+	}
+
+	touchCalls := srv.CallsByMethod("Emulation.setTouchEmulationEnabled")
+	if len(touchCalls) != 1 {
+		t.Fatalf("expected 1 setTouchEmulationEnabled call, got %d", len(touchCalls))
+	}
+	var tParams struct {
+		Enabled        bool `json:"enabled"`
+		MaxTouchPoints int  `json:"maxTouchPoints"`
+	}
+	_ = json.Unmarshal(touchCalls[0].Params, &tParams)
+	if !tParams.Enabled || tParams.MaxTouchPoints != 5 {
+		t.Fatalf("expected touch emulation enabled with 5 touch points, got %+v", tParams)
+	}
+
+	uaCalls := srv.CallsByMethod("Emulation.setUserAgentOverride")
+	if len(uaCalls) != 1 {
+		t.Fatalf("expected 1 setUserAgentOverride call, got %d", len(uaCalls))
+	}
+	var uaParams struct {
+		UserAgent         string `json:"userAgent"`
+		Platform          string `json:"platform"`
+		UserAgentMetadata struct {
+			Platform string `json:"platform"`
+			Mobile   bool   `json:"mobile"`
+		} `json:"userAgentMetadata"`
+	}
+	_ = json.Unmarshal(uaCalls[0].Params, &uaParams)
+	if !strings.Contains(uaParams.UserAgent, "Mobile Safari/537.36") ||
+		!strings.Contains(uaParams.UserAgent, "Chrome/156.0.0.0") ||
+		strings.Contains(uaParams.UserAgent, "Headless") ||
+		strings.Contains(uaParams.UserAgent, "Edzet") {
+		t.Fatalf("unexpected mobile User-Agent: %q", uaParams.UserAgent)
+	}
+	if uaParams.Platform != "Android" || !uaParams.UserAgentMetadata.Mobile {
+		t.Fatalf("unexpected mobile UA metadata: %+v", uaParams)
+	}
+
+	// 2. Desktop preset (mobile: false) clears touch emulation and User-Agent override.
+	srv.ResetCalls()
+	if err := sess.Resize(ctx, ResizeRequest{Mode: "preset", Preset: "desktop"}); err != nil {
+		t.Fatalf("Resize(desktop) failed: %v", err)
+	}
+	touchCalls = srv.CallsByMethod("Emulation.setTouchEmulationEnabled")
+	uaCalls = srv.CallsByMethod("Emulation.setUserAgentOverride")
+	if len(touchCalls) != 1 || len(uaCalls) != 1 {
+		t.Fatalf("expected desktop preset to clear touch and UA override, touch=%d ua=%d", len(touchCalls), len(uaCalls))
+	}
+	_ = json.Unmarshal(touchCalls[0].Params, &tParams)
+	_ = json.Unmarshal(uaCalls[0].Params, &uaParams)
+	if tParams.Enabled || uaParams.UserAgent != "" {
+		t.Fatalf("expected desktop preset to disable touch & clear UA, touch=%+v ua=%q", tParams, uaParams.UserAgent)
+	}
+
+	// 3. Fill (responsive) clears metrics, touch emulation, and User-Agent override.
+	srv.ResetCalls()
+	if err := sess.Resize(ctx, ResizeRequest{Mode: "fill"}); err != nil {
+		t.Fatalf("Resize(fill) failed: %v", err)
+	}
+	if len(srv.CallsByMethod("Emulation.clearDeviceMetricsOverride")) != 1 {
+		t.Fatalf("expected Emulation.clearDeviceMetricsOverride on fill")
+	}
+	touchCalls = srv.CallsByMethod("Emulation.setTouchEmulationEnabled")
+	uaCalls = srv.CallsByMethod("Emulation.setUserAgentOverride")
+	if len(touchCalls) != 1 || len(uaCalls) != 1 {
+		t.Fatalf("expected fill to clear touch and UA override, touch=%d ua=%d", len(touchCalls), len(uaCalls))
+	}
+	_ = json.Unmarshal(touchCalls[0].Params, &tParams)
+	_ = json.Unmarshal(uaCalls[0].Params, &uaParams)
+	if tParams.Enabled || uaParams.UserAgent != "" {
+		t.Fatalf("expected fill to disable touch & clear UA, touch=%+v ua=%q", tParams, uaParams.UserAgent)
+	}
+}

@@ -171,6 +171,16 @@ func WithDiagnosticCap(cap int) SessionOption {
 	}
 }
 
+// WithChromiumVersion sets the Chromium version string used when building
+// emulated mobile User-Agent headers and client hints.
+func WithChromiumVersion(version string) SessionOption {
+	return func(s *PageSession) {
+		if v := strings.TrimSpace(version); v != "" {
+			s.chromiumVersion = v
+		}
+	}
+}
+
 type trackedRequest struct {
 	url          string
 	method       string
@@ -180,9 +190,10 @@ type trackedRequest struct {
 // PageSession manages one browser tab's CDP lifecycle, child iframe sessions,
 // bounded diagnostic ring buffers, dialog tracking, refs, snapshots, and actions.
 type PageSession struct {
-	client    *Client
-	sessionID string
-	refs      *RefStore
+	client          *Client
+	sessionID       string
+	refs            *RefStore
+	chromiumVersion string
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -207,11 +218,12 @@ type PageSession struct {
 func NewPageSession(client *Client, sessionID string, opts ...SessionOption) *PageSession {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &PageSession{
-		client:         client,
-		sessionID:      sessionID,
-		refs:           NewRefStore("p"),
-		ctx:            ctx,
-		cancel:         cancel,
+		client:          client,
+		sessionID:       sessionID,
+		refs:            NewRefStore("p"),
+		chromiumVersion: defaultMobileChromiumVersion,
+		ctx:             ctx,
+		cancel:          cancel,
 		frameToSession: make(map[string]string),
 		childSessions:  make(map[string]FrameSessionInfo),
 		consoleBuf:     NewRingBuffer[ConsoleEntry](DefaultDiagnosticCap),

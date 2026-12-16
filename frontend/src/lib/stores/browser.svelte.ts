@@ -56,6 +56,21 @@ function saveSidePaneWidth(width: number): void {
   }
 }
 
+function normalizeViewportRect(rect: BrowserViewportRect): BrowserViewportRect {
+  return {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.max(0, Math.round(rect.width)),
+    height: Math.max(0, Math.round(rect.height)),
+    dpr: rect.dpr > 0 ? rect.dpr : 1,
+  }
+}
+
+function sameViewportRect(a: BrowserViewportRect | null, b: BrowserViewportRect | null): boolean {
+  if (!a || !b) return false
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.dpr === b.dpr
+}
+
 export interface BrowserHostHooks {
   onOpenWorkspaceTab?: () => void
   onOpenSettings?: () => void
@@ -67,6 +82,9 @@ export class BrowserStore {
   private listeners: Unsubscribe[] = []
   private started = false
   private lastVisibilitySent: boolean | null = null
+  private lastSyncedBounds: BrowserViewportRect | null = null
+  private pendingBounds: BrowserViewportRect | null = null
+  private boundsSyncPromise: Promise<void> | null = null
   private viewportMountSeq = 0
   private viewportTokens = new Set<number>()
   private viewportMountCount = $state(0)
@@ -95,6 +113,7 @@ export class BrowserStore {
 
   overlayCount = $state(0)
   lastBounds = $state.raw<BrowserViewportRect | null>(null)
+  boundsSyncTick = $state(0)
 
   constructor(api: BrowserBridge = browserApi, hostHooks: BrowserHostHooks = {}) {
     this.api = api
@@ -422,6 +441,9 @@ export class BrowserStore {
         this.activeTabId = tab.id
       }
       await this.syncViewportVisibility()
+      if (options.activate !== false && this.lastBounds && this.installed && this.viewportMounted) {
+        await this.syncBounds(this.lastBounds, { force: true })
+      }
       return tab
     } catch (cause) {
       this.error = errorMessage(cause)
@@ -458,6 +480,10 @@ export class BrowserStore {
         await this.runFind(this.findQuery, { forward: true, findNext: false })
       }
       await this.syncViewportVisibility()
+      if (this.lastBounds && this.installed && this.viewportMounted) {
+        await this.syncBounds(this.lastBounds, { force: true })
+      }
+      this.requestBoundsSync()
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -568,6 +594,7 @@ export class BrowserStore {
     if (tab) this.upsertTab({ ...tab, viewportPreset: preset })
     try {
       await this.api.setViewport(tabId, preset)
+      this.requestBoundsSync()
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -804,6 +831,10 @@ export class BrowserStore {
     })
   }
 
+  requestBoundsSync(): void {
+    this.boundsSyncTick += 1
+  }
+
   /**
    * Registers an active `BrowserViewport` mount and returns an idempotent
    * detach disposer tied to its unique mount token so an outgoing viewport
@@ -815,11 +846,10 @@ export class BrowserStore {
       this.viewportTokens.add(token)
       this.viewportMountCount = this.viewportTokens.size
       if (rect) {
-        this.lastBounds = rect
+        const normalized = normalizeViewportRect(rect)
+        this.lastBounds = normalized
         if (this.installed) {
-          void Promise.resolve(this.api.syncBounds(rect)).catch(() => {
-            // Ignore transient mount race.
-          })
+          void this.syncBounds(normalized, { force: true })
         }
       }
       void this.syncViewportVisibility()
@@ -835,31 +865,48 @@ export class BrowserStore {
     })
   }
 
-  async syncBounds(rect: BrowserViewportRect): Promise<void> {
-    const normalized: BrowserViewportRect = {
-      x: Math.round(rect.x),
-      y: Math.round(rect.y),
-      width: Math.max(0, Math.round(rect.width)),
-      height: Math.max(0, Math.round(rect.height)),
-      dpr: rect.dpr > 0 ? rect.dpr : 1,
-    }
-    const prev = this.lastBounds
+  async syncBounds(rect: BrowserViewportRect, options: { force?: boolean } = {}): Promise<void> {
+    const normalized = normalizeViewportRect(rect)
+    const force = Boolean(options.force)
     if (
-      prev &&
-      prev.x === normalized.x &&
-      prev.y === normalized.y &&
-      prev.width === normalized.width &&
-      prev.height === normalized.height &&
-      prev.dpr === normalized.dpr
+      !force &&
+      sameViewportRect(this.lastBounds, normalized) &&
+      sameViewportRect(this.lastSyncedBounds, normalized) &&
+      !this.pendingBounds
     ) {
       return
     }
     this.lastBounds = normalized
     if (!this.installed || !this.viewportMounted) return
+    this.pendingBounds = normalized
+    if (!this.boundsSyncPromise) {
+      this.boundsSyncPromise = this.drainBoundsSync()
+    }
+    await this.boundsSyncPromise
+  }
+
+  private async drainBoundsSync(): Promise<void> {
     try {
-      await this.api.syncBounds(normalized)
-    } catch {
-      // Bounds will re-sync on the next ResizeObserver tick.
+      while (this.pendingBounds) {
+        if (!this.installed || !this.viewportMounted) {
+          this.pendingBounds = null
+          return
+        }
+        const next = this.pendingBounds
+        this.pendingBounds = null
+        try {
+          await this.api.syncBounds(next)
+          this.lastSyncedBounds = next
+        } catch {
+          // Clear synced cache so the next resize or retry re-applies cleanly.
+          this.lastSyncedBounds = null
+        }
+      }
+    } finally {
+      this.boundsSyncPromise = null
+      if (this.pendingBounds && this.installed && this.viewportMounted) {
+        this.boundsSyncPromise = this.drainBoundsSync()
+      }
     }
   }
 
@@ -870,7 +917,7 @@ export class BrowserStore {
     try {
       await this.api.setViewportVisible(want)
       if (want && this.lastBounds && this.installed) {
-        await this.api.syncBounds(this.lastBounds)
+        await this.syncBounds(this.lastBounds, { force: true })
       }
     } catch {
       // Reset cache so the next state change retries.
@@ -983,6 +1030,8 @@ export class BrowserStore {
     this.error = ''
     this.verifyMessage = ''
     this.lastBounds = null
+    this.lastSyncedBounds = null
+    this.pendingBounds = null
     this.lastVisibilitySent = null
     try {
       await this.api.setViewportVisible(false)

@@ -19,6 +19,7 @@ type mockBackend struct {
 	shutdownCnt  int
 	closedTabs   []string
 	visibleCalls map[string]bool
+	boundsCalls  map[string]ViewportRect
 	endpoints    map[string]string
 	tabs         map[string]TabState
 	lastEval     string
@@ -28,6 +29,7 @@ type mockBackend struct {
 func newMockBackend() *mockBackend {
 	return &mockBackend{
 		visibleCalls: make(map[string]bool),
+		boundsCalls:  make(map[string]ViewportRect),
 		endpoints:    make(map[string]string),
 		tabs:         make(map[string]TabState),
 	}
@@ -56,10 +58,14 @@ func (b *mockBackend) OpenTab(_ context.Context, req OpenTabRequest) (TabState, 
 		ProfileID: req.ProfileID,
 		URL:       req.URL,
 		Status:    NavStatusLoaded,
+		Bounds:    req.Bounds,
 		Visible:   req.Visible,
 	}
 	b.tabs[req.TabID] = st
 	b.visibleCalls[req.TabID] = req.Visible
+	if req.Bounds != nil {
+		b.boundsCalls[req.TabID] = *req.Bounds
+	}
 	return st, nil
 }
 
@@ -88,7 +94,12 @@ func (b *mockBackend) SetZoom(_ context.Context, _ string, _ float64) error     
 func (b *mockBackend) SetMuted(_ context.Context, _ string, _ bool) error              { return nil }
 func (b *mockBackend) SetAppearance(_ context.Context, _ string, _ Appearance) error   { return nil }
 func (b *mockBackend) SetViewport(_ context.Context, _ string, _ ViewportSetting) error { return nil }
-func (b *mockBackend) SetBounds(_ context.Context, _ string, _ ViewportRect) error     { return nil }
+func (b *mockBackend) SetBounds(_ context.Context, tabID string, rect ViewportRect) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.boundsCalls[tabID] = rect
+	return nil
+}
 
 func (b *mockBackend) SetVisible(_ context.Context, tabID string, visible bool) error {
 	b.mu.Lock()
@@ -639,5 +650,62 @@ func TestManagerOpenTabConcurrentDisableClosesBackendTab(t *testing.T) {
 	be.mu.Unlock()
 	if closedCount != 1 || remainingBackendTabs != 0 {
 		t.Fatalf("expected orphaned backend tab closed immediately, closed=%d remaining=%d", closedCount, remainingBackendTabs)
+	}
+}
+
+func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{
+		AppDataDir: t.TempDir(),
+		Backend:    be,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	initial := ViewportRect{X: 120, Y: 70, Width: 420, Height: 780, DeviceScaleFactor: 2}
+	tab1, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.com/1", Bounds: &initial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Second tab opened without explicit bounds inherits lastBounds.
+	tab2, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.com/2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab2.Bounds == nil || tab2.Bounds.Width != 420 || tab2.Bounds.Height != 780 {
+		t.Fatalf("expected tab2 to inherit lastBounds 420x780, got %+v", tab2.Bounds)
+	}
+
+	// Resizing tab2 updates manager lastBounds; activating tab1 applies it to tab1.
+	resized := ViewportRect{X: 80, Y: 70, Width: 640, Height: 900, DeviceScaleFactor: 2}
+	if err := mgr.SetBounds(ctx, tab2.ID, resized); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SetActiveTab(ctx, tab1.ID); err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	gotTab1Bounds := be.boundsCalls[tab1.ID]
+	be.mu.Unlock()
+	if gotTab1Bounds.Width != 640 || gotTab1Bounds.Height != 900 {
+		t.Fatalf("expected SetActiveTab to apply 640x900 to tab1, got %+v", gotTab1Bounds)
+	}
+
+	// Resizing tab1 then closing it applies latest bounds to promoted tab2.
+	wider := ViewportRect{X: 40, Y: 70, Width: 800, Height: 920, DeviceScaleFactor: 2}
+	if err := mgr.SetBounds(ctx, tab1.ID, wider); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.CloseTab(ctx, tab1.ID); err != nil {
+		t.Fatal(err)
+	}
+	be.mu.Lock()
+	gotTab2Bounds := be.boundsCalls[tab2.ID]
+	be.mu.Unlock()
+	if gotTab2Bounds.Width != 800 || gotTab2Bounds.Height != 920 {
+		t.Fatalf("expected CloseTab promotion to apply 800x920 to tab2, got %+v", gotTab2Bounds)
 	}
 }

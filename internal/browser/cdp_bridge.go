@@ -142,7 +142,12 @@ func (b *CDPBridge) getOrConnect(ctx context.Context, endpoint, tabID string) (*
 		return nil, mapCDPError(err)
 	}
 	client := cdp.NewClient(transport)
-	sess := cdp.NewPageSession(client, "", cdp.WithRefNamespace(refNamespaceForTab(tabID)))
+	sess := cdp.NewPageSession(
+		client,
+		"",
+		cdp.WithRefNamespace(refNamespaceForTab(tabID)),
+		cdp.WithChromiumVersion(DefaultChromiumVersion),
+	)
 	if err := sess.Init(ctx); err != nil {
 		_ = sess.Close()
 		_ = client.Close()

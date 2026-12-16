@@ -1,16 +1,34 @@
 <script lang="ts">
-  import { Globe, Layers, Plus, RotateCw, TriangleAlert } from '@lucide/svelte'
+  import { Globe, Layers, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import type { BrowserViewportRect } from '../api/browser'
+  import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
   let { store = browserStore }: { store?: BrowserStore } = $props()
 
+  const PRESET_METRICS: Partial<Record<BrowserViewportPreset, { label: string; width: number; height: number }>> = {
+    mobile: { label: 'Mobile', width: 390, height: 844 },
+    tablet: { label: 'Tablet', width: 768, height: 1024 },
+    desktop: { label: 'Desktop', width: 1280, height: 800 },
+  }
+
   let container: HTMLDivElement | undefined
+  let nativeAnchor = $state<HTMLDivElement | undefined>()
+  let rafId: number | null = null
+  let pendingForce = false
+
+  const activeTab = $derived(store.activeTab)
+  const activePreset = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? 'responsive')
+  const emulatedPreset = $derived(
+    activeTab && !activeTab.crashed && !store.overlaySuppressed && activePreset !== 'responsive'
+      ? (PRESET_METRICS[activePreset] ?? null)
+      : null,
+  )
 
   function measure(): BrowserViewportRect | null {
-    if (!container) return null
-    const rect = container.getBoundingClientRect()
+    const target = nativeAnchor ?? container
+    if (!target) return null
+    const rect = target.getBoundingClientRect()
     return {
       x: rect.left,
       y: rect.top,
@@ -20,9 +38,26 @@
     }
   }
 
-  function pushBounds() {
+  function pushBounds(force = false) {
     const rect = measure()
-    if (rect) void store.syncBounds(rect)
+    if (rect) void store.syncBounds(rect, { force })
+  }
+
+  function schedulePushBounds(force = false) {
+    pendingForce = pendingForce || force
+    if (typeof requestAnimationFrame === 'undefined') {
+      const shouldForce = pendingForce
+      pendingForce = false
+      pushBounds(shouldForce)
+      return
+    }
+    if (rafId !== null) return
+    rafId = requestAnimationFrame(() => {
+      rafId = null
+      const shouldForce = pendingForce
+      pendingForce = false
+      pushBounds(shouldForce)
+    })
   }
 
   onMount(() => {
@@ -30,26 +65,81 @@
     const detach = store.attachViewport(initial ?? undefined)
 
     const observer = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => pushBounds())
+      ? new ResizeObserver(() => schedulePushBounds(false))
       : null
-    if (observer && container) observer.observe(container)
+    if (observer && container) {
+      const targets = new Set<Element>([container])
+      if (container.parentElement) targets.add(container.parentElement)
+      const canvasWorkspace = container.closest('.canvas-workspace')
+      if (canvasWorkspace) targets.add(canvasWorkspace)
+      const workspace = container.closest('.workspace')
+      if (workspace) targets.add(workspace)
+      if (document.body) targets.add(document.body)
+      if (document.documentElement) targets.add(document.documentElement)
+      for (const el of targets) observer.observe(el)
+    }
 
-    const onWindowChange = () => pushBounds()
-    window.addEventListener('resize', onWindowChange)
-    window.addEventListener('scroll', onWindowChange, true)
+    const onWindowResize = () => schedulePushBounds(true)
+    const onWindowScroll = () => schedulePushBounds(false)
+    window.addEventListener('resize', onWindowResize)
+    window.addEventListener('scroll', onWindowScroll, true)
 
     return () => {
+      if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
       observer?.disconnect()
-      window.removeEventListener('resize', onWindowChange)
-      window.removeEventListener('scroll', onWindowChange, true)
+      window.removeEventListener('resize', onWindowResize)
+      window.removeEventListener('scroll', onWindowScroll, true)
       detach()
     }
   })
 
-  const activeTab = $derived(store.activeTab)
+  // Observe the inner native anchor directly when emulated framing toggles or resizes.
+  $effect(() => {
+    const anchor = nativeAnchor
+    if (!anchor || typeof ResizeObserver === 'undefined') return
+    const anchorObserver = new ResizeObserver(() => schedulePushBounds(false))
+    anchorObserver.observe(anchor)
+    return () => anchorObserver.disconnect()
+  })
+
+  // Re-measure after CSS layout settles whenever pane/tab/preset/find-bar state changes.
+  let prevTabId: string | null = null
+  let prevPreset: BrowserViewportPreset | null = null
+  let prevTick = 0
+  let prevVisible = false
+  $effect(() => {
+    void store.sidePaneWidth
+    void store.surfaceMode
+    void store.findOpen
+    const visible = store.viewportVisible
+    const tabId = store.activeTabId
+    const preset = activePreset
+    const tick = store.boundsSyncTick
+    void nativeAnchor
+
+    const shouldForce =
+      tabId !== prevTabId ||
+      preset !== prevPreset ||
+      tick !== prevTick ||
+      (visible && !prevVisible)
+    prevTabId = tabId
+    prevPreset = preset
+    prevTick = tick
+    prevVisible = visible
+    schedulePushBounds(shouldForce)
+  })
 </script>
 
-<div bind:this={container} class="browser-viewport" data-viewport-active={store.viewportVisible ? 'true' : 'false'}>
+<div
+  bind:this={container}
+  class="browser-viewport"
+  class:emulated={Boolean(emulatedPreset)}
+  data-viewport-active={store.viewportVisible ? 'true' : 'false'}
+  data-viewport-preset={activePreset}
+>
   {#if activeTab?.crashed}
     <div class="viewport-notice" role="alert">
       <div class="notice-card">
@@ -91,9 +181,41 @@
         </div>
       </div>
     </div>
+  {:else if emulatedPreset}
+    <div class="emulation-bar" role="status" aria-live="polite">
+      <span class="emulation-meta">
+        {#if activePreset === 'mobile'}
+          <Smartphone size={12} strokeWidth={1.75} />
+        {:else if activePreset === 'tablet'}
+          <Tablet size={12} strokeWidth={1.75} />
+        {:else}
+          <Monitor size={12} strokeWidth={1.75} />
+        {/if}
+        <span class="emulation-label">{emulatedPreset.label}</span>
+        <span class="emulation-dims">{emulatedPreset.width} × {emulatedPreset.height}</span>
+      </span>
+      <button
+        type="button"
+        class="ghost sm emulation-reset"
+        title="Switch back to Responsive viewport"
+        onclick={() => void store.setViewport('responsive')}
+      >
+        <Maximize2 size={12} strokeWidth={1.75} />Responsive
+      </button>
+    </div>
+    <div class="emulation-stage">
+      <div
+        class="device-frame"
+        style:--preset-width={`${emulatedPreset.width}px`}
+        style:--preset-height={`${emulatedPreset.height}px`}
+      >
+        <!-- Native Chromium subview is positioned over this inner anchor via syncBounds. -->
+        <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true"></div>
+      </div>
+    </div>
   {:else}
     <!-- Native Chromium subview is positioned over this anchor container via syncBounds. -->
-    <div class="native-placeholder" aria-hidden="true"></div>
+    <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true"></div>
   {/if}
 </div>
 
@@ -105,6 +227,70 @@
     min-inline-size: 0;
     display: flex;
     background: var(--paper);
+    overflow: hidden;
+  }
+  .browser-viewport.emulated {
+    flex-direction: column;
+    background: var(--frame);
+  }
+
+  .emulation-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-block-size: 28px;
+    padding: 2px 8px;
+    background: var(--chrome);
+    border-block-end: 1px solid var(--line);
+    color: var(--muted);
+    font-size: var(--fs-11);
+  }
+  .emulation-meta {
+    min-inline-size: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .emulation-label {
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .emulation-dims {
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .emulation-reset {
+    flex: none;
+    min-block-size: 22px;
+    padding: 0 7px;
+    font-size: var(--fs-11);
+  }
+
+  .emulation-stage {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    min-inline-size: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    overflow: hidden;
+  }
+
+  .device-frame {
+    inline-size: min(calc(var(--preset-width) + 2px), 100%);
+    block-size: min(calc(var(--preset-height) + 2px), 100%);
+    min-inline-size: 0;
+    min-block-size: 0;
+    display: flex;
+    background: var(--paper);
+    border: 1px solid var(--bezel);
+    box-shadow: var(--paper-shadow);
     overflow: hidden;
   }
 

@@ -315,13 +315,7 @@ func (s *BrowserService) OpenTab(ctx context.Context, options BrowserOpenTabOpti
 		return BrowserTab{}, err
 	}
 
-	s.mu.RLock()
-	var bounds *browser.ViewportRect
-	if s.lastBounds != nil {
-		b := *s.lastBounds
-		bounds = &b
-	}
-	s.mu.RUnlock()
+	bounds := s.currentBounds()
 
 	targetURL := strings.TrimSpace(options.URL)
 	if targetURL != "" {
@@ -360,6 +354,11 @@ func (s *BrowserService) CloseTab(ctx context.Context, tabID string) error {
 	s.mu.Lock()
 	delete(s.agentOwned, tabID)
 	s.mu.Unlock()
+	if nextActive := mgr.ActiveTabID(); nextActive != "" {
+		if bounds := s.currentBounds(); bounds != nil {
+			_ = mgr.SetBounds(ctx, nextActive, *bounds)
+		}
+	}
 	return nil
 }
 
@@ -372,8 +371,15 @@ func (s *BrowserService) ActivateTab(ctx context.Context, tabID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = mgr.SetActiveTab(ctx, tabID)
-	return err
+	if _, err := mgr.SetActiveTab(ctx, tabID); err != nil {
+		return err
+	}
+	if bounds := s.currentBounds(); bounds != nil {
+		if err := mgr.SetBounds(ctx, tabID, *bounds); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Navigate resolves address-bar input (URL or search query) and navigates tabID.
@@ -574,6 +580,13 @@ func (s *BrowserService) SetViewportVisible(ctx context.Context, visible bool) e
 	activeID := mgr.ActiveTabID()
 	if activeID == "" {
 		return nil
+	}
+	if visible {
+		if bounds := s.currentBounds(); bounds != nil {
+			if err := mgr.SetBounds(ctx, activeID, *bounds); err != nil {
+				return err
+			}
+		}
 	}
 	return mgr.SetVisible(ctx, activeID, visible)
 }
@@ -943,6 +956,16 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 		AIAccessEnabled:       st.AllowAIAccess,
 		DefaultProfileID:      st.DefaultProfileID,
 	}
+}
+
+func (s *BrowserService) currentBounds() *browser.ViewportRect {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.lastBounds == nil {
+		return nil
+	}
+	b := *s.lastBounds
+	return &b
 }
 
 func (s *BrowserService) recordAgentOwner(tabID, agentID string) {

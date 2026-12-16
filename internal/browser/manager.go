@@ -63,6 +63,7 @@ type Manager struct {
 	tabs          map[string]*TabState
 	tabOrder      []string
 	activeTabID   string
+	lastBounds    *ViewportRect
 }
 
 // NewManager creates a Manager and wires its Installer, ProfileStore, URLPolicy,
@@ -415,6 +416,11 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	tabID := "tab-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	visible := !opts.Background
 
+	effectiveBounds := opts.Bounds
+	if effectiveBounds == nil {
+		effectiveBounds = m.currentLastBounds()
+	}
+
 	req := OpenTabRequest{
 		TabID:      tabID,
 		ProfileID:  prof.ID,
@@ -424,7 +430,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Zoom:       settings.DefaultZoom,
 		Appearance: settings.DefaultAppearance,
 		Viewport:   settings.DefaultViewport,
-		Bounds:     opts.Bounds,
+		Bounds:     effectiveBounds,
 		Visible:    visible,
 	}
 
@@ -462,8 +468,8 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if opts.Bounds != nil {
-		b := *opts.Bounds
+	if effectiveBounds != nil {
+		b := *effectiveBounds
 		tab.Bounds = &b
 	}
 
@@ -492,6 +498,10 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		m.activeTabID = tabID
 		tab.Active = true
 		tab.Visible = true
+	}
+	if opts.Bounds != nil {
+		b := *opts.Bounds
+		m.lastBounds = &b
 	}
 	m.tabs[tabID] = tab
 	m.tabOrder = append(m.tabOrder, tabID)
@@ -525,6 +535,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == tabID })
 
 	var nextActiveID string
+	var nextBounds *ViewportRect
 	if m.activeTabID == tabID {
 		m.activeTabID = ""
 		if len(m.tabOrder) > 0 {
@@ -533,6 +544,12 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 			if next, ok := m.tabs[nextActiveID]; ok {
 				next.Active = true
 				next.Visible = true
+				if m.lastBounds != nil {
+					b := *m.lastBounds
+					next.Bounds = &b
+					nb := b
+					nextBounds = &nb
+				}
 			}
 		}
 	}
@@ -549,6 +566,9 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 			return err
 		}
 		if nextActiveID != "" {
+			if nextBounds != nil {
+				_ = m.backend.SetBounds(ctx, nextActiveID, *nextBounds)
+			}
 			_ = m.backend.SetVisible(ctx, nextActiveID, true)
 		}
 	}
@@ -583,6 +603,13 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	m.activeTabID = tabID
 	tab.Active = true
 	tab.Visible = true
+	var boundsToApply *ViewportRect
+	if m.lastBounds != nil {
+		b := *m.lastBounds
+		tab.Bounds = &b
+		bc := b
+		boundsToApply = &bc
+	}
 	tab.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	result := m.copyTabLocked(tab)
 	backendReady := m.backendReady
@@ -591,6 +618,11 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	if backendReady && m.backend != nil {
 		if prevID != "" && prevID != tabID {
 			_ = m.backend.SetVisible(ctx, prevID, false)
+		}
+		if boundsToApply != nil {
+			if err := m.backend.SetBounds(ctx, tabID, *boundsToApply); err != nil {
+				return TabState{}, err
+			}
 		}
 		if err := m.backend.SetVisible(ctx, tabID, true); err != nil {
 			return TabState{}, err
@@ -834,8 +866,15 @@ func (m *Manager) SetBounds(ctx context.Context, tabID string, bounds ViewportRe
 	if err := m.backend.SetBounds(ctx, tabID, bounds); err != nil {
 		return err
 	}
+	m.mu.Lock()
 	b := bounds
-	m.mutateTab(tabID, func(t *TabState) { t.Bounds = &b })
+	m.lastBounds = &b
+	if tab, ok := m.tabs[tabID]; ok {
+		tb := bounds
+		tab.Bounds = &tb
+		tab.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	m.mu.Unlock()
 	return nil
 }
 
@@ -1283,6 +1322,7 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		delete(m.tabs, ev.TabID)
 		m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == ev.TabID })
 		var nextActiveID string
+		var nextBounds *ViewportRect
 		if m.activeTabID == ev.TabID {
 			m.activeTabID = ""
 			if len(m.tabOrder) > 0 {
@@ -1291,6 +1331,12 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 				if next, exists := m.tabs[nextActiveID]; exists {
 					next.Active = true
 					next.Visible = true
+					if m.lastBounds != nil {
+						b := *m.lastBounds
+						next.Bounds = &b
+						nb := b
+						nextBounds = &nb
+					}
 				}
 			}
 		}
@@ -1303,6 +1349,9 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 			_ = cdp.CloseTab(ev.TabID)
 		}
 		if nextActiveID != "" && backendReady && m.backend != nil {
+			if nextBounds != nil {
+				_ = m.backend.SetBounds(context.Background(), nextActiveID, *nextBounds)
+			}
 			_ = m.backend.SetVisible(context.Background(), nextActiveID, true)
 		}
 		m.emitChanged(ChangedEvent{
@@ -1410,6 +1459,16 @@ func (m *Manager) isBackendReady() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.backendReady
+}
+
+func (m *Manager) currentLastBounds() *ViewportRect {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.lastBounds == nil {
+		return nil
+	}
+	b := *m.lastBounds
+	return &b
 }
 
 func (m *Manager) mutateTab(tabID string, fn func(*TabState)) TabState {

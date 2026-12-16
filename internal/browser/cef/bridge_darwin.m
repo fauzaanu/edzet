@@ -302,6 +302,7 @@ static NSRect edzet_compute_view_frame(NSView *parent, double x, double y, doubl
 }
 
 static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
+                                              cef_browser_t *browser,
                                               double x,
                                               double y,
                                               double width,
@@ -315,9 +316,77 @@ static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
         return;
     }
     NSView *parent = [view superview];
+    NSRect targetFrame = edzet_compute_view_frame(parent, x, y, width, height);
+    [view setAutoresizesSubviews:YES];
     [view setAutoresizingMask:NSViewNotSizable];
-    [view setFrame:edzet_compute_view_frame(parent, x, y, width, height)];
+    [view setFrame:targetFrame];
+
+    // Ensure full-bleed Chromium subviews (e.g. WebContentsViewCocoa) track
+    // CefBrowserHostView's exact bounds even across hidden/zero-size transitions.
+    NSRect contentBounds = [view bounds];
+    if (contentBounds.size.width > 0 && contentBounds.size.height > 0) {
+        NSAutoresizingMaskOptions fullBleed = NSViewWidthSizable | NSViewHeightSizable;
+        for (NSView *subview in [view subviews]) {
+            if (([subview autoresizingMask] & fullBleed) == fullBleed &&
+                !NSEqualRects([subview frame], contentBounds)) {
+                [subview setFrame:contentBounds];
+            }
+        }
+    }
+
     [view setHidden:(visible == 0 ? YES : NO)];
+    [view setNeedsLayout:YES];
+    [view layoutSubtreeIfNeeded];
+    [view setNeedsDisplay:YES];
+
+    if (browser != NULL && browser->get_host != NULL) {
+        cef_browser_host_t *host = browser->get_host(browser);
+        if (host != NULL) {
+            if (host->notify_move_or_resize_started != NULL) {
+                host->notify_move_or_resize_started(host);
+            }
+            if (host->notify_screen_info_changed != NULL) {
+                host->notify_screen_info_changed(host);
+            }
+            edzet_release_cef_obj(host);
+        }
+    }
+    edzet_cef_schedule_message_pump_work(0);
+}
+
+static void edzet_sync_tab_geometry_on_main(NSString *tabID) {
+    if (tabID == nil) {
+        return;
+    }
+    uintptr_t vh = 0;
+    cef_browser_t *br = NULL;
+    double x = 0, y = 0, w = 0, ht = 0;
+    int vis = 0;
+    int closing = 0;
+
+    pthread_mutex_lock(&g_bridge_lock);
+    edzet_tab_slot_t *slot = edzet_find_tab_locked([tabID UTF8String]);
+    if (slot != NULL) {
+        closing = slot->closing;
+        vh = slot->view_handle;
+        x = slot->x;
+        y = slot->y;
+        w = slot->width;
+        ht = slot->height;
+        vis = slot->visible;
+        if (!closing && slot->browser != NULL) {
+            br = slot->browser;
+            br->base.add_ref(&br->base);
+        }
+    }
+    pthread_mutex_unlock(&g_bridge_lock);
+
+    if (!closing && vh != 0) {
+        edzet_apply_view_geometry_on_main(vh, br, x, y, w, ht, vis);
+    }
+    if (br != NULL) {
+        edzet_release_cef_obj(br);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +640,7 @@ static void CEF_CALLBACK edzet_lsh_on_after_created(
 
     atomic_fetch_add(&g_live_tab_count, 1);
     if (view_handle != 0) {
-        edzet_apply_view_geometry_on_main(view_handle, x, y, w, ht, visible);
+        edzet_apply_view_geometry_on_main(view_handle, browser, x, y, w, ht, visible);
     }
     edzetGoOnAfterCreated(h->tab_id, browser_id, view_handle);
 }
@@ -1800,7 +1869,6 @@ int edzet_cef_bridge_set_bounds(const char *tab_id,
     if (height < 0) height = 0;
 
     uintptr_t vh = 0;
-    int vis = 0;
     pthread_mutex_lock(&g_bridge_lock);
     edzet_tab_slot_t *slot = edzet_find_tab_locked(tab_id);
     if (slot != NULL) {
@@ -1809,14 +1877,15 @@ int edzet_cef_bridge_set_bounds(const char *tab_id,
         slot->width = width;
         slot->height = height;
         vh = slot->view_handle;
-        vis = slot->visible;
     }
     pthread_mutex_unlock(&g_bridge_lock);
 
     if (vh != 0) {
+        NSString *tabCopy = [NSString stringWithUTF8String:tab_id];
         edzet_bridge_main_async(^{
-            edzet_apply_view_geometry_on_main(vh, x, y, width, height, vis);
+            edzet_sync_tab_geometry_on_main(tabCopy);
         });
+        edzet_cef_schedule_message_pump_work(0);
     }
     return 0;
 }
@@ -1826,24 +1895,21 @@ int edzet_cef_bridge_set_visible(const char *tab_id, int visible) {
         return 0;
     }
     uintptr_t vh = 0;
-    double x = 0, y = 0, w = 0, ht = 0;
     int vis = visible ? 1 : 0;
     pthread_mutex_lock(&g_bridge_lock);
     edzet_tab_slot_t *slot = edzet_find_tab_locked(tab_id);
     if (slot != NULL) {
         slot->visible = vis;
         vh = slot->view_handle;
-        x = slot->x;
-        y = slot->y;
-        w = slot->width;
-        ht = slot->height;
     }
     pthread_mutex_unlock(&g_bridge_lock);
 
     if (vh != 0) {
+        NSString *tabCopy = [NSString stringWithUTF8String:tab_id];
         edzet_bridge_main_async(^{
-            edzet_apply_view_geometry_on_main(vh, x, y, w, ht, vis);
+            edzet_sync_tab_geometry_on_main(tabCopy);
         });
+        edzet_cef_schedule_message_pump_work(0);
     }
     return 0;
 }

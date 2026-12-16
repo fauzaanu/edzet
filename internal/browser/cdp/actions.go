@@ -17,9 +17,10 @@ const (
 	// MaxEvaluateReturnBytes is the strict serialized JSON size cap (64 KB) for Evaluate results.
 	MaxEvaluateReturnBytes = 64 * 1024
 
-	defaultWaitTimeout      = 10 * time.Second
-	defaultWaitPollInterval = 100 * time.Millisecond
-	dragInterpolationSteps  = 5
+	defaultWaitTimeout           = 10 * time.Second
+	defaultWaitPollInterval      = 100 * time.Millisecond
+	dragInterpolationSteps       = 5
+	defaultMobileChromiumVersion = "156.0.8078.149"
 )
 
 var (
@@ -1232,6 +1233,9 @@ func (s *PageSession) Resize(ctx context.Context, req ResizeRequest) error {
 		if err := s.client.Call(ctx, s.sessionID, "Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
 			return fmt.Errorf("cdp: Emulation.clearDeviceMetricsOverride: %w", err)
 		}
+		if err := s.applyMobileEmulation(ctx, false); err != nil {
+			return err
+		}
 		return nil
 
 	case "freeform":
@@ -1287,10 +1291,20 @@ func (s *PageSession) applyDeviceMetrics(ctx context.Context, width, height int,
 	params := map[string]any{
 		"width":             width,
 		"height":            height,
+		"screenWidth":       width,
+		"screenHeight":      height,
 		"deviceScaleFactor": scale,
 		"mobile":            mobile,
 	}
-	switch strings.ToLower(strings.TrimSpace(orientation)) {
+	normOrientation := strings.ToLower(strings.TrimSpace(orientation))
+	if normOrientation == "" && mobile {
+		if width > height {
+			normOrientation = "landscape"
+		} else {
+			normOrientation = "portrait"
+		}
+	}
+	switch normOrientation {
 	case "landscape":
 		params["screenOrientation"] = map[string]any{
 			"type":  "landscapePrimary",
@@ -1305,7 +1319,72 @@ func (s *PageSession) applyDeviceMetrics(ctx context.Context, width, height int,
 	if err := s.client.Call(ctx, s.sessionID, "Emulation.setDeviceMetricsOverride", params, nil); err != nil {
 		return fmt.Errorf("cdp: Emulation.setDeviceMetricsOverride: %w", err)
 	}
+	if err := s.applyMobileEmulation(ctx, mobile); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *PageSession) applyMobileEmulation(ctx context.Context, mobile bool) error {
+	if mobile {
+		if err := s.client.Call(ctx, s.sessionID, "Emulation.setTouchEmulationEnabled", map[string]any{
+			"enabled":        true,
+			"maxTouchPoints": 5,
+		}, nil); err != nil {
+			return fmt.Errorf("cdp: Emulation.setTouchEmulationEnabled: %w", err)
+		}
+		ua, major, full := buildMobileUserAgent(s.chromiumVersion)
+		if err := s.client.Call(ctx, s.sessionID, "Emulation.setUserAgentOverride", map[string]any{
+			"userAgent": ua,
+			"platform":  "Android",
+			"userAgentMetadata": map[string]any{
+				"brands": []map[string]any{
+					{"brand": "Chromium", "version": major},
+					{"brand": "Not:A-Brand", "version": "24"},
+					{"brand": "Google Chrome", "version": major},
+				},
+				"fullVersion":     full,
+				"platform":        "Android",
+				"platformVersion": "14.0.0",
+				"architecture":    "",
+				"model":           "Pixel 8",
+				"mobile":          true,
+			},
+		}, nil); err != nil {
+			return fmt.Errorf("cdp: Emulation.setUserAgentOverride: %w", err)
+		}
+		return nil
+	}
+
+	if err := s.client.Call(ctx, s.sessionID, "Emulation.setTouchEmulationEnabled", map[string]any{
+		"enabled": false,
+	}, nil); err != nil {
+		return fmt.Errorf("cdp: Emulation.setTouchEmulationEnabled: %w", err)
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Emulation.setUserAgentOverride", map[string]any{
+		"userAgent": "",
+	}, nil); err != nil {
+		return fmt.Errorf("cdp: Emulation.setUserAgentOverride: %w", err)
+	}
+	return nil
+}
+
+func buildMobileUserAgent(chromiumVersion string) (ua, major, full string) {
+	full = strings.TrimSpace(chromiumVersion)
+	if full == "" {
+		full = defaultMobileChromiumVersion
+	}
+	major = full
+	if dot := strings.IndexByte(full, '.'); dot > 0 {
+		major = full[:dot]
+	} else {
+		full = major + ".0.0.0"
+	}
+	ua = fmt.Sprintf(
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Mobile Safari/537.36",
+		major,
+	)
+	return ua, major, full
 }
 
 // SetAppearance emulates prefers-color-scheme ("light", "dark") or clears the override ("system").

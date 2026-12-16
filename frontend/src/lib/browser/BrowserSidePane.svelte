@@ -19,6 +19,7 @@
     onclose?: () => void
   } = $props()
 
+  let paneEl: HTMLElement | undefined
   let toolbar = $state<{ focusAddressBar?: () => void }>()
   let dragging = $state(false)
   let dragStartX = 0
@@ -37,7 +38,8 @@
     if (event.button !== 0) return
     dragging = true
     dragStartX = event.clientX
-    dragStartWidth = store.sidePaneWidth
+    const measuredWidth = paneEl ? Math.round(paneEl.getBoundingClientRect().width) : 0
+    dragStartWidth = measuredWidth > 0 ? measuredWidth : store.sidePaneWidth
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     event.preventDefault()
   }
@@ -55,15 +57,18 @@
     if (el.hasPointerCapture?.(event.pointerId)) {
       el.releasePointerCapture(event.pointerId)
     }
+    store.requestBoundsSync()
   }
 
   function resizeByKey(event: KeyboardEvent) {
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
       store.setSidePaneWidth(store.sidePaneWidth + 24)
+      store.requestBoundsSync()
     } else if (event.key === 'ArrowRight') {
       event.preventDefault()
       store.setSidePaneWidth(store.sidePaneWidth - 24)
+      store.requestBoundsSync()
     }
   }
 
@@ -87,6 +92,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
+  bind:this={paneEl}
   class="browser-side-pane"
   class:dragging
   style:--browser-pane-width={`${store.sidePaneWidth}px`}

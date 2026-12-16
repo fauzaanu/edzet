@@ -743,3 +743,104 @@ test('bundled browser plugin manifest and module register tab, settings tab, and
   pluginModule.deactivate()
   assert.equal(registered.disposed, 6)
 })
+
+test('syncBounds serializes in-flight calls, coalesces intermediate drag widths, retries after error, and re-syncs on activateTab', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { viewportPreset: 'responsive' }), makeTab('t2', { viewportPreset: 'responsive' })],
+    activeTabId: 't1',
+  })
+
+  const sentRects = []
+  const pendingResolvers = []
+  let failNext = false
+  bridge.syncBounds = rect => {
+    bridge.calls.push(['syncBounds', rect])
+    sentRects.push(rect)
+    if (failNext) {
+      failNext = false
+      return Promise.reject(new Error('transient ipc failure'))
+    }
+    return new Promise(resolve => {
+      pendingResolvers.push(resolve)
+    })
+  }
+
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('side-pane')
+  const detach = store.attachViewport()
+  await Promise.resolve()
+  sentRects.length = 0
+  pendingResolvers.length = 0
+
+  // Rapid drag events while first syncBounds is still in-flight.
+  const p1 = store.syncBounds({ x: 400, y: 80, width: 390, height: 912, dpr: 2 })
+  const p2 = store.syncBounds({ x: 350, y: 80, width: 450, height: 912, dpr: 2 })
+  const p3 = store.syncBounds({ x: 300, y: 80, width: 520, height: 912, dpr: 2 })
+  const p4 = store.syncBounds({ x: 250, y: 80, width: 602, height: 912, dpr: 2 })
+
+  // Only the first request should be in-flight while intermediate rects wait/coalesce.
+  assert.equal(sentRects.length, 1)
+  assert.equal(sentRects[0].width, 390)
+
+  // Resolve the first IPC call -> coalesced latest width (602) fires next; 450 & 520 were skipped.
+  pendingResolvers.shift()()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(sentRects.length, 2)
+  assert.equal(sentRects[1].width, 602)
+
+  pendingResolvers.shift()()
+  await Promise.all([p1, p2, p3, p4])
+  assert.deepEqual(sentRects.map(r => r.width), [390, 602])
+  assert.equal(store.lastBounds?.width, 602)
+
+  // Transient error clears synced cache so retrying the exact same rect succeeds.
+  failNext = true
+  await store.syncBounds({ x: 200, y: 80, width: 700, height: 912, dpr: 2 })
+  const retryPromise = store.syncBounds({ x: 200, y: 80, width: 700, height: 912, dpr: 2 })
+  assert.equal(sentRects.at(-1)?.width, 700)
+  assert.equal(pendingResolvers.length, 1)
+  pendingResolvers.shift()()
+  await retryPromise
+
+  // Switching tabs re-syncs latest bounds even when viewport visibility was already true.
+  const countBeforeSwitch = sentRects.length
+  const activatePromise = store.activateTab('t2')
+  // Wait microtasks for activateTab + syncViewportVisibility before resolving syncBounds.
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+  assert.equal(sentRects.length, countBeforeSwitch + 1)
+  assert.equal(sentRects.at(-1)?.width, 700)
+  pendingResolvers.shift()()
+  await activatePromise
+
+  detach()
+})
+
+test('BrowserViewport SSR renders centered device frame for emulated presets and fills cleanly for responsive', async () => {
+  const responsiveBridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { viewportPreset: 'responsive' })],
+    activeTabId: 't1',
+  })
+  const responsiveStore = new BrowserStore(responsiveBridge)
+  await responsiveStore.hydrate()
+  const responsiveHtml = render(BrowserSidePane, { props: { store: responsiveStore } }).body
+  assert.ok(responsiveHtml.includes('data-viewport-preset="responsive"'))
+  assert.ok(!responsiveHtml.includes('emulation-bar'))
+
+  const mobileBridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { viewportPreset: 'mobile' })],
+    activeTabId: 't1',
+  })
+  const mobileStore = new BrowserStore(mobileBridge)
+  await mobileStore.hydrate()
+  const mobileHtml = render(BrowserSidePane, { props: { store: mobileStore } }).body
+  assert.ok(mobileHtml.includes('data-viewport-preset="mobile"'))
+  assert.ok(mobileHtml.includes('emulation-bar'))
+  assert.ok(mobileHtml.includes('390 × 844'))
+  assert.ok(mobileHtml.includes('Responsive'))
+  assert.ok(!/[▸▼▶▾]/.test(mobileHtml))
+})
