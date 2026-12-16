@@ -172,6 +172,30 @@ function normalizeUrlForCompare(raw?: string | null): string {
   }
 }
 
+function urlOrigin(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    return parsed.origin.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+interface CachedNodeFavicon {
+  origin: string
+  faviconUrl: string
+}
+
+interface TabNavMeta {
+  url: string
+  origin: string
+  faviconUrl: string
+  staleFaviconUrl: string
+}
+
 export interface BrowserHostHooks {
   onOpenWorkspaceTab?: () => void
   onOpenSettings?: () => void
@@ -200,8 +224,9 @@ export class BrowserStore {
   private savePromise: Promise<void> | null = null
   private trailMutationSeq = 0
   private tabToNode = new Map<string, string>()
+  private tabNavState = new Map<string, TabNavMeta>()
   private ignoredPreexistingTabs = new Set<string>()
-  private programmaticNav: { fileId: string; tabId: string; url: string; nodeId: string } | null = null
+  private programmaticNav: { fileId: string; tabId: string; fromUrl: string; url: string; nodeId: string } | null = null
   private pendingFocusAnnotationId: string | null = null
   private activeFileLoadSeq = 0
 
@@ -227,7 +252,7 @@ export class BrowserStore {
   workspaceTrailOpen = $state(true)
   sidePaneTrailOpen = $state(false)
   collapsedTrailNodeIds = $state.raw<ReadonlySet<string>>(new Set())
-  private nodeFavicons = $state.raw<Record<string, string>>({})
+  private nodeFavicons = $state.raw<Record<string, CachedNodeFavicon>>({})
   private urlFavicons = $state.raw<Record<string, string>>({})
   activeToolbarBar = $state<BrowserToolbarBar>(null)
   viewportBackdropUrl = $state('')
@@ -368,16 +393,26 @@ export class BrowserStore {
   trailNodeFavicon(node: TrailNode): string {
     const direct = node.faviconUrl?.trim()
     if (direct) return direct
+    const cleanUrl = node.url?.trim()
+    const nodeOrigin = urlOrigin(cleanUrl)
     const fileId = this.activeFile?.id
     if (fileId) {
       const byNode = this.nodeFavicons[this.nodeFaviconKey(fileId, node.id)]
-      if (byNode) return byNode
+      if (byNode?.faviconUrl && (!nodeOrigin || byNode.origin === nodeOrigin)) {
+        return byNode.faviconUrl
+      }
     }
-    const cleanUrl = node.url?.trim()
     if (cleanUrl && !isBlankUrl(cleanUrl)) {
-      const liveTab = this.tabs.find(t => t.url === cleanUrl && t.faviconUrl?.trim())
+      const normUrl = normalizeUrlForCompare(cleanUrl)
+      const mappedTab = this.findLiveTabForNode(node.id)
+      if (mappedTab && normalizeUrlForCompare(mappedTab.url) === normUrl && mappedTab.faviconUrl?.trim()) {
+        return mappedTab.faviconUrl.trim()
+      }
+      const liveTab = this.tabs.find(
+        t => normalizeUrlForCompare(t.url) === normUrl && t.faviconUrl?.trim(),
+      )
       if (liveTab?.faviconUrl) return liveTab.faviconUrl.trim()
-      const byUrl = this.urlFavicons[cleanUrl]
+      const byUrl = this.urlFavicons[normUrl]
       if (byUrl) return byUrl
     }
     return ''
@@ -387,18 +422,66 @@ export class BrowserStore {
     return `${fileId}:${nodeId}`
   }
 
+  private deleteNodeFavicon(fileId: string, nodeId: string): void {
+    const key = this.nodeFaviconKey(fileId, nodeId)
+    if (!(key in this.nodeFavicons)) return
+    const next = { ...this.nodeFavicons }
+    delete next[key]
+    this.nodeFavicons = next
+  }
+
+  private sanitizeIncomingTab(tab: BrowserTab): BrowserTab {
+    const cleanUrl = (tab.url ?? '').trim()
+    const origin = urlOrigin(cleanUrl)
+    const rawFav = (tab.faviconUrl ?? '').trim()
+    const prev = this.tabNavState.get(tab.id)
+
+    let staleFav = prev?.staleFaviconUrl ?? ''
+    if (prev) {
+      if (prev.origin !== origin) {
+        // Cross-origin or blank navigation: ignore any carried-over favicon from the previous origin
+        // until the new origin emits a fresh favicon URL.
+        if (rawFav && (rawFav === prev.faviconUrl || rawFav === prev.staleFaviconUrl)) {
+          staleFav = rawFav
+        } else {
+          staleFav = ''
+        }
+      } else if (!rawFav || rawFav !== staleFav) {
+        staleFav = ''
+      }
+    } else {
+      staleFav = ''
+    }
+
+    const effectiveFav = rawFav && rawFav !== staleFav && Boolean(origin) ? rawFav : ''
+    this.tabNavState.set(tab.id, {
+      url: cleanUrl,
+      origin,
+      faviconUrl: effectiveFav || (prev && prev.origin === origin ? prev.faviconUrl : ''),
+      staleFaviconUrl: staleFav,
+    })
+
+    if (effectiveFav === rawFav) return tab
+    return { ...tab, faviconUrl: effectiveFav }
+  }
+
   private rememberFavicon(url?: string, faviconUrl?: string, nodeId?: string): void {
     const cleanFav = (faviconUrl ?? '').trim()
     if (!cleanFav) return
     const cleanUrl = (url ?? '').trim()
-    if (cleanUrl && !isBlankUrl(cleanUrl) && this.urlFavicons[cleanUrl] !== cleanFav) {
-      this.urlFavicons = { ...this.urlFavicons, [cleanUrl]: cleanFav }
+    const origin = urlOrigin(cleanUrl)
+    if (cleanUrl && !isBlankUrl(cleanUrl) && origin) {
+      const normUrl = normalizeUrlForCompare(cleanUrl)
+      if (this.urlFavicons[normUrl] !== cleanFav) {
+        this.urlFavicons = { ...this.urlFavicons, [normUrl]: cleanFav }
+      }
     }
     const fileId = this.activeFile?.id
-    if (fileId && nodeId) {
+    if (fileId && nodeId && origin) {
       const key = this.nodeFaviconKey(fileId, nodeId)
-      if (this.nodeFavicons[key] !== cleanFav) {
-        this.nodeFavicons = { ...this.nodeFavicons, [key]: cleanFav }
+      const prev = this.nodeFavicons[key]
+      if (!prev || prev.faviconUrl !== cleanFav || prev.origin !== origin) {
+        this.nodeFavicons = { ...this.nodeFavicons, [key]: { origin, faviconUrl: cleanFav } }
       }
     }
   }
@@ -410,11 +493,16 @@ export class BrowserStore {
         return node
       }
       const cleanUrl = node.url?.trim()
+      const nodeOrigin = urlOrigin(cleanUrl)
+      const byNode = this.nodeFavicons[this.nodeFaviconKey(fileId, node.id)]
+      const nodeCached =
+        byNode?.faviconUrl && (!nodeOrigin || byNode.origin === nodeOrigin) ? byNode.faviconUrl : ''
+      const normUrl = cleanUrl && !isBlankUrl(cleanUrl) ? normalizeUrlForCompare(cleanUrl) : ''
       const cached =
-        this.nodeFavicons[this.nodeFaviconKey(fileId, node.id)] ||
-        (cleanUrl && !isBlankUrl(cleanUrl)
-          ? this.tabs.find(t => t.url === cleanUrl && t.faviconUrl?.trim())?.faviconUrl?.trim() ||
-            this.urlFavicons[cleanUrl]
+        nodeCached ||
+        (normUrl
+          ? this.tabs.find(t => normalizeUrlForCompare(t.url) === normUrl && t.faviconUrl?.trim())?.faviconUrl?.trim() ||
+            this.urlFavicons[normUrl]
           : '') ||
         ''
       return cached ? { ...node, faviconUrl: cached } : node
@@ -593,27 +681,31 @@ export class BrowserStore {
   }
 
   private applyTabs(tabs: readonly BrowserTab[], activeTabId: string | null): void {
-    this.tabs = [...tabs]
-    const liveIds = new Set(tabs.map(t => t.id))
+    const sanitizedTabs = tabs.map(tab => this.sanitizeIncomingTab(tab))
+    this.tabs = sanitizedTabs
+    const liveIds = new Set(sanitizedTabs.map(t => t.id))
     for (const tabId of [...this.tabToNode.keys()]) {
       if (!liveIds.has(tabId)) this.tabToNode.delete(tabId)
+    }
+    for (const tabId of [...this.tabNavState.keys()]) {
+      if (!liveIds.has(tabId)) this.tabNavState.delete(tabId)
     }
     for (const tabId of [...this.ignoredPreexistingTabs]) {
       if (!liveIds.has(tabId)) this.ignoredPreexistingTabs.delete(tabId)
     }
-    for (const tab of tabs) {
+    for (const tab of sanitizedTabs) {
       if (tab.faviconUrl) {
         this.rememberFavicon(tab.url, tab.faviconUrl)
       }
     }
-    if (activeTabId && tabs.some(tab => tab.id === activeTabId)) {
+    if (activeTabId && sanitizedTabs.some(tab => tab.id === activeTabId)) {
       this.activeTabId = activeTabId
-    } else if (this.activeTabId && tabs.some(tab => tab.id === this.activeTabId)) {
+    } else if (this.activeTabId && sanitizedTabs.some(tab => tab.id === this.activeTabId)) {
       // Preserve current active tab if still present.
     } else {
-      this.activeTabId = tabs[0]?.id ?? null
+      this.activeTabId = sanitizedTabs[0]?.id ?? null
     }
-    if (!tabs.length) {
+    if (!sanitizedTabs.length) {
       this.findOpen = false
       this.findQuery = ''
       this.findMatches = 0
@@ -637,7 +729,8 @@ export class BrowserStore {
     void this.syncViewportVisibility()
   }
 
-  private upsertTab(tab: BrowserTab): void {
+  private upsertTab(rawTab: BrowserTab): void {
+    const tab = this.sanitizeIncomingTab(rawTab)
     const index = this.tabs.findIndex(item => item.id === tab.id)
     let urlChanged = false
     if (index === -1) {
@@ -706,20 +799,43 @@ export class BrowserStore {
         this.programmaticNav = null
       } else {
         this.tabToNode.set(tab.id, targetNode.id)
+        const normClean = normalizeUrlForCompare(cleanUrl)
+        const normFrom = normalizeUrlForCompare(prog.fromUrl)
+        const normProg = normalizeUrlForCompare(prog.url)
+        const stillOnPreviousPage =
+          Boolean(normFrom) && normFrom !== normProg && normClean === normFrom
+
+        if (stillOnPreviousPage) {
+          // Late title/favicon/status event from the outgoing page before Chromium commits
+          // navigation to prog.url: never stamp the outgoing page's metadata onto targetNode.
+          return
+        }
+
         const patch: { url?: string; title?: string; faviconUrl?: string } = {}
         if (
           !isBlankUrl(cleanUrl) &&
           !tab.loading &&
-          normalizeUrlForCompare(cleanUrl) !== normalizeUrlForCompare(targetNode.url)
+          normClean !== normalizeUrlForCompare(targetNode.url)
         ) {
           patch.url = cleanUrl
         }
-        if (cleanTitle && cleanTitle !== 'about:blank' && cleanTitle !== targetNode.title) {
+        const titleIsRawUrl =
+          Boolean(cleanTitle) &&
+          (cleanTitle === cleanUrl || normalizeUrlForCompare(cleanTitle) === normClean)
+        if (
+          cleanTitle &&
+          cleanTitle !== 'about:blank' &&
+          cleanTitle !== targetNode.title &&
+          !(tab.loading && titleIsRawUrl && targetNode.title)
+        ) {
           patch.title = cleanTitle
         }
-        if (cleanFavicon && cleanFavicon !== targetNode.faviconUrl) {
-          this.rememberFavicon(cleanUrl || targetNode.url, cleanFavicon, targetNode.id)
+        const effectiveUrl = patch.url || cleanUrl || targetNode.url
+        if (cleanFavicon && urlOrigin(effectiveUrl) && cleanFavicon !== targetNode.faviconUrl) {
+          this.rememberFavicon(effectiveUrl, cleanFavicon, targetNode.id)
           patch.faviconUrl = cleanFavicon
+        } else if (patch.url && urlOrigin(patch.url) !== urlOrigin(targetNode.url)) {
+          this.deleteNodeFavicon(file.id, targetNode.id)
         }
         if (patch.url || patch.title || patch.faviconUrl) {
           const updated = updateTrailNodeMeta(doc, targetNode.id, patch)
@@ -1007,14 +1123,25 @@ export class BrowserStore {
     const cleanId = docId.trim()
     if (!cleanId) return null
     const seq = ++this.activeFileLoadSeq
-    if (this.activeFile && this.activeFile.id !== cleanId) {
+    if (this.activeFile) {
       await this.flushActiveFileSave()
     }
+    const prevSameFile = this.activeFile?.id === cleanId ? this.activeFile : null
     this.fileLoading = true
     this.error = ''
     try {
       const loaded = await this.api.getBrowserFile(cleanId)
       if (seq !== this.activeFileLoadSeq) return null
+      if (
+        prevSameFile &&
+        this.activeFile?.id === cleanId &&
+        loaded.version === prevSameFile.version &&
+        (!this.installed || Boolean(this.activeTab) || !this.activeTrailNode?.url?.trim())
+      ) {
+        await this.syncViewportVisibility()
+        this.requestBoundsSync()
+        return this.activeFile
+      }
       const normalized = normalizeBrowserDocument({
         meta: loaded.meta,
         nodes: loaded.nodes,
@@ -1043,13 +1170,19 @@ export class BrowserStore {
         let tab = this.activeTab
         if (targetUrl) {
           if (!tab) {
-            this.programmaticNav = { fileId: dto.id, tabId: '', url: targetUrl, nodeId: activeNode?.id ?? '' }
+            this.programmaticNav = { fileId: dto.id, tabId: '', fromUrl: '', url: targetUrl, nodeId: activeNode?.id ?? '' }
             tab = await this.openTab({ url: targetUrl, activate: true })
             if (tab && activeNode && this.programmaticNav) {
-              this.programmaticNav = { fileId: dto.id, tabId: tab.id, url: targetUrl, nodeId: activeNode.id }
+              this.programmaticNav = { fileId: dto.id, tabId: tab.id, fromUrl: '', url: targetUrl, nodeId: activeNode.id }
             }
           } else if (normalizeUrlForCompare(tab.url) !== normalizeUrlForCompare(targetUrl)) {
-            this.programmaticNav = { fileId: dto.id, tabId: tab.id, url: targetUrl, nodeId: activeNode?.id ?? '' }
+            this.programmaticNav = {
+              fileId: dto.id,
+              tabId: tab.id,
+              fromUrl: (tab.url ?? '').trim(),
+              url: targetUrl,
+              nodeId: activeNode?.id ?? '',
+            }
             try {
               const updated = await this.api.navigate(tab.id, targetUrl)
               this.upsertTab(updated)
@@ -1074,6 +1207,7 @@ export class BrowserStore {
         }
       }
       await this.syncViewportVisibility()
+      this.requestBoundsSync()
       return dto
     } catch (cause) {
       this.error = errorMessage(cause)
@@ -1166,10 +1300,10 @@ export class BrowserStore {
     const fileId = this.activeFile?.id ?? ''
     let tab = this.activeTab
     if (!tab) {
-      this.programmaticNav = { fileId, tabId: '', url, nodeId }
+      this.programmaticNav = { fileId, tabId: '', fromUrl: '', url, nodeId }
       tab = await this.openTab({ url: url || 'about:blank', activate: true })
       if (tab && this.programmaticNav) {
-        this.programmaticNav = { fileId, tabId: tab.id, url, nodeId }
+        this.programmaticNav = { fileId, tabId: tab.id, fromUrl: '', url, nodeId }
       }
       return tab
     }
@@ -1178,7 +1312,7 @@ export class BrowserStore {
       this.programmaticNav = null
       return tab
     }
-    this.programmaticNav = { fileId, tabId: tab.id, url, nodeId }
+    this.programmaticNav = { fileId, tabId: tab.id, fromUrl: (tab.url ?? '').trim(), url, nodeId }
     try {
       const updated = await this.api.navigate(tab.id, url)
       this.upsertTab(updated)
@@ -1248,6 +1382,10 @@ export class BrowserStore {
   async closeTrailNode(nodeId: string): Promise<void> {
     const doc = this.trailDocument
     if (!doc) return
+    const fileId = this.activeFile?.id
+    if (fileId) {
+      this.deleteNodeFavicon(fileId, nodeId)
+    }
     const prevActiveId = this.activeTrailNode?.id ?? ''
     for (const [tabId, mappedId] of [...this.tabToNode.entries()]) {
       if (mappedId === nodeId) this.tabToNode.delete(tabId)
@@ -1668,6 +1806,7 @@ export class BrowserStore {
       this.tabs = []
       this.activeTabId = null
       this.tabToNode.clear()
+      this.tabNavState.clear()
       this.ignoredPreexistingTabs.clear()
       this.tabPreviewCache.clear()
       this.viewportBackdropUrl = ''
@@ -1749,6 +1888,7 @@ export class BrowserStore {
     try {
       await this.api.closeTab(tabId)
       this.tabPreviewCache.delete(tabId)
+      this.tabNavState.delete(tabId)
       const index = this.tabs.findIndex(tab => tab.id === tabId)
       if (index === -1) {
         await this.syncViewportVisibility()
@@ -2472,6 +2612,7 @@ export class BrowserStore {
     this.viewportBackdropUrl = ''
     this.tabPreviewCache.clear()
     this.tabToNode.clear()
+    this.tabNavState.clear()
     this.ignoredPreexistingTabs.clear()
     this.overlayCaptureSeq += 1
     this.activeFile = null

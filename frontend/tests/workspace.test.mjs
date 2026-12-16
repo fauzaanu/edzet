@@ -158,7 +158,7 @@ const emit = change => { for (const listener of backend.listeners) listener({ da
 const settle = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms))
 const count = name => backend.calls.filter(call => call === name).length
 
-let server, studio, editor
+let server, studio, editor, workspaceMode
 before(async () => {
   server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-workspace', import.meta.url)),
@@ -170,6 +170,7 @@ before(async () => {
   })
   studio = (await server.ssrLoadModule('/src/lib/stores/workspace.svelte.ts')).studio
   editor = (await server.ssrLoadModule('/src/lib/stores/editor.svelte.ts')).editor
+  workspaceMode = (await server.ssrLoadModule('/src/lib/stores/mode.svelte.ts')).workspaceMode
   backend.folders = ['A', 'B', 'C'].map((id, position) => ({ id, name: id, projectId: 'p', parentId: null, position, version: 1 }))
   backend.documents = [document('r1', null), document('a1', 'A'), document('a2', 'A'), document('b1', 'B'), document('c1', 'C')]
   studio.connect()
@@ -358,4 +359,57 @@ test('the callers that mutate still refresh, and selectDocument no longer does',
   assert.ok(!/onWorkspaceChanged\(change => \{\s*void this\.refresh/.test(store), 'events are batched, not refreshed one by one')
   const api = read('../src/lib/api/workspace.ts')
   assert.ok(!/folders \?\? \[\]\)\.map\(folder => writing\.ListDocuments/.test(api), 'no ListDocuments call per folder')
+})
+
+test('selecting the already-loaded DOC, PPT, or SHEET after switching to Browser mode always exits Browser mode', async () => {
+  const prevDocs = [...backend.documents]
+  const unregister = workspaceMode.registerTab({
+    id: 'plugin:browser:tab:browser',
+    pluginId: 'browser',
+    label: 'Browser',
+    title: 'Browser',
+    icon: 'Globe',
+    slot: true,
+    openOnLoad: false,
+  })
+  const pptDoc = { ...document('p1', 'A', 1, 'Deck'), kind: 'presentation' }
+  const sheetDoc = { ...document('s1', 'A', 1, 'Budget'), kind: 'spreadsheet' }
+  backend.documents = [...backend.documents, pptDoc, sheetDoc]
+  try {
+    // 1. DOC -> Browser mode -> clicking the SAME DOC switches back to 'documents'.
+    await studio.selectDocument('a1')
+    assert.equal(editor.draft?.document.id, 'a1')
+    assert.equal(workspaceMode.current, 'documents')
+    workspaceMode.set('plugin:browser:tab:browser')
+    assert.equal(workspaceMode.current, 'plugin:browser:tab:browser')
+    await studio.selectDocument('a1')
+    assert.equal(workspaceMode.current, 'documents', 're-selecting already-open DOC must leave Browser mode')
+    assert.equal(editor.draft?.document.id, 'a1')
+
+    // 2. PPT -> Browser mode -> clicking the SAME PPT switches back to 'presentations'.
+    await studio.selectDocument('p1')
+    assert.equal(editor.draft?.document.id, 'p1')
+    assert.equal(workspaceMode.current, 'presentations')
+    workspaceMode.set('plugin:browser:tab:browser')
+    await studio.selectDocument('p1')
+    assert.equal(workspaceMode.current, 'presentations', 're-selecting already-open PPT must leave Browser mode')
+
+    // 3. SHEET -> Browser mode -> clicking the SAME SHEET switches back to 'spreadsheets'.
+    await studio.selectDocument('s1')
+    assert.equal(editor.draft?.document.id, 's1')
+    assert.equal(workspaceMode.current, 'spreadsheets')
+    workspaceMode.set('plugin:browser:tab:browser')
+    await studio.selectDocument('s1')
+    assert.equal(workspaceMode.current, 'spreadsheets', 're-selecting already-open SHEET must leave Browser mode')
+
+    // 4. Browser mode -> clicking a DIFFERENT DOC in another folder switches to 'documents'.
+    workspaceMode.set('plugin:browser:tab:browser')
+    await studio.selectDocument('b1')
+    assert.equal(workspaceMode.current, 'documents')
+    assert.equal(editor.draft?.document.id, 'b1')
+  } finally {
+    unregister()
+    backend.documents = prevDocs
+    workspaceMode.set('documents')
+  }
 })

@@ -1659,3 +1659,148 @@ test('BrowserViewport SSR renders centered device frame for emulated presets and
   assert.ok(mobileHtml.includes('Responsive'))
   assert.ok(!/[▸▼▶▾]/.test(mobileHtml))
 })
+
+test('Trail favicons stay strictly isolated across cross-origin navigations, node switches, saves, and node ID reuse', async () => {
+  const sites = [
+    { url: 'https://google.com/search?q=soil', title: 'soil - Google Search', fav: 'https://google.com/favicon.ico' },
+    { url: 'https://en.wikipedia.org/wiki/Soil', title: 'Soil - Wikipedia', fav: 'https://en.wikipedia.org/static/favicon/wikipedia.ico' },
+    { url: 'https://www.fao.org/soils-portal', title: 'FAO Soils Portal', fav: 'https://www.fao.org/favicon.ico' },
+    { url: 'https://github.com/edzet/edzet', title: 'edzet/edzet - GitHub', fav: 'https://github.githubassets.com/favicons/favicon.svg' },
+    { url: 'https://www.reddit.com/r/farming', title: 'r/farming - Reddit', fav: 'https://www.redditstatic.com/desktop2x/img/favicon/favicon-32x32.png' },
+    { url: 'https://developer.mozilla.org/en-US/', title: 'MDN Web Docs', fav: 'https://developer.mozilla.org/favicon-48x48.png' },
+  ]
+
+  const initialFile = makeBrowserFile('doc-fav-isolation', {
+    title: 'Soil Research',
+    meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [{ id: 'n1', parentId: '', title: sites[0].title, url: sites[0].url, active: true }],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1', { url: sites[0].url, title: sites[0].title, faviconUrl: sites[0].fav, active: true })],
+    activeTabId: 't1',
+    files: [initialFile],
+  })
+  // Simulate real Go SaveBrowserFile stripping ephemeral faviconUrl from serialized Markdown nodes.
+  const baseSave = bridge.saveBrowserFile.bind(bridge)
+  bridge.saveBrowserFile = async (docId, payload) => {
+    const saved = await baseSave(docId, payload)
+    return {
+      ...saved,
+      nodes: saved.nodes.map(({ faviconUrl: _omit, ...rest }) => rest),
+    }
+  }
+
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+  await store.openBrowserFile('doc-fav-isolation')
+
+  // Site A gets Google favicon.
+  bridge.emitTabUpdate(makeTab('t1', { url: sites[0].url, title: sites[0].title, faviconUrl: sites[0].fav, active: true }))
+  const nodeA = store.activeFile.nodes.find(n => n.id === 'n1')
+  assert.equal(store.trailNodeFavicon(nodeA), sites[0].fav)
+
+  // Navigate tab t1 from Site A (Google) to Site B (Wikipedia) WITH stale Google favicon still attached!
+  bridge.emitTabUpdate(makeTab('t1', {
+    url: sites[1].url,
+    title: sites[1].title,
+    faviconUrl: sites[0].fav, // stale favicon from Site A!
+    active: true,
+    loading: true,
+  }))
+  const nodeB = store.activeFile.nodes.find(n => n.url === sites[1].url)
+  assert.ok(nodeB, 'Site B node created')
+  assert.equal(store.trailNodeFavicon(nodeB), '', 'stale Site A favicon must NEVER be stamped onto Site B')
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeA.id)), sites[0].fav, 'Site A keeps its favicon')
+
+  // Subsequent load-finished event still carrying stale Site A favicon must STILL not poison Site B.
+  bridge.emitTabUpdate(makeTab('t1', {
+    url: sites[1].url,
+    title: sites[1].title,
+    faviconUrl: sites[0].fav,
+    active: true,
+    loading: false,
+  }))
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeB.id)), '')
+
+  // Now Site B emits its own real Wikipedia favicon.
+  bridge.emitTabUpdate(makeTab('t1', {
+    url: sites[1].url,
+    title: sites[1].title,
+    faviconUrl: sites[1].fav,
+    active: true,
+    loading: false,
+  }))
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeB.id)), sites[1].fav)
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeA.id)), sites[0].fav)
+
+  // Switch back to Site A: even if navigate returns stale favicon or late Site B event arrives mid-switch,
+  // Site A MUST keep Google's favicon (never clobbered by Site B).
+  const origNavigate = bridge.navigate.bind(bridge)
+  bridge.navigate = async (tabId, input) => {
+    // Late event from outgoing Site B right before navigate commits!
+    bridge.emitTabUpdate(makeTab(tabId, {
+      url: sites[1].url,
+      title: 'Late Site B Title',
+      faviconUrl: sites[1].fav,
+      active: true,
+      loading: true,
+    }))
+    const updated = await origNavigate(tabId, input)
+    return { ...updated, faviconUrl: sites[1].fav, loading: true }
+  }
+  await store.switchTrailNode(nodeA.id)
+  assert.equal(store.activeFile.nodes.find(n => n.id === nodeA.id)?.title, sites[0].title, 'late outgoing event never overwrites target title')
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeA.id)), sites[0].fav, 'Site A favicon untouched on switch')
+  assert.equal(store.trailNodeFavicon(store.activeFile.nodes.find(n => n.id === nodeB.id)), sites[1].fav, 'Site B favicon untouched on switch')
+  bridge.navigate = origNavigate
+
+  // Finish loading Site A and fan out 4 more background tabs (6 distinct sites total).
+  bridge.emitTabUpdate(makeTab('t1', { url: sites[0].url, title: sites[0].title, faviconUrl: sites[0].fav, active: true, loading: false }))
+  const extraTabs = sites.slice(2).map((site, idx) =>
+    makeTab(`t-bg-${idx + 2}`, {
+      url: site.url,
+      title: site.title,
+      faviconUrl: site.fav,
+      active: false,
+      parentTabId: 't1',
+    }),
+  )
+  bridge.emitTabs([store.tabs[0], ...extraTabs], 't1')
+
+  // Save to backend (which strips faviconUrl from returned nodes) and verify all 6 nodes retain their own exact favicons.
+  await store.saveActiveFileNow()
+  assert.equal(store.activeFile.nodes.length, 6)
+  for (const site of sites) {
+    const node = store.activeFile.nodes.find(n => n.url === site.url)
+    assert.ok(node, `node exists for ${site.url}`)
+    assert.equal(store.trailNodeFavicon(node), site.fav, `exact favicon preserved across save for ${site.url}`)
+  }
+
+  // Close the last node (n6, MDN) and open a brand-new site that reuses node ID n6:
+  // it must NOT inherit MDN's old cached favicon!
+  const mdnNode = store.activeFile.nodes.find(n => n.url === sites[5].url)
+  assert.equal(mdnNode.id, 'n6')
+  await store.closeTrailNode(mdnNode.id)
+  const freshTab = makeTab('t-bg-fresh', {
+    url: 'https://fresh-site.example.org/page',
+    title: 'Fresh Site',
+    faviconUrl: '',
+    active: false,
+    parentTabId: 't1',
+  })
+  bridge.emitTabs([...store.tabs.filter(t => t.id !== 't-bg-5'), freshTab], 't1')
+  const reusedNode = store.activeFile.nodes.find(n => n.url === 'https://fresh-site.example.org/page')
+  assert.equal(reusedNode.id, 'n6', 'reused trailing node ID n6')
+  assert.equal(store.trailNodeFavicon(reusedNode), '', 'reused node ID must NEVER inherit closed node favicon')
+
+  // Verify SSR output renders each Trail row with its own distinct favicon src.
+  const html = render(BrowserTrailPopover, { props: { store, docked: true } }).body
+  for (const site of sites.slice(0, 5)) {
+    assert.ok(html.includes(`src="${site.fav}"`), `SSR includes favicon for ${site.url}`)
+  }
+  assert.ok(!html.includes(`src="${sites[5].fav}"`), 'closed MDN favicon is absent from SSR')
+
+  stop()
+})

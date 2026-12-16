@@ -548,7 +548,28 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 		t.Fatalf("DevToolsEndpoint = (%q, %v), want ws://127.0.0.1:9222/devtools/page/page-1", ep, err)
 	}
 
-	// Simulate live CEF callbacks (title, crash, find, adblock resource load, context menu, popup).
+	// Simulate live CEF callbacks (title, favicon isolation across origin change, crash, find, adblock, context menu, popup).
+	loader.cb.OnFaviconChange("t-live", "https://example.com/favicon.ico")
+	be.mu.RLock()
+	favAfterSameOrigin := be.tabs["t-live"].state.FaviconURL
+	be.mu.RUnlock()
+	if favAfterSameOrigin != "https://example.com/favicon.ico" {
+		t.Fatalf("expected favicon stored on t-live, got %q", favAfterSameOrigin)
+	}
+	loader.cb.OnAddressChange("t-live", "https://example.com/same-origin-route")
+	be.mu.RLock()
+	favStillSameOrigin := be.tabs["t-live"].state.FaviconURL
+	be.mu.RUnlock()
+	if favStillSameOrigin != "https://example.com/favicon.ico" {
+		t.Fatalf("expected same-origin OnAddressChange to keep favicon, got %q", favStillSameOrigin)
+	}
+	loader.cb.OnAddressChange("t-live", "https://other.example.org/new-site")
+	be.mu.RLock()
+	favAfterCrossOrigin := be.tabs["t-live"].state.FaviconURL
+	be.mu.RUnlock()
+	if favAfterCrossOrigin != "" {
+		t.Fatalf("expected cross-origin OnAddressChange to clear stale favicon, got %q", favAfterCrossOrigin)
+	}
 	loader.cb.OnTitleChange("t-live", "Example Domain")
 	loader.cb.OnFindResult("t-live", 3, 1, true)
 	loader.cb.OnRenderProcessTerminated("t-live", 2, 11, "Renderer crashed")

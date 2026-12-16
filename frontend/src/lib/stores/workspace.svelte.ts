@@ -5,7 +5,9 @@ import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { dispatchVaultDeltas } from '../plugins/hooks'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
+import { isBrowserKind } from '../modeOpen'
 import { editor } from './editor.svelte'
+import { kindInMode, modeForKind, workspaceMode } from './mode.svelte'
 import { presence } from './presence.svelte'
 import { settings } from './settings.svelte'
 
@@ -288,7 +290,14 @@ class Workspace {
     this.switching = true
     try {
       // editor.open reads the document itself; the sidebar has not changed.
-      await editor.open(id)
+      const opened = await editor.open(id)
+      const activeDoc = editor.draft?.document
+      if (id && activeDoc && (opened || editor.conflict)) {
+        const kind = activeDoc.kind
+        if (kind && !isBrowserKind(kind) && !kindInMode(kind, workspaceMode.current)) {
+          workspaceMode.set(modeForKind(kind))
+        }
+      }
     } catch (cause) {
       this.error = errorMessage(cause)
     } finally {

@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -747,7 +748,11 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 
 	epoch := m.control.BumpEpoch(tabID, "navigate")
 	updated := m.mutateTab(tabID, func(t *TabState) {
+		prevURL := t.URL
 		t.URL = validated
+		if !sameURLOrigin(prevURL, validated) {
+			t.FaviconURL = ""
+		}
 		t.Status = NavStatusLoading
 		t.LastError = ""
 		t.Epoch = epoch
@@ -1667,12 +1672,18 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		return
 	}
 	if ev.URL != "" {
+		prevURL := tab.URL
 		tab.URL = ev.URL
+		if !sameURLOrigin(prevURL, ev.URL) && ev.FaviconURL == "" {
+			tab.FaviconURL = ""
+		}
 	}
 	if ev.Title != "" {
 		tab.Title = ev.Title
 	}
-	if ev.FaviconURL != "" {
+	if ev.Kind == TabEventFavicon {
+		tab.FaviconURL = ev.FaviconURL
+	} else if ev.FaviconURL != "" {
 		tab.FaviconURL = ev.FaviconURL
 	}
 	if ev.Status != "" {
@@ -1822,4 +1833,39 @@ func firstNavStatus(a, b NavStatus) NavStatus {
 		return a
 	}
 	return b
+}
+
+// sameURLOrigin reports whether two HTTP(S) URLs share the same scheme,
+// lowercase hostname, and effective port. Blank or non-HTTP(S) URLs never match
+// so cross-origin and about:blank navigations always clear stale favicons.
+func sameURLOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Scheme == "" || ub.Scheme == "" {
+		return false
+	}
+	schemeA := strings.ToLower(ua.Scheme)
+	schemeB := strings.ToLower(ub.Scheme)
+	if schemeA != schemeB || (schemeA != "http" && schemeA != "https") {
+		return false
+	}
+	hostA := strings.ToLower(ua.Hostname())
+	hostB := strings.ToLower(ub.Hostname())
+	if hostA == "" || hostA != hostB {
+		return false
+	}
+	return effectiveOriginPort(schemeA, ua.Port()) == effectiveOriginPort(schemeB, ub.Port())
+}
+
+func effectiveOriginPort(scheme, port string) string {
+	if port != "" {
+		return port
+	}
+	if scheme == "http" {
+		return "80"
+	}
+	if scheme == "https" {
+		return "443"
+	}
+	return ""
 }

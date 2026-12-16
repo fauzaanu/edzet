@@ -301,6 +301,15 @@
     })
   })
 
+  // Ensure the native Chromium child view is immediately hidden whenever we leave
+  // the Browser workspace tab or cover it with a studio view.
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    if ((!hostWorkspaceTab || studioView) && browserStore.surfaceMode === 'workspace') {
+      untrack(() => browserStore.setSurfaceMode(browserStore.sidePaneOpen ? 'side-pane' : 'hidden'))
+    }
+  })
+
   // Keep the native Chromium child view suppressed whenever any top-level Edzet overlay is open.
   const pageStylesOpen = $derived(Boolean(editor.pageSetup && editor.draft && !editor.locked && !aiLocked))
   const pluginModalOpen = $derived(Boolean(plugins.activeModal || plugins.activeConfirm || plugins.activeQuickPick))

@@ -900,3 +900,105 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 	}
 	_ = changedEvents
 }
+
+func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{
+		AppDataDir: t.TempDir(),
+		Backend:    be,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	tabA, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://site-a.example.com/start"})
+	if err != nil {
+		t.Fatalf("OpenTab tabA: %v", err)
+	}
+	tabB, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://keep.example.net/page", Background: true})
+	if err != nil {
+		t.Fatalf("OpenTab tabB: %v", err)
+	}
+
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      tabA.ID,
+		Kind:       TabEventFavicon,
+		FaviconURL: "https://site-a.example.com/favicon.ico",
+	})
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      tabB.ID,
+		Kind:       TabEventFavicon,
+		FaviconURL: "https://keep.example.net/icon.svg",
+	})
+
+	gotA, _ := mgr.GetTab(tabA.ID)
+	if gotA.FaviconURL != "https://site-a.example.com/favicon.ico" {
+		t.Fatalf("tabA favicon = %q, want site-a favicon", gotA.FaviconURL)
+	}
+
+	// Explicit Manager.Navigate to a different origin must clear stale FaviconURL immediately.
+	navUpdated, err := mgr.Navigate(ctx, tabA.ID, "https://site-b.example.org/article")
+	if err != nil {
+		t.Fatalf("Navigate cross-origin: %v", err)
+	}
+	if navUpdated.FaviconURL != "" {
+		t.Fatalf("Navigate cross-origin leaked stale favicon %q", navUpdated.FaviconURL)
+	}
+
+	// Site B loads its own favicon.
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      tabA.ID,
+		Kind:       TabEventFavicon,
+		FaviconURL: "https://site-b.example.org/favicon.png",
+	})
+	gotA, _ = mgr.GetTab(tabA.ID)
+	if gotA.FaviconURL != "https://site-b.example.org/favicon.png" {
+		t.Fatalf("tabA favicon = %q, want site-b favicon", gotA.FaviconURL)
+	}
+
+	// Same-origin SPA navigation preserves Site B's favicon until a new one arrives.
+	be.cfg.OnTabEvent(TabEvent{
+		TabID: tabA.ID,
+		Kind:  TabEventNavigated,
+		URL:   "https://site-b.example.org/article/part-2",
+	})
+	gotA, _ = mgr.GetTab(tabA.ID)
+	if gotA.FaviconURL != "https://site-b.example.org/favicon.png" {
+		t.Fatalf("same-origin navigation dropped favicon: got %q", gotA.FaviconURL)
+	}
+
+	// Cross-origin TabEventNavigated (user link click) clears stale Site B favicon immediately.
+	be.cfg.OnTabEvent(TabEvent{
+		TabID: tabA.ID,
+		Kind:  TabEventNavigated,
+		URL:   "https://site-c.example.edu/research",
+	})
+	gotA, _ = mgr.GetTab(tabA.ID)
+	if gotA.FaviconURL != "" {
+		t.Fatalf("cross-origin TabEventNavigated leaked stale favicon %q", gotA.FaviconURL)
+	}
+
+	// Explicit empty TabEventFavicon clears an active favicon.
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      tabA.ID,
+		Kind:       TabEventFavicon,
+		FaviconURL: "https://site-c.example.edu/fav.ico",
+	})
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      tabA.ID,
+		Kind:       TabEventFavicon,
+		FaviconURL: "",
+	})
+	gotA, _ = mgr.GetTab(tabA.ID)
+	if gotA.FaviconURL != "" {
+		t.Fatalf("empty TabEventFavicon did not clear favicon: got %q", gotA.FaviconURL)
+	}
+
+	// Other tab's favicon remained completely isolated.
+	gotB, _ := mgr.GetTab(tabB.ID)
+	if gotB.FaviconURL != "https://keep.example.net/icon.svg" {
+		t.Fatalf("tabB favicon was clobbered: got %q", gotB.FaviconURL)
+	}
+}

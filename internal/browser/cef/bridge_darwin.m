@@ -859,17 +859,23 @@ static void CEF_CALLBACK edzet_dh_on_favicon_urlchange(
     cef_string_list_t icon_urls) {
     edzet_display_handler_t *h = (edzet_display_handler_t *)self;
     int is_popup = (browser != NULL && browser->is_popup != NULL && browser->is_popup(browser));
-    if (!is_popup && icon_urls != NULL && g_api.string_list_size != NULL && g_api.string_list_value != NULL) {
-        size_t count = g_api.string_list_size(icon_urls);
-        if (count > 0) {
-            cef_string_t first;
-            memset(&first, 0, sizeof(first));
-            if (g_api.string_list_value(icon_urls, 0, &first)) {
-                char *u = edzet_utf8_from_cef_str(&first);
-                edzetGoOnFaviconChange(h->tab_id, u);
-                free(u);
-                edzet_cef_str_clear(&first);
+    if (!is_popup) {
+        if (icon_urls != NULL && g_api.string_list_size != NULL && g_api.string_list_value != NULL) {
+            size_t count = g_api.string_list_size(icon_urls);
+            if (count > 0) {
+                cef_string_t first;
+                memset(&first, 0, sizeof(first));
+                if (g_api.string_list_value(icon_urls, 0, &first)) {
+                    char *u = edzet_utf8_from_cef_str(&first);
+                    edzetGoOnFaviconChange(h->tab_id, u);
+                    free(u);
+                    edzet_cef_str_clear(&first);
+                }
+            } else {
+                edzetGoOnFaviconChange(h->tab_id, "");
             }
+        } else {
+            edzetGoOnFaviconChange(h->tab_id, "");
         }
     }
     edzet_release_cef_obj(browser);

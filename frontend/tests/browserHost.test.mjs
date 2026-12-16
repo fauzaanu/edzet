@@ -573,3 +573,72 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
     assert.doesNotMatch(src, /border-radius:\s*50%/, `${file} has no circular status dots`)
   }
 })
+
+test('DOC -> WEB -> same DOC -> same WEB round-trip exits and re-enters Browser mode cleanly', async () => {
+  const bridge = createFakeBridge({
+    tabs: [makeTab('t1', { url: 'https://maldives-soil.example/research', title: 'Soil Research', active: true })],
+    activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+
+  const unregister = workspaceModeStore.registerTab({
+    id: featureMod.BROWSER_TAB_MODE,
+    pluginId: 'browser',
+    label: 'Browser',
+    title: 'Browser',
+    icon: 'Globe',
+    slot: true,
+    openOnLoad: false,
+  })
+  const prevMode = workspaceModeStore.current
+
+  try {
+    // Start in Docs mode.
+    workspaceModeStore.set('documents')
+    assert.equal(workspaceModeStore.current, 'documents')
+
+    // Click WEB file -> enters Browser mode and shows native CEF viewport.
+    workspaceModeStore.set(featureMod.BROWSER_TAB_MODE)
+    store.setSurfaceMode('workspace')
+    const detachFirst = store.attachViewport({ x: 240, y: 80, width: 820, height: 640, dpr: 2 })
+    const openedFirst = await store.openBrowserFile('web-research')
+    assert.equal(openedFirst?.id, 'web-research')
+    assert.equal(workspaceModeStore.current, featureMod.BROWSER_TAB_MODE)
+    assert.equal(store.viewportVisible, true)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], true)
+
+    // Click back to the SAME DOC -> exits Browser mode and hides native CEF viewport.
+    workspaceModeStore.set('documents')
+    detachFirst()
+    store.setSurfaceMode('hidden')
+    assert.equal(workspaceModeStore.current, 'documents')
+    assert.equal(store.viewportVisible, false)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], false)
+
+    // Click back to the SAME WEB file -> re-enters Browser mode and restores live CEF viewport.
+    workspaceModeStore.set(featureMod.BROWSER_TAB_MODE)
+    store.setSurfaceMode('workspace')
+    const detachSecond = store.attachViewport({ x: 240, y: 80, width: 820, height: 640, dpr: 2 })
+    const reopened = await store.openBrowserFile('web-research')
+    assert.equal(reopened?.id, 'web-research')
+    assert.equal(workspaceModeStore.current, featureMod.BROWSER_TAB_MODE)
+    assert.equal(store.viewportVisible, true)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], true)
+    detachSecond()
+
+    // Confirm DocumentTree and App wire mode reset + surface teardown for returning to the same DOC.
+    const docTreeSrc = read('../src/lib/components/DocumentTree.svelte')
+    assert.match(docTreeSrc, /workspaceMode\.set\(modeForKind\(targetKind\)\)/)
+    const appSrc = read('../src/App.svelte')
+    assert.match(appSrc, /browserStore\.surfaceMode === 'workspace'/)
+  } finally {
+    stop()
+    unregister()
+    workspaceModeStore.set(prevMode)
+  }
+})

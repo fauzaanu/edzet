@@ -63,7 +63,7 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
-  import { workspaceMode } from '../stores/mode.svelte'
+  import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
   import { createFromStarter } from '../api/presentations'
@@ -339,6 +339,17 @@
       return
     }
     await studio.selectDocument(id)
+    const activeDoc = editor.draft?.document
+    if (activeDoc && activeDoc.id === id) {
+      const targetKind = activeDoc.kind || listed?.kind
+      if (
+        targetKind &&
+        (!isBrowserKind(targetKind) || !browserFeature.enabled) &&
+        !kindInMode(targetKind, workspaceMode.current)
+      ) {
+        workspaceMode.set(modeForKind(targetKind))
+      }
+    }
   }
 
   async function createBrowserInTree(parent: string | null = null) {

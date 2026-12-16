@@ -1120,8 +1120,22 @@ export function activateTrailNode(doc: BrowserTrailDocument, nodeId: string): Br
   return normalizeBrowserDocument(next)
 }
 
+function urlOrigin(raw?: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    return parsed.origin.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
 /**
- * Updates a node's URL and/or title when non-empty.
+ * Updates a node's URL, title, and/or favicon URL. Passing `faviconUrl: ''`
+ * clears the stored favicon; changing a node's URL to a different origin also
+ * clears any previous origin's favicon unless a new `faviconUrl` is provided.
  */
 export function updateTrailNodeMeta(
   doc: BrowserTrailDocument,
@@ -1133,12 +1147,21 @@ export function updateTrailNodeMeta(
   const idx = next.nodes.findIndex(n => n.id === cleanId)
   if (idx < 0) return normalizeBrowserDocument(next)
 
+  const prevUrl = next.nodes[idx].url
   const nextUrl = patch.url?.trim()
   const nextTitle = patch.title?.trim()
-  const nextFavicon = patch.faviconUrl?.trim()
-  if (nextUrl) next.nodes[idx].url = nextUrl
+  if (nextUrl) {
+    next.nodes[idx].url = nextUrl
+    if (patch.faviconUrl === undefined && urlOrigin(prevUrl) !== urlOrigin(nextUrl)) {
+      delete next.nodes[idx].faviconUrl
+    }
+  }
   if (nextTitle) next.nodes[idx].title = nextTitle
-  if (nextFavicon) next.nodes[idx].faviconUrl = nextFavicon
+  if (patch.faviconUrl !== undefined) {
+    const nextFavicon = patch.faviconUrl.trim()
+    if (nextFavicon) next.nodes[idx].faviconUrl = nextFavicon
+    else delete next.nodes[idx].faviconUrl
+  }
   return normalizeBrowserDocument(next)
 }
 
@@ -1220,6 +1243,7 @@ export function extractSingleNodeDocument(
       title: src.title,
       url: src.url,
       active: true,
+      ...(src.faviconUrl ? { faviconUrl: src.faviconUrl } : {}),
     },
   ]
   for (const ann of doc.annotations) {

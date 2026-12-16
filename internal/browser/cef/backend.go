@@ -639,7 +639,11 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	}
 	tab.history = append(tab.history, validated)
 	tab.historyIndex = len(tab.history) - 1
+	prevURL := tab.state.URL
 	tab.state.URL = validated
+	if !sameOriginURL(prevURL, validated) {
+		tab.state.FaviconURL = ""
+	}
 	tab.state.Status = browser.NavStatusLoading
 	tab.state.CanGoBack = tab.historyIndex > 0
 	tab.state.CanGoForward = false
@@ -724,8 +728,12 @@ func (b *Backend) GoBack(_ context.Context, tabID string) error {
 	}
 	live := b.liveBridge
 	if live == nil && tab.historyIndex > 0 {
+		prevURL := tab.state.URL
 		tab.historyIndex--
 		tab.state.URL = tab.history[tab.historyIndex]
+		if !sameOriginURL(prevURL, tab.state.URL) {
+			tab.state.FaviconURL = ""
+		}
 		tab.state.CanGoBack = tab.historyIndex > 0
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
@@ -751,8 +759,12 @@ func (b *Backend) GoForward(_ context.Context, tabID string) error {
 	}
 	live := b.liveBridge
 	if live == nil && tab.historyIndex < len(tab.history)-1 {
+		prevURL := tab.state.URL
 		tab.historyIndex++
 		tab.state.URL = tab.history[tab.historyIndex]
+		if !sameOriginURL(prevURL, tab.state.URL) {
+			tab.state.FaviconURL = ""
+		}
 		tab.state.CanGoBack = tab.historyIndex > 0
 		tab.state.CanGoForward = tab.historyIndex < len(tab.history)-1
 	}
@@ -1129,7 +1141,11 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 		OnAddressChange: func(tabID, newURL string) {
 			b.mu.Lock()
 			if tab, ok := b.tabs[tabID]; ok {
+				prevURL := tab.state.URL
 				tab.state.URL = newURL
+				if !sameOriginURL(prevURL, newURL) {
+					tab.state.FaviconURL = ""
+				}
 			}
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
@@ -1522,4 +1538,39 @@ func isLikelyOAuthURL(rawURL string) bool {
 	}
 	q := u.Query()
 	return q.Get("client_id") != "" && (q.Get("redirect_uri") != "" || q.Get("response_type") != "")
+}
+
+func sameOriginURL(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Scheme == "" || ub.Scheme == "" {
+		return false
+	}
+	schemeA := strings.ToLower(ua.Scheme)
+	schemeB := strings.ToLower(ub.Scheme)
+	if schemeA != schemeB || (schemeA != "http" && schemeA != "https") {
+		return false
+	}
+	hostA := strings.ToLower(ua.Hostname())
+	hostB := strings.ToLower(ub.Hostname())
+	if hostA == "" || hostA != hostB {
+		return false
+	}
+	portA := ua.Port()
+	if portA == "" {
+		if schemeA == "http" {
+			portA = "80"
+		} else {
+			portA = "443"
+		}
+	}
+	portB := ub.Port()
+	if portB == "" {
+		if schemeB == "http" {
+			portB = "80"
+		} else {
+			portB = "443"
+		}
+	}
+	return portA == portB
 }

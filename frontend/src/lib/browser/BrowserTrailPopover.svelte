@@ -167,12 +167,14 @@
               >
                 <span class="site-icon" aria-hidden="true">
                   {#if showFavicon}
-                    <img
-                      class="favicon"
-                      src={favicon}
-                      alt=""
-                      onerror={() => markFaviconFailed(favicon)}
-                    />
+                    {#key favicon}
+                      <img
+                        class="favicon"
+                        src={favicon}
+                        alt=""
+                        onerror={event => markFaviconFailed(event.currentTarget.getAttribute('src') || favicon)}
+                      />
+                    {/key}
                   {:else}
                     <Globe size={14} strokeWidth={1.65} />
                   {/if}
@@ -252,12 +254,14 @@
             >
               <span class="site-icon" aria-hidden="true">
                 {#if showFavicon}
-                  <img
-                    class="favicon"
-                    src={favicon}
-                    alt=""
-                    onerror={() => markFaviconFailed(favicon)}
-                  />
+                  {#key favicon}
+                    <img
+                      class="favicon"
+                      src={favicon}
+                      alt=""
+                      onerror={event => markFaviconFailed(event.currentTarget.getAttribute('src') || favicon)}
+                    />
+                  {/key}
                 {:else}
                   <Globe size={14} strokeWidth={1.65} />
                 {/if}
