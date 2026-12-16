@@ -122,7 +122,8 @@ test('created and scoped file cards stay lit until the run ends', () => {
   presence.start('live', 'chat', 'codex', { projectId: 'p', documentId: 'sales' })
   presence.observe('live', { callId: 'c1', toolName: 'edzet_create_spreadsheet', arguments: args({ projectId: 'p', title: 'Debt sources' }), status: 'Running' })
   presence.observe('live', { callId: 'c1', toolName: 'edzet_create_spreadsheet', arguments: '', status: 'Done' })
-  presence.listed([{ id: 'debt', kind: 'spreadsheet', title: 'Debt sources' }])
+  presence.follow({ runId: 'live', callId: 'c1', toolName: 'edzet_create_spreadsheet', status: 'Running', scope: { projectId: 'p' } }, 'p')
+  presence.follow({ runId: 'live', callId: 'c1', toolName: 'edzet_create_spreadsheet', status: 'Done', scope: { projectId: 'p', documentId: 'debt' } }, 'p')
   assert.equal(presence.request?.documentId, 'debt', 'the app follows the created item')
   presence.settle(presence.request.key)
   assert.ok(presence.runs.live.written.includes('debt'), 'the created item is recorded as written')
@@ -158,13 +159,10 @@ test('rich document tools name their document, and layout writes name no block',
   assert.equal(helpers.callMode('edzet_edit_document_blocks'), 'write')
   for (const name of ['edzet_get_document_blocks', 'edzet_get_document_report', 'edzet_get_document_syntax', 'edzet_list_fonts']) {
     assert.equal(helpers.callMode(name), 'read', name)
-    assert.equal(helpers.followsCall(name), false, name)
   }
-  assert.equal(helpers.followsCall('edzet_update_document_layout'), true)
-  assert.equal(helpers.followsCall('edzet_edit_document_blocks'), true)
   assert.deepEqual(helpers.callTarget('edzet_update_document_layout', args({ id: 'd1', version: 1, patch: { page: { size: 'A5' } } })),
     { mode: 'write', documents: [{ id: 'd1' }] })
-  assert.deepEqual(helpers.callTarget('edzet_get_document_blocks', args({ id: 'd1', from: 4 })), { mode: 'read', documents: [{ id: 'd1' }] })
+  assert.deepEqual(helpers.callTarget('edzet_get_document_blocks', args({ id: 'd1', from: 4 })), { mode: 'read', blockIndex: 4, documents: [{ id: 'd1' }] })
   assert.deepEqual(helpers.callTarget('edzet_get_document_report', args({ id: 'd1' })), { mode: 'read', documents: [{ id: 'd1' }] })
   assert.deepEqual(helpers.callTarget('edzet_get_document_syntax', args({ topic: 'page' })), { mode: 'read', documents: [] })
   assert.deepEqual(helpers.callTarget('edzet_list_fonts', args({ script: 'thaana' })), { mode: 'read', documents: [] })
@@ -191,4 +189,13 @@ test('maps block refs to the paragraphs they cover', async () => {
   // A stale ref covers nothing, so the page glows instead.
   assert.deepEqual(helpers.refBlocks(text, parts, [['b2:00000000', 'b2:00000000']]), [])
   assert.deepEqual(helpers.refBlocks(text, parts, []), [])
+})
+
+test('block navigation distinguishes repeated text and includes nested blocks', async () => {
+  const { blockRef } = await server.ssrLoadModule('/src/lib/docmodel/parse.ts')
+  const body = 'Repeated.\n\nRepeated.'
+  assert.equal(helpers.blockOffset(body, { refs: [[blockRef(2, 'Repeated.'), '']] }), 11)
+  assert.equal(helpers.blockOffset(body, { index: 1 }), 11)
+  const nested = '> Quoted paragraph.\n\nNext.'
+  assert.equal(helpers.blockOffset(nested, { index: 2 }), nested.indexOf('Next.'))
 })

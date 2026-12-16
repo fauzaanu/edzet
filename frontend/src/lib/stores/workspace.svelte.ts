@@ -8,7 +8,6 @@ import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions,
 import { BROWSER_WORKSPACE_MODE, isBrowserKind, modeForDocumentKind, projectFile, rememberOpened } from '../modeOpen'
 import { editor } from './editor.svelte'
 import { kindInMode, modeForKind, workspaceMode } from './mode.svelte'
-import { presence } from './presence.svelte'
 import { settings } from './settings.svelte'
 
 /** What a refresh was told changed: one event, or a burst merged into one. */
@@ -195,9 +194,6 @@ class Workspace {
       }
       return
     }
-    // A live chat run that created a document follows it into view.
-    const known = new Set(previous.map(item => item.id))
-    presence.listed(current.filter(item => !known.has(item.id)))
     if (!hooks.hasAction('document:create') && !hooks.hasAction('document:delete')) return
     const before = new Map(previous.map(item => [item.id, item]))
     for (const item of current) {

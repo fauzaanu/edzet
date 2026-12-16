@@ -38,6 +38,7 @@ export interface CallTarget {
    * edzet_get_document_blocks. Resolve them with refBlocks.
    */
   refs?: [string, string][]
+  blockIndex?: number
   /** The kind of item a presentation or spreadsheet tool works on. */
   kind?: Exclude<ItemKind, 'document'>
   /** The slide or sheet it touches; absent for whole-deck or whole-workbook calls. */
@@ -46,25 +47,18 @@ export interface CallTarget {
   created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl)/
-const presentationTool = /^edzet_(get_presentation|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
+const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge)/
+const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
   edzet_create_spreadsheet: 'spreadsheet',
   edzet_import_spreadsheet: 'spreadsheet',
   edzet_create_document: 'document',
+  edzet_apply_template: 'document',
   edzet_import_document: 'document',
   edzet_duplicate_document: 'document',
 }
-/** Writes worth following to the item they change while a chat run works. */
-const followTool = /^edzet_(update_document|update_document_layout|edit_document_blocks|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl)$/
-
-/** Whether a chat run's call should bring the item it changes into view. */
-export function followsCall(toolName: string): boolean {
-  return followTool.test(toolName)
-}
-
 /** Reads or writes: any tool that can change the workspace counts as a write. */
 export function callMode(toolName: string): PresenceMode {
   return writeTool.test(toolName) ? 'write' : 'read'
@@ -129,7 +123,8 @@ export function callTarget(toolName: string, args: string): CallTarget {
   }
   const query = toolName === 'edzet_search_documents' ? text(parsed?.query)?.trim() : undefined
   const refs = toolName === 'edzet_edit_document_blocks' ? operationRefs(parsed?.operations) : []
-  return { mode, documents, ...(query && { query }), ...(refs.length && { refs }) }
+  const blockIndex = toolName === 'edzet_get_document_blocks' && Number.isInteger(parsed?.from) && Number(parsed?.from) >= 0 ? Number(parsed?.from) : undefined
+  return { mode, documents, ...(blockIndex !== undefined && { blockIndex }), ...(query && { query }), ...(refs.length && { refs }) }
 }
 
 /** The blocks each operation of edzet_edit_document_blocks names. */
@@ -141,14 +136,9 @@ function operationRefs(operations: unknown): [string, string][] {
   })
 }
 
-/**
- * The view blocks (as blockKey texts) that the named refs cover in a document
- * body. view is the body as the page splits it, in order. A ref is
- * "b<ordinal>:<hash>"; one that no longer matches, because the document
- * changed, covers nothing, so the caller falls back to the whole page.
- */
-export function refBlocks(body: string, view: readonly string[], refs: readonly [string, string][]): string[] {
-  if (!refs.length) return []
+// Match the order returned by get_document_blocks, including nested lists.
+// Offsets distinguish repeated paragraphs with identical visible text.
+function indexedBlocks(body: string) {
   const found = new Map<string, Block>()
   const walk = (blocks: Block[] | undefined) => {
     for (const block of blocks ?? []) {
@@ -159,7 +149,24 @@ export function refBlocks(body: string, view: readonly string[], refs: readonly 
   const document = parse(body, { ...defaultLayout(), dialect: 2 })
   walk(document.blocks)
   for (const note of Object.values(document.footnotes ?? {})) walk(note.blocks)
+  return found
+}
 
+export function blockOffset(body: string, request: { refs?: [string, string][]; index?: number }) {
+  const blocks = indexedBlocks(body)
+  const ref = request.refs?.[0]?.[0]
+  return (ref ? blocks.get(ref) : [...blocks.values()][request.index ?? 0])?.start
+}
+
+/**
+ * The view blocks (as blockKey texts) that the named refs cover in a document
+ * body. view is the body as the page splits it, in order. A ref is
+ * "b<ordinal>:<hash>"; one that no longer matches, because the document
+ * changed, covers nothing, so the caller falls back to the whole page.
+ */
+export function refBlocks(body: string, view: readonly string[], refs: readonly [string, string][]): string[] {
+  if (!refs.length) return []
+  const found = indexedBlocks(body)
   const unix = (value: string) => value.replace(/\r\n?/g, '\n')
   const source = unix(body)
   const ranges = refs.flatMap(([first, last]) => {
@@ -205,7 +212,7 @@ export function splitRange(ref: string): { sheet?: string; range: string } {
 
 function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined {
   if (toolName === 'edzet_add_sheet') {
-    const name = text(args?.name)
+    const name = text(args?.name) ?? text(args?.sheet)
     const position = typeof args?.position === 'number' && Number.isInteger(args.position) && args.position >= 0 ? args.position : undefined
     return { added: true, ...(name && { sheet: name }), ...(position !== undefined && { position }) }
   }
@@ -221,32 +228,9 @@ function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined
   return { ...(sheet && { sheet }), ...(range && { range }) }
 }
 
-/**
- * What to do when a chat run creates or changes an item other than the open
- * one: open it when nothing would be lost (no document open, no unsaved
- * edits, or the open one is held by the AI anyway), else offer it.
- */
-export function followAction(state: { targetId: string; openId?: string; dirty: boolean; lockedOpen: boolean }): 'open' | 'offer' | 'none' {
-  if (!state.targetId || state.targetId === state.openId) return 'none'
-  if (!state.openId || !state.dirty || state.lockedOpen) return 'open'
-  return 'offer'
-}
-
 /** The kind of a listed document as the follow logic sees it. */
 export function itemKind(kind: string | undefined): ItemKind {
   return kind === 'presentation' || kind === 'spreadsheet' ? kind : 'document'
-}
-
-/**
- * The document a create call made, among those that appeared in the sidebar
- * since: the newest of its kind, preferring one with the requested title.
- */
-export function createdMatch<T extends { id: string; kind?: string; title: string }>(
-  created: { kind: ItemKind; title?: string }, appeared: readonly T[],
-): T | undefined {
-  const sameKind = appeared.filter(item => itemKind(item.kind) === created.kind)
-  const title = created.title?.trim().toLowerCase()
-  return (title && sameKind.find(item => item.title.trim().toLowerCase() === title)) || sameKind.at(-1)
 }
 
 /** Compares blocks by their visible text, ignoring surrounding whitespace. */

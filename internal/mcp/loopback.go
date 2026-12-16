@@ -68,6 +68,7 @@ type Loopback struct {
 	dhivehi   *dhivehi.Manager
 	browser   *browser.Manager
 	root      *modeHandlers
+	follow    func(ai.Event)
 	// rootCatalog serves the owner token. rootPluginRev tracks
 	// plugins.ToolsRevision() so any plugin enable/disable/reload/remove/tool
 	// sync rebuilds the root servers for both search and full modes.
@@ -124,7 +125,7 @@ func (l *Loopback) SetDhivehi(mgr *dhivehi.Manager) {
 	l.dhivehi = mgr
 	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, l.subagents, mgr, l.browser)
 	l.rootCatalog.runtimeMode = RuntimeDesktop
-	l.root = newModeHandlers(l.rootCatalog, nil)
+	l.root = l.ownerHandlers()
 	l.readOnlyOnce = sync.Once{}
 	l.readOnlyCatalog = nil
 }
@@ -137,7 +138,7 @@ func (l *Loopback) SetBrowser(mgr *browser.Manager) {
 	l.browser = mgr
 	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, l.subagents, l.dhivehi, mgr)
 	l.rootCatalog.runtimeMode = RuntimeDesktop
-	l.root = newModeHandlers(l.rootCatalog, nil)
+	l.root = l.ownerHandlers()
 	l.readOnlyOnce = sync.Once{}
 	l.readOnlyCatalog = nil
 }
@@ -152,7 +153,7 @@ func (l *Loopback) SetSubagents(subagents *app.Subagents) {
 	l.subagents = subagents
 	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents, l.dhivehi, l.browser)
 	l.rootCatalog.runtimeMode = RuntimeDesktop
-	l.root = newModeHandlers(l.rootCatalog, nil)
+	l.root = l.ownerHandlers()
 }
 
 func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager) (*Loopback, error) {
@@ -211,11 +212,7 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 			trackedRunID = options.RunID
 		}
 	}
-	var observe func(*sdk.Server)
-	if emit != nil {
-		observe = func(s *sdk.Server) { observeTools(s, emit, redact) }
-	}
-	handlers := newModeHandlers(cat, observe)
+	handlers := newModeHandlers(cat, l.observer(cat, emit, redact))
 	l.mu.Lock()
 	l.runs[token] = capability{handlers: handlers, ctx: ctx}
 	l.mu.Unlock()
@@ -290,7 +287,7 @@ func (l *Loopback) rootHandlers() *modeHandlers {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if rev != l.rootPluginRev {
-		l.root = newModeHandlers(l.rootCatalog, nil)
+		l.root = l.ownerHandlers()
 		l.rootPluginRev = rev
 	}
 	return l.root

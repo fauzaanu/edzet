@@ -48,6 +48,7 @@ var appIcon []byte
 func init() {
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
 	application.RegisterEvent[ai.Event](ai.RunEvent)
+	application.RegisterEvent[ai.Event](mcp.FollowEvent)
 	application.RegisterEvent[plugins.ChangedEvent](plugins.Changed)
 	application.RegisterEvent[plugins.ToolCallEvent](plugins.ToolCall)
 	application.RegisterEvent[plugins.ProviderCallEvent](plugins.ProviderCall)
@@ -217,6 +218,11 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	loopback.SetFollow(func(event ai.Event) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(mcp.FollowEvent, event)
+		}
+	})
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
 	pluginManager.Net().BlockLoopbackURL(loopback.URL)
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)

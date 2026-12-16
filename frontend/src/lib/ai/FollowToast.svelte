@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Offers an item a chat run created or changed while the open document has
-  // unsaved edits, instead of switching away from them.
+  // Preserve the current inline review until the user chooses to leave it.
   import { Presentation, Sheet, FileText, X } from '@lucide/svelte'
 
   let { title, kind, created, onopen, onclose }: {
@@ -21,24 +20,22 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="follow" role="status" lang="en" dir="ltr" aria-label={'AI ' + (created ? 'created' : 'changed') + ' a ' + noun}>
+<div class="follow" role="status" lang="en" dir="ltr" aria-label={'AI ' + (created ? 'created' : 'used') + ' a ' + noun}>
   <span class="icon-mark" aria-hidden="true"><Icon size={15} strokeWidth={2} /></span>
-  <p><span>AI {created ? 'created' : 'changed'}</span> <bdi dir="auto">{title.trim() || 'Untitled'}</bdi></p>
+  <p><span>AI {created ? 'created' : 'used'}</span> <bdi dir="auto">{title.trim() || 'Untitled'}</bdi></p>
   <button class="primary sm" type="button" onclick={onopen} title={'Open this ' + noun + '; your edits are saved first'}>Open</button>
   <button class="icon ghost" type="button" onclick={onclose} title="Dismiss" aria-label="Dismiss"><X size={14} /></button>
 </div>
 
 <style>
   .follow {
-    position: absolute;
-    z-index: 4;
-    inset-block-end: 40px;
-    inset-inline-start: 50%;
-    transform: translateX(-50%);
+    flex: none;
+    align-self: center;
+    margin-block: 6px;
     display: flex;
     align-items: center;
     gap: 8px;
-    max-inline-size: min(26rem, calc(100% - 32px));
+    max-inline-size: min(26rem, calc(100% - 12px));
     padding: 8px 8px 8px 12px;
     background: var(--elevated);
     border-radius: var(--r-card);

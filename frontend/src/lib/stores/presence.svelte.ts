@@ -2,7 +2,8 @@
 // writing right now, and which documents it holds locked against human edits.
 // The assistant store feeds it run starts, MCP tool activity and run ends; the
 // editor and the page render it as an emerald glow.
-import { AFTERGLOW_MS, MIN_VISIBLE_MS, callTarget, changedBlocks, refBlocks, createdMatch, followsCall, matchingBlocks, type ItemKind, type ItemRef, type PresenceMode } from '../ai/presence'
+import { AFTERGLOW_MS, MIN_VISIBLE_MS, callTarget, changedBlocks, refBlocks, matchingBlocks, type ItemRef, type PresenceMode } from '../ai/presence'
+import { actionLabel, type LiveAction } from '../ai/liveAction'
 import { isOrchestrationTool } from '../ai/toolActivity'
 import { markdownBlocks, markdownReferences, richContext } from '../markdown'
 import { editor } from './editor.svelte'
@@ -33,20 +34,29 @@ interface Pulse {
   until: number
 }
 
-/** The slide or sheet the AI last wrote in an open item, for the view to follow. */
+/** The slide or sheet the AI last used in an open item, for the view to follow. */
 export interface Focus {
   key: string
   runId: string
   item: ItemRef
 }
 
-/** A chat run created or changed an item other than the open one. */
 export interface FollowRequest {
   key: string
-  runId: string
+  projectId: string
   documentId: string
-  /** Set for an item the run created, so the view can say so. */
-  created?: ItemKind
+  created: boolean
+  design?: boolean
+}
+
+interface Action {
+  key: string
+  projectId: string
+  label: string
+  status: LiveAction['status']
+  until: number
+  documentId?: string
+  focus?: Focus
 }
 
 export interface Glow {
@@ -68,21 +78,72 @@ class Presence {
   private pulses = $state<Pulse[]>([])
   private now = $state(Date.now())
   private timer: ReturnType<typeof setTimeout> | undefined
-  /** Per open item, the slide or sheet a live run last wrote. */
-  focusing = $state<Record<string, Focus>>({})
-  /** The latest item a live chat run created or changed elsewhere, until the app handles it. */
   request = $state<FollowRequest | null>(null)
-  private creating: { key: string; runId: string; created: { kind: ItemKind; title?: string } }[] = []
-  /** run:document pairs already followed (or the run's own scope), so each is followed once. */
-  private followed = new Set<string>()
+  private actions = $state<Action[]>([])
+  private latestTarget = ''
+
+  action(projectId: string | null) {
+    const actions = this.actions.filter(action => action.projectId === projectId).reverse()
+    return actions.find(action => action.status === 'Running') ?? actions[0]
+  }
+
+  // Only the desktop dispatch stream drives navigation. Chat history, run
+  // recovery and a late completion must never take the view back in time.
+  follow(event: LiveAction, projectId: string | null) {
+    if (!projectId || (event.scope.projectId && event.scope.projectId !== projectId)) {
+      if (event.status !== 'Running') this.actions = this.actions.filter(action => action.key !== event.callId)
+      return
+    }
+    const key = event.callId
+    const run = event.runId ? this.runs[event.runId] : undefined
+    const isBrowser = event.toolName.startsWith('edzet_browser_') && !event.toolName.includes('annotation')
+    if (event.status === 'Running') {
+      const target = callTarget(event.toolName, event.arguments ?? '')
+      const id = target.documents.at(-1)?.id
+      this.actions.push({ key, projectId, label: actionLabel(event.toolName), status: event.status, until: Infinity,
+        documentId: id, focus: target.item && { key, runId: event.runId ?? '', item: target.item } })
+      if (isBrowser) {
+        // The browser activation event owns the actual tab and native view.
+        if (event.toolName !== 'edzet_browser_status') {
+          this.latestTarget = key
+          this.request = null
+        }
+        return
+      }
+      if (isOrchestrationTool(event.toolName)) return
+      if (target.created || event.toolName === 'edzet_get_revision' || event.toolName === 'edzet_batch' || event.toolName.includes('annotation')) this.latestTarget = key
+      if (!id || event.toolName === 'edzet_get_revision') return
+      this.latestTarget = key
+      this.request = { key, projectId, documentId: id, created: false, design: event.toolName.endsWith('_document_design') }
+      if (target.mode === 'write' && run && !run.written.includes(id)) run.written.push(id)
+      if (target.refs || target.blockIndex !== undefined) {
+        this.blockRequest = { key, documentId: id, refs: target.refs, index: target.blockIndex }
+      }
+    } else {
+      const action = this.actions.find(action => action.key === key)
+      if (!action) return
+      action.status = event.status
+      action.until = Date.now() + MIN_VISIBLE_MS
+      const id = event.scope.documentId
+      if (id && event.status === 'Done' && action.projectId === projectId) {
+        const created = /^edzet_(create_|import_|duplicate_|apply_template)/.test(event.toolName)
+        if (created && run && !run.written.includes(id)) run.written.push(id)
+        if (this.latestTarget === key) this.request = { key, projectId, documentId: id, created }
+      }
+      if (event.status === 'Failed' && this.request?.key === key) this.request = null
+      this.schedule()
+    }
+  }
+
+  blockRequest = $state<{ key: string; documentId: string; refs?: [string, string][]; index?: number } | null>(null)
 
   start(id: string, kind: PresenceRun['kind'], harness: string, scope: PresenceRun['scope']) {
     this.runs[id] = { startedAt: Date.now(), id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
-    if (scope.documentId) this.followed.add(id + ':' + scope.documentId)
   }
 
   focus(documentId: string | undefined): Focus | undefined {
-    return documentId ? this.focusing[documentId] : undefined
+    if (!documentId) return
+    return this.actions.filter(action => action.documentId === documentId).at(-1)?.focus
   }
 
   /** Slides or sheets glowing in an open item right now. */
@@ -93,26 +154,6 @@ class Presence {
       .map(pulse => ({ mode: pulse.mode, item: pulse.item! }))
   }
 
-  /**
-   * New documents appeared in the sidebar: the one a live chat run's create
-   * call made becomes a follow request.
-   */
-  listed(appeared: readonly { id: string; kind?: string; title: string }[]) {
-    if (!appeared.length) return
-    for (const pending of [...this.creating]) {
-      if (!this.runs[pending.runId]?.live) continue
-      const match = createdMatch(pending.created, appeared)
-      if (!match) continue
-      this.creating = this.creating.filter(item => item !== pending)
-      this.followed.add(pending.runId + ':' + match.id)
-      // The run made this item: it stays held (locked and glowing) until the run ends.
-      const written = this.runs[pending.runId].written
-      if (!written.includes(match.id)) written.push(match.id)
-      this.request = { key: pending.key, runId: pending.runId, documentId: match.id, created: pending.created.kind }
-      return
-    }
-  }
-
   /** The app handled (or dropped) a follow request. */
   settle(key: string) {
     if (this.request?.key === key) this.request = null
@@ -121,9 +162,6 @@ class Presence {
   /** The run finished, failed, was cancelled or lost its connection: unlock and fade its glow. */
   end(id: string) {
     delete this.runs[id]
-    this.creating = this.creating.filter(item => item.runId !== id)
-    for (const [documentId, focus] of Object.entries(this.focusing)) if (focus.runId === id) delete this.focusing[documentId]
-    for (const key of this.followed) if (key.startsWith(id + ':')) this.followed.delete(key)
     const now = Date.now()
     for (const pulse of this.pulses) {
       if (pulse.runId === id && pulse.until === Infinity) pulse.until = Math.max(pulse.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
@@ -140,7 +178,6 @@ class Presence {
     const key = id + ':' + event.callId
     const now = Date.now()
     const existing = this.pulses.find(pulse => pulse.key === key)
-    if (event.status === 'Failed') this.creating = this.creating.filter(item => item.key !== key)
     if (existing) {
       if (event.status !== 'Running') existing.until = Math.max(existing.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
       this.schedule()
@@ -151,19 +188,8 @@ class Presence {
       for (const document of target.documents) if (!run.written.includes(document.id)) run.written.push(document.id)
     }
     const open = editor.draft?.document
-    if (run.live && run.kind === 'chat' && event.status !== 'Failed') {
-      if (target.created) this.creating.push({ key, runId: id, created: target.created })
-      else if (target.mode === 'write' && followsCall(event.toolName)) {
-        const elsewhere = target.documents.find(document => document.id !== open?.id && !this.followed.has(id + ':' + document.id))
-        if (elsewhere) {
-          this.followed.add(id + ':' + elsewhere.id)
-          this.request = { key, runId: id, documentId: elsewhere.id }
-        }
-      }
-    }
     if (!open || !run.live) return
     const named = target.documents.find(document => document.id === open.id)
-    if (named && target.item && target.mode === 'write') this.focusing[open.id] = { key, runId: id, item: target.item }
     let blocks: string[]
     if (named && target.kind) {
       // A slide or sheet call glows its item and the canvas, never Markdown blocks.
@@ -238,14 +264,14 @@ class Presence {
     return { blocks, page }
   }
 
-
-
   /** Prunes faded pulses and wakes again at the next fade. */
   private schedule() {
     clearTimeout(this.timer)
     this.now = Date.now()
     this.pulses = this.pulses.filter(pulse => pulse.until > this.now)
-    const next = Math.min(...this.pulses.map(pulse => pulse.until))
+    this.actions = this.actions.filter(action => action.until > this.now)
+    if (this.blockRequest && !this.actions.some(action => action.key === this.blockRequest?.key)) this.blockRequest = null
+    const next = Math.min(...this.pulses.map(pulse => pulse.until), ...this.actions.map(action => action.until))
     if (Number.isFinite(next)) this.timer = setTimeout(() => this.schedule(), Math.max(16, next - this.now + 4))
   }
 }

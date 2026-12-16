@@ -42,7 +42,7 @@
   import type { Decoration, SuggesterContext, SuggesterMatch, SuggestionItem } from '../plugins/types'
   import { plugins, type PlacedFold, type PlacedGutterMarker, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { blockKey as aiBlockKey } from '../ai/presence'
+  import { blockKey as aiBlockKey, blockOffset } from '../ai/presence'
   import type { ExplainWordResult, ReviewSuggestion } from '../api/dhivehi'
   import { dhivehi, containsThaana, extractSentenceAt, locatePhraseSpan, resolveActiveAITarget } from '../stores/dhivehi.svelte'
   import { hasHoverLookupModifier, isAltKeyEvent, isHoverLookupHotkey, resolveDhivehiHoverMode, shouldDismissHoverOnKeydown } from './hoverLookup'
@@ -241,6 +241,21 @@
 
   // Paragraphs an AI run is reading or writing glow emerald.
   let glow = $derived(presence.glow(documentId))
+
+  // Follow the block without stealing the caret from chat or an active IME.
+  $effect(() => {
+    const request = presence.blockRequest
+    if (!request || request.documentId !== documentId || composing || editing) return
+    const offset = blockOffset(body, request)
+    if (offset === undefined) return
+    const block = previousBlocks.find(block => block.start <= offset && offset < block.end)
+    const start = block?.start ?? offset
+    untrack(() => unfoldAround(start))
+    const frame = requestAnimationFrame(() => {
+      blockElement(start)?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    })
+    return () => cancelAnimationFrame(frame)
+  })
 
   // An AI run takes the document: close the open block. Its text is already
   // in the draft, so nothing typed is lost. IME composition finishes first.

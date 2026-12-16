@@ -4,7 +4,9 @@
   import { ArrowLeftToLine, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
-  import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
+  import { Events } from '@wailsio/runtime'
+  import ToolAction from './lib/ai/ToolAction.svelte'
+  import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { shouldOverlayChat } from './lib/ai/chatLayout'
   import { assistant } from './lib/stores/assistant.svelte'
@@ -367,35 +369,57 @@
     if (aiLocked) untrack(() => void editor.flush())
   })
 
-  // Follow a live chat run to an item it created or changed elsewhere: open it
-  // when nothing would be lost, otherwise offer it. The run keeps going.
+  // Subscribe independently of the chat view, including owner-transport calls.
+  onMount(() => Events.On('workspace:tool', event => presence.follow(event.data, studio.projectId)))
+  const toolAction = $derived(presence.action(studio.projectId))
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
     const request = presence.request
-    if (request) untrack(() => void follow(request))
-  })
-
-  async function follow(request: FollowRequest) {
-    presence.settle(request.key)
-    const listed = studio.documents.find(item => item.id === request.documentId)
-    const projectId = presence.runs[request.runId]?.scope.projectId
-    if (!projectId || projectId !== studio.projectId) return
-    const action = followAction({ targetId: request.documentId, openId: editor.draft?.document.id, dirty: editor.dirty, lockedOpen: aiLocked })
-    if (action === 'none') return
-    if (action === 'offer' || studio.switching || !!studioView && !!editor.draft) {
-      followOffer = { documentId: request.documentId, title: listed?.title ?? '', kind: request.created ?? itemKind(listed?.kind),
-        created: !!request.created, projectId }
+    if (!request || studio.switching || studio.loading) return
+    if (request.projectId !== studio.projectId) {
+      untrack(() => presence.settle(request.key))
       return
     }
-    await openFollowed(request.documentId, projectId)
+    // Only open an item in this project's live tree. A newly created file
+    // may arrive a little later in the batched workspace:changed refresh.
+    const listed = studio.documents.find(item => item.id === request.documentId && item.projectId === request.projectId)
+    if (!listed) {
+      const timer = setTimeout(() => presence.settle(request.key), 5000)
+      return () => clearTimeout(timer)
+    }
+    untrack(() => void follow(request, listed.title, listed.kind))
+  })
+
+  async function follow(request: FollowRequest, title: string, kind: string) {
+    presence.settle(request.key)
+    const { documentId, projectId, created } = request
+    if (editor.inlinePaused && documentId !== openDocument) {
+      followOffer = { documentId, title, kind: itemKind(kind), created, projectId }
+      return
+    }
+    await openFollowed(documentId, projectId)
+    if (projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
+    if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
+      plugins.openDocumentView(HTML_DESIGN_VIEW)
+    } else if (presence.blockRequest?.key === request.key || hostView) {
+      editor.pagesView = false
+      if (hostView || replacing) plugins.openDocumentView(null)
+    }
   }
 
   async function openFollowed(documentId: string, projectId: string) {
     followOffer = null
     if (projectId !== studio.projectId) return
+    const listed = studio.documents.find(item => item.id === documentId && item.projectId === projectId)
+    if (!listed) return
     studioView = null
-    await studio.selectDocument(documentId)
+    if (isBrowserKind(listed.kind)) return openBrowserFile(documentId)
+    // The browser can cover the same draft. Reveal it even on a repeated
+    // read or edit of the turn's original document. Switching files uses
+    // editor.open's save/conflict guards, including slide and grid saves.
+    if (openDocument === documentId) workspaceMode.set(modeForKind(listed.kind))
+    else await studio.selectDocument(documentId)
   }
 
   // Opening another file leaves a studio view.
@@ -1001,11 +1025,6 @@
     {/if}
     <PluginToasts />
     <VoiceBar />
-    {#if followOffer && followOffer.projectId === studio.projectId && followToast.component}
-      {@const offer = followOffer}
-      <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
-        onopen={() => void openFollowed(offer.documentId, offer.projectId)} onclose={() => { followOffer = null }} />
-    {/if}
     {#if plugins.activePublish}
       {@const job = plugins.activePublish}
       <div class="publish-strip" role="status" aria-live="polite">
@@ -1130,6 +1149,7 @@
                     <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
                   {/if}
                     </main>
+                    {#if toolAction && !pluginTab && !studioView}<ToolAction label={toolAction.label} status={toolAction.status} />{/if}
                     <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
                     {#if editor.draft && !pluginTab && !studioView}
                       <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'}
@@ -1146,6 +1166,12 @@
                     </div>
                   {/if}
                 </div>
+                {#if followOffer && followOffer.projectId === studio.projectId && followToast.component}
+                  {@const offer = followOffer}
+                  <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
+                    onopen={() => void openFollowed(offer.documentId, offer.projectId)} onclose={() => { followOffer = null }} />
+                {/if}
+                {#if toolAction && (pluginTab || studioView)}<ToolAction label={toolAction.label} status={toolAction.status} />{/if}
               </div>
             </div>
           {:else}

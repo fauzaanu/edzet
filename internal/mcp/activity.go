@@ -45,7 +45,7 @@ func resolveActivityCall(name string, rawArgs json.RawMessage) (string, json.Raw
 	return innerName, args
 }
 
-func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) string) {
+func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) string, cat *toolCatalog, follow func(ai.Event)) {
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
 			call, ok := request.(*sdk.CallToolRequest)
@@ -59,16 +59,48 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 					return redact(redactBrowserArgumentString(s))
 				}
 			}
-			event := ai.Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: redact(toolName), Status: "Running",
-				Arguments: ai.RedactArguments(rawArgs, argRedact)}
-			emit(event)
+			event := ai.Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: redact(toolName), Status: "Running"}
+			if emit != nil {
+				event.Arguments = ai.RedactArguments(rawArgs, argRedact)
+				emit(event)
+			}
+			live := ai.Event{Kind: "mcp", ToolName: event.ToolName, CallID: event.CallID, Status: event.Status}
+			if follow != nil {
+				if cat.run != nil {
+					live.RunID = cat.run.RunID
+					live.Scope.ProjectID = cat.run.ProjectID
+				} else if strings.HasPrefix(toolName, "edzet_browser_") && cat.workspace != nil {
+					// The desktop owner transport has no chat grant. Use the
+					// current vault for its native foreground-page signal.
+					if folder, err := cat.workspace.GetOpenFolder(ctx); err == nil {
+						live.Scope.ProjectID = folder.Workspace.ID
+						ctx = browser.WithAgentProject(ctx, live.Scope.ProjectID)
+					}
+				}
+				if entry := cat.byName[toolName]; entry != nil && cat.available(entry) {
+					live.Arguments = followCoordinates(toolName, rawArgs, redact)
+				} else if entry == nil && toolName != searchToolName {
+					live.ToolName = "edzet_call_plugin_tool"
+				}
+				follow(live)
+			}
 			result, err := next(ctx, method, request)
 			event.Status = "Done"
 			typed, _ := result.(*sdk.CallToolResult)
 			if err != nil || typed == nil || typed.IsError {
 				event.Status = "Failed"
 			}
-			emit(event)
+			if emit != nil {
+				emit(event)
+			}
+			if follow != nil {
+				live.Status = event.Status
+				live.Arguments = ""
+				if event.Status == "Done" {
+					live.Scope.DocumentID = redact(followResult(toolName, typed))
+				}
+				follow(live)
+			}
 			return result, err
 		}
 	})

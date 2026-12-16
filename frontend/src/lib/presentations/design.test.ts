@@ -197,10 +197,9 @@ test('renderSlide renders v2 gradients, scrims, icons, chart palette, and reject
   assert.ok(svg.includes(roles.chart[2]))
 })
 
-test('presence maps v2 presentation write tools and never glows/locks read-only tools', () => {
+test('presentation checks and renders identify the deck without taking a write lock', () => {
   for (const writeTool of ['edzet_update_presentation_theme', 'edzet_set_presentation_sections']) {
     assert.equal(presenceMod.callMode(writeTool), 'write')
-    assert.equal(presenceMod.followsCall(writeTool), true)
     const target = presenceMod.callTarget(writeTool, JSON.stringify({ id: 'deck-1' }))
     assert.equal(target.mode, 'write')
     assert.equal(target.kind, 'presentation')
@@ -211,10 +210,10 @@ test('presence maps v2 presentation write tools and never glows/locks read-only 
     'edzet_list_deck_designs', 'edzet_check_presentation', 'edzet_render_slide', 'edzet_save_deck_design',
   ]) {
     assert.equal(presenceMod.callMode(readTool), 'read')
-    assert.equal(presenceMod.followsCall(readTool), false)
     const target = presenceMod.callTarget(readTool, JSON.stringify({ id: 'deck-1' }))
     assert.equal(target.mode, 'read')
-    assert.equal(target.kind, undefined)
-    assert.deepEqual(target.documents, [])
+    const hasDeck = readTool === 'edzet_check_presentation' || readTool === 'edzet_render_slide'
+    assert.equal(target.kind, hasDeck ? 'presentation' : undefined)
+    assert.deepEqual(target.documents, hasDeck ? [{ id: 'deck-1' }] : [])
   }
 })
