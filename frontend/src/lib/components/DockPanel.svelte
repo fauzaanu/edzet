@@ -112,7 +112,7 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    min-block-size: 44px;
+    min-block-size: var(--h-workspace-header);
     border-block-end: 1px solid var(--line);
     padding-inline: 14px 8px;
     color: var(--quiet);

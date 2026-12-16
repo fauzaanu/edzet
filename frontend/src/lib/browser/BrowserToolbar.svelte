@@ -167,6 +167,11 @@
     min-inline-size: 0;
   }
 
+  .browser-toolbar-wrap:not(.compact) {
+    display: grid;
+    block-size: var(--h-workspace-header);
+  }
+
   .browser-toolbar,
   .nav-group {
     display: flex;

@@ -16,8 +16,9 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   const css = read('../src/app.css')
   // One grid row for the whole window: no 44px row across the sidebars.
   assert.match(css, /\.app \{[^]*?grid-template-rows: minmax\(0, 1fr\);/)
-  assert.doesNotMatch(css, /grid-template-rows: 44px minmax\(0, 1fr\)/)
-  assert.match(css, /\.masthead \{[^}]*block-size: 44px;/)
+  assert.doesNotMatch(css, /grid-template-rows: (?:44px|var\(--h-workspace-header\)) minmax\(0, 1fr\)/)
+  assert.match(css, /--h-workspace-header: 44px;/)
+  assert.match(css, /\.masthead \{[^}]*block-size: var\(--h-workspace-header\);/)
   // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
   assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage">/)
@@ -27,9 +28,10 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
   assert.match(app, /<div class="canvas-stage">\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
-  // Both dock headers align with the canvas.
-  assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: 44px;/)
-  assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: 44px minmax\(0, 1fr\) auto;/)
+  // Both dock headers align with the browser across the full workspace.
+  assert.match(read('../src/lib/browser/BrowserToolbar.svelte'), /\.browser-toolbar-wrap:not\(\.compact\) \{[^}]*block-size: var\(--h-workspace-header\);/)
+  assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: var\(--h-workspace-header\);/)
+  assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: var\(--h-workspace-header\) minmax\(0, 1fr\) auto;/)
   // The Files toggle, its shortcut and the Chat toggle stay in place.
   const masthead = read('../src/lib/components/Masthead.svelte')
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)

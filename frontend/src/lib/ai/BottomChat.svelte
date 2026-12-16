@@ -1056,7 +1056,7 @@
     block-size: 100%;
     min-block-size: 0;
     display: grid;
-    grid-template-rows: 44px minmax(0, 1fr) auto;
+    grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
     padding-block-end: 12px;
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
@@ -1065,7 +1065,7 @@
   .chat-view { display: contents; }
   .chat-view[hidden] { display: none; }
   /* A right-side panel fills the sidebar under the same 44px header. */
-  .panel-view { grid-row: 1 / -1; display: grid; grid-template-rows: 44px minmax(0, 1fr); min-block-size: 0; margin-block-end: -12px; }
+  .panel-view { grid-row: 1 / -1; display: grid; grid-template-rows: var(--h-workspace-header) minmax(0, 1fr); min-block-size: 0; margin-block-end: -12px; }
   .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
   .panel-body.projects { display: flex; flex-direction: column; padding: 0; }
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }

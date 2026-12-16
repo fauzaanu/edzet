@@ -1284,7 +1284,7 @@
     scrollbar-width: none;
     inline-size: 40px;
     block-size: 100%;
-    padding-block: 3px;
+    padding-block: calc((var(--h-workspace-header) - var(--h-primary)) / 2);
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
   }
@@ -1294,7 +1294,7 @@
     display: grid;
     place-items: center;
     inline-size: 100%;
-    block-size: 36px;
+    block-size: var(--h-primary);
     padding: 0;
     border: 0;
     border-radius: 0;

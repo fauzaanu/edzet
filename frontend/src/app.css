@@ -113,6 +113,7 @@ body { margin: 0; }
   --h-compact: 28px;
   --h-control: 32px;
   --h-primary: 36px;
+  --h-workspace-header: 44px;
   --ease: cubic-bezier(.2, 0, 0, 1);
   --page-gutter: clamp(28px, 5vw, 72px);
 
@@ -306,7 +307,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   position: relative;
   z-index: 3;
   flex: none;
-  block-size: 44px;
+  block-size: var(--h-workspace-header);
   box-sizing: border-box;
   /* The fallback toolbar appears only while Projects is hidden. */
   display: grid;

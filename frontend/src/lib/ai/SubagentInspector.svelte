@@ -157,7 +157,7 @@
   .inspector {
     grid-row: 1 / -1;
     display: grid;
-    grid-template-rows: 44px minmax(0, 1fr) auto;
+    grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
     min-block-size: 0;
     min-inline-size: 0;
   }
