@@ -1,18 +1,19 @@
 <script lang="ts">
   import { CodeXml, RotateCcw, Sparkles } from '@lucide/svelte'
   import { onDestroy } from 'svelte'
-  import { ai } from '../api/ai'
-  import { errorMessage } from '../api/errors'
+  import { ai, type InlineRequest } from '../api/ai'
+  import { errorCode, errorMessage } from '../api/errors'
   import { previewHTML } from '../api/exports'
   import { writing } from '../api/writing'
   import Thinking from '../ai/Thinking.svelte'
   import { t } from '../i18n.svelte'
-  import { activeRun, assistant } from '../stores/assistant.svelte'
+  import { assistant } from '../stores/assistant.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { filterPublicationCSS, hookState, hooks } from '../plugins/core.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { renderMarkdownWithPlugins } from '../markdown'
+  import { canCorrect, correctionInstruction, designFeedback } from './repair'
 
   let { documentId, visible, onsetup }: { documentId: string; visible: boolean; onsetup: () => void } = $props()
   let prompt = $state('')
@@ -27,6 +28,8 @@
   let preview = $state<{ html: string; version: number; css: string | null }>()
   let promptInput = $state<HTMLInputElement>()
   let destroyed = false
+  let generated: { request: InlineRequest; corrected: boolean } | undefined
+  let feedback = ''
 
   const document = $derived(editor.draft?.document)
   const savedCss = $derived(document?.htmlCss ?? '')
@@ -66,14 +69,33 @@
     // Rerun when plugins add or remove an html:css filter.
     void hookState.revision
     const base = css ?? savedCss
-    const timer = setTimeout(() => {
-      void filterPublicationCSS(base, { documentId, purpose: 'preview' })
-        .then(filtered => previewHTML(documentId, filtered ?? css))
-        .then(html => {
-          if (active) preview = { html: withPluginRendering(html), version: currentVersion, css }
-        }, cause => {
-          if (active) previewError = errorMessage(cause)
-        })
+    const timer = setTimeout(async () => {
+      try {
+        // Validate the original generated draft before plugins can change it.
+        // Reuse the resulting preview unless a plugin supplies different CSS.
+        let html: string | undefined
+        if (generated && css !== null) {
+          try {
+            html = await previewHTML(documentId, css)
+          } catch (cause) {
+            if (!active) return
+            feedback = designFeedback(errorCode(cause), errorMessage(cause))
+            if (feedback && canCorrectDraft()) {
+              await generate('repair')
+              return
+            }
+            throw cause
+          }
+          if (!active) return
+          feedback = ''
+        }
+        const filtered = await filterPublicationCSS(base, { documentId, purpose: 'preview' })
+        if (!active) return
+        if (html === undefined || filtered !== null) html = await previewHTML(documentId, filtered ?? css)
+        if (active) preview = { html: withPluginRendering(html), version: currentVersion, css }
+      } catch (cause) {
+        if (active) previewError = errorMessage(cause)
+      }
     }, css === null ? 0 : 180)
     return () => { active = false; clearTimeout(timer) }
   })
@@ -97,16 +119,26 @@
   function discard() {
     if (runId) assistant.discardInline(runId)
     runId = ''
+    generated = undefined
+    feedback = ''
     draftCss = null
     editVersion = undefined
     operationError = ''
   }
 
-  async function generate() {
+  function canCorrectDraft() {
     const harness = assistant.defaultProvider
-    const instruction = prompt.trim()
+    return !!generated && !!harness && visible && document?.id === documentId && canCorrect(generated.request, generated.corrected, {
+      documentId, version: document.version, prompt: prompt.trim(), harness, model: assistant.selectedModel(harness),
+      completed: run?.status === 'done' && !run.stopRequested,
+    })
+  }
+
+  async function generate(mode: 'new' | 'repair' | 'retry' = 'new') {
+    const harness = assistant.defaultProvider
+    const diagnostic = mode === 'new' ? '' : feedback
+    const instruction = correctionInstruction(prompt.trim(), diagnostic)
     if (!harness || !instruction || thinking || saving) return
-    discard()
     generating = true
     try {
       if (!await editor.flush()) {
@@ -115,15 +147,25 @@
       }
       const current = editor.draft?.document
       if (destroyed || current?.id !== documentId) return
+      if (mode === 'repair' && !canCorrectDraft()) {
+        previewError = feedback
+        return
+      }
+      discard()
+      feedback = diagnostic
       editVersion = current.version
-      const id = await assistant.startInline({
+      const request: InlineRequest = {
         scope: { projectId: current.projectId, documentId }, harness, model: assistant.selectedModel(harness),
         effort: modelPicker.effortFor(harness, assistant.selectedModel(harness)),
         action: 'design_html', language: '', instruction,
         target: { documentId, version: current.version, selection: null },
-      })
+      }
+      const id = await assistant.startInline(request)
       if (destroyed) assistant.discardInline(id)
-      else runId = id
+      else {
+        generated = { request, corrected: !!diagnostic }
+        runId = id
+      }
     } catch (cause) {
       operationError = errorMessage(cause)
     } finally {
@@ -138,6 +180,8 @@
   }
 
   function editCSS(value: string) {
+    generated = undefined
+    feedback = ''
     if (draftCss === null) editVersion = version
     draftCss = value
   }
@@ -189,7 +233,7 @@
           <button type="button" class="primary sm" disabled={!canKeep || saving || thinking} onclick={() => void save()}>{t('keep')}</button>
         {/if}
         {#if runId && assistant.defaultProvider}
-          <button type="button" class="ghost sm" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate()}>{t('retry')}</button>
+          <button type="button" class="ghost sm" disabled={!prompt.trim() || thinking || saving} onclick={() => void generate('retry')}>{t('retry')}</button>
         {/if}
         <button type="button" class="ghost sm" disabled={saving || thinking} onclick={discard}>{t('discard')}</button>
       </div>

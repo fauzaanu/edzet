@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"edzet/internal/export"
 	"edzet/internal/model"
 )
 
@@ -427,8 +428,8 @@ func InlinePromptWithOptions(c WritingContext, action, language, instruction, so
 
 func HTMLDesignPrompt(c WritingContext, kind model.DocumentKind, title, instruction string) string {
 	var b strings.Builder
-	b.WriteString("Return only self-contained CSS (no HTML, fences, external URLs, imports, or scripts; use @page for print).\n")
-	fmt.Fprintf(&b, "Document: kind=%q title=%q\n", kind, title)
+	b.WriteString("Return only self-contained CSS. " + export.DesignCSSRules + " Print: @page.\n")
+	fmt.Fprintf(&b, "Document: %q %q\n", kind, title)
 	if block := skillsBlock(c.Skills); block != "" {
 		b.WriteString(block)
 		b.WriteByte('\n')

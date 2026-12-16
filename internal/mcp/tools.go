@@ -12,6 +12,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
@@ -628,11 +629,11 @@ func designOf(d model.Document) documentDesign {
 // registerDesignTools adds the tools of the HTML Design plugin. They are
 // discoverable and callable only while that plugin is enabled.
 func registerDesignTools(cat *toolCatalog, w *app.Workspace) {
-	tool(cat, "design", "get_document_design", "Get a document's HTML Design: the publication CSS used by the HTML preview, HTML exports and designed PDF exports (export_document format html_pdf). An empty css means no saved design.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (documentDesign, error) {
+	tool(cat, "design", "get_document_design", "Get document CSS for HTML preview and HTML or html_pdf exports. Empty means no saved design.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (documentDesign, error) {
 		d, err := w.GetDocument(ctx, in.ID)
 		return designOf(d), err
 	})
-	tool(cat, "design", "update_document_design", "Save a document's publication CSS at the expected version. The CSS must be self-contained: no HTML, imports, CSS escapes or resource URLs, under 64 KiB. Use an empty css to clear the design.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "design", "update_document_design", "Save document CSS at the expected version. "+export.DesignCSSRules+" Empty CSS clears it.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		CSS string `json:"css" jsonschema:"Publication CSS. Use an empty string to clear."`
 	}) (documentDesign, error) {

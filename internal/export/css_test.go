@@ -84,3 +84,31 @@ func TestPublicationDesignExports(t *testing.T) {
 		})
 	}
 }
+
+func TestDesignDiagnostics(t *testing.T) {
+	// These messages are also sent on repair. Keep them actionable, bounded,
+	// and independent of user text and resource locations.
+	for _, tc := range []struct{ css, reason string }{
+		{strings.Repeat("ދ", 32769), "65538 bytes"},
+		{"\xff", "UTF-8"},
+		{"/* < */", "cannot contain <"},
+		{`p { content: "\1234" }`, "backslashes"},
+		{"\x00", "control character"},
+		{"@IM/**/PORT 'private';", "@import"},
+		{"javascript:private", "javascript:"},
+		{"url(data:private)", "url()"},
+		{"u/**/RL (private)", "url()"},
+		{"src(private)", "src()"},
+		{"image(private)", "image()"},
+		{"image-set(private)", "image-set()"},
+	} {
+		_, err := SanitizeCSS(tc.css)
+		if !errors.Is(err, model.ErrValidation) || !strings.HasPrefix(err.Error(), "Design CSS ") ||
+			!strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private") || len(err.Error()) > 240 {
+			t.Errorf("expected safe diagnostic for %q, got %v", tc.reason, err)
+		}
+	}
+	if _, err := SanitizeCSS(strings.Repeat("ދ", 32768)); err != nil {
+		t.Fatalf("64 KiB allowed: %v", err)
+	}
+}

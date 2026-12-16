@@ -3,6 +3,8 @@ package ai
 import (
 	"strings"
 	"testing"
+
+	"edzet/internal/model"
 )
 
 func TestChatPromptStatesActiveFolderAndWorkspaceRules(t *testing.T) {
@@ -37,5 +39,14 @@ func TestChatPromptStatesActiveFolderAndWorkspaceRules(t *testing.T) {
 	hostile := ChatPrompt(WritingContext{Folder: &ActiveFolder{Name: "a\nb", Path: "/x/a\nb"}}, Scope{ProjectID: "p"}, "Hi")
 	if !strings.Contains(hostile, `Active folder: "a b"`) || !strings.Contains(hostile, `Working directory: "/x/a b"`) {
 		t.Errorf("folder name added prompt lines:\n%s", hostile)
+	}
+}
+
+func TestHTMLDesignPromptExplainsCSSRestrictions(t *testing.T) {
+	prompt := HTMLDesignPrompt(WritingContext{}, model.DocumentNote, "Report", "Make it readable")
+	for _, want := range []string{"UTF-8", "64 KiB", "<", "backslashes", "controls", "@import", "javascript:", "url()", "local/data", "src()", "image()", "image-set()"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("missing restriction %q", want)
+		}
 	}
 }
