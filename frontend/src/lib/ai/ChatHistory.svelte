@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, Check, MessageSquarePlus, Pencil, Search, Trash2, X } from '@lucide/svelte'
+  import { Archive, ArchiveRestore, Check, FileText, Folder, Globe, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { chat, type Thread } from '../api/chat'
   import { errorMessage } from '../api/errors'
   import Modal from '../components/Modal.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { chatThreads, modelLabel, type ChatScope } from '../stores/chatThreads.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { chatScopeCopy, chatScopeKind, chatScopeTooltip, type ChatScopeKind } from './chatScope'
 
   /** The chats of the open document or folder: search, switch, rename, archive and delete. */
-  let { scope, activeThreadId, onclose, onopen, onnew }: {
+  let { scope, scopeKind, activeThreadId, onclose, onopen, onnew }: {
     scope: ChatScope
+    scopeKind?: ChatScopeKind
     activeThreadId: string
     onclose: () => void
     onopen: (thread: Thread) => void
@@ -34,7 +37,15 @@
   let deleting = $state(false)
   let request = 0
 
-  const hereLabel = $derived(scope.documentId ? 'This document' : 'Folder chats')
+  const effectiveScopeKind = $derived.by<ChatScopeKind>(() => {
+    if (scopeKind) return scopeKind
+    if (!scope.documentId) return 'vault'
+    const listed = studio.documents.find(item => item.id === scope.documentId)
+    if (listed) return chatScopeKind(listed.kind)
+    if (browserStore.activeFile?.id === scope.documentId) return 'browser'
+    return 'document'
+  })
+  const hereLabel = $derived(chatScopeCopy(effectiveScopeKind).historyHere)
 
   function listRequest(cursor: string) {
     return {
@@ -98,7 +109,20 @@
 
   function documentLabel(thread: Thread) {
     if (!thread.documentId) return 'Folder chat'
-    return studio.documents.find(item => item.id === thread.documentId)?.title.trim() || 'Untitled'
+    const listed = studio.documents.find(item => item.id === thread.documentId)
+    if (listed) return listed.title.trim() || 'Untitled'
+    if (browserStore.activeFile?.id === thread.documentId) {
+      return browserStore.activeFile.title.trim() || 'Untitled'
+    }
+    return 'Untitled'
+  }
+
+  function documentKind(thread: Thread): ChatScopeKind {
+    if (!thread.documentId) return 'vault'
+    const listed = studio.documents.find(item => item.id === thread.documentId)
+    if (listed) return chatScopeKind(listed.kind)
+    if (browserStore.activeFile?.id === thread.documentId) return 'browser'
+    return 'document'
   }
 
   function when(thread: Thread) {
@@ -243,7 +267,17 @@
                     <span class="provider" aria-hidden="true"><ProviderIcon provider={thread.harness} size={13} /></span>
                     <span class="model" dir="auto">{modelLabel(thread.harness, thread.model)}</span>
                   {/if}
-                  {#if everywhere}<span class="where" dir="auto">{documentLabel(thread)}</span>{/if}
+                  {#if everywhere}
+                    {@const kind = documentKind(thread)}
+                    <span class="where" data-kind={kind} title={kind === 'vault' ? 'Folder chat' : chatScopeTooltip(kind, documentLabel(thread))}>
+                      {#if kind === 'browser'}<Globe size={11} strokeWidth={1.9} aria-hidden="true" />
+                      {:else if kind === 'presentation'}<Presentation size={11} strokeWidth={1.9} aria-hidden="true" />
+                      {:else if kind === 'spreadsheet'}<Sheet size={11} strokeWidth={1.9} aria-hidden="true" />
+                      {:else if kind === 'document'}<FileText size={11} strokeWidth={1.9} aria-hidden="true" />
+                      {:else}<Folder size={11} strokeWidth={1.9} aria-hidden="true" />{/if}
+                      <bdi dir="auto">{documentLabel(thread)}</bdi>
+                    </span>
+                  {/if}
                   <span>{count(thread)}</span>
                   <span>{when(thread)}</span>
                   {#if current}<span class="flag">Open now</span>{/if}
@@ -368,7 +402,7 @@
     font-weight: 500;
     unicode-bidi: plaintext;
   }
-  .title:dir(rtl), .where:dir(rtl) { font-family: var(--writing-font); }
+  .title:dir(rtl), .where :global(bdi:dir(rtl)) { font-family: var(--writing-font); }
   .meta {
     display: flex;
     align-items: center;
@@ -380,7 +414,16 @@
     font-weight: 400;
   }
   .provider { display: inline-grid; place-items: center; }
-  .model, .where { max-inline-size: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model { max-inline-size: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-inline-size: 13rem;
+    min-inline-size: 0;
+  }
+  .where :global(svg) { flex: none; color: var(--quiet); }
+  .where bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .flag { color: var(--accent); font-weight: 500; }
   .row-actions { display: flex; flex: none; gap: 0; padding-inline-end: 4px; }
   .row-actions button { color: var(--muted); }

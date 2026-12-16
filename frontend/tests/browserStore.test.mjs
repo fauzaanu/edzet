@@ -585,6 +585,80 @@ test('File-over-App Trail lifecycle: open, branch, switch, close, extract withou
   stop()
 })
 
+test('empty browser file records root trail node on navigation, existing live tab, applyTabs, openTab, and ignores stale programmaticNav', async () => {
+  // 1. Newly created empty browser file -> navigating from about:blank to https://www.google.com records Trail 1 and saves.
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+  })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+
+  const created = await store.createBrowserFile({ projectId: 'proj-1', title: 'Fauzaan' })
+  assert.equal(created?.nodes.length, 0)
+  assert.equal(store.flatTrailItems.length, 0)
+
+  await store.navigate('https://www.google.com')
+  assert.equal(store.flatTrailItems.length, 1, 'navigating empty browser file records root trail node immediately')
+  assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
+
+  bridge.emitTabUpdate(makeTab(store.activeTab.id, { url: 'https://www.google.com', title: 'Google' }))
+  assert.equal(store.flatTrailItems.length, 1, 'title refinement updates root node in place')
+  assert.equal(store.activeTrailNode?.title, 'Google')
+  await store.saveActiveFileNow()
+  assert.equal(bridge.files.get(created.id)?.nodes.length, 1, 'root trail node persists via saveBrowserFile')
+
+  // 2. Opening another empty browser file while a live tab already displays https://www.google.com
+  //    AND even if a prior programmaticNav was still in flight -> clears stale guard and seeds Trail 1!
+  const emptyDoc = makeBrowserFile('doc-empty-live', {
+    title: 'Empty Live File',
+    meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [],
+  })
+  bridge.files.set(emptyDoc.id, structuredClone(emptyDoc))
+
+  await store.openBrowserFile(emptyDoc.id)
+  assert.equal(store.activeFile?.id, emptyDoc.id)
+  assert.equal(store.flatTrailItems.length, 1, 'opening empty browser file with live tab seeds root trail node')
+  assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
+
+  // 3. Creating a new browser file without initialUrl while a live real URL is already open captures Trail 1.
+  const createdWithLiveTab = await store.createBrowserFile({ projectId: 'proj-1', title: 'Live Capture' })
+  assert.equal(store.activeFile?.id, createdWithLiveTab?.id)
+  assert.equal(store.flatTrailItems.length, 1, 'creating empty browser file with live tab seeds root trail node')
+  assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
+
+  // 4. applyTabs (browser:tabs) arriving after opening an empty browser file seeds Trail 1.
+  const emptyForTabs = makeBrowserFile('doc-empty-tabs', {
+    title: 'Waiting For Tabs',
+    meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [],
+  })
+  bridge.files.set(emptyForTabs.id, structuredClone(emptyForTabs))
+  bridge.emitTabs([], null)
+  await store.openBrowserFile(emptyForTabs.id)
+  assert.equal(store.flatTrailItems.length, 0)
+  bridge.emitTabs([makeTab('agent-tab', { url: 'https://www.google.com', title: 'Google', agentOwned: true, controller: 'human' })], 'agent-tab')
+  assert.equal(store.flatTrailItems.length, 1, 'applyTabs seeds root trail node when empty browser file receives a live tab')
+  assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
+
+  // 5. openTab({ url, activate: true }) when another tab exists activates activeTabId BEFORE upsertTab, seeding Trail 1.
+  const emptyForOpenTab = makeBrowserFile('doc-empty-opentab', {
+    title: 'OpenTab Seed',
+    meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [],
+  })
+  bridge.files.set(emptyForOpenTab.id, structuredClone(emptyForOpenTab))
+  bridge.emitTabs([makeTab('blank-tab', { url: 'about:blank', title: 'New Tab' })], 'blank-tab')
+  await store.openBrowserFile(emptyForOpenTab.id)
+  assert.equal(store.flatTrailItems.length, 0)
+  await store.openTab({ url: 'https://www.google.com', activate: true })
+  assert.equal(store.flatTrailItems.length, 1, 'openTab activates tab before reconciling trail')
+  assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
+
+  stop()
+})
+
 test('browser:annotation events handle ready, create, update, heal, repin, anchor_status, delete, and pin_mode_changed', async () => {
   const file = makeBrowserFile('doc-ann-1', {
     nodes: [

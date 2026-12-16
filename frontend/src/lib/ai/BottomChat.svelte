@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, Globe, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, Presentation, RotateCcw, Sheet, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -19,11 +19,14 @@
   import { skillsManager } from '../stores/skillsManager.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant } from '../stores/assistant.svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { chatThreads, isLocalThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { chatScopeCopy, chatScopeTooltip, resolveChatScope } from './chatScope'
   import { providerById, providers, type HarnessId } from './providers'
   import ChatHistory from './ChatHistory.svelte'
   import RunActivity from './RunActivity.svelte'
@@ -50,9 +53,11 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, onpanelclose }: {
+  let { open, onclose, onsetup, onopendocument, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
+    /** Opens the target document (Docs, Slides, Sheets, or Browser) when selecting a thread from Chat history. */
+    onopendocument?: (documentId: string | null) => void | Promise<void>
     /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
     reservedWidth?: number; overlay?: boolean
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
@@ -63,7 +68,7 @@
   } = $props()
   const widthKey = 'edzet.chat.width'
   const fileLimit = 8
-  let viewportWidth = $state(window.innerWidth)
+  let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   // Leave the canvas a comfortable width beside the open docks; chat overlays when that cannot fit.
   const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
   const maxWidth = $derived(maxChatWidth(viewportWidth, reservedWidth, overlay))
@@ -88,13 +93,18 @@
   // While the app follows a chat run to an item it created or changed, chat
   // stays on the run's own conversation until the user opens something else.
   const pinned = $derived(presence.chatScope)
-  const scopeDocument = $derived(pinned
-    ? (pinned.documentId ? studio.documents.find(item => item.id === pinned.documentId) ?? { title: '' } : undefined)
-    : studio.document)
-  const scope: Scope = $derived(pinned ?? {
-    projectId: studio.document?.projectId ?? studio.projectId ?? '',
-    documentId: studio.document?.id ?? '',
-  })
+  const resolvedScope = $derived(resolveChatScope({
+    pinned,
+    browserModeActive: browserFeature.enabled && browserFeature.workspaceTabOpen,
+    activeBrowserFile: browserStore.activeFile,
+    editorDocument: studio.document,
+    documents: studio.documents,
+    projectId: studio.projectId,
+  }))
+  const scopeDocument = $derived(resolvedScope.document)
+  const scope: Scope = $derived(resolvedScope.scope)
+  const scopeKind = $derived(resolvedScope.kind)
+  const scopeCopy = $derived(chatScopeCopy(scopeKind))
   const key = $derived(scopeKey(scope))
   const conversation = $derived(conversations[key])
   const scopeState = $derived(chatThreads.scopes[key])
@@ -127,7 +137,8 @@
   const scopeLabel = $derived(scopeDocument
     ? scopeDocument.title.trim() || 'Untitled'
     : studio.folder?.name || studio.project?.name || '')
-  const placeholder = $derived(scopeDocument ? 'Ask about this document…' : 'Ask about this vault…')
+  const scopeTooltip = $derived(scopeLabel ? chatScopeTooltip(scopeKind, scopeLabel) : '')
+  const placeholder = $derived(scopeCopy.placeholder)
   const busy = $derived(!!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   const hasVoice = $derived(plugins.voiceProviders.length > 0)
@@ -176,7 +187,7 @@
     return () => clearInterval(timer)
   })
 
-  const activeDocId = $derived(studio.document?.id ?? '')
+  const activeDocId = $derived(scopeKind !== 'browser' && scopeKind !== 'vault' ? scope.documentId : '')
   const assistantRunIds = $derived([
     ...new Set(entries.filter(entry => entry.role === 'assistant' && entry.runId).map(entry => entry.runId!)),
   ])
@@ -390,7 +401,8 @@
     chatThreads.setActive(next)
     follow = true
     if (next.projectId === scope.projectId && next.documentId !== scope.documentId) {
-      await studio.selectDocument(next.documentId || null)
+      if (onopendocument) await onopendocument(next.documentId || null)
+      else await studio.selectDocument(next.documentId || null)
     }
     void focusComposer()
   }
@@ -583,14 +595,25 @@
         if (key === storageKey && open) onsetup()
         return
       }
-      if (target.documentId && (key !== storageKey || !await editor.flush() || key !== storageKey)) {
+      const isBrowserScope = scopeKind === 'browser' && !!target.documentId
+      if (isBrowserScope) {
+        if (browserStore.activeFile?.id === target.documentId) {
+          await browserStore.flushActiveFileSave()
+        }
+        if (key !== storageKey) return
+      } else if (target.documentId && (key !== storageKey || !await editor.flush() || key !== storageKey)) {
         draft.error = editor.error || 'Save the document before starting a chat turn.'
         return
       }
       // A vault chat can still write the open document: save clean pending edits first.
-      if (!target.documentId && editor.draft) {
-        await editor.flush()
-        if (key !== storageKey) return
+      if (!target.documentId) {
+        if (browserFeature.enabled && browserFeature.workspaceTabOpen && browserStore.activeFile) {
+          await browserStore.flushActiveFileSave()
+          if (key !== storageKey) return
+        } else if (editor.draft) {
+          await editor.flush()
+          if (key !== storageKey) return
+        }
       }
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])
@@ -722,8 +745,11 @@
     <div class="heading">
       <h2>Chat</h2>
       {#if scopeLabel}
-        <span class="scope" title={(scopeDocument ? 'Document: ' : 'Vault: ') + scopeLabel}>
-          {#if scopeDocument}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
+        <span class="scope" data-scope-kind={scopeKind} title={scopeTooltip}>
+          {#if scopeKind === 'browser'}<Globe size={12} strokeWidth={1.9} aria-hidden="true" />
+          {:else if scopeKind === 'presentation'}<Presentation size={12} strokeWidth={1.9} aria-hidden="true" />
+          {:else if scopeKind === 'spreadsheet'}<Sheet size={12} strokeWidth={1.9} aria-hidden="true" />
+          {:else if scopeKind === 'document'}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
           {:else}<Folder size={12} strokeWidth={1.9} aria-hidden="true" />{/if}
           <bdi dir="auto">{scopeLabel}</bdi>
         </span>
@@ -755,8 +781,8 @@
         {:else}
           <div class="empty">
             <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-            <p>{scopeDocument ? 'Ask about this document' : 'Ask about this vault'}</p>
-            <span>Draft, rewrite, translate or review with AI.</span>
+            <p>{scopeCopy.emptyTitle}</p>
+            <span>{scopeCopy.emptyHint}</span>
           </div>
         {/if}
       {/if}
@@ -931,7 +957,7 @@
 </section>
 
 {#if historyOpen}
-  <ChatHistory {scope} activeThreadId={threadId} onclose={() => { historyOpen = false }}
+  <ChatHistory {scope} {scopeKind} activeThreadId={threadId} onclose={() => { historyOpen = false }}
     onopen={next => void openThread(next)} onnew={newChat} />
 {/if}
 

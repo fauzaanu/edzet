@@ -191,6 +191,10 @@
       return
     }
     studioView = null
+    if (presence.chatScope && docId !== followedTo) {
+      presence.chatScope = null
+      followedTo = null
+    }
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
     if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
     const opened = await browserStore.openBrowserFile(docId)
@@ -200,10 +204,40 @@
     }
   }
 
+  async function openChatDocument(documentId: string | null) {
+    studioView = null
+    if (presence.chatScope && documentId !== followedTo) {
+      presence.chatScope = null
+      followedTo = null
+    }
+    if (!documentId) {
+      if (browserFeature.enabled && browserFeature.workspaceTabOpen) {
+        browserStore.clearActiveFile()
+      } else {
+        await studio.selectDocument(null)
+      }
+      return
+    }
+    const listed = studio.documents.find(item => item.id === documentId)
+    if (listed && isBrowserKind(listed.kind) && browserFeature.enabled) {
+      await openBrowserFile(documentId)
+      return
+    }
+    await studio.selectDocument(documentId)
+    const targetKind = listed?.kind ?? editor.draft?.document.kind
+    if (targetKind && !kindInMode(targetKind, workspaceMode.current)) {
+      workspaceMode.set(modeForKind(targetKind))
+    }
+  }
+
   async function createBrowserFileInVault(folderId: string | null = null, initialUrl?: string) {
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
     studioView = null
+    if (presence.chatScope) {
+      presence.chatScope = null
+      followedTo = null
+    }
     const siblings = studio.documents.filter(item => item.folderId === folderId)
     const taken = new Set(siblings.map(item => item.title))
     let title = 'Untitled browser'
@@ -1157,7 +1191,7 @@
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
       bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
-        onclose={toggleChat} onsetup={openSetup}
+        onclose={toggleChat} onsetup={openSetup} onopendocument={openChatDocument}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
         onpanelclose={() => { if (rightPanel) layout.selectRight(rightPanel.id) }} />

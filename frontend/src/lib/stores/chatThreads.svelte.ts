@@ -11,6 +11,7 @@ import { collectLegacyChats, legacyBatches, legacyHandled, pendingLegacyChats } 
 import { isLive, orderSubagents, upsertSubagent } from '../chat/subagentState'
 import { assistant, type Activity } from './assistant.svelte'
 import type { SkillInfo } from '../api/skills'
+import { BROWSER_WORKSPACE_MODE } from '../modeOpen'
 import { workspaceMode } from './mode.svelte'
 import { skillsManager } from './skillsManager.svelte'
 import { studio } from './workspace.svelte'
@@ -88,6 +89,9 @@ export function resolveScopeKind(scope: ChatScope, options?: Pick<DefaultSkillsO
   if (scope.documentId) {
     if (options?.documentKind !== undefined) return options.documentKind
     return studio.documents.find(doc => doc.id === scope.documentId)?.kind ?? ''
+  }
+  if (options?.workspaceCoreMode === undefined && workspaceMode.current === BROWSER_WORKSPACE_MODE) {
+    return 'browser'
   }
   const core = options?.workspaceCoreMode ?? workspaceMode.core
   if (core === 'presentations' || core === 'slides') return 'presentation'

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"edzet/internal/ai"
+	"edzet/internal/browser/trail"
+	"edzet/internal/chat"
 	"edzet/internal/presentations"
 )
 
@@ -66,6 +68,81 @@ func TestChatPromptEditsOpenPresentationAndSpreadsheetInPlace(t *testing.T) {
 	}
 	if strings.Contains(prompt, "Open presentation") {
 		t.Errorf("spreadsheet prompt names a presentation:\n%s", prompt)
+	}
+}
+
+func TestChatThreadAndPromptScopedToBrowserDocument(t *testing.T) {
+	ctx := t.Context()
+	b := newBench(t)
+	project := b.folder.Workspace.ID
+	a := &AI{workspace: b.w}
+
+	browserFile, err := b.w.CreateBrowserFile(ctx, CreateBrowserFileRequest{
+		ProjectID:  project,
+		Title:      "Fauzaan",
+		InitialURL: "https://www.google.com",
+		PageTitle:  "Google",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Add a trail annotation to verify both Trail pages and Annotations reach ChatPrompt.
+	doc, err := b.w.EditBrowserFile(ctx, browserFile.ID, browserFile.Version, func(td *trail.Document) error {
+		n2, err := td.NavigateFrom("n1", "https://edzet.com", "Edzet")
+		if err != nil {
+			return err
+		}
+		_, err = td.AddAnnotation(trail.Annotation{
+			NodeID: n2.ID,
+			Quote:  "Offline-first AI document studio",
+			Body:   "Verify Dhivehi typography support",
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	thread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{
+		ProjectID:  project,
+		DocumentID: doc.ID,
+		Harness:    "claude",
+		Model:      "haiku",
+	})
+	if err != nil {
+		t.Fatalf("CreateThread for DocumentBrowser failed: %v", err)
+	}
+	if thread.DocumentID != doc.ID || thread.ProjectID != project {
+		t.Fatalf("thread scope = (%q, %q), want (%q, %q)", thread.ProjectID, thread.DocumentID, project, doc.ID)
+	}
+
+	page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{
+		ProjectID:  project,
+		DocumentID: doc.ID,
+	})
+	if err != nil {
+		t.Fatalf("ListThreads for DocumentBrowser failed: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != thread.ID {
+		t.Fatalf("ListThreads = %+v, want thread %s", page.Items, thread.ID)
+	}
+
+	scope := ai.Scope{ProjectID: project, DocumentID: doc.ID}
+	prompt := chatPrompt(t, a, scope)
+	for _, want := range []string{
+		"Scope: project=" + project + " document=" + doc.ID,
+		"Open browser workspace: id=" + doc.ID,
+		`title="Fauzaan"`,
+		"(2 pages, 1 annotations)",
+		"https://www.google.com",
+		"https://edzet.com",
+		"Offline-first AI document studio",
+		"Verify Dhivehi typography support",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("browser chat prompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 

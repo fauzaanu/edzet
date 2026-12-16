@@ -130,7 +130,7 @@ export class BrowserStore {
   private saveTimer: ReturnType<typeof setTimeout> | null = null
   private saveDirty = false
   private savePromise: Promise<void> | null = null
-  private programmaticNav: { tabId: string; url: string; nodeId: string } | null = null
+  private programmaticNav: { fileId: string; tabId: string; url: string; nodeId: string } | null = null
   private pendingFocusAnnotationId: string | null = null
   private activeFileLoadSeq = 0
 
@@ -524,6 +524,11 @@ export class BrowserStore {
       this.findActiveOrdinal = 0
       this.pinModeActive = false
       this.repinAnnotationId = null
+    } else {
+      const active = this.activeTab
+      if (active && this.activeFile && this.activeFile.nodes.length === 0 && !isBlankUrl(active.url)) {
+        this.reconcileTrailWithTab(active)
+      }
     }
     void this.syncViewportVisibility()
   }
@@ -580,8 +585,11 @@ export class BrowserStore {
     // so switching nodes or loading the active node never creates duplicate branches.
     if (this.programmaticNav && this.programmaticNav.tabId === tab.id) {
       const prog = this.programmaticNav
-      const targetNode = doc.nodes.find(n => n.id === prog.nodeId)
-      if (targetNode) {
+      const targetNode = prog.fileId === file.id ? doc.nodes.find(n => n.id === prog.nodeId) : undefined
+      if (!targetNode) {
+        // Stale programmatic navigation from another file or removed node: clear guard and reconcile normally.
+        this.programmaticNav = null
+      } else {
         const patch: { url?: string; title?: string; faviconUrl?: string } = {}
         if (!isBlankUrl(cleanUrl) && !tab.loading && cleanUrl !== targetNode.url) {
           patch.url = cleanUrl
@@ -597,11 +605,11 @@ export class BrowserStore {
           const updated = updateTrailNodeMeta(doc, targetNode.id, patch)
           this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.url || patch.title) })
         }
+        if (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url))) {
+          this.programmaticNav = null
+        }
+        return
       }
-      if (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url))) {
-        this.programmaticNav = null
-      }
-      return
     }
 
     if (isBlankUrl(cleanUrl)) return
@@ -819,6 +827,7 @@ export class BrowserStore {
       this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
       this.repinAnnotationId = null
+      this.programmaticNav = null
       this.pendingFocusAnnotationId = null
 
       const activeNode = getActiveTrailNode(normalized)
@@ -827,13 +836,13 @@ export class BrowserStore {
         let tab = this.activeTab
         if (targetUrl) {
           if (!tab) {
-            this.programmaticNav = { tabId: '', url: targetUrl, nodeId: activeNode?.id ?? '' }
+            this.programmaticNav = { fileId: dto.id, tabId: '', url: targetUrl, nodeId: activeNode?.id ?? '' }
             tab = await this.openTab({ url: targetUrl, activate: true })
-            if (tab && activeNode) {
-              this.programmaticNav = { tabId: tab.id, url: targetUrl, nodeId: activeNode.id }
+            if (tab && activeNode && this.programmaticNav) {
+              this.programmaticNav = { fileId: dto.id, tabId: tab.id, url: targetUrl, nodeId: activeNode.id }
             }
           } else if (tab.url !== targetUrl) {
-            this.programmaticNav = { tabId: tab.id, url: targetUrl, nodeId: activeNode?.id ?? '' }
+            this.programmaticNav = { fileId: dto.id, tabId: tab.id, url: targetUrl, nodeId: activeNode?.id ?? '' }
             try {
               const updated = await this.api.navigate(tab.id, targetUrl)
               this.upsertTab(updated)
@@ -843,6 +852,10 @@ export class BrowserStore {
               this.error = errorMessage(cause)
             }
           }
+        } else if (tab && !isBlankUrl(tab.url)) {
+          // Opening an empty browser file while a live real URL is already loaded in the active tab:
+          // seed the root trail node immediately so Trail never shows 0 for a visible page.
+          this.reconcileTrailWithTab(tab)
         }
         if (tab) {
           await this.applyFileMetaToTab(tab, dto.meta)
@@ -882,6 +895,8 @@ export class BrowserStore {
       this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
       this.repinAnnotationId = null
+      this.programmaticNav = null
+      this.pendingFocusAnnotationId = null
       this.hostHooks.onFilesChanged?.()
 
       const activeNode = getActiveTrailNode(normalized)
@@ -891,6 +906,10 @@ export class BrowserStore {
           await this.navigateTabProgrammatically(initialUrl, activeNode?.id ?? '')
         } else if (!this.activeTab) {
           await this.openTab({ url: 'about:blank', activate: true })
+        } else if (!activeNode && !isBlankUrl(this.activeTab.url)) {
+          // A newly created browser file without initialUrl while a live page is already visible:
+          // capture that page as the root trail node so Trail immediately reflects what is open.
+          this.reconcileTrailWithTab(this.activeTab)
         }
         if (this.activeTab) {
           await this.applyFileMetaToTab(this.activeTab, dto.meta)
@@ -927,12 +946,13 @@ export class BrowserStore {
 
   private async navigateTabProgrammatically(url: string, nodeId: string): Promise<BrowserTab | null> {
     if (!this.installed) return null
+    const fileId = this.activeFile?.id ?? ''
     let tab = this.activeTab
     if (!tab) {
-      this.programmaticNav = { tabId: '', url, nodeId }
+      this.programmaticNav = { fileId, tabId: '', url, nodeId }
       tab = await this.openTab({ url: url || 'about:blank', activate: true })
-      if (tab) {
-        this.programmaticNav = { tabId: tab.id, url, nodeId }
+      if (tab && this.programmaticNav) {
+        this.programmaticNav = { fileId, tabId: tab.id, url, nodeId }
       }
       return tab
     }
@@ -941,7 +961,7 @@ export class BrowserStore {
       this.programmaticNav = null
       return tab
     }
-    this.programmaticNav = { tabId: tab.id, url, nodeId }
+    this.programmaticNav = { fileId, tabId: tab.id, url, nodeId }
     try {
       const updated = await this.api.navigate(tab.id, url)
       this.upsertTab(updated)
@@ -1455,10 +1475,13 @@ export class BrowserStore {
   async openTab(options: OpenTabOptions = {}): Promise<BrowserTab | null> {
     try {
       const tab = await this.api.openTab({ ...options, activate: options.activate ?? true })
-      this.upsertTab(tab)
       if (options.activate !== false) {
         this.activeTabId = tab.id
       }
+      if (this.programmaticNav && !this.programmaticNav.tabId) {
+        this.programmaticNav = { ...this.programmaticNav, tabId: tab.id }
+      }
+      this.upsertTab(tab)
       await this.syncViewportVisibility()
       if (options.activate !== false && this.lastBounds && this.installed && this.viewportMounted) {
         await this.syncBounds(this.lastBounds, { force: true })

@@ -62,7 +62,8 @@
   const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
   // While a run holds the open item or works in the open folder the whole top bar glows emerald beside the indicator's logo,
   // from start to done, failure, cancel, Stop or lost connection, even on a blank canvas or after following a created item.
-  const aiDocument = $derived(titleShown ? studio.document?.id : undefined)
+  const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
+  const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
   const aiActive = $derived(!studioOpen && presence.working(aiDocument, studio.projectId).length > 0)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
   // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
@@ -280,7 +281,7 @@
       {/if}
     {/if}
     {#if aiActive}
-      <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
+      <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
     {/if}
   </div>
   <nav class="masthead-actions" class:can-split={canSplit} aria-label={t('studioTools')}>
