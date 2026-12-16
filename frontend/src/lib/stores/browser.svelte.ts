@@ -262,7 +262,18 @@ export class BrowserStore {
   pinModeActive = $state(false)
   repinAnnotationId = $state<string | null>(null)
   commentsPanelOpen = $state(false)
-  workspaceTrailOpen = $state(true)
+  private wideTrailOpen = $state(true)
+  private narrowTrailOpen = $state(false)
+  narrowWorkspace = $state(false)
+
+  get workspaceTrailOpen() {
+    return this.narrowWorkspace ? this.narrowTrailOpen : this.wideTrailOpen
+  }
+
+  set workspaceTrailOpen(open: boolean) {
+    if (this.narrowWorkspace) this.narrowTrailOpen = open
+    else this.wideTrailOpen = open
+  }
   sidePaneTrailOpen = $state(false)
   collapsedTrailNodeIds = $state.raw<ReadonlySet<string>>(new Set())
   private nodeFavicons = $state.raw<Record<string, CachedNodeFavicon>>({})
@@ -2729,7 +2740,8 @@ export class BrowserStore {
     this.pinModeActive = false
     this.repinAnnotationId = null
     this.commentsPanelOpen = false
-    this.workspaceTrailOpen = true
+    this.wideTrailOpen = true
+    this.narrowTrailOpen = false
     this.sidePaneTrailOpen = false
     this.collapsedTrailNodeIds = new Set()
     this.nodeFavicons = {}

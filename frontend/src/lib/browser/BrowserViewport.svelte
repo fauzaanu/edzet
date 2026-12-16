@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { innerWidth } from 'svelte/reactivity/window'
   import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
@@ -17,6 +18,14 @@
     tablet: { label: 'Tablet', width: 768, height: 1024 },
     desktop: { label: 'Desktop', width: 1280, height: 800 },
   }
+
+  let viewportWidth = $state(0)
+  $effect(() => {
+    if (compact) return
+    // Closing Chat on a small screen should not put the tree back over the page.
+    store.narrowWorkspace = viewportWidth < 800 || (innerWidth.current ?? Infinity) <= 1100
+    return () => { store.narrowWorkspace = false }
+  })
 
   let container: HTMLDivElement | undefined
   let nativeAnchor = $state<HTMLDivElement | undefined>()
@@ -152,6 +161,7 @@
 
 <div
   bind:this={container}
+  bind:clientWidth={viewportWidth}
   class="browser-viewport"
   class:emulated={Boolean(emulatedPreset)}
   data-viewport-active={store.viewportVisible ? 'true' : 'false'}
@@ -233,9 +243,11 @@
       {/if}
     </div>
   {/if}
-  {#key store.activeFile?.id}
-    <BrowserBubbles {store} {compact} {onswitchsurface} onchange={() => schedulePushBounds()} />
-  {/key}
+  {#if compact || !store.narrowWorkspace || store.workspaceTrailOpen}
+    {#key store.activeFile?.id}
+      <BrowserBubbles {store} {compact} {onswitchsurface} onchange={() => schedulePushBounds()} />
+    {/key}
+  {/if}
 </div>
 
 <style>

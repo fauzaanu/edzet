@@ -127,3 +127,20 @@ test('the shell renders one right sidebar and a rail instead of right docks besi
   const runtime = read('../src/lib/plugins/runtime.svelte.ts')
   assert.match(runtime, /icon: optionalText\(panel\.icon, 40\) \|\| optionalText\(this\.list\.find/)
 })
+
+test('compact browser panels can be reopened without rewriting dock preferences', () => {
+  const original = layout.active
+  layout.setCompactPanels(true, true)
+  assert.equal(layout.visible('files'), false)
+  assert.equal(layout.rightOpen, false)
+  layout.toggle('files')
+  layout.toggleChat()
+  assert.equal(layout.visible('files'), true)
+  assert.equal(layout.rightOpen, true)
+  layout.close('files')
+  layout.toggleChat()
+  layout.setCompactPanels(false, false)
+  assert.equal(layout.active, original)
+  assert.equal(layout.visible('files'), true)
+  assert.equal(layout.rightOpen, true)
+})

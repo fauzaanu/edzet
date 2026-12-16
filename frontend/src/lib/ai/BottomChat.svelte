@@ -53,11 +53,11 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
+  let { open, onclose, onsetup, reservedWidth = 0, canvasWidth, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
     /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
-    reservedWidth?: number; overlay?: boolean
+    reservedWidth?: number; canvasWidth?: number; overlay?: boolean
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
     sidebarOpen?: boolean
     /** A right-side panel shown in place of Chat at the same width; Chat stays mounted underneath. */
@@ -69,9 +69,9 @@
   let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   // Leave the canvas a comfortable width beside the open docks; chat overlays when that cannot fit.
   const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
-  const maxWidth = $derived(maxChatWidth(viewportWidth, reservedWidth, overlay))
+  const maxWidth = $derived(maxChatWidth(viewportWidth, reservedWidth, overlay, canvasWidth))
   let requestedWidth = $state(readWidth())
-  const width = $derived(clampChatWidth(requestedWidth, viewportWidth, reservedWidth, overlay))
+  const width = $derived(clampChatWidth(requestedWidth, viewportWidth, reservedWidth, overlay, canvasWidth))
   let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()

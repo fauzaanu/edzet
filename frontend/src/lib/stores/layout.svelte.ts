@@ -58,7 +58,29 @@ class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
   /** Whether the one full-height right sidebar is open. */
-  rightOpen = $state(true)
+  rightRequested = $state(true)
+  // Temporary browser layout choices never change the saved dock configuration.
+  private compactRight = $state(false)
+  private compactFiles = $state(false)
+  private revealedRight = $state(false)
+  private revealedFiles = $state(false)
+
+  get rightOpen() {
+    return this.compactRight ? this.revealedRight : this.rightRequested
+  }
+
+  set rightOpen(open: boolean) {
+    if (this.compactRight) this.revealedRight = open
+    else this.rightRequested = open
+  }
+
+  setCompactPanels(files: boolean, right: boolean) {
+    this.compactFiles = files
+    this.compactRight = right
+    if (!files) this.revealedFiles = false
+    if (!right) this.revealedRight = false
+  }
+
   /** What the right sidebar shows. Right-docked panels replace Chat there instead of sitting beside it. */
   rightActive = $state<RightView>('chat')
   /** Full-page views fill the window by default; comfortable centres them in a narrower column. */
@@ -110,6 +132,7 @@ class WorkspaceLayout {
   /** A right-side panel is visible only while it is the open right sidebar view. */
   visible(id: PanelId) {
     if (this.isRight(id)) return this.rightOpen && this.rightActive === id
+    if (id === 'files' && this.compactFiles) return this.revealedFiles
     return this.panels.some(panel => panel.id === id && panel.visible)
   }
 
@@ -158,6 +181,10 @@ class WorkspaceLayout {
       // Closing Outline or Dictionary also updates its visible flag; plugin panels stay on the rail while their plugin runs.
       if (id === 'outline' || id === 'dictionary') this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
       this.persist()
+      return
+    }
+    if (id === 'files' && this.compactFiles) {
+      this.revealedFiles = visible
       return
     }
     this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible } : panel)

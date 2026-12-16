@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  CANVAS_COMFORT_MIN, CHAT_MIN_WIDTH, CHAT_OVERLAY_BREAKPOINT, CHAT_OVERLAY_MAX,
+  BROWSER_COMFORT_MIN, CANVAS_COMFORT_MIN, CHAT_MIN_WIDTH, CHAT_OVERLAY_BREAKPOINT, CHAT_OVERLAY_MAX,
   clampChatWidth, maxChatWidth, shouldOverlayChat,
 } from '../src/lib/ai/chatLayout.ts'
 
@@ -98,4 +98,11 @@ test('clampChatWidth on the named laptops', () => {
   assert.equal(clampChatWidth(120, 1280, FILES, false), CHAT_MIN_WIDTH)
   // A window narrower than the minimum chat width gets the whole window.
   assert.equal(clampChatWidth(400, 280, 0, true), 280)
+})
+
+test('browser leaves room for the page without shrinking chat below its minimum', () => {
+  const chat = (width, docks) => clampChatWidth(400, width, docks, false, BROWSER_COMFORT_MIN)
+  assert.equal(chat(1080, 40), 360)
+  assert.equal(chat(920, 40), CHAT_MIN_WIDTH)
+  assert.equal(chat(1510, FILES + 40), 400)
 })

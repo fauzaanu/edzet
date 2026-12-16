@@ -835,6 +835,13 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   assert.equal(store.viewportVisible, true)
   bridge.calls.length = 0
 
+  store.narrowWorkspace = true
+  assert.equal(store.trailPanelOpen, false, 'small workspaces start with only the toolbar toggle')
+  store.toggleTrailPanel()
+  assert.equal(store.trailPanelOpen, true)
+  store.closeTrailPanel()
+  store.narrowWorkspace = false
+
   // Workspace defaults Trails sidebar open; toggling closes and reopens cleanly without pausing CEF.
   assert.equal(store.workspaceTrailOpen, true)
   assert.equal(store.trailPanelOpen, true)

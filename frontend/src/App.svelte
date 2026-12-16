@@ -7,7 +7,7 @@
   import { Events } from '@wailsio/runtime'
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
-  import { shouldOverlayChat } from './lib/ai/chatLayout'
+  import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
@@ -46,7 +46,7 @@
   import { lazy, warm, type Lazy } from './lib/lazy.svelte'
   import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
-  import { layout, type DockSide, type PanelId } from './lib/stores/layout.svelte'
+  import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
@@ -109,8 +109,15 @@
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
-  const docks = $derived(layout.active.filter(item => item.visible && item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
+  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
+  const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
+  const otherLeftWidth = $derived(leftPanels.reduce((sum, panel) =>
+    sum + (panel.visible && panel.id !== 'files' ? panel.width : 0), 0))
+  const docks = $derived(leftPanels.filter(item => layout.visible(item.id)).map(item => {
+    if (!browserWorkspace || item.id !== 'files') return item
+    return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, windowWidth - railWidth - otherLeftWidth - 320)) }
+  }))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
   const railWidth = RAIL_WIDTH
@@ -119,9 +126,16 @@
   const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0) + railWidth)
   // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
   const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
+  // Budget from preferred panels, independent of the temporary visibility overrides.
+  $effect.pre(() => {
+    const filesWidth = leftPanels.find(panel => panel.id === 'files')?.width ?? 0
+    const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
+    layout.setCompactPanels(browserWorkspace && remaining < BROWSER_COMFORT_MIN, browserWorkspace && chatOverlay)
+  })
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
-  const workspaceMinWidth = $derived(dockWidth + canvasMinWidth)
+  // The rail sits outside the scrolling workspace.
+  const workspaceMinWidth = $derived(dockWidth - railWidth + canvasMinWidth)
   const workspaceItems = $derived([
     ...docks,
     { id: 'canvas' as const },
@@ -1201,7 +1215,8 @@
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
       bind:offsetWidth={chatInlineSize}>
-      <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
+      <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
+        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
         onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
