@@ -23,6 +23,7 @@
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ActiveModal } from '../plugins/runtime.svelte'
   import type { QuickPickItem } from '../plugins/types'
+  import { capturePluginClick } from '../plugins/deleteInvocation'
   import Modal from './Modal.svelte'
 
   // Renders the dialogs plugins open through api.ui.openModal, confirm and showQuickPick.
@@ -102,6 +103,8 @@
   }
 </script>
 
+<svelte:window onclickcapture={capturePluginClick} />
+
 {#if modal}
   {#key modal}
     <Modal title={modal.title} size={modal.size === 'large' ? 'wide' : undefined} onclose={() => modal?.close()}>
@@ -113,12 +116,12 @@
 
 {#if confirm}
   {#key confirm}
-    <Modal title={confirm.title} onclose={() => confirm?.resolve(false)}>
+    <Modal title={confirm.title} deleteFrom={confirm.anchor} onclose={() => confirm?.resolve(false)}>
       {#if confirm.message}<p class="message" dir="auto">{confirm.message}</p>{/if}
       {#snippet footer()}
         <button class="ghost" type="button" onclick={() => confirm?.resolve(false)}>Cancel</button>
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="primary" class:confirm-danger={confirm?.danger} type="button" autofocus
+        <button class="primary" class:confirm-danger={confirm?.danger} type="button" autofocus={!confirm?.danger}
           onclick={() => confirm?.resolve(true)}>{confirm?.confirmLabel || 'Confirm'}</button>
       {/snippet}
     </Modal>

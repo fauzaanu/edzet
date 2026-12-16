@@ -82,6 +82,7 @@
   import { studio } from '../stores/workspace.svelte'
   import { tick, untrack, onMount, type Snippet } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
+  import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
@@ -292,6 +293,12 @@
     folder: t('manageFolder'),
     document: t('manageDocument'),
   })
+
+  let deleteFrom = $state.raw<DeleteAnchor>()
+  function askDelete(item: Target, anchor?: DeleteAnchor) {
+    deleteFrom = anchor
+    open('delete', item)
+  }
 
   function open(next: Action, item: Target | null = null, parent = '') {
     target = item
@@ -637,7 +644,7 @@
       return
     } else if (row && !busy && matchesShortcut(event, '⌫')) {
       event.preventDefault()
-      open('delete', row)
+      askDelete(row, deleteAnchor(event, current))
       return
     } else if (document && !busy && matchesShortcut(event, modKey('D'))) {
       event.preventDefault()
@@ -769,7 +776,7 @@
       'divider',
       ...pluginMenu('document', { document }),
       'divider',
-      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
+      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: anchor => askDelete(item, anchor) },
     ])
   }
 
@@ -783,7 +790,7 @@
       ...importerRows(folder.id),
       ...pluginMenu('folder', { folder }),
       'divider',
-      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: () => open('delete', item) },
+      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: anchor => askDelete(item, anchor) },
     ])
   }
 
@@ -953,7 +960,7 @@
             onclick={event => openMenu(event, document.id, exportOptions(document))}><Download size={16} /></button>
           {#if !working}
             <button class="ft-action" title="Delete" aria-label={'Delete · ' + title} aria-haspopup="dialog" disabled={busy}
-              onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={16} /></button>
+              onclick={event => askDelete({ type: 'document', row: document }, deleteAnchor(event, event.currentTarget))}><Trash2 size={16} /></button>
           {/if}
           {@render moreButton(title, event => documentMenu(event, document))}
         </span>
@@ -1268,7 +1275,8 @@
 {/if}
 
 {#if action}
-  <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
+  <Modal deleteFrom={action === 'delete' ? deleteFrom : undefined}
+    title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
     {#if action === 'manage' && target}
       {@const item = target}
       <p class="manage-target" dir="auto">{targetName}</p>

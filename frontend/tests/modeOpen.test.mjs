@@ -276,7 +276,7 @@ test('inactive file shortcuts use their own file and leave editor and live chat 
   assert.match(actions, /file: document, checks: false/)
   assert.match(actions, /file: document, checks: true/)
   assert.match(actions, /openMenu\(event, document.id, exportOptions\(document\)\)/)
-  assert.match(actions, /open\('delete', \{ type: 'document', row: document \}\)/)
+  assert.match(actions, /askDelete\(\{ type: 'document', row: document \}, deleteAnchor\(event, event.currentTarget\)\)/)
   assert.doesNotMatch(actions, /select\(|DeleteDocument\(/)
   const review = read('../src/lib/components/FileReview.svelte')
   assert.match(review, /chat.ListThreads\(\{ projectId: file.projectId, documentId: file.id/)

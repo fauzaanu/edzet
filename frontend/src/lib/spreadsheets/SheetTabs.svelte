@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowLeftRight, Ellipsis, Plus } from '@lucide/svelte'
   import { tick } from 'svelte'
+  import { deleteAnchor, type DeleteAnchor } from '../components/deleteAnchor'
   import Modal from '../components/Modal.svelte'
   import Popover from '../components/Popover.svelte'
   import type { SheetController } from './controller.svelte'
@@ -13,6 +14,7 @@
   let dragFrom = $state<number | null>(null)
   let field = $state<HTMLInputElement>()
   let tabs = $state<HTMLDivElement>()
+  let deleteFrom = $state.raw<DeleteAnchor>()
   let deleting = $state<number | null>(null)
 
   $effect(() => {
@@ -69,7 +71,7 @@
         <button type="button" class="popover-row" disabled={ctl.locked || index === ctl.sheets.length - 1} onclick={() => { close(); ctl.moveSheet(index, index + 1) }}>Move later</button>
         <button type="button" class="popover-row" disabled={ctl.locked} onclick={() => { close(); ctl.setRTL(!ctl.rtl) }}>{ctl.rtl ? 'Left to right' : 'Right to left'}</button>
         <button type="button" class="popover-row danger" disabled={ctl.locked || ctl.sheets.length <= 1}
-          onclick={() => { close(); deleting = index }}>Delete</button>
+          onclick={event => { deleteFrom = deleteAnchor(event, event.currentTarget, null); close(); deleting = index }}>Delete</button>
       </div>
     {/snippet}
   </Popover>
@@ -100,7 +102,7 @@
 </div>
 
 {#if deleting !== null}
-  <Modal title="Delete sheet" onclose={() => { deleting = null }} footer={deleteFooter}>
+  <Modal title="Delete sheet" {deleteFrom} onclose={() => { deleting = null }} footer={deleteFooter}>
     <p>Delete <bdi>{ctl.sheets[deleting]?.name}</bdi> and all its cells? Formulas that refer to it will show #REF!. Undo brings it back.</p>
   </Modal>
 {/if}

@@ -27,14 +27,16 @@
 </script>
 
 <script lang="ts">
+  import { deletePosition, repeatsInvocation, type DeleteAnchor } from './deleteAnchor'
   import { t } from '../i18n.svelte'
   import { X } from '@lucide/svelte'
   import { onMount, untrack } from 'svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { title, onclose, size, flush = false, closable = true, actions, footer, children }: {
+  let { title, deleteFrom, onclose, size, flush = false, closable = true, actions, footer, children }: {
     title: string
+    deleteFrom?: DeleteAnchor
     onclose: () => void
     size?: ModalSize
     flush?: boolean
@@ -48,6 +50,7 @@
   setContext(hostKey, host)
 
   let dialog: HTMLDialogElement
+  let openedAt = 0
   let scrolled = $state(false)
   const heading = $props.id()
   const wide = $derived((size ?? host.size) === 'wide')
@@ -63,12 +66,48 @@
   })
 
   onMount(() => {
-    const opener = document.activeElement
+    const opener = deleteFrom?.restore ?? document.activeElement
     dialog.showModal()
+    const anchor = deleteFrom
+    function position() {
+      if (!anchor) return
+      dialog.classList.toggle('near-left', anchor.x < dialog.offsetWidth / 2)
+      const rect = dialog.getBoundingClientRect()
+      const action = dialog.querySelector<HTMLElement>('.danger, .confirm-danger')?.getBoundingClientRect()
+      const { left, top } = deletePosition(anchor, rect.width, rect.height,
+        document.documentElement.clientWidth, document.documentElement.clientHeight,
+        action ? action.left + action.width / 2 - rect.left : rect.width / 2)
+      dialog.style.left = left + 'px'
+      dialog.style.top = top + 'px'
+    }
+    const observer = anchor && new ResizeObserver(position)
+    if (anchor) {
+      openedAt = performance.now()
+      position()
+      observer?.observe(dialog)
+      window.addEventListener('resize', position)
+    }
     return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', position)
       dialog.close()
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
-      else document.querySelector<HTMLElement>('.masthead button')?.focus()
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body && !opener.matches(':disabled')) {
+        // Quick actions hide when the modal takes focus. Reveal them through their row first.
+        if (anchor && (!opener.getClientRects().length || getComputedStyle(opener).visibility === 'hidden')) {
+          opener.closest('li')?.querySelector<HTMLElement>('button:enabled')?.focus({ preventScroll: true })
+        }
+        opener.focus({ preventScroll: true })
+      } else {
+        const parent = [...document.querySelectorAll('dialog[open]')].at(-1)
+        const fallback = parent?.querySelector<HTMLElement>('button:enabled') ?? document.querySelector<HTMLElement>('.masthead button')
+        fallback?.focus({ preventScroll: true })
+        // Plugin actions can stay disabled until their confirmation promise settles.
+        if (anchor && opener instanceof HTMLElement && opener.matches(':disabled')) {
+          queueMicrotask(() => {
+            if (document.activeElement === (fallback ?? document.body)) opener.focus({ preventScroll: true })
+          })
+        }
+      }
     }
   })
 
@@ -84,6 +123,13 @@
     } else if (!event.shiftKey && document.activeElement === last) {
       event.preventDefault()
       first?.focus()
+    }
+  }
+
+  function guardRepeat(event: MouseEvent) {
+    if (deleteFrom && repeatsInvocation(deleteFrom, event, performance.now() - openedAt)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
     }
   }
 
@@ -103,7 +149,8 @@
   }
 </script>
 
-<dialog bind:this={dialog} class:wide class:xl class:flush={edgeToEdge} aria-labelledby={heading}
+<dialog bind:this={dialog} class:anchored={!!deleteFrom} class:wide class:xl class:flush={edgeToEdge} aria-labelledby={heading}
+  onmousedowncapture={guardRepeat} onclickcapture={guardRepeat}
   oncancel={event => { event.preventDefault(); if (canClose) onclose() }}
   onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
   <header class="dialog-heading" class:scrolled>
@@ -139,6 +186,17 @@
     backdrop-filter: none;
     animation: modal-fade 140ms var(--ease) both;
   }
+  dialog.anchored[open] {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    inline-size: min(380px, calc(100vw - 32px));
+    overflow-wrap: anywhere;
+    animation: none;
+  }
+  dialog.anchored:global(.near-left) .dialog-content > :global(.toolbar:last-child),
+  dialog.anchored:global(.near-left) .dialog-footer { justify-content: flex-start; }
+  dialog.anchored[open]::backdrop { animation: none; }
   dialog.wide {
     inline-size: min(800px, calc(100vw - 32px));
     block-size: min(560px, calc(100vh - 48px));

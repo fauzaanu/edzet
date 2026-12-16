@@ -1,5 +1,7 @@
 // Loads enabled plugins as ES modules, hands each one its API, and removes
 // everything a plugin registered when it is disabled, reloaded or removed.
+import { pluginDeleteAnchor } from './deleteInvocation'
+import type { DeleteAnchor } from '../components/deleteAnchor'
 import { exportCustom, saveCustomExportBytes } from '../api/exports'
 import { errorMessage } from '../api/errors'
 import {
@@ -255,6 +257,7 @@ export interface ActiveModal {
   pluginId: string; title: string; size: 'small' | 'medium' | 'large'; render: ModalDefinition['render']; close: () => void
 }
 export interface ActiveConfirm {
+  anchor?: DeleteAnchor
   pluginId: string; title: string; message: string; confirmLabel: string; danger: boolean; resolve: (ok: boolean) => void
 }
 export interface ActiveQuickPick {
@@ -2396,12 +2399,12 @@ class PluginRuntime {
     const ownMeta = async (options?: { documentId?: string }) =>
       ({ ...(await pluginHost.GetDocumentMeta(token, metaTarget(options))) }) as Record<string, unknown>
     /** Asks the user before media that documents still use is deleted. */
-    const confirmDelete = (path: string, uses: number) => {
+    const confirmDelete = (path: string, uses: number, anchor?: DeleteAnchor) => {
       this.activeConfirm?.resolve(false)
       return new Promise<boolean>(resolve => {
         const entry: ActiveConfirm = { pluginId: id, title: 'Delete media in use',
           message: plugin.name + ' wants to delete ' + path + ', which ' + uses + (uses === 1 ? ' document uses.' : ' documents use.'),
-          confirmLabel: 'Delete', danger: true,
+          confirmLabel: 'Delete', danger: true, anchor,
           resolve: ok => { if (this.activeConfirm === entry) this.activeConfirm = null; resolve(ok === true) } }
         this.activeConfirm = entry
       })
@@ -2828,7 +2831,9 @@ class PluginRuntime {
           const title = requireText(options?.title, 'A dialog title', 80)
           this.activeConfirm?.resolve(false)
           return new Promise<boolean>(resolve => {
-            const entry: ActiveConfirm = { pluginId: id, title, message: optionalText(options.message, 600),
+            const entry: ActiveConfirm = { pluginId: id, title,
+              anchor: options.danger ? pluginDeleteAnchor(id) : undefined,
+              message: optionalText(options.message, 600),
               confirmLabel: optionalText(options.confirmLabel, 28) || 'Confirm', danger: !!options.danger,
               resolve: ok => { if (this.activeConfirm === entry) this.activeConfirm = null; resolve(ok === true) } }
             this.activeConfirm = entry
@@ -3421,11 +3426,12 @@ class PluginRuntime {
           const target = String(path)
           // A plugin's own call never forces: Go refuses media that a document still uses.
           if (options?.force !== true) return pluginHost.DeleteMedia(token, target)
+          const anchor = pluginDeleteAnchor(id)
           const uses = ((await pluginHost.ListMedia(token)) ?? []).find(item => item.path === target)?.documentIds?.length ?? 0
           live()
           if (!uses) return pluginHost.DeleteMedia(token, target)
           // "force" is a request, not a right. Only the user can delete media in use.
-          if (!await confirmDelete(target, uses)) throw new Error('The file is still used and was kept.')
+          if (!await confirmDelete(target, uses, anchor)) throw new Error('The file is still used and was kept.')
           live()
           return workspace.DeleteMedia(target, true)
         },

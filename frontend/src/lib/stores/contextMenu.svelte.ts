@@ -1,3 +1,4 @@
+import type { DeleteAnchor } from '../components/deleteAnchor'
 import type { Component } from 'svelte'
 
 export type MenuAction = {
@@ -6,7 +7,7 @@ export type MenuAction = {
   shortcut?: string
   danger?: boolean
   disabled?: boolean
-  run: () => void | Promise<unknown>
+  run: (anchor?: DeleteAnchor) => void | Promise<unknown>
 }
 export type MenuEntry = MenuAction | 'divider'
 
@@ -16,6 +17,7 @@ type OpenMenu = {
   x: number
   y: number
   entries: MenuEntry[]
+  trigger: HTMLElement | null
   returnFocus: HTMLElement | null
   onclose?: () => void
   viewport?: () => Viewport | null
@@ -58,7 +60,9 @@ export const contextMenu = {
       y = rect.bottom - 4
     }
     surfaces = []
-    current = { viewport, x, y, entries: visible, returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, onclose }
+    const trigger = event.currentTarget
+    current = { viewport, x, y, entries: visible, trigger: trigger instanceof HTMLElement ? trigger : null,
+      returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, onclose }
   },
   close(restoreFocus = true) {
     const menu = current

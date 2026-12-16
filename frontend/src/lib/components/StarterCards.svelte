@@ -7,6 +7,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { contextMenu } from '../stores/contextMenu.svelte'
+  import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
   import Modal from './Modal.svelte'
   import StarterStrip, { type StarterItem } from './StarterStrip.svelte'
 
@@ -23,17 +24,21 @@
   let busy = $state(false)
   let error = $state('')
   let editing = $state<Template | null>(null)
-  let confirmDelete = $state(false)
+  let pending = $state.raw<{ template: Template; anchor?: DeleteAnchor } | null>(null)
   let name = $state('')
   let body = $state('')
   let editError = $state('')
 
-  function edit(template: Template, remove = false) {
+  function edit(template: Template) {
     editing = template
-    confirmDelete = remove
     name = template.name
     body = template.content?.body ?? ''
     editError = ''
+  }
+
+  function askDelete(template: Template, anchor?: DeleteAnchor) {
+    editError = ''
+    pending = { template, anchor }
   }
 
   function templateMenu(event: MouseEvent, template: Template) {
@@ -41,7 +46,7 @@
       { label: 'Use template', icon: FilePlus, disabled: busy || studio.switching, run: () => create(template) },
       { label: 'Edit', icon: Pencil, disabled: busy, run: () => edit(template) },
       'divider',
-      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: () => edit(template, true) },
+      { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: anchor => askDelete(template, anchor) },
     ])
   }
 
@@ -53,6 +58,7 @@
       await operation()
       await studio.refresh()
       editing = null
+      pending = null
     } catch (cause) {
       editError = errorMessage(cause)
     } finally {
@@ -68,7 +74,7 @@
   }
 
   function remove() {
-    const template = editing
+    const template = pending?.template
     if (template) void change(() => library.DeleteTemplate(template.id, template.version))
   }
 
@@ -122,7 +128,7 @@
           aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
         {#if layout === 'grid'}
           <button class="tile-delete" type="button" disabled={busy} title="Delete template"
-            aria-label={'Delete template · ' + template.name} onclick={() => edit(template, true)}><Trash2 size={13} strokeWidth={1.75} /></button>
+            aria-label={'Delete template · ' + template.name} onclick={event => askDelete(template, deleteAnchor(event, event.currentTarget))}><Trash2 size={13} strokeWidth={1.75} /></button>
         {/if}
       {/if}
     {/snippet}
@@ -131,29 +137,32 @@
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
 {#if editing}
-  <Modal title={confirmDelete ? 'Delete template' : 'Edit template'} onclose={() => { if (!busy) editing = null }}>
-    {#if confirmDelete}
-      <p><bdi>{editing.name}</bdi> · {t('confirmDelete')}</p>
-      <p class="setting-hint">Documents made from this template are kept.</p>
+  <Modal title="Edit template" onclose={() => { if (!busy) editing = null }}>
+    <form class="form" onsubmit={save}>
+      <label>{t('name')} <input dir="auto" required bind:value={name} /></label>
+      <label>Starting text <textarea rows="8" dir="auto" bind:value={body}></textarea></label>
       <div class="toolbar">
-        <button type="button" disabled={busy} onclick={() => { confirmDelete = false }}>{t('cancel')}</button>
-        <button class="danger" type="button" disabled={busy} onclick={remove}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
+        <button class="ghost danger-text" type="button" disabled={busy} onclick={event => { if (editing) askDelete(editing, deleteAnchor(event, event.currentTarget)) }}>
+          <Trash2 size={14} strokeWidth={1.75} /> {t('delete')}
+        </button>
+        <span class="toolbar-gap"></span>
+        <button type="button" disabled={busy} onclick={() => { editing = null }}>{t('cancel')}</button>
+        <button class="primary" disabled={busy || !name.trim()}>{t('save')}</button>
       </div>
-    {:else}
-      <form class="form" onsubmit={save}>
-        <label>{t('name')} <input dir="auto" required bind:value={name} /></label>
-        <label>Starting text <textarea rows="8" dir="auto" bind:value={body}></textarea></label>
-        <div class="toolbar">
-          <button class="ghost danger-text" type="button" disabled={busy} onclick={() => { confirmDelete = true }}>
-            <Trash2 size={14} strokeWidth={1.75} /> {t('delete')}
-          </button>
-          <span class="toolbar-gap"></span>
-          <button type="button" disabled={busy} onclick={() => { editing = null }}>{t('cancel')}</button>
-          <button class="primary" disabled={busy || !name.trim()}>{t('save')}</button>
-        </div>
-      </form>
-    {/if}
+    </form>
+    {#if editError && !pending}<p class="error" role="alert">{editError}</p>{/if}
+  </Modal>
+{/if}
+
+{#if pending}
+  <Modal title="Delete template" deleteFrom={pending.anchor} onclose={() => { if (!busy) pending = null }}>
+    <p><bdi>{pending.template.name}</bdi> · {t('confirmDelete')}</p>
+    <p class="setting-hint">Documents made from this template are kept.</p>
     {#if editError}<p class="error" role="alert">{editError}</p>{/if}
+    {#snippet footer()}
+      <button type="button" disabled={busy} onclick={() => { pending = null }}>{t('cancel')}</button>
+      <button class="danger" type="button" disabled={busy} onclick={remove}><Trash2 size={15} strokeWidth={1.75} /> {t('delete')}</button>
+    {/snippet}
   </Modal>
 {/if}
 

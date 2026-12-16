@@ -3,6 +3,7 @@
   import { tick } from 'svelte'
   import { chat, type Thread } from '../api/chat'
   import { errorMessage } from '../api/errors'
+  import { deleteAnchor, type DeleteAnchor } from '../components/deleteAnchor'
   import Modal from '../components/Modal.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { browserStore } from '../stores/browser.svelte'
@@ -31,7 +32,7 @@
   let renameText = $state('')
   let renameField = $state<HTMLInputElement>()
   let busy = $state('')
-  let pendingDelete = $state<{ thread: Thread; subagents: number | null } | null>(null)
+  let pendingDelete = $state<{ thread: Thread; subagents: number | null; anchor: DeleteAnchor } | null>(null)
   let deleting = $state(false)
   let request = 0
 
@@ -173,8 +174,8 @@
     }
   }
 
-  async function askDelete(thread: Thread) {
-    pendingDelete = { thread, subagents: null }
+  async function askDelete(thread: Thread, anchor: DeleteAnchor) {
+    pendingDelete = { thread, subagents: null, anchor }
     try {
       const tasks = await chat.ListSubagents(thread.id) ?? []
       if (pendingDelete?.thread.id === thread.id) pendingDelete.subagents = tasks.length
@@ -282,7 +283,7 @@
                 {/if}
                 <button type="button" class="ghost sm icon danger" title={running ? 'This chat is working' : 'Delete chat'}
                   aria-label={'Delete ' + (thread.title || 'chat')} disabled={busy === thread.id || running}
-                  onclick={() => void askDelete(thread)}><Trash2 size={14} strokeWidth={1.9} /></button>
+                  onclick={event => void askDelete(thread, deleteAnchor(event, event.currentTarget))}><Trash2 size={14} strokeWidth={1.9} /></button>
               </div>
             {/if}
           </li>
@@ -301,7 +302,7 @@
 
 {#if pendingDelete}
   {@const target = pendingDelete}
-  <Modal title="Delete chat" onclose={() => { if (!deleting) pendingDelete = null }}>
+  <Modal title="Delete chat" deleteFrom={target.anchor} onclose={() => { if (!deleting) pendingDelete = null }}>
     <div class="confirm">
       <p>Delete <bdi class="name" dir="auto">{target.thread.title.trim() || 'this chat'}</bdi>?</p>
       <p class="note">

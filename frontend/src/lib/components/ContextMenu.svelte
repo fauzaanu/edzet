@@ -21,6 +21,7 @@
 </script>
 
 <script lang="ts">
+  import { deleteAnchor } from './deleteAnchor'
   import { ChevronRight } from '@lucide/svelte'
   import { tick, untrack } from 'svelte'
   import { contextMenu, sidebarMenuLeft } from '../stores/contextMenu.svelte'
@@ -137,7 +138,7 @@
         if (runShortcut(event, entry.submenu)) return true
       } else if (matchesShortcut(event, entry.shortcut)) {
         event.preventDefault()
-        choose(entry)
+        choose(entry, event)
         return true
       }
     }
@@ -181,9 +182,17 @@
     if (!inSub) openSub = null
   }
 
-  function choose(entry: MenuAction) {
+  function choose(entry: MenuAction, event: MouseEvent | KeyboardEvent) {
+    const trigger = event instanceof KeyboardEvent ? document.activeElement : event.currentTarget
+    const menu = contextMenu.current
+    let anchor
+    if (entry.danger && trigger instanceof HTMLElement) {
+      const source = menu?.trigger
+      const button = source instanceof HTMLButtonElement ? source : source?.querySelector<HTMLElement>('button:enabled')
+      anchor = deleteAnchor(event, trigger, button ?? menu?.returnFocus ?? null)
+    }
     contextMenu.close()
-    void entry.run()
+    void entry.run(anchor)
   }
 </script>
 
@@ -194,7 +203,7 @@
     aria-haspopup={nested ? 'menu' : undefined} aria-expanded={nested ? openSub === index : undefined}
     class:open={nested && openSub === index}
     onpointerenter={() => { if (!sub) { if (nested) void showSub(index, false); else openSub = null } }}
-    onclick={() => { if (nested) void showSub(index, true); else choose(entry) }}>
+    onclick={event => { if (nested) void showSub(index, true); else choose(entry, event) }}>
     <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
     <span class="menu-label" dir="auto">{entry.label}</span>
     {#if nested}
