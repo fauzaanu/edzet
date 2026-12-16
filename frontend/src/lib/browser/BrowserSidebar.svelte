@@ -25,11 +25,11 @@
   let savedNodeId = $state('')
   let savedTimer: ReturnType<typeof setTimeout>
   let failed = $state.raw(new Set<string>())
-  const hasFile = $derived(Boolean(store.activeFile))
+  const hasTrail = $derived(Boolean(store.trailDocument))
   const filter = $derived(query.trim().toLowerCase())
-  const activeId = $derived(hasFile ? store.activeTrailNode?.id : store.activeTab?.id)
+  const activeId = $derived(hasTrail ? store.activeTrailNode?.id : store.activeTab?.id)
   const rows = $derived.by(() => {
-    if (hasFile) {
+    if (hasTrail) {
       const items = filter ? store.flatTrailItems : store.visibleTrailItems
       return trailPageRows(items, filter).map(row => ({ ...row, favicon: store.trailNodeFavicon(row.node) }))
     }
@@ -74,7 +74,7 @@
 
   function select(id: string) {
     query = ''
-    if (hasFile) void store.switchTrailNode(id)
+    if (hasTrail) void store.switchTrailNode(id)
     else void store.activateTab(id)
   }
 
@@ -103,7 +103,7 @@
       case 'End': target = rows.length - 1; break
       case 'ArrowLeft':
       case 'ArrowRight': {
-        if (!hasFile || filter || !('parentId' in row.node)) return
+        if (!hasTrail || filter || !('parentId' in row.node)) return
         const expand = event.key === 'ArrowRight'
         if (row.childCount && expand === store.isTrailNodeCollapsed(row.node.id)) {
           store.toggleTrailNodeCollapsed(row.node.id)
@@ -133,35 +133,35 @@
 
 <div class="browser-sidebar" data-browser-trail-panel>
   <div class="pages-header">
-    <strong>{hasFile ? 'Pages' : 'Tabs'}</strong>
-    <button class="ghost sm" title={hasFile ? 'New branch (Cmd/Ctrl+T)' : 'New tab (Cmd/Ctrl+T)'}
+    <strong>{hasTrail ? 'Pages' : 'Tabs'}</strong>
+    <button class="ghost sm" title={hasTrail ? 'New branch (Cmd/Ctrl+T)' : 'New tab (Cmd/Ctrl+T)'}
       onclick={() => {
         query = ''
-        if (hasFile) void store.addNewTrailBranch()
+        if (hasTrail) void store.addNewTrailBranch()
         else void store.openTab({ activate: true })
       }}>
-      <Plus size={14} />{hasFile ? 'New branch' : 'New tab'}
+      <Plus size={14} />{hasTrail ? 'New branch' : 'New tab'}
     </button>
   </div>
   <div class="filter">
     <Search size={13} />
     <input bind:this={search} bind:value={query} onkeydown={handleSearch} dir="auto"
-      placeholder={hasFile ? 'Search pages' : 'Search tabs'} aria-label={hasFile ? 'Search pages' : 'Search tabs'} />
+      placeholder={hasTrail ? 'Search pages' : 'Search tabs'} aria-label={hasTrail ? 'Search pages' : 'Search tabs'} />
     {#if query}
       <button class="ghost icon sm" aria-label="Clear search" onclick={clearSearch}><X size={13} /></button>
     {/if}
   </div>
 
-  {#if hasFile && !filter && activeId && !rows.some(row => row.node.id === activeId)}
+  {#if hasTrail && !filter && activeId && !rows.some(row => row.node.id === activeId)}
     <button class="ghost sm reveal" onclick={revealCurrentPage}>
       <LocateFixed size={13} />Reveal current page
     </button>
   {/if}
   <div class="pages" bind:this={list} bind:clientHeight={listHeight}>
     {#if !rows.length}
-      <p role="status">{filter ? 'No matches' : hasFile ? 'No pages yet' : 'No open tabs'}</p>
+      <p role="status">{filter ? 'No matches' : hasTrail ? 'No pages yet' : 'No open tabs'}</p>
     {:else}
-      <div class="stacks" role="list" aria-label={hasFile ? 'Trail pages' : 'Open tabs'}>
+      <div class="stacks" role="list" aria-label={hasTrail ? 'Trail pages' : 'Open tabs'}>
         {#each groups as group (group.id)}
           <div role="listitem" class="stack" class:grouped={group.pages.length > 1}>
             {#each group.pages as row, index (row.node.id)}
@@ -197,14 +197,14 @@
                   </button>
                 {/if}
                 <div class="actions" class:saved={savedNodeId === id}>
-                  {#if hasFile}
+                  {#if store.activeFile}
                     <button class="ghost icon sm" title={savedNodeId === id ? 'Saved as standalone browser file' : 'Save page as standalone browser file'}
                       aria-label={'Save ' + row.title + ' as standalone browser file'} onclick={() => void savePage(id)}>
                       {#if savedNodeId === id}<Check size={14} />{:else}<FilePlus2 size={14} />{/if}
                     </button>
                   {/if}
-                  <button class="ghost icon sm" title={hasFile ? 'Close page' : 'Close tab'} aria-label={'Close ' + row.title}
-                    onclick={() => hasFile ? void store.closeTrailNode(id) : void store.closeTab(id)}>
+                  <button class="ghost icon sm" title={hasTrail ? 'Close page' : 'Close tab'} aria-label={'Close ' + row.title}
+                    onclick={() => hasTrail ? void store.closeTrailNode(id) : void store.closeTab(id)}>
                     <X size={14} />
                   </button>
                 </div>

@@ -34,6 +34,7 @@ import {
   appendBranchNode,
   buildTrailTree,
   convertAnnotationToPageNote,
+  createEmptyBrowserDocument,
   deleteAnnotation as deleteTrailAnnotation,
   displayDomain,
   findTrailNode,
@@ -249,6 +250,8 @@ export class BrowserStore {
 
   activeFile = $state.raw<BrowserFileDTO | null>(null)
   agentProjectId = $state('')
+  private sessionProjectId = ''
+  private sessionTrail = $state.raw<BrowserTrailDocument | null>(null)
   fileLoading = $state(false)
   fileSaving = $state(false)
 
@@ -316,7 +319,7 @@ export class BrowserStore {
 
   get trailDocument(): BrowserTrailDocument | null {
     const file = this.activeFile
-    if (!file) return null
+    if (!file) return this.agentProjectId ? this.sessionTrail : null
     return {
       meta: file.meta,
       nodes: file.nodes,
@@ -376,7 +379,7 @@ export class BrowserStore {
     this.collapsedTrailNodeIds = next
   }
 
-  expandAncestorsOf(nodeId: string, nodes: readonly TrailNode[] = this.activeFile?.nodes ?? []): void {
+  expandAncestorsOf(nodeId: string, nodes: readonly TrailNode[] = this.trailDocument?.nodes ?? []): void {
     const cleanId = nodeId.trim()
     if (!cleanId || this.collapsedTrailNodeIds.size === 0) return
     const byId = new Map(nodes.map(node => [node.id, node]))
@@ -590,6 +593,16 @@ export class BrowserStore {
         const project = list.agentProjectId
         if (project && list.activeTabId && list.tabs.some(tab => tab.id === list.activeTabId)) {
           if (this.hostHooks.onAgentPage?.(project) === false) return
+          // A tool can take the foreground before the project file loads, or
+          // in a project with no browser file. Keep these visits in memory.
+          if (!this.activeFile && (!this.sessionTrail || this.sessionProjectId !== project)) {
+            this.sessionProjectId = project
+            this.sessionTrail = createEmptyBrowserDocument()
+            this.collapsedTrailNodeIds = new Set()
+            this.tabToNode.clear()
+            this.programmaticNav = null
+            this.ignoredPreexistingTabs = new Set(list.tabs.map(tab => tab.id))
+          }
           this.agentProjectId = project
         }
         this.applyTabs(list.tabs, list.activeTabId)
@@ -726,7 +739,7 @@ export class BrowserStore {
       this.findActiveOrdinal = 0
       this.pinModeActive = false
       this.repinAnnotationId = null
-    } else if (this.activeFile) {
+    } else if (this.trailDocument) {
       const active = this.activeTab
       if (active && isRecordableTrailUrl(active.url)) {
         this.ignoredPreexistingTabs.delete(active.id)
@@ -802,8 +815,7 @@ export class BrowserStore {
   }
 
   private reconcileTrailWithTab(tab: BrowserTab): void {
-    const file = this.activeFile
-    if (!file) return
+    const fileId = this.activeFile?.id ?? ''
     const doc = this.trailDocument
     if (!doc) return
 
@@ -817,7 +829,7 @@ export class BrowserStore {
     // so switching nodes or loading the active node never creates duplicate branches.
     if (this.programmaticNav && this.programmaticNav.tabId === tab.id) {
       const prog = this.programmaticNav
-      const targetNode = prog.fileId === file.id ? findTrailNode(doc, prog.nodeId) : null
+      const targetNode = prog.fileId === fileId ? findTrailNode(doc, prog.nodeId) : null
       if (!targetNode) {
         // Stale programmatic navigation from another file or removed node: clear guard and reconcile normally.
         this.programmaticNav = null
@@ -859,13 +871,15 @@ export class BrowserStore {
           this.rememberFavicon(effectiveUrl, cleanFavicon, targetNode.id)
           patch.faviconUrl = cleanFavicon
         } else if (patch.url && urlOrigin(patch.url) !== urlOrigin(targetNode.url)) {
-          this.deleteNodeFavicon(file.id, targetNode.id)
+          this.deleteNodeFavicon(fileId, targetNode.id)
         }
         if (patch.url || patch.title || patch.faviconUrl) {
           const updated = updateTrailNodeMeta(doc, targetNode.id, patch)
           this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.url || patch.title) })
         }
-        if (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url))) {
+        // Once the requested URL appears the next navigation is a separate
+        // visit, even if this load never sent a final completion event.
+        if (normClean === normProg || (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url)))) {
           this.programmaticNav = null
         }
         return
@@ -906,6 +920,23 @@ export class BrowserStore {
           this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.title) })
         }
         return
+      }
+
+      // Native Back can arrive before Chromium updates canGoForward.
+      // Reuse an ancestor instead of growing A → B → A → B loops.
+      if (isActive && mappedNode.parentId) {
+        const byId = new Map(doc.nodes.map(node => [node.id, node]))
+        let ancestor = byId.get(mappedNode.parentId)
+        while (ancestor) {
+          if (normalizeUrlForCompare(ancestor.url) === normalizeUrlForCompare(cleanUrl)) {
+            this.tabToNode.set(tab.id, ancestor.id)
+            this.applyTrailDocument(activateTrailNode(doc, ancestor.id), { scheduleSave: true })
+            void this.syncActiveAnnotations(tab.id)
+            return
+          }
+          byId.delete(ancestor.id)
+          ancestor = byId.get(ancestor.parentId)
+        }
       }
 
       if (isActive) {
@@ -1003,7 +1034,13 @@ export class BrowserStore {
     options: { scheduleSave?: boolean; saveNow?: boolean } = {},
   ): void {
     const file = this.activeFile
-    if (!file) return
+    if (!file) {
+      if (this.sessionTrail && this.agentProjectId) {
+        this.sessionTrail = nextDoc
+        this.expandAncestorsOf(nextDoc.meta.activeNode, nextDoc.nodes)
+      }
+      return
+    }
     this.trailMutationSeq += 1
     const prevActiveId = file.meta.activeNode
     const normalized = normalizeBrowserDocument(nextDoc)
@@ -1132,6 +1169,7 @@ export class BrowserStore {
       this.saveTimer = null
     }
     this.saveDirty = false
+    this.sessionTrail = null
     this.activeFile = null
     this.tabToNode.clear()
     this.ignoredPreexistingTabs.clear()
@@ -1177,8 +1215,38 @@ export class BrowserStore {
         nodes: this.hydrateNodeFavicons(loaded.id, normalized.nodes),
         annotations: normalized.annotations,
       }
+      // Attach every page visited while waiting for this file, not just
+      // the last URL. Never carry a session into a different project.
+      const pending = followAgent && this.sessionProjectId === dto.projectId ? this.sessionTrail : null
+      this.sessionTrail = null
       this.activeFile = dto
-      this.tabToNode.clear()
+      if (pending?.nodes.length) {
+        const ids = new Map<string, string>()
+        let merged = normalized
+        for (const page of pending.nodes) {
+          const parent = ids.get(page.parentId) ?? normalized.meta.activeNode
+          if (!isRecordableTrailUrl(page.url)) continue
+          const source = findTrailNode(merged, parent)
+          if (source && normalizeUrlForCompare(source.url) === normalizeUrlForCompare(page.url)) {
+            ids.set(page.id, source.id)
+            continue
+          }
+          const visit = navigateFromNode(merged, parent, page.url, page.title)
+          ids.set(page.id, visit.node.id)
+          merged = visit.doc
+        }
+        for (const [tab, node] of this.tabToNode) {
+          const id = ids.get(node)
+          if (id) this.tabToNode.set(tab, id)
+          else this.tabToNode.delete(tab)
+        }
+        const active = ids.get(pending.meta.activeNode)
+        if (merged !== normalized) {
+          this.applyTrailDocument(active ? activateTrailNode(merged, active) : merged, { scheduleSave: true })
+        }
+      } else {
+        this.tabToNode.clear()
+      }
       this.ignoredPreexistingTabs = new Set(
         this.tabs.filter(t => t.id !== this.activeTab?.id).map(t => t.id),
       )
@@ -1261,6 +1329,7 @@ export class BrowserStore {
         nodes: this.hydrateNodeFavicons(created.id, normalized.nodes),
         annotations: normalized.annotations,
       }
+      this.sessionTrail = null
       this.activeFile = dto
       this.tabToNode.clear()
       this.ignoredPreexistingTabs = new Set(
@@ -1830,6 +1899,7 @@ export class BrowserStore {
       await this.syncViewportVisibility(false)
       const next = await this.api.uninstallEngine({ deleteSessionData })
       this.tabs = []
+      this.sessionTrail = null
       this.activeTabId = null
       this.tabToNode.clear()
       this.tabNavState.clear()
@@ -1867,6 +1937,7 @@ export class BrowserStore {
     this.error = ''
     try {
       await this.api.clearBrowsingData()
+      this.sessionTrail = null
       this.nodeFavicons = {}
       this.urlFavicons = {}
       await this.refreshStatus()
@@ -2642,6 +2713,7 @@ export class BrowserStore {
     this.tabNavState.clear()
     this.ignoredPreexistingTabs.clear()
     this.overlayCaptureSeq += 1
+    this.sessionTrail = null
     this.activeFile = null
     this.programmaticNav = null
     this.pendingFocusAnnotationId = null

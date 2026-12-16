@@ -1939,3 +1939,69 @@ test('menu cleanup reading the previous Svelte snapshot does not release the new
   assert.equal(lastVisibility(), true)
   detach()
 })
+
+test('same-tab agent navigation preserves a loading restored page, including revisits and native history', async () => {
+  const first = makeTab('shared', { url: 'https://edzet.com', title: 'Start' })
+  const second = { ...first, url: 'https://edzet.com/results?q=poetry', title: 'Results' }
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    files: [makeBrowserFile('research')],
+    tabs: [makeTab('shared', { url: 'about:blank' })],
+  })
+  const navigate = bridge.navigate.bind(bridge)
+  bridge.navigate = async (...args) => ({ ...await navigate(...args), loading: true })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+  await store.openBrowserFile('research')
+  bridge.emitTabs([{ ...first, loading: true }], first.id, 'proj-1')
+  bridge.emitTabUpdate({ ...second, loading: true })
+  bridge.emitTabUpdate(second)
+  bridge.emitTabs([second], second.id, 'proj-1')
+  await store.flushActiveFileSave()
+  assert.deepEqual(bridge.files.get('research').nodes.map(n => n.url), [first.url, second.url])
+  const resultId = store.activeTrailNode.id
+  await store.goBack()
+  bridge.emitTabUpdate({ ...first, canGoForward: true })
+  assert.equal(store.activeTrailNode.id, 'n1')
+  await store.goForward()
+  bridge.emitTabUpdate(second)
+  assert.equal(store.activeTrailNode.id, resultId)
+  await store.switchTrailNode('n1')
+  assert.equal(store.activeTab.url, first.url)
+  await store.navigate(second.url)
+  assert.equal(store.activeTrailNode.id, resultId)
+  assert.equal(store.flatTrailItems.length, 2)
+  await store.flushActiveFileSave()
+  stop()
+})
+
+test('reused tab keeps navigable Pages before a browser file is attached, without writing a file', async () => {
+  const first = makeTab('tool', { url: 'https://edzet.com/one', title: 'One' })
+  const second = { ...first, url: 'https://edzet.com/two', title: 'Two' }
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    files: [makeBrowserFile('research')],
+  })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+  bridge.emitTabs([first], first.id, 'proj-1')
+  bridge.emitTabUpdate(second)
+  bridge.emitTabUpdate(second)
+  assert.deepEqual(store.flatTrailItems.map(i => i.node.url), [first.url, second.url])
+  assert.match(render(BrowserSidebar, { props: { store } }).body, /Search pages/)
+  await store.switchTrailNode(store.flatTrailItems[0].node.id)
+  assert.equal(store.activeTab.url, first.url)
+  await store.switchTrailNode(store.flatTrailItems[1].node.id)
+  assert.equal(store.activeTab.url, second.url)
+  store.setSurfaceMode('hidden')
+  bridge.emitTabs([second], second.id, 'proj-1')
+  assert.equal(store.flatTrailItems.length, 2)
+  assert.equal(store.activeFile, null)
+  assert.ok(!bridge.calls.some(([name]) => name === 'saveBrowserFile' || name === 'createBrowserFile'))
+  await store.openBrowserFile('research', { followAgent: true })
+  await store.flushActiveFileSave()
+  assert.deepEqual(bridge.files.get('research').nodes.map(n => n.url), ['https://edzet.com', first.url, second.url])
+  stop()
+})
