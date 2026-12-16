@@ -31,48 +31,6 @@ if (!platform) {
   }
 }
 
-const dialog = document.querySelector('dialog')
-const video = dialog.querySelector('video')
-for (const link of document.querySelectorAll('.watch')) {
-  link.addEventListener('click', event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !dialog.showModal) return
-    event.preventDefault()
-    dialog.querySelector('h2').textContent = link.querySelector('img').alt
-    video.src = link.href
-    video.poster = link.querySelector('img').src
-    dialog.showModal()
-    video.play().catch(() => {}) // Native video controls remain available.
-  })
-}
-dialog.addEventListener('click', event => {
-  if (event.target === dialog) dialog.close()
-})
-dialog.addEventListener('close', () => {
-  video.pause()
-  video.removeAttribute('src')
-  video.load()
-})
-
-for (const button of document.querySelectorAll('.copy')) {
-  if (!navigator.clipboard?.writeText) continue
-  const label = button.querySelector('span')
-  const prompt = button.previousElementSibling
-  let reset
-  button.hidden = false
-  button.addEventListener('click', async () => {
-    clearTimeout(reset)
-    try {
-      await navigator.clipboard.writeText(prompt.textContent)
-      label.textContent = 'Copied'
-    } catch {
-      const selection = window.getSelection()
-      selection.selectAllChildren(prompt)
-      label.textContent = 'Select Copy to finish'
-    }
-    reset = setTimeout(() => { label.textContent = 'Copy prompt' }, 2000)
-  })
-}
-
 function showBenchmarks() {
   if (location.hash === '#benchmarks') document.querySelector('#benchmarks').open = true
 }
