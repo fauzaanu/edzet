@@ -104,6 +104,8 @@
             type="button"
             class="ghost sm seg-btn"
             disabled={!activeTab}
+            title={choice.label}
+            aria-label={choice.label}
             aria-pressed={activeAppearance === choice.id}
             onclick={() => void store.setAppearance(choice.id)}
           >
@@ -128,6 +130,8 @@
             type="button"
             class="ghost sm seg-btn"
             disabled={!activeTab}
+            title={preset.label}
+            aria-label={preset.label}
             aria-pressed={activeViewport === preset.id}
             onclick={() => void store.setViewport(preset.id)}
           >
@@ -189,6 +193,7 @@
   }
 
   .bar-groups {
+    container-type: inline-size;
     flex: 1 1 auto;
     min-inline-size: 0;
     display: flex;
@@ -214,7 +219,7 @@
   }
 
   .segment-group {
-    flex: none;
+    min-inline-size: 0;
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
@@ -274,5 +279,17 @@
   }
   .tail-btn:hover:not(:disabled) {
     color: var(--ink);
+  }
+  @container (max-width: 385px) {
+    .seg-btn span {
+      display: none;
+    }
+    .bar-group {
+      inline-size: 100%;
+      justify-content: space-between;
+    }
+    .segment-group .seg-btn {
+      padding-inline: 6px;
+    }
   }
 </style>

@@ -8,6 +8,7 @@
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
   import { workspace, type MediaItem } from '../api/workspace'
   import { useModal } from '../components/Modal.svelte'
+  import AccentPicker from '../components/AccentPicker.svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import PluginSettingsHost from '../components/PluginSettingsHost.svelte'
   import { encodeMediaPath } from '../media'
@@ -497,7 +498,7 @@
     {#if section === 'appearance'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
         {@render paneHead('Appearance')}
-        <p class="helper">Theme and typeface for the app interface.</p>
+        <p class="helper">Theme, accent color and interface font.</p>
         <div class="rows">
           <div class="setting-row">
             <span class="setting-label" id="settings-theme">{t('theme')}</span>
@@ -509,6 +510,10 @@
                 </button>
               {/each}
             </div>
+          </div>
+          <div class="setting-row">
+            <span class="setting-label">Accent color</span>
+            <AccentPicker />
           </div>
           <div class="setting-row">
             <span class="setting-label">{t('interfaceFont')}</span>

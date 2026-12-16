@@ -1,3 +1,4 @@
+import { accentPalette, defaultAccent } from '../accent'
 import { errorMessage } from '../api/errors'
 import { SettingKey, workspace, type Setting, type SystemFont } from '../api/workspace'
 import { uiFontStack, validFontName, writingFontStack } from '../editor/fonts.svelte'
@@ -9,6 +10,7 @@ const defaults = {
   [SettingKey.SettingFontSize]: 20,
   [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingTheme]: 'light',
+  [SettingKey.SettingAccentColor]: defaultAccent,
   [SettingKey.SettingDefaultHarness]: 'codex',
   [SettingKey.SettingAutoCheckUpdates]: true,
 }
@@ -42,6 +44,7 @@ class Settings {
   })
   private pending = $state<Partial<Preferences>>({})
   appearance = $derived({ ...this.preferences, ...this.pending })
+  accent = $derived(accentPalette(this.appearance.accentColor))
   /** The writing canvas stack (`--writing-font`). */
   fontStack = $derived(writingFontStack(this.appearance.englishFontFamily, this.appearance.dhivehiFontFamily))
   uiFont = $derived(validFontName(this.appearance.uiFontFamily) ? this.appearance.uiFontFamily : this.cachedUIFont)

@@ -97,7 +97,27 @@
     color: var(--ink);
     box-shadow: var(--raise-1);
   }
-  .mode-switch.fill { display: flex; inline-size: 100%; min-inline-size: 0; }
+  .mode-switch.fill {
+    display: flex;
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: 0;
+    background: transparent;
+  }
+  .mode-switch.fill :global(button.ghost:is([aria-checked='true'], .current):enabled) {
+    position: relative;
+    color: var(--accent);
+    background: transparent;
+    box-shadow: none;
+  }
+  .mode-switch.fill :global(button.ghost:is([aria-checked='true'], .current):enabled)::after {
+    content: '';
+    position: absolute;
+    inset-inline: 4px;
+    inset-block-end: -8px;
+    block-size: 2px;
+    background: currentColor;
+  }
   /* Measure only the space left for the three core modes after plugin buttons. */
   .mode-switch.fill .core-modes { flex: 1; min-inline-size: 0; container: core-modes / inline-size; }
   .mode-switch.fill .core-modes button { flex: 1 1 auto; padding-inline: 2px; }

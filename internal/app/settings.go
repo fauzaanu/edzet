@@ -9,6 +9,7 @@ import (
 )
 
 var settingDefaults = []model.Setting{
+	{Key: model.SettingAccentColor, Value: json.RawMessage(`"#1a73e8"`)},
 	{Key: model.SettingAutoCheckUpdates, Value: json.RawMessage(`true`)},
 	{Key: model.SettingDefaultHarness, Value: json.RawMessage(`"codex"`)},
 	{Key: model.SettingDhivehiFontFamily, Value: json.RawMessage(`""`)},

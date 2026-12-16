@@ -57,7 +57,7 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, Copy, Ellipsis, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
@@ -81,6 +81,7 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
+  import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
   let { onimport, onexported, onopenbenchmark, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false, benchmarkOpen = false }: {
@@ -109,6 +110,8 @@
   let destination = $state('')
   let busy = $state(false)
   let error = $state('')
+  const view = $state(loadFileView())
+  const options = Object.keys(fileViewOptions) as (keyof typeof fileViewOptions)[]
   let query = $state('')
   let filterInput = $state<HTMLInputElement>()
   let treeRoot = $state<HTMLElement>()
@@ -468,7 +471,7 @@
   function navigate(event: KeyboardEvent) {
     const current = event.target
     if (!(current instanceof HTMLElement) || !current.matches('.ft-item') || !treeRoot) return
-    const items = [...treeRoot.querySelectorAll<HTMLElement>('.ft-item')]
+    const items = [...treeRoot.querySelectorAll<HTMLElement>('.ft-item:not(:disabled)')]
     const index = items.indexOf(current)
     const folder = current.dataset.folder
     const document = current.dataset.document ? studio.documents.find(item => item.id === current.dataset.document) : undefined
@@ -478,7 +481,7 @@
     let next: number | undefined
     if (event.key === 'ArrowDown') next = index + 1
     else if (event.key === 'ArrowUp') {
-      if (index === 0 && needle) {
+      if (index === 0) {
         event.preventDefault()
         filterInput?.focus()
         return
@@ -688,7 +691,7 @@
       event.stopPropagation()
       const row = event.currentTarget.closest('.ft-row')
       finishRename(event.currentTarget.value, event.key === 'Escape')
-      void tick().then(() => row?.querySelector<HTMLElement>('.ft-item')?.focus())
+      void tick().then(() => row?.querySelector<HTMLElement>('.ft-item:not(:disabled)')?.focus())
     }} />
 {/snippet}
 
@@ -710,7 +713,9 @@
 
 <!-- The kind of a file, as a trailing text micro-badge. The row's title already names it. -->
 {#snippet kind(document: Document)}
-  <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindTitle(document)} aria-hidden="true">{kindBadge(document.kind)}</span>
+  {#if view.types}
+    <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindTitle(document)} aria-hidden="true">{kindBadge(document.kind)}</span>
+  {/if}
 {/snippet}
 
 {#snippet documents(parent: string | null, depth: number)}
@@ -748,6 +753,7 @@
             <button class="ft-item" type="button" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
               onclick={event => folderMenu(event, folder)}
               ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
+              <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
               <bdi class="ft-label" dir="auto">{folder.name}</bdi>
               {@render badges(folderBadges(folder))}
             </button>
@@ -778,19 +784,23 @@
         }}>
         <div class="card-head">
           {#if card.active}
-            <span class="card-title" title={card.path} aria-current="location">
+            <span class="card-title" title={card.path + ' · ' + countLabel(count)} aria-current="location">
+              <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
               <bdi class="card-name" dir="auto">{name}</bdi>
             </span>
           {:else}
             <button class="ft-item card-title" type="button" title={card.path} disabled={studio.switching || card.missing}
               aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count)) + ' · ' + t('switchFolder')}
               onclick={() => switchTo(card)}>
+              <FolderIcon size={16} strokeWidth={1.75} aria-hidden="true" />
               <bdi class="card-name" dir="auto">{name}</bdi>
             </button>
           {/if}
-          <!-- One fixed slot before +: the count badge and More actions swap in place, so + never moves. -->
-          <span class="card-slot" class:missing={card.missing}>
-            <span class="card-count" class:active={card.active} aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+          <!-- The optional count and More actions share a slot so + never moves. -->
+          <span class="card-slot">
+            {#if card.missing || view.counts}
+              <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+            {/if}
             <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
           </span>
           <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
@@ -903,25 +913,39 @@
   {/if}
 {/snippet}
 
-<div class="document-tree">
+<div class="document-tree" class:compact={view.compact}>
   <input class="importer-input" type="file" multiple hidden bind:this={importerInput}
     onchange={event => void importPicked(event.currentTarget.files)} />
   <div class="ft-header">
     <div class="ft-toolbar">
       <label class="ft-search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search" aria-label="Search file names and text"
+        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search files" aria-label="Search file names and text"
           autocomplete="off" spellcheck="false"
           onkeydown={event => {
             if (event.isComposing) return
             if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); clearSearch() }
-            if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item')?.focus() }
-            if (event.key === 'Enter') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item')?.click() }
+            if (event.key === 'ArrowDown') { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item:not(:disabled)')?.focus() }
+            if (event.key === 'Enter' && needle) { event.preventDefault(); treeRoot?.querySelector<HTMLElement>('.ft-item:not(:disabled)')?.click() }
           }} />
         {#if query}
           <button class="ft-clear" type="button" aria-label="Clear search" title="Clear search" onclick={() => clearSearch()}><X size={13} strokeWidth={2} /></button>
         {/if}
       </label>
+      <Popover label="Files view" triggerClass="ghost sm icon view-options" width="12rem">
+        {#snippet trigger()}<SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
+        {#snippet children()}
+          <div class="ft-menu">
+            {#each options as option (option)}
+              <button class="ft-menu-row" type="button" aria-pressed={view[option]}
+                onclick={() => { view[option] = !view[option]; saveFileView(view) }}>
+                <span>{fileViewOptions[option]}</span>
+                {#if view[option]}<Check size={15} strokeWidth={2} aria-hidden="true" />{/if}
+              </button>
+            {/each}
+          </div>
+        {/snippet}
+      </Popover>
     </div>
   </div>
 
@@ -986,7 +1010,10 @@
 {/if}
 
 <style>
+  .document-tree.compact { --folder-height: 26px; --file-height: 24px; }
   .document-tree {
+    --folder-height: 32px;
+    --file-height: 29px;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -996,10 +1023,14 @@
   /* One compact search row; Add folder lives in the dock header and New on each folder card. */
   .ft-header { flex: none; padding: 0 8px 8px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
+  .ft-toolbar :global(.view-options) { color: var(--muted); }
+  .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
+  .ft-toolbar .ft-menu-row { justify-content: space-between; }
+  .ft-toolbar .ft-menu-row :global(svg) { color: var(--accent); }
   .card-head :global(.card-new) {
     flex: none;
-    inline-size: var(--h-compact);
-    min-block-size: var(--h-compact);
+    inline-size: 24px;
+    min-block-size: 24px;
     border-radius: var(--r-chip);
     color: var(--muted);
   }
@@ -1015,9 +1046,9 @@
     gap: 6px;
     block-size: var(--h-compact);
     padding-inline: 8px 3px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-control);
-    background: var(--surface);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: var(--hover);
     color: var(--quiet);
     cursor: text;
     transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
@@ -1038,6 +1069,7 @@
     color: var(--ink);
     font-size: var(--fs-13);
   }
+  .ft-search input::placeholder { color: var(--muted); font-weight: 400; }
   .ft-search input::-webkit-search-cancel-button { appearance: none; }
   .ft-search input:is(:focus-visible, :hover) { outline: none; box-shadow: none; border-color: transparent; }
   .ft-clear {
@@ -1100,126 +1132,76 @@
   .ft-branch li, .ft-row, .card { flex: none; }
   .ft-branch { position: relative; list-style: none; margin: 0; padding: 0; }
 
-  /*
-   * Folder cards: every opened folder is a card. Only the active card lists its
-   * files; the others stay collapsed with a file count at the side.
-   */
-  .cards {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: max-content;
-    align-content: start;
-    gap: 8px;
-    list-style: none;
-    margin: 0;
-    padding: 0 8px;
+  .cards { list-style: none; margin: 0; padding: 0 6px; }
+  .card-head {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--folder-height);
+    padding-inline-end: 4px;
   }
-  .card {
-    border: 1px solid var(--bezel);
-    border-radius: 10px;
-    background: var(--paper);
-  }
-  .card:not(.active) { background: var(--surface); border-color: var(--line); }
-  .card.active { padding-block-end: 4px; box-shadow: 0 1px 2px light-dark(rgb(16 24 40 / 5%), rgb(0 0 0 / 24%)); }
-  .card.active .card-head { border-block-end: 1px solid var(--line); }
-  .card.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-  .card-head { position: relative; display: flex; align-items: center; min-block-size: 36px; padding-inline-end: 4px; }
-  .card-title {
+  .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: var(--hover); }
+  .card-head .card-title {
     flex: 1;
     min-inline-size: 0;
     display: flex;
     align-items: center;
-    min-block-size: 32px;
-    padding-block: 0;
-    border: 0;
-    border-radius: var(--r-card);
-    background: transparent;
-    color: var(--ink);
+    justify-content: start;
+    gap: 8px;
+    min-block-size: var(--folder-height);
+    padding: 0 0 0 8px;
     font-size: var(--fs-13);
-    font-weight: 600;
-    text-align: start;
-    justify-content: flex-start;
+    font-weight: 500;
   }
-  .card-head .card-title { padding-inline: 10px 0; }
-  button.card-title { font-weight: 500; color: var(--muted); }
-  button.card-title:hover:not(:disabled) { background: transparent; color: var(--ink); }
-  button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
-  .card:not(.active):hover { background: var(--pill); border-color: var(--bezel); }
+  button.card-title:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+  .card-title :global(svg) { color: var(--muted); }
+  .card.active .card-title { font-weight: 600; }
+  .card.active .card-title :global(svg) { color: var(--accent); }
   .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* The count and More actions share one fixed-width cell before +, stacked in the same grid area.
-     Hover swaps their visibility only, so neither + nor the title ever shifts. */
-  .card-slot {
-    flex: none;
-    display: grid;
-    place-items: center;
-    inline-size: 28px;
-    min-block-size: 28px;
-    margin-inline-end: 2px;
-  }
-  .card-slot.missing { inline-size: auto; }
+  .card-slot { display: grid; place-items: center; min-inline-size: 24px; }
   .card-slot > * { grid-area: 1 / 1; }
-  /* A crisp rounded-square count badge: neutral on the inactive cards, accent on the active one. */
   .card-count {
-    display: inline-grid;
-    place-items: center;
-    box-sizing: border-box;
-    min-inline-size: 22px;
-    block-size: 19px;
-    padding-inline: 5px;
-    border-radius: 5px;
-    background: var(--pill);
-    box-shadow: inset 0 0 0 1px var(--hover);
     color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 600;
-    line-height: 1;
+    font-size: var(--fs-12);
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+    padding-inline: 3px;
   }
-  .card-count.active { background: var(--accent-tint); color: var(--accent); }
-  .card.missing .card-count { background: transparent; color: var(--quiet); font-weight: 500; }
-  .card.missing .card-name { opacity: .6; }
   .card-actions { display: flex; }
   .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
-  /* Without hover, More actions stays and the count steps back to its accessible label. */
-  .card-count { visibility: hidden; }
   @media (hover: hover) {
-    .card-count { visibility: visible; }
-    .card-actions { visibility: hidden; }
-    .card:is(:hover, .menu-open, :focus-within) .card-actions { visibility: visible; }
-    .card:is(:hover, .menu-open, :focus-within) .card-count { visibility: hidden; }
+    .card-head:not(:hover, :focus-within) .card-actions,
+    .card:not(.active) .card-head:not(:hover, :focus-within) :global(.card-new) { opacity: 0; }
+    .card-head:is(:hover, :focus-within) .card-count { visibility: hidden; }
   }
-  .card-body { padding-block-start: 4px; }
-  .card-body .ft-row { margin-inline: 4px; }
-  .card-body .ft-empty { padding-inline: 10px; }
+  @media (hover: none) {
+    .card-slot { display: flex; }
+  }
+  .card-body { margin: 0 0 4px 15px; border-inline-start: 1px solid var(--line); }
+  .card-body .ft-row { margin-inline: 0; }
+  .card-body .ft-empty { padding-inline: 14px; }
 
-  /*
-   * Every row pill shares one inset (6px each side), so hover and active line up
-   * exactly. Depth indents the content inside the pill, never the pill itself.
-   */
   .ft-row {
     --row-bg: transparent;
     position: relative;
     display: flex;
     align-items: center;
-    min-block-size: var(--h-compact);
-    margin: 0 6px 1px;
-    border-radius: var(--r-control);
+    min-block-size: var(--file-height);
+    margin: 0 6px;
+    border-radius: 0;
     color: var(--ink);
     background: var(--row-bg);
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
   .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-  .ft-row.current { --row-bg: var(--selection); }
+  .ft-row.current { --row-bg: var(--selection); box-shadow: inset 2px 0 var(--accent); }
   .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
   .ft-item {
     flex: 1;
     min-inline-size: 0;
-    min-block-size: var(--h-compact);
+    min-block-size: var(--file-height);
     justify-content: flex-start;
     gap: 4px;
     padding-block: 0;
-    padding-inline: calc(6px + var(--depth, 0) * 12px) 6px;
+    padding-inline: calc(14px + var(--depth, 0) * 16px) 10px;
     border: 0;
     border-radius: inherit;
     background: transparent;
@@ -1228,6 +1210,7 @@
     font-weight: 400;
     text-align: start;
   }
+  .result .ft-item { padding-inline-start: 8px; }
   .ft-item:hover:not(:disabled) { background: transparent; }
   .ft-item:focus-visible { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1238,27 +1221,17 @@
     margin-inline-start: auto;
     direction: ltr;
     unicode-bidi: isolate;
-    min-inline-size: 34px;
     padding-inline: 3px;
-    border: 1px solid var(--hover);
-    border-radius: var(--r-chip);
-    background: var(--surface);
     color: var(--muted);
-    font: 600 10px/16px var(--ui-font);
-    letter-spacing: .025em;
-    text-align: center;
+    font: 500 10px/16px var(--ui-font);
+    letter-spacing: .04em;
     text-transform: uppercase;
   }
-  .kind-badge[data-kind='web'] {
-    border-color: color-mix(in srgb, var(--accent) 24%, var(--hover));
-    background: color-mix(in srgb, var(--accent-tint) 60%, var(--surface));
-    color: var(--accent);
-  }
-  .current .kind-badge { border-color: var(--accent-tint); background: var(--accent-tint); color: var(--accent); }
+  .current .kind-badge { color: var(--accent); }
   .result .kind-badge { align-self: start; }
   @media print { .kind-badge { display: none; } }
   /* Subfolders are quiet labels; their files sit slightly indented below. */
-  .ft-row.folder .ft-item { color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
+  .ft-row.folder .ft-item { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .current .ft-item { font-weight: 500; }
 
   /* Hover actions fade in over the label end, on the row's own tint. */
@@ -1279,9 +1252,8 @@
       inset-block: 0;
       inset-inline-end: 0;
       padding-inline-start: 20px;
-      border-radius: 0 var(--r-control) var(--r-control) 0;
       /* Match the row tint over the card, fading only at the label edge. */
-      background: linear-gradient(var(--row-bg), var(--row-bg)), var(--paper);
+      background: linear-gradient(var(--row-bg), var(--row-bg)), var(--chrome);
       mask-image: linear-gradient(to right, transparent, black 16px);
       visibility: hidden;
     }
@@ -1292,11 +1264,11 @@
   .ft-rename {
     flex: 1;
     min-inline-size: 0;
-    min-block-size: var(--h-compact);
-    margin-inline-start: calc(var(--depth, 0) * 12px);
+    min-block-size: var(--file-height);
+    margin-inline-start: calc(5px + var(--depth, 0) * 16px);
     padding: 0 8px;
     border: 1px solid var(--focus-ring);
-    border-radius: var(--r-control);
+    border-radius: 0;
     background: var(--paper);
     font-size: var(--fs-13);
   }

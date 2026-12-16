@@ -1,11 +1,12 @@
 // Headless checks for the desktop shell: full-height sidebars with the top bar
-// over the centre column only, chat open by default, folder card count badges
+// over the centre column only, chat open by default, optional file counts
 // that never shift the + button, and the tabbed Sheets and Slides toolbars.
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { shouldOverlayChat } from '../src/lib/ai/chatLayout.ts'
+import { loadFileView, saveFileView } from '../src/lib/components/fileView.ts'
 import { loadTab, saveTab, scrollEdges, tabStep } from '../src/lib/components/toolbarTabs.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -54,23 +55,34 @@ test('chat opens by default beside the workspace on desktop widths', () => {
   for (const width of [720, 900]) assert.equal(shouldOverlayChat(width, 244), true, `${width} keeps chat closed`)
 })
 
-test('folder cards show rounded-square count badges and + never moves on hover', () => {
+test('the Files view hides counts by default and restores only valid preferences', () => {
+  const defaults = { compact: false, counts: false, types: true }
+  const data = new Map()
+  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }
+  try {
+    assert.deepEqual(loadFileView(), defaults)
+    const changed = { compact: true, counts: true, types: false }
+    saveFileView(changed)
+    assert.deepEqual(loadFileView(), changed)
+    data.set('edzet.files-view', '{"compact":true,"counts":"false","types":42}')
+    assert.deepEqual(loadFileView(), { ...defaults, compact: true })
+    data.set('edzet.files-view', '{')
+    assert.deepEqual(loadFileView(), defaults)
+    globalThis.localStorage = { getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') } }
+    saveFileView(changed)
+    assert.deepEqual(loadFileView(), defaults)
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('optional file counts and More share one slot so the folder plus stays put', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  // Count and More actions share one slot before +, which is always last in the card head.
-  assert.match(tree, /<span class="card-slot" class:missing=\{card\.missing\}>\s*<span class="card-count" class:active=\{card\.active\}[^>]*>[^<]*<\/span>\s*<span class="card-actions">\{@render moreButton\(/)
   const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project}'))
-  assert.ok(head.lastIndexOf('</Popover>') > head.indexOf('card-slot'), '+ comes after the slot')
-  assert.equal(head.match(/card-actions/g).length, 1, 'More actions appears once, inside the slot')
-  // The slot has a fixed width and swaps by visibility, never by display, so nothing reflows.
-  assert.match(tree, /\.card-slot \{[^}]*inline-size: 28px;/)
+  assert.match(head, /class="card-slot">\s*\{#if card.missing \|\| view.counts\}/)
+  assert.ok(head.lastIndexOf('</Popover>') > head.indexOf('card-slot'))
   assert.match(tree, /\.card-slot > \* \{ grid-area: 1 \/ 1; \}/)
-  const hover = tree.match(/@media \(hover: hover\) \{\s*\.card-count \{ visibility: visible; \}[^]*?\n {2}\}/)
-  assert.ok(hover, 'hover swaps the count and More actions')
-  assert.doesNotMatch(hover[0], /display: none/)
-  assert.match(hover[0], /\.card:is\(:hover, \.menu-open, :focus-within\) \.card-actions \{ visibility: visible; \}/)
-  // Badges: crisp rounded squares, neutral when inactive, accent on the active card.
-  assert.match(tree, /\.card-count \{[^}]*border-radius: 5px;[^}]*background: var\(--pill\);[^}]*color: var\(--muted\);[^}]*font-variant-numeric: tabular-nums;/)
-  assert.match(tree, /\.card-count\.active \{ background: var\(--accent-tint\); color: var\(--accent\);/)
+  assert.match(tree, /\.card-head:is\(:hover, :focus-within\) \.card-count \{ visibility: hidden; \}/)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {

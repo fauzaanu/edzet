@@ -803,6 +803,11 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
 
+  store.toggleToolbarBar('tools')
+  assert.equal(store.activeToolbarBar, 'tools')
+  assert.equal(store.overlaySuppressed, false)
+  assert.equal(store.viewportVisible, true)
+
   store.toggleToolbarBar('adblock')
   assert.equal(store.activeToolbarBar, 'adblock')
   assert.equal(store.overlaySuppressed, false)
@@ -1451,6 +1456,20 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   store.openFind()
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
+  assert.ok(workspaceHtml.includes('aria-label="Browser tools"'))
+  assert.ok(!workspaceHtml.includes('Ad blocker'))
+  assert.ok(!workspaceHtml.includes('Dock to side pane'))
+  store.toggleToolbarBar('tools')
+  const toolsHtml = render(BrowserWorkspace, { props: { store } }).body
+  assert.ok(toolsHtml.includes('Ad blocker'))
+  assert.ok(toolsHtml.includes('Dock to side pane'))
+  assert.ok(toolsHtml.includes('Zoom, appearance, and viewport'))
+  const paneToolsHtml = render(BrowserSidePane, { props: { store } }).body
+  assert.ok(paneToolsHtml.includes('Ad blocker'))
+  assert.ok(!paneToolsHtml.includes('Dock to side pane'))
+  store.toggleToolbarBar('tools')
+  assert.equal(store.activeToolbarBar, null)
+
   assert.ok(workspaceHtml.includes('Trails'))
   assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders docked Trails sidebar open by default')
   assert.ok(!workspaceHtml.includes('AI driving'), 'AI driving indicator is fully removed')

@@ -113,7 +113,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 8px;
     min-block-size: 36px;
     padding: 4px 10px;
@@ -122,13 +122,12 @@
     min-inline-size: 0;
   }
   .adblock-bar.compact {
-    flex-wrap: wrap;
     padding: 4px 8px;
     gap: 6px;
   }
 
   .bar-info {
-    flex: 1 1 auto;
+    flex: 1 1 255px;
     min-inline-size: 0;
     display: flex;
     align-items: center;
@@ -200,6 +199,11 @@
     gap: 4px;
     font-size: var(--fs-12);
     max-inline-size: 210px;
+  }
+
+  .bar-btn:not(.settings-btn) {
+    flex-shrink: 1;
+    min-inline-size: 0;
   }
 
   .btn-truncate {

@@ -109,7 +109,7 @@ test('file rows carry doc, ppt and sheet badges', () => {
   assert.equal(tree.match(/\{@render kind\(document\)\}/g).length, 2)
   // A fixed trailing column that reads left to right beside a Dhivehi or English title, hidden under the hover actions.
   const rule = tree.match(/\.kind-badge \{[^}]*\}/)[0]
-  for (const part of ['flex: none;', 'margin-inline-start: auto;', 'direction: ltr;', 'border: 1px solid']) assert.ok(rule.includes(part), part)
+  for (const part of ['flex: none;', 'margin-inline-start: auto;', 'direction: ltr;', 'color: var(--muted);']) assert.ok(rule.includes(part), part)
   assert.match(tree, /\.ft-row:is\(:hover, \.menu-open, :focus-within\) \.kind-badge \{ visibility: hidden; \}/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
   assert.doesNotMatch(rule, /border-radius: 50%|background: var\(--(success|danger|warning)/, 'a text badge, never a coloured dot')

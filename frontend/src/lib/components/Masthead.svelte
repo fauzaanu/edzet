@@ -215,6 +215,7 @@
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
+  const browserWorkspace = $derived(browserFeature.workspaceTabOpen && !studioOpen)
   const showBrowserToggle = $derived(browserFeature.enabled && !browserFeature.workspaceTabOpen)
 
   // On very narrow desks the three studio buttons fit in the vacant Files slot.
@@ -319,14 +320,16 @@
           </button>
         {/if}
       {/each}
-      <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
-        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
-        <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
-      </button>
-      <button id="mcp-toggle" type="button" class="ghost labelled" aria-label={t('connectViaMCP')} aria-haspopup="dialog"
-        title={t('connectViaMCPTitle')} onclick={() => onopen('mcp')}>
-        <Plug size={15} strokeWidth={1.75} /><span class="action-label">{t('mcp')}</span>
-      </button>
+      {#if !browserWorkspace}
+        <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
+          title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
+          <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
+        </button>
+        <button id="mcp-toggle" type="button" class="ghost labelled" aria-label={t('connectViaMCP')} aria-haspopup="dialog"
+          title={t('connectViaMCPTitle')} onclick={() => onopen('mcp')}>
+          <Plug size={15} strokeWidth={1.75} /><span class="action-label">{t('mcp')}</span>
+        </button>
+      {/if}
       {#if showBrowserToggle}
         <button id="browser-pane-toggle" type="button" class="ghost labelled" aria-label="Toggle Browser side pane"
           aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
@@ -385,6 +388,15 @@
       <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
+          {#if browserWorkspace}
+            <button type="button" class="ghost popover-row" onclick={() => { close(); ontoggleplugins() }}>
+              <Puzzle size={15} strokeWidth={1.75} />{t('plugins')}
+            </button>
+            <button type="button" class="ghost popover-row" aria-haspopup="dialog" onclick={() => { close(); onopen('mcp') }}>
+              <Plug size={15} strokeWidth={1.75} />{t('connectViaMCP')}
+            </button>
+            <hr class="popover-divider" />
+          {/if}
           <MoreOptions outline={documentShown} onclose={close} onselect={panel => {
             close()
             onopen(panel)

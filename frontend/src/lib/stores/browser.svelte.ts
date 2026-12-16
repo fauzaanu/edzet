@@ -52,7 +52,7 @@ import {
 } from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
-export type BrowserToolbarBar = 'adblock' | 'view' | null
+export type BrowserToolbarBar = 'tools' | 'adblock' | 'view' | null
 
 const OVERLAY_PREVIEW_TIMEOUT_MS = 120
 const MAX_PREVIEW_CACHE_ENTRIES = 8
@@ -2246,7 +2246,7 @@ export class BrowserStore {
     this.requestBoundsSync()
   }
 
-  toggleToolbarBar(bar: 'adblock' | 'view'): void {
+  toggleToolbarBar(bar: NonNullable<BrowserToolbarBar>): void {
     const next: BrowserToolbarBar = this.activeToolbarBar === bar ? null : bar
     this.activeToolbarBar = next
     if (next === 'adblock') {

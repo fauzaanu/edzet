@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -31,6 +32,7 @@ var settingKeys = []model.SettingKey{
 	model.SettingLineHeight,
 	model.SettingPhoneticTyping,
 	model.SettingTheme,
+	model.SettingAccentColor,
 	model.SettingDefaultHarness,
 	model.SettingAutoCheckUpdates,
 }
@@ -136,6 +138,12 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 	case model.SettingPhoneticTyping, model.SettingAutoCheckUpdates:
 		if _, ok := value.(bool); ok {
 			return nil
+		}
+	case model.SettingAccentColor:
+		if color, ok := value.(string); ok && len(color) == 7 && color[0] == '#' {
+			if _, err := hex.DecodeString(color[1:]); err == nil {
+				return nil
+			}
 		}
 	case model.SettingTheme:
 		switch value {

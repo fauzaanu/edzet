@@ -2,6 +2,7 @@
   import {
     ArrowLeft,
     ArrowRight,
+    Ellipsis,
     GitBranch,
     Globe,
     Lock,
@@ -32,6 +33,15 @@
     onswitchsurface?: () => void
   } = $props()
 
+  const toolsId = $props.id()
+  let toolsButton: HTMLButtonElement | undefined
+  const toolsOpen = $derived(store.activeToolbarBar === 'tools')
+
+  function dismissTools() {
+    store.closeToolbarBar()
+    toolsButton?.focus({ preventScroll: true })
+  }
+
   let addressEl: HTMLInputElement | undefined
   let editingAddress = $state(false)
   let addressDraft = $state('')
@@ -60,11 +70,19 @@
 
   const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
 
-  export function focusAddressBar() {
+  function selectAddress() {
+    if (!addressEl) return
+    if (toolsOpen) store.closeToolbarBar()
     addressDraft = activeUrl
     editingAddress = true
-    addressEl?.focus({ preventScroll: true })
-    addressEl?.select()
+    // Select the complete URL, including the scheme hidden while unfocused.
+    addressEl.value = addressDraft
+    addressEl.select()
+  }
+
+  export function focusAddressBar() {
+    if (addressEl === document.activeElement) selectAddress()
+    else addressEl?.focus({ preventScroll: true })
   }
 
   function submitAddress(event: SubmitEvent) {
@@ -81,6 +99,7 @@
   }
 
   function switchSurface() {
+    dismissTools()
     if (onswitchsurface) {
       onswitchsurface()
       return
@@ -141,7 +160,7 @@
 
     <button
       type="button"
-      class={compact ? 'ghost sm trail-trigger compact-trigger' : 'ghost sm trail-trigger'}
+      class="ghost sm trail-trigger"
       aria-pressed={trailOpen}
       aria-expanded={trailOpen}
       aria-label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
@@ -149,10 +168,7 @@
       onclick={() => store.toggleTrailPanel(surface)}
     >
       <GitBranch size={13} strokeWidth={1.8} />
-      {#if !compact}
-        <span class="trigger-text">{hasFile ? 'Trail' : 'Tabs'}</span>
-      {/if}
-      <span class="trigger-count">{trailCount}</span>
+      <span>{hasFile ? 'Trail' : 'Tabs'}</span>
     </button>
 
     <form class="address-form" onsubmit={submitAddress}>
@@ -174,11 +190,7 @@
         placeholder="Search or enter URL"
         aria-label="Address or search"
         value={editingAddress ? addressDraft : displayUrl}
-        onfocus={event => {
-          addressDraft = activeUrl
-          editingAddress = true
-          event.currentTarget.select()
-        }}
+        onfocus={selectAddress}
         oninput={event => { addressDraft = event.currentTarget.value }}
         onblur={() => { editingAddress = false }}
         onkeydown={event => {
@@ -192,198 +204,174 @@
       />
     </form>
 
-    <div class="tools-group">
-      <div class="pin-split" class:active={pinActive}>
-        <button
-          type="button"
-          class={compact ? 'ghost sm icon pin-btn' : 'ghost sm pin-btn'}
-          disabled={!activeTab}
-          aria-pressed={pinActive}
-          aria-label={pinActive ? 'Cancel pin mode' : 'Pin note to page element'}
-          title={pinActive ? 'Click any element to pin a note (Esc to cancel)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
-          onclick={handlePinToggle}
-        >
-          <MessageSquarePlus size={14} strokeWidth={1.75} />
-          {#if !compact}
-            <span class="trigger-text">Pin</span>
-          {/if}
-        </button>
+    <button
+      type="button"
+      class="ghost sm pin-btn"
+      disabled={!activeTab}
+      aria-pressed={pinActive}
+      aria-label={pinActive ? 'Cancel pin mode' : 'Pin note to page element'}
+      title={pinActive ? 'Click any element to pin a note (Esc to cancel)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
+      onclick={handlePinToggle}
+    >
+      <MessageSquarePlus size={15} strokeWidth={1.75} />
+      <span>{pinActive ? 'Cancel' : 'Pin'}</span>
+    </button>
 
-        <button
-          type="button"
-          class={compact ? 'ghost sm notes-trigger compact-trigger' : 'ghost sm notes-trigger'}
-          aria-pressed={store.commentsPanelOpen}
-          aria-expanded={store.commentsPanelOpen}
-          aria-label={unanchoredCount > 0 ? `Notes (${noteCount}, ${unanchoredCount} unanchored)` : `Notes (${noteCount})`}
-          title={unanchoredCount > 0
-            ? `Toggle notes panel (${noteCount} on this page · ${unanchoredCount} unanchored)`
-            : `Toggle notes panel (${noteCount} on this page, ${totalNoteCount} in trail)`}
-          onclick={() => store.toggleCommentsPanel()}
-        >
-          <MessageSquare size={13} strokeWidth={1.75} />
-          {#if noteCount > 0 || totalNoteCount > 0}
-            <span class="trigger-count">{noteCount}</span>
-          {/if}
-          {#if !compact && unanchoredCount > 0}
-            <span class="unanchored-tag">· {unanchoredCount} unanchored</span>
-          {/if}
-        </button>
-      </div>
+    <button
+      type="button"
+      bind:this={toolsButton}
+      class="ghost sm icon tools-button"
+      aria-label="Browser tools"
+      title="Browser tools"
+      aria-controls={toolsOpen ? toolsId : undefined}
+      aria-expanded={toolsOpen}
+      onclick={() => store.toggleToolbarBar('tools')}
+    >
+      <Ellipsis size={16} />
+    </button>
+  </div>
 
+  <!-- Keep tools in flow so the native browser surface stays visible and interactive. -->
+  {#if toolsOpen}
+    <div
+      id={toolsId}
+      tabindex="-1"
+      class="tools"
+      role="toolbar"
+      aria-label="Browser tools"
+      onkeydown={event => {
+        if (event.key === 'Escape' && !event.isComposing) {
+          event.preventDefault()
+          dismissTools()
+        }
+      }}
+    >
       <button
         type="button"
-        class={blockedCount > 0 && adBlockActive ? 'ghost sm shield-trigger has-count' : 'ghost sm icon shield-trigger'}
-        aria-pressed={store.activeToolbarBar === 'adblock'}
-        aria-expanded={store.activeToolbarBar === 'adblock'}
-        aria-label={adBlockActive ? `Ad blocker active (${blockedCount} blocked)` : 'Ad blocker paused or off'}
-        title={adBlockActive ? `Ad Blocker: ${blockedCount} blocked on this page` : 'Ad Blocker'}
-        onclick={() => store.toggleToolbarBar('adblock')}
+        class="ghost sm"
+        aria-pressed={store.commentsPanelOpen}
+        title={`${noteCount} on this page, ${totalNoteCount} in trail, ${unanchoredCount} unanchored`}
+        onclick={() => {
+          dismissTools()
+          store.toggleCommentsPanel()
+        }}
       >
-        {#if adBlockActive}
-          <Shield size={14} strokeWidth={1.75} />
-          {#if blockedCount > 0}
-            <span class="trigger-count">{blockedCount}</span>
-          {/if}
-        {:else}
-          <ShieldOff size={14} strokeWidth={1.75} />
-        {/if}
+        <MessageSquare size={14} strokeWidth={1.75} />
+        Notes
+        {#if totalNoteCount > 0}<span>{totalNoteCount}</span>{/if}
       </button>
-
       <button
         type="button"
-        class={zoomPercent !== 100 && !compact ? 'ghost sm zoom-trigger' : 'ghost sm icon tool-btn'}
-        aria-pressed={store.activeToolbarBar === 'view'}
-        aria-expanded={store.activeToolbarBar === 'view'}
-        aria-label="Zoom, appearance, and viewport"
-        title={`View options (${zoomPercent}%)`}
-        onclick={() => store.toggleToolbarBar('view')}
-      >
-        <SlidersHorizontal size={14} strokeWidth={1.75} />
-        {#if zoomPercent !== 100 && !compact}
-          <span class="zoom-readout">{zoomPercent}%</span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        class="ghost sm icon tool-btn"
+        class="ghost sm"
         disabled={!activeTab}
         aria-pressed={store.findOpen}
         aria-label="Find in page"
         title="Find in page (Cmd/Ctrl+F)"
         onclick={() => {
+          dismissTools()
           if (store.findOpen) void store.closeFind()
           else store.openFind()
         }}
       >
         <Search size={14} strokeWidth={1.75} />
+        Find
       </button>
-
+      <button
+        type="button"
+        class="ghost sm"
+        title="Zoom, appearance, and viewport"
+        onclick={() => {
+          toolsButton?.focus({ preventScroll: true })
+          store.toggleToolbarBar('view')
+        }}
+      >
+        <SlidersHorizontal size={14} strokeWidth={1.75} />
+        View <span>{zoomPercent}%</span>
+      </button>
+      <button
+        type="button"
+        class="ghost sm"
+        title={adBlockActive ? `${blockedCount} blocked on this page` : 'Ad blocker paused or off'}
+        onclick={() => {
+          toolsButton?.focus({ preventScroll: true })
+          store.toggleToolbarBar('adblock')
+        }}
+      >
+        {#if adBlockActive}
+          <Shield size={14} strokeWidth={1.75} />
+        {:else}
+          <ShieldOff size={14} strokeWidth={1.75} />
+        {/if}
+        Ad blocker
+        <span>{adBlockActive ? blockedCount : adBlockEnabled ? 'Paused' : 'Off'}</span>
+      </button>
       {#if showSurfaceSwitch}
         <button
           type="button"
-          class="ghost sm icon tool-btn"
-          aria-label={surface === 'workspace' ? 'Dock to side pane' : 'Open in full tab'}
+          class="ghost sm"
           title={surface === 'workspace' ? 'Dock to side pane' : 'Open in full tab'}
           onclick={switchSurface}
         >
           {#if surface === 'workspace'}
             <PanelRight size={14} strokeWidth={1.75} />
+            Dock
           {:else}
             <Maximize2 size={14} strokeWidth={1.75} />
+            Full tab
           {/if}
         </button>
       {/if}
     </div>
-  </div>
+  {/if}
 </div>
 
 <style>
   .browser-toolbar-wrap {
     flex: none;
-    display: flex;
-    flex-direction: column;
+    container-type: inline-size;
     background: var(--paper);
     border-block-end: 1px solid var(--line);
     min-inline-size: 0;
   }
 
-  .browser-toolbar {
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 5px;
-    min-block-size: 40px;
-    padding: 4px 8px;
-    min-inline-size: 0;
-    overflow: hidden;
-  }
-  .compact .browser-toolbar {
-    gap: 3px;
-    min-block-size: 36px;
-    padding: 3px 5px;
-  }
-
+  .browser-toolbar,
   .nav-group,
-  .tools-group {
-    flex: none;
+  .tools {
     display: flex;
     align-items: center;
     gap: 2px;
   }
-  .compact .nav-group,
-  .compact .tools-group {
-    gap: 1px;
+  .browser-toolbar {
+    padding: 6px 8px;
   }
-
-  .compact .nav-btn,
-  .compact .tool-btn,
-  .compact .pin-btn,
-  .compact .shield-trigger:not(.has-count) {
-    inline-size: 24px;
-    min-block-size: 26px;
-  }
-
-  .trail-trigger {
+  .browser-toolbar button,
+  .tools button {
     flex: none;
-    min-block-size: 28px;
-    padding: 2px 8px;
     gap: 5px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-    color: var(--ink);
     font-size: var(--fs-12);
-    font-weight: 500;
+    border-radius: var(--r-chip);
   }
-  .trail-trigger:hover:not(:disabled) {
-    background: var(--hover);
+  .browser-toolbar button:not(.icon),
+  .tools button {
+    padding-inline: 7px;
   }
-  .trail-trigger[aria-pressed='true'] {
+  .tools-button[aria-expanded='true'] {
+    color: var(--accent);
     background: var(--selection);
-    color: var(--accent);
   }
-  .trail-trigger[aria-pressed='true'] .trigger-count {
-    color: var(--accent);
+  .tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 0 8px 5px;
   }
-  .trail-trigger.compact-trigger {
-    min-block-size: 26px;
-    padding: 2px 6px;
-    gap: 3px;
-  }
-
-  .trigger-text {
-    font-size: var(--fs-12);
-    font-weight: 500;
-  }
-  .trigger-count {
-    font-size: var(--fs-11);
-    font-weight: 600;
+  .tools span {
     font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
 
   .address-form {
     flex: 1 1 60px;
+    margin: 0 4px;
     min-inline-size: 56px;
     display: flex;
     align-items: center;
@@ -414,7 +402,7 @@
     color: var(--success);
   }
 
-  .address-input {
+  .address-form .address-input {
     flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 0;
@@ -429,78 +417,39 @@
   .compact .address-input {
     font-size: var(--fs-12);
   }
-  .address-input:focus-visible,
-  .address-input:hover {
+  .address-form .address-input:focus-visible,
+  .address-form .address-input:hover:not(:disabled) {
     border-color: transparent;
   }
 
-  .pin-split {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 1px;
-    border-radius: var(--r-control);
-    background: transparent;
+  @container (max-width: 530px) {
+    .browser-toolbar {
+      padding: 4px;
+    }
+    .browser-toolbar button.sm {
+      inline-size: 26px;
+      padding-inline: 0;
+    }
+    .browser-toolbar button span {
+      display: none;
+    }
+    .nav-group {
+      gap: 0;
+    }
+    .tools {
+      padding-inline: 4px;
+      justify-content: flex-start;
+    }
+    .tools button.sm {
+      padding-inline: 5px;
+      gap: 3px;
+    }
   }
-  .pin-split.active {
-    background: var(--selection);
-  }
-
-  .pin-btn {
-    min-block-size: 28px;
-    padding: 2px 7px;
-    gap: 4px;
-  }
-  .compact .pin-btn {
-    padding: 0;
-  }
-
-  .notes-trigger {
-    flex: none;
-    min-block-size: 28px;
-    padding: 2px 6px;
-    gap: 4px;
-    font-size: var(--fs-12);
-  }
-  .notes-trigger.compact-trigger {
-    min-block-size: 26px;
-    padding: 2px 5px;
-    gap: 3px;
-  }
-  .notes-trigger[aria-pressed='true'],
-  .shield-trigger[aria-pressed='true'],
-  .zoom-trigger[aria-pressed='true'],
-  .tool-btn[aria-pressed='true'] {
-    background: var(--selection);
-    color: var(--accent);
-  }
-  .notes-trigger[aria-pressed='true'] .trigger-count,
-  .shield-trigger[aria-pressed='true'] .trigger-count {
-    color: var(--accent);
-  }
-
-  .unanchored-tag {
-    font-size: var(--fs-11);
-    font-weight: 600;
-    color: var(--warning);
-    white-space: nowrap;
-  }
-
-  .shield-trigger.has-count {
-    min-block-size: 28px;
-    padding: 2px 6px;
-    gap: 3px;
-  }
-  .compact .shield-trigger.has-count {
-    min-block-size: 26px;
-    padding: 2px 5px;
-  }
-
-  .zoom-trigger {
-    padding-inline: 7px;
-  }
-  .zoom-readout {
-    font-size: var(--fs-12);
-    font-variant-numeric: tabular-nums;
+  @container (max-width: 365px) {
+    .compact .tools button.sm {
+      flex: 1 1 45%;
+      justify-content: flex-start;
+      gap: 6px;
+    }
   }
 </style>

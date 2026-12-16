@@ -43,14 +43,15 @@ body { margin: 0; }
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
   /* Accent */
-  --accent: light-dark(#1765cc, #8ab4ff);
-  --accent-solid: light-dark(#1a73e8, #4c8dff);
-  --accent-tint: light-dark(rgb(26 115 232 / 10%), rgb(76 141 255 / 16%));
-  --selection: light-dark(rgb(26 115 232 / 10%), rgb(76 141 255 / 18%));
-  --focus-ring: light-dark(rgb(26 115 232 / 60%), rgb(138 180 255 / 65%));
-  --ring: 0 0 0 1px light-dark(rgb(26 115 232 / 22%), rgb(138 180 255 / 28%));
+  --accent: light-dark(var(--accent-light, #1355ac), var(--accent-dark, #a3c7f6));
+  --accent-solid: light-dark(var(--accent-fill, #1a72e6), var(--accent-dark, #a3c7f6));
+  --accent-tint: color-mix(in srgb, var(--accent-solid) 10%, transparent);
+  --selection: color-mix(in srgb, var(--accent-solid) 13%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent) 80%, transparent);
+  --ring: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
   --primary: var(--accent-solid);
-  --on-accent: #fff;
+  --on-accent: light-dark(#fff, #141518);
+  accent-color: var(--accent-solid);
 
   /* Semantic */
   --success: light-dark(#188038, #5bb974);
@@ -81,7 +82,7 @@ body { margin: 0; }
     0 10px 26px -6px light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 36%)),
     var(--sheen);
   /* Hover highlight: a crisp accent-tinted edge instead of a lift shadow. */
-  --hover-ring: 0 0 0 1px light-dark(rgb(26 115 232 / 45%), rgb(138 180 255 / 50%));
+  --hover-ring: 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent);
   --raise-3: var(--raise-popover);
   --glass-shadow: var(--raise-popover);
   --shadow: var(--raise-popover);
@@ -130,7 +131,7 @@ body { margin: 0; }
 @media (prefers-color-scheme: dark) {
   .app[data-theme="system"] { color-scheme: dark; }
 }
-::selection { background: light-dark(rgb(26 115 232 / 20%), rgb(138 180 255 / 30%)); }
+.app ::selection { background: color-mix(in srgb, var(--accent-solid) 24%, transparent); }
 
 .app :where(*) { scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
 
@@ -254,7 +255,7 @@ button.switch, .switch {
   transition: translate 130ms var(--ease);
 }
 :is(button.switch, .switch)[aria-checked="true"] { background: var(--accent-solid); }
-:is(button.switch, .switch)[aria-checked="true"]::after { translate: 14px; }
+:is(button.switch, .switch)[aria-checked="true"]::after { translate: 14px; background: var(--on-accent); }
 [dir="rtl"] :is(button.switch, .switch)[aria-checked="true"]::after { translate: -14px; }
 button.switch:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 30%, var(--surface)); }
 button.switch[aria-checked="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-solid) 90%, #000); }

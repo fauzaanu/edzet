@@ -376,7 +376,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.GetSettings(ctx)
 		return paginate(items, in, err)
 	})
-	tool(cat, "settings", "update_settings", "Update non-secret settings at their expected versions.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "settings", "update_settings", "Update non-secret settings at their expected versions. accentColor accepts #RRGGBB (default #1a73e8).", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		Updates []model.SettingUpdate `json:"updates"`
 	}) (page[model.Setting], error) {
 		items, err := w.UpdateSettings(ctx, in.Updates)

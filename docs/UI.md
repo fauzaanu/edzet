@@ -33,6 +33,8 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - Keep the writing canvas dominant and use a compact single-row masthead. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
 - There is no Home screen. The workspace opens directly into Docs, Slides, or Sheets, reopening the item last opened per folder and mode, or showing a minimal blank canvas (`modeOpen.ts`, `EmptyCanvas.svelte`).
 - The Files sidebar and the Chat sidebar run the full window height; the top bar spans only the centre column. Keep the mode tabs at the top of the Files sidebar and the active file name centred in the top bar in every mode, with no folder or vault name there. The Files sidebar collapse button lives in the Files header; while collapsed, a single reopen button and a compact icon-only mode switch show in the top bar (`Cmd/Ctrl+\` toggles).
+- Settings → Appearance stores the interface accent as `accentColor` in `#RRGGBB` format. Use `--accent` for foregrounds and `--accent-solid` with `--on-accent` for filled controls. Use the theme tokens for selections and focus rings so custom colors follow both themes.
+- Mark the active Files mode with an underline and the active right sidebar panel with a straight rule on its inner edge.
 - **Never use coloured dots as status indicators**, green dots least of all. Show state with text, dimming, or a proper meaningful icon: `ProviderIcon.svelte` brand logos for AI providers and a fitting `@lucide/svelte` icon per plugin. Drop an indicator that repeats a control already showing the state, such as an enabled toggle.
 - Put settings (including typography, vault media, and Agent Skills), templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid permanent configuration walls and disclosure chevrons `▸` and `▼`. Use functional copy and preserve keyboard focus, modal dismissal, and focus return.
 - **Native desktop chrome polish:** UI chrome uses `user-select: none` (enabling text selection only on editable/readable content such as inputs, document previews, chat replies, and code blocks) and subtle surface/border cues instead of loud browser blue focus rings or outlines.
@@ -43,13 +45,17 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - Edit rich documents in the hybrid editor: blocks render in place on `PageSheet`, with `FormatPopover` for block and selection formatting, the `PageStyles` dialog for page setup, type, styles, headers, and numbering, `TableEditor` for tables, and a read-only `PagePreview` of the exact pages.
 - `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
 
-## Files sidebar (folder cards & quota footer)
+## Files sidebar (folder tree & quota footer)
 
-- Show each opened folder as a card in the Files sidebar, in the order added.
-- Only the active folder's card is expanded and lists every file (subfolder files slightly indented, names on the card's content edge, `dir="auto"`, no per-file icons, a compact trailing `doc`, `ppt`, or `sheet` badge); the others stay collapsed with a file count at the side.
-- Clicking a collapsed card switches the one active vault after saving unsaved edits and keeps chat turns alive.
-- Each card has a `+` that creates a document, presentation, spreadsheet, folder, or import in that card's folder (switching to it first); there is no separate New button. One always-visible Add folder in the Files header appends a card; Remove from sidebar never deletes files.
+- List opened folders as flat rows in the order added. Expand only the active folder, with an indented list of files and a further indent for files in subfolders. Keep names `dir="auto"` and file type labels on the trailing edge.
+- Files view beside Search files controls compact rows, file counts (off by default) and file type labels. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
+- Switching folders saves unsaved edits and keeps chat turns alive. Each folder has a `+` to create or import in that folder (switching to it first). Keep it visible on the active folder and reveal it on hover or focus elsewhere. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
 - Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
+
+## Browser controls
+
+- Keep navigation, Trail or Tabs, the address field, Pin and Browser tools on the main row. Place Notes, Find, View, Ad blocker and the surface switch in the expandable tools row. Keep the row in flow so the native page resizes with it.
+- In the Browser workspace, Plugins and Connect via MCP live in the top bar’s More tools menu.
 
 ## Right sidebar, Chat, and Sub-agents UI
 

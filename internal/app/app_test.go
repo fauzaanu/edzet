@@ -281,7 +281,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	}
 
 	settings := must[[]model.Setting](t)(w.GetSettings(ctx))
-	if len(settings) != 9 {
+	if len(settings) != 10 {
 		t.Fatal(settings)
 	}
 	_, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingFontSize, Value: json.RawMessage(`22`)}, {Key: "token", Value: json.RawMessage(`"private"`)}})
@@ -294,6 +294,17 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 		}
 		t.Fatalf("missing setting %s", key)
 		return model.Setting{}
+	}
+	if color := readSetting(model.SettingAccentColor); string(color.Value) != `"#1a73e8"` || color.Version != 0 {
+		t.Fatal(color)
+	}
+	must[[]model.Setting](t)(w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingAccentColor, Value: json.RawMessage(`"#00CcaA"`)}}))
+	for _, bad := range []string{`null`, `123`, `"red"`, `"#abc"`, `"#123456ff"`, `"#xyz123"`, `"1234567"`} {
+		_, err = w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingAccentColor, Value: json.RawMessage(bad), Version: 1}})
+		checkError(t, err, model.ErrValidation)
+	}
+	if color := readSetting(model.SettingAccentColor); string(color.Value) != `"#00CcaA"` || color.Version != 1 {
+		t.Fatal(color)
 	}
 	if size := readSetting(model.SettingFontSize); string(size.Value) != "20" || size.Version != 0 {
 		t.Fatal(size)

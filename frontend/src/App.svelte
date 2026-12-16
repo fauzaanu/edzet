@@ -997,6 +997,9 @@
 }} />
 
 <div class="app" lang="en" dir="ltr" data-theme={settings.appearance.theme}
+  style:--accent-light={settings.accent.light}
+  style:--accent-dark={settings.accent.dark}
+  style:--accent-fill={settings.accent.fill}
   style:--ui-font={settings.uiFontStack}
   style:--writing-font={settings.fontStack}
   style:--writing-size={settings.appearance.fontSize + 'px'}
@@ -1294,10 +1297,11 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    overflow-y: auto;
+    scrollbar-width: none;
     inline-size: 40px;
     block-size: 100%;
-    padding-block: 6px;
+    padding-block: 3px;
     background: var(--chrome);
     border-inline-start: 1px solid var(--line);
   }
@@ -1306,25 +1310,24 @@
     flex: none;
     display: grid;
     place-items: center;
-    inline-size: var(--h-control);
-    block-size: var(--h-control);
+    inline-size: 100%;
+    block-size: 36px;
     padding: 0;
     border: 0;
-    border-radius: var(--r-control);
+    border-radius: 0;
     background: transparent;
     color: var(--muted);
   }
   .rail-button:hover { background: var(--hover); color: var(--ink); }
-  .rail-button[aria-pressed='true'] { background: var(--selection); color: var(--accent); }
-  .rail-button[aria-pressed='true']:hover { background: color-mix(in srgb, var(--selection), var(--accent) 6%); }
+  .rail-button[aria-pressed='true'] { background: transparent; color: var(--accent); }
+  .rail-button[aria-pressed='true']:hover { background: var(--hover); }
   .rail-button:active { background: var(--pressed); }
   .rail-button[aria-pressed='true']::before {
     content: '';
     position: absolute;
     inset-block: 7px;
-    inset-inline-start: -4px;
-    inline-size: 3px;
-    border-radius: 2px;
+    inset-inline-start: 0;
+    inline-size: 2px;
     background: var(--accent);
   }
   @media print { .right-rail { display: none; } }
