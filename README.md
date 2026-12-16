@@ -1,76 +1,74 @@
-<p align="center">
-  <img src="build/icons/edzet-1024.png" width="128" height="128" alt="Edzet logo: an emerald block letter E">
-</p>
-
-<h1 align="center">Edzet</h1>
-
-<p align="center"><strong>The open, generative studio for Dhivehi.</strong></p>
+<h1 align="center"><img src="build/icons/edzet-1024.png" width="36" alt=""> Edzet</h1>
 
 <p align="center">
-  AI-first Docs, Sheets and Slides in Dhivehi and English.<br>
-  Bring your own coding CLI subscription or OpenRouter key.
+  <strong>An open-source desktop studio for Dhivehi and English.</strong><br>
+  Write documents, build slides and work with spreadsheets offline or with AI.
 </p>
 
 <p align="center">
-
-[![Build](https://github.com/fauzaanu/edzet/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/fauzaanu/edzet/actions/workflows/build.yml)
-[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
-
+  <a href="https://edzet.com/#download"><strong>Download alpha</strong></a> ·
+  <a href="#get-started">Setup</a> ·
+  <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
 </p>
 
 <p align="center">
-  <a href="https://edzet.com"><strong>edzet.com</strong></a> ·
-  <a href="https://github.com/fauzaanu/edzet/releases">Download</a> ·
-  <a href="docs/MCP.md">MCP guide</a> ·
-  <a href="docs/PLUGINS.md">Plugin guide</a> ·
-  <a href="PLAN.md">Architecture</a>
+  <a href="https://edzet.com/#childrens-stories"><img src="https://cdn.edzet.com/video/childrens-stories.jpg" width="720" alt="Watch Edzet write and illustrate a Dhivehi story about a hermit crab"></a><br>
+  <a href="https://edzet.com/#childrens-stories"><strong>▶ Watch the Dhivehi storybook demo</strong></a><br>
+  Ask Edzet to use your family’s word for “shell” on every page.
 </p>
 
-<p align="center">
-  <img src="site/public/img/crm-catalogue-poster.png" width="900" alt="Edzet Sheets with 50 Maldives technology shops filled in from a web search, beside the chat listing the finished Edzet tool calls">
-</p>
+Edzet detects text direction as you type. You can override it and choose separate fonts for Thaana and English.
 
-> [!WARNING]
-> **Edzet is alpha software.** Expect bugs and changes between releases, and keep backups of anything important.
+From one project chat, ask Edzet to compare sources in the browser, put the figures in a sheet and turn the findings into bilingual slides. Review the edits or restore an earlier version.
 
-Edzet is a desktop app for creating documents, presentations and spreadsheets with the AI harnesses you may already have: Claude Code with a Claude subscription, Codex with a ChatGPT subscription, or Antigravity, free with a Google account.
+## More video demos
 
-Edzet is AI-first: nothing is kept from AI agents. Anything you can do in Edzet's interface, an agent can do through tool calls, and then some.
+<table>
+  <tr>
+    <td valign="top" width="50%"><a href="https://edzet.com/#quick-data-analysis"><img src="https://cdn.edzet.com/video/quick-data-analysis.jpg" alt="Restaurant reviews from Malé"><br><strong>▶ Bilingual slides</strong></a><br>Turn restaurant reviews from Malé into a slide deck.</td>
+    <td valign="top" width="50%"><a href="https://edzet.com/#entrepreneurs"><img src="https://cdn.edzet.com/video/entrepreneurs.jpg" alt="Café business plan"><br><strong>▶ Café budget</strong></a><br>Could you open a café in Hulhumalé for MVR 500,000?</td>
+  </tr>
+  <tr>
+    <td valign="top"><a href="https://edzet.com/#daily-news-brief"><img src="https://cdn.edzet.com/video/daily-news-brief.jpg" alt="Daily news brief"><br><strong>▶ Daily brief</strong></a><br>Compare Maldivian news reports and check the sources.</td>
+    <td valign="top"><a href="https://edzet.com/#researchers"><img src="https://cdn.edzet.com/video/idea-collection.jpg" alt="Dhivehi research notes"><br><strong>▶ Traffic in Malé</strong></a><br>Summarize research on congestion in Dhivehi.</td>
+  </tr>
+  <tr>
+    <td valign="top"><a href="https://edzet.com/#teachers"><img src="https://cdn.edzet.com/video/islam-worksheet-042.jpg" alt="Printable Dhivehi worksheet"><br><strong>▶ Worksheet</strong></a><br>Print a Dhivehi worksheet. Uses the separate LessonFuse MCP plugin.</td>
+    <td valign="top"><a href="https://edzet.com/#take-a-break"><img src="https://cdn.edzet.com/video/take-a-break.jpg" alt="Chess in Edzet Browser"><br><strong>▶ Chess break</strong></a><br>Watch an AI agent play chess in Edzet’s browser.</td>
+  </tr>
+</table>
 
-Files are Markdown on your disk. Edzet has no telemetry. It only contacts GitHub for updates and plugins, and OpenRouter if you add a key.
+## Get started
+
+[Download Edzet](https://edzet.com/#download) for macOS 15+ (Apple Silicon), Windows 10 or 11 (WebView2) or Linux (GTK 3 and WebKit2GTK 4.1). Windows and Linux builds support x64 and ARM64. **Keep backups of important files.**
+
+**Work offline.** Open a folder or use `~/Documents/Edzet`. Documents are Markdown files with the `.edzet` extension. You can edit without an AI account and export to PDF, DOCX or HTML.
+
+**Connect AI.** Install and sign in to Codex, Claude Code or Antigravity, or add an API key to the bundled OpenRouter plugin. Your [provider](https://edzet.com/#providers) may receive prompts and project content and charge for usage. Edzet collects no telemetry. Connected tools have their own settings.
 
 > [!CAUTION]
-> **Coding CLIs run unrestricted.** During a run, a CLI can run commands, read and write any file your account can access, use the network, and use its own MCP servers, plugins and skills, all without asking. Text in a document, including an imported one, can steer the model into doing so. Use these CLIs only with material you trust.
+> **Coding CLIs run without approval prompts.** They can run commands, read or change any file your account can access, use the network and invoke their own MCP servers, plugins and skills. Even text in an imported document can trigger these actions. Use CLIs only with material you trust.
 
-## Build and run
+## Build from source
 
-You need Go 1.26.2 or later and Node.js with npm. Building the macOS app also needs macOS 15 or later on Apple Silicon with the Xcode command line tools.
+Install Go 1.26.2 or later, Node.js 22.12+ with npm, and Make. On macOS, install the Xcode command line tools.
 
 ```sh
-make hooks           # once per clone: enable the pre-push hook
-make package-macos   # build, ad-hoc sign and verify release/Edzet.app
-make build           # build build/bin/edzet only
+make hooks           # once per clone
 make test            # Go tests
-make package-linux   # Linux packages
-make package-windows # Windows packages
+make package-macos
+make package-windows
+make package-linux
 ```
 
-Frontend checks run from `frontend/`: `npm run check`, `npm test` and `npm run build`. CI builds and tests macOS (`arm64`), Linux (`amd64`, `arm64`) and Windows (`amd64`, `arm64`).
+Choose the package target for your platform. The macOS target creates an ad-hoc signed `release/Edzet.app`. In [frontend](frontend/), run `npm ci`, `npm run check`, `npm test` and `npm run build`.
 
-Documents live in `~/Documents/Edzet` by default. On macOS, app data lives in `~/Library/Application Support/Edzet/`. Set `EDZET_VAULT_DIR` or `EDZET_DATA_DIR` to change either.
+Set `EDZET_VAULT_DIR` to change the document folder or `EDZET_DATA_DIR` to choose the app data directory (default on macOS is `~/Library/Application Support/Edzet/`).
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [PLAN.md](PLAN.md) for package boundaries, schema and MCP parity.
+## Contribute
 
-## Documentation
+Edzet welcomes fixes, tests and documentation during alpha. Read the [contribution guide](CONTRIBUTING.md) before opening a pull request. For vulnerabilities, follow the [security policy](SECURITY.md).
 
-- [edzet.com](https://edzet.com): demo, use cases, benchmarks, FAQ and downloads
-- [Architecture plan](PLAN.md)
-- [MCP guide](docs/MCP.md)
-- [Plugin guide](docs/PLUGINS.md) and [plugin security](docs/PLUGIN_SECURITY.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
+[Architecture](PLAN.md) · [MCP](docs/MCP.md) · [Plugins](docs/PLUGINS.md) · [Plugin security](docs/PLUGIN_SECURITY.md) · [Changelog](CHANGELOG.md)
 
-## Licence
-
-Edzet is free and open source under the [GNU Affero General Public License v3.0](LICENSE). Copyright (C) 2026 Fauzaan Gasim.
+© 2026 Fauzaan Gasim · [GNU Affero General Public License v3.0](LICENSE)
