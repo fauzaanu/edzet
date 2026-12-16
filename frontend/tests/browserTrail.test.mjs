@@ -486,27 +486,30 @@ test('formatTrailTitleAndSite splits clean titles and site names for single-line
   )
 })
 
-test('sidebar compresses linear visits, keeps fork context and searches collapsed branches', () => {
+test('sidebar groups visits by root, counts collapsed children and searches all branches', () => {
   const doc = createEmptyBrowserDocument()
   doc.nodes = Array.from({ length: 20 }, (_, i) => ({
     id: String(i), parentId: i ? String(i - 1) : '', title: 'Visit ' + i,
     url: 'https://edzet.com/visit/' + i, active: i === 19,
   }))
   doc.nodes.push({ id: 'other', parentId: '1', title: 'Other', url: 'https://edzet.com/archive', active: false })
+  doc.nodes.push({ id: 'next', parentId: '', title: 'Next', url: 'https://edzet.com/', active: false })
   const tree = buildTrailTree(doc)
   const all = flattenTrailTree(tree)
   const visible = flattenTrailTree(tree, new Set(['1']))
-  assert.equal(trailPageRows(visible, '').length, 2)
+  assert.deepEqual(trailPageRows(visible, '').map(r => [r.rootId, r.childCount]), [
+    ['0', 1], ['0', 2], ['next', 0],
+  ])
   const rows = trailPageRows(all, '')
   assert.equal(rows[0].site, 'edzet.com')
-  assert.equal(rows[1].site, '')
-  assert.equal(rows[1].fork, true)
-  assert.equal(rows[2].branch, true)
-  assert.equal(rows[19].indent, 1)
-  assert.equal(rows.at(-1).parentTitle, 'Visit 1')
+  assert.equal(rows[19].rootId, '0')
+  assert.equal(rows[20].rootId, '0')
+  assert.equal(rows[20].parentTitle, 'Visit 1')
+  assert.equal(rows[21].rootId, 'next')
   const results = trailPageRows(all, ' VISIT 19 ')
   assert.equal(results.length, 1)
-  assert.equal(results[0].indent, 0)
+  assert.equal(results[0].rootId, '19')
+  assert.equal(trailPageRows(all, 'Visit 1')[0].childCount, 0)
   assert.equal(results[0].site, 'edzet.com')
   assert.equal(trailPageRows(all, 'ARCHIVE')[0].title, 'Other')
   assert.deepEqual(trailPageRows(all, 'missing'), [])

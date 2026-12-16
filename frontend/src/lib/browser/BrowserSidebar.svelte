@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import {
-    Check, ChevronDown, ChevronRight, CornerDownRight, FilePlus2, GitFork, Globe, LocateFixed,
+    Check, ChevronDown, ChevronRight, FilePlus2, Globe, LocateFixed,
     MessageSquare, MessageSquarePlus, PanelRight, Plus, Search, Shield,
     ShieldOff, SlidersHorizontal, X,
   } from '@lucide/svelte'
@@ -37,8 +37,17 @@
       .filter(tab => !filter || [tab.title, tab.url].some(value => value.toLowerCase().includes(filter)))
       .map(tab => ({
         node: tab, ...formatTrailTitleAndSite(tab.title, tab.url), favicon: tab.faviconUrl?.trim() || '',
-        parentTitle: '', indent: 0, expandable: false, branch: false, fork: false, annotationCount: 0, unanchoredCount: 0,
+        parentTitle: '', rootId: tab.id, childCount: 0, annotationCount: 0, unanchoredCount: 0,
       }))
+  })
+  const groups = $derived.by(() => {
+    const stacks: { id: string; start: number; pages: Array<(typeof rows)[number]> }[] = []
+    rows.forEach((row, index) => {
+      const stack = stacks.at(-1)
+      if (stack?.id === row.rootId) stack.pages.push(row)
+      else stacks.push({ id: row.rootId, start: index, pages: [row] })
+    })
+    return stacks
   })
   const adBlockActive = $derived(store.settings.adBlockEnabled && store.adBlockStatus.enabled && !store.effectiveAdBlockPaused)
   const zoomPercent = $derived(Math.round((store.activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
@@ -96,9 +105,9 @@
       case 'ArrowRight': {
         if (!hasFile || filter || !('parentId' in row.node)) return
         const expand = event.key === 'ArrowRight'
-        if (row.expandable && expand === store.isTrailNodeCollapsed(row.node.id)) {
+        if (row.childCount && expand === store.isTrailNodeCollapsed(row.node.id)) {
           store.toggleTrailNodeCollapsed(row.node.id)
-        } else if (expand && row.expandable) target++
+        } else if (expand && row.childCount) target++
         else if (!expand) {
           const parent = row.node.parentId
           target = rows.findIndex(r => r.node.id === parent)
@@ -152,58 +161,58 @@
     {#if !rows.length}
       <p role="status">{filter ? 'No matches' : hasFile ? 'No pages yet' : 'No open tabs'}</p>
     {:else}
-      <ul aria-label={hasFile ? 'Trail pages' : 'Open tabs'}>
-        {#each rows as row, index (row.node.id)}
-          {@const id = row.node.id}
-          {@const collapsed = row.expandable && store.isTrailNodeCollapsed(id)}
-          <li class:active={id === activeId} class:root={hasFile && !row.parentTitle && !filter}
-            style:--indent={row.indent} data-trail-node={id}>
-            {#if row.expandable}
-              <button class="ghost icon disclosure" aria-expanded={!collapsed}
-                aria-label={(collapsed ? 'Expand ' : 'Collapse ') + row.title}
-                title={collapsed ? 'Expand branch' : 'Collapse branch'}
-                onclick={() => store.toggleTrailNodeCollapsed(id)}>
-                {#if collapsed}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
-              </button>
-            {:else if hasFile && !filter}
-              <span class="connector">{#if row.branch}<CornerDownRight size={12} />{/if}</span>
-            {/if}
-            <button class="ghost trail-select" aria-current={id === activeId ? 'page' : undefined}
-              title={[row.node.title || row.title, row.node.url, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
-              onkeydown={event => void move(event, index)} onclick={() => select(id)}>
-              {#if row.favicon && !failed.has(row.favicon)}
-                <img alt="" width="14" height="14" src={row.favicon} onerror={() => { failed = new Set(failed).add(row.favicon) }} />
-              {:else if row.fork}
-                <GitFork size={14} strokeWidth={1.65} />
-              {:else}
-                <Globe size={14} strokeWidth={1.65} />
-              {/if}
-              <span class="text" dir="auto">
-                <span class="trail-title">{row.title}</span>
-                {#if row.site}<span class="trail-site">{row.site}</span>{/if}
-              </span>
-              {#if row.annotationCount}
-                <span class="note-count" class:warning={row.unanchoredCount}
-                  title={row.annotationCount + ' notes, ' + row.unanchoredCount + ' unanchored'}>
-                  <MessageSquare size={11} />{row.annotationCount}
-                </span>
-              {/if}
-            </button>
-            <div class="actions" class:saved={savedNodeId === id}>
-              {#if hasFile}
-                <button class="ghost icon sm" title={savedNodeId === id ? 'Saved as standalone browser file' : 'Save page as standalone browser file'}
-                  aria-label={'Save ' + row.title + ' as standalone browser file'} onclick={() => void savePage(id)}>
-                  {#if savedNodeId === id}<Check size={14} />{:else}<FilePlus2 size={14} />{/if}
+      <div class="stacks" role="list" aria-label={hasFile ? 'Trail pages' : 'Open tabs'}>
+        {#each groups as group (group.id)}
+          <div role="listitem" class="stack" class:grouped={group.pages.length > 1}>
+            {#each group.pages as row, index (row.node.id)}
+              {@const id = row.node.id}
+              {@const collapsed = store.isTrailNodeCollapsed(id)}
+              <div class="page" class:active={id === activeId} data-trail-node={id}>
+                <button class="ghost trail-select" aria-current={id === activeId ? 'page' : undefined}
+                  title={[row.node.title || row.title, row.node.url, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
+                  onkeydown={event => void move(event, group.start + index)} onclick={() => select(id)}>
+                  <span class="trail-title" dir="auto">{row.title}</span>
+                  <span class="metadata">
+                    {#if row.favicon && !failed.has(row.favicon)}
+                      <img alt="" width="13" height="13" src={row.favicon} onerror={() => { failed = new Set(failed).add(row.favicon) }} />
+                    {:else}
+                      <Globe size={13} strokeWidth={1.65} />
+                    {/if}
+                    {#if row.site}<span class="trail-site" dir="auto">{row.site}</span>{/if}
+                    {#if row.annotationCount}
+                      <span class="note-count" class:warning={row.unanchoredCount}
+                        title={row.annotationCount + ' notes, ' + row.unanchoredCount + ' unanchored'}>
+                        <MessageSquare size={11} />{row.annotationCount}
+                      </span>
+                    {/if}
+                  </span>
                 </button>
-              {/if}
-              <button class="ghost icon sm" title={hasFile ? 'Close page' : 'Close tab'} aria-label={'Close ' + row.title}
-                onclick={() => hasFile ? void store.closeTrailNode(id) : void store.closeTab(id)}>
-                <X size={14} />
-              </button>
-            </div>
-          </li>
+                {#if row.childCount}
+                  <button class="ghost disclosure" aria-expanded={!collapsed}
+                    aria-label={(collapsed ? 'Expand ' : 'Collapse ') + row.title + ', ' + row.childCount + ' direct ' + (row.childCount === 1 ? 'child' : 'children')}
+                    title={collapsed ? 'Expand branch' : 'Collapse branch'}
+                    onclick={() => store.toggleTrailNodeCollapsed(id)}>
+                    {row.childCount}
+                    {#if collapsed}<ChevronRight size={13} />{:else}<ChevronDown size={13} />{/if}
+                  </button>
+                {/if}
+                <div class="actions" class:saved={savedNodeId === id}>
+                  {#if hasFile}
+                    <button class="ghost icon sm" title={savedNodeId === id ? 'Saved as standalone browser file' : 'Save page as standalone browser file'}
+                      aria-label={'Save ' + row.title + ' as standalone browser file'} onclick={() => void savePage(id)}>
+                      {#if savedNodeId === id}<Check size={14} />{:else}<FilePlus2 size={14} />{/if}
+                    </button>
+                  {/if}
+                  <button class="ghost icon sm" title={hasFile ? 'Close page' : 'Close tab'} aria-label={'Close ' + row.title}
+                    onclick={() => hasFile ? void store.closeTrailNode(id) : void store.closeTab(id)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
         {/each}
-      </ul>
+      </div>
     {/if}
   </div>
 
@@ -253,13 +262,13 @@
     container-type: inline-size;
     overflow: auto;
   }
-  .pages-header, .filter, li, .connector, .actions, .note-count {
+  .pages-header, .filter, .metadata, .actions, .note-count {
     display: flex;
     align-items: center;
   }
   .pages-header {
     justify-content: space-between;
-    padding: 5px 5px 4px 12px;
+    padding: 7px 8px 7px 13px;
     font-size: var(--fs-13);
   }
   .pages-header button, .tools button {
@@ -267,14 +276,20 @@
     gap: 5px;
     padding-inline: 6px;
   }
+  .pages-header button.ghost {
+    border-radius: 20px;
+    padding-inline: 9px;
+    background: var(--surface);
+  }
+  .pages-header button.ghost:hover { background: var(--pill); }
   .filter {
     flex: none;
     margin: 0 8px 7px;
-    padding-inline: 7px 2px;
+    padding-inline: 10px 2px;
     gap: 6px;
-    block-size: 28px;
+    block-size: 30px;
     background: var(--surface);
-    border-radius: var(--r-control);
+    border-radius: 16px;
     color: var(--muted);
   }
   .filter:focus-within { outline: 1px solid var(--focus-ring); }
@@ -305,49 +320,64 @@
     color: var(--muted);
     font-size: var(--fs-12);
   }
-  ul {
-    list-style: none;
-    padding: 0 5px 6px;
-    margin: 0;
+  .stacks {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 2px 8px 8px;
   }
-  li {
-    min-inline-size: 0;
-    padding-inline: calc(2px + var(--indent) * 9px) 3px;
-    border-inline-start: 2px solid transparent;
-    color: var(--muted);
-  }
-  li + .root { margin-block-start: 6px; }
-  li:hover, li:focus-within { background: var(--hover); }
-  li.active {
-    background: var(--selection);
-    border-inline-start-color: var(--accent);
-  }
-  .disclosure.icon, .connector {
+  .stack {
     flex: none;
-    justify-content: center;
-    inline-size: 17px;
-    block-size: 24px;
-    padding: 0;
-    color: var(--muted);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface) 62%, var(--chrome));
+    box-shadow: inset 0 0 0 1px var(--line);
   }
-  .trail-select.ghost, .trail-select.ghost:hover {
+  .stack.grouped { padding: 4px; }
+  .page {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    color: var(--muted);
+    border-radius: inherit;
+  }
+  .grouped .page {
+    border-radius: 10px;
+    margin-block-end: 3px;
+  }
+  .grouped .page:last-child { margin-block-end: 0; }
+  .grouped .page + .page { background: var(--chrome); }
+  .stack .page:hover, .stack .page:focus-within {
+    background: color-mix(in srgb, var(--chrome), var(--ink) 7%);
+  }
+  .stack .page.active {
+    background: light-dark(var(--elevated), color-mix(in srgb, var(--ink) 12%, var(--chrome)));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 32%, transparent),
+      0 2px 5px rgb(0 0 0 / 9%);
+  }
+  button.disclosure {
+    flex: none;
+    margin: 4px 6px 0 0;
+    padding: 0 5px 0 8px;
+    min-block-size: 22px;
+    border-radius: 20px;
+    gap: 3px;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    color: var(--ink);
+    font-size: var(--fs-11);
+    font-variant-numeric: tabular-nums;
+  }
+  .disclosure.ghost:hover:not(:disabled) { background: var(--pressed); }
+  .trail-select.ghost, .trail-select.ghost:hover:not(:disabled) {
+    display: block;
     background: transparent;
     color: inherit;
     flex: 1;
     min-inline-size: 0;
-    justify-content: flex-start;
-    padding: 7px 4px;
-    gap: 7px;
+    padding: 7px 10px;
     text-align: start;
     font-weight: 400;
     white-space: normal;
-    block-size: auto;
-    border-radius: 0;
-  }
-  .trail-select :global(svg), .trail-select img { flex: none; }
-  .text {
-    min-inline-size: 0;
-    flex: 1;
+    border-radius: inherit;
   }
   .trail-title {
     display: -webkit-box;
@@ -356,43 +386,50 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
-    line-height: 1.35;
+    line-height: 1.4;
     color: var(--ink);
     font-size: var(--fs-13);
   }
-  .active .trail-title { font-weight: 550; }
-  .trail-site {
-    display: block;
-    margin-block-start: 2px;
+  .active .trail-title, .grouped .page:first-child .trail-title { font-weight: 600; }
+  .metadata {
+    margin-block-start: 3px;
+    gap: 5px;
     font-size: var(--fs-11);
-    color: var(--muted);
+    line-height: 15px;
+  }
+  .trail-title:dir(rtl) + .metadata { justify-content: flex-end; }
+  .metadata img { flex: none; border-radius: 3px; }
+  .trail-site {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .note-count {
-    font-size: var(--fs-11);
-    gap: 3px;
-  }
+  .note-count { gap: 3px; }
   .warning { color: var(--warning); }
   .actions {
-    inline-size: 0;
+    position: absolute;
+    inset-block-end: 2px;
+    inset-inline-end: 5px;
     opacity: 0;
-    overflow: hidden;
     pointer-events: none;
   }
-  li:hover .actions, li:focus-within .actions, .actions.saved {
-    inline-size: auto;
+  .page:hover .actions, .page:focus-within .actions, .actions.saved {
     opacity: 1;
     pointer-events: auto;
   }
+  .page:is(:hover, :focus-within, :has(.saved)):not(:has(.disclosure)) .metadata {
+    padding-inline-end: 42px;
+  }
   @media (hover: none) {
-    .actions { inline-size: auto; opacity: 1; pointer-events: auto; }
+    .actions { opacity: 1; pointer-events: auto; }
+    .page:not(:has(.disclosure)) .metadata { padding-inline-end: 42px; }
   }
   .actions button.icon {
     padding: 0;
     inline-size: 22px;
-    block-size: 24px;
+    min-block-size: 22px;
+    block-size: 22px;
+    border-radius: 7px;
   }
   .actions.saved button:first-child { color: var(--success); }
   .tools {
@@ -400,11 +437,14 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
-    border-block-start: 1px solid var(--line);
-    padding: 6px;
+    background: var(--surface);
+    border-radius: 14px;
+    margin: 5px 8px 8px;
+    padding: 4px;
   }
   .tools button {
     justify-content: flex-start;
+    border-radius: 10px;
     font-weight: 450;
     color: var(--ink);
   }
@@ -413,8 +453,8 @@
     font-variant-numeric: tabular-nums;
   }
   .tools button:is([aria-pressed=true], [aria-expanded=true]) {
-    color: var(--accent);
-    background: var(--selection);
+    background: var(--elevated);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
   }
   @container (max-width: 236px) {
     .tools .zoom { display: none; }
