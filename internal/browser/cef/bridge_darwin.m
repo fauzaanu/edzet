@@ -6,6 +6,7 @@
 
 #import "bridge_darwin.h"
 #import "loader_darwin.h"
+#import "page_host_darwin.h"
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
@@ -105,6 +106,7 @@ typedef struct edzet_tab_slot_s {
     cef_browser_t *browser;               // retained CEF browser ref
     cef_jsdialog_callback_t *js_callback; // retained pending JS dialog callback
     uintptr_t view_handle;                // unowned NSView* from get_window_handle()
+    double chrome[10];
     double x;
     double y;
     double width;
@@ -336,14 +338,13 @@ static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
                                               double y,
                                               double width,
                                               double height,
-                                              int visible) {
+                                              int visible, const double *chrome) {
     if (view_handle == 0) {
         return;
     }
-    NSView *view = (__bridge NSView *)(void *)view_handle;
-    if (view == nil) {
-        return;
-    }
+    NSView *child = (__bridge NSView *)(void *)view_handle;
+    EdzetPageHost *view = (EdzetPageHost *)child.superview;
+    if (![view isKindOfClass:EdzetPageHost.class]) return;
     NSView *parent = [view superview];
     if (parent == nil) {
         return;
@@ -372,6 +373,12 @@ static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
     if ([[parent subviews] lastObject] != view) {
         [parent sortSubviewsUsingFunction:edzet_bring_view_to_front_cmp
                                   context:(__bridge void *)view];
+    }
+
+    // Moving just the controls must not trigger a Chromium resize or repaint.
+    if (!wasHidden && NSEqualRects(existingFrame, targetFrame) && !child.hidden) {
+        [view updateChrome:chrome];
+        return;
     }
 
     // Unhide BEFORE applying frame/layout so AppKit and RenderWidgetHostViewCocoa
@@ -404,13 +411,17 @@ static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
         }
     }
 
+    child.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    child.hidden = NO;
+    child.frame = view.bounds;
+    [view updateChrome:chrome];
     // Ensure full-bleed Chromium subviews (WebContentsViewCocoa /
     // RenderWidgetHostViewCocoa) are visible and track CefBrowserHostView's
     // exact bounds across hidden/zero-size transitions.
-    NSRect contentBounds = [view bounds];
+    NSRect contentBounds = [child bounds];
     if (contentBounds.size.width > 0 && contentBounds.size.height > 0) {
         NSAutoresizingMaskOptions fullBleed = NSViewWidthSizable | NSViewHeightSizable;
-        for (NSView *subview in [view subviews]) {
+        for (NSView *subview in [child subviews]) {
             if (wasHidden && [subview isHidden]) {
                 [subview setHidden:NO];
             }
@@ -474,6 +485,7 @@ static void edzet_sync_tab_geometry_on_main(NSString *tabID) {
     uintptr_t vh = 0;
     cef_browser_t *br = NULL;
     double x = 0, y = 0, w = 0, ht = 0;
+    double chrome[10] = {0};
     int vis = 0;
     int closing = 0;
 
@@ -486,6 +498,7 @@ static void edzet_sync_tab_geometry_on_main(NSString *tabID) {
         y = slot->y;
         w = slot->width;
         ht = slot->height;
+        memcpy(chrome, slot->chrome, sizeof(chrome));
         vis = slot->visible;
         if (!closing && slot->browser != NULL) {
             br = slot->browser;
@@ -495,7 +508,7 @@ static void edzet_sync_tab_geometry_on_main(NSString *tabID) {
     pthread_mutex_unlock(&g_bridge_lock);
 
     if (!closing && vh != 0) {
-        edzet_apply_view_geometry_on_main(vh, br, x, y, w, ht, vis);
+        edzet_apply_view_geometry_on_main(vh, br, x, y, w, ht, vis, chrome);
     }
     if (br != NULL) {
         edzet_release_cef_obj(br);
@@ -719,8 +732,6 @@ static void CEF_CALLBACK edzet_lsh_on_after_created(
         edzet_release_cef_obj(host);
     }
 
-    double x = 0, y = 0, w = 0, ht = 0;
-    int visible = 0;
     int stored = 0;
     pthread_mutex_lock(&g_bridge_lock);
     edzet_tab_slot_t *slot = edzet_find_tab_locked(h->tab_id);
@@ -731,11 +742,6 @@ static void CEF_CALLBACK edzet_lsh_on_after_created(
         // Retain transferred reference from on_after_created.
         slot->browser = browser;
         slot->view_handle = view_handle;
-        x = slot->x;
-        y = slot->y;
-        w = slot->width;
-        ht = slot->height;
-        visible = slot->visible;
         stored = 1;
     }
     pthread_mutex_unlock(&g_bridge_lock);
@@ -753,7 +759,7 @@ static void CEF_CALLBACK edzet_lsh_on_after_created(
 
     atomic_fetch_add(&g_live_tab_count, 1);
     if (view_handle != 0) {
-        edzet_apply_view_geometry_on_main(view_handle, browser, x, y, w, ht, visible);
+        edzet_sync_tab_geometry_on_main([NSString stringWithUTF8String:h->tab_id]);
     }
     edzetGoOnAfterCreated(h->tab_id, browser_id, view_handle);
 }
@@ -778,7 +784,9 @@ static int CEF_CALLBACK edzet_lsh_do_close(
         cef_window_handle_t vh = host->get_window_handle != NULL ? host->get_window_handle(host) : NULL;
         if (vh != NULL) {
             NSView *view = (__bridge NSView *)vh;
+            NSView *container = view.superview;
             [view removeFromSuperview];
+            if ([container isKindOfClass:EdzetPageHost.class]) [container removeFromSuperview];
         }
         edzet_release_cef_obj(host);
     }
@@ -1919,6 +1927,7 @@ int edzet_cef_bridge_open_tab(const edzet_cef_bridge_tab_params_t *params,
     slot->y = params->y;
     slot->width = params->width > 0 ? params->width : 800;
     slot->height = params->height > 0 ? params->height : 600;
+    memcpy(slot->chrome, params->chrome, sizeof(slot->chrome));
     slot->visible = params->visible ? 1 : 0;
 
     pthread_mutex_lock(&g_bridge_lock);
@@ -1961,7 +1970,12 @@ int edzet_cef_bridge_open_tab(const edzet_cef_bridge_tab_params_t *params,
         cef_window_info_t window_info;
         memset(&window_info, 0, sizeof(window_info));
         window_info.size = sizeof(cef_window_info_t);
-        window_info.parent_view = (__bridge void *)parentView;
+        EdzetPageHost *container = [[EdzetPageHost alloc] initWithFrame:frame];
+        container.wantsLayer = YES;
+        container.hidden = YES;
+        [parentView addSubview:container];
+        window_info.parent_view = (__bridge void *)container;
+        frame = container.bounds;
         window_info.bounds.x = (int)lround(frame.origin.x);
         window_info.bounds.y = (int)lround(frame.origin.y);
         window_info.bounds.width = (int)lround(frame.size.width);
@@ -1990,6 +2004,7 @@ int edzet_cef_bridge_open_tab(const edzet_cef_bridge_tab_params_t *params,
         edzet_cef_str_clear(&cef_url);
 
         if (created != 1) {
+            [container removeFromSuperview];
             open_err = @"cef_browser_host_create_browser returned false";
             return;
         }
@@ -2217,7 +2232,7 @@ int edzet_cef_bridge_set_bounds(const char *tab_id,
                                 double x,
                                 double y,
                                 double width,
-                                double height) {
+                                double height, const double *chrome) {
     if (tab_id == NULL) {
         return 0;
     }
@@ -2232,6 +2247,7 @@ int edzet_cef_bridge_set_bounds(const char *tab_id,
         slot->y = y;
         slot->width = width;
         slot->height = height;
+        memcpy(slot->chrome, chrome, sizeof(slot->chrome));
         vh = slot->view_handle;
     }
     pthread_mutex_unlock(&g_bridge_lock);

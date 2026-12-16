@@ -4,7 +4,13 @@
   import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
-  let { store = browserStore }: { store?: BrowserStore } = $props()
+  import BrowserBubbles from './BrowserBubbles.svelte'
+
+  let { store = browserStore, compact = false, onswitchsurface }: {
+    store?: BrowserStore
+    compact?: boolean
+    onswitchsurface?: () => void
+  } = $props()
 
   const PRESET_METRICS: Partial<Record<BrowserViewportPreset, { label: string; width: number; height: number }>> = {
     mobile: { label: 'Mobile', width: 390, height: 844 },
@@ -30,7 +36,12 @@
     const target = nativeAnchor ?? container
     if (!target) return null
     const rect = target.getBoundingClientRect()
+    const chrome = Array.from(container?.querySelectorAll<HTMLElement>('[data-browser-cutout]') ?? [], el => {
+      const box = el.getBoundingClientRect()
+      return [box.left - rect.left, box.top - rect.top, box.width, box.height, Number(el.dataset.browserCutout)]
+    })
     return {
+      chrome,
       x: rect.left,
       y: rect.top,
       width: rect.width,
@@ -222,6 +233,9 @@
       {/if}
     </div>
   {/if}
+  {#key store.activeFile?.id}
+    <BrowserBubbles {store} {compact} {onswitchsurface} onchange={() => schedulePushBounds()} />
+  {/key}
 </div>
 
 <style>

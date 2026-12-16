@@ -56,7 +56,8 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 ## Browser controls
 
-- Keep one browser sidebar toggle, navigation and the address field on the main row. The sidebar holds searchable pages or tabs, note pinning, Notes, Find, View, Ad blocker and docking. Indent at forks and search across collapsed branches. Keep panels and contextual bars in flow so the native page resizes with them.
+- Keep the Pages toggle, navigation and address field on the main row. Float the movable favicon tree and its search or tools flyout over the full page. Indent at forks, search across folded branches and preserve the user’s collapse choice when agents change tabs. Keep Notes and contextual bars in flow.
+- Keep browser controls in the trusted app. Send the two non-overlapping rounded rectangles with viewport bounds for native clipping and hit testing. Never expose Wails bindings to page content.
 - Settings, Plugins and Benchmark have direct buttons in the Projects footer. Connect via MCP is in More tools. When Projects is hidden the same tools move above the canvas.
 
 ## Right sidebar, Chat, and Sub-agents UI

@@ -139,11 +139,12 @@ type BrowserSettingsPatch struct {
 
 // BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
 type BrowserViewportRect struct {
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
-	DPR    float64 `json:"dpr"`
+	Chrome [2][5]float64 `json:"chrome,omitempty"`
+	X      float64       `json:"x"`
+	Y      float64       `json:"y"`
+	Width  float64       `json:"width"`
+	Height float64       `json:"height"`
+	DPR    float64       `json:"dpr"`
 }
 
 // BrowserFindOptions matches BrowserFindOptions in frontend/src/lib/api/browser.ts.
@@ -615,6 +616,7 @@ func (s *BrowserService) SyncBounds(ctx context.Context, rect BrowserViewportRec
 		Width:             rect.Width,
 		Height:            rect.Height,
 		DeviceScaleFactor: rect.DPR,
+		Chrome:            rect.Chrome,
 	}
 	s.mu.Lock()
 	b := bounds

@@ -208,6 +208,7 @@ export interface BrowserVerifyResult {
  * BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserViewportRect {
+    "chrome"?: number[][];
     "x": number;
     "y": number;
     "width": number;

@@ -136,11 +136,13 @@ const (
 // ViewportRect specifies the bounds (in logical DIP coordinates) and optional
 // device pixel ratio of a browser child view or element.
 type ViewportRect struct {
-	X                 float64 `json:"x"`
-	Y                 float64 `json:"y"`
-	Width             float64 `json:"width"`
-	Height            float64 `json:"height"`
-	DeviceScaleFactor float64 `json:"deviceScaleFactor,omitempty"`
+	// App-owned rail and flyout in viewport-local CSS pixels (x, y, width, height, radius).
+	Chrome            [2][5]float64 `json:"-"`
+	X                 float64       `json:"x"`
+	Y                 float64       `json:"y"`
+	Width             float64       `json:"width"`
+	Height            float64       `json:"height"`
+	DeviceScaleFactor float64       `json:"deviceScaleFactor,omitempty"`
 }
 
 // ViewportSetting configures responsive or emulated viewport dimensions.

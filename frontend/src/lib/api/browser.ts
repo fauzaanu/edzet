@@ -139,6 +139,7 @@ export interface BrowserSettings {
 }
 
 export interface BrowserViewportRect {
+  chrome?: number[][]
   x: number
   y: number
   width: number

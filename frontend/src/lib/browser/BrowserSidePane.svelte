@@ -12,7 +12,6 @@
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
-  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
@@ -174,18 +173,12 @@
       {#if store.findOpen}
         <BrowserFindBar {store} />
       {/if}
-      {#if store.sidePaneTrailOpen}
-        <section class="inline-drawer sidebar-drawer" aria-label="Pages and browser tools">
-          {#key store.activeFile?.id}
-            <BrowserSidebar {store} compact />
-          {/key}
-        </section>
-      {:else if store.commentsPanelOpen}
+      {#if store.commentsPanelOpen}
         <section class="inline-drawer" aria-label="Page notes">
           <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
         </section>
       {/if}
-      <BrowserViewport {store} />
+      <BrowserViewport {store} compact />
     {/if}
   </div>
 </aside>
@@ -261,7 +254,6 @@
     gap: 2px;
   }
 
-  .inline-drawer.sidebar-drawer { flex-basis: 46%; }
 
   .inline-drawer {
     flex: 0 1 auto;

@@ -140,12 +140,14 @@ function normalizeViewportRect(rect: BrowserViewportRect): BrowserViewportRect {
     width: Math.max(0, Math.round(rect.width)),
     height: Math.max(0, Math.round(rect.height)),
     dpr: rect.dpr > 0 ? rect.dpr : 1,
+    ...(rect.chrome?.length ? { chrome: rect.chrome } : {}),
   }
 }
 
 function sameViewportRect(a: BrowserViewportRect | null, b: BrowserViewportRect | null): boolean {
   if (!a || !b) return false
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.dpr === b.dpr
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height && a.dpr === b.dpr &&
+    JSON.stringify(a.chrome) === JSON.stringify(b.chrome)
 }
 
 function isBlankUrl(url?: string | null): boolean {

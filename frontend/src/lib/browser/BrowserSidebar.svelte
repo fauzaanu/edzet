@@ -2,7 +2,7 @@
   import { onDestroy, tick } from 'svelte'
   import {
     Check, ChevronDown, ChevronRight, FilePlus2, Globe, LocateFixed,
-    MessageSquare, MessageSquarePlus, PanelRight, Plus, Search, Shield,
+    MessageSquare, MessageSquarePlus, PanelRight, Search, Shield,
     ShieldOff, SlidersHorizontal, X,
   } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
@@ -11,16 +11,20 @@
   let {
     store = browserStore,
     compact = false,
+    mode = 'search',
+    ondismiss,
     onswitchsurface,
   }: {
     store?: BrowserStore
     compact?: boolean
+    mode?: 'tools' | 'search'
+    ondismiss?: () => void
     onswitchsurface?: () => void
   } = $props()
 
   let query = $state('')
-  let search: HTMLInputElement
-  let list: HTMLDivElement
+  let search = $state<HTMLInputElement>()!
+  let list = $state<HTMLDivElement>()!
   let listHeight = $state(0)
   let savedNodeId = $state('')
   let savedTimer: ReturnType<typeof setTimeout>
@@ -46,7 +50,7 @@
   onDestroy(() => clearTimeout(savedTimer))
 
   $effect(() => {
-    if (!listHeight) return
+    if (!listHeight || !list) return
     if (filter) list.scrollTop = 0
     else if (activeId) list.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
   })
@@ -66,6 +70,7 @@
   function select(id: string) {
     query = ''
     void store.switchTrailNode(id)
+    ondismiss?.()
   }
 
   function handleSearch(event: KeyboardEvent) {
@@ -122,16 +127,7 @@
 </script>
 
 <div class="browser-sidebar" data-browser-trail-panel>
-  <div class="pages-header">
-    <strong>Pages</strong>
-    <button class="ghost sm" title="New branch (Cmd/Ctrl+T)"
-      onclick={() => {
-        query = ''
-        void store.addNewTrailBranch()
-      }}>
-      <Plus size={14} />New branch
-    </button>
-  </div>
+  {#if mode === 'search'}
   <div class="filter">
     <Search size={13} />
     <input bind:this={search} bind:value={query} onkeydown={handleSearch} dir="auto"
@@ -204,6 +200,7 @@
     {/if}
   </div>
 
+  {:else}
   <div class="tools" role="group" aria-label="Browser tools">
     <button class="ghost sm" disabled={!store.activeTab} aria-pressed={store.pinModeActive}
       title={store.pinModeActive ? 'Cancel pin mode (Esc)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
@@ -238,6 +235,7 @@
       </button>
     {/if}
   </div>
+  {/if}
 </div>
 
 <style>
@@ -250,26 +248,15 @@
     container-type: inline-size;
     overflow: auto;
   }
-  .pages-header, .metadata, .actions, .note-count {
+  .metadata, .actions, .note-count {
     display: flex;
     align-items: center;
   }
-  .pages-header {
-    justify-content: space-between;
-    padding: 7px 8px 7px 13px;
-    font-size: var(--fs-13);
-  }
-  .pages-header button, .tools button {
+  .tools button {
     font-size: var(--fs-12);
     gap: 5px;
     padding-inline: 6px;
   }
-  .pages-header button.ghost {
-    border-radius: 20px;
-    padding-inline: 9px;
-    background: var(--surface);
-  }
-  .pages-header button.ghost:hover { background: var(--pill); }
   .filter {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) var(--h-compact);

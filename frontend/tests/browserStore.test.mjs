@@ -1332,12 +1332,12 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
     assert.equal(store2.trailPanelWidth, 380)
     assert.equal(store2.commentsPanelWidth, 360)
 
-    // Workspace SSR renders both resize handles when both panels are open.
+    // Only Notes reserves canvas space.
     store.toggleCommentsPanel()
     const html = render(BrowserWorkspace, { props: { store } }).body
-    assert.ok(html.includes('data-resize-handle="trail"'))
+    assert.ok(!html.includes('data-resize-handle="trail"'))
     assert.ok(html.includes('data-resize-handle="comments"'))
-    assert.ok(html.includes('--trail-panel-width: 380px'))
+    assert.ok(html.includes('data-browser-cutout'))
     assert.ok(html.includes('--comments-panel-width: 360px'))
     assert.ok(html.includes('role="separator"'))
     assert.ok(html.includes('aria-orientation="vertical"'))
@@ -1527,22 +1527,26 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.doesNotMatch(toolbar, /Browser tools|Pin a note|Ad blocker|Dock to side pane/)
   assert.match(workspaceHtml, /aria-label="Search pages"/)
   assert.match(workspaceHtml, /aria-label="Browser tools"/)
-  assert.match(workspaceHtml, /Pin a note/)
-  assert.match(workspaceHtml, /Ad blocker/)
-  assert.match(workspaceHtml, /Dock to side pane/)
-  assert.match(workspaceHtml, /Zoom, appearance, and viewport/)
+  assert.match(workspaceHtml, /Move or collapse pages/)
+  assert.doesNotMatch(workspaceHtml, /Dock to side pane|docked-left/)
+  const tools = render(BrowserSidebar, { props: { store, mode: 'tools' } }).body
+  assert.match(tools, /Pin a note/)
+  assert.match(tools, /Ad blocker/)
+  assert.match(tools, /Dock to side pane/)
+  assert.match(tools, /Zoom, appearance, and viewport/)
+  assert.doesNotMatch(tools, /Search pages/)
   store.toggleTrailPanel('workspace')
   const closedHtml = render(BrowserWorkspace, { props: { store } }).body
   assert.doesNotMatch(closedHtml, /Browser tools|data-browser-trail-panel/)
-  assert.match(closedHtml, /aria-label="Browser sidebar"/)
+  assert.match(closedHtml, /aria-label="Expand pages"/)
   store.toggleTrailPanel('workspace')
   store.toggleTrailPanel('side-pane')
   const paneToolsHtml = render(BrowserSidePane, { props: { store } }).body
-  assert.match(paneToolsHtml, /Ad blocker/)
+  assert.match(paneToolsHtml, /Browser tools/)
   assert.doesNotMatch(paneToolsHtml, /Dock to side pane/)
   store.toggleTrailPanel('side-pane')
 
-  assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders docked Trails sidebar open by default')
+  assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders floating pages by default')
   assert.ok(!workspaceHtml.includes('AI driving'), 'AI driving indicator is fully removed')
   assert.ok(!workspaceHtml.includes('Take Control'), 'Take Control button is fully removed')
   assert.ok(!workspaceHtml.includes('Hand Back'), 'Hand Back button is fully removed')
@@ -1553,7 +1557,7 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
 
   const trailHtml = render(BrowserSidebar, { props: { store } }).body
   assert.ok(trailHtml.includes('Search pages'))
-  assert.ok(trailHtml.includes('New branch'))
+  assert.ok(workspaceHtml.includes('New branch'))
   assert.ok(trailHtml.includes('ދިވެހި ޞަފްޙާ'))
   assert.ok(trailHtml.includes('Sub Article'))
   assert.ok(trailHtml.includes('trail-title'))
@@ -1713,11 +1717,19 @@ test('syncBounds serializes in-flight calls, coalesces intermediate drag widths,
   pendingResolvers.shift()()
   await retryPromise
 
+  const moved = { ...store.lastBounds, chrome: [[42, 70, 72, 310, 20], [114, 70, 220, 80, 14]] }
+  const moving = store.syncBounds(moved)
+  assert.deepEqual(sentRects.at(-1).chrome, moved.chrome)
+  pendingResolvers.shift()()
+  await moving
+  await store.syncBounds(structuredClone(moved))
+  assert.equal(pendingResolvers.length, 0)
   const countBeforeSwitch = sentRects.length
   const activatePromise = store.activateTab('t2')
   for (let i = 0; i < 6; i++) await Promise.resolve()
   assert.equal(sentRects.length, countBeforeSwitch + 1)
   assert.equal(sentRects.at(-1)?.width, 700)
+  assert.deepEqual(sentRects.at(-1).chrome, moved.chrome)
   pendingResolvers.shift()()
   await activatePromise
 

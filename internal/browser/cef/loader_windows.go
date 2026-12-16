@@ -361,7 +361,7 @@ func moveHost(host uintptr, b browser.ViewportRect) error {
 	if ok == 0 {
 		return err
 	}
-	return nil
+	return clipHost(host, b)
 }
 func (t *windowsTab) resize(b browser.ViewportRect) error {
 	if err := moveHost(t.host, b); err != nil {

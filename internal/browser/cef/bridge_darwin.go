@@ -181,6 +181,11 @@ func (darwinLoader) OpenLiveTab(cfg LiveTabConfig) error {
 		height:               C.double(cfg.Bounds.Height),
 		visible:              visible,
 	}
+	for i, rect := range cfg.Bounds.Chrome {
+		for j, value := range rect {
+			params.chrome[i*5+j] = C.double(value)
+		}
+	}
 
 	var errBuf [512]C.char
 	if C.edzet_cef_bridge_open_tab(&params, &errBuf[0], C.size_t(len(errBuf))) != 0 {
@@ -300,6 +305,7 @@ func (darwinLoader) SetBoundsLiveTab(tabID string, bounds browser.ViewportRect) 
 		C.double(bounds.Y),
 		C.double(bounds.Width),
 		C.double(bounds.Height),
+		(*C.double)(unsafe.Pointer(&bounds.Chrome[0][0])),
 	)
 	return nil
 }

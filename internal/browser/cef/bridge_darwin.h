@@ -24,6 +24,7 @@ typedef struct {
     double y;
     double width;
     double height;
+    double chrome[10];
     int visible;
 } edzet_cef_bridge_tab_params_t;
 
@@ -54,7 +55,7 @@ int edzet_cef_bridge_set_bounds(const char *tab_id,
                                 double x,
                                 double y,
                                 double width,
-                                double height);
+                                double height, const double *chrome);
 int edzet_cef_bridge_set_visible(const char *tab_id, int visible);
 int edzet_cef_bridge_resolve_jsdialog(const char *tab_id,
                                       int accept,

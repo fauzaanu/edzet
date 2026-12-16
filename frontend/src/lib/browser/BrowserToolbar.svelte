@@ -65,7 +65,7 @@
       class="ghost sm icon sidebar-toggle"
       aria-expanded={sidebarOpen}
       aria-label="Browser sidebar"
-      title={sidebarOpen ? 'Hide browser sidebar' : 'Show pages and browser tools'}
+      title={sidebarOpen ? 'Collapse pages' : 'Show pages and browser tools'}
       onclick={ontoggle}
     >
       <PanelLeft size={16} strokeWidth={1.75} />

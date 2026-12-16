@@ -211,3 +211,15 @@ func TestDarwinPackagedRuntimeArchiveSymbolsAndCodeSignHeadless(t *testing.T) {
 		t.Fatalf("ProbeCoreSymbols failed on real CEF 156 framework: %v", err)
 	}
 }
+
+func TestDetachedPageHostRouting(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "page-host")
+	build := exec.Command("clang", "-fobjc-arc", "-framework", "Cocoa", "-framework", "QuartzCore",
+		"-I.", "page_host_darwin.m", "testdata/page_host.m", "-o", binary)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build headless host test: %v\n%s", err, out)
+	}
+	if out, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("page host routing: %v\n%s", err, out)
+	}
+}
