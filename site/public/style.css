@@ -600,9 +600,10 @@ em { color: var(--accent); }
   line-height: 1.55;
   color: var(--muted);
 }
-#workspace, .workflow, .language {
+#workspace, .workflow {
   padding-block: clamp(54px, 6vw, 90px);
 }
+#workspace { padding-bottom: 0; }
 #workspace .section-intro { max-width: 65ch; }
 .files, .audiences {
   display: grid;
@@ -663,25 +664,6 @@ em { color: var(--accent); }
   color: var(--muted);
   text-wrap: balance;
 }
-.language {
-  color: white;
-  background: radial-gradient(ellipse at 0 100%, #10664f, transparent 65%), #07382e;
-}
-.language .wrap {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  gap: 36px 7%;
-}
-.language [lang="dv"] {
-  color: #98f1c0;
-  font-size: clamp(3rem, 5vw, 5rem);
-  text-align: left;
-  line-height: 1.5;
-  margin-bottom: 18px;
-}
-.language-copy p { color: #d4ebe2; }
-.language-copy p + h3 { margin-top: 28px; }
 .workflow ol, .tools {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -700,7 +682,7 @@ em { color: var(--accent); }
   border-bottom: 1px solid var(--line);
   margin-bottom: 20px;
 }
-.workflow h3, .language h3, .tools h3 {
+.workflow h3, .tools h3 {
   font: 590 1.26rem/1.35 var(--sans);
   letter-spacing: -.02em;
   margin-bottom: 10px;
@@ -1336,7 +1318,7 @@ footer .credit a {
   .audiences { row-gap: 20px; }
 }
 @media (max-width: 740px) {
-  .language .wrap, .workflow ol, .tools { grid-template-columns: 1fr; }
+  .workflow ol, .tools { grid-template-columns: 1fr; }
   .workflow ol, .tools { row-gap: 28px; }
   .workflow li::before { margin-bottom: 14px; }
 }
