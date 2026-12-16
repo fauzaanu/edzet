@@ -550,7 +550,7 @@ h1 em,
   }
 }
 .review { position: relative; margin: 0; text-align: center; }
-.review a {
+.demo-frame {
   display: grid;
   padding: clamp(4px, .7vw, 11px);
   border: 1px solid white;
@@ -559,23 +559,13 @@ h1 em,
     -22px 0 80px -24px #26efa675, 22px 0 80px -24px #29d9ce75;
   border-radius: clamp(10px, 2vw, 20px);
 }
-.review a::after { content: ""; position: absolute; inset: 0; }
 .review figcaption { margin-top: 20px; color: var(--accent); font-weight: 550; }
-.review a:is(:hover, :focus-visible) + figcaption {
-  text-decoration: underline;
-  text-underline-offset: .18em;
-}
-.demo-note {
-  margin-top: 10px;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  color: var(--muted);
-}
-.hero-preview { text-align: center; }
-.review img {
-  grid-area: 1 / 1;
+.worksheet {
+  display: block;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  background: #03261b;
   border-radius: clamp(6px, 1vw, 11px);
 }
 @media (max-width: 559px) {
@@ -605,7 +595,7 @@ em { color: var(--accent); }
 }
 #workspace { padding-bottom: 0; }
 #workspace .section-intro { max-width: 65ch; }
-.files, .audiences {
+.files {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 36px 22px;
@@ -688,9 +678,22 @@ em { color: var(--accent); }
   margin-bottom: 10px;
 }
 .audiences {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 38px;
   padding-block: clamp(34px, 4vw, 60px);
-  text-align: center;
   border-top: 1px solid var(--line);
+}
+.teacher-demo {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 38px;
+  align-items: center;
+}
+.audiences p { margin-top: 12px; color: var(--muted); text-wrap: pretty; }
+@media (max-width: 800px) {
+  .teacher-demo, .audiences { grid-template-columns: 1fr; gap: 24px; }
 }
 .audiences h2 { font-size: clamp(1.7rem, 2.65vw, 2.35rem); }
 .access-note {
@@ -1281,7 +1284,7 @@ footer .credit a {
 }
 
 @media (max-width: 980px) {
-  .files, .tools, .audiences { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .files, .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* Route each column along its outside edge when the cards wrap. */
   .files { position: relative; padding-inline: 16px; }
   .files::before, .files::after {
