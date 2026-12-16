@@ -181,6 +181,7 @@ export interface BrowserTab {
  * BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserTabList {
+    "agentProjectId"?: string;
     "tabs": BrowserTab[] | null;
     "activeTabId": string | null;
 }
