@@ -199,6 +199,11 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		if err != nil {
 			return documentWithWarnings{}, err
 		}
+		if in.Kind == model.DocumentBrowser {
+			if err := app.ValidateResearchTitle(in.Title); err != nil {
+				return documentWithWarnings{}, err
+			}
+		}
 		if in.Kind == model.DocumentBrowser && (len(in.Layout) > 0 || strings.TrimSpace(in.Preset) != "") {
 			return documentWithWarnings{}, &model.Error{Code: model.ErrValidation, Message: "browser workspaces have no document layout or preset"}
 		}

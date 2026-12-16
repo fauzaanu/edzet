@@ -165,6 +165,11 @@ type batchCommand struct {
 // runs there. indexes maps each workspace command to the command it came from.
 func batchCommands(ctx context.Context, w *app.Workspace, input []batchCommand) (commands []model.Command, indexes []int, err error) {
 	for index, item := range input {
+		if item.Operation == "create_document" && item.Document != nil && item.Document.Kind == model.DocumentBrowser {
+			if err := app.ValidateResearchTitle(item.Document.Title); err != nil {
+				return nil, nil, commandError(index, err)
+			}
+		}
 		if item.Operation != "update_document_layout" {
 			if item.LayoutPatch != nil {
 				return nil, nil, commandError(index, &model.Error{Code: model.ErrValidation, Message: "layoutPatch belongs to update_document_layout"})

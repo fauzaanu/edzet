@@ -53,3 +53,30 @@ export function projectFiles<T extends { id: string }>(files: T[], pins: Readonl
   }
   return { pinned, working, remaining }
 }
+
+export function savedAge(now: number, timestamp: string) {
+  const start = Date.parse(timestamp)
+  if (!Number.isFinite(start) || start > now) return ''
+  const seconds = Math.floor((now - start) / 1000)
+  if (seconds < 60) return seconds ? seconds + 's ago' : 'now'
+  return elapsed(now, start) + ' ago'
+}
+
+// Never synthesize a remote lookup from a page URL or expose signed URLs.
+export function tabIcons(tabs: readonly { documentId?: string; projectId?: string; faviconUrl?: string }[], project: string, file: string) {
+  const icons: string[] = []
+  for (const tab of tabs) {
+    if (tab.projectId !== project || tab.documentId !== file) continue
+    const icon = tab.faviconUrl?.trim()
+    if (!icon || icon.length > 131072) continue
+    if (/^data:image\/(png|webp|gif|jpeg|x-icon);base64,[a-z0-9+/=]+$/i.test(icon)) icons.push(icon)
+    else {
+      try {
+        const url = new URL(icon)
+        if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) icons.push(url.href)
+      } catch { /* Ignore malformed tab metadata. */ }
+    }
+    if (icons.length === 3) break
+  }
+  return icons
+}

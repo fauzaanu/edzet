@@ -63,7 +63,7 @@ func TestDesktopOwnerBrowserFollowsCurrentProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := overHTTP(t, loop.URL, loop.Token)
-	successful(t, session, "browser_open", `{"url":"https://example.org"}`)
+	successful(t, session, "browser_open", `{"newFileTitle":"Historical sources","url":"https://example.org"}`)
 	select {
 	case event := <-pages:
 		if event.AgentProjectID != folder.Workspace.ID || event.TabID == "" {

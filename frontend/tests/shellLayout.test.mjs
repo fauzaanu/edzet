@@ -85,7 +85,7 @@ test('only expanded projects show a labeled New file menu, with missing folders 
   const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('<div class="card-body">'))
   assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if view.summary/)
   assert.match(head, /\{#if expanded && studio.project\}\s*<Popover label=\{'New file in '/)
-  assert.doesNotMatch(head, /<Plus /)
+  assert.match(head, /moreButton\(name,[^]*triggerClass="ghost card-new"[^]*<Plus /)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {

@@ -2191,3 +2191,19 @@ test('parallel research switches files, preserves native bindings and saves redi
   assert.equal(store.activeTrailNode.url, b.url)
   stop()
 })
+
+test('a failed Trail save stays on its own file until a successful retry', async () => {
+  const file = makeBrowserFile('study')
+  const bridge = createFakeBridge({ files: [file] })
+  const store = new BrowserStore(bridge)
+  store.activeFile = file
+  const save = bridge.saveBrowserFile.bind(bridge)
+  bridge.saveBrowserFile = async () => { throw new Error('Disk full') }
+  await store.saveActiveFileNow()
+  assert.ok(store.fileErrors.study)
+  assert.equal(store.fileErrors.other, undefined)
+  assert.equal(store.fileSaving, false)
+  bridge.saveBrowserFile = save
+  await store.saveActiveFileNow()
+  assert.equal(store.fileErrors.study, undefined)
+})

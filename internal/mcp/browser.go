@@ -93,12 +93,12 @@ type browserSnapshotInput struct {
 }
 
 type browserOpenInput struct {
-	DocumentID     string `json:"documentId,omitempty" jsonschema:"Open another tab in this saved Browser file (files[].id from status or documentId from open). Exclusive with newFileTitle."`
-	NewFileTitle   string `json:"newFileTitle,omitempty" jsonschema:"Create a separate saved Browser file for a new research stream before opening its first tab. Use once per stream, then pass documentId."`
-	URL            string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
-	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
-	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
-	Background     bool   `json:"background,omitempty" jsonschema:"Default false. Set true only if the user explicitly requests a background tab"`
+	DocumentID     string  `json:"documentId,omitempty" jsonschema:"Open another tab in this saved Browser file (files[].id from status or documentId from open). Exclusive with newFileTitle."`
+	NewFileTitle   *string `json:"newFileTitle,omitempty" jsonschema:"Supply a meaningful topic-specific name (never Untitled browser or Research) to create a separate saved Browser file for a new research stream before opening its first tab. Use once per stream, then pass documentId."`
+	URL            string  `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
+	ProfileID      string  `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+	ProfileIDSnake string  `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
+	Background     bool    `json:"background,omitempty" jsonschema:"Default false. Set true only if the user explicitly requests a background tab"`
 }
 
 type browserNavigateInput struct {
@@ -410,9 +410,12 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_open", "Open and show each source or search engine URL in Edzet Browser (http://, https://, or about:blank). Omit background for normal research, including multiple sources. Use documentId for multiple tabs in a Browser file or newFileTitle for a separate saved Trail per parallel agent. Sub-agents default to their own new file and reuse it. Main chats reuse the selected or latest file, creating one if needed. Reuse the returned documentId and pass id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
-		title, id := strings.TrimSpace(in.NewFileTitle), strings.TrimSpace(in.DocumentID)
-		if (in.DocumentID != "" && id == "") || (in.NewFileTitle != "" && title == "") || (title != "" && id != "") {
+	tool(cat, category, "browser_open", "Open and show each source or search engine URL in Edzet Browser (http://, https://, or about:blank). Omit background for normal research, including multiple sources. Use documentId for multiple tabs in a Browser file or newFileTitle for a separate saved Trail per parallel agent. Before browsing, supply a descriptive newFileTitle or reuse a named file by documentId. Only named files can be reused implicitly. Reuse the returned documentId and pass id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+		title, id := "", strings.TrimSpace(in.DocumentID)
+		if in.NewFileTitle != nil {
+			title = strings.TrimSpace(*in.NewFileTitle)
+		}
+		if (in.DocumentID != "" && id == "") || (in.NewFileTitle != nil && title == "") || (title != "" && id != "") {
 			return browser.TabState{}, browser.NewError(model.ErrValidation, "specify either documentId or newFileTitle, without blank values")
 		}
 		t := childTarget(ctx)
@@ -422,12 +425,15 @@ func registerBrowserTools(cat *toolCatalog) {
 			if title == "" && id == "" {
 				id = t.document
 				if id == "" {
-					title = "Research"
+					return browser.TabState{}, browser.NewError(model.ErrValidation, "start with a descriptive newFileTitle or named documentId")
 				}
 			}
 		}
 		opts := browser.OpenTabOptions{URL: in.URL, Background: in.Background, FromAgent: true, DocumentID: id}
 		if title != "" {
+			if err := app.ValidateResearchTitle(title); err != nil {
+				return browser.TabState{}, err
+			}
 			if w == nil {
 				return browser.TabState{}, browser.NewError(model.ErrUnavailable, "workspace is unavailable")
 			}

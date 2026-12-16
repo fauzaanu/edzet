@@ -228,7 +228,9 @@ export class BrowserStore {
   private tabPreviewCache = new Map<string, string>()
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null
-  private saveDirty = false
+  saveDirty = $state(false)
+  fileErrors = $state<Record<string, string>>({})
+  pendingVisits = $state<Record<string, number>>({})
   private savePromise: Promise<void> | null = null
   private trailMutationSeq = 0
   private inactiveSave: Promise<void> | null = null
@@ -901,11 +903,14 @@ export class BrowserStore {
         nodeId = branch.node.id
       }
       await this.api.saveBrowserFile(documentId, { version: file.version, ...next })
+      delete this.fileErrors[documentId]
       if (this.tabs.some(t => t.id === tab.id)) this.tabToNode.set(tab.id, nodeId)
     }
+    this.pendingVisits[documentId] = (this.pendingVisits[documentId] ?? 0) + 1
     const pending = (this.inactiveSave ?? Promise.resolve()).then(save).catch(cause => {
-      this.error = errorMessage(cause)
+      this.fileErrors[documentId] = this.error = errorMessage(cause)
     }).finally(() => {
+      if (!--this.pendingVisits[documentId]) delete this.pendingVisits[documentId]
       if (this.inactiveSave === pending) this.inactiveSave = null
     })
     this.inactiveSave = pending
@@ -1211,6 +1216,7 @@ export class BrowserStore {
             nodes: current.nodes,
             annotations: current.annotations,
           })
+          delete this.fileErrors[current.id]
           if (this.activeFile?.id === current.id) {
             if (!this.saveDirty && this.trailMutationSeq === mutationSeq) {
               this.activeFile = {
@@ -1228,7 +1234,7 @@ export class BrowserStore {
             }
           }
         } catch (cause) {
-          this.error = errorMessage(cause)
+          this.fileErrors[current.id] = this.error = errorMessage(cause)
           return
         }
       }

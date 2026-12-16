@@ -57,14 +57,14 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Timer, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, ListChecks, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { projects, projectFiles, elapsed, loadFocus, saveFocus } from './projectFocus'
+  import { projects, projectFiles, elapsed, savedAge, tabIcons, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
@@ -85,6 +85,11 @@
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
+  import FileReview from './FileReview.svelte'
+  import ProviderIcon from './ProviderIcon.svelte'
+  import { exportCustom } from '../api/exports'
+  import { exportSpreadsheet } from '../spreadsheets/api'
+  import { exportPPTX } from '../api/presentations'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
   import { fileMetric } from './fileMetrics'
@@ -135,6 +140,7 @@
   const folderName = (id: string | null) => id ? folderNames.get(id) ?? '' : ''
   const focus = $state(loadFocus())
   let now = $state(Date.now())
+  let saveClock = $state(Date.now())
   let settled = $state(false)
   let collapsed = $state(false)
   let managingFolders = $state(false)
@@ -145,6 +151,7 @@
   const running = $derived(presence.workingFiles(studio.projectId))
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
+  let review = $state.raw<{ file: Document; checks: boolean }>()
   const shortKinds = { doc: 'Doc', ppt: 'Slides', sheet: 'Sheet', web: 'Web' }
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
@@ -175,7 +182,10 @@
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
     })
-    const timer = setInterval(() => { now = Date.now() }, 30000)
+    const timer = setInterval(() => {
+      saveClock = Date.now()
+      if (saveClock - now >= 30000) now = saveClock
+    }, 1000)
     return () => { stop(); clearInterval(timer) }
   })
 
@@ -287,7 +297,8 @@
     busy = true
     error = ''
     try {
-      if (!await editor.flush()) {
+      const inactiveDelete = action === 'delete' && target?.type === 'document' && target.row.id !== editor.draft?.document.id
+      if (!inactiveDelete && !await editor.flush()) {
         error = editor.error || t('resolveFirst')
         return
       }
@@ -529,6 +540,10 @@
     const item = target
     await run(async () => {
       const { id, version } = item.row
+      if (item.type === 'document' && (item.row.projectId !== studio.projectId || running.has(id))) {
+        error = 'This file is no longer available or is in use.'
+        return false
+      }
       if (item.type === 'folder') await workspace.DeleteFolder(id, version)
       else if (editor.draft?.document.id === id) {
         if (!await editor.mutate(async document => { await writing.DeleteDocument(id, document.version) })) {
@@ -688,6 +703,36 @@
     if (!contextMenu.current) menuTarget = null
   }
 
+  async function exportOffice(file: Document) {
+    error = ''
+    try {
+      if (editor.draft?.document.id === file.id && !await editor.flush()) {
+        error = editor.error || t('resolveBeforeExport')
+        return
+      }
+      const result = file.kind === 'presentation' ? await exportPPTX(file.id)
+        : await exportSpreadsheet(file.id, 'xlsx', '').then(book => exportCustom(book.filename, book.dataBase64))
+      if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
+    } catch (cause) {
+      error = errorMessage(cause)
+    }
+  }
+
+  function exportOptions(document: Document): MenuItem[] {
+    const badge = kindBadge(document.kind)
+    if (badge === 'sheet') return [{ label: 'Excel', icon: Sheet, run: () => exportOffice(document) }]
+    const options: MenuItem[] = [
+      { label: 'Markdown', icon: Hash, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
+      { label: 'HTML', icon: FileCode, run: () => exportFrom(document, ExportFormat.ExportHTML) },
+    ]
+    if (badge === 'ppt') options.unshift({ label: 'PowerPoint', icon: Presentation, run: () => exportOffice(document) })
+    if (badge === 'doc') options.push(
+      { label: 'Word', icon: FileType, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
+      { label: 'PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
+    )
+    return options
+  }
+
   function documentMenu(event: MouseEvent, document: Document) {
     const item: Target = { type: 'document', row: document }
     openMenu(event, document.id, [
@@ -698,12 +743,7 @@
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
       { label: 'Move to…', icon: FolderInput, disabled: busy, run: () => open('manage', item, document.folderId ?? '') },
       'divider',
-      { label: t('export'), icon: FileDown, run: () => {}, submenu: [
-        { label: 'Markdown', icon: Hash, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
-        { label: 'Word', icon: FileType, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
-        { label: 'PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
-        { label: 'HTML', icon: FileCode, run: () => exportFrom(document, ExportFormat.ExportHTML) },
-      ] },
+      { label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) },
       'divider',
       ...pluginMenu('document', { document }),
       'divider',
@@ -835,33 +875,15 @@
   {@const working = running.get(document.id)}
   {@const badge = kindBadge(document.kind)}
   {@const Icon = icons[badge]}
-  {@const age = elapsed(now, Date.parse(document.updatedAt))}
+  {@const live = badge === 'web' ? browserStore.activeFile : editor.draft?.document}
+  {@const savedAt = live?.id === document.id && Date.parse(live.updatedAt) > Date.parse(document.updatedAt) ? live.updatedAt : document.updatedAt}
+  {@const favicons = badge === 'web' ? tabIcons(browserStore.tabs, document.projectId, document.id) : []}
   {@const body = active && badge === 'doc' && editor.draft?.document.id === document.id ? editor.draft.document.body : document.body}
   {@const pages = badge === 'web' && browserStore.activeFile?.id === document.id ? browserStore.activeFile.nodes.length : undefined}
   {@const metric = view.details ? fileMetric(document.kind, body ?? '', pages) : ''}
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
-    {#snippet saveStatus()}
-      {#if active}
-        <FileSaveStatus browser={badge === 'web'} sheet={badge === 'sheet'} {onreview} />
-      {/if}
-    {/snippet}
-    <div class="file-info file-head">
-      <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}><Icon size={13} strokeWidth={1.85} aria-hidden="true" /></span>
-      <span class="type-name" title={kindTitle(document)}>{kindTitle(document)}</span>
-      {#if working}
-        <span class="short-kind" aria-hidden="true">{shortKinds[badge]}</span>
-        <span class="working" title="Working">
-          <Timer size={13} aria-hidden="true" /><span>Working</span>
-          <time>{elapsed(now, working.startedAt)}</time>
-        </span>
-      {/if}
-      {#if age}
-        <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
-      {/if}
-      {#if !metric && !folder}{@render saveStatus()}{/if}
-    </div>
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
@@ -876,17 +898,46 @@
       </button>
       <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
     {/if}
-    {#if metric || folder}
-      <div class="file-info file-context">
-        {#if metric}<span>{metric}</span>{/if}
-        {#if folder}
-          <span class="folder-badge" title={folder}>
-            <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
-          </span>
+    <div class="file-info file-context">
+      <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
+        <Icon size={12} strokeWidth={1.85} aria-hidden="true" />
+        <span class="type-name">{kindTitle(document)}</span><span class="short-kind">{shortKinds[badge]}</span>
+      </span>
+      {#if metric}<span class="metric">{metric}</span>{/if}
+      {#if folder}
+        <span class="folder-badge" title={folder}>
+          <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
+        </span>
+      {/if}
+      {#if working}
+        <span class="working" title={'Working · ' + working.harness}>
+          <ProviderIcon provider={working.harness} size={13} /><span>Working</span>
+          <time>{elapsed(now, working.startedAt)}</time>
+        </span>
+      {:else if favicons.length}
+        <span class="favicons">{#each favicons as icon}
+          <img alt="" width="13" height="13" src={icon} referrerpolicy="no-referrer" onerror={event => event.currentTarget.setAttribute('hidden', '')} />
+        {/each}</span>
+      {/if}
+    </div>
+    <div class="file-info status-line">
+      <FileSaveStatus fileId={document.id} browser={badge === 'web'} sheet={badge === 'sheet'} {onreview}
+        {savedAt} age={savedAge(saveClock, savedAt)} />
+      <span class="quick">
+        <button class="ft-action" title="Linked chats" aria-label={'Linked chats · ' + title} aria-haspopup="dialog"
+          onclick={() => review = { file: document, checks: false }}><MessageSquare size={13} /></button>
+        {#if badge === 'ppt' || badge === 'doc'}
+          <button class="ft-action" title={badge === 'ppt' ? 'Design checks' : 'Document checks'} aria-label={'Checks · ' + title} aria-haspopup="dialog"
+            onclick={() => review = { file: document, checks: true }}><ListChecks size={14} /></button>
         {/if}
-        {@render saveStatus()}
-      </div>
-    {/if}
+        <button class="ft-action" title="Export" aria-label={'Export · ' + title} aria-haspopup="menu"
+          onclick={event => openMenu(event, document.id, exportOptions(document))}><FileDown size={13} /></button>
+        {#if !working}
+          <button class="ft-action" title="Delete" aria-label={'Delete · ' + title} aria-haspopup="dialog" disabled={busy}
+            onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={13} /></button>
+        {/if}
+      </span>
+    </div>
     {#if working}
       <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
     {/if}
@@ -982,9 +1033,9 @@
             {#if card.missing}
               <span class="project-summary">{t('folderMissing')}</span>
             {:else if view.summary && details.length}
-              <span class="project-summary" aria-hidden="true">
+              <span class="project-summary" class:many={details.length > 3} aria-hidden="true">
                 {#each details as { key, Icon, value, title } (key)}
-                  <span {title}><Icon size={13} strokeWidth={1.75} />{value}</span>
+                  <span class:secondary={key === 'presentations' || key === 'spreadsheets'} {title}><Icon size={13} strokeWidth={1.75} />{value}</span>
                 {/each}
               </span>
             {/if}
@@ -996,11 +1047,12 @@
             {:else if !card.active && focus[card.path]?.last}
               <small class="project-age">{elapsed(now, focus[card.path].last)}</small>
             {/if}
+            {@render moreButton(name, event => cardMenu(event, card))}
             {#if expanded && studio.project}
               <Popover label={'New file in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                 disabled={studio.switching || card.missing || busy}
                 onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-                {#snippet trigger()}<span>New<span class="file-word">{' file'}</span></span>{/snippet}
+                {#snippet trigger()}<Plus size={14} />{/snippet}
                 {#snippet children(close)}
                   {#if starterCardId === card.path}
                     <StarterDeckPopover
@@ -1057,7 +1109,6 @@
                 {/snippet}
               </Popover>
             {/if}
-            {@render moreButton(name, event => cardMenu(event, card))}
           </div>
         </div>
         {#if expanded && studio.project}
@@ -1156,6 +1207,10 @@
   <SidebarUsage />
   {@render footer()}
 </div>
+
+{#if review && review.file.projectId === studio.projectId}
+  <FileReview file={review.file} checks={review.checks} onclose={() => review = undefined} />
+{/if}
 
 {#if action}
   <Modal title={action === 'manage' && target ? manageTitles[target.type] : actionTitles[action]} onclose={() => { if (!busy) action = null }}>
@@ -1328,8 +1383,8 @@
     margin-block-end: 6px;
   }
   .card.active {
-    --project-bg: light-dark(#f0f0f3, #212225); /* Radix Slate 3 */
-    border-color: color-mix(in srgb, var(--ink) 20%, transparent);
+    --project-bg: light-dark(color-mix(in srgb, var(--paper) 96%, var(--ink)), var(--paper));
+    border-color: var(--line);
   }
   .card-head {
     position: sticky;
@@ -1346,18 +1401,18 @@
     background: transparent;
     color: var(--ink);
     border-radius: inherit;
-    grid-area: 1 / 1 / 2 / -1;
-    display: grid;
-    grid-template-columns: subgrid;
-    align-content: start;
+    grid-area: 1 / 1;
+    display: flex;
+    justify-content: start;
+    align-items: center;
     min-block-size: var(--folder-height);
-    gap: 0;
-    padding: 0 0 0 12px;
+    gap: 7px;
+    padding: 0 0 0 10px;
     font-size: 14px;
     font-weight: 500;
   }
   button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--muted); }
-  .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--folder-height); }
+  .card-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--folder-height); }
   .card-actions {
     grid-area: 1 / 2;
     position: relative;
@@ -1369,23 +1424,29 @@
   }
   .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
   .project-summary {
-    grid-column: 1 / -1;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 3px 12px;
-    padding: 0 8px 8px 0;
+    min-inline-size: 0;
+    flex: none;
+    overflow: hidden;
+    gap: 6px;
     color: var(--muted);
-    font-size: var(--fs-12);
+    font-size: 11px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
-  .project-summary > span { display: inline-flex; align-items: center; gap: 4px; }
-  .compact .project-summary { padding-block-end: 5px; }
-  @container (max-width: 235px) {
-    .file-word { display: none; }
-    .project-summary { column-gap: 8px; }
-    .project-summary > span { gap: 3px; }
+  .project-summary > span { display: inline-flex; align-items: center; gap: 2px; }
+  .project-summary :global(svg) { inline-size: 12px; }
+  @container (max-width: 270px) {
+    .project-summary { gap: 4px; }
+    .project-summary.many > .secondary { display: none; }
+    .project-summary > span { gap: 1px; }
+    .card-actions :global(.ft-action), .card-head :global(.card-new) { inline-size: 21px; padding: 0; }
+  }
+  @container (max-width: 230px) {
+    .card-head .card-title { gap: 4px; padding-inline-start: 7px; }
+    .project-summary { font-size: 10px; gap: 3px; }
+    .project-summary :global(svg) { inline-size: 11px; }
   }
   .card-body { padding: 0 5px 5px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
@@ -1403,7 +1464,7 @@
     background: var(--row-bg);
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
-  .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+  .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--line); }
   .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
   .ft-item {
     flex: 1;
@@ -1465,34 +1526,32 @@
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .group-gap { block-size: 7px; }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
-  .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+  .settled span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
   /* Files inherit the transparent row and shared hover tint. */
   .ft-row.file-card.current {
-    --row-bg: light-dark(#fff3e0, rgb(255 204 128 / 16%));
-    --file-ink: light-dark(#3e2723, #fff3e0);
-    --file-meta: light-dark(#6d4c41, #d7ccc8);
-    --file-mark: light-dark(#bf360c, #ffcc80);
+    --row-bg: light-dark(var(--paper), color-mix(in srgb, var(--project-bg, var(--paper)) 91%, var(--ink)));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent);
   }
-  .ft-row.current:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--file-mark); }
-  .current .file-info, .current .folder-badge { color: var(--file-meta); }
-  .file-card.current .type-icon { background: var(--file-mark); color: light-dark(white, #3e2723); }
-  .ft-row.file-card { margin-block-start: 4px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
+  .ft-row.current:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
+  .ft-row.file-card { margin-block-start: 3px; border-radius: 7px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 6px 9px; isolation: isolate; }
   .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
   .file-name { padding-inline-end: 22px; font-size: 14px; line-height: 21px; font-weight: 500; }
-  .current .file-name { color: var(--file-ink); font-weight: 700; }
-  .file-head { line-height: 19px; gap: 6px; }
+  .file-name { color: color-mix(in srgb, var(--ink) 76%, var(--muted)); }
+  .current .file-name { color: var(--ink); font-weight: 600; }
   .type-icon {
-    display: grid;
-    place-items: center;
-    flex: none;
-    inline-size: 19px;
-    block-size: 19px;
-    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    min-inline-size: 0;
+    gap: 3px;
+    padding-inline: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 4px;
     color: light-dark(#5955a3, #c3bffa);
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
@@ -1500,11 +1559,19 @@
   .type-icon[data-kind="sheet"] { color: light-dark(#635446, #d7ccc8); }
   .type-icon[data-kind="web"] { color: light-dark(#18657a, #8ed7e5); }
   .type-name { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .file-context > span:first-child { white-space: nowrap; }
+  .metric { white-space: nowrap; }
+  .status-line :global(time) { font-variant-numeric: tabular-nums; }
   .file-info :global(svg) { flex: none; }
-  .file-info :global(.save-status), .file-info :global(.save-failed) { gap: 3px; }
-  .file-context :global(.save-status), .file-context :global(.save-failed) { margin-inline-start: auto; }
-  .file-info :global(.save-status) { color: var(--file-meta); }
+  .status-line { block-size: 21px; gap: 0; }
+  .file-info :global(.save-status), .file-info :global(.save-failed) { gap: 3px; font-size: 11px; }
+  .file-info :global(.save-status:not(.error)) { color: var(--muted); }
+  .quick, .favicons { display: flex; align-items: center; margin-inline-start: auto; }
+  .favicons { gap: 3px; overflow: hidden; }
+  .quick { position: relative; margin-inline-end: -4px; }
+  .quick .ft-action { min-block-size: 21px; color: var(--muted); }
+  @media (hover: hover) {
+    .file-card:not(:hover, :focus-within, .menu-open) .quick { visibility: hidden; }
+  }
   .file-info :global(.save-failed) {
     position: relative;
     z-index: 1;
@@ -1521,22 +1588,23 @@
     color: light-dark(#066344, #91efd0);
     font-variant-numeric: tabular-nums;
   }
-  .working + time { margin-inline-start: 2px; }
-  .short-kind, .working :global(svg) { display: none; }
-  /* Keep the accessible labels in compact icon presentations. */
-  .live .file-head :global(.save-text) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
-  @container (max-width: 215px) {
-    .short-kind { display: block; }
-    .live .type-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  .short-kind { display: none; }
+  @container (max-width: 260px) {
+    .working span { display: none; }
+    .file-context:has(.folder-badge, .working) .type-name { display: none; }
+    .file-context:has(.folder-badge, .working) .short-kind { display: inline; }
+    .file-info { font-size: 11px; gap: 4px; }
   }
-  @container (max-width: 255px) {
-    .file-head { gap: 4px; }
-    .working :global(svg) { display: block; }
-    .working span, .file-info :global(.save-text) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  @container (max-width: 205px) {
+    .ft-row.file-card { padding-inline: 6px; }
+    .file-context:has(.favicons) .type-name { display: none; }
+    .file-context:has(.favicons) .short-kind { display: inline; }
+    .quick .ft-action { inline-size: 19px; }
+    .status-line { gap: 0; }
   }
   .file-card .ft-actions {
     position: absolute;
-    inset-block: 29px auto;
+    inset-block: 6px auto;
     inset-inline-end: 3px;
     background: transparent;
     mask-image: none;
@@ -1544,7 +1612,7 @@
   }
   .compact .file-card { padding-block: 4px; gap: 0; }
   .compact .file-name { font-size: var(--fs-13); }
-  .compact .file-card .ft-actions { inset-block-start: 22px; }
+  .compact .file-card .ft-actions { inset-block-start: 4px; }
 
   .ft-rename {
     flex: 1;

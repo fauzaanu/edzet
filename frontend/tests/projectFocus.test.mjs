@@ -52,3 +52,21 @@ test('flat project cards keep folder metadata and workspace order without duplic
   assert.deepEqual(groups.working, [files[4]])
   assert.deepEqual(groups.remaining, [files[0], files[1], files[3]])
 })
+
+test('saved time uses the persisted timestamp, including seconds and unknown times', async () => {
+  const { savedAge } = await import('../src/lib/components/projectFocus.ts')
+  assert.deepEqual([0, 3000, 61000, day, -1000].map(ms => savedAge(now, new Date(now - ms).toISOString())),
+    ['now', '3s ago', '1m ago', '1d ago', ''])
+  assert.equal(savedAge(now, ''), '')
+})
+
+test('tab icons respect both bindings and discard unsafe or signed addresses', async () => {
+  const { tabIcons } = await import('../src/lib/components/projectFocus.ts')
+  const tab = { projectId: 'p', documentId: 'file', faviconUrl: 'https://example.org/icon.png' }
+  const data = 'data:image/png;base64,AAAA'
+  assert.deepEqual(tabIcons([
+    { ...tab, projectId: 'other' }, { ...tab, documentId: 'other' },
+    ...['file:///icon', 'javascript:void(0)', 'https://example.org/icon?private', 'data:image/svg+xml;base64,AAAA',
+      'https://user@example.org/icon', data].map(faviconUrl => ({ ...tab, faviconUrl })), tab,
+  ], 'p', 'file'), [data, tab.faviconUrl])
+})

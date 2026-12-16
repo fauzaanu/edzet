@@ -550,6 +550,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	// Keep concurrent research opens in order through native creation,
 	// visibility and delivery of each selection. Page loading remains async.
 	if opts.FromAgent {
+		ctx = WithAgentProject(ctx, agentProjectID(ctx))
 		m.agentOpenMu.Lock()
 		defer m.agentOpenMu.Unlock()
 		if err := ctx.Err(); err != nil {
@@ -1161,6 +1162,12 @@ type agentProjectKey struct{}
 // WithAgentProject scopes foreground page requests to the originating chat's project.
 func WithAgentProject(ctx context.Context, projectID string) context.Context {
 	return context.WithValue(ctx, agentProjectKey{}, projectID)
+}
+
+// AgentBinding also covers external MCP clients with no project grant.
+func AgentBinding(ctx context.Context) bool {
+	_, ok := ctx.Value(agentProjectKey{}).(string)
+	return ok
 }
 
 func agentProjectID(ctx context.Context) string {

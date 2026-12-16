@@ -25,8 +25,8 @@ import (
 )
 
 type mcpStubBrowserBackend struct {
-	tabs        map[string]browser.TabState
-	lastActReq  browser.ActionRequest
+	tabs       map[string]browser.TabState
+	lastActReq browser.ActionRequest
 }
 
 func newMCPStubBrowserBackend() *mcpStubBrowserBackend {
@@ -60,12 +60,12 @@ func (b *mcpStubBrowserBackend) Navigate(_ context.Context, tabID, rawURL string
 	b.tabs[tabID] = st
 	return nil
 }
-func (b *mcpStubBrowserBackend) Reload(context.Context, string, bool) error               { return nil }
-func (b *mcpStubBrowserBackend) Stop(context.Context, string) error                       { return nil }
-func (b *mcpStubBrowserBackend) GoBack(context.Context, string) error                     { return nil }
-func (b *mcpStubBrowserBackend) GoForward(context.Context, string) error                  { return nil }
-func (b *mcpStubBrowserBackend) SetZoom(context.Context, string, float64) error           { return nil }
-func (b *mcpStubBrowserBackend) SetMuted(context.Context, string, bool) error             { return nil }
+func (b *mcpStubBrowserBackend) Reload(context.Context, string, bool) error     { return nil }
+func (b *mcpStubBrowserBackend) Stop(context.Context, string) error             { return nil }
+func (b *mcpStubBrowserBackend) GoBack(context.Context, string) error           { return nil }
+func (b *mcpStubBrowserBackend) GoForward(context.Context, string) error        { return nil }
+func (b *mcpStubBrowserBackend) SetZoom(context.Context, string, float64) error { return nil }
+func (b *mcpStubBrowserBackend) SetMuted(context.Context, string, bool) error   { return nil }
 func (b *mcpStubBrowserBackend) SetAppearance(context.Context, string, browser.Appearance) error {
 	return nil
 }
@@ -101,7 +101,9 @@ func (b *mcpStubBrowserBackend) Act(_ context.Context, tabID string, req browser
 	b.lastActReq = req
 	return browser.ActionResult{OK: true, URL: b.tabs[tabID].URL, Message: "acted:" + req.Action}, nil
 }
-func (b *mcpStubBrowserBackend) WaitFor(context.Context, string, browser.WaitRequest) error { return nil }
+func (b *mcpStubBrowserBackend) WaitFor(context.Context, string, browser.WaitRequest) error {
+	return nil
+}
 func (b *mcpStubBrowserBackend) Evaluate(_ context.Context, _ string, req browser.EvalRequest) (browser.EvalResult, error) {
 	return browser.EvalResult{Value: "eval:" + req.Expression, Type: "string"}, nil
 }
@@ -224,7 +226,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	}
 
 	var opened browser.TabState
-	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com","profile_id":"incognito"}`)), &opened); err != nil {
+	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Historical sources","url":"https://example.com","profile_id":"incognito"}`)), &opened); err != nil {
 		t.Fatal(err)
 	}
 	if opened.ID == "" || opened.URL != "https://example.com" {
@@ -374,7 +376,7 @@ func TestBrowserMCPEngineNotInstalledNeverDownloads(t *testing.T) {
 	}
 
 	// Opening a tab returns engine_not_installed and never starts a download.
-	res := call(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`))
+	res := call(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Historical sources","url":"https://example.com"}`))
 	if code := browserErrorCode(t, res); code != browser.ErrEngineNotInstalled {
 		t.Fatalf("expected %q, got %q", browser.ErrEngineNotInstalled, code)
 	}
@@ -396,7 +398,7 @@ func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
 	}
 
 	var tab browser.TabState
-	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)), &tab); err != nil {
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Historical sources","url":"https://example.com"}`)), &tab); err != nil {
 		t.Fatal(err)
 	}
 	for _, blocked := range []string{loop.URL, "file:///etc/hosts"} {
@@ -482,7 +484,7 @@ func TestBrowserMCPRejectsUploadAndVerifiesHonestSchemas(t *testing.T) {
 
 	// 3. Calling edzet_browser_act with action: "upload" is rejected with ErrUnauthorized.
 	var opened browser.TabState
-	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)), &opened); err != nil {
+	if err := json.Unmarshal(successful(t, searchSess, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Historical sources","url":"https://example.com"}`)), &opened); err != nil {
 		t.Fatal(err)
 	}
 	res := call(t, searchSess, "call_tool", viaCallTool("edzet_browser_act", `{"tabId":"`+opened.ID+`","action":"upload","selector":"input[type=file]","values":["/etc/passwd"]}`))
@@ -508,7 +510,11 @@ func TestBrowserMCPStatusPrivacyRedactionAndActivityLogs(t *testing.T) {
 
 	// Open a human tab with secret URL credentials/query.
 	secretURL := "https://alice:hunter2@example.com/oauth?code=oauth_secret_999&api_key=key_secret_888&page=2#access_token=frag_secret_777"
-	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: secretURL})
+	_, file, err := loop.workspace.NewBrowserTarget(ctx, "", "Privacy audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{URL: secretURL, DocumentID: file})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -909,7 +915,7 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 	assertListed(writable, true, false)
 	assertListed(readOnly, true, true)
 	var tab browser.TabState
-	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.org"}`), &tab); err != nil || tab.ID == "" {
+	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"newFileTitle":"Historical sources","url":"https://example.org"}`), &tab); err != nil || tab.ID == "" {
 		t.Fatalf("direct browser open: tab=%+v err=%v", tab, err)
 	}
 	expectPage(tab.ID)
@@ -986,7 +992,7 @@ func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
 	wrongGrant, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: "another-project"}), false, nil, nil)
 	defer revoke()
 	wrong := overHTTP(t, wrongGrant.URL, wrongGrant.Token)
-	if !call(t, wrong, "browser_open", "{}").IsError || len(files()) != 0 {
+	if !call(t, wrong, "browser_open", `{"newFileTitle":"River deltas"}`).IsError || len(files()) != 0 {
 		t.Fatal("created file for another project")
 	}
 	settings := mgr.GetSettings()
@@ -994,7 +1000,7 @@ func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
 	if _, err := mgr.UpdateSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if !call(t, session, "browser_open", "{}").IsError || len(files()) != 0 {
+	if !call(t, session, "browser_open", `{"newFileTitle":"River deltas"}`).IsError || len(files()) != 0 {
 		t.Fatal("AI disabled but browser created")
 	}
 	settings.AllowAIAccess = true
@@ -1002,7 +1008,7 @@ func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tab browser.TabState
-	if err := json.Unmarshal(successful(t, session, "browser_open", `{"url":"https://example.org","background":true}`), &tab); err != nil {
+	if err := json.Unmarshal(successful(t, session, "browser_open", `{"newFileTitle":"River deltas","url":"https://example.org","background":true}`), &tab); err != nil {
 		t.Fatal(err)
 	}
 	if tab.ProjectID != project || tab.DocumentID == "" {
@@ -1056,6 +1062,9 @@ func TestBrowserResearchOpensFollowEachSource(t *testing.T) {
 	var first, last browser.TabState
 	for i, url := range []string{"https://www.google.com/search?q=history", "https://www.britannica.com/", "https://orias.berkeley.edu/"} {
 		args := `{"url":"` + url + `"}`
+		if i == 0 {
+			args = `{"newFileTitle":"World history","url":"` + url + `"}`
+		}
 		name := "browser_open"
 		if i == 1 {
 			name, args = "call_tool", viaCallTool("edzet_browser_open", args)
@@ -1194,7 +1203,10 @@ func TestChildBrowserDefaultsAcrossTransports(t *testing.T) {
 		full := overHTTP(t, loop.URL+"?mode=full", access.Token)
 		search := overHTTP(t, loop.URL, access.Token)
 		var first, second browser.TabState
-		if err := json.Unmarshal(successful(t, full, "browser_open", "{}"), &first); err != nil || first.DocumentID == "" || seen[first.DocumentID] {
+		if !call(t, full, "browser_open", "{}").IsError || !call(t, search, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Untitled Browser"}`)).IsError {
+			t.Fatal("child started without a meaningful target")
+		}
+		if err := json.Unmarshal(successful(t, full, "browser_open", `{"newFileTitle":"Coral reefs"}`), &first); err != nil || first.DocumentID == "" || seen[first.DocumentID] {
 			t.Fatal(first, err)
 		}
 		seen[first.DocumentID] = true
@@ -1205,5 +1217,50 @@ func TestChildBrowserDefaultsAcrossTransports(t *testing.T) {
 		if mgr.ActiveTabID() != second.ID {
 			t.Fatal("full catalog lost its per-run target")
 		}
+	}
+}
+
+func TestResearchRequiresNamedFileBeforeDispatch(t *testing.T) {
+	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	ctx := t.Context()
+	session := overHTTP(t, loop.URL, loop.Token)
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+	if !call(t, session, "create_document", `{"kind":"browser","title":"Untitled browser"}`).IsError ||
+		!call(t, session, "call_tool", viaCallTool("edzet_batch", `{"commands":[{"operation":"create_document","document":{"kind":"browser","title":"Untitled browser"}}]}`)).IsError {
+		t.Fatal("generic creation bypassed the browser name check")
+	}
+	for _, args := range []string{`{}`, `{"newFileTitle":" "}`, `{"newFileTitle":"Untitled browser (2)"}`, `{"newFileTitle":"Research"}`, `{"newFileTitle":"..."}`} {
+		if !call(t, session, "browser_open", args).IsError || !call(t, session, "call_tool", viaCallTool("edzet_browser_open", args)).IsError {
+			t.Fatal(args)
+		}
+	}
+	if files, err := loop.workspace.ListBrowserFiles(ctx, project); err != nil || len(files) != 0 || mgr.ActiveTabID() != "" {
+		t.Fatal("invalid open dispatched", err)
+	}
+	manual, err := mgr.OpenTab(ctx, browser.OpenTabOptions{ProjectID: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !call(t, session, "browser_open", `{"documentId":"`+manual.DocumentID+`"}`).IsError ||
+		!call(t, session, "call_tool", viaCallTool("edzet_browser_navigate", `{"tabId":"`+manual.ID+`","url":"https://example.org"}`)).IsError {
+		t.Fatal("agent used unnamed manual tab")
+	}
+	if file, err := loop.workspace.GetBrowserFile(ctx, manual.DocumentID); err != nil || file.Title != "Untitled browser" {
+		t.Fatal("changed manual title", err)
+	}
+	var tab browser.TabState
+	if err := json.Unmarshal(successful(t, session, "browser_open", `{"newFileTitle":"ދިވެހި ބަސް"}`), &tab); err != nil || tab.DocumentID == manual.DocumentID {
+		t.Fatal(err)
+	}
+	if !call(t, session, "browser_open", `{"newFileTitle":""}`).IsError {
+		t.Fatal("blank explicit title reused a file")
+	}
+	var next browser.TabState
+	if err := json.Unmarshal(successful(t, session, "browser_open", "{}"), &next); err != nil || tab.DocumentID != next.DocumentID {
+		t.Fatal("expected named file reuse", err)
 	}
 }

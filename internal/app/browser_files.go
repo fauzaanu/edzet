@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
+	"edzet/internal/browser"
 	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/vault"
@@ -174,6 +176,22 @@ func (w *Workspace) GetBrowserFile(ctx context.Context, id string) (BrowserFileD
 	return toBrowserFileDocument(doc, parsed), nil
 }
 
+// ValidateResearchTitle rejects generic defaults, including numbered copies.
+// Compare a normalized key only, preserving the user's original script and spelling.
+func ValidateResearchTitle(title string) error {
+	key := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, title)
+	switch strings.TrimRightFunc(key, unicode.IsNumber) {
+	case "", "untitled", "untitledbrowser", "untitledbrowserfile", "untitleddocument", "newbrowser", "newtab", "newfile", "browser", "browserfile", "research", "webresearch", "search", "blank", "aboutblank", "test", "placeholder":
+		return invalid("use a descriptive newFileTitle for this research topic or a named Browser documentId")
+	}
+	return nil
+}
+
 // EnsureBrowserDocument serializes implicit opens from the toolbar and tools.
 // An explicit id is a strict binding: never redirect a stale tab to another file.
 func (w *Workspace) EnsureBrowserDocument(ctx context.Context, projectID, documentID string) (BrowserFileDocument, error) {
@@ -198,6 +216,9 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 		}
 		newest := ""
 		for _, file := range files {
+			if browser.AgentBinding(ctx) && ValidateResearchTitle(file.Title) != nil {
+				continue
+			}
 			if file.ID == w.browserDocumentID {
 				documentID = file.ID
 				break
@@ -209,12 +230,22 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 	}
 	var doc BrowserFileDocument
 	if documentID == "" {
+		if browser.AgentBinding(ctx) {
+			if err := ValidateResearchTitle(newTitle); err != nil {
+				return BrowserFileDocument{}, err
+			}
+		}
 		doc, err = w.createBrowserFile(ctx, CreateBrowserFileRequest{ProjectID: projectID, Title: newTitle})
 	} else {
 		doc, err = w.GetBrowserFile(ctx, documentID)
 	}
 	if err != nil {
 		return BrowserFileDocument{}, err
+	}
+	if browser.AgentBinding(ctx) {
+		if err := ValidateResearchTitle(doc.Title); err != nil {
+			return BrowserFileDocument{}, err
+		}
 	}
 	if doc.ProjectID != projectID {
 		return BrowserFileDocument{}, invalid("browser file belongs to another project")
@@ -244,7 +275,10 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 
 // NewBrowserTarget saves a separate Trail without changing the selected file.
 func (w *Workspace) NewBrowserTarget(ctx context.Context, projectID, title string) (string, string, error) {
-	doc, err := w.ensureBrowserDocument(ctx, projectID, "", title, false)
+	if err := ValidateResearchTitle(title); err != nil {
+		return "", "", err
+	}
+	doc, err := w.ensureBrowserDocument(ctx, projectID, "", strings.TrimSpace(title), false)
 	return doc.ProjectID, doc.ID, err
 }
 
