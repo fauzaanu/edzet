@@ -23,6 +23,7 @@ import {
   extractSingleNodeDocument,
   findTrailNode,
   flattenTrailTree,
+  formatTrailTitleAndSite,
   healAnnotationSelector,
   joinStoredBrowserDocument,
   navigateFromNode,
@@ -220,6 +221,18 @@ test('buildTrailTree and flattenTrailTree compute depths and annotation/unanchor
       ['n5', 0, 0, 0],
     ],
   )
+
+  const collapsedN2 = flattenTrailTree(tree, new Set(['n2']))
+  assert.deepEqual(
+    collapsedN2.map(item => item.node.id),
+    ['n1', 'n2', 'n4', 'n5'],
+  )
+
+  const collapsedN1 = flattenTrailTree(tree, new Set(['n1']))
+  assert.deepEqual(
+    collapsedN1.map(item => item.node.id),
+    ['n1', 'n5'],
+  )
 })
 
 test('trail operations are immutable and handle branching, dedup, meta updates, removal, and extraction', () => {
@@ -369,4 +382,73 @@ test('displayDomain extracts clean hostnames for toolbar and trail dropdown rows
   assert.equal(displayDomain('file:///Users/research/notes.html'), 'notes.html')
   assert.equal(displayDomain('example.org/path'), 'example.org')
   assert.equal(displayDomain('   '), '')
+})
+
+test('formatTrailTitleAndSite splits clean titles and site names for single-line trail rows', () => {
+  assert.deepEqual(
+    formatTrailTitleAndSite('Meditations - Wikipedia', 'https://en.wikipedia.org/wiki/Meditations'),
+    { title: 'Meditations', site: 'Wikipedia' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('The best e-readers for 2026 - The Verge', 'https://www.theverge.com/2026/e-readers'),
+    { title: 'The best e-readers for 2026', site: 'The Verge' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('Dentists in Brooklyn - Google Search', 'https://www.google.com/search?q=dentists'),
+    { title: 'Dentists in Brooklyn', site: 'Google Search' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('reMarkable Paper Pro Move | reMarkable', 'https://remarkable.com/move'),
+    { title: 'reMarkable Paper Pro Move', site: 'reMarkable' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('Parking Permits — NYC DOT', 'https://www.nyc.gov/html/dot'),
+    { title: 'Parking Permits', site: 'NYC DOT' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('Intro to Climbing – Movement Gowanus', 'https://movementgyms.com/gowanus'),
+    { title: 'Intro to Climbing', site: 'Movement Gowanus' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('Paper Pro - Accessories | reMarkable', 'https://remarkable.com/accessories'),
+    { title: 'Paper Pro - Accessories', site: 'reMarkable' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('Sub Article', 'https://www.edzet.com/docs/article'),
+    { title: 'Sub Article', site: 'edzet.com' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('edzet.com', 'https://www.edzet.com'),
+    { title: 'edzet.com', site: '' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('reMarkable - reMarkable', 'https://remarkable.com'),
+    { title: 'reMarkable', site: '' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('', 'https://edzet.com/docs'),
+    { title: 'edzet.com', site: '' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('', ''),
+    { title: 'New Page', site: '' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('New Tab', 'about:blank'),
+    { title: 'New Tab', site: '' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite('ދިވެހި ޞަފްޙާ - ވިކިޕީޑިއާ', 'https://dv.wikipedia.org/wiki/test'),
+    { title: 'ދިވެހި ޞަފްޙާ', site: 'ވިކިޕީޑިއާ' },
+  )
+  assert.deepEqual(
+    formatTrailTitleAndSite(
+      'Article title - this trailing clause is way too long to ever be treated as a site name',
+      'https://example.org/post',
+    ),
+    {
+      title: 'Article title - this trailing clause is way too long to ever be treated as a site name',
+      site: 'example.org',
+    },
+  )
 })

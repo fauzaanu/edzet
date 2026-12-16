@@ -168,9 +168,9 @@
       {#if store.findOpen}
         <BrowserFindBar {store} />
       {/if}
-      {#if store.trailPanelOpen}
-        <section class="inline-drawer" aria-label="Browser trail">
-          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel()} />
+      {#if store.sidePaneTrailOpen}
+        <section class="inline-drawer" aria-label="Browser trails">
+          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel('side-pane')} />
         </section>
       {:else if store.commentsPanelOpen}
         <section class="inline-drawer" aria-label="Page notes">
@@ -251,7 +251,7 @@
     min-block-size: 0;
     display: flex;
     flex-direction: column;
-    background: var(--paper);
+    background: var(--chrome);
     border-block-end: 1px solid var(--line);
     overflow: hidden;
   }

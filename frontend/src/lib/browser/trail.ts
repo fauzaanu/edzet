@@ -39,6 +39,7 @@ export interface TrailNode {
   title: string
   url: string
   active: boolean
+  faviconUrl?: string
 }
 
 export interface TrailTreeItem {
@@ -104,6 +105,7 @@ export interface BrowserAnnotationPatch {
 export interface TrailNodeMetaPatch {
   url?: string
   title?: string
+  faviconUrl?: string
 }
 
 export interface BrowserTrailDocument {
@@ -185,6 +187,7 @@ function cloneDocument(doc: BrowserTrailDocument): BrowserTrailDocument {
       title: node.title ?? '',
       url: node.url ?? '',
       active: Boolean(node.active),
+      ...(node.faviconUrl ? { faviconUrl: node.faviconUrl } : {}),
     })),
     annotations: (doc.annotations ?? []).map(cleanAnnotation),
   }
@@ -878,9 +881,13 @@ export function buildTrailTree(doc: BrowserTrailDocument): TrailTreeItem[] {
 }
 
 /**
- * Flattens a Trail forest into pre-order DFS rows for scrollable dropdown rendering.
+ * Flattens a Trail forest into pre-order DFS rows for scrollable sidebar/drawer rendering.
+ * Any node whose id is present in `collapsedIds` keeps itself visible while omitting its subtree.
  */
-export function flattenTrailTree(items: readonly TrailTreeItem[]): TrailTreeItem[] {
+export function flattenTrailTree(
+  items: readonly TrailTreeItem[],
+  collapsedIds?: ReadonlySet<string>,
+): TrailTreeItem[] {
   const flat: TrailTreeItem[] = []
   const visited = new Set<string>()
   const walk = (list: readonly TrailTreeItem[]): void => {
@@ -888,7 +895,7 @@ export function flattenTrailTree(items: readonly TrailTreeItem[]): TrailTreeItem
       if (visited.has(item.node.id)) continue
       visited.add(item.node.id)
       flat.push(item)
-      if (item.children.length > 0) {
+      if (item.children.length > 0 && !collapsedIds?.has(item.node.id)) {
         walk(item.children)
       }
     }
@@ -1072,8 +1079,10 @@ export function updateTrailNodeMeta(
 
   const nextUrl = patch.url?.trim()
   const nextTitle = patch.title?.trim()
+  const nextFavicon = patch.faviconUrl?.trim()
   if (nextUrl) next.nodes[idx].url = nextUrl
   if (nextTitle) next.nodes[idx].title = nextTitle
+  if (nextFavicon) next.nodes[idx].faviconUrl = nextFavicon
   return normalizeBrowserDocument(next)
 }
 
@@ -1356,4 +1365,51 @@ export function displayDomain(url: string): string {
   } catch {
     return trimmed
   }
+}
+
+const TITLE_SITE_SEPARATORS = [' - ', ' | ', ' — ', ' – '] as const
+const MAX_SITE_LABEL_LENGTH = 42
+const MAX_SITE_LABEL_WORDS = 5
+
+/**
+ * Splits a page title into a clean primary title and a muted trailing site label
+ * for compact single-line Trail rows (e.g. `"Meditations - Wikipedia"` ->
+ * `{ title: "Meditations", site: "Wikipedia" }`). Falls back to `displayDomain(url)`
+ * when no separator suffix is present and omits `site` when identical to `title`.
+ */
+export function formatTrailTitleAndSite(title: string, url: string): { title: string; site: string } {
+  const rawTitle = (title ?? '').trim()
+  const domain = displayDomain(url)
+  const fallbackSite = domain && !/^about:/i.test(domain) ? domain : ''
+
+  if (!rawTitle) {
+    return { title: domain || 'New Page', site: '' }
+  }
+
+  let bestIdx = -1
+  let bestSep = ''
+  for (const sep of TITLE_SITE_SEPARATORS) {
+    const idx = rawTitle.lastIndexOf(sep)
+    if (idx > bestIdx) {
+      bestIdx = idx
+      bestSep = sep
+    }
+  }
+
+  if (bestIdx > 0) {
+    const left = rawTitle.slice(0, bestIdx).trim()
+    const right = rawTitle.slice(bestIdx + bestSep.length).trim()
+    if (
+      left &&
+      right &&
+      right.length <= MAX_SITE_LABEL_LENGTH &&
+      right.split(/\s+/).length <= MAX_SITE_LABEL_WORDS
+    ) {
+      const site = right.toLowerCase() === left.toLowerCase() ? '' : right
+      return { title: left, site }
+    }
+  }
+
+  const site = fallbackSite && fallbackSite.toLowerCase() !== rawTitle.toLowerCase() ? fallbackSite : ''
+  return { title: rawTitle, site }
 }

@@ -546,10 +546,23 @@ test('File-over-App Trail lifecycle: open, branch, switch, close, extract withou
   assert.equal(n3?.parentId, 'n2')
   assert.equal(n3?.url, 'https://edzet.com/docs/trail')
 
-  // Reloading the same URL deduplicates in place without creating n4
-  bridge.emitTabUpdate(makeTab(store.activeTab.id, { url: 'https://edzet.com/docs/trail', title: 'Trail Guide' }))
+  // Reloading the same URL deduplicates in place, updates title, and preserves faviconUrl across saves
+  const fav = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'
+  bridge.emitTabUpdate(makeTab(store.activeTab.id, { url: 'https://edzet.com/docs/trail', title: 'Trail Guide', faviconUrl: fav }))
   assert.equal(store.activeFile?.nodes.length, 3)
   assert.equal(store.activeTrailNode?.title, 'Trail Guide')
+  assert.equal(store.trailNodeFavicon(store.activeTrailNode), fav)
+  await store.saveActiveFileNow()
+  assert.equal(store.trailNodeFavicon(store.activeTrailNode), fav, 'faviconUrl survives saveBrowserFile round-trip')
+
+  // Collapsing n1 hides n2/n3 in visibleTrailItems, and switching to n3 expands n1 automatically
+  store.toggleTrailNodeCollapsed('n1')
+  assert.equal(store.isTrailNodeCollapsed('n1'), true)
+  assert.deepEqual(store.visibleTrailItems.map(i => i.node.id), ['n1'])
+  assert.equal(store.flatTrailItems.length, 3, 'flatTrailItems still reports total trail count')
+  await store.switchTrailNode(n3.id)
+  assert.equal(store.isTrailNodeCollapsed('n1'), false, 'switching to a descendant uncollapses its ancestors')
+  assert.deepEqual(store.visibleTrailItems.map(i => i.node.id), ['n1', 'n2', n3.id])
 
   // Adding a parallel root trail branch creates a root node (parentId === '')
   const rootBranch = await store.addNewTrailBranch('https://svelte.dev')
@@ -714,14 +727,21 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   assert.equal(store.viewportVisible, true)
   bridge.calls.length = 0
 
+  // Workspace defaults Trails sidebar open; toggling closes and reopens cleanly without pausing CEF.
+  assert.equal(store.workspaceTrailOpen, true)
+  assert.equal(store.trailPanelOpen, true)
+
   store.toggleCommentsPanel()
   assert.equal(store.commentsPanelOpen, true)
+  assert.equal(store.trailPanelOpen, true, 'workspace allows left Trails and right Notes panels simultaneously')
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
 
   store.toggleTrailPanel()
+  assert.equal(store.trailPanelOpen, false)
+  store.toggleTrailPanel()
   assert.equal(store.trailPanelOpen, true)
-  assert.equal(store.commentsPanelOpen, true, 'workspace allows left Trail and right Notes panels simultaneously')
+  assert.equal(store.commentsPanelOpen, true)
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
 
@@ -749,9 +769,10 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
     0,
   )
 
-  // In narrow side-pane mode, Trail and Comments drawers are mutually exclusive.
+  // In narrow side-pane mode, Trails defaults collapsed and Trail/Comments drawers are mutually exclusive.
   store.setSurfaceMode('side-pane')
-  store.closeTrailPanel()
+  assert.equal(store.sidePaneTrailOpen, false)
+  assert.equal(store.trailPanelOpen, false)
   store.closeCommentsPanel()
   store.toggleCommentsPanel()
   assert.equal(store.commentsPanelOpen, true)
@@ -759,6 +780,7 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   store.toggleTrailPanel()
   assert.equal(store.trailPanelOpen, true)
   assert.equal(store.commentsPanelOpen, false)
+  assert.equal(store.workspaceTrailOpen, true, 'side-pane toggle does not overwrite workspace default')
 
   detach()
 })
@@ -1150,7 +1172,8 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   store.openFind()
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
-  assert.ok(workspaceHtml.includes('Trail'))
+  assert.ok(workspaceHtml.includes('Trails'))
+  assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders docked Trails sidebar open by default')
   assert.ok(workspaceHtml.includes('AI driving'))
   assert.ok(workspaceHtml.includes('Take Control'))
   assert.ok(workspaceHtml.includes('dir="auto"'))
@@ -1159,9 +1182,12 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!/[▸▼▶▾]/.test(workspaceHtml))
 
   const trailHtml = render(BrowserTrailPopover, { props: { store } }).body
+  assert.ok(trailHtml.includes('Trails'))
   assert.ok(trailHtml.includes('New branch'))
   assert.ok(trailHtml.includes('ދިވެހި ޞަފްޙާ'))
   assert.ok(trailHtml.includes('Sub Article'))
+  assert.ok(trailHtml.includes('trail-title'))
+  assert.ok(trailHtml.includes('trail-site'))
   assert.ok(trailHtml.includes('Save page as standalone browser file'))
   assert.ok(!/[▸▼▶▾]/.test(trailHtml))
 
@@ -1189,6 +1215,7 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   const sidePaneHtml = render(BrowserSidePane, { props: { store } }).body
   assert.ok(sidePaneHtml.includes('data-browser-surface="side-pane"'))
   assert.ok(sidePaneHtml.includes('role="separator"'))
+  assert.ok(!sidePaneHtml.includes('data-browser-trail-panel'), 'narrow side pane keeps Trails collapsed by default')
   assert.ok(!/[▸▼▶▾]/.test(sidePaneHtml))
 
   const settingsHtml = render(BrowserSettings, { props: { store } }).body

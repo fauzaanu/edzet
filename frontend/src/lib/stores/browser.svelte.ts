@@ -153,7 +153,11 @@ export class BrowserStore {
   pinModeActive = $state(false)
   repinAnnotationId = $state<string | null>(null)
   commentsPanelOpen = $state(false)
-  trailPanelOpen = $state(false)
+  workspaceTrailOpen = $state(true)
+  sidePaneTrailOpen = $state(false)
+  collapsedTrailNodeIds = $state.raw<ReadonlySet<string>>(new Set())
+  private nodeFavicons = $state.raw<Record<string, string>>({})
+  private urlFavicons = $state.raw<Record<string, string>>({})
   activeToolbarBar = $state<BrowserToolbarBar>(null)
   viewportBackdropUrl = $state('')
 
@@ -221,8 +225,127 @@ export class BrowserStore {
     return doc ? buildTrailTree(doc) : []
   }
 
+  get trailPanelOpen(): boolean {
+    return this.surfaceMode === 'side-pane' ? this.sidePaneTrailOpen : this.workspaceTrailOpen
+  }
+
+  set trailPanelOpen(open: boolean) {
+    if (this.surfaceMode === 'side-pane') {
+      this.sidePaneTrailOpen = open
+    } else {
+      this.workspaceTrailOpen = open
+    }
+  }
+
   get flatTrailItems(): TrailTreeItem[] {
     return flattenTrailTree(this.trailTree)
+  }
+
+  get visibleTrailItems(): TrailTreeItem[] {
+    return flattenTrailTree(this.trailTree, this.collapsedTrailNodeIds)
+  }
+
+  isTrailNodeCollapsed(nodeId: string): boolean {
+    return this.collapsedTrailNodeIds.has(nodeId)
+  }
+
+  toggleTrailNodeCollapsed(nodeId: string): void {
+    const cleanId = nodeId.trim()
+    if (!cleanId) return
+    const next = new Set(this.collapsedTrailNodeIds)
+    if (next.has(cleanId)) {
+      next.delete(cleanId)
+    } else {
+      next.add(cleanId)
+    }
+    this.collapsedTrailNodeIds = next
+  }
+
+  setTrailNodeCollapsed(nodeId: string, collapsed: boolean): void {
+    const cleanId = nodeId.trim()
+    if (!cleanId) return
+    const has = this.collapsedTrailNodeIds.has(cleanId)
+    if (has === collapsed) return
+    const next = new Set(this.collapsedTrailNodeIds)
+    if (collapsed) next.add(cleanId)
+    else next.delete(cleanId)
+    this.collapsedTrailNodeIds = next
+  }
+
+  expandAncestorsOf(nodeId: string, nodes: readonly TrailNode[] = this.activeFile?.nodes ?? []): void {
+    const cleanId = nodeId.trim()
+    if (!cleanId || this.collapsedTrailNodeIds.size === 0) return
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    const seen = new Set<string>([cleanId])
+    let cursor = byId.get(cleanId)
+    let changed = false
+    const next = new Set(this.collapsedTrailNodeIds)
+    while (cursor && cursor.parentId) {
+      const pid = cursor.parentId
+      if (seen.has(pid)) break
+      seen.add(pid)
+      if (next.delete(pid)) changed = true
+      cursor = byId.get(pid)
+    }
+    if (changed) {
+      this.collapsedTrailNodeIds = next
+    }
+  }
+
+  trailNodeFavicon(node: TrailNode): string {
+    const direct = node.faviconUrl?.trim()
+    if (direct) return direct
+    const fileId = this.activeFile?.id
+    if (fileId) {
+      const byNode = this.nodeFavicons[this.nodeFaviconKey(fileId, node.id)]
+      if (byNode) return byNode
+    }
+    const cleanUrl = node.url?.trim()
+    if (cleanUrl && !isBlankUrl(cleanUrl)) {
+      const liveTab = this.tabs.find(t => t.url === cleanUrl && t.faviconUrl?.trim())
+      if (liveTab?.faviconUrl) return liveTab.faviconUrl.trim()
+      const byUrl = this.urlFavicons[cleanUrl]
+      if (byUrl) return byUrl
+    }
+    return ''
+  }
+
+  private nodeFaviconKey(fileId: string, nodeId: string): string {
+    return `${fileId}:${nodeId}`
+  }
+
+  private rememberFavicon(url?: string, faviconUrl?: string, nodeId?: string): void {
+    const cleanFav = (faviconUrl ?? '').trim()
+    if (!cleanFav) return
+    const cleanUrl = (url ?? '').trim()
+    if (cleanUrl && !isBlankUrl(cleanUrl) && this.urlFavicons[cleanUrl] !== cleanFav) {
+      this.urlFavicons = { ...this.urlFavicons, [cleanUrl]: cleanFav }
+    }
+    const fileId = this.activeFile?.id
+    if (fileId && nodeId) {
+      const key = this.nodeFaviconKey(fileId, nodeId)
+      if (this.nodeFavicons[key] !== cleanFav) {
+        this.nodeFavicons = { ...this.nodeFavicons, [key]: cleanFav }
+      }
+    }
+  }
+
+  private hydrateNodeFavicons(fileId: string, nodes: readonly TrailNode[]): TrailNode[] {
+    return nodes.map(node => {
+      const existing = node.faviconUrl?.trim()
+      if (existing) {
+        return node
+      }
+      const cleanUrl = node.url?.trim()
+      const cached =
+        this.nodeFavicons[this.nodeFaviconKey(fileId, node.id)] ||
+        (cleanUrl && !isBlankUrl(cleanUrl)
+          ? this.tabs.find(t => t.url === cleanUrl && t.faviconUrl?.trim())?.faviconUrl?.trim() ||
+            this.urlFavicons[cleanUrl]
+          : '') ||
+        ''
+      return cached ? { ...node, faviconUrl: cached } : node
+    })
   }
 
   get activeTrailNode(): TrailNode | null {
@@ -382,6 +505,11 @@ export class BrowserStore {
 
   private applyTabs(tabs: readonly BrowserTab[], activeTabId: string | null): void {
     this.tabs = [...tabs]
+    for (const tab of tabs) {
+      if (tab.faviconUrl) {
+        this.rememberFavicon(tab.url, tab.faviconUrl)
+      }
+    }
     if (activeTabId && tabs.some(tab => tab.id === activeTabId)) {
       this.activeTabId = activeTabId
     } else if (this.activeTabId && tabs.some(tab => tab.id === this.activeTabId)) {
@@ -415,6 +543,10 @@ export class BrowserStore {
       this.tabs = next
     }
 
+    if (tab.faviconUrl) {
+      this.rememberFavicon(tab.url, tab.faviconUrl)
+    }
+
     if (tab.id === this.activeTab?.id) {
       if (
         typeof tab.blockedCount === 'number' ||
@@ -441,6 +573,7 @@ export class BrowserStore {
 
     const cleanUrl = (tab.url ?? '').trim()
     const cleanTitle = (tab.title ?? '').trim()
+    const cleanFavicon = (tab.faviconUrl ?? '').trim()
     const current = getActiveTrailNode(doc)
 
     // Guard programmatic navigation (openBrowserFile / switchTrailNode / addNewTrailBranch)
@@ -449,16 +582,20 @@ export class BrowserStore {
       const prog = this.programmaticNav
       const targetNode = doc.nodes.find(n => n.id === prog.nodeId)
       if (targetNode) {
-        const patch: { url?: string; title?: string } = {}
+        const patch: { url?: string; title?: string; faviconUrl?: string } = {}
         if (!isBlankUrl(cleanUrl) && !tab.loading && cleanUrl !== targetNode.url) {
           patch.url = cleanUrl
         }
         if (cleanTitle && cleanTitle !== 'about:blank' && cleanTitle !== targetNode.title) {
           patch.title = cleanTitle
         }
-        if (patch.url || patch.title) {
+        if (cleanFavicon && cleanFavicon !== targetNode.faviconUrl) {
+          this.rememberFavicon(cleanUrl || targetNode.url, cleanFavicon, targetNode.id)
+          patch.faviconUrl = cleanFavicon
+        }
+        if (patch.url || patch.title || patch.faviconUrl) {
           const updated = updateTrailNodeMeta(doc, targetNode.id, patch)
-          this.applyTrailDocument(updated, { scheduleSave: true })
+          this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.url || patch.title) })
         }
       }
       if (!tab.loading && (!isBlankUrl(cleanUrl) || isBlankUrl(prog.url))) {
@@ -470,7 +607,11 @@ export class BrowserStore {
     if (isBlankUrl(cleanUrl)) return
 
     if (!current) {
-      const { doc: nextDoc } = addRootNode(doc, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+      let { doc: nextDoc, node: created } = addRootNode(doc, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+      if (cleanFavicon) {
+        this.rememberFavicon(cleanUrl, cleanFavicon, created.id)
+        nextDoc = updateTrailNodeMeta(nextDoc, created.id, { faviconUrl: cleanFavicon })
+      }
       this.applyTrailDocument(nextDoc, { scheduleSave: true })
       void this.syncActiveAnnotations(tab.id)
       return
@@ -478,25 +619,41 @@ export class BrowserStore {
 
     // Replace an initial blank trail node in place on first real navigation.
     if (isBlankUrl(current.url)) {
+      if (cleanFavicon) {
+        this.rememberFavicon(cleanUrl, cleanFavicon, current.id)
+      }
       const updated = updateTrailNodeMeta(doc, current.id, {
         url: cleanUrl,
         title: cleanTitle || displayDomain(cleanUrl),
+        ...(cleanFavicon ? { faviconUrl: cleanFavicon } : {}),
       })
       this.applyTrailDocument(updated, { scheduleSave: true })
       return
     }
 
-    // Same URL reload or title refinement: update in place without branching.
+    // Same URL reload or title/favicon refinement: update in place without branching.
     if (current.url === cleanUrl) {
+      const patch: { title?: string; faviconUrl?: string } = {}
       if (cleanTitle && cleanTitle !== current.title) {
-        const updated = updateTrailNodeMeta(doc, current.id, { title: cleanTitle })
-        this.applyTrailDocument(updated, { scheduleSave: true })
+        patch.title = cleanTitle
+      }
+      if (cleanFavicon && cleanFavicon !== current.faviconUrl) {
+        this.rememberFavicon(cleanUrl, cleanFavicon, current.id)
+        patch.faviconUrl = cleanFavicon
+      }
+      if (patch.title || patch.faviconUrl) {
+        const updated = updateTrailNodeMeta(doc, current.id, patch)
+        this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.title) })
       }
       return
     }
 
     // New URL reached from current node: branch via pure navigateFromNode helper.
-    const { doc: nextDoc } = navigateFromNode(doc, current.id, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+    let { doc: nextDoc, node: created } = navigateFromNode(doc, current.id, cleanUrl, cleanTitle || displayDomain(cleanUrl))
+    if (cleanFavicon) {
+      this.rememberFavicon(cleanUrl, cleanFavicon, created.id)
+      nextDoc = updateTrailNodeMeta(nextDoc, created.id, { faviconUrl: cleanFavicon })
+    }
     this.applyTrailDocument(nextDoc, { scheduleSave: true })
     void this.syncActiveAnnotations(tab.id)
   }
@@ -507,12 +664,23 @@ export class BrowserStore {
   ): void {
     const file = this.activeFile
     if (!file) return
+    const prevActiveId = file.meta.activeNode
     const normalized = normalizeBrowserDocument(nextDoc)
+    for (const node of normalized.nodes) {
+      if (node.faviconUrl) {
+        this.rememberFavicon(node.url, node.faviconUrl, node.id)
+      }
+    }
+    const hydratedNodes = this.hydrateNodeFavicons(file.id, normalized.nodes)
     this.activeFile = {
       ...file,
       meta: normalized.meta,
-      nodes: normalized.nodes,
+      nodes: hydratedNodes,
       annotations: normalized.annotations,
+    }
+    const nextActiveId = normalized.meta.activeNode
+    if (nextActiveId && nextActiveId !== prevActiveId) {
+      this.expandAncestorsOf(nextActiveId, hydratedNodes)
     }
     if (options.saveNow) {
       void this.saveActiveFileNow()
@@ -570,6 +738,7 @@ export class BrowserStore {
               this.activeFile = {
                 ...saved,
                 title: this.activeFile.title || saved.title,
+                nodes: this.hydrateNodeFavicons(saved.id, saved.nodes),
               }
             } else {
               this.activeFile = {
@@ -615,6 +784,7 @@ export class BrowserStore {
     }
     this.saveDirty = false
     this.activeFile = null
+    this.collapsedTrailNodeIds = new Set()
     this.pinModeActive = false
     this.repinAnnotationId = null
     this.programmaticNav = null
@@ -642,10 +812,11 @@ export class BrowserStore {
       const dto: BrowserFileDTO = {
         ...loaded,
         meta: normalized.meta,
-        nodes: normalized.nodes,
+        nodes: this.hydrateNodeFavicons(loaded.id, normalized.nodes),
         annotations: normalized.annotations,
       }
       this.activeFile = dto
+      this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
       this.repinAnnotationId = null
       this.pendingFocusAnnotationId = null
@@ -704,10 +875,11 @@ export class BrowserStore {
       const dto: BrowserFileDTO = {
         ...created,
         meta: normalized.meta,
-        nodes: normalized.nodes,
+        nodes: this.hydrateNodeFavicons(created.id, normalized.nodes),
         annotations: normalized.annotations,
       }
       this.activeFile = dto
+      this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
       this.repinAnnotationId = null
       this.hostHooks.onFilesChanged?.()
@@ -786,6 +958,7 @@ export class BrowserStore {
     if (!doc) return
     const target = doc.nodes.find(n => n.id === nodeId)
     if (!target) return
+    this.expandAncestorsOf(nodeId, doc.nodes)
     const nextDoc = activateTrailNode(doc, nodeId)
     this.applyTrailDocument(nextDoc, { saveNow: true })
     if (this.installed) {
@@ -824,6 +997,11 @@ export class BrowserStore {
     const doc = this.trailDocument
     if (!doc) return
     const prevActiveId = this.activeTrailNode?.id ?? ''
+    if (this.collapsedTrailNodeIds.has(nodeId)) {
+      const nextCollapsed = new Set(this.collapsedTrailNodeIds)
+      nextCollapsed.delete(nodeId)
+      this.collapsedTrailNodeIds = nextCollapsed
+    }
     const nextDoc = removeTrailNode(doc, nodeId)
     this.applyTrailDocument(nextDoc, { saveNow: true })
     const nextActive = getActiveTrailNode(nextDoc)
@@ -1253,6 +1431,8 @@ export class BrowserStore {
     this.error = ''
     try {
       await this.api.clearBrowsingData()
+      this.nodeFavicons = {}
+      this.urlFavicons = {}
       await this.refreshStatus()
       return true
     } catch (cause) {
@@ -1613,7 +1793,7 @@ export class BrowserStore {
     const next = !this.commentsPanelOpen
     this.commentsPanelOpen = next
     if (next && this.surfaceMode === 'side-pane') {
-      this.trailPanelOpen = false
+      this.sidePaneTrailOpen = false
     }
     this.requestBoundsSync()
   }
@@ -1624,18 +1804,29 @@ export class BrowserStore {
     this.requestBoundsSync()
   }
 
-  toggleTrailPanel(): void {
-    const next = !this.trailPanelOpen
-    this.trailPanelOpen = next
-    if (next && this.surfaceMode === 'side-pane') {
-      this.commentsPanelOpen = false
+  toggleTrailPanel(surface?: 'workspace' | 'side-pane'): void {
+    const target = surface ?? (this.surfaceMode === 'side-pane' ? 'side-pane' : 'workspace')
+    if (target === 'side-pane') {
+      const next = !this.sidePaneTrailOpen
+      this.sidePaneTrailOpen = next
+      if (next) {
+        this.commentsPanelOpen = false
+      }
+    } else {
+      this.workspaceTrailOpen = !this.workspaceTrailOpen
     }
     this.requestBoundsSync()
   }
 
-  closeTrailPanel(): void {
-    if (!this.trailPanelOpen) return
-    this.trailPanelOpen = false
+  closeTrailPanel(surface?: 'workspace' | 'side-pane'): void {
+    const target = surface ?? (this.surfaceMode === 'side-pane' ? 'side-pane' : 'workspace')
+    if (target === 'side-pane') {
+      if (!this.sidePaneTrailOpen) return
+      this.sidePaneTrailOpen = false
+    } else {
+      if (!this.workspaceTrailOpen) return
+      this.workspaceTrailOpen = false
+    }
     this.requestBoundsSync()
   }
 
@@ -1996,7 +2187,11 @@ export class BrowserStore {
     this.pinModeActive = false
     this.repinAnnotationId = null
     this.commentsPanelOpen = false
-    this.trailPanelOpen = false
+    this.workspaceTrailOpen = true
+    this.sidePaneTrailOpen = false
+    this.collapsedTrailNodeIds = new Set()
+    this.nodeFavicons = {}
+    this.urlFavicons = {}
     this.activeToolbarBar = null
     this.viewportBackdropUrl = ''
     this.tabPreviewCache.clear()

@@ -115,7 +115,7 @@
   $effect(() => {
     void store.sidePaneWidth
     void store.surfaceMode
-    const layoutKey = `${store.findOpen ? 1 : 0}:${store.trailPanelOpen ? 1 : 0}:${store.commentsPanelOpen ? 1 : 0}:${store.activeToolbarBar ?? ''}`
+    const layoutKey = `${store.findOpen ? 1 : 0}:${store.workspaceTrailOpen ? 1 : 0}:${store.sidePaneTrailOpen ? 1 : 0}:${store.commentsPanelOpen ? 1 : 0}:${store.activeToolbarBar ?? ''}`
     const visible = store.viewportVisible
     const tabId = store.activeTabId
     const preset = activePreset

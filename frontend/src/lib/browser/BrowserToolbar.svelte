@@ -48,6 +48,7 @@
   })
 
   const hasFile = $derived(Boolean(store.activeFile))
+  const trailOpen = $derived(surface === 'side-pane' ? store.sidePaneTrailOpen : store.workspaceTrailOpen)
   const trailCount = $derived(hasFile ? store.flatTrailItems.length : store.tabs.length)
   const noteCount = $derived(store.activeNodeAnnotations.length)
   const totalNoteCount = $derived(store.allAnnotations.length)
@@ -145,11 +146,11 @@
     <button
       type="button"
       class={compact ? 'ghost sm trail-trigger compact-trigger' : 'ghost sm trail-trigger'}
-      aria-pressed={store.trailPanelOpen}
-      aria-expanded={store.trailPanelOpen}
+      aria-pressed={trailOpen}
+      aria-expanded={trailOpen}
       aria-label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
-      title={hasFile ? `Toggle trail panel (${trailCount})` : `Toggle tabs panel (${trailCount})`}
-      onclick={() => store.toggleTrailPanel()}
+      title={hasFile ? `Toggle trails panel (${trailCount})` : `Toggle tabs panel (${trailCount})`}
+      onclick={() => store.toggleTrailPanel(surface)}
     >
       <GitBranch size={13} strokeWidth={1.8} />
       {#if !compact}

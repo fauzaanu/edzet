@@ -134,9 +134,9 @@
       <BrowserFindBar {store} />
     {/if}
     <div class="browser-stage">
-      {#if store.trailPanelOpen}
-        <aside class="docked-panel docked-left" aria-label="Browser trail">
-          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel()} />
+      {#if store.workspaceTrailOpen}
+        <aside class="docked-panel docked-left" aria-label="Browser trails">
+          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel('workspace')} />
         </aside>
       {/if}
       <BrowserViewport {store} />
@@ -181,7 +181,8 @@
   }
 
   .docked-left {
-    inline-size: 272px;
+    inline-size: 300px;
+    background: var(--chrome);
     border-inline-end: 1px solid var(--line);
   }
 
