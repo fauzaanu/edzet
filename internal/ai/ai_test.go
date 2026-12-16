@@ -154,9 +154,10 @@ func TestRunnerSerializesAndCancelsProviderSession(t *testing.T) {
 func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 	scope := Scope{ProjectID: "project-1", DocumentID: "doc-1"}
 
-	// 1. Bare prompt without skills is compact and includes tool-search hint.
+	// Keep the base budget independent of the shared browser instructions.
+	browserBytes := len(browserGuidance(BrowserUnavailable))
 	bare := ChatPrompt(WritingContext{}, scope, "Hello")
-	if len(bare) > 450 {
+	if len(bare)-browserBytes > 450 {
 		t.Fatalf("bare chat prompt is too verbose (%d bytes):\n%s", len(bare), bare)
 	}
 	for _, want := range []string{"edzet_search_tools", "edzet_call_tool", "project=project-1", "document=doc-1"} {
@@ -170,15 +171,15 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 		}
 	}
 	sheet := ChatPrompt(WritingContext{Kind: model.DocumentSpreadsheet}, scope, "Hello")
-	if !strings.Contains(sheet, "edzet_read_range") || strings.Contains(bare, "edzet_read_range") || len(sheet) > 600 {
+	if !strings.Contains(sheet, "edzet_read_range") || strings.Contains(bare, "edzet_read_range") || len(sheet)-browserBytes > 600 {
 		t.Fatalf("spreadsheet chat prompt:\n%s", sheet)
 	}
 	inlineBare := InlinePrompt(WritingContext{}, "rewrite", "", "", "Body")
-	if len(inlineBare) > 250 {
+	if len(inlineBare)-browserBytes > 250 {
 		t.Fatalf("bare inline prompt is too verbose (%d bytes):\n%s", len(inlineBare), inlineBare)
 	}
 	designBare := HTMLDesignPrompt(WritingContext{}, model.DocumentNote, "Note", "Clean book layout")
-	if len(designBare) > 250 {
+	if len(designBare)-browserBytes > 250 {
 		t.Fatalf("bare HTML design prompt is too verbose (%d bytes):\n%s", len(designBare), designBare)
 	}
 

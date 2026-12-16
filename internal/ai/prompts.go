@@ -181,14 +181,7 @@ func toolsLine(c WritingContext) string {
 	}
 	line := "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
 		", slides, sheets) directly, without searching. Only for extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
-	switch c.BrowserAccess {
-	case BrowserInteractive:
-		line += "For browser requests and signed-in sites, use Edzet Browser directly. Start with edzet_browser_status, then reuse tabs or call edzet_browser_open for each new tab. Target each tabId with edzet_browser_navigate, edzet_browser_snapshot, edzet_browser_act and edzet_browser_wait_for. If blocked, report why. Never substitute web search, shell commands or an external browser unless explicitly requested.\n"
-	case BrowserReadOnly:
-		line += "Edzet Browser is read-only. Use edzet_browser_status and edzet_browser_snapshot directly to inspect existing tabs. Report if interaction is needed.\n"
-	case BrowserDisabled:
-		line += "Edzet Browser access is disabled. If asked to browse, report this instead of switching to a different tool.\n"
-	}
+	line += browserGuidance(c.BrowserAccess)
 	if c.Scheduling {
 		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
 	}
@@ -196,6 +189,34 @@ func toolsLine(c WritingContext) string {
 		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task (edzet_orchestrator_capabilities lists the providers and models). Do not poll edzet_task_status: you are given each result when it is ready.\n"
 	}
 	return line
+}
+
+func browserGuidance(access BrowserAccess) string {
+	const fallback = "For permitted public research only, if Edzet Browser is unavailable or cannot finish, immediately use built-in web search if available. Disclose fallback, never claim it was saved in Trails, and flag anything unverified. Never bypass permissions or send private data to search.\n"
+	switch access {
+	case BrowserUnavailable:
+		return "Edzet Browser is unavailable. Respect offline and tool constraints. " + fallback
+	case BrowserDisabled:
+		return "Edzet Browser access is disabled. Respect offline and tool constraints. " + fallback
+	}
+
+	const first = `You work inside Edzet. In any language, use Edzet Browser MCP tools first for all browsing, signed-in sites, web research, source lookup and online verification, even when implicit (current facts, prices, comparisons or citations). Respect the user's tool choices and permissions. Skip browsing for offline or self-contained tasks.
+Call edzet_browser_status first, before any provider or harness search, external browser, shell or fetch. If engine.installed is false or engine.state is "not_installed", use permitted built-in web search immediately if available, without prompting, installing or waiting. Respect allowAIAccess, human control and site restrictions.
+`
+	if access == BrowserReadOnly {
+		return first + "Edzet Browser is read-only. Inspect relevant current-project tabs with edzet_browser_snapshot (pass tabs[].id as tabId). Cite sources inspected. Report if interaction is needed.\n" + fallback
+	}
+	return first + `With access and a ready or running engine, use Edzet so the user can follow live and revisit sources in the project's saved browser file and Trails. A closed browser, no tabs or no file is normal. Reuse a relevant tab matching projectId and documentId (browser file), or call edzet_browser_open with a source or search engine URL in url. It binds to the open project's selected or most recently updated browser file, creating one if needed.
+Pass the tab's id as tabId on subsequent calls. Use edzet_browser_navigate for URLs, edzet_browser_snapshot to inspect pages and edzet_browser_act with fresh refs to submit searches and follow links. Use edzet_browser_wait_for as needed. Open and inspect actual sources beyond snippets, cite visited URLs and preserve Trails.
+` + fallback
+}
+
+// Inline and design requests always run with a read-only grant.
+func inlineBrowserGuidance(access BrowserAccess) string {
+	if access == BrowserInteractive {
+		access = BrowserReadOnly
+	}
+	return browserGuidance(access)
 }
 
 // activeSkillsBlock carries the full instructions of the skills the user
@@ -371,6 +392,7 @@ func InlinePrompt(c WritingContext, action, language, instruction, source string
 func InlinePromptWithOptions(c WritingContext, action, language, instruction, source string, opts InlinePromptOptions) string {
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
+	b.WriteString(inlineBrowserGuidance(c.BrowserAccess))
 	if hint := strings.TrimSpace(opts.CustomSystemHint); hint != "" {
 		b.WriteString(hint)
 		b.WriteByte('\n')
@@ -429,6 +451,7 @@ func InlinePromptWithOptions(c WritingContext, action, language, instruction, so
 func HTMLDesignPrompt(c WritingContext, kind model.DocumentKind, title, instruction string) string {
 	var b strings.Builder
 	b.WriteString("Return only self-contained CSS. " + export.DesignCSSRules + " Print: @page.\n")
+	b.WriteString(inlineBrowserGuidance(c.BrowserAccess))
 	fmt.Fprintf(&b, "Document: %q %q\n", kind, title)
 	if block := skillsBlock(c.Skills); block != "" {
 		b.WriteString(block)

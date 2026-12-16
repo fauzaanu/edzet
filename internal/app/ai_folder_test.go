@@ -66,18 +66,33 @@ func TestBrowserGuidanceFollowsChatPermissions(t *testing.T) {
 	access := ai.BrowserInteractive
 	a.SetBrowserAccess(func() ai.BrowserAccess { return access })
 	project := folder.Workspace.ID
-	doc := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project, Kind: model.DocumentNote, Title: "Poetry"}))
-	for _, id := range []string{"", doc.ID} {
-		request := ChatRequest{Scope: ai.Scope{ProjectID: project, DocumentID: id}, Harness: "codex", Message: "Use multiple browsers"}
-		run := must[ai.Request](t)(a.chatRunFor(ctx, request, threadTurn{threadID: "chat"}))
-		for _, want := range []string{"Edzet Browser", "signed-in sites", "edzet_browser_status", "edzet_browser_open", "tabId", "edzet_browser_snapshot", "edzet_browser_act", "Never substitute web search"} {
-			if !strings.Contains(run.Prompt, want) {
-				t.Errorf("chat document=%q lacks %q", id, want)
+	for _, withDocument := range []bool{false, true} {
+		var id string
+		if withDocument {
+			id = must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project, Kind: model.DocumentNote, Title: "Poetry"})).ID
+		}
+		for _, harness := range []string{"codex", "claude", "antigravity", "openrouter"} {
+			request := ChatRequest{Scope: ai.Scope{ProjectID: project, DocumentID: id}, Harness: harness, Message: "މިހާރުގެ އަގަކީ ކޮބާ؟"}
+			run := must[ai.Request](t)(a.chatRunFor(ctx, request, threadTurn{threadID: "chat"}))
+			for _, want := range []string{
+				"inside Edzet", "any language", "even when implicit", "signed-in sites", "web research",
+				"source lookup", "online verification", "offline", "edzet_browser_status first", "provider or harness search", "engine.installed",
+				"not_installed", "without prompting", "allowAIAccess", "edzet_browser_open", "no file", "creating one",
+				"projectId", "documentId", "tabId", "edzet_browser_navigate", "edzet_browser_snapshot",
+				"edzet_browser_act", "cite visited URLs", "preserve Trails", request.Message,
+			} {
+				if !strings.Contains(run.Prompt, want) {
+					t.Errorf("%s chat document=%q lacks %q", harness, id, want)
+				}
 			}
 		}
 	}
+	writer := must[ai.Request](t)(a.childRun(ctx, chat.Thread{ProjectID: project}, "general", "Compare prices", ai.Harness{ID: "claude"}))
+	if writer.ReadOnly || !strings.Contains(writer.Prompt, "edzet_browser_open") {
+		t.Fatal("writable child lacks the browser workflow")
+	}
 	child := must[ai.Request](t)(a.childRun(ctx, chat.Thread{ProjectID: project}, "research", "inspect tabs", ai.Harness{ID: "codex"}))
-	if !child.ReadOnly || !strings.Contains(child.Prompt, "edzet_browser_snapshot") || strings.Contains(child.Prompt, "edzet_browser_open") {
+	if !child.ReadOnly || !strings.Contains(child.Prompt, "edzet_browser_status first") || !strings.Contains(child.Prompt, "edzet_browser_snapshot") || strings.Contains(child.Prompt, "edzet_browser_open") {
 		t.Fatal("research child should only be guided to browser reads")
 	}
 	access = ai.BrowserDisabled

@@ -50,3 +50,37 @@ func TestHTMLDesignPromptExplainsCSSRestrictions(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
+	const message = "Which flights are cheapest today?"
+	for _, access := range []BrowserAccess{BrowserInteractive, BrowserReadOnly, BrowserDisabled, BrowserUnavailable} {
+		system, user := splitProviderPrompt(ChatPrompt(WritingContext{BrowserAccess: access}, Scope{}, message), true)
+		if user != message || !strings.Contains(system, "built-in web search") || !strings.Contains(system, "never claim it was saved") || strings.Contains(system, "Never substitute web search") {
+			t.Errorf("access %d: fallback missing or misplaced: %s", access, system)
+		}
+		if access == BrowserUnavailable || access == BrowserDisabled {
+			if strings.Contains(system, "edzet_browser_") {
+				t.Errorf("access %d advertises unavailable tools", access)
+			}
+			continue
+		}
+		for _, want := range []string{"edzet_browser_status first", "engine.installed is false", "built-in web search immediately", "without prompting, installing or waiting"} {
+			if !strings.Contains(system, want) {
+				t.Errorf("access %d lacks %q", access, want)
+			}
+		}
+	}
+}
+
+func TestInlineBrowserInstructionsStayReadOnly(t *testing.T) {
+	c := WritingContext{BrowserAccess: BrowserInteractive}
+	for _, prompt := range []string{
+		InlinePrompt(c, "rewrite", "", "Verify dates", "Draft"),
+		InlinePromptWithOptions(c, "custom", "", "", "Draft", InlinePromptOptions{CustomPrompt: "Check {{selection}}"}),
+		HTMLDesignPrompt(c, model.DocumentNote, "Report", "Style"),
+	} {
+		if !strings.Contains(prompt, "edzet_browser_snapshot") || strings.Contains(prompt, "edzet_browser_open") {
+			t.Errorf("wrong browser grant in inline prompt: %s", prompt)
+		}
+	}
+}

@@ -228,7 +228,9 @@ func TestPluginProviderRunStreamsToolsAndRedacts(t *testing.T) {
 		_ = r.manager.ProviderStream(callID, "text", providerSecret[12:]+" done.")
 		_ = r.manager.ResolveProviderCall(callID, "", "")
 	}
-	id := r.start(ai.Request{History: []ai.ChatMessage{{Role: "user", Text: "earlier"}}})
+	const message = "What changed this week?"
+	prompt := ai.ChatPrompt(ai.WritingContext{BrowserAccess: ai.BrowserInteractive}, ai.Scope{}, message)
+	id := r.start(ai.Request{Prompt: prompt, History: []ai.ChatMessage{{Role: "user", Text: "earlier"}}})
 	if end := r.wait(); end.Status != "done" {
 		t.Fatalf("terminal: %+v", end)
 	}
@@ -251,7 +253,9 @@ func TestPluginProviderRunStreamsToolsAndRedacts(t *testing.T) {
 		t.Fatalf("a finished call was cancelled: %v", cancels)
 	}
 	request, _ := json.Marshal(r.request)
-	if r.request["system"] != "You are the Edzet writing assistant.\nrules" || r.request["prompt"] != "hello" ||
+	system, _ := r.request["system"].(string)
+	if !strings.Contains(system, "edzet_browser_status first") || !strings.Contains(system, "built-in web search immediately") ||
+		system+"\n\nUser message:\n"+message != prompt || r.request["prompt"] != message ||
 		r.request["mode"] != "chat" || r.request["model"] != "acme/large" || strings.Contains(string(request), r.loop.URL) {
 		t.Fatalf("request: %s", request)
 	}

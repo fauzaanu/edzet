@@ -232,7 +232,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	mgr := cat.browser
 	w := cat.workspace
 
-	tool(cat, category, "browser_status", "Get the embedded Edzet Browser engine installation state, open tabs, active tab, ad blocker status, and whether AI browser access is enabled. Never downloads the browser runtime.", func(_ context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
+	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess and tabs. If not installed, use permitted built-in web search immediately if available, without an install prompt. Empty tabs are normal.", func(_ context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
 		settings := mgr.GetSettings()
 		allowAI := settings.AllowAIAccess
 		if !allowAI {
@@ -296,7 +296,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_open", "Open a new tab in the embedded Edzet Browser default session (http://, https://, or about:blank only). Requires the browser engine to be installed and AI browser access enabled; never downloads the engine automatically.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+	tool(cat, category, "browser_open", "Open a source or search engine URL in Edzet Browser (http://, https://, or about:blank). Automatically reuse the selected or latest browser file in the open project or create one for saved Trails. Pass the returned id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
 		return mgr.OpenTab(ctx, browser.OpenTabOptions{
 			URL:        in.URL,
 			Background: in.Background,

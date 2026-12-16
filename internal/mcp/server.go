@@ -54,7 +54,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "scheduling", Description: "schedule, inspect or cancel a follow-up in this chat"},
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
-	{Name: "browser", Description: "embedded Chromium browser tabs, snapshots, actions, and profiles (Browser plugin)"},
+	{Name: "browser", Description: "Edzet Browser for web research, source verification, saved Trails and tab actions. Start with edzet_browser_status"},
 }
 
 type toolEntry struct {
