@@ -207,9 +207,15 @@ func TestChatTurnsArePersistedOnTheirThread(t *testing.T) {
 	}
 
 	// A failed run stores its error, not a reply.
-	b.end(b.send(thread.ID, "FAIL"))
-	failed := b.messages(thread.ID)[0]
-	if failed.Status != chat.StatusFailed || !strings.Contains(failed.Error, "Bearer [redacted]") || strings.Contains(failed.Error, "abc.def-123") {
+	failedID := b.send(thread.ID, "FAIL")
+	b.end(failedID)
+	messages = b.messages(thread.ID)
+	if len(messages) != 6 || messages[1].Role != "user" || messages[1].RunID != failedID || messages[1].Seq != 5 || messages[1].Text != "FAIL" {
+		t.Fatalf("messages after failed turn = %+v", messages)
+	}
+	failed := messages[0]
+	if failed.Role != "assistant" || failed.RunID != failedID || failed.Seq != 6 ||
+		failed.Status != chat.StatusFailed || !strings.Contains(failed.Error, "Bearer [redacted]") || strings.Contains(failed.Error, "abc.def-123") {
 		t.Fatalf("failed reply = %+v", failed)
 	}
 

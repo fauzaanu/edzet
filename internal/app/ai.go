@@ -118,7 +118,10 @@ type AI struct {
 }
 
 // threadRun is a live chat run of a stored thread.
-type threadRun struct{ threadID, model, effort, origin string }
+type threadRun struct {
+	threadID, model, effort, origin string
+	started                         <-chan struct{}
+}
 
 // maxDeliveredResults is how many sub-agent results one turn carries.
 const maxDeliveredResults = 5
@@ -275,7 +278,9 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	a.mu.Lock()
 	id, err := a.runner.Start(run)
 	if err == nil {
-		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin}
+		started := make(chan struct{})
+		defer close(started)
+		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin, started: started}
 		a.active[thread.ID] = id
 		if origin == "" {
 			delete(a.stopped, thread.ID)
@@ -327,6 +332,9 @@ func (a *AI) threadRunEnded(ended ai.Terminal) {
 	if !ok {
 		return
 	}
+	// A fast provider can finish before startThreadTurn stores the user
+	// message or publishes the wake. Wait without holding the run map lock.
+	<-info.started
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.chats.setSession(ctx, info.threadID, ended.Run.Harness, ended.Run.SessionID); err != nil {
