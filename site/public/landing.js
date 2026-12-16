@@ -1,9 +1,53 @@
-const waves = document.querySelector('.tide svg')
-for (let i = 0; i < 44; i++) {
+const tide = document.querySelector('.tide')
+const waves = tide.querySelector('svg')
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const curves = Array.from({ length: 44 }, () => {
   const curve = document.createElementNS(waves.namespaceURI, 'path')
-  curve.setAttribute('d', `M0 ${70+i*7} C320 ${570-i*8} 435 ${180+i*9} 745 410 S1170 ${-180+i*14} 1440 ${235-i*4}`)
   waves.append(curve)
+  return curve
+})
+
+// Offset the swell across the ribbon and along each Bézier so crests travel
+// through the lines. The central join stays behind the text mask.
+function drawTide(seconds) {
+  curves.forEach((curve, i) => {
+    const phase = seconds * .72 - i * .065
+    const ripple = seconds * .47 + i * .048
+    const left = 70 + i * 7 + 55 * Math.sin(phase)
+    const rise = 570 - i * 8 + 118 * Math.sin(phase - 1.8)
+    const fall = 180 + i * 9 + 94 * Math.sin(ripple - 2.6)
+    const crest = -180 + i * 14 + 136 * Math.sin(ripple - 4.4)
+    const right = 235 - i * 4 + 62 * Math.sin(phase - 5.7)
+    curve.setAttribute('d', `M0 ${left} C320 ${rise} 435 ${fall} 745 410 S1170 ${crest} 1440 ${right}`)
+  })
 }
+
+let inView = false
+let frame
+let previous
+let elapsed = 0
+function rollTide(now) {
+  if (previous !== undefined) elapsed += Math.min(now - previous, 64)
+  previous = now
+  drawTide(elapsed / 1000)
+  frame = requestAnimationFrame(rollTide)
+}
+
+function syncTide() {
+  const running = inView && !document.hidden && !reducedMotion.matches
+  tide.classList.toggle('rolling', running)
+  cancelAnimationFrame(frame)
+  previous = undefined
+  if (running) frame = requestAnimationFrame(rollTide)
+}
+
+drawTide(0)
+new IntersectionObserver(([entry]) => {
+  inView = entry.isIntersecting
+  syncTide()
+}).observe(tide)
+document.addEventListener('visibilitychange', syncTide)
+reducedMotion.addEventListener('change', syncTide)
 
 // Reuse the platform list so the main download always points to a listed installer.
 const ua = navigator.userAgent
