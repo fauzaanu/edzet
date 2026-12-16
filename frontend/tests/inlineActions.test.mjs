@@ -182,6 +182,10 @@ test('margin marks stay out of print, follow the page direction and use no dots'
   assert.match(slip, /@media print \{\s*\.inline-slip \{ display: none; \}/)
   assert.match(editor, /\.writing-body\[dir='rtl'\] \.margin-mark \{ left: auto; right: -20px; \}/)
   assert.match(editor, /class="margin-mark"[^>]*tabindex="-1"/)
+  assert.match(editor, /\.margin-mark \{[^}]*opacity: 0;/)
+  assert.match(editor, /:hover > \.margin-mark:enabled,/)
+  assert.match(editor, /:focus-within > \.margin-mark:enabled \{ opacity: 1;/)
+  assert.doesNotMatch(editor, /\.margin-mark\.selected[^{}]*\{[^}]*opacity: 1;/, 'a previous selection must not leave a second pen visible')
   for (const source of [editor, slip]) {
     assert.doesNotMatch(source, /border-radius: 50%|class="[^"]*\bdot\b/, 'state is never a coloured dot')
   }

@@ -93,6 +93,9 @@
   let slipView = $state<ReturnType<typeof InlineSlip>>()
   // A slash typed again where the slip was just dismissed is an ordinary character.
   let literalSlash: { offset: number; body: string } | null = null
+  // A textarea matches :focus-visible even after a mouse click. Follow the last
+  // input method so a parked caret never leaves a second pen on the page.
+  let keyboardMarks = $state(false)
   // Where the margin mark sits while text is selected.
   let selectionTop = $state<number | null>(null)
   let pageSelection = $state.raw<{ block: number; start: number; end: number; top: number } | null>(null)
@@ -1956,6 +1959,7 @@
   }
 
   function pointerMoved(event: PointerEvent) {
+    keyboardMarks = false
     const { clientX: x, clientY: y } = event
     const target = event.target instanceof Element ? event.target : null
     const element = target?.closest<HTMLElement>('.writing-preview[data-block-start]') ?? null
@@ -2766,11 +2770,13 @@
   queuePosition()
   if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas) syncMergeSuggestAtCaret()
 }} onkeydown={event => {
+  keyboardMarks = true
   bubbleEscape(event)
   closeDiagnostic(event)
   if (shouldDismissHoverOnKeydown(event)) dismissHover()
 }}
   onpointerdown={event => {
+    keyboardMarks = false
     closeDiagnostic(event)
     if (!(event.target instanceof Element && event.target.closest('.plugin-hover-card'))) dismissHover()
   }} />
@@ -3038,7 +3044,7 @@
 
 {#snippet writingPage()}
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
-<div class="writing-body" class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
+<div class="writing-body" class:keyboard-marks={keyboardMarks} class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
   lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
   onpointermove={pointerMoved} onpointerleave={() => { pointerPos = null; scheduleHoverDismiss() }} aria-describedby={hintId}>
   {#if richPage}
@@ -3149,8 +3155,8 @@
   .writing-append:focus-visible { background: linear-gradient(var(--focus-ring), var(--focus-ring)) no-repeat left top / 2px 1.6em; }
   .writing-body[dir='rtl'] .writing-append:focus-visible { background-position: right top; }
 
-  /* Margin mark: one quiet handle per block. It moves beside a selection and
-     fills in. It sits in the margin, never on the text. */
+  /* Keep the transparent button in the gutter so moving directly onto it
+     reveals the same action as hovering the corresponding text. */
   .margin-mark {
     position: absolute;
     top: calc(2px + var(--mark-gap, 0em) + (var(--mark-line, 1lh) - 22px) / 2);
@@ -3168,7 +3174,7 @@
     color: var(--muted);
     font-size: inherit;
     line-height: inherit;
-    opacity: .29;
+    opacity: 0;
     cursor: pointer;
     transition: opacity 120ms var(--ease), top 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
   }
@@ -3179,12 +3185,13 @@
     .margin-mark { left: -18px; inline-size: 18px; }
     .writing-body[dir='rtl'] .margin-mark { left: auto; right: -18px; }
   }
-  :is(.writing-preview, .writing-input):is(:hover, :focus-within) > .margin-mark { opacity: 1; }
+  .writing-body:not(.keyboard-marks) :is(.writing-preview, .writing-input):hover > .margin-mark:enabled,
+  .writing-body.keyboard-marks :is(.writing-preview, .writing-input):focus-within > .margin-mark:enabled { opacity: 1; }
   .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); box-shadow: var(--ring); }
   .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) {
-    opacity: 1; background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);
+    background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);
   }
-  .margin-mark:disabled { opacity: .18; cursor: default; }
+  .margin-mark:disabled { pointer-events: none; }
   /* Rendered headings carry their own top margin and line size. */
   .writing-preview[data-block='h1'] { --mark-line: 2.4em; }
   .writing-preview[data-block='h2'] { --mark-gap: 2.32em; --mark-line: 1.885em; }

@@ -89,7 +89,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 ## Inline Action Slip (`InlineSlip.svelte`)
 
 - Offer inline Draft, Rewrite/Polish, Translate, Grammar/Spelling/Flow, Continue, Insert, HTML Design (while its plugin is enabled), and Image Generation through one surface, the compact action slip (`InlineSlip.svelte`).
-- Give every block a margin mark that moves beside a selection and fills in. Open the slip from the mark, `Cmd/Ctrl+K`, or `/` on an empty line, never mid-sentence or during IME composition.
+- Keep margin marks hidden at rest. Reveal only the hovered block’s mark, including when the pointer is in its gutter, or the keyboard-focused block’s mark. The mark moves beside a selection and fills in. Open the slip from the mark, `Cmd/Ctrl+K`, or `/` on an empty line, never mid-sentence or during IME composition.
 - Keep the slip in the page flow under its text, joined by a rule in the margin, so it never covers the selection.
 - Its ask line filters actions, takes a free instruction, and repeats the last action with Again. It dismisses itself after an accepted apply, and after a short beat when there are no changes.
 - Show live Thinking with Stop, then the diff in the page with each change kept or reverted on its own, or an editable preview. Errors keep the instruction and offer Retry or another AI.
