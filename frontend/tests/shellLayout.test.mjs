@@ -41,8 +41,12 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
 
 test('the project header can collapse its files without switching folders', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  assert.match(tree, /aria-expanded=\{!collapsed\} onclick=\{\(\) => \{ collapsed = !collapsed \}\}/)
-  assert.match(tree, /card.active && studio.project && !collapsed/)
+  assert.equal(tree.match(/class="ft-item card-title"/g).length, 1)
+  assert.doesNotMatch(tree, /other-projects|Other projects/)
+  assert.match(tree, /expanded = card.active && !collapsed/)
+  assert.match(tree, /aria-expanded=\{expanded\}/)
+  assert.match(tree, /if \(card.active\) collapsed = !collapsed\s+else switchTo\(card\)/)
+  assert.match(tree, /expanded && studio.project/)
 })
 
 test('chat opens by default beside the workspace on desktop widths', () => {
@@ -77,7 +81,7 @@ test('the Files view hides counts by default and restores only valid preferences
 
 test('optional file counts and More share one slot so the folder plus stays put', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project && !collapsed}'))
+  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
   assert.match(head, /class="card-slot">\s*\{#if card.missing \|\| view.counts\}/)
   assert.ok(head.lastIndexOf('</Popover>') > head.indexOf('card-slot'))
   assert.match(tree, /\.card-slot > \* \{ grid-area: 1 \/ 1; \}/)

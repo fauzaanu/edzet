@@ -161,9 +161,22 @@
       update(path, { last: Date.now() })
       managingFolders = collapsed = settled = false
       query = ''
-      treeRoot?.scrollTo(0, 0)
+      void tick().then(revealProject)
     })
   })
+
+  // A long file list may have collapsed above the newly opened project.
+  // Keep the scroll position unless the header or its first file is offscreen.
+  function revealProject() {
+    const card = treeRoot?.querySelector<HTMLElement>('.card.active')
+    if (!treeRoot || !card) return
+    const viewport = treeRoot.getBoundingClientRect()
+    const top = card.getBoundingClientRect().top
+    const first = card.querySelector('.file-card, .ft-empty') ?? card
+    const bottom = first.getBoundingClientRect().bottom
+    if (top < viewport.top) treeRoot.scrollTop -= viewport.top - top
+    else if (bottom > viewport.bottom) treeRoot.scrollTop += Math.min(top - viewport.top, bottom - viewport.bottom)
+  }
 
   function toggleSettled() {
     settled = !settled
@@ -907,8 +920,8 @@
 
 {#snippet cards()}
   <ul class="cards" aria-label={t('files')}>
-    {#each visible as card, index (card.path)}
-      {#if !settled && index === 1 && !collapsed}<li class="other-projects">Other projects</li>{/if}
+    {#each visible as card (card.path)}
+      {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const count = countOf(card)}
       <li class="card" class:active={card.active} class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
@@ -918,20 +931,18 @@
           cardMenu(event, card)
         }}>
         <div class="card-head">
-          {#if card.active}
-            <button class="card-title" type="button" title={card.path + ' · ' + countLabel(count)} aria-current="location"
-              aria-expanded={!collapsed} onclick={() => { collapsed = !collapsed }}>
-              {#if collapsed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
-              <bdi class="card-name" dir="auto">{name}</bdi>
-            </button>
-          {:else}
-            <button class="ft-item card-title" type="button" title={card.path} disabled={studio.switching || card.missing}
-              aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count)) + ' · ' + t('switchFolder')}
-              onclick={() => switchTo(card)}>
-              <FolderIcon size={16} strokeWidth={1.75} aria-hidden="true" />
-              <bdi class="card-name" dir="auto">{name}</bdi>
-            </button>
-          {/if}
+          <button class="ft-item card-title" type="button" title={card.path + ' · ' + countLabel(count)}
+            aria-current={card.active ? 'location' : undefined} aria-expanded={expanded}
+            aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count))}
+            disabled={card.missing} aria-disabled={studio.switching || card.missing}
+            onclick={() => {
+              if (studio.switching) return
+              if (card.active) collapsed = !collapsed
+              else switchTo(card)
+            }}>
+            {#if expanded}<ChevronDown size={16} aria-hidden="true" />{:else}<ChevronRight size={16} aria-hidden="true" />{/if}
+            <bdi class="card-name" dir="auto">{name}</bdi>
+          </button>
           {#if focus[card.path]?.pinned}
             <button class="ft-action" type="button" aria-label={'Unpin ' + name} title="Unpin project"
               onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
@@ -941,7 +952,7 @@
           <!-- The optional count and More actions share a slot so + never moves. -->
           <span class="card-slot">
             {#if card.missing || view.counts}
-              <span class="card-count" aria-hidden={!card.active}>{card.missing ? t('folderMissing') : count}</span>
+              <span class="card-count" aria-hidden="true">{card.missing ? t('folderMissing') : count}</span>
             {/if}
             <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
           </span>
@@ -1005,10 +1016,10 @@
             {/snippet}
           </Popover>
         </div>
-        {#if card.active && studio.project && !collapsed}
+        {#if expanded && studio.project}
           <div class="card-body">
             {@render tree()}
-            {#if !studio.documents.length}<p class="ft-empty">No documents yet</p>{/if}
+            {#if !studio.documents.length}<p class="ft-empty">No files yet</p>{/if}
           </div>
         {/if}
       </li>
@@ -1294,14 +1305,22 @@
     border-radius: 14px;
     margin-block-end: 6px;
   }
+  .card.active {
+    --project-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--chrome));
+    border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  }
   .card-head {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: var(--project-bg);
     border-radius: 13px;
     display: flex;
     align-items: center;
     min-block-size: var(--folder-height);
     padding-inline-end: 4px;
   }
-  .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: var(--hover); }
+  .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: color-mix(in srgb, var(--ink) 6%, var(--project-bg)); }
   .card-head .card-title {
     background: transparent; color: var(--ink); border-radius: inherit;
     flex: 1;
@@ -1312,11 +1331,11 @@
     gap: 8px;
     min-block-size: var(--folder-height);
     padding: 0 0 0 8px;
-    font-size: var(--fs-13);
+    font-size: 14px;
     font-weight: 500;
   }
   button.card-title:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
-  .card-title :global(svg) { color: var(--muted); }
+  .card-title :global(svg) { flex: none; color: var(--muted); }
 
   .card.active .card-title :global(svg) { color: var(--accent); }
   .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1331,8 +1350,7 @@
   .card-actions { display: flex; }
   .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
   @media (hover: hover) {
-    .card-head:not(:hover, :focus-within) .card-actions,
-    .card:not(.active) .card-head:not(:hover, :focus-within) :global(.card-new) { opacity: 0; }
+    .card-head:not(:hover, :focus-within) .card-actions { opacity: 0; }
     .card-head:is(:hover, :focus-within) .card-count { visibility: hidden; }
   }
   @media (hover: none) {
@@ -1430,15 +1448,14 @@
   .pin-label, .project-age, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
-  .other-projects { margin: 12px 8px 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: var(--fs-12); color: var(--muted); }
-  .card.active .card-head { position: sticky; inset-block-start: 0; z-index: 1; background: var(--project-bg); }
-  .card.active .card-title { font-size: 14px; font-weight: 600; }
+  .card.active .card-title { font-weight: 600; }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .pin-rule { margin: 7px 10px; border-block-start: 1px solid var(--line); }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
   .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
   .ft-row:is(.file-card, .result) { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
+  .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
   .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
   .ft-row.current, .ft-row.current:hover { --row-bg: var(--selection); }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }

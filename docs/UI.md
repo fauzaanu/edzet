@@ -48,10 +48,10 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 ## Projects sidebar (files and quota footer)
 
-- Show the current project first, then pinned projects and those used within seven days. Settled holds older and manually settled folders. Opening a settled project restores it. Only the current project expands. Keep pinned files and live work above the remaining file cards without duplicates. Show file type and edit age or live working time on the second line, and keep names `dir="auto"`.
+- Show the current project, pins and projects used within seven days in one list. Keep pins first, preserve the order projects were added within each set and expand the selected card in place. Settled holds older and manually settled folders. Opening a settled project restores it. Keep pinned files and live work above the remaining file cards without duplicates. Show file type and edit age or live working time on the second line, and keep names `dir="auto"`.
 - Keep files in a flat list inside rounded project cards. Show each file’s subfolder as a badge. Manage folders in the active project menu lists empty folders and folder actions.
 - Files view beside Search files can limit the list to pinned, current and working files. It also controls compact rows, file counts (off by default) and file type labels. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
-- Switching folders saves unsaved edits and keeps chat turns alive. Each folder has a `+` to create or import in that folder (switching to it first). Keep it visible on the active folder and reveal it on hover or focus elsewhere. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
+- Switching folders saves unsaved edits and keeps chat turns alive. Each folder has a `+` to create or import in that folder (switching to it first). Keep it aligned and visible on every project header. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
 - Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
 
 ## Browser controls
