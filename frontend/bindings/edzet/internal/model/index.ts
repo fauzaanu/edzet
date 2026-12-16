@@ -43,6 +43,7 @@ export type {
     MediaItem,
     OpenFolder,
     Project,
+    ProjectCounts,
     RestoreRequest,
     Revision,
     RevisionDiff,

@@ -266,6 +266,10 @@ func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
 	return readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
 }
 
+func (w *Workspace) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {
+	return w.store.ProjectCounts(ctx, ids)
+}
+
 // ListFolderCards returns the sidebar's opened folders in the order they were
 // added. Only the active card is the open vault; the others report their
 // document count from a directory listing and stay closed.

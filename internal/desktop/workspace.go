@@ -135,6 +135,14 @@ func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, err
 	return s.workspace.ListRecentFolders(ctx)
 }
 
+// ProjectCounts loads all visible sidebar summaries in one call.
+func (s *WorkspaceService) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ProjectCounts(ctx, ids)
+}
+
 // ListFolderCards lists the sidebar's opened folders in order, marking the active one.
 func (s *WorkspaceService) ListFolderCards(ctx context.Context) ([]model.FolderCard, error) {
 	if err := s.check(ctx); err != nil {

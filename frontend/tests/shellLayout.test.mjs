@@ -1,6 +1,5 @@
 // Headless checks for the desktop shell: full-height sidebars with the top bar
-// over the centre column only, chat open by default, optional file counts
-// that never shift the + button, and the tabbed Sheets and Slides toolbars.
+// over the centre column only, chat open by default, project summaries, and the tabbed Sheets and Slides toolbars.
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -60,16 +59,16 @@ test('chat opens by default beside the workspace on desktop widths', () => {
   for (const width of [720, 900]) assert.equal(shouldOverlayChat(width, 244), true, `${width} keeps chat closed`)
 })
 
-test('the Files view hides counts by default and restores only valid preferences', () => {
-  const defaults = { focus: false, compact: false, counts: false, types: true }
+test('the Files view shows project counts by default and restores only valid preferences', () => {
+  const defaults = { focus: false, compact: false, summary: true, types: true }
   const data = new Map()
   globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }
   try {
     assert.deepEqual(loadFileView(), defaults)
-    const changed = { focus: true, compact: true, counts: true, types: false }
+    const changed = { focus: true, compact: true, summary: false, types: false }
     saveFileView(changed)
     assert.deepEqual(loadFileView(), changed)
-    data.set('edzet.files-view', '{"compact":true,"counts":"false","types":42}')
+    data.set('edzet.files-view', '{"compact":true,"summary":"false","types":42}')
     assert.deepEqual(loadFileView(), { ...defaults, compact: true })
     data.set('edzet.files-view', '{')
     assert.deepEqual(loadFileView(), defaults)
@@ -81,13 +80,12 @@ test('the Files view hides counts by default and restores only valid preferences
   }
 })
 
-test('optional file counts and More share one slot so the folder plus stays put', () => {
+test('only expanded projects show a labeled New file menu, with missing folders always marked', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
-  assert.match(head, /class="card-slot">\s*\{#if card.missing \|\| view.counts\}/)
-  assert.ok(head.lastIndexOf('</Popover>') > head.indexOf('card-slot'))
-  assert.match(tree, /\.card-slot > \* \{ grid-area: 1 \/ 1; \}/)
-  assert.match(tree, /\.card-head:is\(:hover, :focus-within\) \.card-count \{ visibility: hidden; \}/)
+  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('<div class="card-body">'))
+  assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if view.summary/)
+  assert.match(head, /\{#if expanded && studio.project\}\s*<Popover label=\{'New file in '/)
+  assert.doesNotMatch(head, /<Plus /)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {

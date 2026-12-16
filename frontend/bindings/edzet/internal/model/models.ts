@@ -463,6 +463,17 @@ export interface Project {
     "defaultStyleId": string | null;
 }
 
+/**
+ * ProjectCounts summarizes sidebar files and top-level chats without loading their contents.
+ */
+export interface ProjectCounts {
+    "documents": number;
+    "presentations": number;
+    "spreadsheets": number;
+    "browsers": number;
+    "chats": number;
+}
+
 export interface RestoreRequest {
     "id": string;
     "version": number;

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
 	"edzet/internal/model"
 )
@@ -25,6 +26,48 @@ func (s *Store) GetProject(ctx context.Context, id string) (model.Project, error
 
 func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 	return list(ctx, s.reader(), scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
+}
+
+// ProjectCounts uses the same visibility rules as the file tree and chat history.
+// Count chats separately so a project with N files and M chats never produces N*M rows.
+func (s *Store) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {
+	result := make(map[string]model.ProjectCounts, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.reader().QueryContext(ctx, visibleDocuments+`
+        , requested AS (SELECT value AS id FROM json_each(?)),
+        files AS (
+            SELECT project_id,
+                COUNT(*) FILTER (WHERE kind NOT IN ('presentation', 'spreadsheet', 'browser')) AS docs,
+                COUNT(*) FILTER (WHERE kind = 'presentation') AS slides,
+                COUNT(*) FILTER (WHERE kind = 'spreadsheet') AS sheets,
+                COUNT(*) FILTER (WHERE kind = 'browser') AS browsers
+            FROM visible_documents WHERE project_id IN (SELECT id FROM requested)
+            GROUP BY project_id
+        )
+        SELECT p.id, COALESCE(f.docs, 0), COALESCE(f.slides, 0), COALESCE(f.sheets, 0), COALESCE(f.browsers, 0),
+            (SELECT COUNT(*) FROM chat_threads t WHERE t.project_id = p.id
+                AND t.relation = 'chat' AND t.archived_at IS NULL)
+        FROM projects p LEFT JOIN files f ON f.project_id = p.id
+        WHERE p.deleted_at IS NULL AND p.id IN (SELECT id FROM requested)`, string(data))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var count model.ProjectCounts
+		if err := rows.Scan(&id, &count.Documents, &count.Presentations, &count.Spreadsheets, &count.Browsers, &count.Chats); err != nil {
+			return nil, err
+		}
+		result[id] = count
+	}
+	return result, rows.Err()
 }
 
 func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Project, error) {

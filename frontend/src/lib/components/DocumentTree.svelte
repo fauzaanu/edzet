@@ -58,7 +58,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
@@ -67,15 +67,16 @@
   import { projects, projectFiles, elapsed, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
-  import { isBrowserKind, kindBadge, kindName, newItemLabels } from '../modeOpen'
+  import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
   import { createFromStarter } from '../api/presentations'
   import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
-  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard } from '../api/workspace'
+  import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
+  import { onChatChanged } from '../api/chat'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -145,9 +146,35 @@
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
+  const summaryTypes = [
+    ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
+    ['spreadsheets', Sheet, 'spreadsheet'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
+  ] as const
+  const liveCounts = $derived(liveFileCounts(studio.documents))
+  let counts = $state.raw<Record<string, ProjectCounts | undefined>>({})
+  let chatRevision = $state(0)
+  const summaryIds = $derived((settled ? groups.settled : groups.active)
+    .flatMap(card => card.projectId && !card.missing ? [card.projectId] : []).join(','))
+
+  $effect(() => {
+    if (!view.summary || !summaryIds) return
+    // Fetch one section per refresh, even when it contains many projects.
+    // Stable project IDs keep the elapsed-time clock from causing extra reads.
+    void studio.cards
+    void chatRevision
+    const request = workspace.ProjectCounts(summaryIds.split(','))
+    let current = true
+    void request.then(rows => { if (current) counts = rows ?? {} })
+      .catch(() => { if (current) counts = {} })
+    return () => { current = false }
+  })
+
   onMount(() => {
+    const stop = onChatChanged(event => {
+      if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
+    })
     const timer = setInterval(() => { now = Date.now() }, 30000)
-    return () => clearInterval(timer)
+    return () => { stop(); clearInterval(timer) }
   })
 
   function update(project: string, patch: Partial<typeof focus[string]>) {
@@ -240,7 +267,7 @@
     action = next
   }
 
-  // Context menus and the per-folder plus offer the current mode's item; the card plus names every kind.
+  // Folder menus offer the current mode's item. New file offers every kind.
   // A plugin tab holds no files, so under one the sidebar still offers the core mode beneath it.
   const newLabel = $derived(newItemLabels[workspaceMode.core])
   const modeItem = $derived<ItemType>(workspaceMode.core === 'presentations' ? 'presentation'
@@ -722,15 +749,9 @@
     void studio.openFolder(card.path)
   }
 
-  /** Runs a create action in a card's folder, switching to that folder first (which saves unsaved edits). */
+  /** Ignore a stale menu selection during a project switch. */
   async function inCard(card: FolderCard, action: () => unknown) {
-    if (!card.active) {
-      if (studio.switching || card.missing) return
-      query = ''
-      await studio.openFolder(card.path)
-      if (!studio.cards.find(item => item.path === card.path)?.active) return
-    }
-    collapsed = false
+    if (studio.switching || card.missing || card.path !== path) return
     await action()
   }
 
@@ -926,6 +947,13 @@
       {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const count = countOf(card)}
+      {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
+      {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
+        const value = summary[key]
+        return value ? [{ key, Icon, value, title: value + ' ' + label + (value === 1 ? '' : 's') }] : []
+      })}
+      {@const description = card.missing ? t('folderMissing') : view.summary && details.length
+        ? details.map(item => item.title).join(', ') : countLabel(count)}
       <li class="card" class:active={card.active} class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
         oncontextmenu={event => {
           if (event.target instanceof Element && event.target.closest('.ft-row')) return
@@ -933,90 +961,96 @@
           cardMenu(event, card)
         }}>
         <div class="card-head">
-          <button class="ft-item card-title" type="button" title={card.path + ' · ' + countLabel(count)}
+          <button class="ft-item card-title" type="button" title={card.path + ' · ' + description}
             aria-current={card.active ? 'location' : undefined} aria-expanded={expanded}
-            aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count))}
+            aria-label={name + ' · ' + description}
             disabled={card.missing} aria-disabled={studio.switching || card.missing}
             onclick={() => {
               if (studio.switching) return
               if (card.active) collapsed = !collapsed
               else switchTo(card)
             }}>
-            {#if expanded}<ChevronDown size={16} aria-hidden="true" />{:else}<ChevronRight size={16} aria-hidden="true" />{/if}
             <bdi class="card-name" dir="auto">{name}</bdi>
-          </button>
-          {#if focus[card.path]?.pinned}
-            <button class="ft-action" type="button" aria-label={'Unpin ' + name} title="Unpin project"
-              onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
-          {:else if !card.active && focus[card.path]?.last}
-            <small class="project-age">{elapsed(now, focus[card.path].last)}</small>
-          {/if}
-          <!-- The optional count and More actions share a slot so + never moves. -->
-          <span class="card-slot">
-            {#if card.missing || view.counts}
-              <span class="card-count" aria-hidden="true">{card.missing ? t('folderMissing') : count}</span>
+            {#if card.missing}
+              <span class="project-summary">{t('folderMissing')}</span>
+            {:else if view.summary && details.length}
+              <span class="project-summary" aria-hidden="true">
+                {#each details as { key, Icon, value, title } (key)}
+                  <span {title}><Icon size={13} strokeWidth={1.75} />{value}</span>
+                {/each}
+              </span>
             {/if}
-            <span class="card-actions">{@render moreButton(name, event => cardMenu(event, card))}</span>
-          </span>
-          <Popover label={'New in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost icon card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
-            disabled={studio.switching || card.missing || busy}
-            onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-            {#snippet trigger()}<Plus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
-            {#snippet children(close)}
-              {#if starterCardId === card.path}
-                <StarterDeckPopover
-                  onback={() => { starterCardId = null }}
-                  onselect={(starter: DeckStarterChoice) => {
-                    starterCardId = null
-                    close()
-                    void inCard(card, () => createStarterDeck(starter))
-                  }}
-                />
-              {:else}
-                <div class="ft-menu">
-                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
-                    <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
-                  </button>
-                  <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
-                  {#each subtypes as subtype (subtype.spec.id)}
-                    {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
-                    <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
-                      onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
-                      <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
-                    </button>
-                  {/each}
-                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
-                    <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
-                  </button>
-                  <button class="ft-menu-row subtype" type="button" title="Choose a starter deck for the new presentation"
-                    onclick={() => { starterCardId = card.path }}>
-                    <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
-                  </button>
-                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
-                    <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
-                  </button>
-                  {#if browserFeature.enabled}
-                    <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
-                      <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
-                    </button>
+          </button>
+          <div class="card-actions">
+            {#if focus[card.path]?.pinned}
+              <button class="ft-action" type="button" aria-label={'Unpin ' + name} title="Unpin project"
+                onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
+            {:else if !card.active && focus[card.path]?.last}
+              <small class="project-age">{elapsed(now, focus[card.path].last)}</small>
+            {/if}
+            {#if expanded && studio.project}
+              <Popover label={'New file in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+                disabled={studio.switching || card.missing || busy}
+                onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
+                {#snippet trigger()}<span>New<span class="file-word">{' file'}</span></span>{/snippet}
+                {#snippet children(close)}
+                  {#if starterCardId === card.path}
+                    <StarterDeckPopover
+                      onback={() => { starterCardId = null }}
+                      onselect={(starter: DeckStarterChoice) => {
+                        starterCardId = null
+                        close()
+                        void inCard(card, () => createStarterDeck(starter))
+                      }}
+                    />
+                  {:else}
+                    <div class="ft-menu">
+                      <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
+                        <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                      </button>
+                      <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
+                      {#each subtypes as subtype (subtype.spec.id)}
+                        {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
+                        <button class="ft-menu-row subtype" type="button" title={'New document: ' + subtype.spec.label}
+                          onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
+                          <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
+                        </button>
+                      {/each}
+                      <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
+                        <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
+                      </button>
+                      <button class="ft-menu-row subtype" type="button" title="Choose a starter deck for the new presentation"
+                        onclick={() => { starterCardId = card.path }}>
+                        <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
+                      </button>
+                      <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
+                        <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
+                      </button>
+                      {#if browserFeature.enabled}
+                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
+                          <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
+                        </button>
+                      {/if}
+                      <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
+                        <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
+                      </button>
+                      <hr />
+                      <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
+                        <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
+                      </button>
+                      {#each plugins.importers as importer (importer.key)}
+                        <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
+                          onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
+                          <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
+                        </button>
+                      {/each}
+                    </div>
                   {/if}
-                  <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
-                    <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
-                  </button>
-                  <hr />
-                  <button class="ft-menu-row" type="button" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
-                    <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
-                  </button>
-                  {#each plugins.importers as importer (importer.key)}
-                    <button class="ft-menu-row" type="button" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
-                      onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
-                      <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            {/snippet}
-          </Popover>
+                {/snippet}
+              </Popover>
+            {/if}
+            {@render moreButton(name, event => cardMenu(event, card))}
+          </div>
         </div>
         {#if expanded && studio.project}
           <div class="card-body">
@@ -1191,7 +1225,7 @@
     min-block-size: 0;
   }
 
-  /* One compact search row; Add folder lives in the dock header and New on each folder card. */
+  /* Add folder lives in the dock header. New file belongs to the expanded project. */
   .ft-header { flex: none; padding: 9px 8px 6px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
@@ -1199,15 +1233,15 @@
   .ft-toolbar .ft-menu-row { justify-content: space-between; }
   .ft-toolbar .ft-menu-row :global(svg) { color: var(--accent); }
   .card-head :global(.card-new) {
-    flex: none;
-    inline-size: 24px;
-    min-block-size: 24px;
-    border-radius: var(--r-chip);
-    color: var(--muted);
+    min-block-size: 23px;
+    padding: 0 7px;
+    border-radius: 8px;
+    background: light-dark(var(--paper), var(--hover));
+    color: var(--ink);
+    font-size: var(--fs-12);
   }
   .card-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) {
-    background: var(--accent-tint);
-    color: var(--accent);
+    background: var(--pressed);
   }
   .ft-search {
     flex: 1;
@@ -1308,8 +1342,8 @@
     margin-block-end: 6px;
   }
   .card.active {
-    --project-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--chrome));
-    border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+    --project-bg: color-mix(in srgb, var(--ink) 7%, var(--chrome));
+    border-color: color-mix(in srgb, var(--ink) 20%, transparent);
   }
   .card-head {
     position: sticky;
@@ -1317,46 +1351,55 @@
     z-index: 1;
     background: var(--project-bg);
     border-radius: 13px;
-    display: flex;
-    align-items: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     min-block-size: var(--folder-height);
-    padding-inline-end: 4px;
   }
-  .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: color-mix(in srgb, var(--ink) 6%, var(--project-bg)); }
+  .card-head:hover, .card.menu-open .card-head { background: color-mix(in srgb, var(--ink) 4%, var(--project-bg)); }
   .card-head .card-title {
-    background: transparent; color: var(--ink); border-radius: inherit;
-    flex: 1;
-    min-inline-size: 0;
-    display: flex;
-    align-items: center;
-    justify-content: start;
-    gap: 8px;
+    background: transparent;
+    color: var(--ink);
+    border-radius: inherit;
+    grid-area: 1 / 1 / 2 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    align-content: start;
     min-block-size: var(--folder-height);
-    padding: 0 0 0 8px;
+    gap: 0;
+    padding: 0 0 0 12px;
     font-size: 14px;
     font-weight: 500;
   }
-  button.card-title:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
-  .card-title :global(svg) { flex: none; color: var(--muted); }
-
-  .card.active .card-title :global(svg) { color: var(--accent); }
-  .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-slot { display: grid; place-items: center; min-inline-size: 24px; }
-  .card-slot > * { grid-area: 1 / 1; }
-  .card-count {
+  button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--muted); }
+  .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--folder-height); }
+  .card-actions {
+    grid-area: 1 / 2;
+    position: relative;
+    display: flex;
+    align-items: center;
+    align-self: start;
+    min-block-size: var(--folder-height);
+    padding-inline: 3px 5px;
+  }
+  .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
+  .project-summary {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 12px;
+    padding: 0 8px 8px 0;
     color: var(--muted);
     font-size: var(--fs-12);
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
-    padding-inline: 3px;
   }
-  .card-actions { display: flex; }
-  .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
-  @media (hover: hover) {
-    .card-head:not(:hover, :focus-within) .card-actions { opacity: 0; }
-    .card-head:is(:hover, :focus-within) .card-count { visibility: hidden; }
-  }
-  @media (hover: none) {
-    .card-slot { display: flex; }
+  .project-summary > span { display: inline-flex; align-items: center; gap: 4px; }
+  .compact .project-summary { padding-block-end: 5px; }
+  @container (max-width: 235px) {
+    .file-word { display: none; }
+    .project-summary { column-gap: 8px; }
+    .project-summary > span { gap: 3px; }
   }
   .card-body { padding: 0 5px 5px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
@@ -1375,8 +1418,8 @@
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
   .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-  .ft-row.current { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
-  .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+  .ft-row.current:not(.live) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 32%, transparent); }
+  .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
   .ft-item {
     flex: 1;
     min-inline-size: 0;
@@ -1410,13 +1453,13 @@
     letter-spacing: .04em;
     text-transform: uppercase;
   }
-  .current .kind-badge { color: var(--accent); }
+  .current .kind-badge { color: var(--ink); }
   .result .kind-badge { align-self: start; }
   @media print { .kind-badge { display: none; } }
   .folder-tools { display: flex; align-items: center; justify-content: space-between; padding-inline: 10px 3px; color: var(--muted); font-size: var(--fs-12); }
   .ft-row.folder:is(:hover, :focus-within, .menu-open) .ft-item { padding-inline-end: 48px; }
   .ft-row.folder .ft-item { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
-  .current .ft-item { font-weight: 500; }
+  .current .ft-item { font-weight: 600; }
 
   /* Hover actions fade in over the label end, on the row's own tint. */
   .ft-actions { display: flex; align-items: center; gap: 0; padding-inline-end: 3px; }
@@ -1446,7 +1489,7 @@
 
   }
 
-  .project-age { margin-inline-start: 7px; }
+  .project-age { margin-inline-end: 3px; }
   .pin-label, .project-age, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
@@ -1459,7 +1502,7 @@
   .ft-row:is(.file-card, .result) { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
   .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
   .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
-  .ft-row.current, .ft-row.current:hover { --row-bg: var(--selection); }
+  .ft-row.current, .ft-row.current:hover { --row-bg: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
   .file-card .ft-item { min-block-size: 0; padding: 0; }
   /* Stretch the title's hit target over the complete card. The retry and menu

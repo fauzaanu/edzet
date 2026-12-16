@@ -28,6 +28,15 @@ type Workspace struct {
 	SchemaVersion int  `json:"schemaVersion"`
 }
 
+// ProjectCounts summarizes sidebar files and top-level chats without loading their contents.
+type ProjectCounts struct {
+	Documents     int `json:"documents"`
+	Presentations int `json:"presentations"`
+	Spreadsheets  int `json:"spreadsheets"`
+	Browsers      int `json:"browsers"`
+	Chats         int `json:"chats"`
+}
+
 // FolderCard is one opened vault folder in the sidebar's ordered card list.
 // Only the active card is the open vault; the others are remembered paths.
 type FolderCard struct {

@@ -127,9 +127,9 @@ test('file cards show full types and search results use short badges', () => {
   assert.doesNotMatch(rule, /border-radius: 50%|background: var\(--(success|danger|warning)/, 'a text badge, never a coloured dot')
 })
 
-test('the folder card plus offers every kind and creates exactly what it names', () => {
+test('the New file menu offers every kind and creates exactly what it names', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const menu = tree.slice(tree.indexOf('triggerClass="ghost icon card-new"'), tree.indexOf('{#each plugins.importers as importer'))
+  const menu = tree.slice(tree.indexOf('triggerClass="ghost card-new"'), tree.indexOf('{#each plugins.importers as importer'))
   const rows = [...menu.matchAll(/onclick=\{\(\) => \{ close\(\); void inCard\(card, ([^}]*)\) \}\}>\s*<\w+[^>]*\/><span>([^<]+)<\/span>/g)].map(match => [match[2], match[1]])
   assert.deepEqual(rows, [
     ['Document', "() => createInTree('document')"],
@@ -261,4 +261,14 @@ test('slides, documents and cells share typographic defaults', () => {
   assert.match(css, /\.markdown-content :is\(h1, h2, h3, h4, h5, h6\):is\(:dir\(rtl\), :lang\(dv\)\) \{ letter-spacing: 0; line-height: 1\.5; \}/)
   assert.match(css, /\.writing-body :is\(\.writing-input, \.markdown-content\):is\(:dir\(rtl\), :lang\(dv\)\) \{ letter-spacing: 0; \}/)
   assert.match(grid, /\.cell \{[^}]*line-height: 1\.35;\s*font-variant-numeric: tabular-nums;/)
+})
+
+test('project summaries prefer live file kinds and fall back to totals after external changes', async () => {
+  const { liveFileCounts, projectSummary } = await import('../src/lib/modeOpen.ts')
+  const live = liveFileCounts(['note', 'custom', 'browser', 'presentation', 'spreadsheet'].map(kind => ({ kind })))
+  const cached = { documents: 6, presentations: 0, spreadsheets: 0, browsers: 0, chats: 2 }
+  assert.deepEqual(projectSummary(5, cached, live), { documents: 2, presentations: 1, spreadsheets: 1, browsers: 1, chats: 2 })
+  assert.deepEqual(projectSummary(6, cached), cached)
+  assert.deepEqual(projectSummary(3, cached), { files: 3, chats: 2 })
+  assert.deepEqual(projectSummary(0), { files: 0, chats: undefined })
 })

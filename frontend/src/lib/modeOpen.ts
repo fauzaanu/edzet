@@ -1,3 +1,5 @@
+import type { ProjectCounts } from './api/workspace'
+
 /**
  * Which item a workspace mode opens, and how an item's kind is named. Pure, so
  * the shell, the Files sidebar and the tests share one rule.
@@ -145,4 +147,21 @@ export function rememberOpened(vault: string, mode: WorkspaceMode, id: string, s
   const keys = Object.keys(saved)
   for (const key of keys.slice(0, Math.max(0, keys.length - maxVaults))) delete saved[key]
   try { storage?.setItem(storageKey, JSON.stringify(saved)) } catch { /* Kept for this session only. */ }
+}
+
+type Summary = Partial<ProjectCounts> & { files?: number }
+
+/** The open tree has live kinds, even while the index is refreshing. */
+export function liveFileCounts(items: readonly { kind?: string }[]) {
+  const result = { documents: 0, presentations: 0, spreadsheets: 0, browsers: 0 }
+  const types = { doc: 'documents', ppt: 'presentations', sheet: 'spreadsheets', web: 'browsers' } as const
+  for (const item of items) result[types[kindBadge(item.kind)]]++
+  return result
+}
+
+/** A closed folder may have changed on disk since it was last indexed. */
+export function projectSummary(total: number, indexed?: ProjectCounts, live?: ReturnType<typeof liveFileCounts>): Summary {
+  if (live) return { ...live, chats: indexed?.chats }
+  if (indexed && indexed.documents + indexed.presentations + indexed.spreadsheets + indexed.browsers === total) return indexed
+  return { files: total, chats: indexed?.chats }
 }

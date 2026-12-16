@@ -102,6 +102,13 @@ export function PickMedia(kind: string): $CancellablePromise<string> {
     return $Call.ByID(4270583081, kind);
 }
 
+/**
+ * ProjectCounts loads all visible sidebar summaries in one call.
+ */
+export function ProjectCounts(ids: string[] | null): $CancellablePromise<{ [_ in string]?: model$0.ProjectCounts } | null> {
+    return $Call.ByID(577128503, ids);
+}
+
 export function RefreshVault(): $CancellablePromise<model$0.WorkspaceChangedEvent> {
     return $Call.ByID(979687527);
 }
