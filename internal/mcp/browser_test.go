@@ -109,6 +109,11 @@ func (b *mcpStubBrowserBackend) ClearBrowsingData(context.Context) error        
 
 func setupBrowserMCPTest(t *testing.T, backend browser.Backend) (*Loopback, *plugins.Manager, *browser.Manager) {
 	t.Helper()
+	return setupBrowserMCPWithEvents(t, backend, nil)
+}
+
+func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed func(browser.ChangedEvent)) (*Loopback, *plugins.Manager, *browser.Manager) {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
@@ -131,6 +136,7 @@ func setupBrowserMCPTest(t *testing.T, backend browser.Backend) (*Loopback, *plu
 	mgr, err := browser.NewManager(browser.ManagerOptions{
 		AppDataDir: dir,
 		Backend:    backend,
+		OnChanged:  changed,
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:   "darwin",
 			GOARCH: "arm64",
@@ -859,7 +865,23 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 }
 
 func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
-	loop, pm, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	pages := make(chan browser.ChangedEvent, 8)
+	loop, pm, mgr := setupBrowserMCPWithEvents(t, newMCPStubBrowserBackend(), func(ev browser.ChangedEvent) {
+		if ev.AgentProjectID != "" {
+			pages <- ev
+		}
+	})
+	expectPage := func(id string) {
+		t.Helper()
+		select {
+		case ev := <-pages:
+			if ev.AgentProjectID != "project" || ev.TabID != id {
+				t.Fatalf("wrong foreground page: %+v", ev)
+			}
+		default:
+			t.Fatal("missing foreground page")
+		}
+	}
 	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual, ProjectID: "project"})
 	session := func(readOnly bool) *sdk.ClientSession {
 		access, revoke := loop.Grant(ctx, readOnly, nil, nil)
@@ -883,11 +905,19 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.org"}`), &tab); err != nil || tab.ID == "" {
 		t.Fatalf("direct browser open: tab=%+v err=%v", tab, err)
 	}
+	expectPage(tab.ID)
+	successful(t, writable, "browser_status", "{}")
 	var other browser.TabState
 	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.com","background":true}`), &other); err != nil || other.ID == "" || mgr.ActiveTabID() != tab.ID {
 		t.Fatalf("background open: tab=%+v err=%v", other, err)
 	}
+	if len(pages) != 0 {
+		t.Fatal("background open or status requested foreground")
+	}
 	successful(t, writable, "browser_evaluate", `{"tabId":"`+other.ID+`","expression":"document.title"}`)
+	expectPage(other.ID)
+	successful(t, writable, "browser_evaluate", `{"expression":"document.title"}`)
+	expectPage(other.ID)
 	if mgr.ActiveTabID() != other.ID {
 		t.Fatal("browser did not follow evaluation")
 	}

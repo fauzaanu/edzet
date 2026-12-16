@@ -179,6 +179,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	var emitted []string
 	var lastSettingsEvent BrowserSettings
 	var lastTabEvent BrowserTab
+	var lastList BrowserTabList
 	var svc *BrowserService
 	mgr, err := browser.NewManager(browser.ManagerOptions{
 		AppDataDir: dir,
@@ -191,6 +192,8 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 			EmitBrowserChangedEvents(svc, ev, func(name string, payload any) {
 				emitted = append(emitted, name)
 				switch p := payload.(type) {
+				case BrowserTabList:
+					lastList = p
 				case BrowserSettings:
 					lastSettingsEvent = p
 				case BrowserTab:
@@ -260,6 +263,13 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	tabList, err := svc.ListTabs(ctx)
 	if err != nil || len(tabList.Tabs) != 1 || tabList.ActiveTabID == nil || *tabList.ActiveTabID != tab.ID {
 		t.Fatalf("ListTabs: %+v, %v", tabList, err)
+	}
+
+	if lastList.AgentProjectID != "" {
+		t.Fatal("manual open should not request foreground")
+	}
+	if err := mgr.SelectAgentTab(browser.WithAgentProject(ctx, "proj"), tab.ID); err == nil || lastList.AgentProjectID != "" {
+		t.Fatal("disabled AI access should not request foreground")
 	}
 
 	// Ad blocker methods.
@@ -333,6 +343,13 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	if _, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{AIAccessEnabled: &aiOn}); err != nil {
 		t.Fatalf("enable AI: %v", err)
 	}
+	if err := mgr.SelectAgentTab(browser.WithAgentProject(ctx, "proj"), tab.ID); err != nil {
+		t.Fatal(err)
+	}
+	if lastList.AgentProjectID != "proj" || lastList.ActiveTabID == nil || *lastList.ActiveTabID != tab.ID {
+		t.Fatalf("missing workspace request: %+v", lastList)
+	}
+
 	bgActivate := false
 	bgTab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.org", Activate: &bgActivate})
 	if err != nil || bgTab.Active || bgTab.ParentTabID != tab.ID {

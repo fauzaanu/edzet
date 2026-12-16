@@ -362,12 +362,13 @@ type DownloadResult struct {
 // plugin, download, or settings state changes. It never carries page content,
 // cookies, or tokens.
 type ChangedEvent struct {
-	Operation     string      `json:"operation"`
-	TabID         string      `json:"tabId,omitempty"`
-	Epoch         uint64      `json:"epoch,omitempty"`
-	EngineState   EngineState `json:"engineState,omitempty"`
-	PluginEnabled *bool       `json:"pluginEnabled,omitempty"`
-	Filename      string      `json:"filename,omitempty"`
-	VaultPath     string      `json:"vaultPath,omitempty"`
-	SizeBytes     int64       `json:"sizeBytes,omitempty"`
+	AgentProjectID string      `json:"agentProjectId,omitempty"`
+	Operation      string      `json:"operation"`
+	TabID          string      `json:"tabId,omitempty"`
+	Epoch          uint64      `json:"epoch,omitempty"`
+	EngineState    EngineState `json:"engineState,omitempty"`
+	PluginEnabled  *bool       `json:"pluginEnabled,omitempty"`
+	Filename       string      `json:"filename,omitempty"`
+	VaultPath      string      `json:"vaultPath,omitempty"`
+	SizeBytes      int64       `json:"sizeBytes,omitempty"`
 }

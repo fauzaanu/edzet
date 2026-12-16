@@ -100,8 +100,9 @@ type BrowserTab struct {
 
 // BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
 type BrowserTabList struct {
-	Tabs        []BrowserTab `json:"tabs"`
-	ActiveTabID *string      `json:"activeTabId"`
+	AgentProjectID string       `json:"agentProjectId,omitempty"`
+	Tabs           []BrowserTab `json:"tabs"`
+	ActiveTabID    *string      `json:"activeTabId"`
 }
 
 // BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
@@ -947,8 +948,12 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 		}
 		emit(BrowserStatusEvent, s.buildStatus(s.manager))
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
-	case "tab_opened", "tab_closed", "tab_activated":
-		emit(BrowserTabsEvent, s.buildTabList(s.manager))
+	case "tab_opened", "tab_closed", "tab_activated", "agent_page":
+		list := s.buildTabList(s.manager)
+		if list.ActiveTabID != nil && *list.ActiveTabID == ev.TabID {
+			list.AgentProjectID = ev.AgentProjectID
+		}
+		emit(BrowserTabsEvent, list)
 	case "tab_updated":
 		if ev.TabID != "" {
 			if tab, err := s.manager.GetTab(ev.TabID); err == nil {

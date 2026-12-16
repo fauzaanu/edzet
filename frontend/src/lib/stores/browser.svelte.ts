@@ -197,6 +197,7 @@ interface TabNavMeta {
 }
 
 export interface BrowserHostHooks {
+  onAgentPage?: (projectId: string) => boolean
   onOpenWorkspaceTab?: () => void
   onOpenSettings?: () => void
   onFilesChanged?: () => void
@@ -247,6 +248,7 @@ export class BrowserStore {
   adBlockStatus = $state.raw<BrowserAdBlockStatus>({ ...DEFAULT_ADBLOCK_STATUS, allowlist: [] })
 
   activeFile = $state.raw<BrowserFileDTO | null>(null)
+  agentProjectId = $state('')
   fileLoading = $state(false)
   fileSaving = $state(false)
 
@@ -584,7 +586,14 @@ export class BrowserStore {
     this.listeners = [
       this.api.onStatusChange(status => this.applyStatus(status)),
       this.api.onProgress(progress => this.applyProgress(progress)),
-      this.api.onTabsChange(list => this.applyTabs(list.tabs, list.activeTabId)),
+      this.api.onTabsChange(list => {
+        const project = list.agentProjectId
+        if (project && list.activeTabId && list.tabs.some(tab => tab.id === list.activeTabId)) {
+          if (this.hostHooks.onAgentPage?.(project) === false) return
+          this.agentProjectId = project
+        }
+        this.applyTabs(list.tabs, list.activeTabId)
+      }),
       this.api.onTabUpdate(tab => this.upsertTab(tab)),
       this.api.onFindResult(result => this.applyFindResult(result)),
       this.api.onSettingsChange(settings => {
@@ -1134,7 +1143,7 @@ export class BrowserStore {
     void this.syncViewportVisibility()
   }
 
-  async openBrowserFile(docId: string): Promise<BrowserFileDTO | null> {
+  async openBrowserFile(docId: string, { followAgent = false } = {}): Promise<BrowserFileDTO | null> {
     const cleanId = docId.trim()
     if (!cleanId) return null
     const seq = ++this.activeFileLoadSeq
@@ -1181,7 +1190,9 @@ export class BrowserStore {
 
       const activeNode = getActiveTrailNode(normalized)
       if (this.installed) {
-        const targetUrl = activeNode?.url?.trim() || ''
+        // On first reveal, attach the saved trail to the live tool tab. Restoring
+        // the last saved URL here would navigate the agent away mid-operation.
+        const targetUrl = followAgent ? '' : activeNode?.url?.trim() || ''
         let tab = this.activeTab
         if (targetUrl) {
           if (!tab) {
@@ -2157,6 +2168,7 @@ export class BrowserStore {
 
   setSurfaceMode(mode: BrowserSurfaceMode): void {
     this.surfaceMode = mode
+    if (mode === 'hidden') this.agentProjectId = ''
     if (mode === 'side-pane') this.sidePaneOpen = true
     if (mode === 'workspace') this.sidePaneOpen = false
     void this.syncViewportVisibility()

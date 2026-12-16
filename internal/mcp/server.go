@@ -175,6 +175,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 func withToolActor(ctx context.Context, run *ai.GrantOptions, name string, rawArgs json.RawMessage) context.Context {
 	toolName, _ := resolveActivityCall(name, rawArgs)
 	if run != nil {
+		ctx = browser.WithAgentProject(ctx, run.ProjectID)
 		kind := "chat"
 		if run.Depth > 0 {
 			kind = "subagent"

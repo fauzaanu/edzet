@@ -266,6 +266,12 @@
         browserWasEnabled = true
         browserStore.setHostHooks({
           onOpenWorkspaceTab: openBrowserWorkspaceTab,
+          onAgentPage: projectId => {
+            if (!browserFeature.enabled || studio.switching || projectId !== studio.projectId) return false
+            // A plugin mode leaves the original editor draft and chat target intact.
+            openBrowserWorkspaceTab()
+            return true
+          },
           onOpenSettings: openBrowserSettings,
           onFilesChanged: () => { void studio.refresh() },
         })
@@ -454,9 +460,11 @@
     const docs = studio.documents
     const loading = studio.loading
     const active = browserStore.activeFile
+    const agentProjectId = browserStore.agentProjectId
     const path = vaultPath
     if (!enabled) return
     untrack(() => {
+      if (agentProjectId && agentProjectId !== projectId) browserStore.agentProjectId = ''
       if (active && projectId && active.projectId !== projectId) {
         browserStore.clearActiveFile()
         triedBrowserOpen = ''
@@ -479,7 +487,7 @@
         const attempt = path + '|' + targetId
         if (targetId && attempt !== triedBrowserOpen) {
           triedBrowserOpen = attempt
-          void browserStore.openBrowserFile(targetId).then(loaded => {
+          void browserStore.openBrowserFile(targetId, { followAgent: agentProjectId === projectId }).then(loaded => {
             if (loaded && path) {
               triedBrowserOpen = ''
               rememberOpened(path, BROWSER_WORKSPACE_MODE, loaded.id)

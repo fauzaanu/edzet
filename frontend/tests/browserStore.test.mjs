@@ -159,10 +159,10 @@ function createFakeBridge(initial = {}) {
     emitProgress(progress) {
       for (const fn of listeners.progress) fn(progress)
     },
-    emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null) {
+    emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null, agentProjectId) {
       tabs = [...nextTabs]
       activeTabId = nextActiveId
-      for (const fn of listeners.tabs) fn({ tabs, activeTabId })
+      for (const fn of listeners.tabs) fn({ tabs, activeTabId, agentProjectId })
     },
     emitTabUpdate(tab) {
       tabs = tabs.some(t => t.id === tab.id) ? tabs.map(t => (t.id === tab.id ? tab : t)) : [...tabs, tab]
@@ -566,6 +566,41 @@ test('File-over-App Trail lifecycle: open, branch, switch, close, extract withou
   const updatedN3 = store.activeFile?.nodes.find(n => n.id === n3.id)
   assert.equal(updatedN3?.parentId, 'n1')
 
+  stop()
+})
+
+test('foreground agent pages reveal the browser from a document without restoring a stale saved URL', async () => {
+  const page = makeTab('research', { active: true })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    files: [makeBrowserFile('saved')],
+    tabs: [page],
+  })
+  let mode = 'document'
+  const store = new BrowserStore(bridge, {
+    onAgentPage(projectId) {
+      if (projectId !== 'proj-1') return false
+      mode = 'browser'
+      return true
+    },
+  })
+  const stop = store.start()
+  await store.hydrate()
+  bridge.emitTabs([page], page.id)
+  bridge.emitTabs([page], page.id, 'elsewhere')
+  assert.equal(mode, 'document')
+  bridge.emitTabs([page], page.id, 'proj-1')
+  assert.equal(mode, 'browser', 'even an already active native tab needs to reveal the workspace')
+  assert.ok(!render(BrowserWorkspace, { props: { store } }).body.includes('data-browser-empty'))
+  await store.openBrowserFile('saved', { followAgent: true })
+  assert.equal(store.activeTrailNode?.url, page.url)
+  assert.ok(!bridge.calls.some(([name]) => name === 'navigate' || name === 'openTab'))
+  mode = 'document'
+  bridge.emitTabs([page], page.id)
+  assert.equal(mode, 'document', 'passive updates never steal focus')
+  bridge.emitTabs([page], page.id, 'proj-1')
+  assert.equal(mode, 'browser')
+  await store.flushActiveFileSave()
   stop()
 })
 

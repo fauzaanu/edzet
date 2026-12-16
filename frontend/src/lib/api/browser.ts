@@ -115,6 +115,7 @@ export interface BrowserTab {
 }
 
 export interface BrowserTabList {
+  agentProjectId?: string
   tabs: BrowserTab[]
   activeTabId: string | null
 }

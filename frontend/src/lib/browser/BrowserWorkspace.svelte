@@ -186,7 +186,7 @@
 >
   {#if !store.installed}
     <BrowserSetup {store} />
-  {:else if !store.activeFile}
+  {:else if !store.activeFile && !(store.agentProjectId && store.activeTab)}
     <div class="browser-empty" data-browser-empty>
       <span class="empty-icon" aria-hidden="true">
         <Globe size={24} strokeWidth={1.5} />

@@ -624,10 +624,15 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 	}
 
+	var projectID string
+	if opts.FromAgent && !opts.Background {
+		projectID = agentProjectID(ctx)
+	}
 	m.emitChanged(ChangedEvent{
-		Operation: "tab_opened",
-		TabID:     tabID,
-		Epoch:     result.Epoch,
+		AgentProjectID: projectID,
+		Operation:      "tab_opened",
+		TabID:          tabID,
+		Epoch:          result.Epoch,
 	})
 	return result, nil
 }
@@ -739,9 +744,10 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	}
 
 	m.emitChanged(ChangedEvent{
-		Operation: "tab_activated",
-		TabID:     tabID,
-		Epoch:     result.Epoch,
+		AgentProjectID: agentProjectID(ctx),
+		Operation:      "tab_activated",
+		TabID:          tabID,
+		Epoch:          result.Epoch,
 	})
 	return result, nil
 }
@@ -1049,6 +1055,18 @@ func (m *Manager) EnsureAIAccess() error {
 	return m.control.EnsureAIAccess()
 }
 
+type agentProjectKey struct{}
+
+// WithAgentProject scopes foreground page requests to the originating chat's project.
+func WithAgentProject(ctx context.Context, projectID string) context.Context {
+	return context.WithValue(ctx, agentProjectKey{}, projectID)
+}
+
+func agentProjectID(ctx context.Context) string {
+	id, _ := ctx.Value(agentProjectKey{}).(string)
+	return id
+}
+
 // SelectAgentTab follows a page operation when it starts. Reuse normal tab
 // activation so a hidden viewport stays hidden and an operation completing
 // later cannot take the view back from the user or another tool.
@@ -1057,6 +1075,10 @@ func (m *Manager) SelectAgentTab(ctx context.Context, tabID string) error {
 		return err
 	}
 	if tabID != "" && m.ActiveTabID() == tabID {
+		// The native tab can still be selected while the user is editing a document.
+		if id := agentProjectID(ctx); id != "" {
+			m.emitChanged(ChangedEvent{Operation: "agent_page", TabID: tabID, AgentProjectID: id})
+		}
 		return nil
 	}
 	_, err := m.SetActiveTab(ctx, tabID)
