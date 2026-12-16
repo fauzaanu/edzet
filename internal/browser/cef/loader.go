@@ -68,6 +68,8 @@ type LiveCallbacks struct {
 	OnJSDialog                func(tabID, originURL, dialogType, message, defaultPrompt string)
 	OnDialogClosed            func(tabID string)
 	OnContextMenuAddNote      func(tabID string, x, y int)
+	OnBeforeDownload          func(tabID, downloadURL, originalURL, suggestedName, mimeType string) (destPath string, allow bool)
+	OnDownloadUpdated         func(tabID, fullPath, state string, receivedBytes int64)
 }
 
 // LiveBridge is optionally implemented by platform Loaders that support full

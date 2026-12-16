@@ -191,3 +191,33 @@ func TestPageSessionCaptureViewportPreview(t *testing.T) {
 		t.Fatalf("CaptureViewportPreview = %q, want %q", dataURL, want)
 	}
 }
+
+func TestPageSessionGetCookies(t *testing.T) {
+	ctx := context.Background()
+	srv := newMockCDPServer()
+	srv.Handle("Network.getCookies", func(_ context.Context, call recordedCall) (any, *ProtocolError) {
+		var p struct {
+			URLs []string `json:"urls"`
+		}
+		_ = json.Unmarshal(call.Params, &p)
+		if len(p.URLs) != 1 || p.URLs[0] != "https://example.com/asset.pdf" {
+			t.Errorf("unexpected Network.getCookies params: %+v", p)
+		}
+		return map[string]any{
+			"cookies": []map[string]any{
+				{"name": "sid", "value": "abc123", "domain": "example.com", "path": "/", "secure": true, "httpOnly": true},
+			},
+		}, nil
+	})
+	client := srv.attachChannel(t)
+	sess := NewPageSession(client, "")
+	defer sess.Close()
+
+	cookies, err := sess.GetCookies(ctx, "https://example.com/asset.pdf")
+	if err != nil {
+		t.Fatalf("GetCookies: %v", err)
+	}
+	if len(cookies) != 1 || cookies[0].Name != "sid" || cookies[0].Value != "abc123" || !cookies[0].HTTPOnly {
+		t.Fatalf("unexpected cookies: %+v", cookies)
+	}
+}

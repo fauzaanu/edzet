@@ -454,6 +454,39 @@ func (b *Backend) OnContextMenuAddNote(tabID string, x, y int) {
 	}
 }
 
+// OnBeforeDownload enforces URLPolicy confinement (http:// and https:// only,
+// blocking file://, javascript:, and Edzet's internal MCP loopback origin) and
+// asks BackendConfig.OnBeforeDownload to reserve a sanitized, collision-free
+// destination path inside the open vault's assets/ directory.
+func (b *Backend) OnBeforeDownload(tabID, downloadURL, suggestedName string) (string, bool) {
+	if _, err := b.urlPolicy().ValidateDownloadURL(downloadURL); err != nil {
+		return "", false
+	}
+	b.mu.RLock()
+	cb := b.cfg.OnBeforeDownload
+	b.mu.RUnlock()
+	if cb == nil {
+		return "", false
+	}
+	destPath, allow := cb(tabID, downloadURL, suggestedName)
+	cleaned := strings.TrimSpace(destPath)
+	if !allow || cleaned == "" || strings.ContainsRune(cleaned, 0) || !filepath.IsAbs(cleaned) {
+		return "", false
+	}
+	return filepath.Clean(cleaned), true
+}
+
+// OnDownloadUpdated forwards native CEF download completion and cancellation
+// updates to BackendConfig.OnDownloadUpdated.
+func (b *Backend) OnDownloadUpdated(tabID, fullPath, state string, receivedBytes int64) {
+	b.mu.RLock()
+	cb := b.cfg.OnDownloadUpdated
+	b.mu.RUnlock()
+	if cb != nil {
+		cb(tabID, fullPath, state, receivedBytes)
+	}
+}
+
 // OnBeforePopup enforces URL confinement and Edzet's OAuth popup/tab policy:
 //   - Blocked schemes and Edzet's loopback MCP origin are always refused.
 //   - OAuth/SSO popups open as a managed OAuth tab sharing the default
@@ -1372,6 +1405,21 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 		},
 		OnContextMenuAddNote: func(tabID string, x, y int) {
 			b.OnContextMenuAddNote(tabID, x, y)
+		},
+		OnBeforeDownload: func(tabID, downloadURL, originalURL, suggestedName, mimeType string) (string, bool) {
+			if strings.TrimSpace(originalURL) != "" && originalURL != downloadURL {
+				if _, err := b.urlPolicy().ValidateDownloadURL(originalURL); err != nil {
+					return "", false
+				}
+			}
+			suggested := strings.TrimSpace(suggestedName)
+			if suggested != "" && filepath.Ext(suggested) == "" && strings.TrimSpace(mimeType) != "" {
+				suggested = browser.SanitizeDownloadFilename(suggested, mimeType)
+			}
+			return b.OnBeforeDownload(tabID, downloadURL, suggested)
+		},
+		OnDownloadUpdated: func(tabID, fullPath, state string, receivedBytes int64) {
+			b.OnDownloadUpdated(tabID, fullPath, state, receivedBytes)
 		},
 	}
 }

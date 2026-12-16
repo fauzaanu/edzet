@@ -262,6 +262,9 @@ func (c *mockCDP) SyncCosmeticCSS(_ context.Context, _, _, css string) error {
 func (c *mockCDP) CaptureViewportPreview(_ context.Context, _, _ string) (string, error) {
 	return "data:image/jpeg;base64,/9j/4AAQ", nil
 }
+func (c *mockCDP) GetCookies(_ context.Context, _, _, _ string) ([]Cookie, error) {
+	return nil, nil
+}
 func (c *mockCDP) InvalidateRefs(tabID string, epoch uint64) {
 	c.mu.Lock()
 	c.invalidated[tabID] = append(c.invalidated[tabID], epoch)

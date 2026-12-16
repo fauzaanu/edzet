@@ -339,6 +339,16 @@ func runDesktop() error {
 				desktopApp.Event.Emit(browser.AnnotationEventName, event)
 			}
 		},
+		DownloadDirProvider: func() string {
+			assetsDir, err := domain.AssetsDir()
+			if err != nil {
+				return ""
+			}
+			return assetsDir
+		},
+		OnDownloadCompleted: func(vaultPath, _ string, _ int64) {
+			domain.NotifyMediaAdded(vaultPath)
+		},
 	}); bmErr != nil {
 		slog.Warn("embedded browser manager is unavailable on this host", "error", bmErr)
 		close(browserSyncDone)

@@ -26,6 +26,7 @@
 #include "include/capi/cef_command_line_capi.h"
 #include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_display_handler_capi.h"
+#include "include/capi/cef_download_handler_capi.h"
 #include "include/capi/cef_find_handler_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_jsdialog_handler_capi.h"
@@ -1303,6 +1304,116 @@ static int CEF_CALLBACK edzet_cmh_on_context_menu_command(
     return handled;
 }
 
+// --- DownloadHandler ---
+typedef struct {
+    cef_download_handler_t handler;
+    _Atomic int ref_count;
+    char tab_id[96];
+} edzet_download_handler_t;
+
+EDZET_IMPL_REFCOUNT(edzet_download_handler_t, handler)
+
+static int CEF_CALLBACK edzet_dlh_on_before_download(
+    struct _cef_download_handler_t *self,
+    struct _cef_browser_t *browser,
+    struct _cef_download_item_t *download_item,
+    const cef_string_t *suggested_name,
+    struct _cef_before_download_callback_t *callback) {
+    edzet_download_handler_t *h = (edzet_download_handler_t *)self;
+    int valid = (download_item != NULL &&
+                 (download_item->is_valid == NULL || download_item->is_valid(download_item)));
+    if (valid && callback != NULL && callback->cont != NULL) {
+        cef_string_userfree_t url16 =
+            download_item->get_url != NULL ? download_item->get_url(download_item) : NULL;
+        cef_string_userfree_t orig16 =
+            download_item->get_original_url != NULL ? download_item->get_original_url(download_item) : NULL;
+        cef_string_userfree_t mime16 =
+            download_item->get_mime_type != NULL ? download_item->get_mime_type(download_item) : NULL;
+        cef_string_userfree_t itemSuggested16 = NULL;
+        if ((suggested_name == NULL || suggested_name->length == 0) &&
+            download_item->get_suggested_file_name != NULL) {
+            itemSuggested16 = download_item->get_suggested_file_name(download_item);
+        }
+
+        char *url_u8 = edzet_utf8_from_cef_str(url16);
+        char *orig_u8 = edzet_utf8_from_cef_str(orig16);
+        char *mime_u8 = edzet_utf8_from_cef_str(mime16);
+        char *suggested_u8 = edzet_utf8_from_cef_str(
+            (suggested_name != NULL && suggested_name->length > 0) ? suggested_name : itemSuggested16);
+
+        char dest_path[4096];
+        dest_path[0] = '\0';
+        int allow = edzetGoOnBeforeDownload(
+            h->tab_id, url_u8, orig_u8, suggested_u8, mime_u8, dest_path, sizeof(dest_path));
+        if (allow != 0 && dest_path[0] != '\0') {
+            cef_string_t cef_path;
+            edzet_cef_str_from_utf8(dest_path, &cef_path);
+            // show_dialog = 0 saves straight into the open vault's assets/ folder.
+            callback->cont(callback, &cef_path, 0);
+            edzet_cef_str_clear(&cef_path);
+        }
+
+        free(url_u8);
+        free(orig_u8);
+        free(mime_u8);
+        free(suggested_u8);
+        if (url16 != NULL && g_api.userfree_utf16_free != NULL) {
+            g_api.userfree_utf16_free(url16);
+        }
+        if (orig16 != NULL && g_api.userfree_utf16_free != NULL) {
+            g_api.userfree_utf16_free(orig16);
+        }
+        if (mime16 != NULL && g_api.userfree_utf16_free != NULL) {
+            g_api.userfree_utf16_free(mime16);
+        }
+        if (itemSuggested16 != NULL && g_api.userfree_utf16_free != NULL) {
+            g_api.userfree_utf16_free(itemSuggested16);
+        }
+    }
+
+    edzet_release_cef_obj(callback);
+    edzet_release_cef_obj(download_item);
+    edzet_release_cef_obj(browser);
+    // Always return 1 so disallowed downloads cancel cleanly when callback is
+    // released unexecuted instead of falling back to a default OS Save dialog.
+    return 1;
+}
+
+static void CEF_CALLBACK edzet_dlh_on_download_updated(
+    struct _cef_download_handler_t *self,
+    struct _cef_browser_t *browser,
+    struct _cef_download_item_t *download_item,
+    struct _cef_download_item_callback_t *callback) {
+    edzet_download_handler_t *h = (edzet_download_handler_t *)self;
+    int valid = (download_item != NULL &&
+                 (download_item->is_valid == NULL || download_item->is_valid(download_item)));
+    if (valid) {
+        const char *state = NULL;
+        if (download_item->is_complete != NULL && download_item->is_complete(download_item)) {
+            state = "complete";
+        } else if (download_item->is_canceled != NULL && download_item->is_canceled(download_item)) {
+            state = "canceled";
+        } else if (download_item->is_interrupted != NULL && download_item->is_interrupted(download_item)) {
+            state = "interrupted";
+        }
+        if (state != NULL) {
+            cef_string_userfree_t path16 =
+                download_item->get_full_path != NULL ? download_item->get_full_path(download_item) : NULL;
+            char *path_u8 = edzet_utf8_from_cef_str(path16);
+            int64_t received =
+                download_item->get_received_bytes != NULL ? download_item->get_received_bytes(download_item) : 0;
+            edzetGoOnDownloadUpdated(h->tab_id, path_u8, (char *)state, received);
+            free(path_u8);
+            if (path16 != NULL && g_api.userfree_utf16_free != NULL) {
+                g_api.userfree_utf16_free(path16);
+            }
+        }
+    }
+    edzet_release_cef_obj(callback);
+    edzet_release_cef_obj(download_item);
+    edzet_release_cef_obj(browser);
+}
+
 // --- Client ---
 typedef struct {
     cef_client_t client;
@@ -1314,6 +1425,7 @@ typedef struct {
     edzet_find_handler_t *fh;
     edzet_jsdialog_handler_t *jsh;
     edzet_context_menu_handler_t *cmh;
+    edzet_download_handler_t *dlh;
 } edzet_client_t;
 
 static void CEF_CALLBACK edzet_client_add_ref(cef_base_ref_counted_t *self) {
@@ -1332,6 +1444,7 @@ static int CEF_CALLBACK edzet_client_release(cef_base_ref_counted_t *self) {
         if (obj->fh) edzet_release_cef_obj(&obj->fh->handler);
         if (obj->jsh) edzet_release_cef_obj(&obj->jsh->handler);
         if (obj->cmh) edzet_release_cef_obj(&obj->cmh->handler);
+        if (obj->dlh) edzet_release_cef_obj(&obj->dlh->handler);
         free(obj);
         return 1;
     }
@@ -1388,6 +1501,12 @@ static struct _cef_context_menu_handler_t *CEF_CALLBACK edzet_client_get_cmh(str
     edzet_client_t *c = (edzet_client_t *)self;
     c->cmh->handler.base.add_ref(&c->cmh->handler.base);
     return &c->cmh->handler;
+}
+
+static struct _cef_download_handler_t *CEF_CALLBACK edzet_client_get_dlh(struct _cef_client_t *self) {
+    edzet_client_t *c = (edzet_client_t *)self;
+    c->dlh->handler.base.add_ref(&c->dlh->handler.base);
+    return &c->dlh->handler;
 }
 
 static edzet_client_t *edzet_client_create(const char *tab_id) {
@@ -1462,6 +1581,12 @@ static edzet_client_t *edzet_client_create(const char *tab_id) {
     c->cmh->handler.on_before_context_menu = edzet_cmh_on_before_context_menu;
     c->cmh->handler.on_context_menu_command = edzet_cmh_on_context_menu_command;
 
+    c->dlh = (edzet_download_handler_t *)calloc(1, sizeof(edzet_download_handler_t));
+    edzet_download_handler_t_init_base(c->dlh);
+    edzet_copy_str(c->dlh->tab_id, sizeof(c->dlh->tab_id), tab_id);
+    c->dlh->handler.on_before_download = edzet_dlh_on_before_download;
+    c->dlh->handler.on_download_updated = edzet_dlh_on_download_updated;
+
     c->client.get_life_span_handler = edzet_client_get_lsh;
     c->client.get_display_handler = edzet_client_get_dh;
     c->client.get_load_handler = edzet_client_get_lh;
@@ -1469,6 +1594,7 @@ static edzet_client_t *edzet_client_create(const char *tab_id) {
     c->client.get_find_handler = edzet_client_get_fh;
     c->client.get_jsdialog_handler = edzet_client_get_jsh;
     c->client.get_context_menu_handler = edzet_client_get_cmh;
+    c->client.get_download_handler = edzet_client_get_dlh;
     return c;
 }
 

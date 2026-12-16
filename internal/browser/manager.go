@@ -38,6 +38,8 @@ type ManagerOptions struct {
 	OnEngineProgress           func(EngineProgress)
 	OnFindResult               func(tabID string, result FindResult)
 	OnAnnotation               func(AnnotationEvent)
+	DownloadDirProvider        func() string
+	OnDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 }
 
 // OpenTabOptions configures opening a new tab through Manager.
@@ -66,8 +68,13 @@ type Manager struct {
 	onEngineProgress           func(EngineProgress)
 	onFindResult               func(tabID string, result FindResult)
 	onAnnotation               func(AnnotationEvent)
+	downloadDirProvider        func() string
+	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 
 	initMu sync.Mutex
+
+	downloadMu        sync.Mutex
+	reservedDownloads map[string]struct{}
 
 	blockEmitMu     sync.Mutex
 	blockEmitTimers map[string]*time.Timer
@@ -130,6 +137,9 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		onEngineProgress:           opts.OnEngineProgress,
 		onFindResult:               opts.OnFindResult,
 		onAnnotation:               opts.OnAnnotation,
+		downloadDirProvider:        opts.DownloadDirProvider,
+		onDownloadCompleted:        opts.OnDownloadCompleted,
+		reservedDownloads:          make(map[string]struct{}),
 		blockEmitTimers:            make(map[string]*time.Timer),
 		pluginEnabled:              true,
 		tabs:                       make(map[string]*TabState),
@@ -1423,6 +1433,8 @@ func (m *Manager) ensureBackendInitialized(ctx context.Context) error {
 		OnPopupRequested:           m.handlePopupRequested,
 		OnAdBlockCheck:             m.handleAdBlockCheck,
 		OnContextMenuAddNote:       m.handleContextMenuAddNote,
+		OnBeforeDownload:           m.handleBeforeDownload,
+		OnDownloadUpdated:          m.handleDownloadUpdated,
 	}
 	if err := m.backend.Init(ctx, cfg); err != nil {
 		return err

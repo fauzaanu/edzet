@@ -59,6 +59,8 @@ type BackendConfig struct {
 	OnPopupRequested           func(PopupRequest)
 	OnAdBlockCheck             func(tabID, reqURL, pageURL, resourceType string) bool
 	OnContextMenuAddNote       func(tabID string, x, y int)
+	OnBeforeDownload           func(tabID, downloadURL, suggestedName string) (destPath string, allow bool)
+	OnDownloadUpdated          func(tabID, fullPath, state string, receivedBytes int64)
 }
 
 // OpenTabRequest carries parameters needed by a Backend to create a browser tab.
@@ -128,6 +130,7 @@ type CDPProvider interface {
 	SetPinsVisible(ctx context.Context, endpoint, tabID string, visible bool) error
 	SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css string) error
 	CaptureViewportPreview(ctx context.Context, endpoint, tabID string) (string, error)
+	GetCookies(ctx context.Context, endpoint, tabID, targetURL string) ([]Cookie, error)
 	InvalidateRefs(tabID string, epoch uint64)
 	CloseTab(tabID string) error
 	Close() error

@@ -124,6 +124,13 @@ type browserCloseInput struct {
 	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; omit for the active tab"`
 }
 
+type browserDownloadInput struct {
+	URL        string `json:"url" jsonschema:"http:// or https:// URL of the asset or file to download"`
+	TabID      string `json:"tab_id,omitempty" jsonschema:"Optional browser tab ID whose session cookies and Referer should be used; omit for the active tab"`
+	TabIDCamel string `json:"tabId,omitempty" jsonschema:"Alias for tab_id"`
+	Filename   string `json:"filename,omitempty" jsonschema:"Optional desired filename (sanitized and saved inside the open vault's assets/ folder)"`
+}
+
 type browserListAnnotationsInput struct {
 	DocumentID string `json:"documentId,omitempty" jsonschema:"Browser workspace document ID (kind: browser); omit to inspect the matching or most recent browser file in the open vault"`
 	NodeID     string `json:"nodeId,omitempty" jsonschema:"Optional Trail node ID filter (e.g. n1)"`
@@ -431,6 +438,34 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
+	tool(cat, category, "browser_download", "Download a media asset or file (image, PDF, CSV, video, audio, etc.) from an http:// or https:// URL into the open vault's assets/ folder using the active browser tab's session cookies and URL policy (no size cap). Returns its vault path, MIME type, size, and Markdown embed/link.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDownloadInput) (browser.DownloadResult, error) {
+		if err := mgr.EnsureAIAccess(); err != nil {
+			return browser.DownloadResult{}, err
+		}
+		if w == nil {
+			return browser.DownloadResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+		}
+		assetsDir, err := w.AssetsDir()
+		if err != nil {
+			return browser.DownloadResult{}, err
+		}
+		tabID := strings.TrimSpace(in.TabID)
+		if tabID == "" {
+			tabID = strings.TrimSpace(in.TabIDCamel)
+		}
+		res, err := mgr.AgentDownloadAsset(ctx, browser.DownloadRequest{
+			URL:       in.URL,
+			TabID:     tabID,
+			Filename:  in.Filename,
+			AssetsDir: assetsDir,
+		})
+		if err != nil {
+			return browser.DownloadResult{}, err
+		}
+		w.NotifyMediaAdded(res.VaultPath)
+		return res, nil
+	})
+
 	tool(cat, category, "browser_list_annotations", "Read the Trail tree and page/element annotations from a kind: browser workspace file (or the active/most recent browser file in the open vault). Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserListAnnotationsInput) (browserListAnnotationsResult, error) {
 		doc, err := resolveBrowserFile(ctx, w, mgr, in.DocumentID)
 		if err != nil {
@@ -524,6 +559,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		"edzet_browser_set_appearance",
 		"edzet_browser_dialog",
 		"edzet_browser_close",
+		"edzet_browser_download",
 		"edzet_browser_list_annotations",
 		"edzet_browser_add_annotation",
 	)

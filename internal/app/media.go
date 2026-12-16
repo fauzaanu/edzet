@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,36 @@ func (w *Workspace) OpenMediaVault() (*vault.Disk, error) {
 	w.vaultMu.Lock()
 	defer w.vaultMu.Unlock()
 	return w.openMediaVault()
+}
+
+// AssetsDir returns the canonical path to the open vault's assets/ directory,
+// or an error if no vault is currently open.
+func (w *Workspace) AssetsDir() (string, error) {
+	w.vaultMu.Lock()
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	defer disk.Close()
+	return filepath.Join(disk.Path, vault.MediaDir), nil
+}
+
+// NotifyMediaAdded emits a workspace:changed media delta so open vault Files
+// and Media views refresh automatically when an asset is saved directly into
+// assets/ (such as by an embedded browser download).
+func (w *Workspace) NotifyMediaAdded(vaultPath string) {
+	w.vaultMu.Lock()
+	project := w.activeProject
+	opened := w.opened
+	w.vaultMu.Unlock()
+	if opened == "" || strings.TrimSpace(vaultPath) == "" {
+		return
+	}
+	event := change("import_media")
+	event.media = vaultPath
+	event.project(project)
+	w.emit(event)
 }
 
 func (w *Workspace) openMediaVault() (*vault.Disk, error) {

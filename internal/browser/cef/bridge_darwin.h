@@ -101,5 +101,16 @@ extern void edzetGoOnJSDialog(char *tabID,
                               char *defaultPrompt);
 extern void edzetGoOnDialogClosed(char *tabID);
 extern void edzetGoOnContextMenuAddNote(char *tabID, int x, int y);
+extern int edzetGoOnBeforeDownload(char *tabID,
+                                   char *downloadURL,
+                                   char *originalURL,
+                                   char *suggestedName,
+                                   char *mimeType,
+                                   char *destPathBuf,
+                                   size_t destPathBufLen);
+extern void edzetGoOnDownloadUpdated(char *tabID,
+                                     char *fullPath,
+                                     char *state,
+                                     int64_t receivedBytes);
 
 #endif // EDZET_CEF_BRIDGE_DARWIN_H

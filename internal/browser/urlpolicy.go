@@ -238,6 +238,21 @@ func ValidateNavigationURL(rawURL string) (string, error) {
 	return (*URLPolicy)(nil).ValidateNavigationURL(rawURL)
 }
 
+// ValidateDownloadURL verifies that rawURL is safe for file/asset downloads:
+// only http:// and https:// URLs are permitted (never about:blank, file://,
+// javascript:, data:, blob:, etc.), and any blocked loopback origin (such as
+// Edzet's internal MCP server) is unconditionally refused.
+func (p *URLPolicy) ValidateDownloadURL(rawURL string) (string, error) {
+	validated, err := p.ValidateNavigationURL(rawURL)
+	if err != nil {
+		return "", err
+	}
+	if validated == "about:blank" {
+		return "", NewError(ErrURLBlocked, "download URL must use http:// or https://")
+	}
+	return validated, nil
+}
+
 // ValidateSearchEngine checks whether engine is a supported search engine.
 func ValidateSearchEngine(engine SearchEngine) (SearchEngine, error) {
 	normalized := SearchEngine(strings.ToLower(strings.TrimSpace(string(engine))))

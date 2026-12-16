@@ -610,3 +610,92 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 		t.Fatalf("expected ShutdownCEF called once, got %d", loader.shutdowns)
 	}
 }
+
+func TestBackendDownloadHandlerPolicyAndConfinement(t *testing.T) {
+	dir := t.TempDir()
+	fakeFramework := filepath.Join(dir, "libcef.fake")
+	if err := os.WriteFile(fakeFramework, []byte("cef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assetsDir := filepath.Join(t.TempDir(), "assets")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := newFakeLiveLoader()
+	be := NewBackend(BackendOptions{
+		Loader:              loader,
+		GOOS:                "darwin",
+		GOARCH:              "arm64",
+		SkipAppProtocolHook: true,
+	})
+
+	var (
+		beforeCalls  []string
+		updatedCalls []string
+		returnPath   string
+		returnAllow  bool
+	)
+	policy := browser.NewURLPolicy("http://127.0.0.1:54321/mcp")
+	if err := be.Init(context.Background(), browser.BackendConfig{
+		RuntimeDir:      dir,
+		FrameworkPath:   fakeFramework,
+		HelperPath:      filepath.Join(dir, "helper"),
+		ChromiumVersion: "146.0.0.0",
+		ProfilesRoot:    filepath.Join(dir, "profiles"),
+		URLPolicy:       policy,
+		OnBeforeDownload: func(tabID, downloadURL, suggestedName string) (string, bool) {
+			beforeCalls = append(beforeCalls, tabID+"|"+downloadURL+"|"+suggestedName)
+			return returnPath, returnAllow
+		},
+		OnDownloadUpdated: func(tabID, fullPath, state string, receivedBytes int64) {
+			updatedCalls = append(updatedCalls, tabID+"|"+state+"|"+filepath.Base(fullPath)+"|"+strconv.FormatInt(receivedBytes, 10))
+		},
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer be.Shutdown(context.Background())
+
+	// 1. Blocked URLs must be rejected by URLPolicy BEFORE OnBeforeDownload callback runs.
+	returnPath = filepath.Join(assetsDir, "should-never-run.pdf")
+	returnAllow = true
+	for _, blocked := range []string{"http://localhost:54321/mcp", "file:///etc/passwd", "javascript:alert(1)", "about:blank"} {
+		if dest, allow := be.OnBeforeDownload("t1", blocked, "file.pdf"); allow || dest != "" {
+			t.Fatalf("expected OnBeforeDownload to block %q, got (%q, %v)", blocked, dest, allow)
+		}
+	}
+	if len(beforeCalls) != 0 {
+		t.Fatalf("URLPolicy must reject blocked download URLs before calling callback; got %v", beforeCalls)
+	}
+
+	// 2. LiveCallbacks.OnBeforeDownload also blocks when originalURL is blocked.
+	if dest, allow := loader.cb.OnBeforeDownload("t1", "https://example.com/ok.pdf", "http://127.0.0.1:54321/mcp", "ok.pdf", "application/pdf"); allow || dest != "" {
+		t.Fatalf("expected live OnBeforeDownload to block blocked originalURL, got (%q, %v)", dest, allow)
+	}
+
+	// 3. Relative/non-absolute destination paths from callback are rejected safely.
+	returnPath = "assets/relative.pdf"
+	returnAllow = true
+	if dest, allow := be.OnBeforeDownload("t1", "https://example.com/doc.pdf", "doc.pdf"); allow || dest != "" {
+		t.Fatalf("expected non-absolute destination rejected, got (%q, %v)", dest, allow)
+	}
+
+	// 4. Valid HTTPS download succeeds and infers extension from MIME when suggestedName lacks one.
+	beforeCalls = nil
+	wantDest := filepath.Join(assetsDir, "report.pdf")
+	returnPath = wantDest
+	returnAllow = true
+	dest, allow := loader.cb.OnBeforeDownload("t1", "https://example.com/download", "https://example.com/download", "report", "application/pdf")
+	if !allow || dest != wantDest {
+		t.Fatalf("expected allowed download to %q, got (%q, %v)", wantDest, dest, allow)
+	}
+	if len(beforeCalls) != 1 || beforeCalls[0] != "t1|https://example.com/download|report.pdf" {
+		t.Fatalf("expected inferred .pdf suggestedName forwarded, got %v", beforeCalls)
+	}
+
+	// 5. OnDownloadUpdated forwards completion state & byte count.
+	loader.cb.OnDownloadUpdated("t1", wantDest, "complete", 4096)
+	if len(updatedCalls) != 1 || updatedCalls[0] != "t1|complete|report.pdf|4096" {
+		t.Fatalf("unexpected OnDownloadUpdated calls: %v", updatedCalls)
+	}
+}

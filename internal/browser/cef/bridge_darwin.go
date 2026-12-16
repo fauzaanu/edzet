@@ -530,6 +530,45 @@ func edzetGoOnContextMenuAddNote(cTabID *C.char, x, y C.int) {
 	})
 }
 
+//export edzetGoOnBeforeDownload
+func edzetGoOnBeforeDownload(cTabID, cDownloadURL, cOriginalURL, cSuggestedName, cMimeType *C.char, destPathBuf *C.char, destPathBufLen C.size_t) C.int {
+	cb := currentDarwinCallbacks()
+	if cb == nil || cb.OnBeforeDownload == nil || destPathBuf == nil || destPathBufLen == 0 {
+		return 0
+	}
+	destPath, allow := cb.OnBeforeDownload(
+		C.GoString(cTabID),
+		C.GoString(cDownloadURL),
+		C.GoString(cOriginalURL),
+		C.GoString(cSuggestedName),
+		C.GoString(cMimeType),
+	)
+	if !allow || destPath == "" {
+		return 0
+	}
+	bufLen := int(destPathBufLen)
+	if len(destPath)+1 > bufLen {
+		return 0
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(destPathBuf)), bufLen)
+	copy(dst, destPath)
+	dst[len(destPath)] = 0
+	return 1
+}
+
+//export edzetGoOnDownloadUpdated
+func edzetGoOnDownloadUpdated(cTabID, cFullPath, cState *C.char, receivedBytes C.int64_t) {
+	tabID := C.GoString(cTabID)
+	fullPath := C.GoString(cFullPath)
+	state := C.GoString(cState)
+	received := int64(receivedBytes)
+	enqueueDarwinEvent(func(cb *LiveCallbacks) {
+		if cb.OnDownloadUpdated != nil {
+			cb.OnDownloadUpdated(tabID, fullPath, state, received)
+		}
+	})
+}
+
 func mapCEFDisposition(d int) PopupDisposition {
 	// Matches cef_window_open_disposition_t in cef_types.h:
 	// 1=CURRENT_TAB, 3=NEW_FOREGROUND_TAB, 4=NEW_BACKGROUND_TAB, 5=NEW_POPUP, 6=NEW_WINDOW

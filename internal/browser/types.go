@@ -326,13 +326,48 @@ type BrowserSettings struct {
 	HideAnnotationPins bool            `json:"hideAnnotationPins"`
 }
 
+// Cookie represents a browser cookie fetched via CDP for authenticated
+// downloads. Cookies are transient and never emitted over events or logs.
+type Cookie struct {
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Domain   string `json:"domain,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Secure   bool   `json:"secure,omitempty"`
+	HTTPOnly bool   `json:"httpOnly,omitempty"`
+}
+
+// DownloadRequest describes a streaming asset/file download into the open
+// vault's assets/ folder.
+type DownloadRequest struct {
+	URL       string `json:"url"`
+	TabID     string `json:"tabId,omitempty"`
+	Filename  string `json:"filename,omitempty"`
+	AssetsDir string `json:"assetsDir,omitempty"`
+}
+
+// DownloadResult describes a completed streaming download saved inside the
+// open vault's assets/ directory.
+type DownloadResult struct {
+	VaultPath string `json:"vaultPath"`
+	Filename  string `json:"filename"`
+	MimeType  string `json:"mimeType"`
+	SizeBytes int64  `json:"sizeBytes"`
+	URL       string `json:"url"`
+	FinalURL  string `json:"finalUrl"`
+	Markdown  string `json:"markdown"`
+}
+
 // ChangedEvent is emitted as browser:changed whenever tab, ad-block, engine,
-// plugin, or settings state changes. It never carries page content, cookies, or
-// tokens.
+// plugin, download, or settings state changes. It never carries page content,
+// cookies, or tokens.
 type ChangedEvent struct {
 	Operation     string      `json:"operation"`
 	TabID         string      `json:"tabId,omitempty"`
 	Epoch         uint64      `json:"epoch,omitempty"`
 	EngineState   EngineState `json:"engineState,omitempty"`
 	PluginEnabled *bool       `json:"pluginEnabled,omitempty"`
+	Filename      string      `json:"filename,omitempty"`
+	VaultPath     string      `json:"vaultPath,omitempty"`
+	SizeBytes     int64       `json:"sizeBytes,omitempty"`
 }

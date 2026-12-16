@@ -3,9 +3,20 @@ package cdp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"edzet/internal/browser/annotations"
 )
+
+// Cookie represents a browser cookie returned by CDP Network.getCookies.
+type Cookie struct {
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Domain   string `json:"domain,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Secure   bool   `json:"secure,omitempty"`
+	HTTPOnly bool   `json:"httpOnly,omitempty"`
+}
 
 // OnAnnotationEvent registers fn to receive parsed Shadow DOM annotation
 // overlay events sent over CDP Runtime.bindingCalled for annotations.BindingName.
@@ -164,6 +175,26 @@ func (s *PageSession) CaptureViewportPreview(ctx context.Context) (string, error
 		return "", nil
 	}
 	return "data:image/jpeg;base64," + shotResp.Data, nil
+}
+
+// GetCookies retrieves browser cookies matching targetURL via CDP
+// Network.getCookies so streaming asset downloads can reuse live authenticated
+// sessions without persisting credentials.
+func (s *PageSession) GetCookies(ctx context.Context, targetURL string) ([]Cookie, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	params := map[string]any{}
+	if trimmed := strings.TrimSpace(targetURL); trimmed != "" {
+		params["urls"] = []string{trimmed}
+	}
+	var resp struct {
+		Cookies []Cookie `json:"cookies"`
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Network.getCookies", params, &resp); err != nil {
+		return nil, fmt.Errorf("cdp: Network.getCookies: %w", err)
+	}
+	return resp.Cookies, nil
 }
 
 func (s *PageSession) evalOverlayCommand(ctx context.Context, expr string) error {

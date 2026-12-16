@@ -1,8 +1,13 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +166,7 @@ var allBrowserToolNames = []string{
 	"edzet_browser_set_appearance",
 	"edzet_browser_dialog",
 	"edzet_browser_close",
+	"edzet_browser_download",
 	"edzet_browser_list_annotations",
 	"edzet_browser_add_annotation",
 }
@@ -185,13 +191,13 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	searchSess := overHTTP(t, loop.URL, loop.Token)
 	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
-	// 1. Search Mode discovers all 13 browser tools in the "browser" category.
+	// 1. Search Mode discovers all 14 browser tools in the "browser" category.
 	var catRes searchToolsResult
 	if err := json.Unmarshal(successful(t, searchSess, "search_tools", `{"category":"browser"}`), &catRes); err != nil {
 		t.Fatal(err)
 	}
-	if catRes.TotalTools != 13 {
-		t.Fatalf("expected 13 browser tools, got %+v", catRes)
+	if catRes.TotalTools != 14 {
+		t.Fatalf("expected 14 browser tools, got %+v", catRes)
 	}
 	fullCat := catalog(t, fullSess)
 	for _, name := range allBrowserToolNames {
@@ -318,7 +324,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		"edzet_browser_open", "edzet_browser_navigate", "edzet_browser_act",
 		"edzet_browser_wait_for", "edzet_browser_evaluate", "edzet_browser_resize",
 		"edzet_browser_set_appearance", "edzet_browser_dialog", "edzet_browser_close",
-		"edzet_browser_add_annotation",
+		"edzet_browser_download", "edzet_browser_add_annotation",
 	} {
 		if _, ok := roFull[mutating]; ok {
 			t.Fatalf("read-only grant unexpectedly exposed mutating tool %s", mutating)
@@ -415,6 +421,7 @@ func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
 		{"edzet_browser_set_appearance", `{"tabId":"` + tab.ID + `","appearance":"light"}`},
 		{"edzet_browser_dialog", `{"tabId":"` + tab.ID + `","accept":true}`},
 		{"edzet_browser_close", `{"tabId":"` + tab.ID + `"}`},
+		{"edzet_browser_download", `{"url":"https://example.com/file.pdf"}`},
 	} {
 		res := call(t, sess, "call_tool", viaCallTool(tc.name, tc.args))
 		if code := browserErrorCode(t, res); code != browser.ErrAIDisabled {
@@ -652,5 +659,201 @@ func TestBrowserMCPAnnotationsToolsAndLayoutRejection(t *testing.T) {
 	}
 	if !statusOut.AdBlockEnabled || statusOut.BlockedCount != 1 {
 		t.Fatalf("expected edzet_browser_status blockedCount=1, got %+v", statusOut)
+	}
+}
+
+func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	vaultDir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", vaultDir)
+
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var (
+		wsMu     sync.Mutex
+		wsEvents []app.WorkspaceChangedEvent
+	)
+	w := app.NewWorkspace(db, app.EventPublisher(func(ev app.WorkspaceChangedEvent) {
+		wsMu.Lock()
+		wsEvents = append(wsEvents, ev)
+		wsMu.Unlock()
+	}))
+	if err := w.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exports := app.NewExports(w, dir)
+	pm := plugins.NewManager(dir, nil)
+	sm := skills.NewManager(dir, w.OpenVaultPath, nil)
+	WirePlugins(w, pm, sm)
+
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		AppDataDir: dir,
+		Backend:    newMCPStubBrowserBackend(),
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:   "darwin",
+			GOARCH: "arm64",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	loop, err := StartLoopback(w, exports, pm, sm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loop.Close()
+
+	if err := mgr.BlockLoopbackURL(loop.URL); err != nil {
+		t.Fatal(err)
+	}
+	loop.SetBrowser(mgr)
+
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	const uncappedSize = 10 * 1024 * 1024 // 10 MiB (> 8 MiB proving zero size cap)
+	chunk := bytes.Repeat([]byte("A"), 32*1024)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/hero.png":
+			rw.Header().Set("Content-Type", "image/png")
+			_, _ = rw.Write(pngBytes)
+		case "/doc":
+			rw.Header().Set("Content-Type", "application/pdf")
+			rw.Header().Set("Content-Disposition", `attachment; filename="annual-report.pdf"`)
+			_, _ = rw.Write([]byte("%PDF-1.7\ncontent\n"))
+		case "/big.bin":
+			rw.Header().Set("Content-Type", "application/octet-stream")
+			for rem := uncappedSize; rem > 0; {
+				n := len(chunk)
+				if rem < n {
+					n = rem
+				}
+				if _, err := rw.Write(chunk[:n]); err != nil {
+					return
+				}
+				rem -= n
+			}
+		case "/redir-loopback":
+			http.Redirect(rw, req, loop.URL, http.StatusFound)
+		case "/redir-file":
+			rw.Header().Set("Location", "file:///etc/passwd")
+			rw.WriteHeader(http.StatusFound)
+		default:
+			http.NotFound(rw, req)
+		}
+	}))
+	defer srv.Close()
+
+	sess := overHTTP(t, loop.URL, loop.Token)
+	assetsDir := filepath.Join(w.OpenVaultPath(), "assets")
+
+	// 1. Normal image download into assets/ + workspace media event notification.
+	var imgOut browser.DownloadResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/hero.png?token=topsecret_dl_tok")+`}`)), &imgOut); err != nil {
+		t.Fatal(err)
+	}
+	if imgOut.VaultPath != "assets/hero.png" || imgOut.Filename != "hero.png" || imgOut.MimeType != "image/png" || imgOut.SizeBytes != int64(len(pngBytes)) || imgOut.Markdown != "![hero](assets/hero.png)" {
+		t.Fatalf("unexpected image download output: %+v", imgOut)
+	}
+	if strings.Contains(imgOut.URL, "topsecret_dl_tok") || strings.Contains(imgOut.FinalURL, "topsecret_dl_tok") {
+		t.Fatalf("download result leaked URL token: %+v", imgOut)
+	}
+	gotPNG, err := os.ReadFile(filepath.Join(assetsDir, "hero.png"))
+	if err != nil || !bytes.Equal(gotPNG, pngBytes) {
+		t.Fatalf("hero.png mismatch on disk: err=%v len=%d", err, len(gotPNG))
+	}
+	wsMu.Lock()
+	sawMediaDelta := false
+	for _, ev := range wsEvents {
+		if ev.Operation == "import_media" {
+			sawMediaDelta = true
+		}
+	}
+	wsMu.Unlock()
+	if !sawMediaDelta {
+		t.Fatalf("expected workspace:changed import_media event after edzet_browser_download")
+	}
+
+	// 2. PDF with Content-Disposition + collision suffixing.
+	var pdf1 browser.DownloadResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`}`)), &pdf1); err != nil {
+		t.Fatal(err)
+	}
+	if pdf1.Filename != "annual-report.pdf" || pdf1.VaultPath != "assets/annual-report.pdf" || pdf1.Markdown != "[annual-report.pdf](assets/annual-report.pdf)" {
+		t.Fatalf("unexpected pdf1 output: %+v", pdf1)
+	}
+	var pdf2 browser.DownloadResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`}`)), &pdf2); err != nil {
+		t.Fatal(err)
+	}
+	if pdf2.Filename != "annual-report-2.pdf" || pdf2.VaultPath != "assets/annual-report-2.pdf" {
+		t.Fatalf("expected collision-suffixed annual-report-2.pdf, got %+v", pdf2)
+	}
+
+	// 3. Traversal filename sanitization keeps file confined inside assets/.
+	var travOut browser.DownloadResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/doc")+`,"filename":"../../evil/escape.pdf"}`)), &travOut); err != nil {
+		t.Fatal(err)
+	}
+	if travOut.Filename != "escape.pdf" || travOut.VaultPath != "assets/escape.pdf" {
+		t.Fatalf("expected sanitized assets/escape.pdf, got %+v", travOut)
+	}
+	if _, err := os.Stat(filepath.Join(assetsDir, "escape.pdf")); err != nil {
+		t.Fatalf("expected assets/escape.pdf on disk: %v", err)
+	}
+
+	// 4. URLPolicy blocks direct and redirected loopback MCP and file:// / javascript:.
+	for _, blocked := range []string{
+		loop.URL,
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		srv.URL + "/redir-loopback",
+		srv.URL + "/redir-file",
+	} {
+		res := call(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(blocked)+`}`))
+		if code := browserErrorCode(t, res); code != browser.ErrURLBlocked {
+			t.Fatalf("expected %q for download(%q), got %q", browser.ErrURLBlocked, blocked, code)
+		}
+	}
+
+	// 5. Large multi-MB streaming (> 8 MiB) proves NO size cap.
+	var bigOut browser.DownloadResult
+	if err := json.Unmarshal(successful(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/big.bin")+`}`)), &bigOut); err != nil {
+		t.Fatal(err)
+	}
+	if bigOut.SizeBytes != uncappedSize {
+		t.Fatalf("expected %d bytes for uncapped stream, got %+v", uncappedSize, bigOut)
+	}
+	info, err := os.Stat(filepath.Join(assetsDir, bigOut.Filename))
+	if err != nil || info.Size() != uncappedSize {
+		t.Fatalf("big.bin size on disk mismatch: err=%v info=%v", err, info)
+	}
+
+	// 6. Disabling AI access rejects edzet_browser_download with ai_disabled.
+	settings := mgr.GetSettings()
+	settings.AllowAIAccess = false
+	if _, err := mgr.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, sess, "call_tool", viaCallTool("edzet_browser_download", `{"url":`+jsonQuote(srv.URL+"/hero.png")+`}`))
+	if code := browserErrorCode(t, res); code != browser.ErrAIDisabled {
+		t.Fatalf("expected %q when AI disabled, got %q", browser.ErrAIDisabled, code)
 	}
 }

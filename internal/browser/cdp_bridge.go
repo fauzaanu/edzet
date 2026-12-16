@@ -549,6 +549,34 @@ func (b *CDPBridge) CaptureViewportPreview(ctx context.Context, endpoint, tabID 
 	return dataURL, nil
 }
 
+// GetCookies retrieves session cookies matching targetURL for tabID via CDP
+// Network.getCookies.
+func (b *CDPBridge) GetCookies(ctx context.Context, endpoint, tabID, targetURL string) ([]Cookie, error) {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := sess.GetCookies(ctx, targetURL)
+	if err != nil {
+		return nil, mapCDPError(err)
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]Cookie, len(raw))
+	for i, c := range raw {
+		out[i] = Cookie{
+			Name:     c.Name,
+			Value:    c.Value,
+			Domain:   c.Domain,
+			Path:     c.Path,
+			Secure:   c.Secure,
+			HTTPOnly: c.HTTPOnly,
+		}
+	}
+	return out, nil
+}
+
 // InvalidateRefs advances the tab's CDP RefStore generation so previously
 // captured aria-refs are rejected on subsequent actions.
 func (b *CDPBridge) InvalidateRefs(tabID string, _ uint64) {
