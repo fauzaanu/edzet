@@ -1377,26 +1377,26 @@
     inset: -3px;
     border-radius: 6px;
     pointer-events: none;
-    box-shadow: 0 0 0 1px rgb(16 185 129 / 22%), 0 0 28px 2px rgb(16 185 129 / 14%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 22%, transparent), 0 0 28px 2px color-mix(in srgb, var(--ai-halo) 14%, transparent);
     transition: box-shadow 240ms var(--ease);
   }
   .filmstrip li.ai-glow::after { inset-block: 2px; inset-inline: calc(var(--number-gutter) - 3px) 3px; }
   .canvas-frame.ai-glow[data-ai='read']::after, li.ai-glow[data-ai='read']::after {
-    box-shadow: 0 0 0 1px rgb(16 185 129 / 40%), 0 0 40px 6px rgb(16 185 129 / 24%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 40%, transparent), 0 0 40px 6px color-mix(in srgb, var(--ai-halo) 24%, transparent);
     animation: ai-read 1.4s ease-in-out infinite alternate;
   }
   .canvas-frame.ai-glow[data-ai='write']::after, li.ai-glow[data-ai='write']::after {
     padding: 2px;
-    background: linear-gradient(120deg, #10b981, #2dd4bf 35%, #a3e635 65%, #10b981) 0 0 / 300% 300%;
+    background: var(--ai-rim) 0 0 / 300% 300%;
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     mask-composite: exclude;
     box-shadow: none;
-    filter: drop-shadow(0 0 14px rgb(16 185 129 / 55%));
+    filter: drop-shadow(0 0 14px color-mix(in srgb, var(--ai-halo) 55%, transparent));
     animation: ai-rim 2.2s linear infinite;
   }
-  @keyframes ai-read { to { box-shadow: 0 0 0 1px rgb(16 185 129 / 55%), 0 0 56px 12px rgb(16 185 129 / 32%); } }
+  @keyframes ai-read { to { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai-halo) 55%, transparent), 0 0 56px 12px color-mix(in srgb, var(--ai-halo) 32%, transparent); } }
   @keyframes ai-rim { to { background-position: 300% 50%; } }
   @media (prefers-reduced-motion: reduce) {
     .canvas-frame.ai-glow::after, li.ai-glow::after { animation: none; transition: none; }

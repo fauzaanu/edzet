@@ -205,7 +205,7 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   assert.doesNotMatch(read('../src/lib/i18n.svelte.ts'), /folders:|stylesAndRegisters|documentRegister|startScreen|showWorkspace/)
 })
 
-test('each working file owns its glow and provider indicator, with a fallback when the dock is hidden', () => {
+test('each working file owns one rounded trace and announces its provider even with the dock hidden', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
   const tree = read('../src/lib/components/DocumentTree.svelte')
@@ -214,21 +214,17 @@ test('each working file owns its glow and provider indicator, with a fallback wh
   for (const path of ['../src/App.svelte', '../src/lib/presentations/PresentationWorkspace.svelte', '../src/lib/spreadsheets/SpreadsheetView.svelte']) {
     assert.doesNotMatch(read(path), /ai-lock|AIWorkBanner|AIIndicator/, path + ' draws no indicator of its own')
   }
-  // No "AI working" words: the provider logo with its orbit and wave, spoken labels for screen readers.
-  assert.doesNotMatch(indicator + masthead, /AI working/)
-  assert.doesNotMatch(indicator, /class="ai-label"/)
-  assert.match(indicator, /<ProviderIcon provider=\{harness\}/)
-  assert.match(indicator, /role="status" aria-label=\{spoken\}/)
-  assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
-  assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
-  assert.match(tree, /\{#if working\}<span class="file-glow" aria-hidden="true"><\/span>\{\/if\}/)
+  assert.doesNotMatch(indicator, /ProviderIcon|ai-logo|ai-wave|progressbar|ai-orbit/)
+  assert.match(indicator, /class="sr-only" role="status"[^>]*>\{spoken\}/)
+  assert.match(indicator, /providerName \+ ' ' \+ verb/)
+  assert.match(indicator, /<svg class="file-glow" aria-hidden="true"/)
+  assert.match(indicator, /<rect [^>]*pathLength="100"/)
+  assert.match(indicator, /stroke-dashoffset: -100/)
+  assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none; stroke-dasharray: none;/)
+  assert.match(indicator, /@media print \{ \.file-glow \{ display: none; \} \}/)
+  assert.doesNotMatch(tree + masthead, /<span class="file-glow"/)
+  assert.match(tree, /Working <time>\{elapsed\(now, working.startedAt\)\}/)
   assert.match(tree, /\{#if active\}\s*<FileSaveStatus/)
-  const css = read('../src/app.css')
-  assert.match(css, /@media print \{\s*\.file-glow \{ display: none; \}/)
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.file-glow, \.file-glow::after \{ animation: none; \}/)
-  assert.equal(indicator.match(/border-radius: 0;/g).length, 1, 'the indicator is square')
-  assert.doesNotMatch(indicator, /border-radius: (?!0;)/)
-  assert.match(indicator, /@media print \{ \.ai-indicator \{ display: none; \} \}/)
   // No Stop in the top bar: runs stop from the chat composer or the inline slip.
   assert.doesNotMatch(indicator, /<button|ai-stop|Stop<|assistant\.stop|lucide/)
 })

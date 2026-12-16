@@ -521,16 +521,16 @@
     inset: 0;
     z-index: 3;
     pointer-events: none;
-    box-shadow: inset 0 0 0 1px rgb(16 185 129 / 28%), inset 0 0 24px rgb(16 185 129 / 12%);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 28%, transparent), inset 0 0 24px color-mix(in srgb, var(--ai-halo) 12%, transparent);
     transition: box-shadow 240ms var(--ease);
   }
   .body.ai-glow[data-ai='read']::after {
-    box-shadow: inset 0 0 0 1px rgb(16 185 129 / 45%), inset 0 0 36px rgb(16 185 129 / 22%);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), inset 0 0 36px color-mix(in srgb, var(--ai-halo) 22%, transparent);
     animation: grid-read 1.4s ease-in-out infinite alternate;
   }
   .body.ai-glow[data-ai='write']::after {
     padding: 2px;
-    background: linear-gradient(120deg, #10b981, #2dd4bf 35%, #a3e635 65%, #10b981) 0 0 / 300% 300%;
+    background: var(--ai-rim) 0 0 / 300% 300%;
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -538,7 +538,7 @@
     box-shadow: none;
     animation: grid-rim 2.2s linear infinite;
   }
-  @keyframes grid-read { to { box-shadow: inset 0 0 0 1px rgb(16 185 129 / 60%), inset 0 0 48px rgb(16 185 129 / 30%); } }
+  @keyframes grid-read { to { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 60%, transparent), inset 0 0 48px color-mix(in srgb, var(--ai-halo) 30%, transparent); } }
   @keyframes grid-rim { to { background-position: 300% 50%; } }
   @media (prefers-reduced-motion: reduce) { .body.ai-glow::after { animation: none; transition: none; } }
   @media print { .body.ai-glow::after { display: none; } }

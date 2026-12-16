@@ -3223,22 +3223,22 @@
   }
   .ai-glow::before {
     background:
-      linear-gradient(105deg, transparent 30%, rgb(52 211 153 / 22%) 46%, rgb(167 243 208 / 26%) 50%, rgb(52 211 153 / 22%) 54%, transparent 70%) 0 0 / 250% 100% no-repeat,
-      linear-gradient(135deg, rgb(16 185 129 / 9%), rgb(20 184 166 / 6%));
-    box-shadow: 0 0 22px 2px rgb(16 185 129 / 20%);
+      linear-gradient(105deg, transparent 30%, color-mix(in srgb, var(--ai-green) 22%, transparent) 46%, color-mix(in srgb, var(--ai-green) 26%, transparent) 50%, color-mix(in srgb, var(--ai-green) 22%, transparent) 54%, transparent 70%) 0 0 / 250% 100% no-repeat,
+      linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 9%, transparent), color-mix(in srgb, var(--ai-teal) 6%, transparent));
+    box-shadow: 0 0 22px 2px color-mix(in srgb, var(--ai-halo) 20%, transparent);
     animation: ai-sweep 1.6s linear infinite;
   }
   .ai-glow[data-ai='write']::before {
     background:
-      linear-gradient(105deg, transparent 25%, rgb(52 211 153 / 30%) 45%, rgb(190 242 100 / 26%) 50%, rgb(45 212 191 / 30%) 55%, transparent 75%) 0 0 / 250% 100% no-repeat,
-      linear-gradient(135deg, rgb(16 185 129 / 16%), rgb(45 212 191 / 12%) 50%, rgb(132 204 22 / 10%));
-    box-shadow: 0 0 30px 6px rgb(16 185 129 / 32%);
+      linear-gradient(105deg, transparent 25%, color-mix(in srgb, var(--ai-green) 30%, transparent) 45%, color-mix(in srgb, var(--ai-lime) 26%, transparent) 50%, color-mix(in srgb, var(--ai-teal) 30%, transparent) 55%, transparent 75%) 0 0 / 250% 100% no-repeat,
+      linear-gradient(135deg, color-mix(in srgb, var(--ai-halo) 16%, transparent), color-mix(in srgb, var(--ai-teal) 12%, transparent) 50%, color-mix(in srgb, var(--ai-lime) 10%, transparent));
+    box-shadow: 0 0 30px 6px color-mix(in srgb, var(--ai-halo) 32%, transparent);
     animation: ai-sweep 1.1s linear infinite, ai-breathe 1.1s ease-in-out infinite alternate;
   }
   /* Writing draws a gradient rim around the paragraph. */
   .ai-glow[data-ai='write']::after {
     padding: 1.5px;
-    background: linear-gradient(120deg, #10b981, #2dd4bf 40%, #a3e635 70%, #10b981) 0 0 / 300% 300%;
+    background: var(--ai-rim) 0 0 / 300% 300%;
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -3246,7 +3246,7 @@
     animation: ai-rim 2.4s linear infinite;
   }
   @keyframes ai-sweep { from { background-position: 150% 0, 0 0; } to { background-position: -150% 0, 0 0; } }
-  @keyframes ai-breathe { from { box-shadow: 0 0 18px 2px rgb(16 185 129 / 22%); } to { box-shadow: 0 0 34px 8px rgb(16 185 129 / 40%); } }
+  @keyframes ai-breathe { from { box-shadow: 0 0 18px 2px color-mix(in srgb, var(--ai-halo) 22%, transparent); } to { box-shadow: 0 0 34px 8px color-mix(in srgb, var(--ai-halo) 40%, transparent); } }
   @keyframes ai-rim { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
 
   @media (prefers-reduced-motion: reduce) {

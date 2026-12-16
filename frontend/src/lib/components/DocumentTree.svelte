@@ -838,7 +838,6 @@
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
-        {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
         <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
@@ -1024,7 +1023,6 @@
   {@const working = running.has(document.id)}
   <li class="ft-row result" data-import-folder={document.folderId} class:live={working} class:file-card={working || active} class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
-    {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
     <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
       aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
       <span class="result-text">
@@ -1443,9 +1441,10 @@
   .ft-row:is(.file-card, .result) { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
   .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
   .ft-row.current, .ft-row.current:hover { --row-bg: var(--selection); }
-  .file-card .file-glow { border-radius: inherit; overflow: hidden; }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
-  .file-card.live, .file-card.live:hover { --row-bg: transparent; }
+  .file-card.live:not(:focus-within, .menu-open) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-green) 32%, transparent);
+  }
   .file-card .ft-item { min-block-size: 0; padding: 0; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */
@@ -1468,9 +1467,10 @@
   .compact .file-card:not(.live, .current) .file-info > :not(svg) { display: none; }
   .compact .file-card:not(.live, .current):is(:hover, :focus-within, .menu-open) .file-info { visibility: hidden; }
   .compact .file-card .ft-actions { inset-block-start: 2px; }
-  @container (max-width: 215px) {
-    .current .working { font-size: 0; }
-    .current .working time { font-size: var(--fs-12); }
+  /* Reserve the retry button and elapsed time at the minimum dock width. */
+  @container (max-width: 205px) {
+    .file-info:has(:global(.save-failed)) .working { font-size: 0; }
+    .file-info:has(:global(.save-failed)) .working time { font-size: var(--fs-12); }
   }
 
   .ft-rename {

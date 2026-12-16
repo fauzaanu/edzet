@@ -42,6 +42,13 @@ body { margin: 0; }
   --pressed: light-dark(rgb(16 24 40 / 10%), rgb(232 238 255 / 12%));
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
+  /* Edzet icon stroke and halo, with darker stops on light surfaces. */
+  --ai-lime: light-dark(#68a000, #e6ff7a);
+  --ai-green: light-dark(#00995c, #4dffa6);
+  --ai-teal: light-dark(#008879, #14dcc8);
+  --ai-halo: light-dark(#00bc78, #42ffad);
+  --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
+
   /* Accent */
   --accent: light-dark(var(--accent-light, #1355ac), var(--accent-dark, #a3c7f6));
   --accent-solid: light-dark(var(--accent-fill, #1a72e6), var(--accent-dark, #a3c7f6));
@@ -316,34 +323,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   backdrop-filter: blur(20px) saturate(180%);
   border-block-end: 1px solid var(--line);
 }
-/* The activity wash stays within the working file. */
-.file-glow {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(90deg, transparent, rgb(16 185 129 / 14%) 30%, rgb(45 212 191 / 16%) 50%, rgb(16 185 129 / 14%) 70%, transparent) 0 0 / 200% 100%,
-    linear-gradient(light-dark(rgb(16 185 129 / 6%), rgb(16 185 129 / 9%)), light-dark(rgb(16 185 129 / 10%), rgb(16 185 129 / 14%)));
-  animation: file-shimmer 3.2s linear infinite;
-}
-.file-glow::after {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
-  block-size: 2px;
-  background: linear-gradient(90deg, transparent, #10b981 25%, #2dd4bf 50%, #a3e635 75%, transparent) 0 0 / 200% 100%;
-  animation: file-shimmer 2.2s linear infinite;
-}
-
-@keyframes file-shimmer { from { background-position: 200% 0, 0 0; } to { background-position: 0 0, 0 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .file-glow, .file-glow::after { animation: none; }
-}
-@media print {
-  .file-glow { display: none; }
-}
 .masthead :is(.masthead-group, .masthead-lead) > button {
   min-block-size: var(--h-compact);
   padding: 2px 8px;
@@ -374,6 +353,11 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   min-inline-size: 0;
   max-inline-size: 100%;
   font-size: var(--fs-13);
+}
+.masthead-title.live {
+  padding: 4px 10px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-green) 32%, transparent);
 }
 .masthead-title .file-title {
   flex: 0 1 auto;

@@ -214,8 +214,7 @@
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </button>
     </div>
-    <div class="masthead-title" role="group" aria-label="Open file">
-      {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
+    <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
       {#if studioOpen}
         <bdi class="file-title">{studioViewTitle}</bdi>
       {:else if page}
