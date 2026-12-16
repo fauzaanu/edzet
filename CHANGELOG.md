@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+- **Project chat** keeps its conversation and CLI session when you switch files. Schedule a follow-up in the same chat and Edzet remembers which file it concerns.
+- **Projects** now groups files, pinned items and recent activity in one sidebar. Follow along as Edzet opens the file, slide, sheet or browser page it is working on.
+- **Edzet Browser** saves pages in your project, keeps navigation history in Trails and uses WebView2 on Windows.
+- **Editing and export** improvements include quick access to paragraph actions and formatting controls, custom accent colors and fixes for PDF page breaks.
+
+**Upgrading** from 0.4.0 moves the workspace database from schema 14 to 16. Migrations `014_chat_schedules.sql` and `015_schedule_document.sql` store scheduled follow-ups and their original file references. Older builds cannot open the upgraded database. Back up the Edzet app data folder before upgrading if you may need to go back.
+
 ## 0.4.0
 
 - **Built-in Browser plugin (`browser`, Issue #120 / PR #124):**
