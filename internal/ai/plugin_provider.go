@@ -64,7 +64,8 @@ const (
 
 var pluginModel = regexp.MustCompile(`^[A-Za-z0-9._:/@+][A-Za-z0-9._:/@+-]{0,199}$`)
 
-func validModel(id string, plugin bool) bool {
+// ValidModelID checks the runner syntax for a nonempty model identifier.
+func ValidModelID(id string, plugin bool) bool {
 	if plugin {
 		return pluginModel.MatchString(id)
 	}

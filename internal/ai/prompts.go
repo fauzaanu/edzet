@@ -186,7 +186,7 @@ func toolsLine(c WritingContext) string {
 		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
 	}
 	if c.Delegation {
-		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task (edzet_orchestrator_capabilities lists the providers and models). Do not poll edzet_task_status: you are given each result when it is ready.\n"
+		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task. Omit target to inherit this chat's provider and model. For a named model, call edzet_orchestrator_capabilities once with query before delegating. Reuse the exact available harness.id and model.id as target.harness and target.model for parallel tasks. Never guess or substitute. If ambiguous or unavailable, ask the user. Do not poll edzet_task_status: you are given each result when it is ready.\n"
 	}
 	return line
 }

@@ -171,7 +171,9 @@ type Subagents struct {
 	quotaLeft func(ctx context.Context, harnessID string) string
 
 	// mu guards the maps and orders a task's start against its end.
-	mu          sync.Mutex
+	mu sync.Mutex
+	// Discovered models are scoped to the calling run and shared by parallel delegates.
+	discovered  map[string]map[string][]ai.Model
 	byRun       map[string]string
 	batchRuns   map[string]chan ai.Terminal
 	batchCancel map[string]context.CancelFunc
@@ -182,7 +184,7 @@ type Subagents struct {
 
 // NewSubagents wires the runtime to the runner. emit may be nil.
 func NewSubagents(chats *Chats, runner ChildRunner, emit func(chat.SubagentChanged)) *Subagents {
-	s := &Subagents{chats: chats, runner: runner, emit: emit, byRun: map[string]string{},
+	s := &Subagents{discovered: make(map[string]map[string][]ai.Model), chats: chats, runner: runner, emit: emit, byRun: map[string]string{},
 		batchRuns: map[string]chan ai.Terminal{}, batchCancel: map[string]context.CancelFunc{},
 		roleOf:  map[string]string{},
 		settled: map[string]chan struct{}{}, waiting: map[string]int{}}
@@ -443,7 +445,7 @@ func (s *Subagents) Delegate(ctx context.Context, caller TaskCaller, req Delegat
 	}
 	childSkills := filterChildSkills(cleaned.Role, req.Skills, caller.LoadedSkills, enabled)
 
-	harness, modelID, err := s.resolveHarness(parent, cleaned.Role, req)
+	harness, modelID, err := s.resolveHarness(ctx, caller.RunID, parent, cleaned.Role, req)
 	if err != nil {
 		return TaskStatus{}, err
 	}
@@ -483,9 +485,12 @@ func (s *Subagents) Delegate(ctx context.Context, caller TaskCaller, req Delegat
 	return s.await(ctx, task.TaskID, time.Duration(cleaned.TimeoutMs)*time.Millisecond)
 }
 
-func (s *Subagents) resolveHarness(parent chat.Thread, role string, req DelegateRequest) (ai.Harness, string, error) {
+func (s *Subagents) resolveHarness(ctx context.Context, runID string, parent chat.Thread, role string, req DelegateRequest) (ai.Harness, string, error) {
 	harnessID := strings.TrimSpace(req.Harness)
 	modelID := strings.TrimSpace(req.Model)
+	if (req.Model != "" && modelID == "") || (req.Harness != "" && harnessID == "") {
+		return ai.Harness{}, "", chat.Refuse(model.ErrValidation, chat.ReasonModelInvalid, "target ids cannot be whitespace")
+	}
 	if harnessID == "" {
 		harnessID = parent.Harness
 		if modelID == "" {
@@ -516,6 +521,34 @@ func (s *Subagents) resolveHarness(parent chat.Thread, role string, req Delegate
 		}
 		return ai.Harness{}, "", chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable,
 			harness.ID+" cannot generate images; "+hint)
+	}
+	if modelID != "" && modelID != "Default" {
+		invalid := func(message string) (ai.Harness, string, error) {
+			return ai.Harness{}, "", chat.Refuse(model.ErrValidation, chat.ReasonModelInvalid, message+". Use edzet_orchestrator_capabilities with query and copy the exact harness and model ids")
+		}
+		if !ai.ValidModelID(modelID, harness.Source == "plugin") {
+			return invalid("Invalid model id")
+		}
+		// An omitted target can reuse the running parent's model even if
+		// the provider cannot enumerate it. Never replace it with a default.
+		if req.Model != "" || req.Effort != "" {
+			s.mu.Lock()
+			models, found := s.discovered[runID][harness.ID]
+			s.mu.Unlock()
+			if !found {
+				models = s.runner.ListModels(ctx, harness.ID)
+			}
+			i := slices.IndexFunc(models, func(m ai.Model) bool { return m.ID == modelID })
+			if i < 0 {
+				return invalid("Model id is not listed for this provider")
+			}
+			if models[i].ImageOnly && role != "image" {
+				return invalid("This model only generates images")
+			}
+			if req.Effort != "" && !slices.Contains(models[i].Efforts, req.Effort) {
+				return invalid("Unsupported effort for this model")
+			}
+		}
 	}
 	if s.prepare == nil {
 		return ai.Harness{}, "", chat.Refuse(model.ErrUnavailable, chat.ReasonProviderUnavailable, "sub-agents are not available")
@@ -837,6 +870,7 @@ func (s *Subagents) await(ctx context.Context, taskID string, timeout time.Durat
 // settle records the end of a child run. It is the runner's terminal observer.
 func (s *Subagents) settle(ended ai.Terminal) {
 	s.mu.Lock()
+	delete(s.discovered, ended.Run.RunID)
 	if ch, ok := s.batchRuns[ended.Run.RunID]; ok {
 		delete(s.batchRuns, ended.Run.RunID)
 		s.mu.Unlock()
@@ -1008,6 +1042,13 @@ func (s *Subagents) delivered(ctx context.Context, tasks []chat.Subagent) {
 	}
 }
 
+// Match human spacing against provider punctuation without changing returned IDs.
+var modelSeparators = regexp.MustCompile(`[[:space:]_.:/‐‑–—-]+`)
+
+func modelSearchKey(name string) string {
+	return strings.ToLower(modelSeparators.ReplaceAllString(name, " "))
+}
+
 // Capabilities lists the harnesses and models a chat can delegate to, with the
 // limits. search filters by harness or model name or id.
 func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search string) (Capabilities, error) {
@@ -1018,10 +1059,11 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 	if err != nil {
 		return Capabilities{}, err
 	}
-	needle := strings.ToLower(search)
+	needle := modelSearchKey(search)
+	catalog := make(map[string][]ai.Model)
 	matches := func(values ...string) bool {
 		for _, value := range values {
-			if strings.Contains(strings.ToLower(value), needle) {
+			if strings.Contains(modelSearchKey(value), needle) {
 				return true
 			}
 		}
@@ -1055,7 +1097,11 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 		}
 		whole := matches(harness.ID, harness.Label, harness.Name)
 		if harness.Available {
-			for _, m := range s.runner.ListModels(ctx, harness.ID) {
+			catalog[harness.ID] = s.runner.ListModels(ctx, harness.ID)
+			for _, m := range catalog[harness.ID] {
+				if m.ID != "" && !ai.ValidModelID(m.ID, harness.Source == "plugin") {
+					continue
+				}
 				if whole || matches(m.ID, m.Label) {
 					item.Models = append(item.Models, CapabilityModel{ID: m.ID, Label: m.Label, Image: m.Image || m.ImageOnly, Efforts: m.Efforts})
 				}
@@ -1064,6 +1110,11 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 		if whole || len(item.Models) > 0 {
 			result.Harnesses = append(result.Harnesses, item)
 		}
+	}
+	if caller.RunID != "" && ctx.Err() == nil {
+		s.mu.Lock()
+		s.discovered[caller.RunID] = catalog
+		s.mu.Unlock()
 	}
 	// Trim the longest model lists until the reply fits.
 	for {

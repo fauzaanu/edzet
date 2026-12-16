@@ -641,7 +641,7 @@ func TestDelegationRefusals(t *testing.T) {
 	}
 	_, err = b.subs.Delegate(ctx, b.caller(thread.ID), DelegateRequest{Task: strings.Repeat("a", chat.MaxTaskBytes+1)})
 	checkError(t, err, model.ErrValidation)
-	// A run that failed to start is recorded as failed and does not count as live.
+	// Rejected targets do not count as live.
 	if live, _, err := b.w.store.CountChatSubagents(ctx, thread.ID); err != nil || live != 0 {
 		t.Fatalf("%d live tasks, %v", live, err)
 	}
@@ -979,5 +979,70 @@ func TestIllustrationFallbackAndChildSkillsIntersection(t *testing.T) {
 	imgReqs := b.image.requests()
 	if len(imgReqs) == 0 || len(imgReqs[len(imgReqs)-1].AllowedSkills) != 0 {
 		t.Fatalf("image child got skills: %+v", imgReqs[len(imgReqs)-1].AllowedSkills)
+	}
+}
+
+func TestNamedResearchDelegation(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	const id = "gpt-5.6-luna"
+	thread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: b.folder.Workspace.ID, Harness: "fake", Model: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.chats.setSession(ctx, thread.ID, "fake", "parent-session"); err != nil {
+		t.Fatal(err)
+	}
+	caller := b.caller(thread.ID)
+	b.runner.models["fake"] = []ai.Model{{ID: id, Label: "GPT-5.6-Luna", Efforts: []string{"low"}}}
+	b.runner.models["fakeimg"] = []ai.Model{{ID: "vendor/other", Label: "GPT 5.6 Luna"}}
+	caps, err := b.subs.Capabilities(ctx, caller, "5.6 Luna")
+	if err != nil || len(caps.Harnesses) != 2 {
+		t.Fatalf("ambiguous matches = %+v, %v", caps, err)
+	}
+	// Reuse the list from discovery even if a second enumeration would fail.
+	delete(b.runner.models, "fake")
+	for _, req := range []DelegateRequest{
+		{Model: "5.6 Luna"}, {Model: " "}, {Model: "luna"}, {Model: "vendor/other", Harness: "fake"},
+		{Model: id, Effort: "high"}, {Model: id, Harness: "fakeimg", Role: "image", Images: []ImageBatchItem{{Name: "test", Prompt: "Sky"}}},
+	} {
+		req.Task = "Research"
+		_, err := b.subs.Delegate(ctx, caller, req)
+		wantReason(t, err, chat.ReasonModelInvalid)
+	}
+	if _, total, err := b.w.store.CountChatSubagents(ctx, thread.ID); err != nil || total != 0 {
+		t.Fatalf("rejected tasks persisted: %d, %v", total, err)
+	}
+	results := make(chan error, 3)
+	for range 3 {
+		go func() {
+			status, err := b.subs.Delegate(ctx, caller, DelegateRequest{Task: "Research", Role: "research", Harness: "fake", Model: id, Mode: chat.ModeWait, TimeoutMs: 20000})
+			if err == nil && (status.Status != chat.StatusDone || status.Model != id) {
+				err = fmt.Errorf("named child = %+v", status)
+			}
+			results <- err
+		}()
+	}
+	for range 3 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	next := caller
+	next.RunID = "another-run"
+	if _, err := b.subs.Delegate(ctx, next, DelegateRequest{Task: "Research", Model: id}); reasonOf(err) != chat.ReasonModelInvalid {
+		t.Fatalf("stale catalog reused: %v", err)
+	}
+	inherited, err := b.subs.Delegate(ctx, next, DelegateRequest{Task: "Research", Role: "research", Mode: chat.ModeWait})
+	if err != nil || inherited.Model != id || inherited.Status != chat.StatusDone {
+		t.Fatalf("inherited = %+v, %v", inherited, err)
+	}
+	for _, req := range b.driver.requests() {
+		if req.Model != id || req.SessionID != "" || !req.ReadOnly {
+			t.Fatal("child changed model, inherited session or lost research restrictions")
+		}
+	}
+	if _, err := b.runner.Start(ai.Request{Harness: "fake", Model: id, SessionID: "invalid session"}); err == nil || !strings.Contains(err.Error(), "invalid AI session id") {
+		t.Fatalf("bad session = %v", err)
 	}
 }

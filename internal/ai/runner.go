@@ -226,12 +226,15 @@ func (r *Runner) Start(req Request) (string, error) {
 	if isPlugin {
 		customImage = plugged.info.Image
 	}
+	if req.SessionID != "" && !safeSession.MatchString(req.SessionID) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI session id"}
+	}
 	if (!cli && customDriver == nil) ||
 		(req.SaveImage != nil && req.Harness != "codex" && req.Harness != "antigravity" && !customImage) ||
 		(req.ImageStore != nil && (req.Harness != "codex" || req.SaveImage != nil)) ||
-		(req.Model != "" && req.Model != "Default" && !validModel(req.Model, isPlugin)) ||
-		(req.SessionID != "" && !safeSession.MatchString(req.SessionID)) || !ValidEffort(req.Effort) {
-		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or session"}
+		(req.Model != "" && req.Model != "Default" && !ValidModelID(req.Model, isPlugin)) ||
+		!ValidEffort(req.Effort) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or effort"}
 	}
 	if len(req.History) > 50 {
 		return "", attachmentError("chat history exceeds 50 messages")

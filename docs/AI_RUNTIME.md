@@ -62,6 +62,7 @@ Rules for local AI CLI harnesses, AI provider plugins, Agent Skills, Chat persis
 ## Sub-agents
 
 - Sub-agents are a core chat feature, not a plugin one: a chat run can hand tasks to another run on any available provider (`edzet_orchestrator_capabilities`, `edzet_delegate_task`, `edzet_task_status`, `edzet_task_cancel`), and read stored chats (`edzet_list_chat_threads`, `edzet_read_chat_thread`).
+- For a named model, call `edzet_orchestrator_capabilities` once with a query such as `{"query":"5.6 Luna"}` (`search` remains an alias). Reuse the available harness and model IDs as `target.harness` and `target.model` across parallel tasks. Ask for clarification when the match is ambiguous or unavailable. Omit the entire target to inherit the parent provider and model with a fresh session. Specifying only a harness selects its default model.
 - `edzet_delegate_task` also supports image batches (`images` + `style`), `illustration` SVG fallback, and child `skills`.
 - Limits are constants: **one level deep**, **3 running at once**, **20 per chat**.
 - When sub-agents finish, Edzet continues the chat that started them with one turn (the completion wake-up, `chat:changed` with `wake`), never while the chat is archived, deleted, or stopped by its user, and each result is delivered once. Plugins cannot auto-invoke Edzet Chat or the AI CLIs.

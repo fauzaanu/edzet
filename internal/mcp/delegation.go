@@ -75,7 +75,7 @@ func (cat *toolCatalog) taskCaller(ctx context.Context) app.TaskCaller {
 
 type delegateTarget struct {
 	Harness string `json:"harness,omitempty" jsonschema:"Provider id from edzet_orchestrator_capabilities, such as codex, claude or antigravity. Omit for this chat's own provider."`
-	Model   string `json:"model,omitempty" jsonschema:"Model id of that provider. Omit for its default."`
+	Model   string `json:"model,omitempty" jsonschema:"Exact model id from capabilities. Omit target to inherit this chat's provider and model. Harness alone selects its default."`
 	Effort  string `json:"effort,omitempty" jsonschema:"Thinking level the model lists, such as low or high"`
 }
 
@@ -107,17 +107,21 @@ func registerDelegationTools(cat *toolCatalog, subagents *app.Subagents) {
 	if subagents == nil {
 		return
 	}
-	toolRaw(cat, "delegation", "orchestrator_capabilities", "List the AI providers and models a sub-agent can run on, with the sub-agent limits and roles. Pass search to filter by provider or model name.",
+	toolRaw(cat, "delegation", "orchestrator_capabilities", "List the AI providers and models a sub-agent can run on, with the sub-agent limits and roles. Use query to filter by provider or model name or id. Copy the exact harness and model ids from an available match.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-			Search string `json:"search,omitempty" jsonschema:"Filter providers and models by name or id"`
+			Query  string `json:"query,omitempty" jsonschema:"Provider or model name or id, e.g. 5.6 Luna"`
+			Search string `json:"search,omitempty" jsonschema:"Alias for query"`
 		}) (*sdk.CallToolResult, app.Capabilities, error) {
-			out, err := subagents.Capabilities(ctx, cat.taskCaller(ctx), in.Search)
+			if in.Query == "" {
+				in.Query = in.Search
+			}
+			out, err := subagents.Capabilities(ctx, cat.taskCaller(ctx), in.Query)
 			if err != nil {
 				return delegationError(err), out, nil
 			}
 			return nil, out, nil
 		})
-	toolRaw(cat, "delegation", "delegate_task", "Start one sub-agent: another AI run, on this chat's provider or any other available one, that works on a self-contained task in this folder and reports back. It gets only task, no conversation history. Returns a taskId at once; you are given the result when it is ready. Up to 3 run at a time.",
+	toolRaw(cat, "delegation", "delegate_task", "Start one sub-agent: another AI run, on this chat's provider or any other available one, that works on a self-contained task in this folder and reports back. It gets only task, no conversation history. Returns a taskId at once; you are given the result when it is ready. Up to 3 run at a time. For a named model call edzet_orchestrator_capabilities once and reuse exact ids across tasks. Ask if ambiguous or unavailable.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in delegateInput) (*sdk.CallToolResult, app.TaskStatus, error) {
 			request := app.DelegateRequest{
 				Task:            in.Task,

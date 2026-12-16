@@ -38,6 +38,7 @@ func (listedRunner) ListModels(context.Context, string) []ai.Model {
 	for i := range models {
 		models[i] = ai.Model{ID: "vendor/a-model-with-a-long-identifier-" + jsonInt(i), Label: "A Model With A Long Name " + jsonInt(i), Efforts: []string{"low", "high"}}
 	}
+	models[399] = ai.Model{ID: "gpt-5.6-luna", Label: "GPT-5.6-Luna"}
 	return models
 }
 
@@ -166,6 +167,14 @@ func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
 		t.Fatalf("capabilities are %d bytes: %+v, %v", len(raw), capabilities.Limits, err)
 	}
 
+	for _, args := range []string{`{"query":"5.6 Luna"}`, `{"search":"GPT 5.6 LUNA"}`} {
+		var filtered app.Capabilities
+		if err := json.Unmarshal(successful(t, session, "orchestrator_capabilities", args), &filtered); err != nil ||
+			len(filtered.Harnesses) != 1 || filtered.Harnesses[0].ID != "fake" ||
+			len(filtered.Harnesses[0].Models) != 1 || filtered.Harnesses[0].Models[0].ID != "gpt-5.6-luna" {
+			t.Fatalf("lookup %s: %+v, %v", args, filtered, err)
+		}
+	}
 	for len(events) > 0 {
 		<-events
 	}
