@@ -22,8 +22,8 @@
 
 <script lang="ts">
   import { ChevronRight } from '@lucide/svelte'
-  import { tick } from 'svelte'
-  import { contextMenu } from '../stores/contextMenu.svelte'
+  import { tick, untrack } from 'svelte'
+  import { contextMenu, sidebarMenuLeft } from '../stores/contextMenu.svelte'
 
   /** Space kept between the menu and every viewport edge. */
   const EDGE = 12
@@ -54,6 +54,10 @@
     // Flip to the other side of the pointer when the preferred side would clip.
     let x = menu.x + OFFSET
     if (x + width > viewportWidth - EDGE) x = menu.x - OFFSET - width
+    const viewport = untrack(() => menu.viewport?.())
+    if (viewport && viewport.width > 0) {
+      x = sidebarMenuLeft(menu.x, width, viewport, EDGE, viewportWidth) ?? x
+    }
     let y = menu.y + OFFSET
     if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
     left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
@@ -78,19 +82,39 @@
     }
   })
 
+  // Native views sit above the webview. Measure both painted surfaces,
+  // including changes from font loading and keyboard-opened submenus.
+  $effect(() => {
+    const panel = surface
+    if (!contextMenu.current?.viewport || !panel) return
+    const sub = subSurface
+    void [left, subFlip]
+    const measure = () => contextMenu.measure([panel, ...(sub ? [sub] : [])].map(el => el.getBoundingClientRect()))
+    // Wait for the position and flip class to reach the DOM. Measuring
+    // the initial (0, 0) would briefly hide a page beside a right dock.
+    let active = true
+    void tick().then(() => { if (active) measure() })
+    const observer = new ResizeObserver(measure)
+    observer.observe(panel)
+    if (sub) observer.observe(sub)
+    return () => {
+      active = false
+      observer.disconnect()
+    }
+  })
+
   /** Places an open submenu beside its row, flipping or shifting to stay on screen. */
   $effect(() => {
     const sub = subSurface
     if (openSub === null || !sub || !surface) return
-    subFlip = false
-    subShift = 0
-    void tick().then(() => {
-      const rect = sub.getBoundingClientRect()
-      const viewportWidth = document.documentElement.clientWidth
-      const viewportHeight = document.documentElement.clientHeight
-      subFlip = rect.right > viewportWidth - EDGE
-      subShift = Math.min(0, viewportHeight - EDGE - rect.bottom)
-    })
+    const rect = sub.getBoundingClientRect()
+    const parent = surface.getBoundingClientRect()
+    const viewport = contextMenu.current?.viewport?.()
+    const fitsLeft = parent.left + 4 - rect.width >= EDGE
+    const right = parent.right - 4 + rect.width
+    subFlip = right > document.documentElement.clientWidth - EDGE ||
+      Boolean(viewport && parent.right <= viewport.x && right > viewport.x && fitsLeft)
+    subShift = Math.min(0, document.documentElement.clientHeight - EDGE - (rect.bottom - untrack(() => subShift)))
   })
 
   async function showSub(index: number, focus: boolean) {

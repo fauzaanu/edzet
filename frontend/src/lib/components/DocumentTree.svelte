@@ -720,7 +720,8 @@
   /** Opens a row menu and keeps that row marked until the menu closes. */
   function openMenu(event: MouseEvent, id: string, entries: MenuItem[]) {
     menuTarget = id
-    contextMenu.open(event, entries as MenuEntry[], () => { if (menuTarget === id) menuTarget = null })
+    contextMenu.open(event, entries as MenuEntry[], () => { if (menuTarget === id) menuTarget = null },
+      () => browserStore.viewportMounted ? browserStore.lastBounds : null)
     if (!contextMenu.current) menuTarget = null
   }
 

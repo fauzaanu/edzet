@@ -315,7 +315,7 @@
     paletteOpen,
     updateModalOpen: updates.modalOpen,
     pageStylesOpen,
-    contextMenuOpen: Boolean(contextMenu.current),
+    contextMenuOpen: contextMenu.occludesBrowser,
     pluginModalOpen,
     chatOverlayOpen: chatOverlay && layout.rightOpen,
   }))

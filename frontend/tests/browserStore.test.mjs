@@ -1350,6 +1350,70 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
   }
 })
 
+test('Files menus leave a disjoint native page live and suppress overlapping surfaces', async t => {
+  const { contextMenu, sidebarMenuLeft } = await server.ssrLoadModule('/src/lib/stores/contextMenu.svelte.ts')
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1')], activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.ensureFile()
+  store.setSurfaceMode('workspace')
+  const detach = store.attachViewport({ x: 300, y: 80, width: 900, height: 640, dpr: 2 })
+  await new Promise(resolve => setImmediate(resolve))
+  bridge.calls.length = 0
+  bridge.captureViewportPreview = async () => { bridge.calls.push(['preview']); return '' }
+  const changes = () => bridge.calls.filter(([name]) => ['preview', 'setViewportVisible'].includes(name))
+  globalThis.document = { activeElement: null }
+  globalThis.HTMLElement = class {}
+  t.after(() => {
+    contextMenu.close(false)
+    detach()
+    delete globalThis.document
+    delete globalThis.HTMLElement
+  })
+  const event = { clientX: 270, clientY: 160, preventDefault() {}, stopPropagation() {} }
+  const viewport = () => store.lastBounds
+  const entries = [{ label: 'Open', run() {} }]
+  const open = () => contextMenu.open(event, entries, undefined, viewport)
+  let release
+  function sync() {
+    if (contextMenu.occludesBrowser) release ??= store.pushOverlay()
+    else { release?.(); release = undefined }
+  }
+  open()
+  sync()
+  const left = sidebarMenuLeft(270, 216, viewport(), 12, 1200)
+  const root = { left, right: left + 216 }
+  assert.ok(root.left >= 12 && root.right < 300)
+  contextMenu.measure([root])
+  sync()
+  contextMenu.close(false)
+  sync()
+  await Promise.resolve()
+  assert.deepEqual(changes(), [])
+
+  open()
+  contextMenu.measure([root, { left: root.right - 4, right: root.right + 172 }])
+  sync()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(changes(), [['preview'], ['setViewportVisible', false]])
+  contextMenu.measure([root])
+  sync()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(changes().at(-1), ['setViewportVisible', true])
+
+  store.lastBounds = { ...viewport(), x: 190 }
+  assert.equal(contextMenu.occludesBrowser, true, 'a narrower dock no longer fits')
+  store.lastBounds = { ...viewport(), x: 0 }
+  const right = sidebarMenuLeft(1160, 216, viewport(), 12, 1200)
+  contextMenu.measure([{ left: right, right: right + 216 }])
+  assert.equal(contextMenu.occludesBrowser, false, 'right dock')
+  contextMenu.open(event, entries)
+  assert.equal(contextMenu.occludesBrowser, true, 'unmeasured global menus stay conservative')
+})
+
 test('pushOverlay / popOverlay ref-counts overlays and hides/restores native viewport cleanly', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '132.0.0' },
