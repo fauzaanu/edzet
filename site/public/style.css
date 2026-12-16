@@ -620,6 +620,34 @@ em { color: var(--accent); }
 .files h3 { margin: 20px 0 10px; }
 .files p, .workflow p, .tools p, .access-note { color: var(--muted); text-wrap: pretty; }
 .files strong { font-weight: 600; }
+.project-chat { text-align: center; margin-top: 22px; }
+.chat-links {
+  display: block;
+  /* Extend by half the grid gap per side to align the paths with card centers. */
+  width: calc(100% + 22px);
+  margin-left: -11px;
+  height: 88px;
+  fill: none;
+  opacity: .55;
+}
+.chat-links path { vector-effect: non-scaling-stroke; stroke-width: 1.25; }
+.chat-icon {
+  display: block;
+  width: 40px;
+  margin: 2px auto 8px;
+  fill: #d7f4e6;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.project-chat h3 { font-size: clamp(2.25rem, 3.5vw, 3rem); line-height: 1.1; }
+.project-chat p {
+  max-width: 56ch;
+  margin: 12px auto 0;
+  color: var(--muted);
+  text-wrap: balance;
+}
 .language {
   color: white;
   background: radial-gradient(ellipse at 0 100%, #10664f, transparent 65%), #07382e;
@@ -1257,6 +1285,38 @@ footer .credit a {
 
 @media (max-width: 980px) {
   .files, .tools, .audiences { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Route each column along its outside edge when the cards wrap. */
+  .files { position: relative; padding-inline: 16px; }
+  .files::before, .files::after {
+    content: "";
+    position: absolute;
+    top: 64px;
+    bottom: -40px;
+    width: calc(50% - 24px);
+    border: solid #85b6a4;
+    border-width: 0 0 1px 1px;
+    border-bottom-left-radius: 36px;
+    left: 0;
+  }
+  .files::after { left: auto; right: 0; transform: scaleX(-1); }
+  .files article { position: relative; }
+  .files article::before {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    top: 61px;
+    left: -19px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .files article:nth-child(even)::before { left: auto; right: -19px; }
+  .files article:nth-child(2)::before { background: #975023; }
+  .files article:nth-child(3)::before { background: #315b94; }
+  .files article:nth-child(4)::before { background: #694490; }
+  .chat-links { display: none; }
+  .project-chat { margin-top: 20px; }
   .files svg { max-height: 190px; }
   .audiences { row-gap: 20px; }
 }
@@ -1266,7 +1326,9 @@ footer .credit a {
   .workflow li::before { margin-bottom: 14px; }
 }
 @media (max-width: 540px) {
-  .files { grid-template-columns: 1fr; }
+  .files { grid-template-columns: 1fr; padding-right: 0; }
+  .files::after { display: none; }
+  .files article:nth-child(even)::before { left: -19px; right: auto; }
   .files svg { height: 140px; }
   .audiences { grid-template-columns: 1fr; gap: 14px; }
   .bm-card { padding: 12px; }
