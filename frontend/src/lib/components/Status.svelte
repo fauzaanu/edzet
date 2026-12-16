@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { LoaderCircle, Mic, Square } from '@lucide/svelte'
+  import type { Snippet } from 'svelte'
+  import { ChevronDown, ChevronUp, LoaderCircle, Mic, Square, TextCursorInput } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { DocumentDirection as ModelDirection } from '../api/workspace'
   import { normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from '../editor/direction'
   import { measureDocument } from '../editor/stats'
   import { editor } from '../stores/editor.svelte'
+  import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { plugins, type StatusItemEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -13,7 +15,14 @@
   import { formatElapsed, voice } from '../voice/voiceController.svelte'
 
   /** Docs shows the counts and the direction. Slides and Sheets show plugin items only, and nothing without any. */
-  let { mode = 'documents' }: { mode?: StudioMode } = $props()
+  let { mode = 'documents', toolsOpen = false, ontoggletools, formatting, actions }: {
+    mode?: StudioMode
+    toolsOpen?: boolean
+    ontoggletools?: () => void
+    formatting?: Snippet
+    actions?: Snippet
+  } = $props()
+  const locked = $derived(editor.locked || studio.switching || presence.locking(editor.draft?.document.id).length > 0)
   const docs = $derived(mode === 'documents')
 
   const number = new Intl.NumberFormat('en')
@@ -57,7 +66,7 @@
   })
 
   function setDirection(next: DocumentDirection) {
-    if (editor.locked || studio.switching || currentDirection === next) return
+    if (locked || currentDirection === next) return
     editor.editDocument({ direction: next as ModelDirection })
     void editor.flush()
   }
@@ -77,7 +86,21 @@
 {/snippet}
 
 {#if docs || items.length || hasVoice}
+{#if docs && toolsOpen}
+  <div id="document-tools" role="group" aria-label="Document tools">
+    {#if !editor.pagesView}{@render formatting?.()}{/if}
+    <div class="document-actions">{@render actions?.()}</div>
+  </div>
+{/if}
 <footer class="studio-status">
+  {#if docs && ontoggletools}
+    <button type="button" class="tools-toggle ghost" aria-label="Document tools" aria-expanded={toolsOpen}
+      aria-controls={toolsOpen ? 'document-tools' : undefined} title={toolsOpen ? 'Hide document tools' : 'Show document tools'}
+      onpointerdown={event => event.preventDefault()} onclick={ontoggletools}>
+      <TextCursorInput size={14} strokeWidth={1.75} /><span class="full-label">Document tools</span><span class="short-label">Tools</span>
+      {#if toolsOpen}<ChevronDown size={12} />{:else}<ChevronUp size={12} />{/if}
+    </button>
+  {/if}
   {#if docs && !pluginCounts}
   <span class="counts" title={countsTitle}>
     <span>{number.format(stats.words)} {t(stats.words === 1 ? 'word' : 'words')}</span>
@@ -102,7 +125,7 @@
           type="button"
           class="voice-trigger"
           aria-pressed={voice.phase === 'listening'}
-          title={voiceTitle}
+          title={voiceTitle} aria-label={voiceTitle}
           onpointerdown={e => e.preventDefault()}
           onclick={() => void voice.toggle()}
         >
@@ -128,7 +151,7 @@
       {#each options as option (option.id)}
         {@const description = optionTitle(option.id)}
         <button type="button" class="direction-option" aria-pressed={currentDirection === option.id}
-          aria-label={description} title={description} disabled={editor.locked || studio.switching}
+          aria-label={description} title={description} disabled={locked}
           onclick={() => setDirection(option.id)}>
           {t(option.labelKey)}
         </button>
@@ -140,6 +163,86 @@
 {/if}
 
 <style>
+  .tools-toggle {
+    flex: none;
+    gap: 5px;
+    color: var(--muted);
+    min-block-size: 22px;
+    padding: 0 6px;
+    margin-inline-start: -6px;
+    font-size: var(--fs-12);
+    border-radius: var(--r-chip);
+  }
+  .tools-toggle .short-label { display: none; }
+  .tools-toggle[aria-expanded="true"] { color: var(--accent); background: var(--selection); }
+  #document-tools {
+    display: flex;
+    flex: none;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px 8px;
+    padding: 5px 9px;
+    background: var(--chrome);
+    border-block-start: 1px solid var(--line);
+    container: tools / inline-size;
+  }
+  #document-tools :global(.document-formats), .document-actions {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    flex-wrap: wrap;
+  }
+  .document-actions { margin-inline-start: auto; }
+  #document-tools :global(.document-formats > button), .document-actions :global(> button) {
+    min-block-size: 27px;
+    min-inline-size: 27px;
+    padding: 0 5px;
+    color: var(--muted);
+    border-radius: var(--r-chip);
+    font-size: var(--fs-12);
+  }
+  #document-tools :global(.document-formats > button), .document-actions :global(> button.icon) { inline-size: 27px; }
+  #document-tools :global(.document-formats > button:nth-child(7)),
+  #document-tools :global(.document-formats > button:last-child),
+  .document-actions :global(> button:nth-child(3)),
+  .document-actions :global(> button:nth-child(5)) { margin-inline-start: 6px; }
+  #document-tools :global(button[aria-pressed="true"]) { color: var(--accent); background: var(--selection); }
+  #document-tools :global(button:hover:enabled) { color: var(--ink); }
+  @container tools (max-width: 620px) {
+    .document-actions { margin-inline: auto; }
+    #document-tools :global(.document-formats) { justify-content: center; flex: 1 0 100%; }
+  }
+  @container tools (max-width: 380px) {
+    #document-tools :global(.document-formats > button) { inline-size: 24px; min-inline-size: 24px; padding: 0; }
+  }
+  @container tools (max-width: 336px) {
+    #document-tools :global(.document-formats) { display: grid; grid-template-columns: repeat(7, 27px); }
+    #document-tools :global(.document-formats > button:nth-child(7)),
+    #document-tools :global(.document-formats > button:last-child) { margin-inline-start: 0; }
+  }
+  @container status (max-width: 760px) {
+    .tools-toggle ~ .counts .reading-time { display: none; }
+  }
+  @container status (max-width: 650px) {
+    .tools-toggle ~ .counts .characters { display: none; }
+  }
+  @container status (max-width: 540px) {
+    .tools-toggle .full-label { display: none; }
+    .tools-toggle .short-label { display: inline; }
+    .tools-toggle :global(svg:first-child) { display: none; }
+  }
+  @container status (max-width: 420px) {
+    .tools-toggle ~ .counts { display: none; }
+  }
+  @container status (max-width: 300px) {
+    .tools-toggle ~ .status-meta .voice-trigger span { display: none; }
+    .tools-toggle .short-label { display: none; }
+    .tools-toggle :global(svg:first-child) { display: block; }
+  }
+  @media print {
+    #document-tools, .tools-toggle { display: none; }
+  }
+
   .voice-split {
     display: inline-flex;
     flex: none;

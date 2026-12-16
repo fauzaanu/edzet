@@ -49,7 +49,7 @@
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
 
-  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false }: {
+  let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false, toolsOpen = false }: {
     documentId: string
     documentVersion?: number
     title?: string
@@ -64,6 +64,7 @@
     oninput: (value: string, meta?: DocEditMeta) => void
     label?: string
     disabled?: boolean
+    toolsOpen?: boolean
   } = $props()
 
   type BlockRange = { start: number; end: number }
@@ -659,7 +660,7 @@
   }
 
   // Words selected across rendered blocks, as one document range.
-  let pageRange: { start: number; end: number; body: string } | null = null
+  let pageRange = $state.raw<{ start: number; end: number; body: string } | null>(null)
 
   function allBlocks() {
     return markdownBlocks(body, references, rich)
@@ -749,7 +750,7 @@
     await tick()
     const focus = document.activeElement
     if (!movingFocus && !composing && !importingMedia &&
-      focus !== canvas && !bubble?.contains(focus) && !focus?.closest('.context-menu')) endEdit()
+      focus !== canvas && !bubble?.contains(focus) && !focus?.closest('.context-menu, .document-formats')) endEdit()
     queuePosition()
   }
 
@@ -1196,6 +1197,27 @@
       event.preventDefault()
       if (!event.repeat) formatText(format)
     }
+  }
+
+  // A rendered selection can enter the same block editor used by keyboard shortcuts.
+  // Never apply block markers across layout attributes or separate table cells.
+  const selectedBlock = $derived(!editing && pageRange?.body === body
+    ? blocks.find(block => block && block.start <= pageRange!.start && block.end >= pageRange!.end)
+    : null)
+  const canFormat = $derived(!disabled && !composing && !slip && !importingMedia &&
+    (editing ? !!canvas && !tableEditing : !!selectedBlock || !body))
+
+  export function formattingControls() { return documentFormatting }
+
+  async function toolbarFormat(choice: Format | 'style') {
+    if (!canFormat) return
+    if (!editing) {
+      if (selectedBlock && pageRange) await editBlock(selectedBlock, pageRange.start - selectedBlock.start, pageRange.end - selectedBlock.start)
+      else if (!body) await startEmptyBlock()
+    }
+    if (!canFormat || !canvas?.isConnected || canvas.matches(':disabled')) return
+    if (choice === 'style') openFormat()
+    else formatText(choice)
   }
 
   function formatText(format: Format) {
@@ -2721,6 +2743,25 @@
 
 </script>
 
+{#snippet formatButtons()}
+  {#each tools as tool (tool.id)}
+    {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
+    <button class="ghost icon" type="button" aria-label={tool.label} title={description} disabled={!canFormat}
+      onpointerdown={event => event.preventDefault()} onclick={() => void toolbarFormat(tool.id)}>
+      <tool.icon size={15} strokeWidth={1.75} />
+    </button>
+  {/each}
+{/snippet}
+
+{#snippet documentFormatting()}
+  <div class="document-formats" role="group" aria-label={t('formatText')} onfocusout={checkBlur}
+    title={canFormat || disabled ? undefined : 'Select text or click a paragraph to format it'}>
+    {@render formatButtons()}
+    <button class="ghost icon" type="button" title="Text and paragraph styles" aria-label="Text and paragraph styles" disabled={!canFormat}
+      onpointerdown={event => event.preventDefault()} onclick={() => void toolbarFormat('style')}><Type size={15} /></button>
+  </div>
+{/snippet}
+
 <svelte:document onselectionchange={() => {
   queuePosition()
   if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas) syncMergeSuggestAtCaret()
@@ -2889,7 +2930,7 @@
         rtl={activeBlockDirection === 'rtl'} onpick={pickSuggestion}
         onactive={index => { if (suggester) suggester = { ...suggester, active: index } }} />
     {/if}
-    {#if anchor}
+    {#if anchor && (!toolsOpen || plugins.selectionActions.length)}
       <div class="format-bubble" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
@@ -2897,15 +2938,11 @@
           anchor.top >= bubbleHeight + 16 ? anchor.top - bubbleHeight - 8 : anchor.bottom + 8,
           viewportHeight - bubbleHeight - 8)) + 'px'}
         onfocusout={checkBlur}>
-        {#each tools as tool (tool.id)}
-          {@const description = 'shortcut' in tool ? tool.label + ' (' + tool.shortcut + ')' : tool.label}
-          <button class="ghost icon" type="button" aria-label={tool.label} title={description}
-            onpointerdown={event => event.preventDefault()} onclick={() => formatText(tool.id)}>
-            <tool.icon size={15} strokeWidth={1.75} />
-          </button>
-        {/each}
-        <button class="ghost plugin-action" type="button" title={'Format (' + command + shift + 'F)'}
-          onpointerdown={event => event.preventDefault()} onclick={() => openFormat()}>Format</button>
+        {#if !toolsOpen}
+          {@render formatButtons()}
+          <button class="ghost plugin-action" type="button" title={'Format (' + command + shift + 'F)'}
+            onpointerdown={event => event.preventDefault()} onclick={() => openFormat()}>Format</button>
+        {/if}
         {#each plugins.selectionActions as action (action.key)}
           <button class="ghost plugin-action" type="button" title={action.title || action.label}
             onpointerdown={event => event.preventDefault()} onclick={() => runPluginSelection(action)}>{action.label}</button>

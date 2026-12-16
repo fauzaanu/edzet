@@ -419,3 +419,27 @@ test('UI components wire IME guard, Masthead history for all 3 modes, WebKit scr
   assert.match(chat, /View changes/)
   assert.match(chat, /Revert/)
 })
+
+test('document status exposes tools on demand and keeps preview read-only', async () => {
+  const { render } = await server.ssrLoadModule('svelte/server')
+  const { createRawSnippet } = await server.ssrLoadModule('svelte')
+  const Status = (await server.ssrLoadModule('/src/lib/components/Status.svelte')).default
+  const strip = (toolsOpen, mode = 'documents') => render(Status, { props: {
+    mode, toolsOpen, ontoggletools() {},
+    formatting: createRawSnippet(() => ({ render: () => '<button>Format text</button>' })),
+    actions: createRawSnippet(() => ({ render: () => '<button>Page preview</button>' })),
+  } }).body
+  assert.match(strip(false), /aria-label="Document tools" aria-expanded="false"/)
+  assert.doesNotMatch(strip(false), /id="document-tools"|Format text|Page preview/)
+  assert.match(strip(true), /id="document-tools"[^]*Format text[^]*Page preview/)
+  assert.match(strip(true), /aria-expanded="true" aria-controls="document-tools"/)
+  for (const mode of ['presentations', 'spreadsheets']) {
+    assert.doesNotMatch(strip(true, mode), /Document tools|Format text|Page preview/)
+  }
+  const previous = editor.pagesView
+  try {
+    editor.pagesView = true
+    assert.match(strip(true), /Page preview/)
+    assert.doesNotMatch(strip(true), /Format text/)
+  } finally { editor.pagesView = previous }
+})

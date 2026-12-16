@@ -29,7 +29,8 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
+  let { toolsOpen = false, onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
+    toolsOpen?: boolean
     onopen: (panel: Panel) => void
     onreview: () => void
     onmailmerge?: () => void
@@ -60,6 +61,8 @@
   const docked = $derived(layout.visible('files'))
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
+  const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
+  const editDisabled = $derived(studio.switching || editor.locked || writingLocked)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
@@ -112,7 +115,7 @@
 
   async function restorePreview() {
     const target = previewTarget
-    if (!target || previewBusy || !previewReady || editor.locked || studio.switching) return
+    if (!target || previewBusy || !previewReady || editDisabled) return
     previewBusy = true
     previewError = ''
     try {
@@ -202,7 +205,48 @@
     event.preventDefault()
     if (!event.repeat && active) void runExport(() => {})
   }
+  // The same controls render either in the workspace menus or on the open document strip.
+  export function documentControls() { return documentStrip }
 </script>
+
+{#snippet fileMenus()}
+  {#if active}
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled export-trigger" disabled={studio.switching} width="16rem">
+      {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
+      {#snippet children(close)}
+        <ExportOptions onexport={format => void runExport(close, format)}
+          onpluginexport={format => void runExport(close, undefined, format)}
+          showMailMerge={active && !deck && !sheet && !!onmailmerge}
+          onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
+      {/snippet}
+    </Popover>
+  {/if}
+  {#if titleShown}
+    {#key studio.document?.id}
+      <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching || writingLocked} width="23.5rem">
+        {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
+        {#snippet children(close)}<HistoryOptions onclose={close} />{/snippet}
+      </Popover>
+    {/key}
+  {/if}
+{/snippet}
+
+{#snippet editingCommands(close: () => void, inline: boolean)}
+  {@const buttonClass = inline ? 'icon ghost' : 'ghost popover-row'}
+  <button type="button" class={buttonClass} aria-label="Undo" title="Undo" disabled={editDisabled || !editor.canUndo}
+    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.undo() }}><Undo2 size={15} />{#if !inline}Undo{/if}</button>
+  <button type="button" class={buttonClass} aria-label="Redo" title="Redo" disabled={editDisabled || !editor.canRedo}
+    onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.redo() }}><Redo2 size={15} />{#if !inline}Redo{/if}</button>
+  <button type="button" class={buttonClass} aria-label="Page setup" title="Page setup" disabled={editDisabled}
+    onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />{#if !inline}Page setup{/if}</button>
+  <button type="button" class={buttonClass} aria-label="Page preview" title={editor.pagesView ? 'Return to editing' : 'Page preview'} aria-pressed={editor.pagesView} disabled={studio.switching}
+    onclick={() => { close(); editor.pagesView = !editor.pagesView }}><Files size={15} />{#if !inline}Page preview{/if}</button>
+{/snippet}
+
+{#snippet documentStrip()}
+  {@render editingCommands(() => {}, true)}
+  {@render fileMenus()}
+{/snippet}
 
 <svelte:window onkeydown={printShortcut} />
 
@@ -282,37 +326,12 @@
           <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
         </button>
       {/if}
-      {#if active}
-        <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled export-trigger" disabled={studio.switching} width="16rem">
-          {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
-          {#snippet children(close)}
-            <ExportOptions onexport={format => void runExport(close, format)}
-              onpluginexport={format => void runExport(close, undefined, format)}
-              showMailMerge={active && !deck && !sheet && !!onmailmerge}
-              onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
-          {/snippet}
-        </Popover>
-      {/if}
-      {#if titleShown}
-        {#key studio.document?.id}
-          <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="23.5rem">
-            {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
-            {#snippet children(close)}<HistoryOptions onclose={close} />{/snippet}
-          </Popover>
-        {/key}
-      {/if}
+      {#if !toolsOpen}{@render fileMenus()}{/if}
       <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
-          {#if active}
-            <button type="button" class="ghost popover-row" aria-label="Undo" disabled={studio.switching || editor.locked || !editor.canUndo}
-              onclick={() => { close(); editor.undo() }}><Undo2 size={15} />Undo</button>
-            <button type="button" class="ghost popover-row" aria-label="Redo" disabled={studio.switching || editor.locked || !editor.canRedo}
-              onclick={() => { close(); editor.redo() }}><Redo2 size={15} />Redo</button>
-            <button type="button" class="ghost popover-row" disabled={studio.switching || editor.locked}
-              onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />Page setup</button>
-            <button type="button" class="ghost popover-row" aria-pressed={editor.pagesView} disabled={studio.switching}
-              onclick={() => { close(); editor.pagesView = !editor.pagesView }}><Files size={15} />Page preview</button>
+          {#if active && !toolsOpen}
+            {@render editingCommands(close, false)}
             <hr class="popover-divider" />
           {/if}
           <button id="mcp-toggle" type="button" class="ghost popover-row" aria-haspopup="dialog" onclick={() => { close(); onopen('mcp') }}>
@@ -354,7 +373,7 @@
 
 {#snippet previewFooter()}
   <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
-  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || editor.locked || studio.switching}
+  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || editDisabled}
     onclick={() => void restorePreview()}>
     <RotateCcw size={14} strokeWidth={1.75} /> {restoreLabel}
   </button>

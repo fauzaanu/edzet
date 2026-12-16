@@ -19,6 +19,7 @@
   import DictionaryPanel from './lib/components/DictionaryPanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
+  import { loadTab, saveTab } from './lib/components/toolbarTabs'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
   import { BROWSER_COMMAND_EVENT, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
   import { handleBrowserCommand, hasActiveAppOverlay, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
@@ -91,6 +92,12 @@
   let platform = $state('')
   let workspaceSurface: HTMLDivElement
   let writingSurface = $state<HTMLElement>()
+  let masthead = $state<ReturnType<typeof Masthead>>()
+  let documentTools = $state(loadTab('document-tools', ['hidden', 'visible']) === 'visible')
+  function toggleDocumentTools() {
+    documentTools = !documentTools
+    saveTab('document-tools', documentTools ? 'visible' : 'hidden')
+  }
   let livePreview = $state<ReturnType<typeof ThaanaEditor>>()
   let headings = $state.raw<OutlineHeading[]>([])
   const positionKey = 'edzet.reading-positions'
@@ -148,6 +155,8 @@
   const hostEntries = $derived(plugins.documentViews.filter(view => view.key in hostViews))
   const hostView = $derived(activePluginView && activePluginView.key in hostViews ? activePluginView : undefined)
   const statusMounted = $derived(!!editor.draft && !pluginTab && !studioView)
+  const canShowTools = $derived(statusMounted && !isPresentation && !isSpreadsheet && !hostView && !replacing)
+  const toolsOpen = $derived(canShowTools && documentTools)
 
   $effect(() => {
     setDocumentCanvasCovered(!!studioView || !!pluginTab || !!hostView || replacing)
@@ -1088,7 +1097,7 @@
                       <article class="sheet" class:ai-page={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
+                          <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
                             layout={document.layout}
                             direction={normalizeDocumentDirection(document.direction)}
                             disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
@@ -1115,7 +1124,9 @@
                     </main>
                     <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
                     {#if editor.draft && !pluginTab && !studioView}
-                      <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'} />
+                      <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'}
+                        {toolsOpen} ontoggletools={canShowTools ? toggleDocumentTools : undefined}
+                        formatting={livePreview?.formattingControls()} actions={masthead?.documentControls()} />
                     {/if}
                   </div>
                   {#if showBrowserSidePane && browserSidePaneView.component}
@@ -1177,7 +1188,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
       deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
