@@ -63,7 +63,9 @@ func delegationError(err error) *sdk.CallToolResult {
 // taskCaller describes the calling run from its grant.
 func (cat *toolCatalog) taskCaller(ctx context.Context) app.TaskCaller {
 	options, _ := ai.GrantOptionsFromContext(ctx)
+	id, _ := ctx.Value(delegationIDKey{}).(string)
 	return app.TaskCaller{
+		DelegationID: id,
 		ThreadID:     options.ThreadID,
 		RunID:        options.RunID,
 		Depth:        options.Depth,

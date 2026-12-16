@@ -45,6 +45,8 @@ func resolveActivityCall(name string, rawArgs json.RawMessage) (string, json.Raw
 	return innerName, args
 }
 
+type delegationIDKey struct{}
+
 func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) string, cat *toolCatalog, follow func(ai.Event)) {
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
@@ -60,6 +62,13 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				}
 			}
 			event := ai.Event{Kind: "mcp", CallID: uuid.NewString(), ToolName: redact(toolName), Status: "Running"}
+			// Reserve the task UUID before publishing Running. Only a newly
+			// created child consumes it. Retries and refusals keep distinct
+			// call IDs without moving the original card, even in wait mode.
+			if toolName == delegateToolName {
+				ctx = context.WithValue(ctx, delegationIDKey{}, event.CallID)
+				event.CallID = "delegate-" + event.CallID
+			}
 			if emit != nil {
 				event.Arguments = ai.RedactArguments(rawArgs, argRedact)
 				emit(event)

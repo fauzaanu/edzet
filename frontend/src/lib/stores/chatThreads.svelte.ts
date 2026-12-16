@@ -8,7 +8,7 @@ import { errorMessage } from '../api/errors'
 import { providerLabel } from '../ai/providers'
 import { DEFAULT_SKILL_MODE, defaultManualSkills, normalizeSkillMode, type SkillMode, type SkillSelection } from '../ai/skillsManager'
 import { collectLegacyChats, legacyBatches, legacyHandled, pendingLegacyChats } from '../chat/legacyImport'
-import { isLive, orderSubagents, upsertSubagent } from '../chat/subagentState'
+import { isLive, upsertSubagent } from '../chat/subagentState'
 import { assistant, type Activity } from './assistant.svelte'
 import type { SkillInfo } from '../api/skills'
 import { BROWSER_WORKSPACE_MODE } from '../modeOpen'
@@ -462,10 +462,10 @@ class ChatThreads {
     state.loaded = true
   }
 
-  /** Loads a thread's newest messages and its sub-agent tasks, once. */
+  /** Refresh tasks on entry, even if a background event already populated part of the list. */
   async openThread(threadId: string) {
     if (!threadId || isLocalThread(threadId)) return
-    if (!this.subagents[threadId]) void this.loadSubagents(threadId)
+    void this.loadSubagents(threadId)
     this.messages[threadId] ??= emptyMessages()
     const state = this.messages[threadId]
     if (state.loaded || state.loading) return
@@ -578,12 +578,9 @@ class ChatThreads {
   async loadSubagents(parentThreadId: string) {
     if (!parentThreadId || isLocalThread(parentThreadId)) return
     try {
-      let tasks = orderSubagents(await chat.ListSubagents(parentThreadId) ?? [])
-      // An event that arrived while the list was read is newer than the list.
-      for (const known of this.subagents[parentThreadId] ?? []) {
-        const listed = tasks.find(task => task.taskId === known.taskId)
-        if (!listed || (isLive(listed) && !isLive(known))) tasks = upsertSubagent(tasks, known)
-      }
+      const listed = await chat.ListSubagents(parentThreadId) ?? []
+      let tasks = this.subagents[parentThreadId] ?? []
+      for (const task of listed) tasks = upsertSubagent(tasks, task)
       this.subagents[parentThreadId] = tasks
     } catch {
       this.subagents[parentThreadId] ??= []

@@ -47,6 +47,7 @@ type ChildRunner interface {
 
 // TaskCaller is the run asking for a sub-agent, as its MCP grant describes it.
 type TaskCaller struct {
+	DelegationID    string // Server-generated task UUID from the observed MCP call.
 	ThreadID, RunID string
 	Depth           int
 	Delegation      bool
@@ -611,7 +612,7 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 		if err != nil {
 			return err
 		}
-		task, err = tx.CreateChatSubagent(ctx, chat.Subagent{ParentThreadID: parent.ID, ChildThreadID: child.ID, ParentRunID: caller.RunID,
+		task, err = tx.CreateChatSubagent(ctx, chat.Subagent{TaskID: caller.DelegationID, ParentThreadID: parent.ID, ChildThreadID: child.ID, ParentRunID: caller.RunID,
 			ClientRequestID: cleaned.ClientRequestID, Role: storedRole(cleaned.Role), Mode: cleaned.Mode, Title: cleaned.Title, Task: cleaned.Text,
 			Harness: harnessID, Model: modelID, Effort: effort})
 		return err
@@ -689,7 +690,7 @@ func (s *Subagents) startImageBatch(ctx context.Context, caller TaskCaller, pare
 		if err != nil {
 			return err
 		}
-		task, err = tx.CreateChatSubagent(ctx, chat.Subagent{ParentThreadID: parent.ID, ChildThreadID: child.ID, ParentRunID: caller.RunID,
+		task, err = tx.CreateChatSubagent(ctx, chat.Subagent{TaskID: caller.DelegationID, ParentThreadID: parent.ID, ChildThreadID: child.ID, ParentRunID: caller.RunID,
 			ClientRequestID: cleaned.ClientRequestID, Role: cleaned.Role, Mode: cleaned.Mode, Title: cleaned.Title, Task: cleaned.Text,
 			Harness: harness.ID, Model: modelID, Effort: req.Effort})
 		return err

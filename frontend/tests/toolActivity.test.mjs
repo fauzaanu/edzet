@@ -214,3 +214,30 @@ test('a burst renders as one collapsed, accessible row', () => {
   assert.match(body, /1 failed/)
   assert.doesNotMatch(body, /<code/, 'individual calls stay hidden until expanded')
 })
+
+const delegate = (id, status = 'Done') => call('delegate-' + id, 'edzet_delegate_task', status)
+const child = (id, status = 'running') => ({
+  taskId: id, childThreadId: 'thread-' + id, title: 'Review ' + id, role: 'review',
+  task: 'Check ' + id, harness: 'codex', model: '', status,
+})
+test('parallel delegations split bursts at launch, keeping later activity and original thinking indices', () => {
+  const items = [call('1'), call('2'), delegate('b', 'Running'), delegate('retry'), delegate('a'),
+    call('3'), call('4'), thought('After'), delegate('refused', 'Failed'), call('5')]
+  const tasks = [child('a', 'done'), child('b')]
+  const keys = cards => groupActivity(items, cards).map(entry => entry.key)
+  assert.deepEqual(keys(tasks), ['group-0-1', 'call-2-delegate-b', 'task-b', 'call-3-delegate-retry',
+    'call-4-delegate-a', 'task-a', 'group-5-3', 'thinking-7', 'call-8-delegate-refused', 'call-9-5'])
+  assert.deepEqual(keys([child('b', 'failed'), child('a', 'done')]), keys(tasks))
+  assert.deepEqual(keys(tasks.slice(0, 1)), keys(tasks).filter(key => key !== 'task-b'))
+  const body = render(RunActivity, { props: { items, subagents: tasks, live: true, durations: { 7: 4 } } }).body
+  assert.equal(body.match(/>Open thread</g)?.length, 2)
+  assert.match(body, /Review b.*Review a.*2 tool calls.*Thought for 4s.*Failed.*edzet_get_document/s)
+})
+
+test('legacy calls use task details before start order and truncated history keeps unmatched children visible once', () => {
+  const older = (id, fields, status) => ({ ...call(id, 'edzet_delegate_task', status), arguments: args(fields) })
+  const items = [older('bad', {}, 'Failed'), older('first', {}), thought('working'), older('second', { title: 'Review a' }), call('last')]
+  assert.deepEqual(groupActivity(items, [child('a'), child('b')]).map(entry => entry.key),
+    ['call-0-bad', 'call-1-first', 'task-b', 'thinking-2', 'call-3-second', 'task-a', 'call-4-last'])
+  assert.deepEqual(groupActivity([call('last')], [child('a'), child('a')]).map(entry => entry.key), ['task-a', 'call-0-last'])
+})

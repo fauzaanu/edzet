@@ -5,6 +5,7 @@
  * Also folds a burst of calls into one collapsed row.
  */
 
+import type { Subagent } from '../api/chat'
 import type { Activity } from '../stores/assistant.svelte'
 
 export type ToolIcon = 'web' | 'fetch' | 'search' | 'command' | 'read' | 'edit' | 'agent' | 'plan' | 'mcp' | 'image' | 'tool'
@@ -120,14 +121,55 @@ export type ThinkingActivity = Extract<Activity, { kind: 'thinking' }>
 export type ActivityEntry =
   | { kind: 'thinking'; key: string; index: number; item: ThinkingActivity }
   | { kind: 'call'; key: string; index: number; item: CallActivity }
+  | { kind: 'subagent'; key: string; task: Subagent }
   | { kind: 'group'; key: string; calls: CallActivity[] }
 
-/**
- * Folds consecutive tool calls into groups; thinking splits a burst. Keys come
- * from where a row starts, so a live group keeps its key as calls are appended.
- */
-export function groupActivity(items: readonly Activity[]): ActivityEntry[] {
+// The server reserves delegate-<task UUID> before announcing the call.
+// Only new tasks consume that UUID. A rejected call or an idempotent retry
+// must never borrow another task's card, even while its event is in flight.
+function delegationSlots(items: readonly Activity[], tasks: readonly Subagent[]) {
+  const pending = new Map(tasks.map(task => [task.taskId, task]))
+  const slots = new Map<number, Subagent>()
+  const legacy = new Map<number, CallActivity>()
+  const assign = (index: number, task: Subagent) => {
+    slots.set(index, task)
+    pending.delete(task.taskId)
+  }
+  if (!pending.size) return { slots, pending }
+  items.forEach((item, index) => {
+    if (item.kind !== 'mcp' || item.toolName !== 'edzet_delegate_task') return
+    if (!item.callId.startsWith('delegate-')) {
+      legacy.set(index, item)
+      return
+    }
+    const task = pending.get(item.callId.slice('delegate-'.length))
+    if (task) assign(index, task)
+  })
+  // Older activity has unrelated UUIDs. Prefer explicit matches before
+  // pairing remaining successful calls with tasks in creation order.
+  for (const [index, call] of legacy) {
+    const args = parse(call.arguments)
+    const available = [...pending.values()]
+    const match = available.find(task => task.task && task.task === args.task)
+      ?? available.find(task => task.title && task.title === args.title)
+    if (match && (call.status !== 'Failed' || match.status === 'failed')) assign(index, match)
+  }
+  for (const [index, call] of legacy) {
+    if (slots.has(index) || call.status === 'Failed') continue
+    const next = pending.values().next().value
+    if (next) assign(index, next)
+  }
+  return { slots, pending }
+}
+
+/** Keep delegation calls expandable and split bursts on either side of a card. */
+export function groupActivity(items: readonly Activity[], tasks: readonly Subagent[] = []): ActivityEntry[] {
   const entries: ActivityEntry[] = []
+  const { slots, pending } = delegationSlots(items, tasks)
+  const card = (task: Subagent) => entries.push({ kind: 'subagent', key: `task-${task.taskId}`, task })
+  // Bounded snapshots and stored messages can lose their oldest calls.
+  // Keep those children accessible before the surviving activity.
+  for (const task of pending.values()) card(task)
   let burst: CallActivity[] = []
   let start = 0
   const flush = () => {
@@ -139,6 +181,13 @@ export function groupActivity(items: readonly Activity[]): ActivityEntry[] {
     if (item.kind === 'thinking') {
       flush()
       entries.push({ kind: 'thinking', key: `thinking-${index}`, index, item })
+      return
+    }
+    if (item.kind === 'mcp' && item.toolName === 'edzet_delegate_task') {
+      flush()
+      entries.push({ kind: 'call', key: `call-${index}-${item.callId}`, index, item })
+      const task = slots.get(index)
+      if (task) card(task)
       return
     }
     if (!burst.length) start = index

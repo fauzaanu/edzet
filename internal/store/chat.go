@@ -345,7 +345,9 @@ func scanChatSubagent(row scanner) (chat.Subagent, error) {
 
 // CreateChatSubagent stores a queued task for an existing child thread.
 func (s *Store) CreateChatSubagent(ctx context.Context, a chat.Subagent) (chat.Subagent, error) {
-	a.TaskID = uuid.NewString()
+	if a.TaskID == "" {
+		a.TaskID = uuid.NewString()
+	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO chat_subagents
 			(id, parent_thread_id, child_thread_id, parent_run_id, client_request_id, role, mode, title, task, harness, model, effort, status, created_at)

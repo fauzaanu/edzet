@@ -36,8 +36,8 @@ before(async () => {
             if (!request.allDocuments || request.documentId || request.includeSubagents) throw Error('not a project query')
             return { items: [{ id: 'legacy', projectId: request.projectId, documentId: 'doc', relation: 'chat' }] }
           }
-          export const ListMessages = async () => ({ items: [] })
-          export const ListSubagents = async () => []
+          export const ListMessages = async id => ({ items: globalThis.timelineFixture?.[id]?.messages ?? [] })
+          export const ListSubagents = async id => globalThis.timelineFixture?.[id]?.tasks ?? []
           export const CreateThread = async request => ({...request, id: 'project-thread', relation: 'chat'})
         `
       },
@@ -189,5 +189,49 @@ test('Chat header and history identify the project in Docs, Browser and empty Br
     studioStore.documents = prevDocs
     editorStore.draft = prevDraft
     browserStore.activeFile = prevBrowserFile
+  }
+})
+
+test('switching chats and reopening stored turns keeps cards in their own parent and wake runs', async () => {
+  const { chatThreads } = chatThreadsMod
+  const projectId = 'timeline-project'
+  const folder = studioStore.folder
+  const thread = { projectId, id: 'timeline', documentId: '', relation: 'chat' }
+  const message = (seq, runId, title, origin = '') => ({
+    seq, id: runId, runId, role: 'assistant', text: title, origin, harness: 'codex',
+    activity: JSON.stringify([
+      { kind: 'mcp', callId: 'delegate-' + runId, toolName: 'edzet_delegate_task', status: 'Done' },
+      { kind: 'mcp', callId: 'later-' + runId, toolName: 'edzet_get_document', status: 'Done' },
+    ]),
+  })
+  const task = (parentRunId, title) => ({
+    parentRunId, title, taskId: parentRunId, parentThreadId: thread.id, childThreadId: 'child-' + parentRunId,
+    status: 'done', harness: 'codex', role: 'review', createdAt: '2026-01-01T10:00:00Z',
+  })
+  const tasks = [task('wake', 'Review edits'), task('first', 'Check references')]
+  globalThis.timelineFixture = {
+    timeline: { messages: [message(2, 'wake', 'Final reply', 'wake'), message(1, 'first', 'Initial reply')], tasks },
+  }
+  try {
+    studioStore.folder = { name: 'Sample', workspace: { id: projectId } }
+    // Only the most recent child reported a change while this chat was hidden.
+    chatThreads.subagents.timeline = [tasks[0]]
+    const show = async next => {
+      chatThreads.setActive(next)
+      await new Promise(resolve => setImmediate(resolve))
+      return render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } }).body
+    }
+    const check = body => {
+      assert.match(body, /Check references.*edzet_get_document.*Initial reply.*After sub-agents.*Review edits.*edzet_get_document.*Final reply/s)
+      assert.equal(body.match(/>Open thread</g)?.length, 2)
+    }
+    check(await show(thread))
+    assert.doesNotMatch(await show({ ...thread, id: 'different' }), /Check references|Review edits/)
+    delete chatThreads.messages.timeline
+    delete chatThreads.subagents.timeline
+    check(await show(thread))
+  } finally {
+    studioStore.folder = folder
+    delete globalThis.timelineFixture
   }
 })

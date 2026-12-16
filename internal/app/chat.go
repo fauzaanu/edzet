@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"edzet/internal/ai"
@@ -528,17 +529,33 @@ func RedactActivity(raw json.RawMessage) json.RawMessage { return redactActivity
 func runActivity(run ai.Run) json.RawMessage {
 	items := []activityItem{}
 	calls := map[string]int{}
+	var thinking string
 	for _, event := range run.Events {
 		switch event.Kind {
 		case "thinking":
+			// Match the live store. Providers may send cumulative thinking
+			// across calls, or reset the text at the start of a new streak.
+			if text := strings.TrimSpace(event.Text); text == "" || text == "Process step" {
+				continue
+			}
+			segment, extends := strings.CutPrefix(event.Text, thinking)
+			thinking = event.Text
 			if n := len(items); n > 0 && items[n-1].Kind == "thinking" {
-				items[n-1].Text = event.Text
-			} else {
-				items = append(items, activityItem{Kind: "thinking", Text: event.Text})
+				if extends {
+					segment = items[n-1].Text + segment
+				}
+				items[n-1].Text = segment
+			} else if strings.TrimSpace(segment) != "" {
+				items = append(items, activityItem{Kind: "thinking", Text: strings.TrimLeftFunc(segment, unicode.IsSpace)})
 			}
 		case "mcp", "tool":
 			if index, seen := calls[event.CallID]; seen && event.CallID != "" {
-				items[index].Status = event.Status
+				if items[index].Status == "Running" || event.Status != "Running" {
+					items[index].Status = event.Status
+				}
+				if event.Arguments != "" {
+					items[index].Arguments = event.Arguments
+				}
 				continue
 			}
 			calls[event.CallID] = len(items)
@@ -548,9 +565,12 @@ func runActivity(run ai.Run) json.RawMessage {
 	}
 	clean := make([]activityItem, 0, len(items))
 	for _, item := range items {
-		// A call still running when the run ended did not finish.
+		// Native tools may omit their final event. Match settleTools in the live store.
 		if item.Status == "Running" {
 			item.Status = "Failed"
+			if item.Kind == "tool" && (run.Status == chat.StatusDone || run.Status == "completed") {
+				item.Status = "Done"
+			}
 		}
 		if item, ok := item.clean(); ok {
 			clean = append(clean, item)

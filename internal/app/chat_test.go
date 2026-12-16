@@ -479,3 +479,22 @@ func TestProjectChatFollowsEachTurnWithoutLosingHistory(t *testing.T) {
 		t.Fatal("explicit project scope retained a stale document")
 	}
 }
+
+func TestStoredDelegationTimeline(t *testing.T) {
+	run := ai.Run{Status: chat.StatusDone, Events: []ai.Event{
+		{Kind: "thinking", Text: "First"},
+		{Kind: "mcp", ToolName: "edzet_delegate_task", CallID: "delegate-a", Status: "Running", Arguments: `{"title":"Review"}`},
+		{Kind: "thinking", Text: "First\nThen"},
+		{Kind: "tool", ToolName: "Read", CallID: "read", Status: "Running"},
+		{Kind: "mcp", ToolName: "edzet_delegate_task", CallID: "delegate-b", Status: "Failed"},
+		{Kind: "mcp", ToolName: "edzet_delegate_task", CallID: "delegate-a", Status: "Done"},
+		{Kind: "thinking", Text: "First\nThen\nFinally"},
+	}}
+	var items []activityItem
+	if err := json.Unmarshal(RedactActivity(runActivity(run)), &items); err != nil || len(items) != 6 ||
+		items[0].Text != "First" || items[1].CallID != "delegate-a" || items[1].Status != "Done" ||
+		!strings.Contains(items[1].Arguments, "Review") || items[2].Text != "Then" ||
+		items[3].Status != "Done" || items[4].Status != "Failed" || items[5].Text != "Finally" {
+		t.Fatalf("stored activity = %+v, %v", items, err)
+	}
+}

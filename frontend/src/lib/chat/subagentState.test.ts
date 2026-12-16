@@ -110,3 +110,9 @@ test('a card without a title uses the start of the task, and clips long Thaana t
   assert.ok(title.endsWith('…'))
   assert.equal(m.subagentCard(task({ childThreadId: '' })).canOpen, false)
 })
+
+test('late snapshots cannot undo a start or result delivery', () => {
+  assert.equal(m.upsertSubagent([task()], task({ status: 'queued' }))[0].status, 'running')
+  const delivered = task({ status: 'done', delivered: true, summary: 'Checked' })
+  assert.deepEqual(m.upsertSubagent([delivered], task({ status: 'done' })), [delivered])
+})

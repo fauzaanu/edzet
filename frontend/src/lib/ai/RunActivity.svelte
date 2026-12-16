@@ -13,23 +13,23 @@
     /** Measured thinking seconds by activity index. */
     durations?: readonly (number | null | undefined)[]
     onmeasure?: (index: number, seconds: number) => void
-    /** Sub-agent tasks this turn started, shown as cards under its activity. */
+    /** Sub-agent tasks this turn started, in creation order. */
     subagents?: readonly Subagent[]
   } = $props()
 
-  const entries = $derived(groupActivity(items))
+  const entries = $derived(groupActivity(items, subagents))
 </script>
 
 {#if live || items.length || subagents.length}
   <div class="activity">
     {#each entries as entry (entry.key)}
-      {#if entry.kind === 'group'}<ToolGroup calls={entry.calls} />
+      {#if entry.kind === 'subagent'}<SubagentCard task={entry.task} />
+      {:else if entry.kind === 'group'}<ToolGroup calls={entry.calls} />
       {:else if entry.kind === 'call'}<MCPActivity call={entry.item} />
       {:else}<Thinking text={entry.item.text} live={live && entry.index === items.length - 1}
         duration={durations[entry.index] ?? undefined} onmeasure={seconds => onmeasure?.(entry.index, seconds)} />{/if}
     {/each}
     {#if live && !items.length}<Thinking text="" live />{/if}
-    {#each subagents as task (task.taskId)}<SubagentCard {task} />{/each}
   </div>
 {/if}
 

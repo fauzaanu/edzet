@@ -184,7 +184,7 @@ func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
 		t.Fatalf("delegate = %+v, %v", started, err)
 	}
 	running, done := <-events, <-events
-	if running.Kind != "mcp" || running.ToolName != delegateToolName || running.Status != "Running" || done.Status != "Done" || done.CallID != running.CallID ||
+	if running.CallID != "delegate-"+started.TaskID || running.Kind != "mcp" || running.ToolName != delegateToolName || running.Status != "Running" || done.Status != "Done" || done.CallID != running.CallID ||
 		strings.Contains(running.Arguments, access.Token) || !strings.Contains(running.Arguments, "Summary") {
 		t.Fatalf("activity %+v -> %+v", running, done)
 	}
@@ -196,6 +196,17 @@ func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
 	var again app.TaskStatus
 	if err := json.Unmarshal(successful(t, session, "delegate_task", `{"task":"other","clientRequestId":"req-1"}`), &again); err != nil || !again.Duplicate || again.TaskID != started.TaskID {
 		t.Fatalf("repeated request = %+v, %v", again, err)
+	}
+	if retry, end := <-events, <-events; retry.CallID == running.CallID || end.CallID != retry.CallID {
+		t.Fatal("duplicate request reused the original delegation marker")
+	}
+	var dispatched app.TaskStatus
+	input := viaCallTool(delegateToolName, `{"task":"Review","mode":"wait","timeoutMs":20000}`)
+	if err := json.Unmarshal(successful(t, session, "call_tool", input), &dispatched); err != nil {
+		t.Fatal(err)
+	}
+	if start, end := <-events, <-events; start.CallID != "delegate-"+dispatched.TaskID || end.CallID != start.CallID || start.ToolName != delegateToolName {
+		t.Fatal("dispatched delegation did not retain the task UUID")
 	}
 	var status app.TaskStatus
 	if err := json.Unmarshal(successful(t, session, "task_status", `{"taskId":"`+started.TaskID+`"}`), &status); err != nil || status.Status != chat.StatusDone || status.Result != "" || status.Summary != "child result" {
@@ -238,7 +249,7 @@ func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
 	}
 	// It can still read chat threads of its project.
 	successful(t, child, "call_tool", viaCallTool(threadTools[0], `{}`))
-	if tasks, _ := f.subs.List(t.Context(), thread.ID); len(tasks) != 1 {
+	if tasks, _ := f.subs.List(t.Context(), thread.ID); len(tasks) != 2 { // One direct and one dispatched delegation.
 		t.Fatalf("%d tasks after the refused calls", len(tasks))
 	}
 
