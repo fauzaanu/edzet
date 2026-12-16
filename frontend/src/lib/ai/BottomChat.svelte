@@ -54,7 +54,7 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, onopendocument, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, onpanelclose }: {
+  let { open, onclose, onsetup, onopendocument, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
     /** Opens the target document (Docs, Slides, Sheets, or Browser) when selecting a thread from Chat history. */
@@ -64,7 +64,7 @@
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
     sidebarOpen?: boolean
     /** A right-side panel shown in place of Chat at the same width; Chat stays mounted underneath. */
-    panel?: Snippet; panelTitle?: string; panelIcon?: PluginIconComponent
+    panel?: Snippet; panelHeading?: Snippet; panelTitle?: string; panelIcon?: PluginIconComponent
     onpanelclose?: () => void
   } = $props()
   const widthKey = 'edzet.chat.width'
@@ -724,17 +724,21 @@
   {#if panel && !open}
     <div class="panel-view" data-right-panel>
       <header class="chat-header">
-        <div class="heading">
-          {#if panelIcon}{@const Icon = panelIcon}<Icon size={14} strokeWidth={1.9} />{/if}
-          <h2 dir="auto">{panelTitle}</h2>
-        </div>
-        <div class="header-actions">
-          <button type="button" class="ghost sm icon" title="Close sidebar" aria-label="Close sidebar" onclick={onpanelclose}>
-            <X size={16} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </div>
+        {#if panelHeading}
+          {@render panelHeading()}
+        {:else}
+          <div class="heading">
+            {#if panelIcon}{@const Icon = panelIcon}<Icon size={14} strokeWidth={1.9} />{/if}
+            <h2 dir="auto">{panelTitle}</h2>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="ghost sm icon" title="Close sidebar" aria-label="Close sidebar" onclick={onpanelclose}>
+              <X size={16} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
+        {/if}
       </header>
-      <div class="panel-body">{@render panel()}</div>
+      <div class="panel-body" class:projects={!!panelHeading}>{@render panel()}</div>
     </div>
   {/if}
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
@@ -1072,6 +1076,7 @@
   /* A right-side panel fills the sidebar under the same 44px header. */
   .panel-view { grid-row: 1 / -1; display: grid; grid-template-rows: 44px minmax(0, 1fr); min-block-size: 0; margin-block-end: -12px; }
   .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
+  .panel-body.projects { display: flex; flex-direction: column; padding: 0; }
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
 
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */

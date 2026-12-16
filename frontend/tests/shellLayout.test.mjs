@@ -11,17 +11,18 @@ import { loadTab, saveTab, scrollEdges, tabStep } from '../src/lib/components/to
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
-test('sidebars run full height and the top bar spans only the centre column', () => {
+test('Projects owns workspace tools and the canvas starts at the window top', () => {
   const app = read('../src/App.svelte')
   const css = read('../src/app.css')
   // One grid row for the whole window: no 44px row across the sidebars.
   assert.match(css, /\.app \{[^]*?grid-template-rows: minmax\(0, 1fr\);/)
   assert.doesNotMatch(css, /grid-template-rows: 44px minmax\(0, 1fr\)/)
   assert.match(css, /\.masthead \{[^}]*block-size: 44px;/)
-  // The masthead is rendered once, inside the canvas column, before the canvas stage.
+  // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<div class="canvas-column">\s*<Masthead [^]*?\/>\s*<div class="canvas-stage">/)
-  assert.ok(app.indexOf('<Masthead ') > app.indexOf('<div class="workspace-region">'), 'the top bar lives inside the workspace row')
+  assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage">/)
+  assert.match(app, /footer=\{workspaceTools\}/)
+  assert.match(read('../src/lib/components/DocumentTree.svelte'), /<SidebarUsage \/>\s*\{@render footer\(\)\}/)
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
@@ -32,7 +33,9 @@ test('sidebars run full height and the top bar spans only the centre column', ()
   // The Files toggle, its shortcut and the Chat toggle stay in place.
   const masthead = read('../src/lib/components/Masthead.svelte')
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
-  assert.match(masthead, /id="chat-toggle"[^>]*aria-expanded=\{chatOpen\}/)
+  assert.doesNotMatch(masthead, /chat-toggle|ontogglechat/)
+  assert.match(masthead, /onclick=\{\(\) => onopen\('settings'\)\}/)
+  assert.match(app, /id="chat-toggle"[^>]*aria-expanded=\{chatOpen\}/)
   assert.match(app, /if \(!event\.repeat\) void toggleFiles\(\)/)
 })
 

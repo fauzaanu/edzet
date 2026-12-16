@@ -1,8 +1,8 @@
 <script lang="ts">
-  // The one AI indicator, in the top bar for documents, presentations and
+  // The one AI indicator, in the file status strip for documents, presentations and
   // spreadsheets alike: the working provider's logo in a square frame with an
-  // emerald sweep orbiting it, a short live wave, and a Stop that unlocks the
-  // item. No words beside the logo: the whole top bar glows while a run holds
+  // emerald sweep orbiting it, a short live wave and a spoken activity for the
+  // item. No words beside the logo: the status strip glows while a run holds
   // the item, and screen readers hear who is doing what. Sharp corners; never printed.
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { presence } from '../stores/presence.svelte'

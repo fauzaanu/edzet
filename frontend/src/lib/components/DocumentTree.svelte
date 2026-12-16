@@ -58,7 +58,7 @@
 <script lang="ts">
   import { t } from '../i18n.svelte'
   import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
@@ -79,7 +79,7 @@
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { tick, untrack, onMount } from 'svelte'
+  import { tick, untrack, onMount, type Snippet } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
@@ -87,11 +87,10 @@
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onmode, onimport, onexported, onopenbenchmark, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false, benchmarkOpen = false }: {
+  let { onmode, onimport, onexported, footer, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
-    /** Toggles the Benchmark studio view. */
-    onopenbenchmark?: () => void
+    footer: Snippet
     /** A row was picked, the open item's own row included: the studio view steps aside for it. */
     onselectitem?: () => void
     /** A `kind: 'browser'` file was clicked while the Browser plugin is enabled. */
@@ -100,7 +99,6 @@
     oncreatebrowser?: (folderId: string | null) => void | Promise<void>
     /** A studio view fills the canvas: no row is the current one. */
     viewActive?: boolean
-    benchmarkOpen?: boolean
     onexported?: (file: { path: string; filename: string }) => void
   } = $props()
 
@@ -1081,14 +1079,8 @@
       {#if settled}<ArchiveRestore size={15} />Back to projects{:else}<Archive size={15} />Settled <span>{groups.settled.length}</span><ChevronRight size={14} />{/if}
     </button>
   {/if}
-  {#if onopenbenchmark}
-    <div class="ft-footer">
-      <button id="benchmark-toggle" type="button" class="ghost sm ft-bench" aria-pressed={benchmarkOpen} title={t('benchmarkOpenTitle')} onclick={() => onopenbenchmark?.()}>
-        <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />{t('benchmark')}
-      </button>
-    </div>
-  {/if}
   <SidebarUsage />
+  {@render footer()}
 </div>
 
 {#if action}
@@ -1237,15 +1229,10 @@
   .ft-menu-row.subtype { padding-inline-start: 26px; color: var(--muted); }
   .ft-menu-row:is(:hover, :focus-visible):not(:disabled) { outline: none; background: light-dark(rgb(16 24 40 / 6%), rgb(255 255 255 / 8%)); }
 
-  .ft-footer { flex: none; padding: 5px 8px; border-block-start: 1px solid var(--line); }
-  .ft-footer .ft-bench { inline-size: 100%; justify-content: flex-start; gap: 8px; padding-inline: 6px; color: var(--muted); }
-  .ft-bench:hover:not(:disabled) { color: var(--ink); }
-  /* Open: the same selected look as the current file row, in words and icon only. */
-  .ft-bench[aria-pressed='true'] { background: var(--selection); color: var(--accent); font-weight: 500; }
-  /* The tree keeps at least 160px; the usage footer yields first. */
+  /* Keep file tools accessible on short windows. */
   .tree-scroll {
     flex: 1 1 auto;
-    min-block-size: 160px;
+    min-block-size: 76px;
     overflow: auto;
     padding-block-end: 12px;
     scroll-padding-block: var(--folder-height) 12px;

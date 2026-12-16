@@ -174,8 +174,7 @@ test('files determine the editor without a global mode switch', () => {
   const css = read('../src/app.css')
   assert.doesNotMatch(masthead + read('../src/App.svelte'), /ModeSwitch|modeLead/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
-  // Three balanced columns, the title for documents, presentations and spreadsheets, and no folder name.
-  assert.match(css, /grid-template-columns: minmax\(max-content, 1fr\) minmax\(72px, auto\) minmax\(min-content, 1fr\);/)
+  assert.match(css, /\.masthead\.docked \{[^}]*flex-direction: column;/)
   assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet\) && !studioOpen/)
   assert.match(masthead, /<bdi class="file-title" dir="auto" title=\{fileTitle\}>\{fileTitle\}<\/bdi>/)
   assert.doesNotMatch(masthead, /studio\.folder|breadcrumb|crumb/)
@@ -206,7 +205,7 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   assert.doesNotMatch(read('../src/lib/i18n.svelte.ts'), /folders:|stylesAndRegisters|documentRegister|startScreen|showWorkspace/)
 })
 
-test('one square AI indicator with the provider logo lives in a glowing top bar', () => {
+test('one square AI indicator with the provider logo lives in the file status strip', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
   assert.match(masthead, /\{#if aiActive\}\s*<AIIndicator documentId=\{aiDocument\} projectId=\{studio\.projectId\}/)
@@ -220,10 +219,10 @@ test('one square AI indicator with the provider logo lives in a glowing top bar'
   assert.match(indicator, /role="status" aria-label=\{spoken\}/)
   assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
   assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
-  // The whole top bar glows while a run holds the open item; never printed, still under reduced motion.
+  // The status strip glows while a run holds the open item; never printed, still under reduced motion.
   assert.match(masthead, /const aiActive = \$derived\(!studioOpen && presence\.working\(aiDocument, studio\.projectId\)\.length > 0\)/)
   assert.match(indicator, /const runs = \$derived\(presence\.working\(documentId, projectId\)\)/)
-  assert.match(masthead, /<header class="masthead" class:ai-active=\{aiActive\}>\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
+  assert.match(masthead, /<div class="masthead-title" role="group" aria-label="Open file">\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
   const css = read('../src/app.css')
   assert.match(css, /@media print \{\s*\.masthead-glow \{ display: none; \}/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.masthead-glow, \.masthead-glow::after \{ animation: none; \}/)

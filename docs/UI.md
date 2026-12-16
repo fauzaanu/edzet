@@ -30,9 +30,9 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 ## Layout, chrome, and controls
 
-- Keep the writing canvas dominant and use a compact single-row masthead. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
+- Keep the writing canvas dominant and group workspace tools in the Projects footer. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
 - There is no Home screen. The workspace opens directly into Docs, Slides, or Sheets, reopening the item last opened per folder and mode, or showing a minimal blank canvas (`modeOpen.ts`, `EmptyCanvas.svelte`).
-- Projects and Chat run the full window height. The top bar spans the centre column and centres the active file name. Selecting a file opens its editor. Keep file-type switches out of the dock and top bar. The sidebar header owns collapse, with a single reopen button in the top bar while collapsed (Cmd/Ctrl+\).
+- Projects and Chat run the full window height. With Projects open the canvas starts at the window top. The Projects footer shows the current file, save state and provider activity above the tools. Chat stays on the right rail. Selecting a file opens its editor. Keep file-type switches out of the dock and top bar. The sidebar header owns collapse, with a single reopen button in the top bar while collapsed (Cmd/Ctrl+\).
 - Settings → Appearance stores the interface accent as `accentColor` in `#RRGGBB` format. Use `--accent` for foregrounds and `--accent-solid` with `--on-accent` for filled controls. Use the theme tokens for selections and focus rings so custom colors follow both themes.
 - Mark the active Files mode with an underline and the active right sidebar panel with a straight rule on its inner edge.
 - **Never use coloured dots as status indicators**, green dots least of all. Show state with text, dimming, or a proper meaningful icon: `ProviderIcon.svelte` brand logos for AI providers and a fitting `@lucide/svelte` icon per plugin. Drop an indicator that repeats a control already showing the state, such as an enabled toggle.
@@ -55,7 +55,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 ## Browser controls
 
 - Keep navigation, Trail or Tabs, the address field, Pin and Browser tools on the main row. Place Notes, Find, View, Ad blocker and the surface switch in the expandable tools row. Keep the row in flow so the native page resizes with it.
-- In the Browser workspace, Plugins and Connect via MCP live in the top bar’s More tools menu.
+- Settings, Plugins and Benchmark have direct buttons in the Projects footer. Connect via MCP is in More tools. When Projects is hidden the same tools move above the canvas.
 
 ## Right sidebar, Chat, and Sub-agents UI
 
@@ -80,7 +80,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 ## AI presence glow and document lock
 
 - Show where the AI works on the open document: map each Edzet MCP call of any chat or inline run (all four providers) to its paragraphs from the tool name and arguments, or from the before and after text, and give them a rounded emerald gradient glow — a softer sweep for reads and a gradient rim for writes — held long enough that even an instant call shows. Glow the page when no paragraph can be named.
-- Lock human editing of the document a chat run is scoped to or writes, save pending edits first, show the state with an emerald glow across the whole top bar and a single square (not rounded) indicator there holding the working provider's animated logo, with no Stop (runs stop from the chat composer or the inline slip) and no "AI working" words, lit for the whole run (between tool calls, on a blank canvas, and after following an item it created), and unlock on done, failure, cancel, Stop, and lost connection.
+- Lock human editing of the document a chat run is scoped to or writes, save pending edits first, show the state with an emerald glow across the file status strip and a single square (not rounded) indicator there holding the working provider's animated logo, with no Stop (runs stop from the chat composer or the inline slip) and no "AI working" words, lit for the whole run (between tool calls, on a blank canvas, and after following an item it created), and unlock on done, failure, cancel, Stop, and lost connection.
 - Sub-agent runs hold and glow the documents they work on like chat runs, while the delegation, status, cancel, and chat-thread tools themselves never glow or lock a document.
 - Respect reduced motion, and never print or export the glow.
 

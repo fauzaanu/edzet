@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
+  import { ArrowLeftToLine, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
@@ -56,6 +56,7 @@
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function railLabel(id: PanelId) {
+    if (id === 'files') return 'Projects'
     if (id === 'outline') return t('outlinePanel')
     if (id === 'dictionary') return t('dhivehiDictionary')
     return plugins.panels.find(panel => panel.dockId === id)?.title ?? id
@@ -64,6 +65,7 @@
     return id === 'dictionary' ? 'Radheef & Spell Check' : railLabel(id)
   }
   function railIcon(id: PanelId) {
+    if (id === 'files') return FolderOpen
     if (id === 'outline') return ListTree
     if (id === 'dictionary') return BookOpen
     return resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
@@ -101,9 +103,9 @@
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
   const docks = $derived(layout.active.filter(item => item.visible && item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
-  // The far-right rail shows only when a right-side panel besides Chat is there to switch to.
+  // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
-  const railWidth = $derived(railPanels.length ? RAIL_WIDTH : 0)
+  const railWidth = RAIL_WIDTH
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
   const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0) + railWidth)
@@ -1056,15 +1058,9 @@
         }}>
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
-            <!-- The top bar spans only the centre column; the sidebars on either side run to the window top. -->
+            <!-- Keep access to file tools when Projects is hidden. -->
             <div class="canvas-column">
-              <Masthead {chatOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
-                ontogglechat={toggleChat} ontogglebrowser={toggleBrowserSidePane}
-                active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
-                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
-                onreview={() => { panel = 'conflict' }}
-                onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
-                onopen={value => { panel = value }} onexported={file => { exported = file }} />
+              {#if !layout.visible('files')}{@render workspaceTools()}{/if}
               <div class="canvas-stage">
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
                 {#if studioView}
@@ -1182,10 +1178,7 @@
               <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
                 heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
-                  <DocumentTree onmode={changeMode} viewActive={!!studioView} benchmarkOpen={studioView === 'benchmark'} onselectitem={() => { studioView = null }}
-                    onselectbrowser={id => void openBrowserFile(id)}
-                    oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
-                    onopenbenchmark={() => toggleStudio('benchmark')} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
+                  {@render projectFiles()}
                 {:else if item.id === 'outline'}
                   <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
                 {:else if pluginPanel}
@@ -1207,28 +1200,51 @@
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
         onclose={toggleChat} onsetup={openSetup} onopendocument={openChatDocument}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
+        panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
         onpanelclose={() => { if (rightPanel) layout.selectRight(rightPanel.id) }} />
     </div>
-    {#if railPanels.length}
-      <nav class="right-rail" aria-label="Right sidebar">
-        <button type="button" class="rail-button" title="Chat" aria-label="Chat" aria-pressed={chatOpen}
-          onclick={() => { if (chatOpen) toggleChat(); else { layout.selectRight('chat'); void chat?.focusComposer() } }}>
-          <MessageSquare size={17} strokeWidth={1.75} />
+    <nav class="right-rail" aria-label="Right sidebar">
+      <button id="chat-toggle" type="button" class="rail-button" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
+        onclick={toggleChat}>
+        <MessageSquare size={17} strokeWidth={1.75} />
+      </button>
+      {#each railPanels as item (item.id)}
+        {@const Icon = railIcon(item.id)}
+        <button type="button" class="rail-button" title={railTooltip(item.id)} aria-label={railLabel(item.id)}
+          aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
+          <Icon size={17} strokeWidth={1.75} />
         </button>
-        {#each railPanels as item (item.id)}
-          {@const Icon = railIcon(item.id)}
-          <button type="button" class="rail-button" title={railTooltip(item.id)} aria-label={railLabel(item.id)}
-            aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
-            <Icon size={17} strokeWidth={1.75} />
-          </button>
-        {/each}
-      </nav>
-    {/if}
+      {/each}
+    </nav>
   </div>
 
+  {#snippet workspaceTools()}
+    <Masthead {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+      ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
+      active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
+      deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
+      onreview={() => { panel = 'conflict' }}
+      onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
+      onopen={value => { panel = value }} onexported={file => { exported = file }} />
+  {/snippet}
+  {#snippet projectFiles()}
+    <DocumentTree onmode={changeMode} viewActive={!!studioView} onselectitem={() => { studioView = null }}
+      onselectbrowser={id => void openBrowserFile(id)}
+      oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
+      footer={workspaceTools} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
+  {/snippet}
+
+  {#snippet rightProjectsHeading()}
+    <FolderCardsHeading />
+    <button type="button" class="ghost icon" title={t('dockLeft')} aria-label={t('dockLeft')} onclick={() => layout.dock('files', 'left')}>
+      <ArrowLeftToLine size={15} />
+    </button>
+  {/snippet}
   {#snippet rightView()}
-    {#if rightPanel?.id === 'outline'}
+    {#if rightPanel?.id === 'files'}
+      {@render projectFiles()}
+    {:else if rightPanel?.id === 'outline'}
       <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
     {:else if rightPanel?.id === 'dictionary'}
       <DictionaryPanel />
@@ -1279,7 +1295,7 @@
 </div>
 
 <style>
-  /* The whole window: full-height docks, the centre column (top bar over canvas) and full-height chat. */
+  /* Full-height docks, canvas and chat. */
   .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; block-size: 100%; }
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; }
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }

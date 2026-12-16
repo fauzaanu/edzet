@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, Globe, History, LoaderCircle, MessageSquare, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, Globe, History, LoaderCircle, Gauge, Settings, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -29,7 +29,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
+  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
     onmailmerge?: () => void
@@ -45,8 +45,7 @@
     studioView: StudioViewId | null
     studioViewTitle: string
     ontoggleplugins: () => void
-    chatOpen: boolean
-    ontogglechat: () => void
+    ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
@@ -55,9 +54,9 @@
   const active = $derived(textOpen && !studioOpen)
   // A deck has history and an outline too; a spreadsheet keeps its own tools.
   const documentShown = $derived((textOpen || deck) && !studioOpen)
-  // Every open item, in every mode, names itself in the middle of the bar.
+  // Keep the open file and save status visible while the file list scrolls.
   const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
-  // While a run holds the open item or works in the open folder the whole top bar glows emerald beside the indicator's logo,
+  // While a run holds the open item or works in the open folder the status strip glows emerald beside the indicator's logo,
   // from start to done, failure, cancel, Stop or lost connection, even on a blank canvas or after following a created item.
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
@@ -212,11 +211,8 @@
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
-  const browserWorkspace = $derived(browserFeature.workspaceTabOpen && !studioOpen)
   const showBrowserToggle = $derived(browserFeature.enabled && !browserFeature.workspaceTabOpen)
-
-  // On very narrow desks the three studio buttons fit in the vacant Files slot.
-  const canSplit = $derived(active && layout.visible('files') && !updates.visible && !visibleViews.length && !visibleButtons.length && !showBrowserToggle)
+  const docked = $derived(layout.visible('files'))
 
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {
@@ -229,11 +225,9 @@
 
 <svelte:window onkeydown={printShortcut} />
 
-<header class="masthead" class:ai-active={aiActive}>
-  {#if aiActive}<span class="masthead-glow" aria-hidden="true"></span>{/if}
-  <!-- Three columns over the centre canvas only: the Files reopen control, the file name centred, tools at the right. -->
+<header class="masthead" class:docked class:ai-active={aiActive}>
   <div class="masthead-lead">
-    {#if !layout.visible('files')}
+    {#if !docked}
       <!-- The one reopen control; while the sidebar is open its own header holds the collapse button. -->
       <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
         aria-expanded="false" onclick={() => void showFiles()}>
@@ -242,6 +236,7 @@
     {/if}
   </div>
   <div class="masthead-title" role="group" aria-label="Open file">
+    {#if aiActive}<span class="masthead-glow" aria-hidden="true"></span>{/if}
     {#if studioOpen}
       <bdi class="file-title">{studioViewTitle}</bdi>
     {:else if page}
@@ -280,9 +275,19 @@
       <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
     {/if}
   </div>
-  <nav class="masthead-actions" class:can-split={canSplit} aria-label={t('studioTools')}>
+  <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
-      <UpdateButton {updates} />
+      <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
+        <Settings size={16} strokeWidth={1.75} />
+      </button>
+      <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
+        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
+        <Puzzle size={16} strokeWidth={1.75} />
+      </button>
+      <button id="benchmark-toggle" type="button" class="icon ghost" aria-label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
+        title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
+        <Gauge size={16} strokeWidth={1.75} />
+      </button>
       {#each visibleViews as view (view.key)}
         {@const ViewIcon = resolvePluginIcon(view.icon)}
         <button type="button" class="ghost labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
@@ -315,16 +320,6 @@
           </button>
         {/if}
       {/each}
-      {#if !browserWorkspace}
-        <button id="plugins-toggle" type="button" class="ghost labelled" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
-          title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
-          <Puzzle size={15} strokeWidth={1.75} /><span class="action-label">{t('plugins')}</span>
-        </button>
-        <button id="mcp-toggle" type="button" class="ghost labelled" aria-label={t('connectViaMCP')} aria-haspopup="dialog"
-          title={t('connectViaMCPTitle')} onclick={() => onopen('mcp')}>
-          <Plug size={15} strokeWidth={1.75} /><span class="action-label">{t('mcp')}</span>
-        </button>
-      {/if}
       {#if showBrowserToggle}
         <button id="browser-pane-toggle" type="button" class="ghost labelled" aria-label="Toggle Browser side pane"
           aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
@@ -332,33 +327,7 @@
           <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
         </button>
       {/if}
-      <button id="chat-toggle" type="button" class="ghost labelled" aria-label={t('chat')} aria-controls="bottom-chat" aria-expanded={chatOpen}
-        aria-pressed={chatOpen} title={t('chat') + ' (⌘L / Ctrl+L)'} onclick={ontogglechat}>
-        <MessageSquare size={15} strokeWidth={1.75} /><span class="action-label">{t('chat')}</span>
-      </button>
-    </div>
-    <!-- Document tools appear only while a document is open. -->
-    {#if active}
-      <span class="masthead-sep" aria-hidden="true"></span>
-      <div class="masthead-group">
-        <button type="button" class="icon ghost" aria-label="Undo" title="Undo (⌘Z)"
-          disabled={studio.switching || editor.locked || !editor.canUndo}
-          onpointerdown={event => event.preventDefault()} onclick={() => editor.undo()}>
-          <Undo2 size={15} strokeWidth={1.75} />
-        </button>
-        <button type="button" class="icon ghost" aria-label="Redo" title="Redo (⇧⌘Z)"
-          disabled={studio.switching || editor.locked || !editor.canRedo}
-          onpointerdown={event => event.preventDefault()} onclick={() => editor.redo()}>
-          <Redo2 size={15} strokeWidth={1.75} />
-        </button>
-        <button type="button" class="ghost labelled" aria-label="Page setup" title="Page and styles" aria-haspopup="dialog"
-          disabled={studio.switching || editor.locked} onclick={() => { editor.pageSetup = 'page' }}>
-          <FileCog size={15} strokeWidth={1.75} /><span class="action-label">Page</span>
-        </button>
-        <button type="button" class="ghost labelled" aria-label="Page preview" title="Show exact printed pages" aria-pressed={editor.pagesView}
-          disabled={studio.switching} onclick={() => { editor.pagesView = !editor.pagesView }}>
-          <Files size={15} strokeWidth={1.75} /><span class="action-label">Pages</span>
-        </button>
+      {#if active}
         <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled export-trigger" disabled={studio.switching} width="16rem">
           {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
           {#snippet children(close)}
@@ -368,10 +337,7 @@
               onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
           {/snippet}
         </Popover>
-      </div>
-    {/if}
-    <span class="masthead-sep" aria-hidden="true"></span>
-    <div class="masthead-group">
+      {/if}
       {#if titleShown}
         {#key studio.document?.id}
           <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching} width="23.5rem">
@@ -380,24 +346,30 @@
           </Popover>
         {/key}
       {/if}
-      <Popover label={t('moreTools')} triggerClass="icon ghost" width="15rem">
+      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
-          {#if browserWorkspace}
-            <button type="button" class="ghost popover-row" onclick={() => { close(); ontoggleplugins() }}>
-              <Puzzle size={15} strokeWidth={1.75} />{t('plugins')}
-            </button>
-            <button type="button" class="ghost popover-row" aria-haspopup="dialog" onclick={() => { close(); onopen('mcp') }}>
-              <Plug size={15} strokeWidth={1.75} />{t('connectViaMCP')}
-            </button>
+          {#if active}
+            <button type="button" class="ghost popover-row" aria-label="Undo" disabled={studio.switching || editor.locked || !editor.canUndo}
+              onclick={() => { close(); editor.undo() }}><Undo2 size={15} />Undo</button>
+            <button type="button" class="ghost popover-row" aria-label="Redo" disabled={studio.switching || editor.locked || !editor.canRedo}
+              onclick={() => { close(); editor.redo() }}><Redo2 size={15} />Redo</button>
+            <button type="button" class="ghost popover-row" disabled={studio.switching || editor.locked}
+              onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />Page setup</button>
+            <button type="button" class="ghost popover-row" aria-pressed={editor.pagesView} disabled={studio.switching}
+              onclick={() => { close(); editor.pagesView = !editor.pagesView }}><Files size={15} />Page preview</button>
             <hr class="popover-divider" />
           {/if}
+          <button id="mcp-toggle" type="button" class="ghost popover-row" aria-haspopup="dialog" onclick={() => { close(); onopen('mcp') }}>
+            <Plug size={15} strokeWidth={1.75} />{t('connectViaMCP')}
+          </button>
           <MoreOptions outline={documentShown} onclose={close} onselect={panel => {
             close()
             onopen(panel)
           }} />
         {/snippet}
       </Popover>
+      <UpdateButton {updates} />
     </div>
   </nav>
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
@@ -439,6 +411,7 @@
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
 
+  .docked .export-notice { inset-block-start: auto; inset-block-end: calc(100% + 6px); inset-inline: 6px; }
   .export-notice {
     position: absolute;
     z-index: 1;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, Settings, Terminal } from '@lucide/svelte'
+  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
@@ -10,7 +10,6 @@
     onselect: (panel: ToolPanel) => void; onclose?: () => void; outline?: boolean
   } = $props()
   const tools = [
-    { id: 'settings', label: 'settings', icon: Settings },
     { id: 'templates', label: 'templates', icon: LayoutGrid },
     { id: 'setup', label: 'aiSetup', icon: Terminal },
   ] as const

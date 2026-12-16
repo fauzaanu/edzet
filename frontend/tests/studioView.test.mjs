@@ -25,7 +25,7 @@ test('every studio view has a title and a toggle to return focus to', () => {
   assert.equal(studioViewToggleId('benchmark'), 'benchmark-toggle')
   for (const view of Object.values(studioViews)) assert.ok(view.title && view.toggleId)
   assert.match(read('../src/lib/components/Masthead.svelte'), /id="plugins-toggle"[^>]*aria-pressed=\{studioView === 'plugins'\}/)
-  assert.match(read('../src/lib/components/DocumentTree.svelte'), /id="benchmark-toggle"[^>]*aria-pressed=\{benchmarkOpen\}/)
+  assert.match(read('../src/lib/components/Masthead.svelte'), /id="benchmark-toggle"[^>]*aria-pressed=\{studioView === 'benchmark'\}/)
 })
 
 test('no mode tab or file row is highlighted while a studio view shows', () => {

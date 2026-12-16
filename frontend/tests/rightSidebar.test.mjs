@@ -117,7 +117,7 @@ test('the shell renders one right sidebar and a rail instead of right docks besi
   assert.match(app, /item\.visible && item\.side === 'left'/)
   assert.doesNotMatch(app, /docks\.filter\(item => item\.side === 'right'\)/)
   assert.match(app, /<nav class="right-rail" aria-label="Right sidebar">/)
-  assert.match(app, /\{#if railPanels\.length\}/)
+  assert.doesNotMatch(app, /\{#if railPanels\.length\}/)
   assert.match(app, /title="Chat" aria-label="Chat" aria-pressed=\{chatOpen\}/)
   assert.match(app, /aria-pressed=\{layout\.rightOpen && layout\.rightActive === item\.id\}/)
   assert.doesNotMatch(app.match(/\.right-rail[^]*?@media print/)[0], /border-radius: 50%/, 'no status dots on the rail')
