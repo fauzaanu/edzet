@@ -551,8 +551,14 @@ test('File-over-App Trail lifecycle: open, branch, switch, close, extract withou
   assert.equal(store.isTrailNodeCollapsed('n1'), true)
   assert.deepEqual(store.visibleTrailItems.map(i => i.node.id), ['n1'])
   assert.equal(store.flatTrailItems.length, 3, 'flatTrailItems still reports total trail count')
+  const collapsed = render(BrowserSidebar, { props: { store } }).body
+  const filter = collapsed.match(/<div class="filter[^"]*">([\s\S]*?)<\/div>/)?.[1] ?? ''
+  assert.match(filter, /title="Reveal active tab"/)
+  assert.match(filter, /aria-label="Reveal active tab"/)
+  assert.match(collapsed, /class="stack [^"]*grouped/, 'collapsed branch retains its header inset')
   await store.switchTrailNode(n3.id)
   assert.equal(store.isTrailNodeCollapsed('n1'), false, 'switching to a descendant uncollapses its ancestors')
+  assert.doesNotMatch(render(BrowserSidebar, { props: { store } }).body, /Reveal active tab/)
   assert.deepEqual(store.visibleTrailItems.map(i => i.node.id), ['n1', 'n2', n3.id])
 
   // Adding a parallel root trail branch creates a root node (parentId === '')

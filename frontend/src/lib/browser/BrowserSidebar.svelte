@@ -136,23 +136,22 @@
     <Search size={13} />
     <input bind:this={search} bind:value={query} onkeydown={handleSearch} dir="auto"
       placeholder="Search pages" aria-label="Search pages" />
-    {#if query}
+    {#if !filter && activeId && !rows.some(row => row.node.id === activeId)}
+      <button class="ghost icon sm reveal" title="Reveal active tab" aria-label="Reveal active tab" onclick={revealCurrentPage}>
+        <LocateFixed size={15} />
+      </button>
+    {:else if query}
       <button class="ghost icon sm" aria-label="Clear search" onclick={clearSearch}><X size={13} /></button>
     {/if}
   </div>
 
-  {#if !filter && activeId && !rows.some(row => row.node.id === activeId)}
-    <button class="ghost sm reveal" onclick={revealCurrentPage}>
-      <LocateFixed size={13} />Reveal current page
-    </button>
-  {/if}
   <div class="pages" bind:this={list} bind:clientHeight={listHeight}>
     {#if !rows.length}
       <p role="status">{filter ? 'No matches' : 'No pages yet'}</p>
     {:else}
       <div class="stacks" role="list" aria-label="Trail pages">
         {#each groups as group (group.id)}
-          <div role="listitem" class="stack" class:grouped={group.pages.length > 1}>
+          <div role="listitem" class="stack" class:grouped={group.pages[0].childCount > 0}>
             {#each group.pages as row, index (row.node.id)}
               {@const id = row.node.id}
               {@const collapsed = store.isTrailNodeCollapsed(id)}
@@ -251,7 +250,7 @@
     container-type: inline-size;
     overflow: auto;
   }
-  .pages-header, .filter, .metadata, .actions, .note-count {
+  .pages-header, .metadata, .actions, .note-count {
     display: flex;
     align-items: center;
   }
@@ -272,6 +271,9 @@
   }
   .pages-header button.ghost:hover { background: var(--pill); }
   .filter {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) var(--h-compact);
+    align-items: center;
     flex: none;
     margin: 0 8px 7px;
     padding-inline: 10px 2px;
@@ -283,7 +285,6 @@
   }
   .filter:focus-within { outline: 1px solid var(--focus-ring); }
   .filter input {
-    flex: 1;
     min-inline-size: 0;
     font-size: var(--fs-12);
     background: transparent;
@@ -292,13 +293,7 @@
     outline: none;
     box-shadow: none;
   }
-  .reveal {
-    flex: none;
-    margin: 0 8px 4px;
-    color: var(--accent);
-    font-size: var(--fs-12);
-    gap: 6px;
-  }
+  .filter button.reveal { color: var(--accent); }
   .pages {
     flex: 1 1 auto;
     min-block-size: 65px;
