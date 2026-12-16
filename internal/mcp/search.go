@@ -233,6 +233,7 @@ var coreTools = []string{
 	"edzet_create_spreadsheet", "edzet_list_sheets", "edzet_read_range", "edzet_write_range",
 	"edzet_read_attachment",
 	"edzet_read_skill", "edzet_read_skill_file",
+	"edzet_schedule_task",
 	capabilitiesToolName, delegateToolName, taskStatusToolName,
 }
 

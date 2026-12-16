@@ -51,6 +51,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "skills", Description: "Agent Skills (SKILL.md / skills.md) discovery and management"},
 	{Name: "updates", Description: "Edzet version and available releases (read-only)"},
 	{Name: "attachments", Description: "run-scoped chat attachments"},
+	{Name: "scheduling", Description: "schedule, inspect or cancel a follow-up in this chat"},
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
 	{Name: "browser", Description: "embedded Chromium browser tabs, snapshots, actions, and profiles (Browser plugin)"},

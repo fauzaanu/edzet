@@ -12,12 +12,13 @@ import (
 // events.
 type ChatService struct {
 	core
-	chats     *app.Chats
-	subagents *app.Subagents
+	chats          *app.Chats
+	subagents      *app.Subagents
+	schedulesReady func()
 }
 
-func NewChatService(gate *CoreGate, chats *app.Chats, subagents *app.Subagents) *ChatService {
-	return &ChatService{core: core{gate}, chats: chats, subagents: subagents}
+func NewChatService(gate *CoreGate, chats *app.Chats, subagents *app.Subagents, schedulesReady func()) *ChatService {
+	return &ChatService{core: core{gate}, chats: chats, subagents: subagents, schedulesReady: schedulesReady}
 }
 
 func (s *ChatService) ListThreads(ctx context.Context, request chat.ListThreadsRequest) (chat.ThreadPage, error) {
@@ -108,4 +109,20 @@ func (s *ChatService) CancelSubagent(ctx context.Context, taskID string) (chat.S
 		return chat.Subagent{}, err
 	}
 	return s.subagents.CancelByUser(ctx, taskID)
+}
+
+func (s *ChatService) CancelSchedule(ctx context.Context, threadID, id string) (bool, error) {
+	if err := s.check(ctx); err != nil {
+		return false, err
+	}
+	return s.chats.CancelSchedule(ctx, threadID, id)
+}
+
+// SchedulesReady signals that chat listeners and plugin providers are loaded.
+func (s *ChatService) SchedulesReady(ctx context.Context) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	s.schedulesReady()
+	return nil
 }

@@ -20,6 +20,10 @@ export function ArchiveThread(threadID: string, archived: boolean): $Cancellable
     return $Call.ByID(1558735445, threadID, archived);
 }
 
+export function CancelSchedule(threadID: string, id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2396379894, threadID, id);
+}
+
 export function CancelSubagent(taskID: string): $CancellablePromise<chat$0.Subagent> {
     return $Call.ByID(1771243720, taskID);
 }
@@ -70,6 +74,13 @@ export function ListThreads(request: chat$0.ListThreadsRequest): $CancellablePro
 
 export function RenameThread(threadID: string, title: string): $CancellablePromise<chat$0.Thread> {
     return $Call.ByID(1548931639, threadID, title);
+}
+
+/**
+ * SchedulesReady signals that chat listeners and plugin providers are loaded.
+ */
+export function SchedulesReady(): $CancellablePromise<void> {
+    return $Call.ByID(3919652456);
 }
 
 export function UpdateSettings(threadID: string, settings: chat$0.ThreadSettings): $CancellablePromise<chat$0.Thread> {

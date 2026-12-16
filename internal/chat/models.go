@@ -33,7 +33,8 @@ const (
 	CancelledByAgent = "agent"
 
 	// OriginWake marks the reply of a turn that finished sub-agents started.
-	OriginWake = "wake"
+	OriginWake      = "wake"
+	OriginScheduled = "scheduled"
 )
 
 // Sub-agent limits. They are constants, not settings.
@@ -83,16 +84,23 @@ func Refuse(code model.ErrorCode, reason, message string) *Error {
 	return &Error{Code: code, Message: message, Reason: reason}
 }
 
+type Schedule struct {
+	ID    string `json:"id"`
+	DueAt string `json:"dueAt"`
+	Task  string `json:"task"`
+}
+
 type Thread struct {
-	ID             string   `json:"id"`
-	ProjectID      string   `json:"projectId"`
-	DocumentID     string   `json:"documentId"`
-	ParentThreadID string   `json:"parentThreadId"`
-	Relation       Relation `json:"relation"`
-	RootThreadID   string   `json:"rootThreadId"`
-	Depth          int      `json:"depth"`
-	Title          string   `json:"title"`
-	SkillMode      string   `json:"skillMode"`
+	Schedule       *Schedule `json:"schedule,omitempty"`
+	ID             string    `json:"id"`
+	ProjectID      string    `json:"projectId"`
+	DocumentID     string    `json:"documentId"`
+	ParentThreadID string    `json:"parentThreadId"`
+	Relation       Relation  `json:"relation"`
+	RootThreadID   string    `json:"rootThreadId"`
+	Depth          int       `json:"depth"`
+	Title          string    `json:"title"`
+	SkillMode      string    `json:"skillMode"`
 	// SkillNames is nil for every skill and empty for none.
 	SkillNames    *[]string `json:"skillNames"`
 	SubagentsOn   bool      `json:"subagentsEnabled"`

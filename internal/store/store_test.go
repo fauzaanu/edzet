@@ -55,8 +55,8 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 	}
 	var tables int
 	// The search index adds its virtual table and five shadow tables. Chat
-	// threads add five tables.
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'documents_fts%'").Scan(&tables); err != nil || tables != 21 {
+	// threads and scheduled follow-ups add six tables.
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'documents_fts%'").Scan(&tables); err != nil || tables != 22 {
 		t.Fatalf("schema has %d tables, err = %v", tables, err)
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
@@ -545,7 +545,7 @@ func TestChatThreadsMigrationKeepsExistingRows(t *testing.T) {
 		VALUES ('run-1', 'claude', 'haiku', 12, 'done', '2026-01-01T00:00:00.000000000Z')`); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"chat_imports", "chat_subagents", "chat_thread_sessions", "chat_messages", "chat_threads"} {
+	for _, table := range []string{"chat_schedules", "chat_imports", "chat_subagents", "chat_thread_sessions", "chat_messages", "chat_threads"} {
 		if _, err := s.db.ExecContext(ctx, "DROP TABLE "+table); err != nil {
 			t.Fatal(err)
 		}

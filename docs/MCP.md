@@ -200,6 +200,7 @@ Targeting rules:
 - **Disabled plugins:** Tools from disabled plugins remain unavailable in both desktop and headless modes.
 - **Desktop-only plugin tools:** Webview-only plugin tools and the 11 embedded browser tools (`edzet_browser_*`) require Edzet desktop to be running and are unavailable in headless mode.
 - **Browser engine & confinement:** The `edzet_browser_*` tools are gated on the bundled `browser` plugin and require the user to install the on-demand Chromium engine from **Settings → Browser** (MCP calls never trigger a silent download). Navigation to `file://`, internal browser schemes, and Edzet's own loopback MCP origin is unconditionally blocked.
+- **Scheduled follow-ups** — A writable in-app parent chat can call `edzet_schedule_task` directly and discover `edzet_get_scheduled_task` and `edzet_cancel_scheduled_task`. The grant fixes the target thread. External clients, inline runs and sub-agents cannot schedule.
 - **Run-scoped in-app chat tools:** `edzet_read_attachment`, `edzet_orchestrator_capabilities`, `edzet_delegate_task` (supports batch `images`, `style`, `skills`, and `illustration` SVG fallback), `edzet_task_status`, and `edzet_task_cancel` belong to in-app Edzet chat turns and are unavailable in external MCP sessions.
 
 ## Browser tools

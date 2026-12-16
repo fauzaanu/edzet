@@ -271,6 +271,7 @@ func runDesktop() error {
 	})
 	assistant.SetChats(chats, subagents)
 	loopback.SetSubagents(subagents)
+	loopback.SetScheduler(assistant, chats)
 	// No run survives a restart: the sub-agents a previous session left
 	// running are settled as failed before any run can start.
 	if _, err := subagents.Recover(context.Background()); err != nil {
@@ -377,12 +378,15 @@ func runDesktop() error {
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
 	watchDone := make(chan struct{})
+	schedulesReady := make(chan struct{})
+	var schedules sync.WaitGroup
 	closeWorkspace := sync.OnceFunc(func() {
 		updates.Close()
 		stopBrowserSync()
 		<-browserSyncDone
 		stopWatching()
 		<-watchDone
+		schedules.Wait()
 		if browserManager != nil {
 			_ = browserManager.Close()
 		}
@@ -456,7 +460,7 @@ func runDesktop() error {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
 			})),
-			application.NewService(desktop.NewChatService(coreGate, chats, subagents)),
+			application.NewService(desktop.NewChatService(coreGate, chats, subagents, sync.OnceFunc(func() { close(schedulesReady) }))),
 			application.NewService(desktop.NewBenchmarkService(coreGate, benchManager, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Images", "*.png;*.jpg;*.jpeg;*.webp").AttachToWindow(window).PromptForSingleSelection()
@@ -522,5 +526,12 @@ func runDesktop() error {
 	if err := lease.Publish(loopback.URL, loopback.Token); err != nil {
 		return err
 	}
+	schedules.Go(func() {
+		select {
+		case <-watchCtx.Done():
+		case <-schedulesReady:
+			assistant.RunSchedules(watchCtx)
+		}
+	})
 	return desktopApp.Run()
 }

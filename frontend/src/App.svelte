@@ -35,7 +35,8 @@
   import { voice } from './lib/voice/voiceController.svelte'
   import { coreReady } from './lib/core/capability'
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
-  import { pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
+  import { chat as chatService } from './lib/api/chat'
+  import { hooks, pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import PagePreview from './lib/editor/PagePreview.svelte'
   import PageStyles from './lib/modals/PageStyles.svelte'
@@ -686,6 +687,7 @@
     // by then its one redemption is spent, so a plugin can never redeem it.
     let unmounted = false
     let disconnectPlugins = () => {}
+    const removeReady = hooks.addAction('app:ready', () => chatService.SchedulesReady())
     void coreReady.then(() => { if (!unmounted) disconnectPlugins = plugins.start() }, () => undefined)
     const disconnectUpdates = updates.start()
     const disconnectVoice = voice.connect()
@@ -697,6 +699,7 @@
       window.removeEventListener('edzet:command-palette', openPalette)
       window.removeEventListener(BROWSER_COMMAND_EVENT, onBrowserCommand)
       browserStore.stop()
+      removeReady()
       disconnectPlugins()
       disconnectAI()
       disconnectWorkspace()

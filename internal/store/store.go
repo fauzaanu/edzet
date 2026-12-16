@@ -57,8 +57,11 @@ var documentLayoutMigration string
 //go:embed migrations/013_revision_metadata.sql
 var revisionMetadataMigration string
 
+//go:embed migrations/014_chat_schedules.sql
+var chatSchedulesMigration string
+
 const (
-	schemaVersion = 14
+	schemaVersion = 15
 	databaseName  = "workspace.sqlite"
 )
 
@@ -330,6 +333,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, revisionMetadataMigration); err != nil {
 				return err
 			}
+		}
+		fallthrough
+	case 14:
+		if _, err := tx.ExecContext(ctx, chatSchedulesMigration); err != nil {
+			return err
 		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)

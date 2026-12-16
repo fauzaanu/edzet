@@ -16,6 +16,7 @@ export type {
     ListThreadsRequest,
     Message,
     MessagePage,
+    Schedule,
     Subagent,
     Thread,
     ThreadPage,

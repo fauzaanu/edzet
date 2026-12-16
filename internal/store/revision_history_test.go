@@ -51,7 +51,7 @@ func TestMigration013FromSchema13(t *testing.T) {
 
 	upgraded := openTestStore(t, dir)
 	ws, err := upgraded.GetWorkspace(ctx)
-	if err != nil || !ws.Ready || ws.SchemaVersion != 14 {
+	if err != nil || !ws.Ready || ws.SchemaVersion != schemaVersion {
 		t.Fatalf("workspace after migration 013 = %+v, err = %v", ws, err)
 	}
 	rev, err := upgraded.GetRevision(ctx, "rev-13")

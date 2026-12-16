@@ -139,6 +139,12 @@ export enum Relation {
     RelationSubagent = "subagent",
 };
 
+export interface Schedule {
+    "id": string;
+    "dueAt": string;
+    "task": string;
+}
+
 export interface Subagent {
     "taskId": string;
     "parentThreadId": string;
@@ -169,6 +175,7 @@ export interface Subagent {
 }
 
 export interface Thread {
+    "schedule"?: Schedule | null;
     "id": string;
     "projectId": string;
     "documentId": string;

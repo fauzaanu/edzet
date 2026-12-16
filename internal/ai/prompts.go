@@ -34,6 +34,7 @@ type WritingContext struct {
 	HTMLDesign bool
 	// Delegation reports that the run lists the sub-agent tools.
 	Delegation bool
+	Scheduling bool
 	// SubagentResults is the block of finished sub-agent results the chat has
 	// not seen yet. See SubagentResultsBlock.
 	SubagentResults string
@@ -80,7 +81,7 @@ func SubagentPrompt(c WritingContext, scope Scope, role, task string) string {
 		b.WriteString("Role: image. Generate the image, save it in the folder's assets/ directory, and reply with its Markdown image line.\n")
 	}
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
-	c.Delegation, c.SubagentResults = false, ""
+	c.Delegation, c.Scheduling, c.SubagentResults = false, false, ""
 	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
 	b.WriteString(toolsLine(c))
@@ -168,6 +169,9 @@ func toolsLine(c WritingContext) string {
 	}
 	line := "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
 		", slides, sheets) directly, without searching. Only for extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
+	if c.Scheduling {
+		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
+	}
 	if c.Delegation {
 		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task (edzet_orchestrator_capabilities lists the providers and models). Do not poll edzet_task_status: you are given each result when it is ready.\n"
 	}

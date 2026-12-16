@@ -52,12 +52,18 @@ Rules for local AI CLI harnesses, AI provider plugins, Agent Skills, Chat persis
 - There is no message cap in storage; a turn still sends only the latest 50 messages as its prompt window, and the chat loads messages in pages with Load earlier.
 - Chats an earlier version kept in `localStorage` (`edzet.chat.v1.*`) are imported once per storage key and the keys are never deleted. Only per-device conveniences stay in `localStorage` (sidebar width, the last open thread per scope, model picks).
 
+## Scheduled follow-ups
+
+- A stored top-level chat can use `edzet_schedule_task` independently of the sub-agent toggle. Provide a task and either `delaySeconds` or an RFC3339 `runAt` with time zone, up to 30 days ahead. Each chat can have one pending task. After ten consecutive scheduled turns, another user message is required.
+- Pending tasks survive restart. Only the desktop runs them, once providers have loaded and the thread is idle. The continuation uses the thread’s folder, document, current settings, session and recent history. It emits a wake event and saves the assistant reply with origin `scheduled`.
+- Chat shows the task, local time and Cancel. Stopping the chat, archiving it or deleting it cancels pending work. A task is claimed before starting the provider so a crash cannot replay an action automatically. If the provider cannot start, Chat reports the failure.
+
 ## Sub-agents
 
 - Sub-agents are a core chat feature, not a plugin one: a chat run can hand tasks to another run on any available provider (`edzet_orchestrator_capabilities`, `edzet_delegate_task`, `edzet_task_status`, `edzet_task_cancel`), and read stored chats (`edzet_list_chat_threads`, `edzet_read_chat_thread`).
 - `edzet_delegate_task` also supports image batches (`images` + `style`), `illustration` SVG fallback, and child `skills`.
 - Limits are constants: **one level deep**, **3 running at once**, **20 per chat**.
-- When sub-agents finish, Edzet continues the chat that started them with one turn (the completion wake-up, `chat:changed` with `wake`), never while the chat is archived, deleted, or stopped by its user, and each result is delivered once. This is the only turn Edzet starts itself, and plugins still never auto-invoke Edzet Chat or the AI CLIs.
+- When sub-agents finish, Edzet continues the chat that started them with one turn (the completion wake-up, `chat:changed` with `wake`), never while the chat is archived, deleted, or stopped by its user, and each result is delivered once. Plugins cannot auto-invoke Edzet Chat or the AI CLIs.
 - Sub-agents are on by default per thread and switch off from the composer (`SubagentToggle.svelte`).
 
 ## MCP transport and Hybrid Tool Search Mode

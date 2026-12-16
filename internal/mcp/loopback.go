@@ -63,6 +63,8 @@ type Loopback struct {
 	// subagents is the sub-agent runtime behind the delegation tools. See
 	// SetSubagents.
 	subagents *app.Subagents
+	scheduler *app.AI
+	chats     *app.Chats
 	dhivehi   *dhivehi.Manager
 	browser   *browser.Manager
 	root      *modeHandlers
@@ -184,10 +186,12 @@ func StartLoopback(w *app.Workspace, exports *app.Exports, manager *plugins.Mana
 func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.AttachedFile, emit func(ai.Event)) (ai.Access, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	token := ai.NewToken()
+	redact := ai.TextRedactor(l.Token, token)
 	cat := l.runCatalog(readOnly, files)
 	var trackedRunID string
 	if options, ok := ai.GrantOptionsFromContext(ctx); ok {
 		cat = cat.forRun(options)
+		l.registerSchedules(cat, redact)
 		if !readOnly && options.RunID != "" && l.workspace != nil {
 			kind := "chat"
 			if options.Depth > 0 {
@@ -207,7 +211,6 @@ func (l *Loopback) Grant(ctx context.Context, readOnly bool, files []ai.Attached
 			trackedRunID = options.RunID
 		}
 	}
-	redact := ai.TextRedactor(l.Token, token)
 	var observe func(*sdk.Server)
 	if emit != nil {
 		observe = func(s *sdk.Server) { observeTools(s, emit, redact) }

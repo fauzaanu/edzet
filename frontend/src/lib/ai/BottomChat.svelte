@@ -29,6 +29,7 @@
   import { chatScopeCopy, chatScopeTooltip, resolveChatScope } from './chatScope'
   import { providerById, providers, type HarnessId } from './providers'
   import ChatHistory from './ChatHistory.svelte'
+  import ScheduledFollowup from './ScheduledFollowup.svelte'
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
   import SubagentToggle from './SubagentToggle.svelte'
@@ -307,7 +308,7 @@
     stream.push(shownRun?.id ?? '', shownRun?.text ?? '')
   })
   $effect(() => {
-    void [key, threadId, entries.length, liveRun?.sequence, open, inspected]
+    void [key, threadId, thread?.schedule?.id, entries.length, liveRun?.sequence, open, inspected]
     if (open && follow) frame.request()
   })
   onDestroy(frame.cancel)
@@ -808,7 +809,7 @@
         {:else}
           {@const started = message.runId ? tasksByRun.get(message.runId) ?? [] : []}
           <article class="message assistant" aria-label="Assistant">
-            {@render identity(message.harness, modelLabel(message.harness, message.model), message.at, message.origin === 'wake')}
+            {@render identity(message.harness, modelLabel(message.harness, message.model), message.at, message.origin)}
             {#if message.activity?.length || started.length}
               <RunActivity items={message.activity ?? []} live={false} subagents={started}
                 durations={message.thoughts ?? (message.runId ? chatThreads.durations[message.runId] : undefined) ?? []} />
@@ -824,12 +825,15 @@
       {/each}
       {#if shownRun}
         <article class="message assistant" aria-label="Assistant" aria-busy={!shownRun.settled}>
-          {@render identity(thread?.harness, modelLabel(thread?.harness, thread?.model), undefined, false)}
+          {@render identity(thread?.harness, modelLabel(thread?.harness, thread?.model), undefined, undefined)}
           <RunActivity items={shownRun.activity} live={!shownRun.text && !shownRun.settled} subagents={tasksByRun.get(shownRun.id) ?? []}
             durations={chatThreads.durations[shownRun.id] ?? []} onmeasure={measureThought} />
           {#if liveText}<div class="reply"><MarkdownContent text={liveText} /></div>{/if}
           {#if shownRun.connectionError || shownRun.error}<p role="alert" class="error" dir="auto">{shownRun.connectionError || shownRun.error}</p>{/if}
         </article>
+      {/if}
+      {#if thread?.schedule}
+        {#key thread.schedule.id}<ScheduledFollowup {thread} />{/key}
       {/if}
       {#if scopeState?.error || threadMessages?.error || checkpointError}
         <p role="alert" class="error" dir="auto">{scopeState?.error || threadMessages?.error || checkpointError}</p>
@@ -975,7 +979,7 @@
   />
 {/if}
 
-{#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined, woke: boolean)}
+{#snippet identity(harness: HarnessId | undefined, model: string | undefined, at: number | undefined, origin: string | undefined)}
   {@const label = model || (harness ? providers.find(item => item.id === harness)?.label : '') || 'Assistant'}
   <div class="identity">
     <span class="avatar" aria-hidden="true">
@@ -983,7 +987,8 @@
     </span>
     <span class="model" dir="auto">{label}</span>
     {#if at}<time datetime={new Date(at).toISOString()} title={fullTime(at)}>{relative(at, now)}</time>{/if}
-    {#if woke}<span class="woke" title="Edzet continued this chat when its sub-agents finished">After sub-agents</span>{/if}
+    {#if origin === 'scheduled'}<span class="woke">Scheduled</span>
+    {:else if origin === 'wake'}<span class="woke" title="Edzet continued this chat when its sub-agents finished">After sub-agents</span>{/if}
   </div>
 {/snippet}
 

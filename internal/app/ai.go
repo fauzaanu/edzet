@@ -105,7 +105,8 @@ type AI struct {
 	chats     *Chats
 	subagents *Subagents
 	// turnMu serializes starting a thread's turn with the decision to wake it.
-	turnMu sync.Mutex
+	turnMu          sync.Mutex
+	scheduleChanged chan struct{}
 	// mu guards the maps below and orders a run's start against its end.
 	mu         sync.Mutex
 	threadRuns map[string]threadRun
@@ -128,6 +129,7 @@ const wakeMessage = "Sub-agents you started have finished. Their results are abo
 // sub-agents. A finished sub-agent wakes its chat with one continuation turn.
 func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 	a.chats, a.subagents = chats, subagents
+	a.scheduleChanged = make(chan struct{}, 1)
 	a.threadRuns, a.active, a.stopped = map[string]threadRun{}, map[string]string{}, map[string]bool{}
 	a.runner.OnTerminal(a.threadRunEnded)
 	if subagents != nil {
@@ -203,6 +205,9 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if err != nil {
 		return "", err
 	}
+	if origin != "" && thread.ArchivedAt != "" {
+		return "", invalid("chat is archived")
+	}
 	if thread.Relation != chat.RelationChat {
 		return "", invalid("a sub-agent thread cannot be continued")
 	}
@@ -260,7 +265,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 		a.subagents.delivered(ctx, pending)
 	}
 	if origin != "" {
-		a.chats.changed(thread, origin, id)
+		a.chats.changed(thread, chat.OriginWake, id)
 		return id, nil
 	}
 	if err := a.chats.appendMessages(ctx, thread.ID, id, chat.Message{Role: "user", Text: request.Message, RunID: id,
@@ -293,9 +298,6 @@ func (a *AI) threadRunEnded(ended ai.Terminal) {
 	a.mu.Lock()
 	info, ok := a.threadRuns[ended.Run.RunID]
 	delete(a.threadRuns, ended.Run.RunID)
-	if ok && a.active[info.threadID] == ended.Run.RunID {
-		delete(a.active, info.threadID)
-	}
 	a.mu.Unlock()
 	if !ok {
 		return
@@ -308,6 +310,11 @@ func (a *AI) threadRunEnded(ended ai.Terminal) {
 	if err := a.chats.appendMessages(ctx, info.threadID, ended.Run.RunID, replyMessage(ended, info.model, info.effort, info.origin)); err != nil {
 		log.Printf("Edzet could not store a chat reply: %v", err)
 	}
+	a.mu.Lock()
+	if a.active[info.threadID] == ended.Run.RunID {
+		delete(a.active, info.threadID)
+	}
+	a.mu.Unlock()
 	a.wake(info.threadID)
 }
 
@@ -366,7 +373,7 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 	}
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
 		PromptSummary: summarizePrompt(task),
-		ReadOnly: role == "research" || role == "review", Prompt: ai.SubagentPrompt(writing, scope, role, task)}
+		ReadOnly:      role == "research" || role == "review", Prompt: ai.SubagentPrompt(writing, scope, role, task)}
 	if role == "image" {
 		if folderErr != nil {
 			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable, "an image sub-agent needs the chat's folder open in Edzet")
@@ -438,11 +445,12 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
+	writing.Scheduling = turn.threadID != ""
 	writing.Delegation, writing.SubagentResults = turn.delegation, turn.results
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
 		SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		PromptSummary: summarizePrompt(request.Message),
-		Prompt: ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
+		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	a.useVault(ctx, &run)
 	return run, nil
 }
@@ -628,12 +636,29 @@ func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 // CancelRun stops a run for the user. A chat the user stopped is not woken by
 // its sub-agents until the user writes to it again.
 func (a *AI) CancelRun(id string) error {
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
 	a.mu.Lock()
-	if info, ok := a.threadRuns[id]; ok {
+	info, ok := a.threadRuns[id]
+	if ok {
 		a.stopped[info.threadID] = true
 	}
 	a.mu.Unlock()
-	return a.runner.Cancel(id)
+	err := a.runner.Cancel(id)
+	if !ok {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	t, lookupErr := a.chats.GetThread(ctx, info.threadID)
+	if lookupErr != nil {
+		return errors.Join(err, lookupErr)
+	}
+	if t.Schedule != nil {
+		_, cancelErr := a.chats.CancelSchedule(ctx, t.ID, t.Schedule.ID)
+		return errors.Join(err, cancelErr)
+	}
+	return err
 }
 
 func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }

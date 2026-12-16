@@ -12,18 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
-const chatThreadColumns = `t.id, t.project_id, t.document_id, COALESCE(t.parent_thread_id, ''), t.relation, t.root_thread_id, t.depth,
+const chatThreadQuery = `t.id, t.project_id, t.document_id, COALESCE(t.parent_thread_id, ''), t.relation, t.root_thread_id, t.depth,
 	t.title, t.skill_mode, t.skill_names, t.subagents_enabled, t.harness, t.model, t.effort,
 	(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id),
-	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, '')`
+	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, ''),
+	COALESCE(s.id, ''), COALESCE(s.due_at, ''), COALESCE(s.task, '')
+	FROM chat_threads t LEFT JOIN chat_schedules s ON s.thread_id = t.id`
 
 func scanChatThread(row scanner) (chat.Thread, error) {
 	var t chat.Thread
 	var skills sql.NullString
+	var schedule chat.Schedule
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.DocumentID, &t.ParentThreadID, &t.Relation, &t.RootThreadID, &t.Depth,
 		&t.Title, &t.SkillMode, &skills, &t.SubagentsOn, &t.Harness, &t.Model, &t.Effort, &t.MessageCount,
-		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt); err != nil {
+		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt, &schedule.ID, &schedule.DueAt, &schedule.Task); err != nil {
 		return t, classify(err)
+	}
+	if schedule.ID != "" {
+		t.Schedule = &schedule
 	}
 	if skills.Valid {
 		names := []string{}
@@ -79,7 +85,7 @@ func (s *Store) CreateChatThread(ctx context.Context, t chat.Thread) (chat.Threa
 }
 
 func (s *Store) GetChatThread(ctx context.Context, id string) (chat.Thread, error) {
-	t, err := scanChatThread(s.reader().QueryRowContext(ctx, "SELECT "+chatThreadColumns+" FROM chat_threads t WHERE t.id = ?", id))
+	t, err := scanChatThread(s.reader().QueryRowContext(ctx, "SELECT "+chatThreadQuery+" WHERE t.id = ?", id))
 	if err != nil {
 		if model.ErrNotFound == errorCode(err) {
 			return t, failure(model.ErrNotFound, "chat thread not found")
@@ -136,7 +142,7 @@ func (s *Store) ListChatThreads(ctx context.Context, req chat.ListThreadsRequest
 		}
 		where, args = append(where, "(t.updated_at < ? OR (t.updated_at = ? AND t.id < ?))"), append(args, parts[0], parts[0], parts[1])
 	}
-	items, err := list(ctx, s.reader(), scanChatThread, "SELECT "+chatThreadColumns+" FROM chat_threads t WHERE "+
+	items, err := list(ctx, s.reader(), scanChatThread, "SELECT "+chatThreadQuery+" WHERE "+
 		strings.Join(where, " AND ")+" ORDER BY t.updated_at DESC, t.id DESC LIMIT ?", append(args, req.Limit+1)...)
 	if err != nil {
 		return chat.ThreadPage{}, err
