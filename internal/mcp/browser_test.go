@@ -369,7 +369,7 @@ func TestBrowserMCPEngineNotInstalledNeverDownloads(t *testing.T) {
 	}
 }
 
-func TestBrowserMCPHumanControlAIDisabledAndURLBlocking(t *testing.T) {
+func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
 	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	sess := overHTTP(t, loop.URL, loop.Token)
 
@@ -392,40 +392,11 @@ func TestBrowserMCPHumanControlAIDisabledAndURLBlocking(t *testing.T) {
 		}
 	}
 
-	// 2. Human TakeControl rejects writes while still allowing snapshot.
-	if _, err := mgr.TakeControl(tab.ID); err != nil {
-		t.Fatal(err)
-	}
-	// Snapshot still works (read-only).
+	// 2. Human and AI share tabs seamlessly with no turn-taking locks when AI access is enabled.
 	successful(t, sess, "call_tool", viaCallTool("edzet_browser_snapshot", `{"tabId":"`+tab.ID+`"}`))
+	successful(t, sess, "call_tool", viaCallTool("edzet_browser_navigate", `{"tabId":"`+tab.ID+`","url":"https://example.org/shared"}`))
 
-	// Mutating operations are rejected with human_control.
-	writeCalls := []struct {
-		name string
-		args string
-	}{
-		{"edzet_browser_navigate", `{"tabId":"` + tab.ID + `","url":"https://example.org"}`},
-		{"edzet_browser_act", `{"tabId":"` + tab.ID + `","action":"click","ref":"aria-ref=t1-1-1"}`},
-		{"edzet_browser_evaluate", `{"tabId":"` + tab.ID + `","expression":"1+1"}`},
-		{"edzet_browser_resize", `{"tabId":"` + tab.ID + `","preset":"tablet"}`},
-		{"edzet_browser_set_appearance", `{"tabId":"` + tab.ID + `","appearance":"light"}`},
-		{"edzet_browser_dialog", `{"tabId":"` + tab.ID + `","accept":true}`},
-		{"edzet_browser_close", `{"tabId":"` + tab.ID + `"}`},
-	}
-	for _, wc := range writeCalls {
-		res := call(t, sess, "call_tool", viaCallTool(wc.name, wc.args))
-		if code := browserErrorCode(t, res); code != browser.ErrHumanControl {
-			t.Fatalf("expected %q for %s under human control, got %q", browser.ErrHumanControl, wc.name, code)
-		}
-	}
-
-	// HandBack lets AI write again.
-	if _, err := mgr.HandBack(tab.ID); err != nil {
-		t.Fatal(err)
-	}
-	successful(t, sess, "call_tool", viaCallTool("edzet_browser_navigate", `{"tabId":"`+tab.ID+`","url":"https://example.org/resumed"}`))
-
-	// 3. Disabling global AI access rejects both snapshot and writes with ai_disabled.
+	// 3. Disabling global AI access rejects snapshot and all mutating actions with ai_disabled.
 	settings := mgr.GetSettings()
 	settings.AllowAIAccess = false
 	if _, err := mgr.UpdateSettings(settings); err != nil {
@@ -438,6 +409,12 @@ func TestBrowserMCPHumanControlAIDisabledAndURLBlocking(t *testing.T) {
 		{"edzet_browser_snapshot", `{"tabId":"` + tab.ID + `"}`},
 		{"edzet_browser_open", `{"url":"https://example.com"}`},
 		{"edzet_browser_navigate", `{"tabId":"` + tab.ID + `","url":"https://example.com"}`},
+		{"edzet_browser_act", `{"tabId":"` + tab.ID + `","action":"click","ref":"aria-ref=t1-1-1"}`},
+		{"edzet_browser_evaluate", `{"tabId":"` + tab.ID + `","expression":"1+1"}`},
+		{"edzet_browser_resize", `{"tabId":"` + tab.ID + `","preset":"tablet"}`},
+		{"edzet_browser_set_appearance", `{"tabId":"` + tab.ID + `","appearance":"light"}`},
+		{"edzet_browser_dialog", `{"tabId":"` + tab.ID + `","accept":true}`},
+		{"edzet_browser_close", `{"tabId":"` + tab.ID + `"}`},
 	} {
 		res := call(t, sess, "call_tool", viaCallTool(tc.name, tc.args))
 		if code := browserErrorCode(t, res); code != browser.ErrAIDisabled {

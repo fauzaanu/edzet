@@ -3,7 +3,7 @@
   "id": "browser",
   "name": "Browser",
   "version": "1.0.0",
-  "description": "Embedded Chromium browser with File-over-App Trail workspaces, built-in ad blocking, always-on page annotations, zoom, find-in-page, and optional AI browsing with Take Control. Downloads its engine on demand.",
+  "description": "Embedded Chromium browser with File-over-App Trail workspaces, built-in ad blocking, always-on page annotations, zoom, find-in-page, and optional AI browsing. Downloads its engine on demand.",
   "author": "Edzet",
   "icon": "Globe",
   "kind": "extension",

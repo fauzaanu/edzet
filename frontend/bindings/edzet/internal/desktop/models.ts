@@ -160,6 +160,8 @@ export interface BrowserTab {
     "title": string;
     "url": string;
     "faviconUrl"?: string;
+    "active": boolean;
+    "parentTabId"?: string;
     "loading": boolean;
     "canGoBack": boolean;
     "canGoForward": boolean;
@@ -168,9 +170,6 @@ export interface BrowserTab {
     "audible": boolean;
     "appearance": string;
     "viewportPreset": string;
-    "controller": string;
-    "agentOwned"?: boolean;
-    "agentLabel"?: string;
     "blockedCount": number;
     "adBlockPaused": boolean;
     "adBlockHost"?: string;

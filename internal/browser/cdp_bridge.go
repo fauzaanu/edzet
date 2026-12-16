@@ -377,7 +377,7 @@ func (b *CDPBridge) Evaluate(ctx context.Context, endpoint, tabID string, req Ev
 }
 
 // HandleDialog accepts or dismisses an open JavaScript dialog on tabID.
-// Human-only HTTP authentication challenges are rejected with ErrHumanControl.
+// Human-only HTTP authentication challenges are rejected with ErrUnauthorized.
 func (b *CDPBridge) HandleDialog(ctx context.Context, endpoint, tabID string, accept bool, promptText string) error {
 	sess, err := b.getOrConnect(ctx, endpoint, tabID)
 	if err != nil {
@@ -666,7 +666,7 @@ func mapCDPError(err error) error {
 	msg := RedactError(err)
 	switch {
 	case errors.Is(err, cdp.ErrHumanOnlyDialog):
-		return NewError(ErrHumanControl, msg)
+		return NewError(model.ErrUnauthorized, msg)
 	case errors.Is(err, cdp.ErrStaleRef):
 		return NewError(model.ErrConflict, msg)
 	case errors.Is(err, cdp.ErrRefNotFound), errors.Is(err, cdp.ErrElementNotFound):

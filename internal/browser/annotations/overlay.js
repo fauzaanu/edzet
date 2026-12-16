@@ -681,6 +681,10 @@
       box-sizing: border-box;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     .edzet-layer {
       position: fixed;
       inset: 0;
@@ -1076,6 +1080,7 @@
   let mounted = false;
   let readyEmitted = false;
   let pendingCosmeticCSS = null;
+  let cosmeticSheet = null;
 
   function createEl(tag, className, text) {
     const el = document.createElement(tag);
@@ -1112,9 +1117,30 @@
 
       shadow = host.attachShadow({ mode: 'closed' });
 
-      const style = document.createElement('style');
-      style.textContent = OVERLAY_CSS;
-      shadow.appendChild(style);
+      // Inject overlay CSS via Constructable Stylesheets first because
+      // shadow.adoptedStyleSheets is exempt from page style-src CSP in Chromium.
+      let stylesAdopted = false;
+      if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in shadow) {
+        try {
+          const sheet = new CSSStyleSheet();
+          if (typeof sheet.replaceSync === 'function') {
+            sheet.replaceSync(OVERLAY_CSS);
+            shadow.adoptedStyleSheets = [sheet];
+            stylesAdopted = true;
+          }
+        } catch (_) {
+          stylesAdopted = false;
+        }
+      }
+      if (!stylesAdopted) {
+        try {
+          const style = document.createElement('style');
+          style.textContent = OVERLAY_CSS;
+          shadow.appendChild(style);
+        } catch (_) {
+          // Never disrupt the host page if inline styles are blocked.
+        }
+      }
 
       const root = createEl('div', 'edzet-root');
       shadow.appendChild(root);
@@ -1122,23 +1148,35 @@
       // Layers
       const highlightLayer = createEl('div', 'edzet-layer');
       hoverBox = createEl('div', 'edzet-hover-box');
+      hoverBox.hidden = true;
+      hoverBox.style.display = 'none';
       hoverTag = createEl('div', 'edzet-hover-tag');
       hoverBox.appendChild(hoverTag);
       focusRing = createEl('div', 'edzet-focus-ring');
+      focusRing.hidden = true;
+      focusRing.style.display = 'none';
       highlightLayer.appendChild(hoverBox);
       highlightLayer.appendChild(focusRing);
       root.appendChild(highlightLayer);
 
       pinsLayer = createEl('div', 'edzet-layer');
-      if (!pinsVisible) pinsLayer.classList.add('is-hidden');
+      if (!pinsVisible) {
+        pinsLayer.classList.add('is-hidden');
+        pinsLayer.hidden = true;
+        pinsLayer.style.display = 'none';
+      }
       root.appendChild(pinsLayer);
 
       pinShield = createEl('div', 'edzet-pin-shield');
+      pinShield.hidden = true;
+      pinShield.style.display = 'none';
       pinShield.addEventListener('mousemove', onPinShieldMouseMove);
       pinShield.addEventListener('click', onPinShieldClick);
       root.appendChild(pinShield);
 
       pinBanner = createEl('div', 'edzet-pin-banner');
+      pinBanner.hidden = true;
+      pinBanner.style.display = 'none';
       pinBannerText = createEl('span', '', 'Click any element to pin a note');
       const kbd = createEl('kbd', '', 'Esc');
       const cancelBtn = createEl('button', 'edzet-pin-banner-cancel', 'Cancel');
@@ -1154,8 +1192,10 @@
 
       selectionPill = createEl('button', 'edzet-selection-pill');
       selectionPill.type = 'button';
+      selectionPill.hidden = true;
+      selectionPill.style.display = 'none';
       selectionPill.innerHTML =
-        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+        '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
         '<path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H6.2l-3.2 2.3V12H2.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/>' +
         '</svg><span>Add note</span>';
       selectionPill.addEventListener('mousedown', function (e) {
@@ -1171,6 +1211,8 @@
       root.appendChild(selectionPill);
 
       popoverEl = createEl('div', 'edzet-popover');
+      popoverEl.hidden = true;
+      popoverEl.style.display = 'none';
       popoverEl.addEventListener('mousedown', function (e) {
         e.stopPropagation();
       });
@@ -1343,6 +1385,8 @@
         focusRing.style.height = (r.height + 6) + 'px';
       } else {
         focusRing.classList.remove('is-visible');
+        focusRing.hidden = true;
+        focusRing.style.display = 'none';
         focusRingTarget = null;
       }
     }
@@ -1390,6 +1434,8 @@
     activePopover = null;
     if (popoverEl) {
       popoverEl.classList.remove('is-visible');
+      popoverEl.hidden = true;
+      popoverEl.style.display = 'none';
       popoverEl.innerHTML = '';
     }
     anchoredMap.forEach(function (entry) {
@@ -1549,6 +1595,8 @@
     footer.appendChild(actions);
     popoverEl.appendChild(footer);
 
+    popoverEl.hidden = false;
+    popoverEl.style.display = 'block';
     popoverEl.classList.add('is-visible');
 
     // Position near pin or fallback coordinates.
@@ -1883,7 +1931,11 @@
   // --- One-Shot Crosshair Pin Mode ---
 
   function hideHoverHighlight() {
-    if (hoverBox) hoverBox.classList.remove('is-visible');
+    if (hoverBox) {
+      hoverBox.classList.remove('is-visible');
+      hoverBox.hidden = true;
+      hoverBox.style.display = 'none';
+    }
   }
 
   function updateHoverHighlight(el) {
@@ -1903,6 +1955,8 @@
     const tag = el.tagName ? el.tagName.toLowerCase() : 'el';
     const label = computeElementLabel(el);
     hoverTag.textContent = label && label.toLowerCase() !== tag ? tag + ' · ' + label : tag;
+    hoverBox.hidden = false;
+    hoverBox.style.display = 'block';
     hoverBox.classList.add('is-visible');
   }
 
@@ -1915,8 +1969,16 @@
   function exitPinModeInternal(shouldEmit) {
     const wasActive = pinMode.active;
     pinMode = { active: false, repinId: '' };
-    if (pinShield) pinShield.classList.remove('is-active');
-    if (pinBanner) pinBanner.classList.remove('is-active');
+    if (pinShield) {
+      pinShield.classList.remove('is-active');
+      pinShield.hidden = true;
+      pinShield.style.display = 'none';
+    }
+    if (pinBanner) {
+      pinBanner.classList.remove('is-active');
+      pinBanner.hidden = true;
+      pinBanner.style.display = 'none';
+    }
     hideHoverHighlight();
     if (wasActive && shouldEmit) {
       emit({ type: 'pin_mode_changed', active: false });
@@ -1981,7 +2043,11 @@
     pinBannerText.textContent = repinId
       ? 'Click an element to re-pin note'
       : 'Click any element to pin a note';
+    pinShield.hidden = false;
+    pinShield.style.display = 'block';
     pinShield.classList.add('is-active');
+    pinBanner.hidden = false;
+    pinBanner.style.display = 'inline-flex';
     pinBanner.classList.add('is-active');
     const evt = { type: 'pin_mode_changed', active: true };
     if (repinId) evt.repinId = repinId;
@@ -1999,6 +2065,8 @@
     pendingSelection = null;
     if (selectionPill) {
       selectionPill.classList.remove('is-visible');
+      selectionPill.hidden = true;
+      selectionPill.style.display = 'none';
     }
   }
 
@@ -2045,6 +2113,8 @@
     }
 
     pendingSelection = ctx;
+    selectionPill.hidden = false;
+    selectionPill.style.display = 'inline-flex';
     selectionPill.classList.add('is-visible');
 
     const pillRect = selectionPill.getBoundingClientRect();
@@ -2155,6 +2225,8 @@
     focusRing.style.setProperty('--edzet-focus-accent', theme.accent);
     focusRing.style.setProperty('--edzet-focus-ring', theme.ring);
     focusRing.style.setProperty('--edzet-focus-tint', theme.tint);
+    focusRing.hidden = false;
+    focusRing.style.display = 'block';
     focusRing.classList.add('is-visible');
     scheduleReposition();
 
@@ -2162,6 +2234,8 @@
     focusRingTimer = setTimeout(function () {
       focusRingTimer = null;
       focusRing.classList.remove('is-visible');
+      focusRing.hidden = true;
+      focusRing.style.display = 'none';
       focusRingTarget = null;
     }, 1800);
 
@@ -2176,11 +2250,17 @@
     if (pinsLayer) {
       if (pinsVisible) {
         pinsLayer.classList.remove('is-hidden');
+        pinsLayer.hidden = false;
+        pinsLayer.style.display = '';
         scheduleReposition();
       } else {
         pinsLayer.classList.add('is-hidden');
+        pinsLayer.hidden = true;
+        pinsLayer.style.display = 'none';
         if (focusRing) {
           focusRing.classList.remove('is-visible');
+          focusRing.hidden = true;
+          focusRing.style.display = 'none';
           focusRingTarget = null;
         }
         if (focusRingTimer) {
@@ -2197,13 +2277,38 @@
   // --- Cosmetic CSS Helper (Ad-Blocker Container Hiding) ---
 
   function applyCosmeticCSS(css) {
+    const trimmed = typeof css === 'string' ? css.trim() : '';
+
+    // Prefer Constructable Stylesheets on document.adoptedStyleSheets so cosmetic
+    // ad-blocking rules survive strict page style-src CSP policies.
+    if (typeof CSSStyleSheet === 'function' && 'adoptedStyleSheets' in document) {
+      try {
+        if (!trimmed) {
+          if (cosmeticSheet) {
+            document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (s) {
+              return s !== cosmeticSheet;
+            });
+            cosmeticSheet = null;
+          }
+          return;
+        }
+        if (!cosmeticSheet) {
+          cosmeticSheet = new CSSStyleSheet();
+          document.adoptedStyleSheets = document.adoptedStyleSheets.concat([cosmeticSheet]);
+        }
+        cosmeticSheet.replaceSync(trimmed);
+        return;
+      } catch (_) {
+        // Fall back to <style> injection below.
+      }
+    }
+
     const parent = document.head || document.documentElement;
     if (!parent) {
       pendingCosmeticCSS = css || '';
       return;
     }
     let styleEl = document.querySelector('style[' + COSMETIC_STYLE_ATTR + '="true"]');
-    const trimmed = typeof css === 'string' ? css.trim() : '';
     if (!trimmed) {
       if (styleEl && styleEl.parentNode) {
         styleEl.parentNode.removeChild(styleEl);

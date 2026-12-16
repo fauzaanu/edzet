@@ -41,16 +41,17 @@ type ManagerOptions struct {
 
 // OpenTabOptions configures opening a new tab through Manager.
 type OpenTabOptions struct {
-	URL        string
-	Background bool
-	Bounds     *ViewportRect
-	AgentID    string
+	URL         string
+	Background  bool
+	Bounds      *ViewportRect
+	ParentTabID string
+	FromAgent   bool
 }
 
 // Manager orchestrates Edzet's Browser domain: runtime installation, persistent
 // session storage, built-in ad blocking, always-on Shadow DOM annotations, URL
-// confinement, human vs. agent session control, tab lifecycle, plugin
-// enable/disable teardown, and optional CDP automation delegation.
+// confinement, ref-epoch tracking, tab lifecycle, plugin enable/disable
+// teardown, and optional CDP automation delegation.
 type Manager struct {
 	installer                  *Installer
 	profiles                   *ProfileStore
@@ -476,14 +477,14 @@ func (m *Manager) ActiveTabID() string {
 	return m.activeTabID
 }
 
-// OpenTab opens a new browser tab. When opts.AgentID is set, AI access and
-// agent session control are enforced automatically.
+// OpenTab opens a new browser tab. When opts.FromAgent is true, global AI
+// browser access is enforced automatically.
 func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
 	}
-	if opts.AgentID != "" {
-		if err := m.control.EnsureAgentRead(); err != nil {
+	if opts.FromAgent {
+		if err := m.control.EnsureAIAccess(); err != nil {
 			return TabState{}, err
 		}
 	}
@@ -533,11 +534,11 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	ctrl := m.control.RegisterTab(tabID)
-	if opts.AgentID != "" {
-		if claimed, err := m.control.ClaimAgent(tabID, opts.AgentID); err == nil {
-			ctrl = claimed
-		}
+	epoch := m.control.RegisterTab(tabID)
+
+	parentTabID := strings.TrimSpace(opts.ParentTabID)
+	if parentTabID == "" {
+		parentTabID = m.ActiveTabID()
 	}
 
 	tab := &TabState{
@@ -554,9 +555,8 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Viewport:     settings.DefaultViewport,
 		Active:       false,
 		Visible:      visible,
-		Controller:   ctrl.Controller,
-		AgentID:      ctrl.AgentID,
-		Epoch:        ctrl.Epoch,
+		ParentTabID:  parentTabID,
+		Epoch:        epoch,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
@@ -605,10 +605,9 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	}
 
 	m.emitChanged(ChangedEvent{
-		Operation:  "tab_opened",
-		TabID:      tabID,
-		Epoch:      result.Epoch,
-		Controller: result.Controller,
+		Operation: "tab_opened",
+		TabID:     tabID,
+		Epoch:     result.Epoch,
 	})
 	return result, nil
 }
@@ -997,131 +996,30 @@ func (m *Manager) FindInPage(ctx context.Context, tabID, query string, forward, 
 	return m.backend.FindInPage(ctx, tabID, query, forward, matchCase)
 }
 
-// Human vs. agent session control methods.
+// Agent automation operations (enforce plugin enabled, global AI access,
+// URL policy, ref-epoch checks, and optional CDPProvider delegation).
 
-func (m *Manager) TakeControl(tabID string) (TabState, error) {
-	if _, err := m.GetTab(tabID); err != nil {
-		return TabState{}, err
-	}
-	ctrl, err := m.control.TakeControl(tabID)
-	if err != nil {
-		return TabState{}, err
-	}
-	updated := m.mutateTab(tabID, func(t *TabState) {
-		t.Controller = ctrl.Controller
-		t.AgentID = ctrl.AgentID
-		t.Epoch = ctrl.Epoch
-	})
-	m.emitChanged(ChangedEvent{
-		Operation:  "control_changed",
-		TabID:      tabID,
-		Epoch:      ctrl.Epoch,
-		Controller: ctrl.Controller,
-	})
-	return updated, nil
-}
-
-func (m *Manager) HandBack(tabID string) (TabState, error) {
-	if _, err := m.GetTab(tabID); err != nil {
-		return TabState{}, err
-	}
-	ctrl, err := m.control.HandBack(tabID)
-	if err != nil {
-		return TabState{}, err
-	}
-	updated := m.mutateTab(tabID, func(t *TabState) {
-		t.Controller = ctrl.Controller
-		t.AgentID = ctrl.AgentID
-		t.Epoch = ctrl.Epoch
-	})
-	m.emitChanged(ChangedEvent{
-		Operation:  "control_changed",
-		TabID:      tabID,
-		Epoch:      ctrl.Epoch,
-		Controller: ctrl.Controller,
-	})
-	return updated, nil
-}
-
-func (m *Manager) ClaimAgent(tabID, agentID string) (TabState, error) {
-	if err := m.requirePluginEnabled(); err != nil {
-		return TabState{}, err
-	}
-	if _, err := m.GetTab(tabID); err != nil {
-		return TabState{}, err
-	}
-	ctrl, err := m.control.ClaimAgent(tabID, agentID)
-	if err != nil {
-		return TabState{}, err
-	}
-	updated := m.mutateTab(tabID, func(t *TabState) {
-		t.Controller = ctrl.Controller
-		t.AgentID = ctrl.AgentID
-		t.Epoch = ctrl.Epoch
-	})
-	m.emitChanged(ChangedEvent{
-		Operation:  "control_changed",
-		TabID:      tabID,
-		Epoch:      ctrl.Epoch,
-		Controller: ctrl.Controller,
-	})
-	return updated, nil
-}
-
-// EnsureAgentWrite enforces turn-taking for tabID and emits control_changed
-// whenever an unclaimed tab transitions to ControllerAgent.
-func (m *Manager) EnsureAgentWrite(tabID, agentID string) error {
+// EnsureAIAccess verifies that the Browser plugin is enabled and global AI
+// browser access is allowed in settings.
+func (m *Manager) EnsureAIAccess() error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
-		return err
-	}
-	return m.ensureAgentWrite(tabID, agentID)
+	return m.control.EnsureAIAccess()
 }
 
-func (m *Manager) ensureAgentWrite(tabID, agentID string) error {
-	ctrl, newlyClaimed, err := m.control.EnsureAgentWriteClaim(tabID, agentID)
-	if err != nil {
-		return err
-	}
-	if newlyClaimed {
-		m.mutateTab(tabID, func(t *TabState) {
-			t.Controller = ctrl.Controller
-			t.AgentID = ctrl.AgentID
-			t.Epoch = ctrl.Epoch
-		})
-		m.emitChanged(ChangedEvent{
-			Operation:  "control_changed",
-			TabID:      tabID,
-			Epoch:      ctrl.Epoch,
-			Controller: ctrl.Controller,
-		})
-	}
-	return nil
-}
-
-// Agent automation operations (enforce plugin enabled, AI access, session
-// control, URL policy, and optional CDPProvider delegation).
-
-func (m *Manager) AgentNavigate(ctx context.Context, tabID, agentID, rawURL string) (TabState, error) {
-	if err := m.requirePluginEnabled(); err != nil {
+func (m *Manager) AgentNavigate(ctx context.Context, tabID, rawURL string) (TabState, error) {
+	if err := m.EnsureAIAccess(); err != nil {
 		return TabState{}, err
 	}
 	if _, err := m.GetTab(tabID); err != nil {
-		return TabState{}, err
-	}
-	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return TabState{}, err
 	}
 	return m.Navigate(ctx, tabID, rawURL)
 }
 
 func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts SnapshotOptions) (SnapshotResult, error) {
-	if err := m.requirePluginEnabled(); err != nil {
-		return SnapshotResult{}, err
-	}
-	if err := m.control.EnsureAgentRead(); err != nil {
+	if err := m.EnsureAIAccess(); err != nil {
 		return SnapshotResult{}, err
 	}
 	if _, err := m.GetTab(tabID); err != nil {
@@ -1144,15 +1042,15 @@ func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts Snapshot
 		return SnapshotResult{}, err
 	}
 	res.TabID = tabID
-	res.Epoch = m.control.Epoch(tabID)
+	res.Epoch = m.control.CurrentEpoch(tabID)
 	if res.CapturedAt == "" {
 		res.CapturedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	return res, nil
 }
 
-func (m *Manager) AgentAct(ctx context.Context, tabID, agentID string, req ActionRequest) (ActionResult, error) {
-	if err := m.requirePluginEnabled(); err != nil {
+func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest) (ActionResult, error) {
+	if err := m.EnsureAIAccess(); err != nil {
 		return ActionResult{}, err
 	}
 	if strings.EqualFold(strings.TrimSpace(req.Action), "upload") {
@@ -1161,10 +1059,7 @@ func (m *Manager) AgentAct(ctx context.Context, tabID, agentID string, req Actio
 	if _, err := m.GetTab(tabID); err != nil {
 		return ActionResult{}, err
 	}
-	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
-		return ActionResult{}, err
-	}
-	if req.Epoch != 0 && req.Epoch != m.control.Epoch(tabID) {
+	if req.Epoch != 0 && req.Epoch != m.control.CurrentEpoch(tabID) {
 		return ActionResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1183,15 +1078,12 @@ func (m *Manager) AgentAct(ctx context.Context, tabID, agentID string, req Actio
 	if err != nil {
 		return ActionResult{}, err
 	}
-	res.Epoch = m.control.Epoch(tabID)
+	res.Epoch = m.control.CurrentEpoch(tabID)
 	return res, nil
 }
 
 func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitRequest) error {
-	if err := m.requirePluginEnabled(); err != nil {
-		return err
-	}
-	if err := m.control.EnsureAgentRead(); err != nil {
+	if err := m.EnsureAIAccess(); err != nil {
 		return err
 	}
 	if _, err := m.GetTab(tabID); err != nil {
@@ -1206,14 +1098,11 @@ func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitReques
 	return m.backend.WaitFor(ctx, tabID, req)
 }
 
-func (m *Manager) AgentEvaluate(ctx context.Context, tabID, agentID string, req EvalRequest) (EvalResult, error) {
-	if err := m.requirePluginEnabled(); err != nil {
+func (m *Manager) AgentEvaluate(ctx context.Context, tabID string, req EvalRequest) (EvalResult, error) {
+	if err := m.EnsureAIAccess(); err != nil {
 		return EvalResult{}, err
 	}
 	if _, err := m.GetTab(tabID); err != nil {
-		return EvalResult{}, err
-	}
-	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return EvalResult{}, err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1249,14 +1138,11 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 	return nil
 }
 
-func (m *Manager) AgentHandleDialog(ctx context.Context, tabID, agentID string, accept bool, promptText string) error {
-	if err := m.requirePluginEnabled(); err != nil {
+func (m *Manager) AgentHandleDialog(ctx context.Context, tabID string, accept bool, promptText string) error {
+	if err := m.EnsureAIAccess(); err != nil {
 		return err
 	}
 	if _, err := m.GetTab(tabID); err != nil {
-		return err
-	}
-	if err := m.ensureAgentWrite(tabID, agentID); err != nil {
 		return err
 	}
 	return m.HandleDialog(ctx, tabID, accept, promptText)
@@ -1701,9 +1587,10 @@ func (m *Manager) handlePopupRequested(req PopupRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = m.OpenTab(ctx, OpenTabOptions{
-		URL:        req.URL,
-		Background: req.Background,
-		Bounds:     bounds,
+		URL:         req.URL,
+		Background:  req.Background,
+		Bounds:      bounds,
+		ParentTabID: req.ParentTabID,
 	})
 }
 
@@ -1905,11 +1792,8 @@ func (m *Manager) copyTabLocked(tab *TabState) TabState {
 		d := *tab.Dialog
 		cp.Dialog = &d
 	}
-	ctrl := m.control.State(tab.ID)
-	if ctrl.Epoch > 0 {
-		cp.Controller = ctrl.Controller
-		cp.AgentID = ctrl.AgentID
-		cp.Epoch = ctrl.Epoch
+	if epoch := m.control.CurrentEpoch(tab.ID); epoch > 0 {
+		cp.Epoch = epoch
 	}
 	host := adblock.NormalizeHost(cp.URL)
 	cp.AdBlockHost = host

@@ -1051,6 +1051,62 @@ export function navigateFromNode(
   return { doc: normalized, node: { ...created } }
 }
 
+export interface AppendBranchNodeOptions {
+  activate?: boolean
+  faviconUrl?: string
+}
+
+/**
+ * Appends a new Trail node under `parentId` (or as a top-level root when
+ * `parentId` is empty or missing). When `options.activate` is `false`,
+ * preserves `doc.meta.activeNode` and the existing active node's `active` flag
+ * so background tabs never steal focus from the user's current page.
+ */
+export function appendBranchNode(
+  doc: BrowserTrailDocument,
+  parentId: string,
+  url: string,
+  title = '',
+  options: AppendBranchNodeOptions = {},
+): { doc: BrowserTrailDocument; node: TrailNode } {
+  const cleanParentId = parentId.trim()
+  const cleanUrl = url.trim()
+  const cleanTitle = title.trim()
+  const cleanFavicon = options.faviconUrl?.trim() || ''
+  const activate = options.activate ?? true
+  if (!cleanUrl) {
+    throw new Error('url is required')
+  }
+
+  const next = cloneDocument(doc)
+  const parentIdx = cleanParentId ? next.nodes.findIndex(n => n.id === cleanParentId) : -1
+  const resolvedParentId = parentIdx >= 0 ? cleanParentId : ''
+
+  const node: TrailNode = {
+    id: nextNodeId(next),
+    parentId: resolvedParentId,
+    title: cleanTitle || cleanUrl,
+    url: cleanUrl,
+    active: activate,
+    ...(cleanFavicon ? { faviconUrl: cleanFavicon } : {}),
+  }
+
+  if (parentIdx >= 0) {
+    const insertAt = subtreeEndIndex(next.nodes, parentIdx)
+    next.nodes.splice(insertAt, 0, node)
+  } else {
+    next.nodes.push(node)
+  }
+
+  if (activate) {
+    next.meta.activeNode = node.id
+  }
+
+  const normalized = normalizeBrowserDocument(next)
+  const created = normalized.nodes.find(n => n.id === node.id)!
+  return { doc: normalized, node: { ...created } }
+}
+
 /**
  * Marks `nodeId` as active and updates `meta.activeNode`.
  */

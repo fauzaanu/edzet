@@ -15,6 +15,7 @@ import {
   addAnnotation,
   addRootNode,
   annotationsForNode,
+  appendBranchNode,
   buildTrailTree,
   convertAnnotationToPageNote,
   createEmptyBrowserDocument,
@@ -305,6 +306,37 @@ test('trail operations are immutable and handle branching, dedup, meta updates, 
   assert.equal(activeTrailNode(afterRemove)?.id, n3.id)
   assert.equal(annotationsForNode(afterRemove, n2.id).length, 0)
   assert.deepEqual(annotationsForNode(afterRemove, n3.id).map(a => a.id), [c2.annotation.id])
+})
+
+test('appendBranchNode records background nodes without stealing activeNode', () => {
+  // 1. Background append on an empty document creates a root node without setting activeNode.
+  const empty = createEmptyBrowserDocument()
+  const bgEmpty = appendBranchNode(empty, '', 'https://example.com', 'Example', { activate: false })
+  assert.equal(empty.nodes.length, 0, 'original document not mutated')
+  assert.equal(bgEmpty.node.id, 'n1')
+  assert.equal(bgEmpty.node.parentId, '')
+  assert.equal(bgEmpty.node.active, false)
+  assert.equal(bgEmpty.doc.meta.activeNode, '')
+
+  // 2. Foreground append activates the new node.
+  const fg = appendBranchNode(bgEmpty.doc, '', 'https://edzet.com', 'Edzet', { activate: true })
+  assert.equal(fg.node.id, 'n2')
+  assert.equal(fg.node.active, true)
+  assert.equal(fg.doc.meta.activeNode, 'n2')
+
+  // 3. Background branch under n1 inserts under n1 and preserves n2 as activeNode.
+  const bgChild = appendBranchNode(fg.doc, 'n1', 'https://example.org', 'Example Org', {
+    activate: false,
+    faviconUrl: 'https://example.org/favicon.ico',
+  })
+  assert.equal(bgChild.node.id, 'n3')
+  assert.equal(bgChild.node.parentId, 'n1')
+  assert.equal(bgChild.node.active, false)
+  assert.equal(bgChild.node.faviconUrl, 'https://example.org/favicon.ico')
+  assert.equal(bgChild.doc.meta.activeNode, 'n2')
+  assert.equal(activeTrailNode(bgChild.doc)?.id, 'n2')
+  assert.equal(findTrailNode(bgChild.doc, 'n2')?.active, true)
+  assert.equal(findTrailNode(bgChild.doc, 'n3')?.active, false)
 })
 
 test('annotation CRUD, selector healing, page-note conversion, and batch status updates', () => {

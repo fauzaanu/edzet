@@ -114,6 +114,8 @@
   let prevLayoutKey = ''
   $effect(() => {
     void store.sidePaneWidth
+    void store.trailPanelWidth
+    void store.commentsPanelWidth
     void store.surfaceMode
     const layoutKey = `${store.findOpen ? 1 : 0}:${store.workspaceTrailOpen ? 1 : 0}:${store.sidePaneTrailOpen ? 1 : 0}:${store.commentsPanelOpen ? 1 : 0}:${store.activeToolbarBar ?? ''}`
     const visible = store.viewportVisible

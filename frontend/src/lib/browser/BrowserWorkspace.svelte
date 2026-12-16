@@ -1,7 +1,14 @@
 <script lang="ts">
   import { ArrowRight, Globe, Plus } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import {
+    browserStore,
+    MAX_COMMENTS_PANEL_WIDTH,
+    MAX_TRAIL_PANEL_WIDTH,
+    MIN_COMMENTS_PANEL_WIDTH,
+    MIN_TRAIL_PANEL_WIDTH,
+    type BrowserStore,
+  } from '../stores/browser.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
@@ -25,9 +32,100 @@
   let quickUrl = $state('')
   let creating = $state(false)
 
+  let trailAsideEl = $state<HTMLElement | undefined>()
+  let commentsAsideEl = $state<HTMLElement | undefined>()
+  let draggingPanel = $state<'trail' | 'comments' | null>(null)
+  let activeDrag: {
+    panel: 'trail' | 'comments'
+    pointerId: number
+    handleEl: HTMLElement
+    startX: number
+    startWidth: number
+  } | null = null
+
+  function handleWindowPointerMove(event: PointerEvent) {
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return
+    const delta = event.clientX - activeDrag.startX
+    if (activeDrag.panel === 'trail') {
+      store.setTrailPanelWidth(activeDrag.startWidth + delta)
+    } else {
+      store.setCommentsPanelWidth(activeDrag.startWidth - delta)
+    }
+  }
+
+  function finishPanelResize(pointerId?: number) {
+    if (!activeDrag) return
+    if (pointerId !== undefined && activeDrag.pointerId !== pointerId) return
+    const drag = activeDrag
+    activeDrag = null
+    draggingPanel = null
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', handleWindowPointerMove)
+      window.removeEventListener('pointerup', handleWindowPointerUp)
+      window.removeEventListener('pointercancel', handleWindowPointerUp)
+    }
+    if (drag.handleEl.hasPointerCapture?.(drag.pointerId)) {
+      drag.handleEl.releasePointerCapture(drag.pointerId)
+    }
+    store.requestBoundsSync()
+  }
+
+  function handleWindowPointerUp(event: PointerEvent) {
+    finishPanelResize(event.pointerId)
+  }
+
+  function startPanelResize(panel: 'trail' | 'comments', event: PointerEvent) {
+    if (event.button !== 0) return
+    finishPanelResize()
+    const handleEl = event.currentTarget as HTMLElement
+    const panelEl = panel === 'trail' ? trailAsideEl : commentsAsideEl
+    const measuredWidth = panelEl ? Math.round(panelEl.getBoundingClientRect().width) : 0
+    const startWidth = measuredWidth > 0
+      ? measuredWidth
+      : (panel === 'trail' ? store.trailPanelWidth : store.commentsPanelWidth)
+
+    activeDrag = {
+      panel,
+      pointerId: event.pointerId,
+      handleEl,
+      startX: event.clientX,
+      startWidth,
+    }
+    draggingPanel = panel
+    handleEl.setPointerCapture?.(event.pointerId)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', handleWindowPointerMove)
+      window.addEventListener('pointerup', handleWindowPointerUp)
+      window.addEventListener('pointercancel', handleWindowPointerUp)
+    }
+    event.preventDefault()
+  }
+
+  function resetPanelWidth(panel: 'trail' | 'comments') {
+    if (panel === 'trail') store.resetTrailPanelWidth()
+    else store.resetCommentsPanelWidth()
+    store.requestBoundsSync()
+  }
+
+  function resizePanelByKey(panel: 'trail' | 'comments', event: KeyboardEvent) {
+    const step = 16
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      if (panel === 'trail') store.setTrailPanelWidth(store.trailPanelWidth - step)
+      else store.setCommentsPanelWidth(store.commentsPanelWidth + step)
+      store.requestBoundsSync()
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      if (panel === 'trail') store.setTrailPanelWidth(store.trailPanelWidth + step)
+      else store.setCommentsPanelWidth(store.commentsPanelWidth - step)
+      store.requestBoundsSync()
+    }
+  }
+
   onMount(() => {
     store.setSurfaceMode('workspace')
     return () => {
+      finishPanelResize()
       if (store.surfaceMode === 'workspace') {
         store.setSurfaceMode(store.sidePaneOpen ? 'side-pane' : 'hidden')
       }
@@ -133,15 +231,59 @@
     {#if store.findOpen}
       <BrowserFindBar {store} />
     {/if}
-    <div class="browser-stage">
+    <div class="browser-stage" class:resizing={draggingPanel !== null}>
       {#if store.workspaceTrailOpen}
-        <aside class="docked-panel docked-left" aria-label="Browser trails">
+        <aside
+          bind:this={trailAsideEl}
+          class="docked-panel docked-left"
+          class:dragging={draggingPanel === 'trail'}
+          style:--trail-panel-width={`${store.trailPanelWidth}px`}
+          aria-label="Browser trails"
+        >
           <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel('workspace')} />
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <div
+            class="panel-resize-handle handle-end"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize trails panel"
+            aria-valuemin={MIN_TRAIL_PANEL_WIDTH}
+            aria-valuemax={MAX_TRAIL_PANEL_WIDTH}
+            aria-valuenow={store.trailPanelWidth}
+            tabindex="0"
+            data-resize-handle="trail"
+            onpointerdown={event => startPanelResize('trail', event)}
+            ondblclick={() => resetPanelWidth('trail')}
+            onkeydown={event => resizePanelByKey('trail', event)}
+          ></div>
         </aside>
       {/if}
       <BrowserViewport {store} />
       {#if store.commentsPanelOpen}
-        <aside class="docked-panel docked-right" aria-label="Page notes">
+        <aside
+          bind:this={commentsAsideEl}
+          class="docked-panel docked-right"
+          class:dragging={draggingPanel === 'comments'}
+          style:--comments-panel-width={`${store.commentsPanelWidth}px`}
+          aria-label="Page notes"
+        >
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+          <div
+            class="panel-resize-handle handle-start"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize notes panel"
+            aria-valuemin={MIN_COMMENTS_PANEL_WIDTH}
+            aria-valuemax={MAX_COMMENTS_PANEL_WIDTH}
+            aria-valuenow={store.commentsPanelWidth}
+            tabindex="0"
+            data-resize-handle="comments"
+            onpointerdown={event => startPanelResize('comments', event)}
+            ondblclick={() => resetPanelWidth('comments')}
+            onkeydown={event => resizePanelByKey('comments', event)}
+          ></div>
           <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
         </aside>
       {/if}
@@ -169,8 +311,13 @@
     flex-direction: row;
     overflow: hidden;
   }
+  .browser-stage.resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
 
   .docked-panel {
+    position: relative;
     flex: none;
     min-block-size: 0;
     block-size: 100%;
@@ -181,14 +328,56 @@
   }
 
   .docked-left {
-    inline-size: 300px;
+    inline-size: var(--trail-panel-width, 280px);
     background: var(--chrome);
     border-inline-end: 1px solid var(--line);
   }
 
   .docked-right {
-    inline-size: 320px;
+    inline-size: var(--comments-panel-width, 320px);
     border-inline-start: 1px solid var(--line);
+  }
+
+  .panel-resize-handle {
+    position: absolute;
+    inset-block: 0;
+    inline-size: 6px;
+    z-index: 4;
+    cursor: col-resize;
+    background: transparent;
+    touch-action: none;
+    transition: background-color 120ms var(--ease);
+  }
+  .panel-resize-handle.handle-end {
+    inset-inline-end: 0;
+  }
+  .panel-resize-handle.handle-start {
+    inset-inline-start: 0;
+  }
+  .panel-resize-handle::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inline-size: 2px;
+    background: transparent;
+    transition: background-color 120ms var(--ease);
+  }
+  .panel-resize-handle.handle-end::after {
+    inset-inline-end: 0;
+  }
+  .panel-resize-handle.handle-start::after {
+    inset-inline-start: 0;
+  }
+  .panel-resize-handle:hover,
+  .panel-resize-handle:focus-visible,
+  .docked-panel.dragging .panel-resize-handle {
+    background: var(--accent-tint);
+    outline: none;
+  }
+  .panel-resize-handle:hover::after,
+  .panel-resize-handle:focus-visible::after,
+  .docked-panel.dragging .panel-resize-handle::after {
+    background: var(--accent);
   }
 
   .browser-empty {

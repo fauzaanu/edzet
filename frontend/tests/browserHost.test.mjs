@@ -67,8 +67,6 @@ function makeTab(id, over = {}) {
     audible: false,
     appearance: 'system',
     viewportPreset: 'desktop',
-    controller: 'human',
-    agentOwned: false,
     crashed: false,
     ...over,
   }
@@ -151,8 +149,6 @@ function createFakeBridge(initial = {}) {
     async stopFindInPage(id) { calls.push(['stopFindInPage', id]) },
     async syncBounds(rect) { calls.push(['syncBounds', rect]) },
     async setViewportVisible(visible) { calls.push(['setViewportVisible', visible]) },
-    async takeControl(id) { calls.push(['takeControl', id]); return makeTab(id, { controller: 'human', agentOwned: true }) },
-    async handBack(id) { calls.push(['handBack', id]); return makeTab(id, { controller: 'ai', agentOwned: true }) },
     async getAdBlockStatus(id = '') { calls.push(['getAdBlockStatus', id]); return adBlockStatus },
     async setAdBlockEnabled(enabled) { calls.push(['setAdBlockEnabled', enabled]); return { ...adBlockStatus, enabled } },
     async toggleAdBlockSite(host) { calls.push(['toggleAdBlockSite', host]); return { ...adBlockStatus, paused: true, host } },

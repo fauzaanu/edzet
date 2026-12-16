@@ -47,8 +47,6 @@ export type BrowserViewportPreset = 'desktop' | 'tablet' | 'mobile' | 'responsiv
 
 export type BrowserSearchEngine = 'duckduckgo' | 'google' | 'bing' | 'kagi' | 'custom'
 
-export type BrowserTabController = 'human' | 'ai'
-
 export interface BrowserEngineProgress {
   stage: string
   downloadedBytes: number
@@ -99,6 +97,8 @@ export interface BrowserTab {
   title: string
   url: string
   faviconUrl?: string
+  active?: boolean
+  parentTabId?: string
   loading: boolean
   canGoBack: boolean
   canGoForward: boolean
@@ -107,10 +107,6 @@ export interface BrowserTab {
   audible: boolean
   appearance: BrowserAppearance
   viewportPreset: BrowserViewportPreset
-  controller: BrowserTabController
-  /** True when an AI run created or claimed this tab, allowing Hand Back after Take Control. */
-  agentOwned?: boolean
-  agentLabel?: string
   blockedCount?: number
   adBlockPaused?: boolean
   adBlockHost?: string
@@ -258,8 +254,6 @@ export interface BrowserBridge {
   syncBounds(rect: BrowserViewportRect): Promise<void>
   setViewportVisible(visible: boolean): Promise<void>
   captureViewportPreview?(tabId?: string): Promise<string>
-  takeControl(tabId: string): Promise<BrowserTab>
-  handBack(tabId: string): Promise<BrowserTab>
   getAdBlockStatus(tabId?: string): Promise<BrowserAdBlockStatus>
   setAdBlockEnabled(enabled: boolean): Promise<BrowserAdBlockStatus>
   toggleAdBlockSite(hostOrUrl: string): Promise<BrowserAdBlockStatus>
@@ -526,8 +520,6 @@ export function createWailsBrowserBridge(): BrowserBridge {
     syncBounds: rect => BrowserServiceBindings.SyncBounds(rect),
     setViewportVisible: visible => BrowserServiceBindings.SetViewportVisible(visible),
     captureViewportPreview: (tabId = '') => BrowserServiceBindings.CaptureViewportPreview(tabId),
-    takeControl: tabId => BrowserServiceBindings.TakeControl(tabId) as Promise<BrowserTab>,
-    handBack: tabId => BrowserServiceBindings.HandBack(tabId) as Promise<BrowserTab>,
     getAdBlockStatus: (tabId = '') =>
       BrowserServiceBindings.GetAdBlockStatus(tabId).then(fromWireAdBlockStatus),
     setAdBlockEnabled: enabled =>
@@ -615,8 +607,6 @@ export const browserApi: BrowserBridge = {
   syncBounds: rect => activeBridge.syncBounds(rect),
   setViewportVisible: visible => activeBridge.setViewportVisible(visible),
   captureViewportPreview: tabId => activeBridge.captureViewportPreview?.(tabId) ?? Promise.resolve(''),
-  takeControl: tabId => activeBridge.takeControl(tabId),
-  handBack: tabId => activeBridge.handBack(tabId),
   getAdBlockStatus: tabId => activeBridge.getAdBlockStatus(tabId),
   setAdBlockEnabled: enabled => activeBridge.setAdBlockEnabled(enabled),
   toggleAdBlockSite: hostOrUrl => activeBridge.toggleAdBlockSite(hostOrUrl),

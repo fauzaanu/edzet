@@ -81,6 +81,8 @@ type BrowserTab struct {
 	Title          string  `json:"title"`
 	URL            string  `json:"url"`
 	FaviconURL     string  `json:"faviconUrl,omitempty"`
+	Active         bool    `json:"active"`
+	ParentTabID    string  `json:"parentTabId,omitempty"`
 	Loading        bool    `json:"loading"`
 	CanGoBack      bool    `json:"canGoBack"`
 	CanGoForward   bool    `json:"canGoForward"`
@@ -89,9 +91,6 @@ type BrowserTab struct {
 	Audible        bool    `json:"audible"`
 	Appearance     string  `json:"appearance"`
 	ViewportPreset string  `json:"viewportPreset"`
-	Controller     string  `json:"controller"`
-	AgentOwned     bool    `json:"agentOwned,omitempty"`
-	AgentLabel     string  `json:"agentLabel,omitempty"`
 	BlockedCount   int     `json:"blockedCount"`
 	AdBlockPaused  bool    `json:"adBlockPaused"`
 	AdBlockHost    string  `json:"adBlockHost,omitempty"`
@@ -204,15 +203,13 @@ type BrowserService struct {
 	mu         sync.RWMutex
 	lastBounds *browser.ViewportRect
 	verifiedAt string
-	agentOwned map[string]string
 }
 
 // NewBrowserService constructs a BrowserService bound behind gate.
 func NewBrowserService(gate *CoreGate, manager *browser.Manager) *BrowserService {
 	return &BrowserService{
-		core:       core{gate},
-		manager:    manager,
-		agentOwned: make(map[string]string),
+		core:    core{gate},
+		manager: manager,
 	}
 }
 
@@ -342,7 +339,6 @@ func (s *BrowserService) UninstallEngine(ctx context.Context, deleteSessionData 
 	}
 	s.mu.Lock()
 	s.verifiedAt = ""
-	s.agentOwned = make(map[string]string)
 	s.mu.Unlock()
 	return s.buildStatus(mgr), nil
 }
@@ -404,9 +400,6 @@ func (s *BrowserService) CloseTab(ctx context.Context, tabID string) error {
 	if err := mgr.CloseTab(ctx, tabID); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.agentOwned, tabID)
-	s.mu.Unlock()
 	if nextActive := mgr.ActiveTabID(); nextActive != "" {
 		if bounds := s.currentBounds(); bounds != nil {
 			_ = mgr.SetBounds(ctx, nextActive, *bounds)
@@ -663,43 +656,6 @@ func (s *BrowserService) CaptureViewportPreview(ctx context.Context, tabID strin
 		return "", nil
 	}
 	return dataURL, nil
-}
-
-// TakeControl transfers tab ownership to the human user and invalidates AI refs.
-func (s *BrowserService) TakeControl(ctx context.Context, tabID string) (BrowserTab, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserTab{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserTab{}, err
-	}
-	if before, err := mgr.GetTab(tabID); err == nil {
-		if before.Controller == browser.ControllerAgent || before.AgentID != "" {
-			s.recordAgentOwner(tabID, before.AgentID)
-		}
-	}
-	tab, err := mgr.TakeControl(tabID)
-	if err != nil {
-		return BrowserTab{}, err
-	}
-	return s.mapTab(tab), nil
-}
-
-// HandBack releases human control on tabID so an AI agent may resume driving it.
-func (s *BrowserService) HandBack(ctx context.Context, tabID string) (BrowserTab, error) {
-	if err := s.check(ctx); err != nil {
-		return BrowserTab{}, err
-	}
-	mgr, err := s.requireManager()
-	if err != nil {
-		return BrowserTab{}, err
-	}
-	tab, err := mgr.HandBack(tabID)
-	if err != nil {
-		return BrowserTab{}, err
-	}
-	return s.mapTab(tab), nil
 }
 
 // ClearBrowsingData wipes cookies, cache, and site storage for the default
@@ -991,19 +947,13 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 		if ev.Operation == "engine_changed" && ev.EngineState == browser.EngineStateNotInstalled {
 			s.mu.Lock()
 			s.verifiedAt = ""
-			s.agentOwned = make(map[string]string)
 			s.mu.Unlock()
 		}
 		emit(BrowserStatusEvent, s.buildStatus(s.manager))
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
 	case "tab_opened", "tab_closed", "tab_activated":
-		if ev.Operation == "tab_closed" && ev.TabID != "" {
-			s.mu.Lock()
-			delete(s.agentOwned, ev.TabID)
-			s.mu.Unlock()
-		}
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
-	case "tab_updated", "control_changed":
+	case "tab_updated":
 		if ev.TabID != "" {
 			if tab, err := s.manager.GetTab(ev.TabID); err == nil {
 				emit(BrowserTabUpdatedEvent, s.mapTab(tab))
@@ -1072,23 +1022,6 @@ func (s *BrowserService) buildTabList(mgr *browser.Manager) BrowserTabList {
 }
 
 func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
-	if t.Controller == browser.ControllerAgent || t.AgentID != "" {
-		s.recordAgentOwner(t.ID, t.AgentID)
-	}
-	s.mu.RLock()
-	rememberedAgent, wasAgentOwned := s.agentOwned[t.ID]
-	s.mu.RUnlock()
-
-	controller := "human"
-	if t.Controller == browser.ControllerAgent || (t.Controller == browser.ControllerNone && wasAgentOwned) {
-		controller = "ai"
-	}
-	agentLabel := t.AgentID
-	if agentLabel == "" {
-		agentLabel = rememberedAgent
-	}
-	agentOwned := t.Controller == browser.ControllerAgent || t.AgentID != "" || wasAgentOwned
-
 	zoom := t.Zoom
 	if zoom <= 0 {
 		zoom = 1.0
@@ -1106,6 +1039,8 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 		Title:          t.Title,
 		URL:            t.URL,
 		FaviconURL:     t.FaviconURL,
+		Active:         t.Active,
+		ParentTabID:    t.ParentTabID,
 		Loading:        t.Status == browser.NavStatusLoading,
 		CanGoBack:      t.CanGoBack,
 		CanGoForward:   t.CanGoForward,
@@ -1114,9 +1049,6 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 		Audible:        false,
 		Appearance:     appearance,
 		ViewportPreset: preset,
-		Controller:     controller,
-		AgentOwned:     agentOwned,
-		AgentLabel:     agentLabel,
 		BlockedCount:   t.BlockedCount,
 		AdBlockPaused:  t.AdBlockPaused,
 		AdBlockHost:    t.AdBlockHost,
@@ -1193,19 +1125,6 @@ func (s *BrowserService) currentBounds() *browser.ViewportRect {
 	}
 	b := *s.lastBounds
 	return &b
-}
-
-func (s *BrowserService) recordAgentOwner(tabID, agentID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.agentOwned == nil {
-		s.agentOwned = make(map[string]string)
-	}
-	if agentID != "" {
-		s.agentOwned[tabID] = agentID
-	} else if _, exists := s.agentOwned[tabID]; !exists {
-		s.agentOwned[tabID] = ""
-	}
 }
 
 func (s *BrowserService) normalizeAddressInput(mgr *browser.Manager, input string) (string, error) {

@@ -66,8 +66,6 @@ function makeTab(id, over = {}) {
     audible: false,
     appearance: 'system',
     viewportPreset: 'responsive',
-    controller: 'human',
-    agentOwned: false,
     blockedCount: 0,
     adBlockPaused: false,
     adBlockHost: 'example.com',
@@ -274,20 +272,6 @@ function createFakeBridge(initial = {}) {
     async stopFindInPage(tabId) { calls.push(['stopFindInPage', tabId]) },
     async syncBounds(rect) { calls.push(['syncBounds', rect]) },
     async setViewportVisible(visible) { calls.push(['setViewportVisible', visible]) },
-    async takeControl(tabId) {
-      calls.push(['takeControl', tabId])
-      const cur = tabs.find(t => t.id === tabId) ?? makeTab(tabId)
-      const next = { ...cur, controller: 'human', agentOwned: true }
-      tabs = tabs.map(t => (t.id === tabId ? next : t))
-      return next
-    },
-    async handBack(tabId) {
-      calls.push(['handBack', tabId])
-      const cur = tabs.find(t => t.id === tabId) ?? makeTab(tabId)
-      const next = { ...cur, controller: 'ai', agentOwned: true }
-      tabs = tabs.map(t => (t.id === tabId ? next : t))
-      return next
-    },
     async getAdBlockStatus(tabId = '') {
       calls.push(['getAdBlockStatus', tabId])
       return { ...adBlockStatus, allowlist: [...adBlockStatus.allowlist] }
@@ -638,7 +622,7 @@ test('empty browser file records root trail node on navigation, existing live ta
   bridge.emitTabs([], null)
   await store.openBrowserFile(emptyForTabs.id)
   assert.equal(store.flatTrailItems.length, 0)
-  bridge.emitTabs([makeTab('agent-tab', { url: 'https://www.google.com', title: 'Google', agentOwned: true, controller: 'human' })], 'agent-tab')
+  bridge.emitTabs([makeTab('agent-tab', { url: 'https://www.google.com', title: 'Google', active: true })], 'agent-tab')
   assert.equal(store.flatTrailItems.length, 1, 'applyTabs seeds root trail node when empty browser file receives a live tab')
   assert.equal(store.activeTrailNode?.url, 'https://www.google.com')
 
@@ -1046,28 +1030,251 @@ test('attachViewport mount tokens prevent unmount race when switching workspace 
   assert.deepEqual(visibilityCalls(), [true, false])
 })
 
-test('Take Control pauses AI driving and Hand Back returns control to AI', async () => {
-  const aiTab = makeTab('ai-1', { controller: 'ai', agentOwned: true, agentLabel: 'Research agent' })
+test('background & inactive tabs record Trail nodes (3-step repro, 18 parallel opens with serialized saves, and live tab activation)', async () => {
+  // 1. Exact 3-step repro:
+  //    Step 1: background: true open -> records Trail node without stealing activeNode
+  //    Step 2: background: false open -> records Trail node and sets activeNode
+  //    Step 3: navigate on inactive background tab -> appends child under that tab's node without stealing activeNode
+  const initialFile = makeBrowserFile('doc-bg-1', {
+    title: 'Research Run',
+    meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [
+      { id: 'n1', parentId: '', title: 'Start', url: 'https://start.example.com', active: true },
+    ],
+  })
   const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '132.0.0' },
-    tabs: [aiTab],
-    activeTabId: 'ai-1',
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t-start', { url: 'https://start.example.com', title: 'Start', active: true })],
+    activeTabId: 't-start',
+    files: [initialFile],
   })
   const store = new BrowserStore(bridge)
+  const stop = store.start()
   await store.hydrate()
+  await store.openBrowserFile('doc-bg-1')
+  assert.equal(store.activeTrailNode?.id, 'n1')
 
-  assert.equal(store.aiDrivingActiveTab, true)
-  assert.equal(store.canHandBackActiveTab, false)
+  // Step 1: background: true tab opened via MCP (Go emits browser:tabs with activeTabId still 't-start').
+  const bgTab = makeTab('t-bg-1', {
+    url: 'https://example.com',
+    title: 'Example Domain',
+    faviconUrl: 'https://example.com/favicon.ico',
+    active: false,
+    parentTabId: 't-start',
+  })
+  bridge.emitTabs([store.tabs[0], bgTab], 't-start')
+  assert.equal(store.activeFile?.nodes.length, 2, 'Step 1: background tab recorded in Trail')
+  const bgNode1 = store.activeFile?.nodes.find(n => n.url === 'https://example.com')
+  assert.ok(bgNode1)
+  assert.equal(bgNode1.parentId, 'n1')
+  assert.equal(bgNode1.active, false)
+  assert.equal(store.activeTrailNode?.id, 'n1', 'Step 1: background tab never steals activeNode')
+  assert.equal(store.trailNodeFavicon(bgNode1), 'https://example.com/favicon.ico')
 
-  await store.takeControl('ai-1')
-  assert.equal(store.activeTab?.controller, 'human')
-  assert.equal(store.aiDrivingActiveTab, false)
-  assert.equal(store.canHandBackActiveTab, true)
+  // Step 2: background: false tab opened via MCP -> active tab, node appended & becomes activeNode.
+  const fgTab = makeTab('t-fg-2', {
+    url: 'https://example.com',
+    title: 'Example Foreground',
+    active: true,
+    parentTabId: 't-start',
+  })
+  bridge.emitTabs(
+    [
+      { ...store.tabs[0], active: false },
+      bgTab,
+      fgTab,
+    ],
+    't-fg-2',
+  )
+  assert.equal(store.activeFile?.nodes.length, 3, 'Step 2: foreground tab appended to Trail')
+  const fgNode = store.activeTrailNode
+  assert.ok(fgNode)
+  assert.notEqual(fgNode.id, bgNode1.id)
+  assert.equal(fgNode.url, 'https://example.com')
+  assert.equal(fgNode.active, true)
 
-  await store.handBack('ai-1')
-  assert.equal(store.activeTab?.controller, 'ai')
-  assert.equal(store.aiDrivingActiveTab, true)
-  assert.equal(store.canHandBackActiveTab, false)
+  // Step 3: edzet_browser_navigate on inactive background tab 't-bg-1' -> child node under bgNode1, activeNode unchanged!
+  bridge.emitTabUpdate(
+    makeTab('t-bg-1', {
+      url: 'https://example.org',
+      title: 'Example Org',
+      faviconUrl: 'https://example.org/favicon.ico',
+      active: false,
+    }),
+  )
+  assert.equal(store.activeFile?.nodes.length, 4, 'Step 3: inactive tab navigate recorded as child Trail node')
+  const bgChildNode = store.activeFile?.nodes.find(n => n.url === 'https://example.org')
+  assert.ok(bgChildNode)
+  assert.equal(bgChildNode.parentId, bgNode1.id)
+  assert.equal(bgChildNode.active, false)
+  assert.equal(store.activeTrailNode?.id, fgNode.id, 'Step 3: navigating inactive tab never steals activeNode')
+
+  // Same-URL title refinement on inactive tab updates in place with zero duplicates.
+  bridge.emitTabUpdate(
+    makeTab('t-bg-1', {
+      url: 'https://example.org/',
+      title: 'Example Org — Loaded',
+      faviconUrl: 'https://example.org/favicon.ico',
+      active: false,
+    }),
+  )
+  assert.equal(store.activeFile?.nodes.length, 4, 'same-URL update on inactive tab deduplicates in place')
+  assert.equal(store.activeFile?.nodes.find(n => n.id === bgChildNode.id)?.title, 'Example Org — Loaded')
+
+  // Clicking the background tab's Trail node activates that live tab cleanly (no reload/navigate).
+  bridge.calls.length = 0
+  await store.switchTrailNode(bgChildNode.id)
+  assert.equal(store.activeTrailNode?.id, bgChildNode.id)
+  assert.equal(store.activeTabId, 't-bg-1')
+  assert.ok(bridge.calls.some(c => c[0] === 'activateTab' && c[1] === 't-bg-1'))
+  assert.equal(bridge.calls.filter(c => c[0] === 'navigate').length, 0, 'reuses already-loaded live tab')
+
+  // 2. Rapid fan-out of 18 parallel background tabs with slow async saves:
+  //    all 18 nodes recorded, saves strictly serialized with monotonic versions, zero clobbering!
+  const researchFile = makeBrowserFile('doc-bg-18', {
+    title: '18 Source Research',
+    meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' },
+    nodes: [{ id: 'n1', parentId: '', title: 'Hub', url: 'https://hub.example.com', active: true }],
+  })
+  bridge.files.set(researchFile.id, structuredClone(researchFile))
+  bridge.emitTabs([makeTab('t-hub', { url: 'https://hub.example.com', title: 'Hub', active: true })], 't-hub')
+  await store.openBrowserFile(researchFile.id)
+
+  let inFlightSaves = 0
+  let maxConcurrentSaves = 0
+  const seenSaveVersions = []
+  const saveResolvers = []
+  const origSave = bridge.saveBrowserFile.bind(bridge)
+  bridge.saveBrowserFile = (docId, payload) => {
+    inFlightSaves += 1
+    if (inFlightSaves > maxConcurrentSaves) maxConcurrentSaves = inFlightSaves
+    seenSaveVersions.push(payload.version)
+    return new Promise((resolve, reject) => {
+      saveResolvers.push(async () => {
+        try {
+          const saved = await origSave(docId, payload)
+          inFlightSaves -= 1
+          resolve(saved)
+        } catch (err) {
+          inFlightSaves -= 1
+          reject(err)
+        }
+      })
+    })
+  }
+
+  let currentTabs = [makeTab('t-hub', { url: 'https://hub.example.com', title: 'Hub', active: true })]
+  // Open first 6 background tabs and kick off a save mid-burst.
+  for (let i = 1; i <= 6; i++) {
+    currentTabs = [
+      ...currentTabs,
+      makeTab(`bg-${i}`, {
+        url: `https://source-${i}.example.com/article`,
+        title: `Source ${i}`,
+        active: false,
+        parentTabId: 't-hub',
+      }),
+    ]
+    bridge.emitTabs(currentTabs, 't-hub')
+  }
+  const flushP = store.flushActiveFileSave()
+  assert.equal(saveResolvers.length, 1, 'first save is in flight')
+
+  // While the first save is in flight, 12 more background tabs arrive!
+  for (let i = 7; i <= 18; i++) {
+    currentTabs = [
+      ...currentTabs,
+      makeTab(`bg-${i}`, {
+        url: `https://source-${i}.example.com/article`,
+        title: `Source ${i}`,
+        active: false,
+        parentTabId: 't-hub',
+      }),
+    ]
+    bridge.emitTabs(currentTabs, 't-hub')
+  }
+
+  // Drain all serialized saves.
+  while (saveResolvers.length > 0) {
+    await saveResolvers.shift()()
+    await Promise.resolve()
+    await Promise.resolve()
+  }
+  await flushP
+
+  assert.equal(maxConcurrentSaves, 1, 'saveBrowserFile calls must be strictly serialized')
+  assert.equal(store.activeFile?.nodes.length, 19, 'hub + all 18 background tabs preserved without clobbering')
+  assert.equal(bridge.files.get(researchFile.id)?.nodes.length, 19, 'all 19 nodes persisted to storage')
+  assert.equal(store.activeTrailNode?.id, 'n1', 'activeNode stayed on hub throughout all 18 background opens')
+  for (let i = 1; i < seenSaveVersions.length; i++) {
+    assert.ok(seenSaveVersions[i] > seenSaveVersions[i - 1], 'chained save versions strictly increase')
+  }
+
+  stop()
+})
+
+test('resizable Trails and Comments panel widths clamp, reset, persist, and render accessible handles', async () => {
+  const storage = new Map()
+  const prevStorage = globalThis.localStorage
+  globalThis.localStorage = {
+    getItem: key => (storage.has(key) ? storage.get(key) : null),
+    setItem: (key, value) => { storage.set(key, String(value)) },
+    removeItem: key => { storage.delete(key) },
+  }
+
+  try {
+    const bridge = createFakeBridge({
+      status: { state: 'installed', installed: true, version: '156.0.0' },
+      tabs: [makeTab('t1', { url: 'https://edzet.com' })],
+      activeTabId: 't1',
+      files: [makeBrowserFile('doc-resize')],
+    })
+    const store = new BrowserStore(bridge)
+    await store.hydrate()
+    await store.openBrowserFile('doc-resize')
+
+    assert.equal(store.trailPanelWidth, 280)
+    assert.equal(store.commentsPanelWidth, 320)
+
+    store.setTrailPanelWidth(420)
+    assert.equal(store.trailPanelWidth, 420)
+    assert.equal(storage.get('edzet.browser.trail-width'), '420')
+    store.setTrailPanelWidth(999)
+    assert.equal(store.trailPanelWidth, 520)
+    store.setTrailPanelWidth(50)
+    assert.equal(store.trailPanelWidth, 200)
+    store.resetTrailPanelWidth()
+    assert.equal(store.trailPanelWidth, 280)
+
+    store.setCommentsPanelWidth(440)
+    assert.equal(store.commentsPanelWidth, 440)
+    assert.equal(storage.get('edzet.browser.comments-width'), '440')
+    store.setCommentsPanelWidth(999)
+    assert.equal(store.commentsPanelWidth, 520)
+    store.setCommentsPanelWidth(100)
+    assert.equal(store.commentsPanelWidth, 260)
+    store.resetCommentsPanelWidth()
+    assert.equal(store.commentsPanelWidth, 320)
+
+    // New store hydrates persisted widths from localStorage.
+    store.setTrailPanelWidth(380)
+    store.setCommentsPanelWidth(360)
+    const store2 = new BrowserStore(bridge)
+    assert.equal(store2.trailPanelWidth, 380)
+    assert.equal(store2.commentsPanelWidth, 360)
+
+    // Workspace SSR renders both resize handles when both panels are open.
+    store.toggleCommentsPanel()
+    const html = render(BrowserWorkspace, { props: { store } }).body
+    assert.ok(html.includes('data-resize-handle="trail"'))
+    assert.ok(html.includes('data-resize-handle="comments"'))
+    assert.ok(html.includes('--trail-panel-width: 380px'))
+    assert.ok(html.includes('--comments-panel-width: 360px'))
+    assert.ok(html.includes('role="separator"'))
+    assert.ok(html.includes('aria-orientation="vertical"'))
+  } finally {
+    globalThis.localStorage = prevStorage
+  }
 })
 
 test('pushOverlay / popOverlay ref-counts overlays and hides/restores native viewport cleanly', async () => {
@@ -1229,8 +1436,6 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
       makeTab('t1', {
         title: 'ދިވެހި ޞަފްޙާ',
         url: 'https://edzet.com',
-        controller: 'ai',
-        agentOwned: true,
         audible: true,
         blockedCount: 9,
         adBlockHost: 'edzet.com',
@@ -1248,8 +1453,9 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
   assert.ok(workspaceHtml.includes('Trails'))
   assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders docked Trails sidebar open by default')
-  assert.ok(workspaceHtml.includes('AI driving'))
-  assert.ok(workspaceHtml.includes('Take Control'))
+  assert.ok(!workspaceHtml.includes('AI driving'), 'AI driving indicator is fully removed')
+  assert.ok(!workspaceHtml.includes('Take Control'), 'Take Control button is fully removed')
+  assert.ok(!workspaceHtml.includes('Hand Back'), 'Hand Back button is fully removed')
   assert.ok(workspaceHtml.includes('dir="auto"'))
   assert.ok(workspaceHtml.includes('Find in page'))
   assert.ok(!workspaceHtml.includes('Incognito'))

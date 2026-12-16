@@ -16,6 +16,14 @@ func TestOverlayScriptEmbedded(t *testing.T) {
 		BindingName,
 		"window.__edzetOverlay",
 		"attachShadow({ mode: 'closed' })",
+		"new CSSStyleSheet()",
+		"adoptedStyleSheets",
+		"replaceSync(OVERLAY_CSS)",
+		"pinBanner.hidden = true",
+		"selectionPill.hidden = true",
+		"popoverEl.hidden = true",
+		"hoverBox.hidden = true",
+		`width="14" height="14"`,
 		"setAnnotations",
 		"startPinMode",
 		"cancelPinMode",
@@ -27,6 +35,26 @@ func TestOverlayScriptEmbedded(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("OverlayScript() missing expected token %q", want)
 		}
+	}
+
+	// Ensure every inline <svg tag in overlay.js has explicit width and height attributes
+	// so no icon can ever expand full-width even if stylesheets fail to apply.
+	rest := script
+	for {
+		idx := strings.Index(rest, "<svg")
+		if idx < 0 {
+			break
+		}
+		rest = rest[idx:]
+		end := strings.Index(rest, ">")
+		if end < 0 {
+			t.Fatal("unterminated <svg tag in overlay.js")
+		}
+		openTag := rest[:end+1]
+		if !strings.Contains(openTag, "width=") || !strings.Contains(openTag, "height=") {
+			t.Errorf("overlay.js <svg> tag missing explicit width/height attributes: %s", openTag)
+		}
+		rest = rest[end+1:]
 	}
 }
 

@@ -2,10 +2,8 @@
   import {
     ArrowLeft,
     ArrowRight,
-    Bot,
     GitBranch,
     Globe,
-    Hand,
     Lock,
     Maximize2,
     MessageSquare,
@@ -61,8 +59,6 @@
   const adBlockActive = $derived(adBlockEnabled && !adBlockPaused)
 
   const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
-  const aiDriving = $derived(store.aiDrivingActiveTab)
-  const canHandBack = $derived(store.canHandBackActiveTab)
 
   export function focusAddressBar() {
     addressDraft = activeUrl
@@ -196,34 +192,6 @@
       />
     </form>
 
-    {#if !compact && (aiDriving || canHandBack)}
-      <div class="ai-inline" role="status" aria-live="polite">
-        {#if aiDriving}
-          <span class="ai-pill" title={activeTab?.agentLabel ? `${activeTab.agentLabel} is driving this tab` : 'AI is driving this tab'}>
-            <Bot size={13} strokeWidth={1.75} />
-            <span>AI driving</span>
-          </span>
-          <button
-            type="button"
-            class="primary sm"
-            title="Pause AI input and control this tab yourself"
-            onclick={() => void store.takeControl()}
-          >
-            <Hand size={13} strokeWidth={1.75} />Take Control
-          </button>
-        {:else if canHandBack}
-          <button
-            type="button"
-            class="sm"
-            title="Return control of this tab to the AI agent"
-            onclick={() => void store.handBack()}
-          >
-            <Bot size={13} strokeWidth={1.75} />Hand Back
-          </button>
-        {/if}
-      </div>
-    {/if}
-
     <div class="tools-group">
       <div class="pin-split" class:active={pinActive}>
         <button
@@ -328,35 +296,6 @@
       {/if}
     </div>
   </div>
-
-  {#if compact && (aiDriving || canHandBack)}
-    <div class="ai-banner" role="status" aria-live="polite">
-      {#if aiDriving}
-        <span class="ai-pill">
-          <Bot size={13} strokeWidth={1.75} />
-          <span>AI driving</span>
-        </span>
-        <button
-          type="button"
-          class="primary sm"
-          title="Pause AI input and control this tab yourself"
-          onclick={() => void store.takeControl()}
-        >
-          <Hand size={13} strokeWidth={1.75} />Take Control
-        </button>
-      {:else if canHandBack}
-        <span class="ai-note">You took control of this AI tab.</span>
-        <button
-          type="button"
-          class="sm"
-          title="Return control of this tab to the AI agent"
-          onclick={() => void store.handBack()}
-        >
-          <Bot size={13} strokeWidth={1.75} />Hand Back
-        </button>
-      {/if}
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -386,15 +325,11 @@
   }
 
   .nav-group,
-  .tools-group,
-  .ai-inline {
+  .tools-group {
     flex: none;
     display: flex;
     align-items: center;
     gap: 2px;
-  }
-  .ai-inline {
-    gap: 5px;
   }
   .compact .nav-group,
   .compact .tools-group {
@@ -559,38 +494,6 @@
   .compact .shield-trigger.has-count {
     min-block-size: 26px;
     padding: 2px 5px;
-  }
-
-  .ai-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-block-size: var(--h-compact);
-    padding: 0 9px;
-    border-radius: 999px;
-    background: var(--accent-tint);
-    color: var(--accent);
-    font-size: var(--fs-12);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .ai-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px;
-    background: color-mix(in srgb, var(--accent-tint) 55%, var(--chrome));
-    border-block-start: 1px solid var(--line);
-  }
-  .ai-note {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--fs-12);
-    color: var(--muted);
   }
 
   .zoom-trigger {

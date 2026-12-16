@@ -140,13 +140,6 @@ export function GoForward(tabID: string): $CancellablePromise<void> {
 }
 
 /**
- * HandBack releases human control on tabID so an AI agent may resume driving it.
- */
-export function HandBack(tabID: string): $CancellablePromise<$models.BrowserTab> {
-    return $Call.ByID(1538512693, tabID);
-}
-
-/**
  * InstallEngine downloads, SHA-256 verifies, and installs the pinned Chromium
  * runtime on demand.
  */
@@ -272,13 +265,6 @@ export function SyncAnnotations(tabID: string, anns: annotations$0.OverlayAnnota
  */
 export function SyncBounds(rect: $models.BrowserViewportRect): $CancellablePromise<void> {
     return $Call.ByID(2078643369, rect);
-}
-
-/**
- * TakeControl transfers tab ownership to the human user and invalidates AI refs.
- */
-export function TakeControl(tabID: string): $CancellablePromise<$models.BrowserTab> {
-    return $Call.ByID(2105950849, tabID);
 }
 
 /**

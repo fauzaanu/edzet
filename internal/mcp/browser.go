@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/browser"
 	"edzet/internal/browser/trail"
@@ -167,18 +166,6 @@ type browserAddAnnotationResult struct {
 	Annotation trail.Annotation `json:"annotation"`
 }
 
-func browserAgentID(ctx context.Context) string {
-	if opts, ok := ai.GrantOptionsFromContext(ctx); ok {
-		if opts.RunID != "" {
-			return "run:" + opts.RunID
-		}
-		if opts.ThreadID != "" {
-			return "thread:" + opts.ThreadID
-		}
-	}
-	return "mcp-agent"
-}
-
 func resolveBrowserTabID(mgr *browser.Manager, tabID string) (string, error) {
 	trimmed := strings.TrimSpace(tabID)
 	if trimmed != "" {
@@ -188,10 +175,6 @@ func resolveBrowserTabID(mgr *browser.Manager, tabID string) (string, error) {
 		return active, nil
 	}
 	return "", browser.NewError(model.ErrValidation, "tabId is required (no active browser tab)")
-}
-
-func requireBrowserAgentWrite(mgr *browser.Manager, tabID, agentID string) error {
-	return mgr.EnsureAgentWrite(tabID, agentID)
 }
 
 func redactTabState(tab browser.TabState) browser.TabState {
@@ -281,7 +264,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Read-only; allowed even while a human has taken control of the tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
+	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
 		tabID, err := resolveBrowserTabID(mgr, in.TabID)
 		if err != nil {
 			return browserSnapshotOutput{}, err
@@ -319,16 +302,16 @@ func registerBrowserTools(cat *toolCatalog) {
 		return mgr.OpenTab(ctx, browser.OpenTabOptions{
 			URL:        in.URL,
 			Background: in.Background,
-			AgentID:    browserAgentID(ctx),
+			FromAgent:  true,
 		})
 	})
 
-	tool(cat, category, "browser_navigate", "Navigate an open browser tab to an http://, https://, or about:blank URL. Rejected while a human holds control of the tab or when the URL is blocked.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserNavigateInput) (browser.TabState, error) {
+	tool(cat, category, "browser_navigate", "Navigate an open browser tab to an http://, https://, or about:blank URL. Rejected when AI browser access is disabled or the URL is blocked.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserNavigateInput) (browser.TabState, error) {
 		tabID, err := resolveBrowserTabID(mgr, in.TabID)
 		if err != nil {
 			return browser.TabState{}, err
 		}
-		return mgr.AgentNavigate(ctx, tabID, browserAgentID(ctx), in.URL)
+		return mgr.AgentNavigate(ctx, tabID, in.URL)
 	})
 
 	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
@@ -336,7 +319,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.ActionResult{}, err
 		}
-		return mgr.AgentAct(ctx, tabID, browserAgentID(ctx), browser.ActionRequest{
+		return mgr.AgentAct(ctx, tabID, browser.ActionRequest{
 			Action:     in.Action,
 			Ref:        in.Ref,
 			Selector:   in.Selector,
@@ -376,7 +359,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (return value serialized as JSON, capped at 64 KB). Rejected while a human has control.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
+	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (return value serialized as JSON, capped at 64 KB).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
 		tabID, err := resolveBrowserTabID(mgr, in.TabID)
 		if err != nil {
 			return browser.EvalResult{}, err
@@ -385,7 +368,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if in.ReturnByValue != nil {
 			returnByValue = *in.ReturnByValue
 		}
-		return mgr.AgentEvaluate(ctx, tabID, browserAgentID(ctx), browser.EvalRequest{
+		return mgr.AgentEvaluate(ctx, tabID, browser.EvalRequest{
 			Expression:    in.Expression,
 			AwaitPromise:  in.AwaitPromise,
 			ReturnByValue: returnByValue,
@@ -398,7 +381,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.TabState{}, err
 		}
-		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+		if err := mgr.EnsureAIAccess(); err != nil {
 			return browser.TabState{}, err
 		}
 		if err := mgr.SetViewport(ctx, tabID, browser.ViewportSetting{
@@ -418,7 +401,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.TabState{}, err
 		}
-		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+		if err := mgr.EnsureAIAccess(); err != nil {
 			return browser.TabState{}, err
 		}
 		if err := mgr.SetAppearance(ctx, tabID, browser.Appearance(strings.ToLower(strings.TrimSpace(in.Appearance)))); err != nil {
@@ -432,16 +415,16 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return operationResult{}, err
 		}
-		err = mgr.AgentHandleDialog(ctx, tabID, browserAgentID(ctx), in.Accept, in.PromptText)
+		err = mgr.AgentHandleDialog(ctx, tabID, in.Accept, in.PromptText)
 		return operationResult{OK: err == nil}, err
 	})
 
-	tool(cat, category, "browser_close", "Close an open browser tab. Rejected while a human holds control of the tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
+	tool(cat, category, "browser_close", "Close an open browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
 		tabID, err := resolveBrowserTabID(mgr, in.TabID)
 		if err != nil {
 			return operationResult{}, err
 		}
-		if err := requireBrowserAgentWrite(mgr, tabID, browserAgentID(ctx)); err != nil {
+		if err := mgr.EnsureAIAccess(); err != nil {
 			return operationResult{}, err
 		}
 		err = mgr.CloseTab(ctx, tabID)

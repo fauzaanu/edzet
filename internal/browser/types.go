@@ -1,7 +1,7 @@
 // Package browser implements Edzet's built-in Browser domain: on-demand native
 // Chromium (CEF) runtime installation, persistent session storage, built-in ad
 // blocking, always-on Shadow DOM page annotations, strict URL/origin
-// confinement, human vs. agent turn-taking, and tab lifecycle orchestration.
+// confinement, ref-epoch tracking, and tab lifecycle orchestration.
 package browser
 
 import (
@@ -21,7 +21,6 @@ const (
 // Browser-specific structured error codes built on model.ErrorCode so Wails and
 // MCP adapters surface consistent machine-readable errors.
 const (
-	ErrHumanControl       model.ErrorCode = "human_control"
 	ErrAIDisabled         model.ErrorCode = "ai_disabled"
 	ErrEngineNotInstalled model.ErrorCode = "engine_not_installed"
 	ErrPluginDisabled     model.ErrorCode = "plugin_disabled"
@@ -134,15 +133,6 @@ const (
 	NavStatusError   NavStatus = "error"
 )
 
-// ControllerKind identifies who currently holds interactive control of a tab.
-type ControllerKind string
-
-const (
-	ControllerNone  ControllerKind = "none"
-	ControllerHuman ControllerKind = "human"
-	ControllerAgent ControllerKind = "agent"
-)
-
 // ViewportRect specifies the bounds (in logical DIP coordinates) and optional
 // device pixel ratio of a browser child view or element.
 type ViewportRect struct {
@@ -207,8 +197,7 @@ type TabState struct {
 	Bounds        *ViewportRect   `json:"bounds,omitempty"`
 	Active        bool            `json:"active"`
 	Visible       bool            `json:"visible"`
-	Controller    ControllerKind  `json:"controller"`
-	AgentID       string          `json:"agentId,omitempty"`
+	ParentTabID   string          `json:"parentTabId,omitempty"`
 	Epoch         uint64          `json:"epoch"`
 	Dialog        *DialogState    `json:"dialog,omitempty"`
 	BlockedCount  int             `json:"blockedCount"`
@@ -337,14 +326,13 @@ type BrowserSettings struct {
 	HideAnnotationPins bool            `json:"hideAnnotationPins"`
 }
 
-// ChangedEvent is emitted as browser:changed whenever tab, control, ad-block,
-// engine, plugin, or settings state changes. It never carries page content,
-// cookies, or tokens.
+// ChangedEvent is emitted as browser:changed whenever tab, ad-block, engine,
+// plugin, or settings state changes. It never carries page content, cookies, or
+// tokens.
 type ChangedEvent struct {
-	Operation     string         `json:"operation"`
-	TabID         string         `json:"tabId,omitempty"`
-	Epoch         uint64         `json:"epoch,omitempty"`
-	Controller    ControllerKind `json:"controller,omitempty"`
-	EngineState   EngineState    `json:"engineState,omitempty"`
-	PluginEnabled *bool          `json:"pluginEnabled,omitempty"`
+	Operation     string      `json:"operation"`
+	TabID         string      `json:"tabId,omitempty"`
+	Epoch         uint64      `json:"epoch,omitempty"`
+	EngineState   EngineState `json:"engineState,omitempty"`
+	PluginEnabled *bool       `json:"pluginEnabled,omitempty"`
 }

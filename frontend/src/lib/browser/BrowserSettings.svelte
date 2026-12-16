@@ -388,7 +388,7 @@
 
     <div class="security-note">
       <p>
-        <strong>Take Control anytime:</strong> Tabs driven by an agent show an <em>AI driving</em> badge and a <strong>Take Control</strong> button. Clicking it pauses agent actions so you can sign in, handle dialogs, or browse yourself, then <strong>Hand Back</strong> when ready.
+        <strong>Shared browsing:</strong> You and AI share the browser seamlessly with no tab locking. Turn off <strong>Allow AI browser access</strong> above anytime to disable all AI browser actions.
       </p>
       <p>
         <strong>URL security rules:</strong> Navigation allows <code>http://</code> and <code>https://</code> pages (including local dev servers). Local files (<code>file://</code>), internal browser schemes (<code>chrome://</code>, <code>devtools://</code>, <code>wails://</code>), and Edzet's internal MCP loopback server are blocked.

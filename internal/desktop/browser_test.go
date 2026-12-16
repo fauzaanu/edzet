@@ -125,7 +125,7 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"GetStatus", "InstallEngine", "CancelInstall", "VerifyEngine", "UpdateEngine", "UninstallEngine",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
-		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "TakeControl", "HandBack",
+		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview",
 		"ClearBrowsingData",
 		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
@@ -252,7 +252,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Tabs, navigation, bounds, visibility, find, adblock, overlay, and TakeControl/HandBack.
+	// Tabs, navigation, bounds, visibility, find, adblock, and overlay.
 	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com"})
 	if err != nil || tab.URL != "https://example.com" || tab.AdBlockHost != "example.com" {
 		t.Fatalf("OpenTab: %+v, %v", tab, err)
@@ -328,24 +328,24 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 		t.Fatalf("StopFindInPage: %v", err)
 	}
 
-	// Re-enable AI, claim tab as agent, then TakeControl & HandBack.
+	// Re-enable AI and verify background tab open/navigate emit tab events with Active=false and ParentTabID.
 	aiOn := true
 	if _, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{AIAccessEnabled: &aiOn}); err != nil {
 		t.Fatalf("enable AI: %v", err)
 	}
-	if _, err := mgr.ClaimAgent(tab.ID, "run-42"); err != nil {
-		t.Fatalf("ClaimAgent: %v", err)
+	bgActivate := false
+	bgTab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.org", Activate: &bgActivate})
+	if err != nil || bgTab.Active || bgTab.ParentTabID != tab.ID {
+		t.Fatalf("background OpenTab: %+v, %v", bgTab, err)
 	}
-	humanTab, err := svc.TakeControl(ctx, tab.ID)
-	if err != nil || humanTab.Controller != "human" || !humanTab.AgentOwned || humanTab.AgentLabel != "run-42" {
-		t.Fatalf("TakeControl: %+v, %v", humanTab, err)
+	if _, err := svc.Navigate(ctx, bgTab.ID, "https://example.org/sub"); err != nil {
+		t.Fatalf("background Navigate: %v", err)
 	}
-	handedBack, err := svc.HandBack(ctx, tab.ID)
-	if err != nil || handedBack.Controller != "ai" || !handedBack.AgentOwned {
-		t.Fatalf("HandBack: %+v, %v", handedBack, err)
+	if lastTabEvent.ID != bgTab.ID || lastTabEvent.Active || lastTabEvent.URL != "https://example.org/sub" {
+		t.Fatalf("browser:tab_updated event for inactive tab mismatched: %+v", lastTabEvent)
 	}
-	if lastTabEvent.ID != tab.ID || lastTabEvent.Controller != "ai" || !lastTabEvent.AgentOwned {
-		t.Fatalf("browser:tab_updated event after HandBack mismatched: %+v", lastTabEvent)
+	if err := svc.CloseTab(ctx, bgTab.ID); err != nil {
+		t.Fatalf("CloseTab bg: %v", err)
 	}
 
 	if err := svc.CloseTab(ctx, tab.ID); err != nil {

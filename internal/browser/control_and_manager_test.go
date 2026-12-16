@@ -280,7 +280,7 @@ func (c *mockCDP) Close() error {
 	return nil
 }
 
-func TestSessionControlTurnTakingAndEpochs(t *testing.T) {
+func TestSessionControlEpochsAndAIAccess(t *testing.T) {
 	aiEnabled := true
 	var invalidations []uint64
 	ctrl := NewSessionControl(
@@ -290,56 +290,43 @@ func TestSessionControlTurnTakingAndEpochs(t *testing.T) {
 		},
 	)
 
-	st := ctrl.RegisterTab("t1")
-	if st.Controller != ControllerNone || st.Epoch != 1 {
-		t.Fatalf("unexpected initial state: %+v", st)
-	}
-
-	// Agent can claim an unclaimed tab WITHOUT bumping epoch or invalidating refs.
-	st, err := ctrl.ClaimAgent("t1", "agent-a")
-	if err != nil || st.Controller != ControllerAgent || st.AgentID != "agent-a" || st.Epoch != 1 {
-		t.Fatalf("ClaimAgent failed: st=%+v err=%v", st, err)
+	epoch := ctrl.RegisterTab("t1")
+	if epoch != 1 || ctrl.CurrentEpoch("t1") != 1 {
+		t.Fatalf("unexpected initial epoch: got=%d current=%d", epoch, ctrl.CurrentEpoch("t1"))
 	}
 	if len(invalidations) != 0 {
-		t.Fatalf("ClaimAgent from ControllerNone must not invalidate refs, got %v", invalidations)
+		t.Fatalf("RegisterTab must not invalidate refs, got %v", invalidations)
 	}
 
-	// Another agent cannot steal an active agent's tab.
-	if err := ctrl.EnsureAgentWrite("t1", "agent-b"); !errors.Is(err, model.ErrBusy) {
-		t.Fatalf("expected ErrBusy for competing agent, got %v", err)
+	// NextEpoch / InvalidateRefs bumps epoch monotonically and notifies callback.
+	next := ctrl.NextEpoch("t1", "navigate")
+	if next != 2 || ctrl.CurrentEpoch("t1") != 2 {
+		t.Fatalf("NextEpoch failed: next=%d current=%d", next, ctrl.CurrentEpoch("t1"))
+	}
+	next = ctrl.InvalidateRefs("t1", "reload")
+	if next != 3 || ctrl.CurrentEpoch("t1") != 3 {
+		t.Fatalf("InvalidateRefs failed: next=%d current=%d", next, ctrl.CurrentEpoch("t1"))
 	}
 
-	// Human takes control -> bumps epoch and blocks agent writes with ErrHumanControl.
-	st, err = ctrl.TakeControl("t1")
-	if err != nil || st.Controller != ControllerHuman || st.Epoch != 2 {
-		t.Fatalf("TakeControl failed: st=%+v err=%v", st, err)
+	// Global AI access enabled allows access; disabled rejects with ErrAIDisabled.
+	if err := ctrl.EnsureAIAccess(); err != nil {
+		t.Fatalf("expected EnsureAIAccess to succeed when enabled, got %v", err)
 	}
-	if err := ctrl.EnsureAgentWrite("t1", "agent-a"); !errors.Is(err, ErrHumanControl) {
-		t.Fatalf("expected ErrHumanControl, got %v", err)
-	}
-
-	// HandBack releases control and bumps epoch again.
-	st, err = ctrl.HandBack("t1")
-	if err != nil || st.Controller != ControllerNone || st.Epoch != 3 {
-		t.Fatalf("HandBack failed: st=%+v err=%v", st, err)
-	}
-	if err := ctrl.EnsureAgentWrite("t1", "agent-a"); err != nil {
-		t.Fatalf("expected EnsureAgentWrite to succeed after HandBack, got %v", err)
-	}
-	if ctrl.Epoch("t1") != 3 {
-		t.Fatalf("EnsureAgentWrite from ControllerNone must not bump epoch, got %d", ctrl.Epoch("t1"))
-	}
-
-	// Global AI access disabled blocks writes & reads with ErrAIDisabled.
 	aiEnabled = false
-	if err := ctrl.EnsureAgentWrite("t1", "agent-a"); !errors.Is(err, ErrAIDisabled) {
-		t.Fatalf("expected ErrAIDisabled on write, got %v", err)
+	if err := ctrl.EnsureAIAccess(); !errors.Is(err, ErrAIDisabled) {
+		t.Fatalf("expected ErrAIDisabled, got %v", err)
 	}
 	if err := ctrl.EnsureAgentRead(); !errors.Is(err, ErrAIDisabled) {
 		t.Fatalf("expected ErrAIDisabled on read, got %v", err)
 	}
-	if len(invalidations) != 2 {
-		t.Fatalf("expected ref invalidations only on TakeControl and HandBack (2), got %v", invalidations)
+
+	// Removing a tab invalidates refs once more and clears epoch tracking.
+	ctrl.RemoveTab("t1")
+	if ctrl.CurrentEpoch("t1") != 0 {
+		t.Fatalf("expected epoch 0 after RemoveTab, got %d", ctrl.CurrentEpoch("t1"))
+	}
+	if len(invalidations) != 3 {
+		t.Fatalf("expected 3 ref invalidations (navigate, reload, close), got %v", invalidations)
 	}
 }
 
@@ -417,29 +404,19 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 		t.Fatalf("expected CDP Snapshot delegation, got snap=%+v err=%v", snap, err)
 	}
 
-	// Human takes control -> blocks agent act; HandBack restores + invalidates refs.
-	if _, err := mgr.TakeControl(tab1.ID); err != nil {
-		t.Fatalf("TakeControl: %v", err)
+	// Navigation bumps epoch and invalidates refs; stale epoch is rejected with ErrConflict.
+	if _, err := mgr.Navigate(ctx, tab1.ID, "https://example.com/v2"); err != nil {
+		t.Fatalf("Navigate: %v", err)
 	}
-	if _, err := mgr.AgentAct(ctx, tab1.ID, "agent-1", ActionRequest{Action: "click", Ref: "e1"}); !errors.Is(err, ErrHumanControl) {
-		t.Fatalf("expected ErrHumanControl on AgentAct, got %v", err)
-	}
-	handed, err := mgr.HandBack(tab1.ID)
-	if err != nil {
-		t.Fatalf("HandBack: %v", err)
-	}
-
-	// Stale epoch is rejected with ErrConflict.
-	if _, err := mgr.AgentAct(ctx, tab1.ID, "agent-1", ActionRequest{Action: "click", Ref: "e1", Epoch: 1}); !errors.Is(err, model.ErrConflict) {
+	if _, err := mgr.AgentAct(ctx, tab1.ID, ActionRequest{Action: "click", Ref: "e1", Epoch: 1}); !errors.Is(err, model.ErrConflict) {
 		t.Fatalf("expected ErrConflict for stale epoch, got %v", err)
 	}
 
-	// Fresh action succeeds via CDP.
-	actRes, err := mgr.AgentAct(ctx, tab1.ID, "agent-1", ActionRequest{Action: "click", Ref: "e1"})
+	// Fresh action succeeds via CDP without any turn-taking locks.
+	actRes, err := mgr.AgentAct(ctx, tab1.ID, ActionRequest{Action: "click", Ref: "e1"})
 	if err != nil || !actRes.OK || actRes.Message != "cdp-act" {
 		t.Fatalf("expected cdp-act success, got res=%+v err=%v", actRes, err)
 	}
-	_ = handed
 
 	// SetViewport and SetAppearance forward through CDPProvider when attached.
 	if err := mgr.SetViewport(ctx, tab1.ID, ViewportSetting{Preset: "mobile", Width: 390, Height: 844, Mobile: true}); err != nil {
@@ -458,7 +435,7 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 	}
 
 	// Upload action is unconditionally rejected for agents.
-	if _, err := mgr.AgentAct(ctx, tab1.ID, "agent-1", ActionRequest{Action: "upload", Values: []string{"/etc/passwd"}}); !errors.Is(err, model.ErrUnauthorized) {
+	if _, err := mgr.AgentAct(ctx, tab1.ID, ActionRequest{Action: "upload", Values: []string{"/etc/passwd"}}); !errors.Is(err, model.ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized for upload action, got %v", err)
 	}
 
@@ -509,7 +486,7 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 	}
 }
 
-func TestAgentSnapshotFollowedByAgentActPreservesRefsAndEmitsControlChanged(t *testing.T) {
+func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *testing.T) {
 	ctx := context.Background()
 	peer := newFakeCDPPeer()
 	peer.handle("Accessibility.getFullAXTree", func(json.RawMessage) (any, *cdp.ProtocolError) {
@@ -582,7 +559,7 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndEmitsControlChanged(t *t
 	}
 	defer mgr.Close()
 
-	// 1. Human opens tab (ControllerNone), agent snapshots, then immediately acts with the returned aria-ref.
+	// 1. Human opens tab, agent snapshots, then immediately acts with the returned aria-ref.
 	tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.com"})
 	if err != nil {
 		t.Fatal(err)
@@ -596,72 +573,54 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndEmitsControlChanged(t *t
 		t.Fatalf("AgentSnapshot failed: snap=%+v err=%v", snap, err)
 	}
 
-	evMu.Lock()
-	events = nil
-	evMu.Unlock()
-
-	res, err := mgr.AgentAct(ctx, tab.ID, "agent-1", ActionRequest{
+	res, err := mgr.AgentAct(ctx, tab.ID, ActionRequest{
 		Action: "click",
 		Ref:    snap.Nodes[0].Ref,
 		Epoch:  snap.Epoch,
 	})
 	if err != nil || !res.OK {
-		t.Fatalf("AgentAct right after AgentSnapshot on human tab failed: res=%+v err=%v", res, err)
+		t.Fatalf("AgentAct right after AgentSnapshot failed: res=%+v err=%v", res, err)
 	}
 
-	// Verify control_changed was emitted when EnsureAgentWrite newly claimed the tab.
-	evMu.Lock()
-	sawControlChanged := false
-	for _, ev := range events {
-		if ev.Operation == "control_changed" && ev.TabID == tab.ID && ev.Controller == ControllerAgent {
-			sawControlChanged = true
-		}
-	}
-	evMu.Unlock()
-	if !sawControlChanged {
-		t.Fatalf("expected control_changed event with ControllerAgent after AgentAct claimed tab")
+	if _, err := mgr.AgentEvaluate(ctx, tab.ID, EvalRequest{Expression: "1+1"}); err != nil {
+		t.Fatalf("AgentEvaluate failed: %v", err)
 	}
 
-	// 2. Human takes control and hands back -> agent snapshots -> immediately acts with new aria-ref -> succeeds!
-	if _, err := mgr.TakeControl(tab.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mgr.HandBack(tab.ID); err != nil {
-		t.Fatal(err)
-	}
-	snap2, err := mgr.AgentSnapshot(ctx, tab.ID, SnapshotOptions{InteractiveOnly: true})
-	if err != nil || len(snap2.Nodes) != 1 {
-		t.Fatalf("AgentSnapshot after HandBack failed: snap=%+v err=%v", snap2, err)
-	}
-	res2, err := mgr.AgentAct(ctx, tab.ID, "agent-1", ActionRequest{
-		Action: "click",
-		Ref:    snap2.Nodes[0].Ref,
-		Epoch:  snap2.Epoch,
-	})
-	if err != nil || !res2.OK {
-		t.Fatalf("AgentAct right after HandBack+AgentSnapshot failed: res=%+v err=%v", res2, err)
-	}
-
-	// 3. Hand back again and verify AgentEvaluate also emits control_changed when claiming.
-	if _, err := mgr.HandBack(tab.ID); err != nil {
-		t.Fatal(err)
-	}
+	// 2. Background tab open, navigate, and tab events ALWAYS emit changed events without stealing activeTabID.
 	evMu.Lock()
 	events = nil
 	evMu.Unlock()
-	if _, err := mgr.AgentEvaluate(ctx, tab.ID, "agent-2", EvalRequest{Expression: "1+1"}); err != nil {
-		t.Fatalf("AgentEvaluate after HandBack failed: %v", err)
+
+	bgTab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.org", Background: true, FromAgent: true})
+	if err != nil {
+		t.Fatalf("OpenTab background: %v", err)
 	}
+	if bgTab.Active || bgTab.ParentTabID != tab.ID || mgr.ActiveTabID() != tab.ID {
+		t.Fatalf("background tab unexpected state: bg=%+v active=%q", bgTab, mgr.ActiveTabID())
+	}
+	if _, err := mgr.AgentNavigate(ctx, bgTab.ID, "https://example.org/next"); err != nil {
+		t.Fatalf("AgentNavigate inactive tab: %v", err)
+	}
+	be.cfg.OnTabEvent(TabEvent{
+		TabID:      bgTab.ID,
+		Kind:       TabEventTitle,
+		Title:      "Next Page",
+		FaviconURL: "https://example.org/favicon.ico",
+	})
+
 	evMu.Lock()
-	sawEvalClaim := false
+	sawBgOpen, sawBgUpdate := false, false
 	for _, ev := range events {
-		if ev.Operation == "control_changed" && ev.TabID == tab.ID && ev.Controller == ControllerAgent {
-			sawEvalClaim = true
+		if ev.Operation == "tab_opened" && ev.TabID == bgTab.ID {
+			sawBgOpen = true
+		}
+		if ev.Operation == "tab_updated" && ev.TabID == bgTab.ID {
+			sawBgUpdate = true
 		}
 	}
 	evMu.Unlock()
-	if !sawEvalClaim {
-		t.Fatalf("expected control_changed event when AgentEvaluate newly claimed tab")
+	if !sawBgOpen || !sawBgUpdate {
+		t.Fatalf("expected tab_opened and tab_updated for background tab, open=%v update=%v", sawBgOpen, sawBgUpdate)
 	}
 }
 
