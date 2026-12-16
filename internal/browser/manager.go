@@ -71,7 +71,8 @@ type Manager struct {
 	downloadDirProvider        func() string
 	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 
-	initMu sync.Mutex
+	initMu       sync.Mutex
+	visibilityMu sync.Mutex
 
 	downloadMu        sync.Mutex
 	reservedDownloads map[string]struct{}
@@ -79,15 +80,16 @@ type Manager struct {
 	blockEmitMu     sync.Mutex
 	blockEmitTimers map[string]*time.Timer
 
-	mu            sync.RWMutex
-	cdp           CDPProvider
-	pluginEnabled bool
-	backendReady  bool
-	closed        bool
-	tabs          map[string]*TabState
-	tabOrder      []string
-	activeTabID   string
-	lastBounds    *ViewportRect
+	mu             sync.RWMutex
+	cdp            CDPProvider
+	pluginEnabled  bool
+	backendReady   bool
+	closed         bool
+	tabs           map[string]*TabState
+	tabOrder       []string
+	activeTabID    string
+	viewportHidden bool
+	lastBounds     *ViewportRect
 }
 
 // NewManager creates a Manager and wires its Installer, ProfileStore, URLPolicy,
@@ -521,13 +523,14 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	}
 
 	tabID := "tab-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	visible := !opts.Background
 
 	effectiveBounds := opts.Bounds
 	if effectiveBounds == nil {
 		effectiveBounds = m.currentLastBounds()
 	}
 
+	// Register the tab before showing it so a dialog opening during native
+	// creation can suppress it even before the backend returns.
 	req := OpenTabRequest{
 		TabID:      tabID,
 		ProfileDir: sessionDir,
@@ -536,7 +539,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Appearance: settings.DefaultAppearance,
 		Viewport:   settings.DefaultViewport,
 		Bounds:     effectiveBounds,
-		Visible:    visible,
+		Visible:    false,
 	}
 
 	backendState, err := m.backend.OpenTab(ctx, req)
@@ -565,7 +568,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Appearance:   settings.DefaultAppearance,
 		Viewport:     settings.DefaultViewport,
 		Active:       false,
-		Visible:      visible,
+		Visible:      false,
 		ParentTabID:  parentTabID,
 		Epoch:        epoch,
 		CreatedAt:    now,
@@ -600,7 +603,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 		m.activeTabID = tabID
 		tab.Active = true
-		tab.Visible = true
+		tab.Visible = !m.viewportHidden
 	}
 	if opts.Bounds != nil {
 		b := *opts.Bounds
@@ -612,7 +615,13 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	m.mu.Unlock()
 
 	if prevActiveID != "" {
-		_ = m.backend.SetVisible(ctx, prevActiveID, false)
+		_ = m.syncTabVisibility(ctx, prevActiveID)
+	}
+	if result.Visible {
+		if err := m.syncTabVisibility(ctx, tabID); err != nil {
+			_ = m.CloseTab(ctx, tabID)
+			return TabState{}, err
+		}
 	}
 
 	m.emitChanged(ChangedEvent{
@@ -642,7 +651,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 			m.activeTabID = nextActiveID
 			if next, ok := m.tabs[nextActiveID]; ok {
 				next.Active = true
-				next.Visible = true
+				next.Visible = !m.viewportHidden
 				if m.lastBounds != nil {
 					b := *m.lastBounds
 					next.Bounds = &b
@@ -670,7 +679,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 			if nextBounds != nil {
 				_ = m.backend.SetBounds(ctx, nextActiveID, *nextBounds)
 			}
-			_ = m.backend.SetVisible(ctx, nextActiveID, true)
+			_ = m.syncTabVisibility(ctx, nextActiveID)
 		}
 	}
 
@@ -681,7 +690,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	return nil
 }
 
-// SetActiveTab makes tabID the active visible tab and hides the previous active tab.
+// SetActiveTab selects tabID while respecting the workspace viewport visibility.
 func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
@@ -702,7 +711,7 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	}
 	m.activeTabID = tabID
 	tab.Active = true
-	tab.Visible = true
+	tab.Visible = !m.viewportHidden
 	var boundsToApply *ViewportRect
 	if m.lastBounds != nil {
 		b := *m.lastBounds
@@ -717,14 +726,14 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 
 	if backendReady && m.backend != nil {
 		if prevID != "" && prevID != tabID {
-			_ = m.backend.SetVisible(ctx, prevID, false)
+			_ = m.syncTabVisibility(ctx, prevID)
 		}
 		if boundsToApply != nil {
 			if err := m.backend.SetBounds(ctx, tabID, *boundsToApply); err != nil {
 				return TabState{}, err
 			}
 		}
-		if err := m.backend.SetVisible(ctx, tabID, true); err != nil {
+		if err := m.syncTabVisibility(ctx, tabID); err != nil {
 			return TabState{}, err
 		}
 	}
@@ -981,21 +990,38 @@ func (m *Manager) SetBounds(ctx context.Context, tabID string, bounds ViewportRe
 	return nil
 }
 
-func (m *Manager) SetVisible(ctx context.Context, tabID string, visible bool) error {
+// SetViewportVisible applies to the whole workspace, even before the first
+// tab opens. Changing the active tab must never dismiss a native-view hide.
+func (m *Manager) SetViewportVisible(ctx context.Context, visible bool) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
-		return err
+	m.mu.Lock()
+	m.viewportHidden = !visible
+	id := m.activeTabID
+	if tab := m.tabs[id]; tab != nil {
+		tab.Visible = visible
 	}
-	if err := m.ensureBackendInitialized(ctx); err != nil {
-		return err
+	m.mu.Unlock()
+	if id == "" {
+		return nil
 	}
-	if err := m.backend.SetVisible(ctx, tabID, visible); err != nil {
-		return err
+	return m.syncTabVisibility(ctx, id)
+}
+
+// Serialize native writes and re-read the latest intent after taking the lock.
+// Opening, activating and closing tabs can race a dialog on the UI thread.
+func (m *Manager) syncTabVisibility(ctx context.Context, id string) error {
+	m.visibilityMu.Lock()
+	defer m.visibilityMu.Unlock()
+	m.mu.RLock()
+	tab := m.tabs[id]
+	visible := tab != nil && tab.Visible
+	m.mu.RUnlock()
+	if tab == nil {
+		return nil
 	}
-	m.mutateTab(tabID, func(t *TabState) { t.Visible = visible })
-	return nil
+	return m.backend.SetVisible(ctx, id, visible)
 }
 
 func (m *Manager) FindInPage(ctx context.Context, tabID, query string, forward, matchCase bool) (FindResult, error) {
@@ -1638,7 +1664,7 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 				m.activeTabID = nextActiveID
 				if next, exists := m.tabs[nextActiveID]; exists {
 					next.Active = true
-					next.Visible = true
+					next.Visible = !m.viewportHidden
 					if m.lastBounds != nil {
 						b := *m.lastBounds
 						next.Bounds = &b
@@ -1662,7 +1688,7 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 			if nextBounds != nil {
 				_ = m.backend.SetBounds(context.Background(), nextActiveID, *nextBounds)
 			}
-			_ = m.backend.SetVisible(context.Background(), nextActiveID, true)
+			_ = m.syncTabVisibility(context.Background(), nextActiveID)
 		}
 		m.emitChanged(ChangedEvent{
 			Operation: "tab_closed",

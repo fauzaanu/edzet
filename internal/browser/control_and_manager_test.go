@@ -1005,3 +1005,59 @@ func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
 		t.Fatalf("tabB favicon was clobbered: got %q", gotB.FaviconURL)
 	}
 }
+
+func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	visibility := func(show bool) {
+		t.Helper()
+		if err := mgr.SetViewportVisible(ctx, show); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(show bool) {
+		t.Helper()
+		for _, tab := range mgr.ListTabs() {
+			want := show && tab.Active
+			if tab.Visible != want || be.visibleCalls[tab.ID] != want {
+				t.Fatalf("tab %s active=%t state=%t native=%t want=%t", tab.ID, tab.Active, tab.Visible, be.visibleCalls[tab.ID], want)
+			}
+		}
+	}
+	open := func() string {
+		t.Helper()
+		tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.com"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+		return tab.ID
+	}
+	visibility(false)
+	first := open()
+	second := open()
+	visibility(true)
+	check(true)
+	visibility(false)
+	if _, err := mgr.SetActiveTab(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := mgr.CloseTab(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	third := open()
+	mgr.handleTabEvent(TabEvent{Kind: TabEventClosed, TabID: third})
+	if mgr.ActiveTabID() != second {
+		t.Fatal("expected surviving tab to become active")
+	}
+	check(false)
+	visibility(true)
+	check(true)
+}

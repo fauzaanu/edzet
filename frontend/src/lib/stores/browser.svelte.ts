@@ -216,6 +216,10 @@ export class BrowserStore {
   private viewportMountSeq = 0
   private viewportTokens = new Set<number>()
   private viewportMountCount = $state(0)
+  // Svelte effect cleanup can read the previous batch's reactive values
+  // while a replacement overlay is mounting. Track ownership outside $state
+  // and publish the resulting count for rendering.
+  private overlayDepth = 0
   private overlayCaptureSeq = 0
   private tabPreviewCache = new Map<string, string>()
 
@@ -2270,9 +2274,8 @@ export class BrowserStore {
    */
   pushOverlay(): Unsubscribe {
     return untrack(() => {
-      const wasSuppressed = this.overlaySuppressed
-      this.overlayCount += 1
-      if (!wasSuppressed) {
+      this.overlayCount = ++this.overlayDepth
+      if (this.overlayDepth === 1) {
         const tab = this.activeTab
         const cached = tab ? (this.tabPreviewCache.get(tab.id) ?? '') : ''
         if (cached) {
@@ -2286,10 +2289,11 @@ export class BrowserStore {
           typeof this.api.captureViewportPreview === 'function'
         if (canCapture && tab) {
           const seq = ++this.overlayCaptureSeq
-          void this.capturePreviewAndHide(tab.id, seq)
-        } else {
-          void this.syncViewportVisibility(false)
+          void this.captureOverlayPreview(tab.id, seq)
         }
+        // Chromium is a native sibling above the webview. Never wait for
+        // a screenshot before removing it from the dialog's hit area.
+        void this.syncViewportVisibility(false)
       }
       let released = false
       return () => {
@@ -2302,16 +2306,19 @@ export class BrowserStore {
 
   popOverlay(): void {
     untrack(() => {
-      if (this.overlayCount <= 0) return
-      this.overlayCount -= 1
-      if (!this.overlaySuppressed) {
-        this.overlayCaptureSeq += 1
-        void this.syncViewportVisibility()
+      if (this.overlayDepth <= 0) return
+      this.overlayCount = --this.overlayDepth
+      if (this.overlayDepth === 0) {
+        const seq = ++this.overlayCaptureSeq
+        // A menu can unmount in the same Svelte flush that opens a dialog.
+        queueMicrotask(() => {
+          if (seq === this.overlayCaptureSeq && !this.overlaySuppressed) void this.syncViewportVisibility()
+        })
       }
     })
   }
 
-  private async capturePreviewAndHide(tabId: string, seq: number): Promise<void> {
+  private async captureOverlayPreview(tabId: string, seq: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | null = null
     try {
       const preview = await Promise.race<string>([
@@ -2320,19 +2327,16 @@ export class BrowserStore {
           timer = setTimeout(() => resolve(''), OVERLAY_PREVIEW_TIMEOUT_MS)
         }),
       ])
-      if (seq === this.overlayCaptureSeq && this.overlaySuppressed && preview) {
+      if (seq === this.overlayCaptureSeq && this.overlaySuppressed && this.activeTabId === tabId && preview) {
         this.cacheTabPreview(tabId, preview)
         this.viewportBackdropUrl = preview
       }
     } catch {
-      // Best-effort preview capture; fall through to hiding native view.
+      // Keep the cached backdrop when capture is unavailable.
     } finally {
       if (timer !== null) {
         clearTimeout(timer)
       }
-    }
-    if (seq === this.overlayCaptureSeq && this.overlaySuppressed) {
-      await this.syncViewportVisibility(false)
     }
   }
 

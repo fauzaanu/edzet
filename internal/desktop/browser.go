@@ -614,7 +614,7 @@ func (s *BrowserService) SyncBounds(ctx context.Context, rect BrowserViewportRec
 	return mgr.SetBounds(ctx, activeID, bounds)
 }
 
-// SetViewportVisible shows or hides the native browser child view for the active tab.
+// SetViewportVisible controls the native browser view across tab changes.
 func (s *BrowserService) SetViewportVisible(ctx context.Context, visible bool) error {
 	if err := s.check(ctx); err != nil {
 		return err
@@ -623,18 +623,14 @@ func (s *BrowserService) SetViewportVisible(ctx context.Context, visible bool) e
 	if err != nil {
 		return err
 	}
-	activeID := mgr.ActiveTabID()
-	if activeID == "" {
-		return nil
-	}
-	if visible {
+	if activeID := mgr.ActiveTabID(); visible && activeID != "" {
 		if bounds := s.currentBounds(); bounds != nil {
 			if err := mgr.SetBounds(ctx, activeID, *bounds); err != nil {
 				return err
 			}
 		}
 	}
-	return mgr.SetVisible(ctx, activeID, visible)
+	return mgr.SetViewportVisible(ctx, visible)
 }
 
 // CaptureViewportPreview captures a fast best-effort JPEG preview data URL of

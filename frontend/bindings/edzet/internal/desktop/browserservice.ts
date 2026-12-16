@@ -219,7 +219,7 @@ export function SetViewport(tabID: string, preset: string): $CancellablePromise<
 }
 
 /**
- * SetViewportVisible shows or hides the native browser child view for the active tab.
+ * SetViewportVisible controls the native browser view across tab changes.
  */
 export function SetViewportVisible(visible: boolean): $CancellablePromise<void> {
     return $Call.ByID(2698226135, visible);

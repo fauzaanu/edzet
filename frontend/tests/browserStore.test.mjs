@@ -1823,3 +1823,66 @@ test('Trail favicons stay strictly isolated across cross-origin navigations, nod
 
   stop()
 })
+
+test('a pending preview cannot delay hiding Chromium or expose it between a menu and Delete', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1')], activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('workspace')
+  const detach = store.attachViewport()
+  await Promise.resolve()
+  bridge.calls.length = 0
+  const visibility = () => bridge.calls.filter(([name]) => name === 'setViewportVisible').map(([, show]) => show)
+  const previews = []
+  bridge.captureViewportPreview = () => new Promise(resolve => previews.push(resolve))
+  const menu = store.pushOverlay()
+  assert.deepEqual(visibility(), [false])
+  await Promise.resolve()
+  menu()
+  const confirm = store.pushOverlay()
+  previews.forEach(resolve => resolve(''))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(visibility(), [false])
+  confirm()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(visibility(), [false, true])
+  detach()
+})
+
+test('menu cleanup reading the previous Svelte snapshot does not release the new dialog', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1')], activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('side-pane')
+  const detach = store.attachViewport()
+  await Promise.resolve()
+  const menu = store.pushOverlay()
+  await Promise.resolve()
+  const previous = store.overlayCount
+  const dialog = store.pushOverlay()
+  // SSR has no effect batches. Model the old read snapshot that Svelte
+  // exposes to the outgoing effect while writes go to the current batch.
+  let current = store.overlayCount
+  let cleaningUp = true
+  Object.defineProperty(store, 'overlayCount', {
+    get: () => cleaningUp ? previous : current,
+    set: value => { current = value },
+  })
+  menu()
+  cleaningUp = false
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.overlayCount, 1)
+  assert.equal(store.viewportVisible, false)
+  const lastVisibility = () => bridge.calls.filter(([name]) => name === 'setViewportVisible').at(-1)[1]
+  assert.equal(lastVisibility(), false)
+  dialog()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(lastVisibility(), true)
+  detach()
+})
