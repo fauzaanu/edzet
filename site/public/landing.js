@@ -24,17 +24,6 @@ if (!platform) {
   }
 }
 
-const benchmarks = document.querySelector('#benchmarks')
-function showBenchmarks() {
-  if (location.hash === '#benchmarks') benchmarks.open = true
-}
-// Following the same link again after closing the details does not fire hashchange.
-for (const link of document.querySelectorAll('a[href="#benchmarks"]')) {
-  link.addEventListener('click', () => { benchmarks.open = true })
-}
-window.addEventListener('hashchange', showBenchmarks)
-showBenchmarks()
-
 const tabList = document.querySelector('.bm-tabs')
 const tabs = [...tabList.querySelectorAll('[role="tab"]')]
 function selectBenchmark(selected) {
