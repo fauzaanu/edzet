@@ -51,6 +51,8 @@ type OpenTabOptions struct {
 	Bounds                *ViewportRect
 	ParentTabID           string
 	FromAgent             bool
+	// PrepareFile runs after access and URL checks, before native dispatch.
+	PrepareFile func(context.Context, string) (string, string, error)
 }
 
 // Manager orchestrates Edzet's Browser domain: runtime installation, persistent
@@ -586,6 +588,12 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 		opts.ProjectID, opts.DocumentID = parent.ProjectID, parent.DocumentID
 	}
+	if opts.PrepareFile != nil {
+		opts.ProjectID, opts.DocumentID, err = opts.PrepareFile(ctx, agentProjectID(ctx))
+		if err != nil {
+			return TabState{}, err
+		}
+	}
 	project, document, err := m.resolveBinding(ctx, opts.ProjectID, opts.DocumentID)
 	if err != nil {
 		return TabState{}, err
@@ -628,7 +636,9 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 
 	parentTabID := strings.TrimSpace(opts.ParentTabID)
 	if parentTabID == "" {
-		parentTabID = m.ActiveTabID()
+		if active, err := m.GetTab(m.ActiveTabID()); err == nil && active.DocumentID == document && active.ProjectID == project {
+			parentTabID = active.ID
+		}
 	}
 
 	tab := &TabState{

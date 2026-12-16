@@ -82,7 +82,7 @@ type delegateTarget struct {
 type delegateInput struct {
 	Task            string               `json:"task,omitempty" jsonschema:"Complete instructions. The sub-agent sees no conversation history. Up to 16 KiB. Optional when images is provided for role image."`
 	Title           string               `json:"title,omitempty" jsonschema:"Short label shown to the user, up to 120 characters"`
-	Role            string               `json:"role,omitempty" jsonschema:"general (default), research or review (both read-only), image (raster image generation), or illustration (vector SVG fallback)"`
+	Role            string               `json:"role,omitempty" jsonschema:"general (default), research or review (document reads only, can browse when permitted), image (raster image generation), or illustration (vector SVG fallback)"`
 	Target          *delegateTarget      `json:"target,omitempty"`
 	Mode            string               `json:"mode,omitempty" jsonschema:"async (default) returns at once and you are given the result when it is ready. wait blocks up to timeoutMs."`
 	TimeoutMs       int                  `json:"timeoutMs,omitempty" jsonschema:"wait mode only: 1000 to 45000, default 30000. A timeout does not cancel the sub-agent."`

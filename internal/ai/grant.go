@@ -17,7 +17,8 @@ const (
 // provenance for automatic edit history snapshots. It travels in the context
 // passed to Grant. A grant without options is unrestricted.
 type GrantOptions struct {
-	SkillMode string
+	BrowserAccess BrowserAccess
+	SkillMode     string
 	// FilterSkills limits skill reading to AllowedSkills, which may be empty.
 	FilterSkills  bool
 	AllowedSkills []string
@@ -60,6 +61,7 @@ func (r Request) grantContext(ctx context.Context) context.Context {
 		return ctx
 	}
 	return WithGrantOptions(ctx, GrantOptions{
+		BrowserAccess:  r.BrowserAccess,
 		SkillMode:      r.SkillMode,
 		FilterSkills:   r.SkillMode == SkillModeAuto,
 		AllowedSkills:  slices.Clone(r.AllowedSkills),

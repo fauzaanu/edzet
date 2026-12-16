@@ -397,12 +397,9 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
 	readOnly := role == "research" || role == "review"
-	if readOnly && writing.BrowserAccess == ai.BrowserInteractive {
-		writing.BrowserAccess = ai.BrowserReadOnly
-	}
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
 		PromptSummary: summarizePrompt(task),
-		ReadOnly:      readOnly, Prompt: ai.SubagentPrompt(writing, scope, role, task)}
+		BrowserAccess: writing.BrowserAccess, ReadOnly: readOnly, Prompt: ai.SubagentPrompt(writing, scope, role, task)}
 	if role == "image" {
 		if folderErr != nil {
 			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable, "an image sub-agent needs the chat's folder open in Edzet")
@@ -477,7 +474,7 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	writing.Scheduling = turn.threadID != ""
 	writing.Delegation, writing.SubagentResults = turn.delegation, turn.results
 	run := ai.Request{Scope: scope, Harness: request.Harness, Model: request.Model, Effort: request.Effort, SessionID: request.SessionID,
-		SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
+		BrowserAccess: writing.BrowserAccess, SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		PromptSummary: summarizePrompt(request.Message),
 		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
 	a.useVault(ctx, &run)

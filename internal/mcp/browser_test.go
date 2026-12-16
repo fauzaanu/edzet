@@ -1085,3 +1085,125 @@ func TestBrowserResearchOpensFollowEachSource(t *testing.T) {
 		last = tab
 	}
 }
+
+func TestDelegatedBrowserStreams(t *testing.T) {
+	backend := newMCPStubBrowserBackend()
+	loop, _, mgr := setupBrowserMCPTest(t, backend)
+	ctx := t.Context()
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+	grant := func(pid string, policy ai.BrowserAccess, readOnly bool) *sdk.ClientSession {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: pid, Depth: 1, SkillMode: ai.SkillModeManual, BrowserAccess: policy}), readOnly, nil, nil)
+		t.Cleanup(revoke)
+		return overHTTP(t, access.URL, access.Token)
+	}
+	agents := []*sdk.ClientSession{grant(project, ai.BrowserInteractive, true), grant(project, ai.BrowserInteractive, true)}
+	for _, s := range agents {
+		listed := catalog(t, s)
+		for _, name := range []string{"browser_open", "browser_navigate", "browser_snapshot", "browser_act", "browser_wait_for"} {
+			if _, ok := listed["edzet_"+name]; !ok {
+				t.Fatal(name)
+			}
+		}
+		for _, name := range []string{"browser_download", "browser_evaluate", "browser_add_annotation", "browser_close", "create_document", "update_document", "delegate_task"} {
+			if _, ok := listed["edzet_"+name]; ok || !call(t, s, "call_tool", viaCallTool("edzet_"+name, "{}")).IsError {
+				t.Fatal(name)
+			}
+		}
+		schema := string(successful(t, s, "search_tools", `{"names":["edzet_browser_open"]}`))
+		if !strings.Contains(schema, "newFileTitle") || !strings.Contains(schema, "documentId") {
+			t.Fatal(schema)
+		}
+	}
+	for _, s := range []*sdk.ClientSession{grant(project, ai.BrowserReadOnly, false), grant(project, ai.BrowserDisabled, false), grant("other", ai.BrowserInteractive, true)} {
+		if !call(t, s, "browser_open", `{"newFileTitle":"Denied"}`).IsError || !call(t, s, "call_tool", viaCallTool("edzet_browser_open", `{"newFileTitle":"Denied"}`)).IsError {
+			t.Fatal("policy bypass")
+		}
+	}
+	if files, err := loop.workspace.ListBrowserFiles(ctx, project); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+	var tabs [2]browser.TabState
+	var wg sync.WaitGroup
+	for i, s := range agents {
+		wg.Go(func() {
+			args := fmt.Sprintf(`{"url":"https://example.org/%d","newFileTitle":"Study %d"}`, i, i)
+			name := "browser_open"
+			if i == 1 {
+				name, args = "call_tool", viaCallTool("edzet_browser_open", args)
+			}
+			res, err := s.CallTool(ctx, &sdk.CallToolParams{Name: "edzet_" + name, Arguments: json.RawMessage(args)})
+			if err != nil || res.IsError {
+				t.Errorf("open: %v %+v", err, res)
+				return
+			}
+			data, err := json.Marshal(res.StructuredContent)
+			if err != nil || json.Unmarshal(data, &tabs[i]) != nil {
+				t.Error("invalid tab")
+			}
+		})
+	}
+	wg.Wait()
+	if tabs[0].DocumentID == tabs[1].DocumentID {
+		t.Fatal(tabs)
+	}
+	for i, s := range agents {
+		tab := tabs[i]
+		file, err := loop.workspace.GetBrowserFile(ctx, tab.DocumentID)
+		if err != nil || file.Title != fmt.Sprintf("Study %d", i) || tab.ProjectID != project || tab.ParentTabID != "" {
+			t.Fatal(file, tab, err)
+		}
+		successful(t, s, "call_tool", viaCallTool("edzet_browser_navigate", `{"url":"https://example.org/next"}`))
+		if mgr.ActiveTabID() != tab.ID || backend.tabs[tab.ID].URL != "https://example.org/next" {
+			t.Fatal("wrong native tab")
+		}
+		successful(t, s, "browser_snapshot", `{"tabId":"`+tab.ID+`"}`)
+		for _, args := range []string{"{}", `{"documentId":"` + file.ID + `"}`} {
+			var next browser.TabState
+			if err := json.Unmarshal(successful(t, s, "browser_open", args), &next); err != nil || next.DocumentID != file.ID || next.ID == tab.ID {
+				t.Fatal(next, err)
+			}
+		}
+		for _, args := range []string{`{"documentId":"missing"}`, `{"documentId":"bad","newFileTitle":"bad"}`, `{"newFileTitle":"bad","url":"file:///bad"}`} {
+			if !call(t, s, "browser_open", args).IsError {
+				t.Fatal(args)
+			}
+		}
+	}
+	var status browserStatusResult
+	if err := json.Unmarshal(successful(t, agents[0], "browser_status", "{}"), &status); err != nil || len(status.Files) != 2 || len(status.Tabs) != 6 {
+		t.Fatal(status, err)
+	}
+}
+
+func TestChildBrowserDefaultsAcrossTransports(t *testing.T) {
+	loop, _, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	ctx := t.Context()
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := ai.GrantOptions{ProjectID: folder.Workspace.ID, Depth: 1, BrowserAccess: ai.BrowserInteractive}
+	seen := map[string]bool{}
+	for _, readOnly := range []bool{true, false} {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, run), readOnly, nil, nil)
+		t.Cleanup(revoke)
+		full := overHTTP(t, loop.URL+"?mode=full", access.Token)
+		search := overHTTP(t, loop.URL, access.Token)
+		var first, second browser.TabState
+		if err := json.Unmarshal(successful(t, full, "browser_open", "{}"), &first); err != nil || first.DocumentID == "" || seen[first.DocumentID] {
+			t.Fatal(first, err)
+		}
+		seen[first.DocumentID] = true
+		if err := json.Unmarshal(successful(t, search, "call_tool", viaCallTool("edzet_browser_open", "{}")), &second); err != nil || second.DocumentID != first.DocumentID || first.ID == second.ID {
+			t.Fatal(second, err)
+		}
+		successful(t, full, "browser_navigate", `{"url":"https://example.org/page"}`)
+		if mgr.ActiveTabID() != second.ID {
+			t.Fatal("full catalog lost its per-run target")
+		}
+	}
+}

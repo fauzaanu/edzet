@@ -2146,3 +2146,48 @@ test('research follows each same-file open despite delayed Google events and hyd
   assert.deepEqual(saved.nodes.map(n => n.url), tabs.map(t => t.url))
   stop()
 })
+
+test('parallel research switches files, preserves native bindings and saves redirects without stealing focus', async () => {
+  const files = ['a', 'b', 'c'].map(id => makeBrowserFile(id, { nodes: [], meta: { activeNode: '' } }))
+  const bridge = createFakeBridge({ status: { state: 'installed', installed: true }, files })
+  const reveals = []
+  const store = new BrowserStore(bridge, { currentProject: () => 'proj-1', onAgentPage() { reveals.push('show'); return true } })
+  const stop = store.start()
+  await store.hydrate()
+  const tabs = []
+  const page = (id, documentId) => makeTab(id, { documentId, projectId: 'proj-1', url: 'https://example.org/' + id, title: id })
+  const show = (tab, background = false) => {
+    if (!tabs.includes(tab)) tabs.push(tab)
+    for (const fn of bridge.listeners.tabs) fn({
+      tabs: [...tabs], activeTabId: background ? store.activeTabId : tab.id, agentProjectId: 'proj-1',
+      agentDocumentId: tab.documentId, agentBackground: background,
+    })
+  }
+  const a1 = page('one', 'a'), a2 = page('two', 'a'), b = page('three', 'b')
+  show(a1)
+  show(a2)
+  show(b)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.activeTab.id, b.id)
+  a2.url = 'https://example.org/redirect'
+  bridge.emitTabUpdate({ ...a2 })
+  show(page('four', 'c'), true)
+  await store.flushActiveFileSave()
+  assert.equal(store.activeFile.id, 'b')
+  assert.equal(bridge.files.get('c').nodes[0].url, tabs[3].url)
+  show(a1)
+  show(b)
+  show(a2)
+  await new Promise(resolve => setImmediate(resolve))
+  await store.flushActiveFileSave()
+  assert.equal(store.activeTab.id, a2.id)
+  assert.equal(store.activeTrailNode.url, a2.url)
+  assert.equal(reveals.length, 6)
+  assert.deepEqual(bridge.files.get('a').nodes.map(n => n.url), [a1.url, 'https://example.org/two', a2.url])
+  assert.deepEqual(bridge.files.get('b').nodes.map(n => n.url), [b.url])
+  assert.ok(!bridge.calls.some(([name]) => name === 'navigate' || name === 'openTab'))
+  await store.openBrowserFile('b')
+  assert.equal(store.activeTab.id, b.id)
+  assert.equal(store.activeTrailNode.url, b.url)
+  stop()
+})

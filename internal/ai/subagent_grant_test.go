@@ -32,8 +32,8 @@ func TestGrantContextCarriesThreadAndDelegation(t *testing.T) {
 		t.Fatalf("chat grant = %+v, %v", chat, ok)
 	}
 	// A sub-agent never delegates, whatever its request says.
-	child, ok := options(Request{Depth: 1, Delegation: true, ThreadID: "child"})
-	if !ok || child.Delegation || child.Depth != 1 || child.FilterSkills {
+	child, ok := options(Request{Depth: 1, Delegation: true, ThreadID: "child", ReadOnly: true, BrowserAccess: BrowserInteractive})
+	if !ok || child.Delegation || child.Depth != 1 || child.BrowserAccess != BrowserInteractive || child.FilterSkills {
 		t.Fatalf("sub-agent grant = %+v, %v", child, ok)
 	}
 	// Inline and image runs set none of it and stay unrestricted.

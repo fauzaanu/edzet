@@ -428,7 +428,7 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 		}
 	}
 	mode := "chat"
-	if req.ReadOnly {
+	if req.ReadOnly && req.Depth == 0 {
 		mode = "inline"
 	}
 	request := providerRunRequest{RunID: NewToken()[:32], Mode: mode, Model: req.Model, Effort: req.Effort,

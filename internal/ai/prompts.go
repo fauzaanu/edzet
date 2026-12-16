@@ -96,7 +96,12 @@ func SubagentPrompt(c WritingContext, scope Scope, role, task string) string {
 	c.Delegation, c.Scheduling, c.SubagentResults = false, false, ""
 	b.WriteString(folderBlock(c, scope))
 	b.WriteString(openLine(c))
-	b.WriteString(toolsLine(c))
+	if role == "research" || role == "review" {
+		b.WriteString("Use document read tools only. When browser access permits, you can open Browser files and tabs for research and Edzet saves their Trails automatically. Do not edit annotations or download assets.\n")
+		b.WriteString(browserGuidance(c.BrowserAccess))
+	} else {
+		b.WriteString(toolsLine(c))
+	}
 	b.WriteString("\nTask:\n")
 	b.WriteString(task)
 	return b.String()
@@ -186,6 +191,9 @@ func toolsLine(c WritingContext) string {
 		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
 	}
 	if c.Delegation {
+		if c.BrowserAccess == BrowserInteractive {
+			line += "Give each parallel research agent a distinct Browser file title to use with newFileTitle.\n"
+		}
 		line += "Sub-agents: edzet_delegate_task starts another AI on a self-contained task. Omit target to inherit this chat's provider and model. For a named model, call edzet_orchestrator_capabilities once with query before delegating. Reuse the exact available harness.id and model.id as target.harness and target.model for parallel tasks. Never guess or substitute. If ambiguous or unavailable, ask the user. Do not poll edzet_task_status: you are given each result when it is ready.\n"
 	}
 	return line
@@ -206,7 +214,7 @@ Call edzet_browser_status first, before any provider or harness search, external
 	if access == BrowserReadOnly {
 		return first + "Edzet Browser is read-only. Inspect relevant current-project tabs with edzet_browser_snapshot (pass tabs[].id as tabId). Cite sources inspected. Report if interaction is needed.\n" + fallback
 	}
-	return first + `With access and a ready or running engine, use Edzet so the user can follow live and revisit sources in the project's saved browser file and Trails. A closed browser, no tabs or no file is normal. Reuse a relevant tab matching projectId and documentId (browser file), or call edzet_browser_open with a source or search engine URL in url. It binds to the open project's selected or most recently updated browser file, creating one if needed.
+	return first + `With access and a ready or running engine, use Edzet so the user can follow live and revisit sources in the project's saved browser file and Trails. A closed browser, no tabs or no file is normal. A project can have multiple Browser files, each with multiple tabs and a separate saved Trail. Check files and tabs in status. Call edzet_browser_open with a source or search engine URL in url. For related sources, open additional tabs with the returned documentId or a relevant files[].id in this projectId. For parallel agents or independent research streams, start each with a distinct newFileTitle, creating one saved Browser file per stream. Keep using its documentId and your own tab IDs even when another agent takes focus. Never navigate another agent's tab.
 Open each research source in the foreground, one at a time. Omit background unless the user explicitly requests background tabs. Pass the tab's id as tabId on subsequent calls. Use edzet_browser_navigate for URLs, edzet_browser_snapshot to inspect pages and edzet_browser_act with fresh refs to submit searches and follow links. Use edzet_browser_wait_for as needed. Open and inspect actual sources beyond snippets, cite visited URLs and preserve Trails.
 ` + fallback
 }

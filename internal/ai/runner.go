@@ -40,8 +40,9 @@ type Request struct {
 	Harness, Model, SessionID, Prompt string
 	// Effort is the reasoning effort for this run, or empty for the
 	// provider's default.
-	Effort   string
-	ReadOnly bool
+	Effort        string
+	ReadOnly      bool
+	BrowserAccess BrowserAccess
 	// SkillMode and AllowedSkills limit the run's MCP grant. Chat runs set
 	// them; an empty mode leaves the grant unrestricted.
 	SkillMode     string

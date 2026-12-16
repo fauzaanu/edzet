@@ -177,10 +177,10 @@ func (w *Workspace) GetBrowserFile(ctx context.Context, id string) (BrowserFileD
 // EnsureBrowserDocument serializes implicit opens from the toolbar and tools.
 // An explicit id is a strict binding: never redirect a stale tab to another file.
 func (w *Workspace) EnsureBrowserDocument(ctx context.Context, projectID, documentID string) (BrowserFileDocument, error) {
-	return w.ensureBrowserDocument(ctx, projectID, documentID, true)
+	return w.ensureBrowserDocument(ctx, projectID, documentID, "", true)
 }
 
-func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, documentID string, selectFile bool) (BrowserFileDocument, error) {
+func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, documentID, newTitle string, selectFile bool) (BrowserFileDocument, error) {
 	w.browserMu.Lock()
 	defer w.browserMu.Unlock()
 	opened, err := w.GetOpenFolder(ctx)
@@ -191,7 +191,7 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 		return BrowserFileDocument{}, invalid("open the matching project before browsing")
 	}
 	projectID = opened.Workspace.ID
-	if documentID == "" {
+	if documentID == "" && newTitle == "" {
 		files, err := w.ListBrowserFiles(ctx, projectID)
 		if err != nil {
 			return BrowserFileDocument{}, err
@@ -209,7 +209,7 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 	}
 	var doc BrowserFileDocument
 	if documentID == "" {
-		doc, err = w.createBrowserFile(ctx, CreateBrowserFileRequest{ProjectID: projectID})
+		doc, err = w.createBrowserFile(ctx, CreateBrowserFileRequest{ProjectID: projectID, Title: newTitle})
 	} else {
 		doc, err = w.GetBrowserFile(ctx, documentID)
 	}
@@ -242,10 +242,16 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 	return doc, nil
 }
 
+// NewBrowserTarget saves a separate Trail without changing the selected file.
+func (w *Workspace) NewBrowserTarget(ctx context.Context, projectID, title string) (string, string, error) {
+	doc, err := w.ensureBrowserDocument(ctx, projectID, "", title, false)
+	return doc.ProjectID, doc.ID, err
+}
+
 // ResolveBrowserFile binds a native tab to the durable workspace document.
 func (w *Workspace) ResolveBrowserFile(ctx context.Context, projectID, documentID string) (string, string, error) {
 	// Background redirects must not change which file the next tab uses.
-	doc, err := w.ensureBrowserDocument(ctx, projectID, documentID, documentID == "")
+	doc, err := w.ensureBrowserDocument(ctx, projectID, documentID, "", documentID == "")
 	return doc.ProjectID, doc.ID, err
 }
 

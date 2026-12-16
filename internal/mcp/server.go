@@ -54,7 +54,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "scheduling", Description: "schedule, inspect or cancel a follow-up in this chat"},
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
-	{Name: "browser", Description: "Edzet Browser for web research, source verification, saved Trails and tab actions. Start with edzet_browser_status"},
+	{Name: "browser", Description: "Edzet Browser for research and source verification. Start with edzet_browser_status. Each Browser file has multiple tabs and a separate saved Trail"},
 }
 
 type toolEntry struct {
@@ -86,7 +86,8 @@ type toolCatalog struct {
 	byName      map[string]*toolEntry
 	writeNames  map[string]bool
 	// run limits one AI run's view of the catalog. Nil leaves it unrestricted.
-	run *ai.GrantOptions
+	run           *ai.GrantOptions
+	browserTarget *browserRunTarget
 }
 
 func newToolCatalog(readOnly bool, workspace *app.Workspace, p *plugins.Manager) *toolCatalog {
@@ -208,6 +209,9 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, request sdk.Request) (sdk.Result, error) {
 			ctx = withCatalogMode(ctx, mode)
+			if cat.browserTarget != nil {
+				ctx = context.WithValue(ctx, browserTargetKey{}, cat.browserTarget)
+			}
 			if call, ok := request.(*sdk.CallToolRequest); ok && method == "tools/call" {
 				ctx = withToolActor(ctx, cat.run, call.Params.Name, json.RawMessage(call.Params.Arguments))
 			}
@@ -291,7 +295,7 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	if !isRead {
 		cat.writeNames[fullName] = true
 	}
-	if cat.readOnly && !isRead {
+	if cat.readOnly && !isRead && !researchBrowserTool(fullName) {
 		return
 	}
 	schemaMap, resolved := inputSchemaFor[In](fullName)

@@ -22,12 +22,18 @@ var manualHidden = []string{"edzet_list_skills", "edzet_read_skill", "edzet_read
 func (cat *toolCatalog) forRun(options ai.GrantOptions) *toolCatalog {
 	view := *cat
 	view.run = &options
+	if options.Depth > 0 {
+		view.browserTarget = &browserRunTarget{}
+	}
 	return &view
 }
 
 // hidden reports whether the run's skills mode or its sub-agent rights remove
 // a tool.
 func (cat *toolCatalog) hidden(name string) bool {
+	if cat.browserDenied(name) {
+		return true
+	}
 	if cat.run != nil && cat.run.SkillMode == ai.SkillModeManual && slices.Contains(manualHidden, name) {
 		return true
 	}
@@ -37,6 +43,9 @@ func (cat *toolCatalog) hidden(name string) bool {
 
 // hiddenTool refuses a call of a hidden tool and says why.
 func (cat *toolCatalog) hiddenTool(name string) *sdk.CallToolResult {
+	if cat.browserDenied(name) {
+		return toolErrorResult("browser tool unavailable in disabled or read-only mode")
+	}
 	if reason, message := cat.delegationRefusal(name); reason != "" {
 		return reasonResult(model.ErrValidation, reason, message)
 	}

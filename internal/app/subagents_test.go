@@ -336,6 +336,7 @@ func TestSubagentWakesBusyParentAfterItsRun(t *testing.T) {
 // A chat that is idle when its sub-agent settles is woken at once.
 func TestSubagentWakesIdleParentAtOnce(t *testing.T) {
 	b := newBench(t)
+	b.ai.SetBrowserAccess(func() ai.BrowserAccess { return ai.BrowserInteractive })
 	thread := b.thread()
 	b.end(b.send(thread.ID, "Start"))
 	release := b.driver.hold("child")
@@ -360,11 +361,11 @@ func TestSubagentWakesIdleParentAtOnce(t *testing.T) {
 			childRun = request
 		}
 	}
-	if childRun.Depth != 1 || childRun.Delegation || !childRun.ReadOnly || len(childRun.History) != 0 || childRun.SessionID != "" ||
+	if childRun.Depth != 1 || childRun.Delegation || !childRun.ReadOnly || childRun.BrowserAccess != ai.BrowserInteractive || len(childRun.History) != 0 || childRun.SessionID != "" ||
 		childRun.Dir != b.folder.Path || childRun.SkillMode != ai.SkillModeManual || childRun.Scope.ProjectID != thread.ProjectID {
 		t.Fatalf("child run = %+v", childRun)
 	}
-	for _, want := range []string{"You are a sub-agent started by an Edzet chat.", "You cannot start other agents.", "Role: research.",
+	for _, want := range []string{"You are a sub-agent started by an Edzet chat.", "You cannot start other agents.", "Role: research.", "edzet_browser_open", "newFileTitle",
 		"Workspace rules (mandatory):", "\nTask:\nSlow research HOLD:child"} {
 		if !strings.Contains(childRun.Prompt, want) {
 			t.Errorf("child prompt lacks %q", want)

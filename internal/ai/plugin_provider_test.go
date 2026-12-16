@@ -295,6 +295,11 @@ func TestPluginProviderRespectsTheRunGrant(t *testing.T) {
 		t.Fatalf("inline request: %v %v", r.request["mode"], r.toolNames())
 	}
 
+	r.start(ai.Request{ReadOnly: true, Depth: 1, BrowserAccess: ai.BrowserInteractive, Prompt: "Research with Edzet Browser"})
+	if end := r.wait(); end.Status != "done" || r.request["mode"] != "chat" || r.request["readOnly"] != true || slices.Contains(r.toolNames(), "edzet_create_document") {
+		t.Fatalf("research child: %+v %v", end, r.request["mode"])
+	}
+
 	r.run = func(callID string) {
 		if ok, text := r.tool(callID, "edzet_read_skill", `{"name":"writing-styles"}`); ok {
 			t.Errorf("manual mode skill read allowed: %s", text)

@@ -207,8 +207,12 @@ Targeting rules:
 
 All 14 browser tools are listed directly in desktop Search Mode while the bundled `browser` plugin is enabled, subject to the run’s permissions. They remain discoverable under the `browser` category. The browser follows the tab targeted by each page operation, including snapshots and evaluations. Set `background: true` on `edzet_browser_open` to leave the current page selected until a tool targets the new tab.
 
+Use `edzet_browser_status` to find saved Browser files and live tabs in the open project. Each file can hold multiple tabs and saves a separate Trail. Start a parallel research stream with `edzet_browser_open {"newFileTitle":"Primary sources","url":"https://example.org"}`. Pass the returned `documentId` to open related tabs and the returned `id` as `tabId` for page operations. A child with no explicit target starts its own file and reuses it. A main chat defaults to the selected or latest file, creating one when needed.
+
+Research and review agents keep document read access. With interactive browser permission they can also open, navigate, act and wait for pages. These calls may create Browser files and save Trails. Inline requests and explicit browser read-only grants remain limited to reads.
+
 - **Read-only (also allowed in read-only AI runs):** `edzet_browser_status`, `edzet_browser_list_annotations`, `edzet_browser_snapshot` (snapshots remain allowed even while a human holds control of the tab).
-- **Interactive / mutating (hidden in read-only AI runs; rejected with `human_control` while a human owns the tab or `ai_disabled` when AI browser access is turned off):** `edzet_browser_open`, `edzet_browser_navigate`, `edzet_browser_act`, `edzet_browser_wait_for`, `edzet_browser_evaluate`, `edzet_browser_resize`, `edzet_browser_set_appearance`, `edzet_browser_dialog`, `edzet_browser_close`, `edzet_browser_download`.
+- **Interactive / mutating (subject to the browser and role permissions above, rejected with `human_control` while a human owns the tab or `ai_disabled` when AI browser access is turned off):** `edzet_browser_open`, `edzet_browser_navigate`, `edzet_browser_act`, `edzet_browser_wait_for`, `edzet_browser_evaluate`, `edzet_browser_resize`, `edzet_browser_set_appearance`, `edzet_browser_dialog`, `edzet_browser_close`, `edzet_browser_download`.
 - **Workspace edits** (writable runs only) use `edzet_browser_add_annotation`.
 
 ## Presentation tools

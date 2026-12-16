@@ -365,7 +365,7 @@ func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 		Name:        callToolName,
 		Description: "Execute an Edzet tool that is not listed directly, discovered via edzet_search_tools. Pass the exact edzet_* tool name and its JSON arguments object.",
 		InputSchema: callToolInputSchema,
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly},
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: cat.readOnly && cat.browserDenied("edzet_browser_open")},
 	}, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		var in callToolInput
 		dec := json.NewDecoder(strings.NewReader(string(req.Params.Arguments)))

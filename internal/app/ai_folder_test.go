@@ -91,9 +91,20 @@ func TestBrowserGuidanceFollowsChatPermissions(t *testing.T) {
 	if writer.ReadOnly || !strings.Contains(writer.Prompt, "edzet_browser_open") {
 		t.Fatal("writable child lacks the browser workflow")
 	}
-	child := must[ai.Request](t)(a.childRun(ctx, chat.Thread{ProjectID: project}, "research", "inspect tabs", ai.Harness{ID: "codex"}))
-	if !child.ReadOnly || !strings.Contains(child.Prompt, "edzet_browser_status first") || !strings.Contains(child.Prompt, "edzet_browser_snapshot") || strings.Contains(child.Prompt, "edzet_browser_open") {
-		t.Fatal("research child should only be guided to browser reads")
+	for _, role := range []string{"research", "review"} {
+		for _, access = range []ai.BrowserAccess{ai.BrowserInteractive, ai.BrowserReadOnly, ai.BrowserDisabled} {
+			child := must[ai.Request](t)(a.childRun(ctx, chat.Thread{ProjectID: project}, role, "inspect tabs", ai.Harness{ID: "codex"}))
+			if !child.ReadOnly || child.BrowserAccess != access || strings.Contains(child.Prompt, "edzet_browser_open") != (access == ai.BrowserInteractive) || strings.Contains(child.Prompt, "edzet_browser_snapshot") != (access != ai.BrowserDisabled) {
+				t.Fatalf("%s grant mismatch: %s", role, child.Prompt)
+			}
+			if access == ai.BrowserInteractive {
+				for _, want := range []string{"multiple Browser files", "multiple tabs", "separate saved Trail", "newFileTitle", "documentId", "tabId", "edzet_browser_status first"} {
+					if !strings.Contains(child.Prompt, want) {
+						t.Errorf("%s missing %s", role, want)
+					}
+				}
+			}
+		}
 	}
 	access = ai.BrowserDisabled
 	run := must[ai.Request](t)(a.chatRun(ctx, ChatRequest{Message: "browse"}))

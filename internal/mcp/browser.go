@@ -4,7 +4,9 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/browser"
 	"edzet/internal/browser/trail"
@@ -13,12 +15,56 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// Only delegated document readers with an explicit interactive grant may
+// issue these additional calls. Keep evaluation, downloads and edits out.
+func researchBrowserTool(name string) bool {
+	switch name {
+	case "edzet_browser_open", "edzet_browser_navigate", "edzet_browser_wait_for", "edzet_browser_act":
+		return true
+	}
+	return false
+}
+
+func (cat *toolCatalog) browserDenied(name string) bool {
+	short, ok := strings.CutPrefix(name, "edzet_browser_")
+	if !ok {
+		return false
+	}
+	if cat.run != nil {
+		switch cat.run.BrowserAccess {
+		case ai.BrowserDisabled:
+			return true
+		case ai.BrowserReadOnly:
+			return !readTool("browser_" + short)
+		}
+	}
+	return cat.readOnly && researchBrowserTool(name) && (cat.run == nil || cat.run.Depth == 0 || cat.run.ProjectID == "" || cat.run.BrowserAccess != ai.BrowserInteractive)
+}
+
+// One target per child grant, shared by search and full transports.
+type browserTargetKey struct{}
+type browserRunTarget struct {
+	mu            sync.Mutex
+	document, tab string
+}
+
+func childTarget(ctx context.Context) *browserRunTarget {
+	t, _ := ctx.Value(browserTargetKey{}).(*browserRunTarget)
+	return t
+}
+
+type browserFileInfo struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
 type browserStatusInput struct {
 	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 }
 
 type browserStatusResult struct {
+	Files          []browserFileInfo    `json:"files,omitempty"`
 	Engine         browser.EngineStatus `json:"engine"`
 	Tabs           []browser.TabState   `json:"tabs"`
 	ActiveTabID    string               `json:"activeTabId,omitempty"`
@@ -39,7 +85,7 @@ type browserSnapshotOutput struct {
 }
 
 type browserSnapshotInput struct {
-	TabID           string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID           string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	InteractiveOnly bool   `json:"interactiveOnly,omitempty" jsonschema:"Return only interactive/referenceable accessibility nodes"`
 	MaxDepth        int    `json:"maxDepth,omitempty" jsonschema:"Maximum accessibility tree depth"`
 	MaxNodes        int    `json:"maxNodes,omitempty" jsonschema:"Maximum accessibility nodes to return"`
@@ -47,6 +93,8 @@ type browserSnapshotInput struct {
 }
 
 type browserOpenInput struct {
+	DocumentID     string `json:"documentId,omitempty" jsonschema:"Open another tab in this saved Browser file (files[].id from status or documentId from open). Exclusive with newFileTitle."`
+	NewFileTitle   string `json:"newFileTitle,omitempty" jsonschema:"Create a separate saved Browser file for a new research stream before opening its first tab. Use once per stream, then pass documentId."`
 	URL            string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
 	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
@@ -54,12 +102,12 @@ type browserOpenInput struct {
 }
 
 type browserNavigateInput struct {
-	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	URL   string `json:"url" jsonschema:"Destination http://, https://, or about:blank URL"`
 }
 
 type browserActInput struct {
-	TabID      string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID      string   `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Action     string   `json:"action" jsonschema:"Action to perform: click, type, hover, select, drag, press, or scroll"`
 	Ref        string   `json:"ref,omitempty" jsonschema:"aria-ref identifier from edzet_browser_snapshot"`
 	Selector   string   `json:"selector,omitempty" jsonschema:"CSS selector target fallback"`
@@ -83,7 +131,7 @@ type browserActInput struct {
 }
 
 type browserWaitForInput struct {
-	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Condition  string `json:"condition,omitempty" jsonschema:"Wait condition kind (selector, text, ref, url, url_regex)"`
 	Selector   string `json:"selector,omitempty" jsonschema:"CSS selector to wait for"`
 	Ref        string `json:"ref,omitempty" jsonschema:"aria-ref to wait for"`
@@ -93,7 +141,7 @@ type browserWaitForInput struct {
 }
 
 type browserEvaluateInput struct {
-	TabID         string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID         string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Expression    string `json:"expression" jsonschema:"JavaScript expression to evaluate in the page context"`
 	AwaitPromise  bool   `json:"awaitPromise,omitempty" jsonschema:"Await a returned Promise"`
 	ReturnByValue *bool  `json:"returnByValue,omitempty" jsonschema:"Serialize the result as JSON (default true, capped at 64 KB)"`
@@ -101,7 +149,7 @@ type browserEvaluateInput struct {
 }
 
 type browserResizeInput struct {
-	TabID             string  `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID             string  `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Preset            string  `json:"preset,omitempty" jsonschema:"Viewport preset: responsive, desktop, tablet, or mobile"`
 	Width             int     `json:"width,omitempty" jsonschema:"Emulated viewport width in CSS pixels"`
 	Height            int     `json:"height,omitempty" jsonschema:"Emulated viewport height in CSS pixels"`
@@ -110,23 +158,23 @@ type browserResizeInput struct {
 }
 
 type browserSetAppearanceInput struct {
-	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Appearance string `json:"appearance" jsonschema:"Preferred color scheme: system, light, or dark"`
 }
 
 type browserDialogInput struct {
-	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; omit for the active tab"`
+	TabID      string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
 	Accept     bool   `json:"accept" jsonschema:"True to accept/OK the JavaScript dialog, false to dismiss/Cancel"`
 	PromptText string `json:"promptText,omitempty" jsonschema:"Input text for a prompt() dialog"`
 }
 
 type browserCloseInput struct {
-	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; omit for the active tab"`
+	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID to close; pass the returned id in parallel work"`
 }
 
 type browserDownloadInput struct {
 	URL        string `json:"url" jsonschema:"http:// or https:// URL of the asset or file to download"`
-	TabID      string `json:"tab_id,omitempty" jsonschema:"Optional browser tab ID whose session cookies and Referer should be used; omit for the active tab"`
+	TabID      string `json:"tab_id,omitempty" jsonschema:"Optional browser tab ID whose session cookies and Referer should be used; pass the returned id in parallel work"`
 	TabIDCamel string `json:"tabId,omitempty" jsonschema:"Alias for tab_id"`
 	Filename   string `json:"filename,omitempty" jsonschema:"Optional desired filename (sanitized and saved inside the open vault's assets/ folder)"`
 }
@@ -173,13 +221,32 @@ type browserAddAnnotationResult struct {
 	Annotation trail.Annotation `json:"annotation"`
 }
 
-func resolveBrowserTabID(mgr *browser.Manager, tabID string) (string, error) {
+func resolveBrowserTabID(ctx context.Context, mgr *browser.Manager, tabID string) (string, error) {
 	trimmed := strings.TrimSpace(tabID)
-	if trimmed != "" {
-		return trimmed, nil
+	if trimmed == "" {
+		if t := childTarget(ctx); t != nil {
+			t.mu.Lock()
+			trimmed = t.tab
+			t.mu.Unlock()
+			if trimmed == "" {
+				return "", browser.NewError(model.ErrValidation, "pass tabId or open a research tab first")
+			}
+		}
 	}
-	if active := mgr.ActiveTabID(); active != "" {
-		return active, nil
+	if trimmed == "" {
+		trimmed = mgr.ActiveTabID()
+	}
+	if trimmed != "" {
+		if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
+			tab, err := mgr.GetTab(trimmed)
+			if err != nil {
+				return "", err
+			}
+			if tab.ProjectID != run.ProjectID {
+				return "", browser.NewError(model.ErrValidation, "browser tab belongs to another project")
+			}
+		}
+		return trimmed, nil
 	}
 	return "", browser.NewError(model.ErrValidation, "tabId is required (no active browser tab)")
 }
@@ -201,10 +268,30 @@ func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Mana
 	if w == nil {
 		return app.BrowserFileDocument{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
 	}
-	if trimmed := strings.TrimSpace(docID); trimmed != "" {
-		return w.GetBrowserFile(ctx, trimmed)
+	if err := mgr.EnsureAIAccess(); err != nil {
+		return app.BrowserFileDocument{}, err
 	}
-	files, err := w.ListBrowserFiles(ctx, "")
+	opened, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		return app.BrowserFileDocument{}, err
+	}
+	project := opened.Workspace.ID
+	if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" && run.ProjectID != project {
+		return app.BrowserFileDocument{}, browser.NewError(model.ErrValidation, "open the matching project before browsing")
+	}
+	if t := childTarget(ctx); t != nil && docID == "" {
+		t.mu.Lock()
+		docID = t.document
+		t.mu.Unlock()
+	}
+	if trimmed := strings.TrimSpace(docID); trimmed != "" {
+		doc, err := w.GetBrowserFile(ctx, trimmed)
+		if err == nil && doc.ProjectID != project {
+			return app.BrowserFileDocument{}, browser.NewError(model.ErrValidation, "browser file belongs to another project")
+		}
+		return doc, err
+	}
+	files, err := w.ListBrowserFiles(ctx, project)
 	if err != nil {
 		return app.BrowserFileDocument{}, err
 	}
@@ -232,7 +319,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	mgr := cat.browser
 	w := cat.workspace
 
-	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess and tabs. If not installed, use permitted built-in web search immediately if available, without an install prompt. Empty tabs are normal.", func(_ context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
+	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess, files and tabs. Each Browser file supports multiple tabs and saves its own Trail. If not installed, use permitted built-in web search immediately if available, without an install prompt. Empty tabs are normal.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
 		settings := mgr.GetSettings()
 		allowAI := settings.AllowAIAccess
 		if !allowAI {
@@ -245,16 +332,43 @@ func registerBrowserTools(cat *toolCatalog) {
 				BlockedCount:   0,
 			}, nil
 		}
-		rawTabs := mgr.ListTabs()
-		tabs := make([]browser.TabState, len(rawTabs))
-		for i, t := range rawTabs {
-			tabs[i] = redactTabState(t)
+		run, _ := ai.GrantOptionsFromContext(ctx)
+		project := run.ProjectID
+		var files []browserFileInfo
+		if w != nil {
+			opened, err := w.GetOpenFolder(ctx)
+			if err != nil {
+				return browserStatusResult{}, err
+			}
+			if project != "" && project != opened.Workspace.ID {
+				return browserStatusResult{}, browser.NewError(model.ErrValidation, "open the matching project before browsing")
+			}
+			project = opened.Workspace.ID
+			saved, err := w.ListBrowserFiles(ctx, project)
+			if err != nil {
+				return browserStatusResult{}, err
+			}
+			for _, file := range saved {
+				files = append(files, browserFileInfo{ID: file.ID, Title: file.Title})
+			}
 		}
-		activeID := mgr.ActiveTabID()
+		rawTabs, selected, _ := mgr.TabSnapshot()
+		tabs := make([]browser.TabState, 0, len(rawTabs))
+		activeID := ""
+		for _, t := range rawTabs {
+			if t.ProjectID != project {
+				continue
+			}
+			if t.ID == selected {
+				activeID = t.ID
+			}
+			tabs = append(tabs, redactTabState(t))
+		}
 		adStatus := mgr.GetAdBlockStatus(activeID)
 		return browserStatusResult{
 			Engine:         mgr.EngineStatus(),
 			Tabs:           tabs,
+			Files:          files,
 			ActiveTabID:    activeID,
 			AllowAIAccess:  true,
 			AdBlockEnabled: adStatus.Enabled,
@@ -263,7 +377,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_snapshot", "Capture a structured accessibility tree with generation-scoped aria-refs and bounded visible text from a browser tab. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSnapshotInput) (browserSnapshotOutput, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browserSnapshotOutput{}, err
 		}
@@ -296,16 +410,40 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_open", "Open and show each source or search engine URL in Edzet Browser (http://, https://, or about:blank). Omit background for normal research, including multiple sources. Automatically reuse the selected or latest browser file in the open project or create one for saved Trails. Pass the returned id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
-		return mgr.OpenTab(ctx, browser.OpenTabOptions{
-			URL:        in.URL,
-			Background: in.Background,
-			FromAgent:  true,
-		})
+	tool(cat, category, "browser_open", "Open and show each source or search engine URL in Edzet Browser (http://, https://, or about:blank). Omit background for normal research, including multiple sources. Use documentId for multiple tabs in a Browser file or newFileTitle for a separate saved Trail per parallel agent. Sub-agents default to their own new file and reuse it. Main chats reuse the selected or latest file, creating one if needed. Reuse the returned documentId and pass id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+		title, id := strings.TrimSpace(in.NewFileTitle), strings.TrimSpace(in.DocumentID)
+		if (in.DocumentID != "" && id == "") || (in.NewFileTitle != "" && title == "") || (title != "" && id != "") {
+			return browser.TabState{}, browser.NewError(model.ErrValidation, "specify either documentId or newFileTitle, without blank values")
+		}
+		t := childTarget(ctx)
+		if t != nil {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if title == "" && id == "" {
+				id = t.document
+				if id == "" {
+					title = "Research"
+				}
+			}
+		}
+		opts := browser.OpenTabOptions{URL: in.URL, Background: in.Background, FromAgent: true, DocumentID: id}
+		if title != "" {
+			if w == nil {
+				return browser.TabState{}, browser.NewError(model.ErrUnavailable, "workspace is unavailable")
+			}
+			opts.PrepareFile = func(ctx context.Context, project string) (string, string, error) {
+				return w.NewBrowserTarget(ctx, project, title)
+			}
+		}
+		tab, err := mgr.OpenTab(ctx, opts)
+		if err == nil && t != nil {
+			t.document, t.tab = tab.DocumentID, tab.ID
+		}
+		return tab, err
 	})
 
 	tool(cat, category, "browser_navigate", "Navigate an open browser tab to an http://, https://, or about:blank URL. Rejected when AI browser access is disabled or the URL is blocked.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserNavigateInput) (browser.TabState, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browser.TabState{}, err
 		}
@@ -313,7 +451,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_act", "Perform an interactive action (click, type, hover, select, drag, press, scroll) on a browser tab using an aria-ref from edzet_browser_snapshot, CSS selector, or coordinates.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserActInput) (browser.ActionResult, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browser.ActionResult{}, err
 		}
@@ -342,7 +480,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_wait_for", "Wait for a selector, aria-ref, visible text substring, or URL pattern on a browser tab until matched or timeout expires.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserWaitForInput) (operationResult, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return operationResult{}, err
 		}
@@ -358,7 +496,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_evaluate", "Evaluate a bounded JavaScript expression in a browser tab (return value serialized as JSON, capped at 64 KB).", func(ctx context.Context, _ *sdk.CallToolRequest, in browserEvaluateInput) (browser.EvalResult, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browser.EvalResult{}, err
 		}
@@ -375,7 +513,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_resize", "Resize or apply a responsive device viewport preset on a browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserResizeInput) (browser.TabState, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browser.TabState{}, err
 		}
@@ -395,7 +533,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_set_appearance", "Emulate prefers-color-scheme (system, light, or dark) on a browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSetAppearanceInput) (browser.TabState, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return browser.TabState{}, err
 		}
@@ -409,7 +547,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_dialog", "Accept or dismiss an open JavaScript alert, confirm, or prompt dialog on a browser tab. HTTP authentication prompts remain human-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDialogInput) (operationResult, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return operationResult{}, err
 		}
@@ -418,7 +556,7 @@ func registerBrowserTools(cat *toolCatalog) {
 	})
 
 	tool(cat, category, "browser_close", "Close an open browser tab.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserCloseInput) (operationResult, error) {
-		tabID, err := resolveBrowserTabID(mgr, in.TabID)
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
 		if err != nil {
 			return operationResult{}, err
 		}
@@ -443,6 +581,18 @@ func registerBrowserTools(cat *toolCatalog) {
 		tabID := strings.TrimSpace(in.TabID)
 		if tabID == "" {
 			tabID = strings.TrimSpace(in.TabIDCamel)
+		}
+		if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
+			opened, err := w.GetOpenFolder(ctx)
+			if err != nil || opened.Workspace.ID != run.ProjectID {
+				return browser.DownloadResult{}, browser.NewError(model.ErrValidation, "open the matching project before downloading")
+			}
+			if tabID != "" || mgr.ActiveTabID() != "" {
+				tabID, err = resolveBrowserTabID(ctx, mgr, tabID)
+				if err != nil {
+					return browser.DownloadResult{}, err
+				}
+			}
 		}
 		res, err := mgr.AgentDownloadAsset(ctx, browser.DownloadRequest{
 			URL:       in.URL,
