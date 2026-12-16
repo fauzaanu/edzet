@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+- **Projects** shows file details, save status, linked chats and activity in the sidebar. Delete confirmations open near the control you used.
+- **Edzet Browser** adds floating page controls and keeps pages visible when sidebar menus fit beside them. Resizing and switching pages are smoother.
+- **Sub-agents** can research in separate project tabs. Choose a model by name and follow each task in chronological order alongside other chat activity.
+- **Desktop interactions** include faster keyboard navigation in the model picker, lighter AI highlights and improved reduced-motion support.
+
 ## 0.4.1
 
 - **Project chat** keeps its conversation and CLI session when you switch files. Schedule a follow-up in the same chat and Edzet remembers which file it concerns.
