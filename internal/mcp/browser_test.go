@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,9 +135,10 @@ func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed fu
 	WirePlugins(w, pm, sm)
 
 	mgr, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: dir,
-		Backend:    backend,
-		OnChanged:  changed,
+		ResolveFile: w.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     backend,
+		OnChanged:   changed,
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:   "darwin",
 			GOARCH: "arm64",
@@ -698,8 +700,9 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 	WirePlugins(w, pm, sm)
 
 	mgr, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: dir,
-		Backend:    newMCPStubBrowserBackend(),
+		ResolveFile: w.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     newMCPStubBrowserBackend(),
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:   "darwin",
 			GOARCH: "arm64",
@@ -871,18 +874,22 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 			pages <- ev
 		}
 	})
+	folder, err := loop.workspace.GetOpenFolder(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	expectPage := func(id string) {
 		t.Helper()
 		select {
 		case ev := <-pages:
-			if ev.AgentProjectID != "project" || ev.TabID != id {
+			if ev.AgentProjectID != folder.Workspace.ID || ev.TabID != id {
 				t.Fatalf("wrong foreground page: %+v", ev)
 			}
 		default:
 			t.Fatal("missing foreground page")
 		}
 	}
-	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual, ProjectID: "project"})
+	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual, ProjectID: folder.Workspace.ID})
 	session := func(readOnly bool) *sdk.ClientSession {
 		access, revoke := loop.Grant(ctx, readOnly, nil, nil)
 		t.Cleanup(revoke)
@@ -931,5 +938,91 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 		}
 		assertListed(writable, enabled, false)
 		assertListed(readOnly, enabled, true)
+	}
+}
+
+type fileCheckingBackend struct {
+	*mcpStubBrowserBackend
+	beforeOpen func() error
+}
+
+func (b *fileCheckingBackend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
+	if err := b.beforeOpen(); err != nil {
+		return browser.TabState{}, err
+	}
+	return b.mcpStubBrowserBackend.OpenTab(ctx, req)
+}
+
+func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
+	backend := &fileCheckingBackend{mcpStubBrowserBackend: newMCPStubBrowserBackend()}
+	loop, _, mgr := setupBrowserMCPTest(t, backend)
+	ctx := t.Context()
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+	files := func() []string {
+		paths, err := filepath.Glob(filepath.Join(folder.Path, "*.edzet"))
+		if err != nil {
+			t.Error(err)
+		}
+		return paths
+	}
+	backend.beforeOpen = func() error {
+		if len(files()) != 1 {
+			return fmt.Errorf("expected a single file before native open")
+		}
+		data, err := os.ReadFile(files()[0])
+		if err != nil {
+			return err
+		}
+		if !bytes.Contains(data, []byte("kind: browser")) {
+			return fmt.Errorf("missing browser kind")
+		}
+		return nil
+	}
+	session := overHTTP(t, loop.URL, loop.Token)
+	wrongGrant, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: "another-project"}), false, nil, nil)
+	defer revoke()
+	wrong := overHTTP(t, wrongGrant.URL, wrongGrant.Token)
+	if !call(t, wrong, "browser_open", "{}").IsError || len(files()) != 0 {
+		t.Fatal("created file for another project")
+	}
+	settings := mgr.GetSettings()
+	settings.AllowAIAccess = false
+	if _, err := mgr.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if !call(t, session, "browser_open", "{}").IsError || len(files()) != 0 {
+		t.Fatal("AI disabled but browser created")
+	}
+	settings.AllowAIAccess = true
+	if _, err := mgr.UpdateSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	var tab browser.TabState
+	if err := json.Unmarshal(successful(t, session, "browser_open", `{"url":"https://example.org","background":true}`), &tab); err != nil {
+		t.Fatal(err)
+	}
+	if tab.ProjectID != project || tab.DocumentID == "" {
+		t.Fatal("missing browser file binding")
+	}
+	manual, err := mgr.OpenTab(ctx, browser.OpenTabOptions{ProjectID: project})
+	if err != nil || manual.DocumentID != tab.DocumentID {
+		t.Fatalf("manual reuse: %v", err)
+	}
+	successful(t, session, "call_tool", viaCallTool("edzet_browser_navigate", `{"tabId":"`+tab.ID+`","url":"https://example.org/two"}`))
+	if err := os.Remove(files()[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !call(t, session, "browser_navigate", `{"tabId":"`+tab.ID+`","url":"https://example.org/three"}`).IsError {
+		t.Fatal("navigated after deletion")
+	}
+	if _, err := mgr.Navigate(ctx, manual.ID, "https://example.org/four"); err == nil {
+		t.Fatal("manual navigation after deletion")
+	}
+	if backend.tabs[tab.ID].URL != "https://example.org/two" || len(files()) != 0 {
+		t.Fatal("backend advanced or replaced deleted file")
 	}
 }

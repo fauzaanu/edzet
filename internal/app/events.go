@@ -34,14 +34,16 @@ type EventPublisher func(WorkspaceChangedEvent)
 func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
 
 type Workspace struct {
-	store          *store.Store
-	events         EventBus
-	pending        *changeSet
-	vaultMu        sync.Mutex
-	opened         string
-	activeProject  string
-	pendingFolders map[string]bool
-	files          *fileChanges
+	store             *store.Store
+	events            EventBus
+	pending           *changeSet
+	vaultMu           sync.Mutex
+	browserMu         sync.Mutex
+	browserDocumentID string
+	opened            string
+	activeProject     string
+	pendingFolders    map[string]bool
+	files             *fileChanges
 	// htmlDesign reports whether the HTML Design plugin is on. See design.go.
 	htmlDesign func() bool
 	// onVaultChange notifies listeners (such as plugins.Manager) when the active vault changes.

@@ -158,6 +158,10 @@ function createFakeBridge(initial = {}) {
     async focusAnnotation(id, annId) { calls.push(['focusAnnotation', id, annId]) },
     async setPinsVisible(id, visible) { calls.push(['setPinsVisible', id, visible]) },
     async createBrowserFile(req) { calls.push(['createBrowserFile', req]); return { id: 'b1', projectId: 'p1', folderId: null, title: req.title || 'Browser', version: 1, updatedAt: '', meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
+    async ensureBrowserDocument(projectId, id) {
+      calls.push(['ensureBrowserDocument', projectId, id])
+      return this.getBrowserFile(id || 'b1')
+    },
     async getBrowserFile(docId) { calls.push(['getBrowserFile', docId]); return { id: docId, projectId: 'p1', folderId: null, title: 'Browser', version: 1, updatedAt: '', meta: { activeNode: '', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
     async saveBrowserFile(docId, payload) { calls.push(['saveBrowserFile', docId, payload]); return { id: docId, projectId: 'p1', folderId: null, title: 'Browser', version: payload.version + 1, updatedAt: '', meta: payload.meta, nodes: payload.nodes, annotations: payload.annotations } },
     async extractBrowserNode(docId, nodeId, title = '') { calls.push(['extractBrowserNode', docId, nodeId, title]); return { id: 'b2', projectId: 'p1', folderId: null, title: title || 'Extracted', version: 1, updatedAt: '', meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' }, nodes: [], annotations: [] } },
@@ -236,9 +240,9 @@ test('handleBrowserCommand routes all bundled browser plugin commands and teardo
     true,
   )
   assert.equal(workspaceTabOpen, true)
-  await Promise.resolve()
+  await new Promise(resolve => setImmediate(resolve))
   const openTabCall = bridge.calls.find(c => c[0] === 'openTab' && c[1]?.url === 'https://edzet.com/docs')
-  assert.ok(openTabCall)
+  assert.equal(openTabCall?.[1].documentId, 'b1')
   assert.notEqual(openTabCall[1]?.profileId, 'deprecated-profile', 'deprecated profileId from command detail is ignored')
 
   // Browser Settings command opens Settings modal directly to Browser.
@@ -286,6 +290,7 @@ test('overlay z-order suppression hides native Chromium on modal/popover open an
   const bridge = createFakeBridge()
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
   await store.attachViewport({ x: 240, y: 80, width: 800, height: 600, dpr: 2 })
   assert.equal(store.viewportVisible, true)

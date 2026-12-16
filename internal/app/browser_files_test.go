@@ -279,3 +279,49 @@ func TestBrowserFilesVaultRoundTripAndOperations(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureBrowserDocumentConcurrentAndStrict(t *testing.T) {
+	w, opened, _ := spreadsheetWorkspace(t)
+	ctx := t.Context()
+	project := opened.Workspace.ID
+	const count = 16
+	done := make(chan string, count)
+	for range count {
+		go func() {
+			doc, err := w.EnsureBrowserDocument(ctx, project, "")
+			if err != nil {
+				t.Errorf("prepare browser: %v", err)
+			}
+			done <- doc.ID
+		}()
+	}
+	first := <-done
+	for i := 1; i < count; i++ {
+		if id := <-done; id != first || id == "" {
+			t.Errorf("different concurrent binding %q and %q", first, id)
+		}
+	}
+	files, err := w.ListBrowserFiles(ctx, project)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("browser files: %v %v", files, err)
+	}
+	second, err := w.CreateBrowserFile(ctx, CreateBrowserFileRequest{ProjectID: project, Title: "Research"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{second.ID, "", first, ""} {
+		doc, err := w.EnsureBrowserDocument(ctx, project, id)
+		if err != nil || (id != "" && doc.ID != id) || (id == "" && doc.ID != first) {
+			t.Fatalf("selection: %s %v", doc.ID, err)
+		}
+		if id != "" {
+			first = id
+		}
+	}
+	if _, err := w.EnsureBrowserDocument(ctx, "another", ""); err == nil {
+		t.Fatal("accepted a different project")
+	}
+	if _, err := w.EnsureBrowserDocument(ctx, project, "missing"); err == nil {
+		t.Fatal("replaced a missing binding")
+	}
+}

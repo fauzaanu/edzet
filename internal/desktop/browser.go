@@ -78,6 +78,8 @@ type BrowserAdBlockStatus struct {
 
 // BrowserTab matches BrowserTab in frontend/src/lib/api/browser.ts.
 type BrowserTab struct {
+	ProjectID      string  `json:"projectId"`
+	DocumentID     string  `json:"documentId"`
 	ID             string  `json:"id"`
 	Title          string  `json:"title"`
 	URL            string  `json:"url"`
@@ -101,9 +103,11 @@ type BrowserTab struct {
 
 // BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
 type BrowserTabList struct {
-	AgentProjectID string       `json:"agentProjectId,omitempty"`
-	Tabs           []BrowserTab `json:"tabs"`
-	ActiveTabID    *string      `json:"activeTabId"`
+	AgentDocumentID string       `json:"agentDocumentId,omitempty"`
+	AgentBackground bool         `json:"agentBackground,omitempty"`
+	AgentProjectID  string       `json:"agentProjectId,omitempty"`
+	Tabs            []BrowserTab `json:"tabs"`
+	ActiveTabID     *string      `json:"activeTabId"`
 }
 
 // BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
@@ -159,8 +163,10 @@ type BrowserFindResult struct {
 
 // BrowserOpenTabOptions matches OpenTabOptions in frontend/src/lib/api/browser.ts.
 type BrowserOpenTabOptions struct {
-	URL      string `json:"url,omitempty"`
-	Activate *bool  `json:"activate,omitempty"`
+	ProjectID  string `json:"projectId,omitempty"`
+	DocumentID string `json:"documentId,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Activate   *bool  `json:"activate,omitempty"`
 }
 
 // BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
@@ -383,6 +389,8 @@ func (s *BrowserService) OpenTab(ctx context.Context, options BrowserOpenTabOpti
 
 	background := options.Activate != nil && !*options.Activate
 	tab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{
+		ProjectID:  options.ProjectID,
+		DocumentID: options.DocumentID,
 		URL:        targetURL,
 		Background: background,
 		Bounds:     bounds,
@@ -801,6 +809,22 @@ func (s *BrowserService) CreateBrowserFile(ctx context.Context, req BrowserCreat
 	return mapBrowserFileDTO(doc), nil
 }
 
+// EnsureBrowserDocument reuses the selected browser or creates the first one.
+func (s *BrowserService) EnsureBrowserDocument(ctx context.Context, projectID, preferredDocumentID string) (BrowserFileDTO, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserFileDTO{}, err
+	}
+	w, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	doc, err := w.EnsureBrowserDocument(ctx, projectID, preferredDocumentID)
+	if err != nil {
+		return BrowserFileDTO{}, err
+	}
+	return mapBrowserFileDTO(doc), nil
+}
+
 // GetBrowserFile loads a kind: browser .edzet workspace file with its parsed
 // settings metadata, Trail tree nodes, and Annotations.
 func (s *BrowserService) GetBrowserFile(ctx context.Context, docID string) (BrowserFileDTO, error) {
@@ -954,8 +978,13 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
 	case "tab_opened", "tab_closed", "tab_activated", "agent_page":
 		list := s.buildTabList(s.manager)
-		if list.ActiveTabID != nil && *list.ActiveTabID == ev.TabID {
+		if ev.AgentBackground || (list.ActiveTabID != nil && *list.ActiveTabID == ev.TabID) {
 			list.AgentProjectID = ev.AgentProjectID
+			if tab, err := s.manager.GetTab(ev.TabID); err == nil && (ev.AgentBackground || ev.AgentProjectID != "") {
+				list.AgentDocumentID = tab.DocumentID
+				list.AgentBackground = ev.AgentBackground
+				list.AgentProjectID = tab.ProjectID
+			}
 		}
 		emit(BrowserTabsEvent, list)
 	case "tab_updated":
@@ -1042,6 +1071,8 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 	}
 	return BrowserTab{
 		ID:             t.ID,
+		ProjectID:      t.ProjectID,
+		DocumentID:     t.DocumentID,
 		Title:          t.Title,
 		URL:            t.URL,
 		FaviconURL:     t.FaviconURL,

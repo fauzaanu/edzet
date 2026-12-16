@@ -94,6 +94,8 @@ export interface BrowserAdBlockStatus {
 }
 
 export interface BrowserTab {
+  projectId?: string
+  documentId?: string
   id: string
   title: string
   url: string
@@ -117,6 +119,8 @@ export interface BrowserTab {
 
 export interface BrowserTabList {
   agentProjectId?: string
+  agentDocumentId?: string
+  agentBackground?: boolean
   tabs: BrowserTab[]
   activeTabId: string | null
 }
@@ -156,6 +160,8 @@ export interface BrowserFindResult {
 }
 
 export interface OpenTabOptions {
+  projectId?: string
+  documentId?: string
   url?: string
   activate?: boolean
 }
@@ -269,6 +275,7 @@ export interface BrowserBridge {
   cancelPinMode(tabId: string): Promise<void>
   focusAnnotation(tabId: string, annotationId: string): Promise<void>
   setPinsVisible(tabId: string, visible: boolean): Promise<void>
+  ensureBrowserDocument(projectId: string, documentId: string): Promise<BrowserFileDTO>
   createBrowserFile(req: BrowserCreateFileRequest): Promise<BrowserFileDTO>
   getBrowserFile(docId: string): Promise<BrowserFileDTO>
   saveBrowserFile(docId: string, payload: BrowserFileSavePayload): Promise<BrowserFileDTO>
@@ -536,6 +543,7 @@ export function createWailsBrowserBridge(): BrowserBridge {
     focusAnnotation: (tabId, annotationId) =>
       BrowserServiceBindings.FocusAnnotation(tabId, annotationId),
     setPinsVisible: (tabId, visible) => BrowserServiceBindings.SetPinsVisible(tabId, visible),
+    ensureBrowserDocument: (project, id) => BrowserServiceBindings.EnsureBrowserDocument(project, id).then(fromWireFileDTO),
     createBrowserFile: req =>
       BrowserServiceBindings.CreateBrowserFile({
         projectId: req.projectId,
@@ -618,6 +626,7 @@ export const browserApi: BrowserBridge = {
   cancelPinMode: tabId => activeBridge.cancelPinMode(tabId),
   focusAnnotation: (tabId, annotationId) => activeBridge.focusAnnotation(tabId, annotationId),
   setPinsVisible: (tabId, visible) => activeBridge.setPinsVisible(tabId, visible),
+  ensureBrowserDocument: (project, id) => activeBridge.ensureBrowserDocument(project, id),
   createBrowserFile: req => activeBridge.createBrowserFile(req),
   getBrowserFile: docId => activeBridge.getBrowserFile(docId),
   saveBrowserFile: (docId, payload) => activeBridge.saveBrowserFile(docId, payload),

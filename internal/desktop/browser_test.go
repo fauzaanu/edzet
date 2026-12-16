@@ -130,7 +130,7 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"ClearBrowsingData",
 		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
-		"CreateBrowserFile", "GetBrowserFile", "SaveBrowserFile", "ExtractBrowserNode",
+		"EnsureBrowserDocument", "CreateBrowserFile", "GetBrowserFile", "SaveBrowserFile", "ExtractBrowserNode",
 		"GetSettings", "UpdateSettings",
 	}
 	val := reflect.ValueOf(svc)
@@ -183,8 +183,9 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	var lastList BrowserTabList
 	var svc *BrowserService
 	mgr, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: dir,
-		Backend:    backend,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  dir,
+		Backend:     backend,
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:   "darwin",
 			GOARCH: "arm64",
@@ -393,8 +394,9 @@ func TestBrowserServiceCustomSearchPersistenceAndBlockedSchemes(t *testing.T) {
 
 	newSvc := func() (*BrowserService, *browser.Manager) {
 		mgr, err := browser.NewManager(browser.ManagerOptions{
-			AppDataDir: dir,
-			Backend:    newStubBrowserBackend(),
+			ResolveFile: testBrowserFile,
+			AppDataDir:  dir,
+			Backend:     newStubBrowserBackend(),
 			InstallerOptions: &browser.InstallerOptions{
 				GOOS:   "darwin",
 				GOARCH: "arm64",
@@ -488,8 +490,9 @@ func TestBrowserServiceVerifyCountAndUpdateAvailable(t *testing.T) {
 	}
 
 	mgr, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: dir,
-		Backend:    newStubBrowserBackend(),
+		ResolveFile: testBrowserFile,
+		AppDataDir:  dir,
+		Backend:     newStubBrowserBackend(),
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:     "linux",
 			GOARCH:   "amd64",
@@ -542,8 +545,9 @@ func TestBrowserServiceBoundsReappliedOnActivateAndVisibilityRestore(t *testing.
 	ctx := context.Background()
 	backend := newStubBrowserBackend()
 	mgr, err := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    backend,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     backend,
 		InstallerOptions: &browser.InstallerOptions{
 			GOOS:   "darwin",
 			GOARCH: "arm64",
@@ -708,6 +712,7 @@ func TestBrowserServiceWorkspaceFileMethods(t *testing.T) {
 
 func TestWindowsBrowserStatusUsesSystemRuntime(t *testing.T) {
 	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile:      testBrowserFile,
 		AppDataDir:       t.TempDir(),
 		Backend:          newStubBrowserBackend(),
 		InstallerOptions: &browser.InstallerOptions{GOOS: "windows", GOARCH: "amd64"},
@@ -724,4 +729,11 @@ func TestWindowsBrowserStatusUsesSystemRuntime(t *testing.T) {
 	if !status.Installed && !strings.Contains(status.Error, "WebView2") {
 		t.Fatalf("no repair guidance: %+v", status)
 	}
+}
+
+func testBrowserFile(_ context.Context, project, _ string) (string, string, error) {
+	if project == "" {
+		project = "proj"
+	}
+	return project, "test-browser", nil
 }

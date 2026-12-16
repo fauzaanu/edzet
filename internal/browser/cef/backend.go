@@ -100,6 +100,7 @@ type BackendOptions struct {
 }
 
 type cefTab struct {
+	checkFile         func() error
 	state             browser.TabState
 	browserID         int
 	viewHandle        uintptr
@@ -596,6 +597,7 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	rc := b.ensureRequestContextLocked(req.ProfileDir)
 	rc.TabCount++
 	b.tabs[req.TabID] = &cefTab{
+		checkFile:    req.CheckFile,
 		state:        tabState,
 		viewHandle:   childHandle,
 		bounds:       bounds,
@@ -1305,7 +1307,15 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				// and the built-in ad blocker.
 				return b.OnBeforeResourceLoad(tabID, rawURL, "subdocument") != nil
 			}
-			return b.OnBeforeBrowse(tabID, rawURL, userGesture) != nil
+			if b.OnBeforeBrowse(tabID, rawURL, userGesture) != nil {
+				return true
+			}
+			// Native links and redirects bypass Manager.Navigate. The backend
+			// registers the binding before the engine starts the first load.
+			b.mu.RLock()
+			tab := b.tabs[tabID]
+			b.mu.RUnlock()
+			return tab == nil || (tab.checkFile != nil && tab.checkFile() != nil)
 		},
 		OnBeforeResourceLoad: func(tabID, rawURL, resourceType string) bool {
 			return b.OnBeforeResourceLoad(tabID, rawURL, resourceType) != nil

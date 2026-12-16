@@ -159,10 +159,12 @@ function createFakeBridge(initial = {}) {
     emitProgress(progress) {
       for (const fn of listeners.progress) fn(progress)
     },
-    emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null, agentProjectId) {
+    emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null, agentProjectId, agentBackground = false) {
       tabs = [...nextTabs]
       activeTabId = nextActiveId
-      for (const fn of listeners.tabs) fn({ tabs, activeTabId, agentProjectId })
+      const agentDocumentId = agentProjectId && files.keys().next().value
+      if (agentDocumentId) tabs = tabs.map(tab => ({ projectId: agentProjectId, documentId: agentDocumentId, ...tab }))
+      for (const fn of listeners.tabs) fn({ tabs, activeTabId, agentProjectId, agentDocumentId, agentBackground })
     },
     emitTabUpdate(tab) {
       tabs = tabs.some(t => t.id === tab.id) ? tabs.map(t => (t.id === tab.id ? tab : t)) : [...tabs, tab]
@@ -329,6 +331,11 @@ function createFakeBridge(initial = {}) {
       })
       files.set(id, structuredClone(created))
       return structuredClone(created)
+    },
+    async ensureBrowserDocument(projectId, docId) {
+      calls.push(['ensureBrowserDocument', projectId, docId])
+      if (docId) return bridge.getBrowserFile(docId)
+      return structuredClone(files.values().next().value) ?? bridge.createBrowserFile({ projectId })
     },
     async getBrowserFile(docId) {
       calls.push(['getBrowserFile', docId])
@@ -591,8 +598,9 @@ test('foreground agent pages reveal the browser from a document without restorin
   assert.equal(mode, 'document')
   bridge.emitTabs([page], page.id, 'proj-1')
   assert.equal(mode, 'browser', 'even an already active native tab needs to reveal the workspace')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.activeFile.id, 'saved')
   assert.ok(!render(BrowserWorkspace, { props: { store } }).body.includes('data-browser-empty'))
-  await store.openBrowserFile('saved', { followAgent: true })
   assert.equal(store.activeTrailNode?.url, page.url)
   assert.ok(!bridge.calls.some(([name]) => name === 'navigate' || name === 'openTab'))
   mode = 'document'
@@ -814,6 +822,7 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
   const detach = store.attachViewport({ x: 240, y: 80, width: 900, height: 640, dpr: 2 })
   await Promise.resolve()
@@ -887,6 +896,7 @@ test('visibility drain queue serializes rapid hide/show transitions, captures ba
 
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
 
   const visResolvers = []
@@ -1035,6 +1045,7 @@ test('attachViewport mount tokens prevent unmount race when switching workspace 
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
   bridge.calls.length = 0
 
@@ -1337,6 +1348,7 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
   bridge.calls.length = 0
 
@@ -1661,6 +1673,7 @@ test('syncBounds serializes in-flight calls, coalesces intermediate drag widths,
 
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('side-pane')
   const detach = store.attachViewport()
   await Promise.resolve()
@@ -1713,6 +1726,7 @@ test('BrowserViewport SSR renders centered device frame for emulated presets and
   })
   const responsiveStore = new BrowserStore(responsiveBridge)
   await responsiveStore.hydrate()
+  await responsiveStore.ensureFile()
   const responsiveHtml = render(BrowserSidePane, { props: { store: responsiveStore } }).body
   assert.ok(responsiveHtml.includes('data-viewport-preset="responsive"'))
   assert.ok(!responsiveHtml.includes('emulation-bar'))
@@ -1724,6 +1738,7 @@ test('BrowserViewport SSR renders centered device frame for emulated presets and
   })
   const mobileStore = new BrowserStore(mobileBridge)
   await mobileStore.hydrate()
+  mobileStore.activeFile = makeBrowserFile('mobile', { meta: { viewport: 'mobile' } })
   const mobileHtml = render(BrowserSidePane, { props: { store: mobileStore } }).body
   assert.ok(mobileHtml.includes('data-viewport-preset="mobile"'))
   assert.ok(mobileHtml.includes('emulation-bar'))
@@ -1884,6 +1899,7 @@ test('a pending preview cannot delay hiding Chromium or expose it between a menu
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('workspace')
   const detach = store.attachViewport()
   await Promise.resolve()
@@ -1912,6 +1928,7 @@ test('menu cleanup reading the previous Svelte snapshot does not release the new
   })
   const store = new BrowserStore(bridge)
   await store.hydrate()
+  await store.ensureFile()
   store.setSurfaceMode('side-pane')
   const detach = store.attachViewport()
   await Promise.resolve()
@@ -1976,34 +1993,51 @@ test('same-tab agent navigation preserves a loading restored page, including rev
   stop()
 })
 
-test('reused tab keeps navigable Pages before a browser file is attached, without writing a file', async () => {
-  const first = makeTab('tool', { url: 'https://edzet.com/one', title: 'One' })
+test('background agent visits bind to disk and replay redirects during load without taking focus', async () => {
+  const first = makeTab('tool', { url: 'https://edzet.com/one', title: 'One', projectId: 'proj-1', documentId: 'research' })
   const second = { ...first, url: 'https://edzet.com/two', title: 'Two' }
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true },
     files: [makeBrowserFile('research')],
   })
-  const store = new BrowserStore(bridge)
+  let refreshed = 0
+  const store = new BrowserStore(bridge, {
+    onAgentPage() { assert.fail('background page stole focus') },
+    onFilesChanged() { refreshed++ },
+  })
   const stop = store.start()
   await store.hydrate()
-  bridge.emitTabs([first], first.id, 'proj-1')
+  bridge.emitTabs([first], first.id, 'proj-1', true)
   bridge.emitTabUpdate(second)
   bridge.emitTabUpdate(second)
-  assert.deepEqual(store.flatTrailItems.map(i => i.node.url), [first.url, second.url])
+  assert.equal(store.trailDocument, null)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(refreshed, 1)
+  assert.equal(store.activeFile.id, 'research')
   assert.match(render(BrowserSidebar, { props: { store } }).body, /Search pages/)
-  await store.switchTrailNode(store.flatTrailItems[0].node.id)
-  assert.equal(store.activeTab.url, first.url)
-  await store.switchTrailNode(store.flatTrailItems[1].node.id)
-  assert.equal(store.activeTab.url, second.url)
-  store.setSurfaceMode('hidden')
-  bridge.emitTabs([second], second.id, 'proj-1')
-  assert.equal(store.flatTrailItems.length, 2)
-  assert.equal(store.activeFile, null)
-  assert.ok(!bridge.calls.some(([name]) => name === 'saveBrowserFile' || name === 'createBrowserFile'))
-  await store.openBrowserFile('research', { followAgent: true })
   await store.flushActiveFileSave()
   assert.deepEqual(bridge.files.get('research').nodes.map(n => n.url), ['https://edzet.com', first.url, second.url])
   stop()
+})
+
+test('concurrent dock navigation prepares one project file and fails closed on disk error', async () => {
+  const bridge = createFakeBridge({ status: { state: 'installed', installed: true } })
+  const store = new BrowserStore(bridge, { currentProject: () => 'proj-1' })
+  await store.hydrate()
+  store.openSidePane()
+  await Promise.all([store.navigate('https://example.org'), store.openTab({ url: 'https://example.com' })])
+  assert.equal(bridge.files.size, 1)
+  const opens = bridge.calls.filter(([name]) => name === 'openTab')
+  assert.equal(opens.length, 2)
+  assert.ok(opens.every(([, opts]) => opts.documentId === store.activeFile.id && opts.projectId === 'proj-1'))
+  await store.flushActiveFileSave()
+  store.clearActiveFile()
+  bridge.calls.length = 0
+  bridge.ensureBrowserDocument = async () => { throw new Error('disk unavailable') }
+  await store.navigate('https://example.org/later')
+  assert.equal(store.viewportVisible, false)
+  assert.match(store.error, /disk unavailable/)
+  assert.ok(!bridge.calls.some(([name]) => name === 'openTab' || name === 'navigate'))
 })
 
 test('Windows WebView2 can be rechecked without a CEF download or uninstall', async () => {
@@ -2022,4 +2056,23 @@ test('Windows WebView2 can be rechecked without a CEF download or uninstall', as
   const html = render(BrowserSettings, { props: { store } }).body
   assert.match(html, /152\.0\.1\.2/)
   assert.doesNotMatch(html, /Verify Integrity|Uninstall Engine|Update Engine|SHA-256/)
+})
+
+test('a project switch during file preparation cancels navigation and rejects stale agent events', async () => {
+  const bridge = createFakeBridge({ status: { state: 'installed', installed: true } })
+  let project = 'proj-1'
+  const store = new BrowserStore(bridge, {
+    currentProject: () => project,
+    onAgentPage() { assert.fail('revealed an unrelated project') },
+  })
+  const stop = store.start()
+  await store.hydrate()
+  const opening = store.openTab({ url: 'https://example.org' })
+  project = 'proj-2'
+  await opening
+  bridge.emitTabs([makeTab('old')], 'old', 'proj-1')
+  assert.equal(store.activeFile, null)
+  assert.equal(store.viewportVisible, false)
+  assert.ok(!bridge.calls.some(([name]) => name === 'openTab'))
+  stop()
 })

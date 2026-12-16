@@ -228,9 +228,10 @@ func TestDownloadAssetStreamingCookiesSniffingCollisionsAndRedirects(t *testing.
 		events []ChangedEvent
 	)
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: dir,
-		Backend:    be,
-		CDP:        cdp,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  dir,
+		Backend:     be,
+		CDP:         cdp,
 		OnChanged: func(ev ChangedEvent) {
 			evMu.Lock()
 			events = append(events, ev)
@@ -458,8 +459,9 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 	)
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
 		DownloadDirProvider: func() string {
 			return currentAssets
 		},

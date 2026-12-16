@@ -73,6 +73,13 @@ export function CreateBrowserFile(req: $models.BrowserCreateFileRequest): $Cance
 }
 
 /**
+ * EnsureBrowserDocument reuses the selected browser or creates the first one.
+ */
+export function EnsureBrowserDocument(projectID: string, preferredDocumentID: string): $CancellablePromise<$models.BrowserFileDTO> {
+    return $Call.ByID(3073130842, projectID, preferredDocumentID);
+}
+
+/**
  * ExtractBrowserNode extracts a single Trail node and its annotations into a
  * standalone kind: browser .edzet file in the same folder.
  */

@@ -65,6 +65,8 @@ type BackendConfig struct {
 
 // OpenTabRequest carries parameters needed by a Backend to create a browser tab.
 type OpenTabRequest struct {
+	// CheckFile revalidates the binding on native page links and redirects.
+	CheckFile  func() error
 	TabID      string
 	ProfileDir string
 	URL        string

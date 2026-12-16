@@ -172,7 +172,6 @@
   const browserSidePaneView = lazy(() => import('./lib/browser/BrowserSidePane.svelte'))
   const hostWorkspaceTabs: Record<string, Lazy<Component<{
     onswitchtosidepane?: () => void
-    oncreatefile?: (initialUrl?: string) => void | Promise<void>
   }>>> = {
     [BROWSER_TAB_KEY]: browserWorkspaceView,
     [BROWSER_TAB_MODE]: browserWorkspaceView,
@@ -212,7 +211,7 @@
     }
   }
 
-  async function createBrowserFileInVault(folderId: string | null = null, initialUrl?: string) {
+  async function createBrowserFileInVault(folderId: string | null = null) {
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
     studioView = null
@@ -226,7 +225,6 @@
       projectId,
       folderId,
       title,
-      ...(initialUrl ? { initialUrl } : {}),
     })
     if (created) {
       triedBrowserOpen = ''
@@ -267,6 +265,7 @@
         browserWasEnabled = true
         browserStore.setHostHooks({
           onOpenWorkspaceTab: openBrowserWorkspaceTab,
+          currentProject: () => studio.switching ? '' : studio.projectId ?? '',
           onAgentPage: projectId => {
             if (!browserFeature.enabled || studio.switching || projectId !== studio.projectId) return false
             // A plugin mode leaves the original editor draft and chat target intact.
@@ -274,7 +273,7 @@
             return true
           },
           onOpenSettings: openBrowserSettings,
-          onFilesChanged: () => { void studio.refresh() },
+          onFilesChanged: () => studio.refresh(),
         })
         browserStore.start()
       } else if (browserWasEnabled) {
@@ -478,6 +477,7 @@
   $effect(() => {
     const enabled = browserFeature.enabled
     const inBrowserMode = browserFeature.workspaceTabOpen
+    const docked = browserStore.sidePaneOpen && browserStore.installed
     const projectId = studio.projectId
     const docs = studio.documents
     const loading = studio.loading
@@ -496,20 +496,26 @@
         const listed = docs.find(item => item.id === active.id)
         if (!listed) {
           browserStore.clearActiveFile()
+          triedBrowserOpen = ''
         } else if (listed.title && listed.title !== active.title) {
           browserStore.syncActiveFileTitle(listed.title)
         }
       }
-      if (inBrowserMode && !loading && projectId && !browserStore.activeFile && !browserStore.fileLoading) {
+      if ((inBrowserMode || docked) && !loading && projectId && !browserStore.activeFile && !browserStore.fileLoading) {
+        if (agentProjectId === projectId && !docked) return
         const targetId = pickForMode(
           docs.filter(item => item.projectId === projectId),
           BROWSER_WORKSPACE_MODE,
           path ? lastOpened(path, BROWSER_WORKSPACE_MODE) : null,
         )
         const attempt = path + '|' + targetId
+        if (!targetId && docked && attempt !== triedBrowserOpen) {
+          triedBrowserOpen = attempt
+          void browserStore.ensureFile()
+        }
         if (targetId && attempt !== triedBrowserOpen) {
           triedBrowserOpen = attempt
-          void browserStore.openBrowserFile(targetId, { followAgent: agentProjectId === projectId }).then(loaded => {
+          void browserStore.openBrowserFile(targetId).then(loaded => {
             if (loaded && path) {
               triedBrowserOpen = ''
               rememberOpened(path, BROWSER_WORKSPACE_MODE, loaded.id)
@@ -1068,7 +1074,7 @@
                 {#if pluginTab && !hostWorkspaceTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
                 {#if hostWorkspaceTab && !studioView}
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
-                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} oncreatefile={url => void createBrowserFileInVault(null, url)} /></div>{/if}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} /></div>{/if}
                 {/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>

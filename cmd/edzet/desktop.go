@@ -306,9 +306,10 @@ func runDesktop() error {
 	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
 	browserSyncDone := make(chan struct{})
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
-		AppDataDir: dir,
-		Backend:    cefBackend,
-		CDP:        cefBackend.CDPProvider(),
+		ResolveFile: domain.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     cefBackend,
+		CDP:         cefBackend.CDPProvider(),
 		ParentWindowHandleProvider: func() uintptr {
 			if window == nil {
 				return 0

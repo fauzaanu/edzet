@@ -151,6 +151,13 @@
 
     {#if !store.installed}
       <BrowserSetup {store} compact />
+    {:else if !store.activeFile}
+      <div class="file-status">
+        <p role="status">{store.error || 'Opening browser file…'}</p>
+        {#if store.error}
+          <button type="button" class="ghost sm" onclick={() => void store.ensureFile()}>Try again</button>
+        {/if}
+      </div>
     {:else}
       <BrowserToolbar
         bind:this={toolbar}
@@ -219,6 +226,14 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .file-status {
+    margin: auto;
+    padding: 16px;
+    text-align: center;
+    font-size: var(--fs-13);
+    overflow-wrap: anywhere;
   }
 
   .pane-header {

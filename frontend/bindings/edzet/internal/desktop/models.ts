@@ -119,6 +119,8 @@ export interface BrowserFindResult {
  * BrowserOpenTabOptions matches OpenTabOptions in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserOpenTabOptions {
+    "projectId"?: string;
+    "documentId"?: string;
     "url"?: string;
     "activate"?: boolean | null;
 }
@@ -157,6 +159,8 @@ export interface BrowserSettingsPatch {
  * BrowserTab matches BrowserTab in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserTab {
+    "projectId": string;
+    "documentId": string;
     "id": string;
     "title": string;
     "url": string;
@@ -182,6 +186,8 @@ export interface BrowserTab {
  * BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserTabList {
+    "agentDocumentId"?: string;
+    "agentBackground"?: boolean;
     "agentProjectId"?: string;
     "tabs": BrowserTab[] | null;
     "activeTabId": string | null;

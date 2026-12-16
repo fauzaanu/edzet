@@ -24,6 +24,7 @@ const (
 
 // ManagerOptions configures a browser Manager.
 type ManagerOptions struct {
+	ResolveFile                func(context.Context, string, string) (string, string, error)
 	AppDataDir                 string
 	Installer                  *Installer
 	InstallerOptions           *InstallerOptions
@@ -44,11 +45,12 @@ type ManagerOptions struct {
 
 // OpenTabOptions configures opening a new tab through Manager.
 type OpenTabOptions struct {
-	URL         string
-	Background  bool
-	Bounds      *ViewportRect
-	ParentTabID string
-	FromAgent   bool
+	ProjectID, DocumentID string
+	URL                   string
+	Background            bool
+	Bounds                *ViewportRect
+	ParentTabID           string
+	FromAgent             bool
 }
 
 // Manager orchestrates Edzet's Browser domain: runtime installation, persistent
@@ -56,6 +58,7 @@ type OpenTabOptions struct {
 // confinement, ref-epoch tracking, tab lifecycle, plugin enable/disable
 // teardown, and optional CDP automation delegation.
 type Manager struct {
+	resolveFile                func(context.Context, string, string) (string, string, error)
 	installer                  *Installer
 	profiles                   *ProfileStore
 	policy                     *URLPolicy
@@ -128,6 +131,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	}
 
 	m := &Manager{
+		resolveFile:                opts.ResolveFile,
 		profiles:                   profiles,
 		policy:                     policy,
 		adblock:                    adblockEngine,
@@ -495,6 +499,40 @@ func (m *Manager) ActiveTabID() string {
 	return m.activeTabID
 }
 
+// A reused tab must still belong to the caller's open project and its
+// original file. Never repair stale bindings by creating another document.
+func (m *Manager) resolveBinding(ctx context.Context, project, document string) (string, string, error) {
+	if m.resolveFile == nil {
+		return "", "", NewError(model.ErrUnavailable, "browser workspace is unavailable")
+	}
+	if caller := agentProjectID(ctx); caller != "" {
+		if project != "" && project != caller {
+			return "", "", NewError(model.ErrValidation, "browser tab belongs to another project")
+		}
+		project = caller
+	}
+	pid, id, err := m.resolveFile(ctx, project, document)
+	if err != nil {
+		return "", "", err
+	}
+	if pid == "" || id == "" || (project != "" && pid != project) || (document != "" && id != document) {
+		return "", "", NewError(model.ErrValidation, "invalid browser file binding")
+	}
+	return pid, id, nil
+}
+
+func (m *Manager) checkTabFile(ctx context.Context, tabID string) error {
+	tab, err := m.GetTab(tabID)
+	if err != nil {
+		return err
+	}
+	if tab.DocumentID == "" || tab.ProjectID == "" {
+		return NewError(model.ErrValidation, "browser tab has no file")
+	}
+	_, _, err = m.resolveBinding(ctx, tab.ProjectID, tab.DocumentID)
+	return err
+}
+
 // OpenTab opens a new browser tab. When opts.FromAgent is true, global AI
 // browser access is enforced automatically.
 func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, error) {
@@ -523,6 +561,17 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 	}
 
+	if opts.ParentTabID != "" {
+		parent, err := m.GetTab(opts.ParentTabID)
+		if err != nil {
+			return TabState{}, err
+		}
+		opts.ProjectID, opts.DocumentID = parent.ProjectID, parent.DocumentID
+	}
+	project, document, err := m.resolveBinding(ctx, opts.ProjectID, opts.DocumentID)
+	if err != nil {
+		return TabState{}, err
+	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
 		return TabState{}, err
 	}
@@ -537,6 +586,10 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	// Register the tab before showing it so a dialog opening during native
 	// creation can suppress it even before the backend returns.
 	req := OpenTabRequest{
+		CheckFile: func() error {
+			_, _, err := m.resolveBinding(context.Background(), project, document)
+			return err
+		},
 		TabID:      tabID,
 		ProfileDir: sessionDir,
 		URL:        targetURL,
@@ -561,6 +614,8 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	}
 
 	tab := &TabState{
+		ProjectID:    project,
+		DocumentID:   document,
 		ID:           tabID,
 		URL:          firstNonEmpty(backendState.URL, targetURL),
 		Title:        backendState.Title,
@@ -631,13 +686,14 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 
 	var projectID string
 	if opts.FromAgent && !opts.Background {
-		projectID = agentProjectID(ctx)
+		projectID = project
 	}
 	m.emitChanged(ChangedEvent{
-		AgentProjectID: projectID,
-		Operation:      "tab_opened",
-		TabID:          tabID,
-		Epoch:          result.Epoch,
+		AgentProjectID:  projectID,
+		AgentBackground: opts.FromAgent && opts.Background,
+		Operation:       "tab_opened",
+		TabID:           tabID,
+		Epoch:           result.Epoch,
 	})
 	return result, nil
 }
@@ -706,6 +762,9 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 		return TabState{}, err
 	}
 
+	if err := m.checkTabFile(ctx, tabID); err != nil {
+		return TabState{}, err
+	}
 	m.mu.Lock()
 	tab, ok := m.tabs[tabID]
 	if !ok {
@@ -762,7 +821,7 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return TabState{}, err
 	}
 	validated, err := m.policy.ValidateNavigationURL(rawURL)
@@ -806,7 +865,7 @@ func (m *Manager) Reload(ctx context.Context, tabID string, ignoreCache bool) er
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -845,7 +904,7 @@ func (m *Manager) GoBack(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -864,7 +923,7 @@ func (m *Manager) GoForward(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1032,6 +1091,12 @@ func (m *Manager) syncTabVisibility(ctx context.Context, id string) error {
 	if tab == nil {
 		return nil
 	}
+	if visible {
+		if err := m.checkTabFile(ctx, id); err != nil {
+			_ = m.backend.SetVisible(ctx, id, false)
+			return err
+		}
+	}
 	return m.backend.SetVisible(ctx, id, visible)
 }
 
@@ -1079,7 +1144,17 @@ func (m *Manager) SelectAgentTab(ctx context.Context, tabID string) error {
 	if err := m.EnsureAIAccess(); err != nil {
 		return err
 	}
+	if agentProjectID(ctx) == "" {
+		tab, err := m.GetTab(tabID)
+		if err != nil {
+			return err
+		}
+		ctx = WithAgentProject(ctx, tab.ProjectID)
+	}
 	if tabID != "" && m.ActiveTabID() == tabID {
+		if err := m.checkTabFile(ctx, tabID); err != nil {
+			return err
+		}
 		// The native tab can still be selected while the user is editing a document.
 		if id := agentProjectID(ctx); id != "" {
 			m.emitChanged(ChangedEvent{Operation: "agent_page", TabID: tabID, AgentProjectID: id})

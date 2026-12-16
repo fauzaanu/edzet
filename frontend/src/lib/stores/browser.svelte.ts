@@ -34,7 +34,6 @@ import {
   appendBranchNode,
   buildTrailTree,
   convertAnnotationToPageNote,
-  createEmptyBrowserDocument,
   deleteAnnotation as deleteTrailAnnotation,
   displayDomain,
   findTrailNode,
@@ -198,10 +197,11 @@ interface TabNavMeta {
 }
 
 export interface BrowserHostHooks {
+  currentProject?: () => string
   onAgentPage?: (projectId: string) => boolean
   onOpenWorkspaceTab?: () => void
   onOpenSettings?: () => void
-  onFilesChanged?: () => void
+  onFilesChanged?: () => void | Promise<unknown>
 }
 
 export class BrowserStore {
@@ -250,8 +250,8 @@ export class BrowserStore {
 
   activeFile = $state.raw<BrowserFileDTO | null>(null)
   agentProjectId = $state('')
-  private sessionProjectId = ''
-  private sessionTrail = $state.raw<BrowserTrailDocument | null>(null)
+  private preparing: Promise<BrowserFileDTO | null> | null = null
+  private pendingEvents: Array<() => void> | null = null
   fileLoading = $state(false)
   fileSaving = $state(false)
 
@@ -312,14 +312,19 @@ export class BrowserStore {
     if (!this.tabs.length) return null
     if (this.activeTabId) {
       const found = this.tabs.find(tab => tab.id === this.activeTabId)
-      if (found) return found
+      if (found) return this.belongsToFile(found) ? found : null
     }
-    return this.tabs[0] ?? null
+    return this.tabs.find(tab => this.belongsToFile(tab)) ?? null
+  }
+
+  private belongsToFile(tab: BrowserTab): boolean {
+    return (!tab.documentId || tab.documentId === this.activeFile?.id) &&
+      (!tab.projectId || tab.projectId === this.activeFile?.projectId)
   }
 
   get trailDocument(): BrowserTrailDocument | null {
     const file = this.activeFile
-    if (!file) return this.agentProjectId ? this.sessionTrail : null
+    if (!file) return null
     return {
       meta: file.meta,
       nodes: file.nodes,
@@ -577,10 +582,15 @@ export class BrowserStore {
   }
 
   get viewportVisible(): boolean {
-    if (!this.installed || !this.viewportMounted || this.overlaySuppressed) return false
+    if (!this.activeFile || !this.activeTab || !this.installed || !this.viewportMounted || this.overlaySuppressed) return false
     if (this.surfaceMode === 'hidden') return false
     if (this.activeTab?.crashed) return false
     return true
+  }
+
+  private receiveEvent(event: () => void): void {
+    if (this.pendingEvents) this.pendingEvents.push(event)
+    else event()
   }
 
   start(): Unsubscribe {
@@ -589,25 +599,32 @@ export class BrowserStore {
     this.listeners = [
       this.api.onStatusChange(status => this.applyStatus(status)),
       this.api.onProgress(progress => this.applyProgress(progress)),
-      this.api.onTabsChange(list => {
+      this.api.onTabsChange(list => this.receiveEvent(() => {
         const project = list.agentProjectId
-        if (project && list.activeTabId && list.tabs.some(tab => tab.id === list.activeTabId)) {
-          if (this.hostHooks.onAgentPage?.(project) === false) return
-          // A tool can take the foreground before the project file loads, or
-          // in a project with no browser file. Keep these visits in memory.
-          if (!this.activeFile && (!this.sessionTrail || this.sessionProjectId !== project)) {
-            this.sessionProjectId = project
-            this.sessionTrail = createEmptyBrowserDocument()
-            this.collapsedTrailNodeIds = new Set()
-            this.tabToNode.clear()
-            this.programmaticNav = null
-            this.ignoredPreexistingTabs = new Set(list.tabs.map(tab => tab.id))
+        if (project) {
+          if (this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) return
+          const id = list.agentDocumentId
+          if (!id || !list.tabs.some(t => t.documentId === id && t.projectId === project)) return
+          if (!list.agentBackground) {
+            if (this.hostHooks.onAgentPage?.(project) === false) return
+            this.agentProjectId = project
           }
-          this.agentProjectId = project
+          if (this.activeFile?.id !== id || this.activeFile.projectId !== project) {
+            // Keep native events in order during the disk read, including
+            // redirects on the same tab. Only replay against the bound file.
+            this.pendingEvents = []
+            void this.openBrowserFile(id, { followAgent: true, project }).then(file => {
+              const events = this.pendingEvents ?? []
+              this.pendingEvents = null
+              if (file && file.id === this.activeFile?.id) this.applyTabs(list.tabs, list.activeTabId)
+              for (const event of events) this.receiveEvent(event)
+            })
+            return
+          }
         }
         this.applyTabs(list.tabs, list.activeTabId)
-      }),
-      this.api.onTabUpdate(tab => this.upsertTab(tab)),
+      })),
+      this.api.onTabUpdate(tab => this.receiveEvent(() => this.upsertTab(tab))),
       this.api.onFindResult(result => this.applyFindResult(result)),
       this.api.onSettingsChange(settings => {
         this.settings = { ...DEFAULT_BROWSER_SETTINGS, ...settings }
@@ -622,6 +639,10 @@ export class BrowserStore {
 
   stop(): void {
     this.started = false
+    this.activeFileLoadSeq++
+    this.fileLoading = false
+    this.pendingEvents = null
+    void this.flushActiveFileSave()
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer)
       this.saveTimer = null
@@ -815,6 +836,7 @@ export class BrowserStore {
   }
 
   private reconcileTrailWithTab(tab: BrowserTab): void {
+    if (!this.belongsToFile(tab)) return
     const fileId = this.activeFile?.id ?? ''
     const doc = this.trailDocument
     if (!doc) return
@@ -1034,13 +1056,7 @@ export class BrowserStore {
     options: { scheduleSave?: boolean; saveNow?: boolean } = {},
   ): void {
     const file = this.activeFile
-    if (!file) {
-      if (this.sessionTrail && this.agentProjectId) {
-        this.sessionTrail = nextDoc
-        this.expandAncestorsOf(nextDoc.meta.activeNode, nextDoc.nodes)
-      }
-      return
-    }
+    if (!file) return
     this.trailMutationSeq += 1
     const prevActiveId = file.meta.activeNode
     const normalized = normalizeBrowserDocument(nextDoc)
@@ -1164,12 +1180,14 @@ export class BrowserStore {
   }
 
   clearActiveFile(): void {
+    this.agentProjectId = ''
+    this.activeFileLoadSeq++
+    this.fileLoading = false
     if (this.saveTimer !== null) {
       clearTimeout(this.saveTimer)
       this.saveTimer = null
     }
     this.saveDirty = false
-    this.sessionTrail = null
     this.activeFile = null
     this.tabToNode.clear()
     this.ignoredPreexistingTabs.clear()
@@ -1181,9 +1199,24 @@ export class BrowserStore {
     void this.syncViewportVisibility()
   }
 
-  async openBrowserFile(docId: string, { followAgent = false } = {}): Promise<BrowserFileDTO | null> {
+  ensureFile(): Promise<BrowserFileDTO | null> {
+    if (this.activeFile) {
+      const project = this.hostHooks.currentProject?.() ?? this.activeFile.projectId
+      return Promise.resolve(project === this.activeFile.projectId ? this.activeFile : null)
+    }
+    if (!this.preparing) {
+      this.preparing = this.openBrowserFile('', { implicit: true }).finally(() => { this.preparing = null })
+    }
+    return this.preparing
+  }
+
+  async openBrowserFile(docId: string, {
+    followAgent = false,
+    implicit = false,
+    project = this.hostHooks.currentProject?.() ?? '',
+  } = {}): Promise<BrowserFileDTO | null> {
     const cleanId = docId.trim()
-    if (!cleanId) return null
+    if ((!cleanId && !implicit) || (this.hostHooks.currentProject && !project)) return null
     const seq = ++this.activeFileLoadSeq
     if (this.activeFile) {
       await this.flushActiveFileSave()
@@ -1192,7 +1225,12 @@ export class BrowserStore {
     this.fileLoading = true
     this.error = ''
     try {
-      const loaded = await this.api.getBrowserFile(cleanId)
+      const loaded = await this.api.ensureBrowserDocument(project, cleanId)
+      if (!loaded.id || !loaded.projectId || (project && loaded.projectId !== project) || (cleanId && loaded.id !== cleanId)) {
+        throw new Error('Browser file does not belong to this project')
+      }
+      if (implicit || followAgent) await this.hostHooks.onFilesChanged?.()
+      if (this.hostHooks.currentProject && this.hostHooks.currentProject() !== loaded.projectId) return null
       if (seq !== this.activeFileLoadSeq) return null
       if (
         prevSameFile &&
@@ -1215,40 +1253,10 @@ export class BrowserStore {
         nodes: this.hydrateNodeFavicons(loaded.id, normalized.nodes),
         annotations: normalized.annotations,
       }
-      // Attach every page visited while waiting for this file, not just
-      // the last URL. Never carry a session into a different project.
-      const pending = followAgent && this.sessionProjectId === dto.projectId ? this.sessionTrail : null
-      this.sessionTrail = null
       this.activeFile = dto
-      if (pending?.nodes.length) {
-        const ids = new Map<string, string>()
-        let merged = normalized
-        for (const page of pending.nodes) {
-          const parent = ids.get(page.parentId) ?? normalized.meta.activeNode
-          if (!isRecordableTrailUrl(page.url)) continue
-          const source = findTrailNode(merged, parent)
-          if (source && normalizeUrlForCompare(source.url) === normalizeUrlForCompare(page.url)) {
-            ids.set(page.id, source.id)
-            continue
-          }
-          const visit = navigateFromNode(merged, parent, page.url, page.title)
-          ids.set(page.id, visit.node.id)
-          merged = visit.doc
-        }
-        for (const [tab, node] of this.tabToNode) {
-          const id = ids.get(node)
-          if (id) this.tabToNode.set(tab, id)
-          else this.tabToNode.delete(tab)
-        }
-        const active = ids.get(pending.meta.activeNode)
-        if (merged !== normalized) {
-          this.applyTrailDocument(active ? activateTrailNode(merged, active) : merged, { scheduleSave: true })
-        }
-      } else {
-        this.tabToNode.clear()
-      }
+      this.tabToNode.clear()
       this.ignoredPreexistingTabs = new Set(
-        this.tabs.filter(t => t.id !== this.activeTab?.id).map(t => t.id),
+        this.tabs.filter(t => t.id !== this.activeTab?.id && t.documentId !== dto.id).map(t => t.id),
       )
       this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
@@ -1257,10 +1265,9 @@ export class BrowserStore {
       this.pendingFocusAnnotationId = null
 
       const activeNode = getActiveTrailNode(normalized)
-      if (this.installed) {
-        // On first reveal, attach the saved trail to the live tool tab. Restoring
-        // the last saved URL here would navigate the agent away mid-operation.
-        const targetUrl = followAgent ? '' : activeNode?.url?.trim() || ''
+      // Restoring the saved URL would navigate the agent away mid-operation.
+      if (this.installed && !followAgent) {
+        const targetUrl = activeNode?.url?.trim() || ''
         let tab = this.activeTab
         if (targetUrl) {
           if (!tab) {
@@ -1316,8 +1323,13 @@ export class BrowserStore {
       await this.flushActiveFileSave()
     }
     this.error = ''
+    const seq = ++this.activeFileLoadSeq
+    this.fileLoading = true
     try {
       const created = await this.api.createBrowserFile(req)
+      if (this.hostHooks.currentProject && this.hostHooks.currentProject() !== created.projectId) return null
+      await this.hostHooks.onFilesChanged?.()
+      if (seq !== this.activeFileLoadSeq || (this.hostHooks.currentProject && this.hostHooks.currentProject() !== created.projectId)) return null
       const normalized = normalizeBrowserDocument({
         meta: created.meta,
         nodes: created.nodes,
@@ -1329,18 +1341,16 @@ export class BrowserStore {
         nodes: this.hydrateNodeFavicons(created.id, normalized.nodes),
         annotations: normalized.annotations,
       }
-      this.sessionTrail = null
       this.activeFile = dto
       this.tabToNode.clear()
       this.ignoredPreexistingTabs = new Set(
-        this.tabs.filter(t => t.id !== this.activeTab?.id).map(t => t.id),
+        this.tabs.filter(t => t.id !== this.activeTab?.id && t.documentId !== dto.id).map(t => t.id),
       )
       this.collapsedTrailNodeIds = new Set()
       this.pinModeActive = false
       this.repinAnnotationId = null
       this.programmaticNav = null
       this.pendingFocusAnnotationId = null
-      this.hostHooks.onFilesChanged?.()
 
       const activeNode = getActiveTrailNode(normalized)
       const initialUrl = activeNode?.url?.trim() || req.initialUrl?.trim() || ''
@@ -1368,6 +1378,8 @@ export class BrowserStore {
     } catch (cause) {
       this.error = errorMessage(cause)
       return null
+    } finally {
+      if (seq === this.activeFileLoadSeq) this.fileLoading = false
     }
   }
 
@@ -1452,11 +1464,9 @@ export class BrowserStore {
 
   async addNewTrailBranch(url = ''): Promise<TrailNode | null> {
     const cleanUrl = url.trim()
+    if (!this.activeFile && !await this.ensureFile()) return null
     const doc = this.trailDocument
-    if (!doc) {
-      await this.openTab({ url: cleanUrl || 'about:blank', activate: true })
-      return null
-    }
+    if (!doc) return null
     const { doc: nextDoc, node } = addRootNode(
       doc,
       cleanUrl || 'about:blank',
@@ -1899,7 +1909,6 @@ export class BrowserStore {
       await this.syncViewportVisibility(false)
       const next = await this.api.uninstallEngine({ deleteSessionData })
       this.tabs = []
-      this.sessionTrail = null
       this.activeTabId = null
       this.tabToNode.clear()
       this.tabNavState.clear()
@@ -1937,7 +1946,6 @@ export class BrowserStore {
     this.error = ''
     try {
       await this.api.clearBrowsingData()
-      this.sessionTrail = null
       this.nodeFavicons = {}
       this.urlFavicons = {}
       await this.refreshStatus()
@@ -1961,8 +1969,10 @@ export class BrowserStore {
 
   async openTab(options: OpenTabOptions = {}): Promise<BrowserTab | null> {
     try {
+      const file = await this.ensureFile()
+      if (!file || file.id !== this.activeFile?.id) return null
       const activate = options.activate ?? true
-      const tab = await this.api.openTab({ ...options, activate })
+      const tab = await this.api.openTab({ ...options, activate, projectId: file.projectId, documentId: file.id })
       if (activate) {
         this.activeTabId = tab.id
       }
@@ -2026,7 +2036,9 @@ export class BrowserStore {
     const trimmed = input.trim()
     if (!trimmed) return
     this.programmaticNav = null
-    let targetId = tabId
+    if (!await this.ensureFile()) return
+    const targetId = tabId ?? this.activeTab?.id
+    if (targetId && !this.tabs.some(t => t.id === targetId && this.belongsToFile(t))) return
     if (!targetId) {
       const opened = await this.openTab({ url: trimmed, activate: true })
       if (!opened) return
@@ -2713,7 +2725,6 @@ export class BrowserStore {
     this.tabNavState.clear()
     this.ignoredPreexistingTabs.clear()
     this.overlayCaptureSeq += 1
-    this.sessionTrail = null
     this.activeFile = null
     this.programmaticNav = null
     this.pendingFocusAnnotationId = null

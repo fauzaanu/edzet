@@ -174,8 +174,93 @@ func (w *Workspace) GetBrowserFile(ctx context.Context, id string) (BrowserFileD
 	return toBrowserFileDocument(doc, parsed), nil
 }
 
+// EnsureBrowserDocument serializes implicit opens from the toolbar and tools.
+// An explicit id is a strict binding: never redirect a stale tab to another file.
+func (w *Workspace) EnsureBrowserDocument(ctx context.Context, projectID, documentID string) (BrowserFileDocument, error) {
+	return w.ensureBrowserDocument(ctx, projectID, documentID, true)
+}
+
+func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, documentID string, selectFile bool) (BrowserFileDocument, error) {
+	w.browserMu.Lock()
+	defer w.browserMu.Unlock()
+	opened, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		return BrowserFileDocument{}, err
+	}
+	if opened.Path == "" || (projectID != "" && projectID != opened.Workspace.ID) {
+		return BrowserFileDocument{}, invalid("open the matching project before browsing")
+	}
+	projectID = opened.Workspace.ID
+	if documentID == "" {
+		files, err := w.ListBrowserFiles(ctx, projectID)
+		if err != nil {
+			return BrowserFileDocument{}, err
+		}
+		newest := ""
+		for _, file := range files {
+			if file.ID == w.browserDocumentID {
+				documentID = file.ID
+				break
+			}
+			if documentID == "" || file.UpdatedAt > newest {
+				documentID, newest = file.ID, file.UpdatedAt
+			}
+		}
+	}
+	var doc BrowserFileDocument
+	if documentID == "" {
+		doc, err = w.createBrowserFile(ctx, CreateBrowserFileRequest{ProjectID: projectID})
+	} else {
+		doc, err = w.GetBrowserFile(ctx, documentID)
+	}
+	if err != nil {
+		return BrowserFileDocument{}, err
+	}
+	if doc.ProjectID != projectID {
+		return BrowserFileDocument{}, invalid("browser file belongs to another project")
+	}
+	w.vaultMu.Lock()
+	defer w.vaultMu.Unlock()
+	if w.activeProject != projectID || w.opened != opened.Path {
+		return BrowserFileDocument{}, invalid("open project changed while preparing browser")
+	}
+	entry, err := w.store.VaultDocumentEntry(ctx, projectID, doc.ID)
+	if err != nil {
+		return BrowserFileDocument{}, err
+	}
+	disk, err := vault.Open(opened.Path)
+	if err != nil {
+		return BrowserFileDocument{}, err
+	}
+	defer disk.Close()
+	if _, err = checkedBytes(disk, entry); err != nil {
+		return BrowserFileDocument{}, err
+	}
+	if selectFile {
+		w.browserDocumentID = doc.ID
+	}
+	return doc, nil
+}
+
+// ResolveBrowserFile binds a native tab to the durable workspace document.
+func (w *Workspace) ResolveBrowserFile(ctx context.Context, projectID, documentID string) (string, string, error) {
+	// Background redirects must not change which file the next tab uses.
+	doc, err := w.ensureBrowserDocument(ctx, projectID, documentID, documentID == "")
+	return doc.ProjectID, doc.ID, err
+}
+
 // CreateBrowserFile creates a new kind: browser .edzet document in the vault.
 func (w *Workspace) CreateBrowserFile(ctx context.Context, req CreateBrowserFileRequest) (BrowserFileDocument, error) {
+	w.browserMu.Lock()
+	defer w.browserMu.Unlock()
+	doc, err := w.createBrowserFile(ctx, req)
+	if err == nil {
+		w.browserDocumentID = doc.ID
+	}
+	return doc, err
+}
+
+func (w *Workspace) createBrowserFile(ctx context.Context, req CreateBrowserFileRequest) (BrowserFileDocument, error) {
 	projectID := strings.TrimSpace(req.ProjectID)
 	if projectID == "" {
 		opened, err := w.GetOpenFolder(ctx)

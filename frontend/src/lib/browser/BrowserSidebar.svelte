@@ -6,7 +6,7 @@
     ShieldOff, SlidersHorizontal, X,
   } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
-  import { formatTrailTitleAndSite, trailPageRows } from './trail'
+  import { trailPageRows } from './trail'
 
   let {
     store = browserStore,
@@ -25,20 +25,11 @@
   let savedNodeId = $state('')
   let savedTimer: ReturnType<typeof setTimeout>
   let failed = $state.raw(new Set<string>())
-  const hasTrail = $derived(Boolean(store.trailDocument))
   const filter = $derived(query.trim().toLowerCase())
-  const activeId = $derived(hasTrail ? store.activeTrailNode?.id : store.activeTab?.id)
+  const activeId = $derived(store.activeTrailNode?.id)
   const rows = $derived.by(() => {
-    if (hasTrail) {
-      const items = filter ? store.flatTrailItems : store.visibleTrailItems
-      return trailPageRows(items, filter).map(row => ({ ...row, favicon: store.trailNodeFavicon(row.node) }))
-    }
-    return store.tabs
-      .filter(tab => !filter || [tab.title, tab.url].some(value => value.toLowerCase().includes(filter)))
-      .map(tab => ({
-        node: tab, ...formatTrailTitleAndSite(tab.title, tab.url), favicon: tab.faviconUrl?.trim() || '',
-        parentTitle: '', rootId: tab.id, childCount: 0, annotationCount: 0, unanchoredCount: 0,
-      }))
+    const items = filter ? store.flatTrailItems : store.visibleTrailItems
+    return trailPageRows(items, filter).map(row => ({ ...row, favicon: store.trailNodeFavicon(row.node) }))
   })
   const groups = $derived.by(() => {
     const stacks: { id: string; start: number; pages: Array<(typeof rows)[number]> }[] = []
@@ -74,8 +65,7 @@
 
   function select(id: string) {
     query = ''
-    if (hasTrail) void store.switchTrailNode(id)
-    else void store.activateTab(id)
+    void store.switchTrailNode(id)
   }
 
   function handleSearch(event: KeyboardEvent) {
@@ -103,7 +93,7 @@
       case 'End': target = rows.length - 1; break
       case 'ArrowLeft':
       case 'ArrowRight': {
-        if (!hasTrail || filter || !('parentId' in row.node)) return
+        if (filter) return
         const expand = event.key === 'ArrowRight'
         if (row.childCount && expand === store.isTrailNodeCollapsed(row.node.id)) {
           store.toggleTrailNodeCollapsed(row.node.id)
@@ -133,35 +123,34 @@
 
 <div class="browser-sidebar" data-browser-trail-panel>
   <div class="pages-header">
-    <strong>{hasTrail ? 'Pages' : 'Tabs'}</strong>
-    <button class="ghost sm" title={hasTrail ? 'New branch (Cmd/Ctrl+T)' : 'New tab (Cmd/Ctrl+T)'}
+    <strong>Pages</strong>
+    <button class="ghost sm" title="New branch (Cmd/Ctrl+T)"
       onclick={() => {
         query = ''
-        if (hasTrail) void store.addNewTrailBranch()
-        else void store.openTab({ activate: true })
+        void store.addNewTrailBranch()
       }}>
-      <Plus size={14} />{hasTrail ? 'New branch' : 'New tab'}
+      <Plus size={14} />New branch
     </button>
   </div>
   <div class="filter">
     <Search size={13} />
     <input bind:this={search} bind:value={query} onkeydown={handleSearch} dir="auto"
-      placeholder={hasTrail ? 'Search pages' : 'Search tabs'} aria-label={hasTrail ? 'Search pages' : 'Search tabs'} />
+      placeholder="Search pages" aria-label="Search pages" />
     {#if query}
       <button class="ghost icon sm" aria-label="Clear search" onclick={clearSearch}><X size={13} /></button>
     {/if}
   </div>
 
-  {#if hasTrail && !filter && activeId && !rows.some(row => row.node.id === activeId)}
+  {#if !filter && activeId && !rows.some(row => row.node.id === activeId)}
     <button class="ghost sm reveal" onclick={revealCurrentPage}>
       <LocateFixed size={13} />Reveal current page
     </button>
   {/if}
   <div class="pages" bind:this={list} bind:clientHeight={listHeight}>
     {#if !rows.length}
-      <p role="status">{filter ? 'No matches' : hasTrail ? 'No pages yet' : 'No open tabs'}</p>
+      <p role="status">{filter ? 'No matches' : 'No pages yet'}</p>
     {:else}
-      <div class="stacks" role="list" aria-label={hasTrail ? 'Trail pages' : 'Open tabs'}>
+      <div class="stacks" role="list" aria-label="Trail pages">
         {#each groups as group (group.id)}
           <div role="listitem" class="stack" class:grouped={group.pages.length > 1}>
             {#each group.pages as row, index (row.node.id)}
@@ -203,8 +192,8 @@
                       {#if savedNodeId === id}<Check size={14} />{:else}<FilePlus2 size={14} />{/if}
                     </button>
                   {/if}
-                  <button class="ghost icon sm" title={hasTrail ? 'Close page' : 'Close tab'} aria-label={'Close ' + row.title}
-                    onclick={() => hasTrail ? void store.closeTrailNode(id) : void store.closeTab(id)}>
+                  <button class="ghost icon sm" title="Close page" aria-label={'Close ' + row.title}
+                    onclick={() => void store.closeTrailNode(id)}>
                     <X size={14} />
                   </button>
                 </div>

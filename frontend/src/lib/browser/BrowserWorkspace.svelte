@@ -21,11 +21,9 @@
   let {
     store = browserStore,
     onswitchtosidepane,
-    oncreatefile,
   }: {
     store?: BrowserStore
     onswitchtosidepane?: () => void
-    oncreatefile?: (initialUrl?: string) => void | Promise<void>
   } = $props()
 
   let toolbar = $state<{ focusAddressBar?: () => void }>()
@@ -145,18 +143,13 @@
   })
 
   async function createBrowserWorkspace(initialUrl?: string) {
-    if (creating) return
+    if (creating || store.fileLoading) return
     creating = true
     try {
       const cleanUrl = initialUrl?.trim() || undefined
-      if (oncreatefile) {
-        await oncreatefile(cleanUrl)
-      } else {
-        await store.createBrowserFile({
-          title: 'Untitled browser',
-          ...(cleanUrl ? { initialUrl: cleanUrl } : {}),
-        })
-      }
+      if (!await store.ensureFile()) return
+      if (cleanUrl) await store.navigate(cleanUrl)
+      else if (!store.activeTab) await store.openTab()
       quickUrl = ''
     } finally {
       creating = false
@@ -186,7 +179,7 @@
 >
   {#if !store.installed}
     <BrowserSetup {store} />
-  {:else if !store.activeFile && !(store.agentProjectId && store.activeTab)}
+  {:else if !store.activeFile}
     <div class="browser-empty" data-browser-empty>
       <span class="empty-icon" aria-hidden="true">
         <Globe size={24} strokeWidth={1.5} />
@@ -217,7 +210,7 @@
         <button
           type="submit"
           class="sm icon quick-url-submit"
-          disabled={creating || !quickUrl.trim()}
+          disabled={creating || store.fileLoading || !quickUrl.trim()}
           aria-label="Open URL in new browser file"
           title="Open URL in new browser file"
         >

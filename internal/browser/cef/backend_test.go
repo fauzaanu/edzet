@@ -501,7 +501,9 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 	be.remoteDebugPort = devPort
 	be.mu.Unlock()
 
+	var fileErr error
 	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
+		CheckFile:  func() error { return fileErr },
 		TabID:      "t-live",
 		ProfileDir: filepath.Join(dir, "browser-profiles", "default"),
 		URL:        "https://example.com/",
@@ -573,6 +575,14 @@ func TestLiveBridgeControlsCallbacksAndDevToolsDiscovery(t *testing.T) {
 	loader.cb.OnTitleChange("t-live", "Example Domain")
 	loader.cb.OnFindResult("t-live", 3, 1, true)
 	loader.cb.OnRenderProcessTerminated("t-live", 2, 11, "Renderer crashed")
+	if loader.cb.OnBeforeBrowse("t-live", "https://example.org", true, true, false) {
+		t.Fatal("valid file rejected")
+	}
+	fileErr = errors.New("browser file removed")
+	if !loader.cb.OnBeforeBrowse("t-live", "https://example.org", true, true, false) || !loader.cb.OnBeforeBrowse("t-live", "https://example.org", true, false, true) {
+		t.Fatal("native link or redirect bypassed file check")
+	}
+	fileErr = nil
 	if !loader.cb.OnBeforeBrowse("t-live", "http://127.0.0.1:54321/mcp", true, true, false) {
 		t.Fatalf("expected OnBeforeBrowse to block MCP loopback URL")
 	}

@@ -48,6 +48,13 @@ func (s *Store) RemoveVaultRoot(ctx context.Context, id string) error {
 	return err
 }
 
+// VaultDocumentEntry returns the indexed file for a single live document.
+func (s *Store) VaultDocumentEntry(ctx context.Context, project, id string) (VaultEntry, error) {
+	e := VaultEntry{ID: id, ProjectID: project}
+	err := s.reader().QueryRowContext(ctx, "SELECT path, hash FROM vault_entries WHERE project_id = ? AND id = ? AND directory = 0", project, id).Scan(&e.Path, &e.Hash)
+	return e, err
+}
+
 func (s *Store) VaultEntries(ctx context.Context, project string) ([]VaultEntry, error) {
 	return list(ctx, s.reader(), func(row scanner) (VaultEntry, error) {
 		var e VaultEntry

@@ -351,9 +351,10 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 	var events []ChangedEvent
 	var evMu sync.Mutex
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: appData,
-		Backend:    be,
-		CDP:        cdp,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  appData,
+		Backend:     be,
+		CDP:         cdp,
 		OnChanged: func(ev ChangedEvent) {
 			evMu.Lock()
 			events = append(events, ev)
@@ -548,9 +549,10 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *t
 	var evMu sync.Mutex
 	var events []ChangedEvent
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
-		CDP:        bridge,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
+		CDP:         bridge,
 		OnChanged: func(ev ChangedEvent) {
 			evMu.Lock()
 			events = append(events, ev)
@@ -631,7 +633,7 @@ func TestAgentFollowsTargetTab(t *testing.T) {
 	ctx := context.Background()
 	be := newMockBackend()
 	var activated []string
-	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be, OnChanged: func(ev ChangedEvent) {
+	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be, OnChanged: func(ev ChangedEvent) {
 		if ev.Operation == "tab_activated" {
 			activated = append(activated, ev.TabID)
 		}
@@ -715,8 +717,9 @@ func TestManagerOpenTabConcurrentDisableClosesBackendTab(t *testing.T) {
 		release:     make(chan struct{}),
 	}
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -755,8 +758,9 @@ func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
 	ctx := context.Background()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -819,9 +823,10 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 	var changedMu sync.Mutex
 
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
-		CDP:        cdpMock,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
+		CDP:         cdpMock,
 		OnChanged: func(ev ChangedEvent) {
 			changedMu.Lock()
 			changedEvents = append(changedEvents, ev)
@@ -976,8 +981,9 @@ func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
 	ctx := context.Background()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{
-		AppDataDir: t.TempDir(),
-		Backend:    be,
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1077,7 +1083,7 @@ func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
 func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
 	ctx := context.Background()
 	be := newMockBackend()
-	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be})
+	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1132,7 +1138,7 @@ func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
 
 func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 	be := newMockBackend()
-	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be, InstallerOptions: &InstallerOptions{GOOS: "windows", GOARCH: "amd64"}})
+	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be, InstallerOptions: &InstallerOptions{GOOS: "windows", GOARCH: "amd64"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1158,5 +1164,23 @@ func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("closed profile not removed: %v", err)
+	}
+}
+
+func testBrowserFile(_ context.Context, project, _ string) (string, string, error) {
+	if project == "" {
+		project = "test-project"
+	}
+	return project, "test-browser", nil
+}
+
+func TestOpenTabRequiresWorkspaceResolver(t *testing.T) {
+	manager, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: newMockBackend()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if _, err := manager.OpenTab(t.Context(), OpenTabOptions{URL: "https://example.org"}); err == nil || len(manager.ListTabs()) != 0 {
+		t.Fatal("opened without a file resolver")
 	}
 }

@@ -212,19 +212,10 @@ func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Mana
 		return app.BrowserFileDocument{}, &model.Error{Code: model.ErrNotFound, Message: "no browser workspace files found in the open vault"}
 	}
 
-	var activeURL string
-	if mgr != nil {
-		if activeID := mgr.ActiveTabID(); activeID != "" {
-			if tab, err := mgr.GetTab(activeID); err == nil {
-				activeURL = strings.TrimSpace(tab.URL)
-			}
-		}
-	}
-	if activeURL != "" {
-		for _, f := range files {
-			if strings.TrimSpace(f.ActiveURL) == activeURL {
-				return w.GetBrowserFile(ctx, f.ID)
-			}
+	// A URL can occur in several browser files. Use the native tab's binding.
+	if mgr != nil && mgr.ActiveTabID() != "" {
+		if tab, err := mgr.GetTab(mgr.ActiveTabID()); err == nil && tab.ProjectID == files[0].ProjectID {
+			return w.GetBrowserFile(ctx, tab.DocumentID)
 		}
 	}
 	sort.SliceStable(files, func(i, j int) bool {
