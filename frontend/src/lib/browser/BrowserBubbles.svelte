@@ -41,7 +41,18 @@
   const indent = $derived(Math.min(4, Math.max(0, ...visible.map(r => r.depth))) * step)
   let saved = $state('')
   let opener: HTMLButtonElement | undefined
-  let drag: { id: number; x: number; y: number; moved: boolean } | undefined
+  let drag = $state.raw<{ id: number; x: number; y: number; moved: boolean }>()
+  let revealed = $state(true)
+  // Trail selections can reuse a native tab. Agent opens can also replace
+  // the native tab before its trail changes. Ignore title/loading updates.
+  const tabId = $derived(store.activeTab?.id)
+  $effect(() => {
+    revealed = true
+    void [activeId, tabId]
+    if (!expanded) return
+    const timer = setTimeout(() => { revealed = false }, 2000)
+    return () => clearTimeout(timer)
+  })
   let ignoreClick = false
 
   const railWidth = $derived(expanded ? Math.min(Math.max(0, width - 16), (width < 480 ? 226 : 238) + indent) : 40)
@@ -222,7 +233,7 @@
     if (mode) dismiss()
     else (e.target as HTMLElement).closest('.card')?.querySelector<HTMLButtonElement>('[data-trail-node]')?.focus()
   }}>
-  <div class="rail" bind:this={rail} bind:offsetHeight={railHeight}
+  <div class="rail" class:idle={!revealed && !drag && !mode && !!activeId} bind:this={rail} bind:offsetHeight={railHeight}
     style:left="{left}px" style:top="{top}px" style:width="{railWidth}px"
     style:visibility={replace ? 'hidden' : 'visible'}
     onwheel={wheel}>
@@ -304,7 +315,16 @@
     display:flex; pointer-events:auto; background:var(--paper);
     box-shadow:inset 0 0 0 1px var(--line);
   }
-  .controls, .card { align-items:center; }
+  /* Native page masks expose the app surface, never the live web page.
+     Keep the sheen and glow inside each cutout. */
+  .controls, .card {
+    align-items:center;
+    background-color:color-mix(in srgb, var(--paper) 91%, transparent);
+    background-image:linear-gradient(125deg, #ffffff36, transparent 42%, #74a5ac21);
+    -webkit-backdrop-filter:blur(18px) saturate(130%);
+    backdrop-filter:blur(18px) saturate(130%);
+    box-shadow:inset 0 0 0 1px var(--line), inset 0 2px 1px #ffffff45;
+  }
   .controls { align-self:flex-start; max-width:100%; height:30px; padding:2px 4px; border-radius:15px; }
   .controls.dot { width:40px; height:40px; border-radius:50%; padding:0; }
   .rail button.ghost, .heading button.ghost {
@@ -319,18 +339,40 @@
   .card { height:40px; border-radius:13px; padding:0 6px 0 0; }
   .card + .card { margin-top:3px; }
   .card + .card.root { margin-top:12px; }
-  .card.active, .controls.dot { box-shadow:inset 0 0 0 1.5px var(--accent); }
+  .card.active, .controls.dot {
+    background-color:color-mix(in srgb, var(--paper) 87%, var(--ai-green));
+    box-shadow:inset 0 0 0 1.5px var(--ai-green),
+      inset 0 0 14px color-mix(in srgb, var(--ai-green) 48%, transparent),
+      inset 0 3px 3px #ffffff60;
+  }
+  /* Pointer clicks can leave focus on a page after the pointer leaves.
+     Only keyboard focus should hold the reveal open. */
+  @media (prefers-contrast: no-preference) and (forced-colors: none) {
+    .rail.idle:not(:hover,:has(:focus-visible)) .card:not(.active) {
+      background-color:light-dark(#97b2bb40, #748d952b);
+      box-shadow:inset 0 0 0 1px #829da833, inset 0 2px 1px #ffffff32;
+      & button { opacity:.28; }
+      @media (prefers-reduced-motion: no-preference) {
+        transition:background-color 650ms ease, box-shadow 650ms ease;
+        & button { transition:opacity 650ms ease; }
+      }
+    }
+  }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    .card, .controls { background:var(--paper); outline:1px solid currentColor; outline-offset:-1px; }
+    .card.active, .controls.dot { outline:2px solid currentColor; outline-offset:-3px; }
+  }
   .card button.page {
     flex:1; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
     border-radius:13px; color:var(--ink); font-size:var(--fs-13); font-weight:500;
     background:transparent;
   }
   .card.active button.page { font-weight:600; }
-  .card:hover { background:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
+  .card:not(.active):hover { background-color:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
   .page span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .rail img { flex:none; border-radius:4px; }
   .actions { display:flex; width:0; opacity:0; pointer-events:none; }
-  .card:is(:hover,:focus-within) .actions { width:auto; opacity:1; pointer-events:auto; }
+  .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; pointer-events:auto; }
   .actions button, .card button.fold { flex:none; }
   .rail button:focus-visible, .heading button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
   .flyout {
