@@ -55,8 +55,8 @@ type Request struct {
 	PromptSummary  string
 	Delegation     bool
 	Depth          int
-	ReviewTarget any
-	SaveImage    generatedImageWriter
+	ReviewTarget   any
+	SaveImage      generatedImageWriter
 	// ImageStore saves each image a Codex app-server turn generates.
 	ImageStore generatedImageWriter
 	// Dir is the open vault, used as the CLI's working directory. Without one
@@ -87,9 +87,26 @@ func (r Request) alive() {
 	}
 }
 
+// A stored project chat owns the CLI session. Its active file is turn
+// context only, still passed unchanged to the prompt, grant and events.
+// Runs outside project chats retain their exact document boundary.
+type sessionOwner struct {
+	threadID string
+	scope    Scope
+}
+
+func (req Request) sessionOwner() sessionOwner {
+	scope := req.Scope
+	if req.ThreadID != "" && scope.ProjectID != "" && req.Depth == 0 {
+		scope.DocumentID = ""
+	}
+	return sessionOwner{threadID: req.ThreadID, scope: scope}
+}
+
 type runState struct {
 	Run
 	cancel context.CancelFunc
+	owner  sessionOwner
 	// remove stops the run because its plugin provider went away.
 	remove   func(name string)
 	idle     *idleWatchdog
@@ -108,7 +125,7 @@ type Runner struct {
 	mu            sync.Mutex
 	emitMu        sync.Mutex
 	runs          map[string]*runState
-	sessions      map[string]Scope
+	sessions      map[string]sessionOwner
 	attachments   map[string]AttachedFile
 	attachmentDir string
 	active        map[string]*runState
@@ -144,7 +161,7 @@ var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{dir: dir, registry: NewHarnessRegistry(), grant: grant, publish: publish, runs: make(map[string]*runState),
-		sessions: make(map[string]Scope), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
+		sessions: make(map[string]sessionOwner), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
 	registerBuiltinHarnesses(r.registry, r)
 	return r
 }
@@ -266,7 +283,11 @@ func (r *Runner) Start(req Request) (string, error) {
 	idle := newIdleWatchdog(idleTimeout, func() { cancelCause(errRunIdle) })
 	req.touch = idle.touch
 	remove := func(name string) { cancelCause(&providerRemoved{name: name}) }
-	state := &runState{Run: Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}}, cancel: cancel, remove: remove, idle: idle, target: req.ReviewTarget, done: make(chan struct{}), silent: req.Silent}
+	state := &runState{
+		Run:   Run{RunID: id, Harness: req.Harness, Scope: req.Scope, Status: "queued", Events: []Event{}},
+		owner: req.sessionOwner(), cancel: cancel, remove: remove, idle: idle,
+		target: req.ReviewTarget, done: make(chan struct{}), silent: req.Silent,
+	}
 	r.runs[id] = state
 	r.wg.Add(1)
 	go func() {
@@ -413,7 +434,7 @@ func (r *Runner) emit(id string, event Event) {
 	case "session":
 		state.SessionID = event.SessionID
 		key := state.Harness + "\x00" + event.SessionID
-		r.sessions[key] = state.Scope
+		r.sessions[key] = state.owner
 		if r.active[key] == nil {
 			r.active[key] = state
 		}
@@ -467,14 +488,15 @@ func (r *Runner) reserve(ctx context.Context, id string, req Request) error {
 	key := req.Harness + "\x00" + req.SessionID
 	for ctx.Err() == nil {
 		r.mu.Lock()
-		if scope, ok := r.sessions[key]; ok && scope != req.Scope {
+		state := r.runs[id]
+		if owner, ok := r.sessions[key]; ok && owner != state.owner {
 			r.mu.Unlock()
-			return &model.Error{Code: model.ErrValidation, Message: "AI session belongs to a different writing scope"}
+			return &model.Error{Code: model.ErrValidation, Message: "This AI session belongs to another chat or project. Start a new chat to continue."}
 		}
 		other := r.active[key]
 		if other == nil {
-			r.active[key] = r.runs[id]
-			r.sessions[key] = req.Scope
+			r.active[key] = state
+			r.sessions[key] = state.owner
 			r.mu.Unlock()
 			return nil
 		}

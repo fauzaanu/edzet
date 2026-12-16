@@ -316,3 +316,52 @@ func TestChatPromptIncludesBrowserWorkspaceContext(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerResumesProjectChatAcrossFiles(t *testing.T) {
+	t.Setenv("PATH", fakeCodexDir(t, "hold")+":/usr/bin:/bin")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var grants []GrantOptions
+	runner := NewRunner(t.TempDir(), func(ctx context.Context, _ bool, _ []AttachedFile, _ func(Event)) (Access, func()) {
+		options, _ := GrantOptionsFromContext(ctx)
+		grants = append(grants, options)
+		return Access{URL: "http://127.0.0.1:1/mcp", Token: NewToken()}, func() {}
+	}, nil, nil)
+	defer runner.Close()
+	turn := func(req Request, allowed bool) string {
+		t.Helper()
+		before := len(grants)
+		run, err := runner.RunSync(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !allowed {
+			if run.Status != "failed" || len(grants) != before || !strings.Contains(run.Events[len(run.Events)-1].Text, "chat") {
+				t.Fatalf("unrelated session was not rejected before grant: %s", run.Status)
+			}
+			return ""
+		}
+		if run.Status != "done" || run.SessionID != "fixture-session" || run.Scope != req.Scope || len(grants) != before+1 {
+			t.Fatalf("turn in %q: %s (%s)", req.Scope.DocumentID, run.Status, run.Events[len(run.Events)-1].Text)
+		}
+		if grant := grants[before]; grant.ThreadID != req.ThreadID || grant.ProjectID != req.Scope.ProjectID || grant.DocumentID != req.Scope.DocumentID {
+			t.Fatal("turn received stale document context")
+		}
+		return run.SessionID
+	}
+	req := Request{Harness: "codex", Prompt: "continue", ThreadID: "poetry", Scope: Scope{ProjectID: "p"}}
+	req.SessionID = turn(req, true)
+	for _, document := range []string{"browser", "collection", ""} {
+		req.Scope.DocumentID = document
+		turn(req, true)
+	}
+	other := req
+	other.Scope.ProjectID = "other"
+	turn(other, false)
+	other = req
+	other.ThreadID = "different"
+	turn(other, false)
+	other.ThreadID = ""
+	turn(other, false)
+	turn(req, true)
+}
