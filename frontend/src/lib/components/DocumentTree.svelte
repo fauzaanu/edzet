@@ -929,12 +929,12 @@
           </div>
         </li>
       {/each}
-      <li class="pin-rule"></li>
+      <li class="group-gap" aria-hidden="true"></li>
     {/if}
     {#if files.pinned.length}
       <li class="pin-label"><Pin size={12} />Pinned</li>
       {@render documents(files.pinned)}
-      <li class="pin-rule"></li>
+      <li class="group-gap" aria-hidden="true"></li>
     {/if}
     {@render documents(files.working)}
     {#if focused}
@@ -1463,31 +1463,27 @@
   .show-all:hover { background: var(--hover); color: var(--ink); }
   .card.active .card-title { font-weight: 600; }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
-  .pin-rule { margin: 7px 10px; border-block-start: 1px solid var(--line); }
+  .group-gap { block-size: 7px; }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
   .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
-  .ft-row.file-card { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
-  .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
-  .ft-row.file-card:hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
-  /* Material Orange 50 / Brown 900. Keep the green rim exclusive to live work. */
+  /* Files inherit the transparent row and shared hover tint. */
   .ft-row.file-card.current {
-    --row-bg: light-dark(#fff3e0, #3e2723);
+    --row-bg: light-dark(#fff3e0, rgb(255 204 128 / 16%));
     --file-ink: light-dark(#3e2723, #fff3e0);
     --file-meta: light-dark(#6d4c41, #d7ccc8);
     --file-mark: light-dark(#bf360c, #ffcc80);
   }
-  .ft-row.file-card.current:hover { --row-bg: light-dark(color-mix(in srgb, #fff3e0 60%, #ffe0b2), #4e342e); }
   .ft-row.current:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--file-mark); }
   .current .file-info, .current .folder-badge { color: var(--file-meta); }
   .file-card.current .type-icon { background: var(--file-mark); color: light-dark(white, #3e2723); }
-  .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
+  .ft-row.file-card { margin-block-start: 4px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
   .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
-  .file-name { font-size: 14px; line-height: 21px; font-weight: 500; }
+  .file-name { padding-inline-end: 22px; font-size: 14px; line-height: 21px; font-weight: 500; }
   .current .file-name { color: var(--file-ink); font-weight: 700; }
   .file-head { line-height: 19px; gap: 6px; }
   .type-icon {
@@ -1546,8 +1542,6 @@
     mask-image: none;
     padding-inline-start: 0;
   }
-  .file-card:is(:hover, :focus-within, .menu-open) .file-name { padding-inline-end: 22px; }
-  @media (hover: none) { .file-card .file-name { padding-inline-end: 22px; } }
   .compact .file-card { padding-block: 4px; gap: 0; }
   .compact .file-name { font-size: var(--fs-13); }
   .compact .file-card .ft-actions { inset-block-start: 22px; }
@@ -1568,7 +1562,7 @@
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
   /* Search titles wrap. Keep their line breaks stable on hover and selection. */
-  .file-card.result .file-name { padding-inline-end: 22px; font-weight: 600; }
+  .file-card.result .file-name { font-weight: 600; }
   .result .ft-label {
     display: -webkit-box;
     -webkit-box-orient: vertical;
