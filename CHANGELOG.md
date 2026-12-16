@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- **Windows Browser** fixes a blank page that could appear even after the tab title and icon loaded. The active page stays visible when switching tabs or returning from a dialog.
+- **Chat history** now saves each reply after the message that prompted it, even when a provider responds or reports an error immediately.
+
 ## 0.4.2
 
 - **Projects** shows file details, save status, linked chats and activity in the sidebar. Delete confirmations open near the control you used.
