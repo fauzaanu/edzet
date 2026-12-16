@@ -61,3 +61,31 @@ func TestSchedulesUpgradeAndRestart(t *testing.T) {
 		t.Fatal("deleted thread retained schedule")
 	}
 }
+
+func TestScheduleDocumentMigrationPreservesPendingFile(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	project, err := s.CreateProject(ctx, model.Project{Name: "Project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := newThread(t, s, chat.Thread{ProjectID: project.ID, DocumentID: "original"})
+	if _, err := s.db.ExecContext(ctx, "ALTER TABLE chat_schedules DROP COLUMN document_id; PRAGMA user_version=15"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO chat_schedules(thread_id,id,due_at,task) VALUES (?, 'pending', ?, 'Check')", thread.ID, timestamp()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTestStore(t, dir)
+	thread.DocumentID = "other"
+	if _, err := s.UpdateChatThread(ctx, thread); err != nil {
+		t.Fatal(err)
+	}
+	if doc, ok, err := s.ClaimSchedule(ctx, thread.ID, "pending"); err != nil || !ok || doc != "original" {
+		t.Fatalf("migrated file = %q, %v, %v", doc, ok, err)
+	}
+}

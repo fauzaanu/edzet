@@ -13,8 +13,8 @@ import (
 func (s *Store) ScheduleChat(ctx context.Context, threadID, task string, due time.Time) (chat.Schedule, error) {
 	item := chat.Schedule{ID: uuid.NewString(), Task: task, DueAt: due.UTC().Format(timestampFormat)}
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO chat_schedules(thread_id,id,due_at,task)
-			SELECT id, ?, ?, ? FROM chat_threads WHERE id = ? AND archived_at IS NULL AND relation = 'chat'
+		result, err := tx.ExecContext(ctx, `INSERT INTO chat_schedules(thread_id,id,due_at,task,document_id)
+			SELECT id, ?, ?, ?, document_id FROM chat_threads WHERE id = ? AND archived_at IS NULL AND relation = 'chat'
 			ON CONFLICT(thread_id) DO NOTHING`, item.ID, item.DueAt, item.Task, threadID)
 		return oneRow(result, err, "chat unavailable or already scheduled")
 	})
@@ -29,19 +29,25 @@ func (s *Store) DueChats(ctx context.Context, now time.Time) ([]string, error) {
 	}, `SELECT thread_id FROM chat_schedules WHERE due_at<=? ORDER BY due_at`, now.UTC().Format(timestampFormat))
 }
 
-// A claim and a cancellation race on the same row. Never consume a replacement.
 func (s *Store) RemoveSchedule(ctx context.Context, threadID, id string) (bool, error) {
+	_, removed, err := s.ClaimSchedule(ctx, threadID, id)
+	return removed, err
+}
+
+// ClaimSchedule consumes only the matching task and returns its original file.
+// Cancellation or replacement can win this race, in which case nothing runs.
+func (s *Store) ClaimSchedule(ctx context.Context, threadID, id string) (string, bool, error) {
+	var documentID string
 	var removed bool
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "DELETE FROM chat_schedules WHERE thread_id=? AND id=?", threadID, id)
-		if err != nil {
-			return err
+		err := tx.QueryRowContext(ctx, "DELETE FROM chat_schedules WHERE thread_id=? AND id=? RETURNING document_id", threadID, id).Scan(&documentID)
+		if err == sql.ErrNoRows {
+			return nil
 		}
-		n, err := result.RowsAffected()
-		removed = n == 1
+		removed = err == nil
 		return err
 	})
-	return removed, err
+	return documentID, removed, err
 }
 
 func (s *Store) NextSchedule(ctx context.Context) (time.Time, error) {

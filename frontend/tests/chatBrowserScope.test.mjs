@@ -1,5 +1,4 @@
-// Headless checks for Chat sidebar scope resolution, header icon/tooltip/copy,
-// ChatHistory filter labels, and browser-file thread scoping (issue #127).
+// Project chat identity stays stable while each turn follows the visible file.
 // Run with: npm test --prefix frontend
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
@@ -18,7 +17,6 @@ let editorStore
 let studioStore
 let pluginsStore
 let workspaceModeStore
-let presenceStore
 let chatThreadsMod
 
 before(async () => {
@@ -29,7 +27,21 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [svelte(), {
+      name: 'chat-project-fixture',
+      transform(_, id) {
+        if (!id.endsWith('/desktop/chatservice.ts')) return
+        return `
+          export const ListThreads = async request => {
+            if (!request.allDocuments || request.documentId || request.includeSubagents) throw Error('not a project query')
+            return { items: [{ id: 'legacy', projectId: request.projectId, documentId: 'doc', relation: 'chat' }] }
+          }
+          export const ListMessages = async () => ({ items: [] })
+          export const ListSubagents = async () => []
+          export const CreateThread = async request => ({...request, id: 'project-thread', relation: 'chat'})
+        `
+      },
+    }],
     optimizeDeps: { noDiscovery: true },
   })
   const load = path => server.ssrLoadModule(path)
@@ -43,7 +55,6 @@ before(async () => {
   ;({ studio: studioStore } = await load('/src/lib/stores/workspace.svelte.ts'))
   ;({ plugins: pluginsStore } = await load('/src/lib/plugins/runtime.svelte.ts'))
   ;({ workspaceMode: workspaceModeStore } = await load('/src/lib/stores/mode.svelte.ts'))
-  ;({ presence: presenceStore } = await load('/src/lib/stores/presence.svelte.ts'))
   chatThreadsMod = await load('/src/lib/stores/chatThreads.svelte.ts')
 })
 
@@ -51,117 +62,51 @@ after(async () => {
   await server?.close()
 })
 
-test('resolveChatScope binds to active browser file, clears stale doc in empty Browser mode, and switches cleanly across modes', () => {
-  const { resolveChatScope, chatScopeCopy, chatScopeTooltip } = chatScopeMod
-
-  const staleDoc = { id: 'doc-stale', projectId: 'proj-1', title: 'މަސައްކަތުގެ ރިޕޯޓު', kind: 'note' }
-  const browserA = { id: 'web-1', projectId: 'proj-1', title: 'Fauzaan' }
-  const browserB = { id: 'web-2', projectId: 'proj-1', title: 'Maldivian Software' }
-  const deckDoc = { id: 'ppt-1', projectId: 'proj-1', title: 'Pitch Deck', kind: 'presentation' }
-  const sheetDoc = { id: 'sheet-1', projectId: 'proj-1', title: 'Budget', kind: 'spreadsheet' }
-  const documents = [
-    staleDoc,
-    { ...browserA, kind: 'browser' },
-    { ...browserB, kind: 'browser' },
-    deckDoc,
-    sheetDoc,
-  ]
-
-  // 1. Browser mode with active browser file A -> scopes to A, never stale DOC.
-  const activeA = resolveChatScope({
-    browserModeActive: true,
-    activeBrowserFile: browserA,
-    editorDocument: staleDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.deepEqual(activeA.scope, { projectId: 'proj-1', documentId: 'web-1' })
-  assert.equal(activeA.kind, 'browser')
-  assert.equal(activeA.document?.title, 'Fauzaan')
-  assert.equal(chatScopeTooltip(activeA.kind, 'Fauzaan'), 'Browser: Fauzaan')
-  assert.equal(chatScopeCopy(activeA.kind).placeholder, 'Ask about this browser trail…')
-  assert.equal(chatScopeCopy(activeA.kind).historyHere, 'This browser')
-
-  // 2. Switching to browser file B updates scope & title immediately.
-  const activeB = resolveChatScope({
-    browserModeActive: true,
-    activeBrowserFile: browserB,
-    editorDocument: staleDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.deepEqual(activeB.scope, { projectId: 'proj-1', documentId: 'web-2' })
-  assert.equal(activeB.kind, 'browser')
-  assert.equal(activeB.document?.title, 'Maldivian Software')
-
-  // 3. Browser mode with NO active browser file (empty state) -> vault scope, NEVER stale DOC.
-  const emptyBrowser = resolveChatScope({
-    browserModeActive: true,
-    activeBrowserFile: null,
-    editorDocument: staleDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.deepEqual(emptyBrowser.scope, { projectId: 'proj-1', documentId: '' })
-  assert.equal(emptyBrowser.kind, 'vault')
-  assert.equal(emptyBrowser.document, undefined)
-
-  // 4. Leaving Browser mode back to Docs / Slides / Sheets binds to editorDocument with matching kind.
-  const inDocs = resolveChatScope({
-    browserModeActive: false,
-    activeBrowserFile: browserA,
-    editorDocument: staleDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.deepEqual(inDocs.scope, { projectId: 'proj-1', documentId: 'doc-stale' })
-  assert.equal(inDocs.kind, 'document')
-  assert.equal(chatScopeTooltip(inDocs.kind, staleDoc.title), `Document: ${staleDoc.title}`)
-
-  const inSlides = resolveChatScope({
-    browserModeActive: false,
-    activeBrowserFile: browserA,
-    editorDocument: deckDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.equal(inSlides.kind, 'presentation')
-  assert.equal(chatScopeTooltip(inSlides.kind, 'Pitch Deck'), 'Presentation: Pitch Deck')
-  assert.equal(chatScopeCopy(inSlides.kind).historyHere, 'This presentation')
-
-  const inSheets = resolveChatScope({
-    browserModeActive: false,
-    activeBrowserFile: browserA,
-    editorDocument: sheetDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.equal(inSheets.kind, 'spreadsheet')
-  assert.equal(chatScopeTooltip(inSheets.kind, 'Budget'), 'Spreadsheet: Budget')
-  assert.equal(chatScopeCopy(inSheets.kind).historyHere, 'This spreadsheet')
-
-  // 5. Pinned chatScope targeting a browser file keeps browser kind & title.
-  const pinnedBrowser = resolveChatScope({
-    pinned: { projectId: 'proj-1', documentId: 'web-2' },
-    browserModeActive: false,
-    activeBrowserFile: null,
-    editorDocument: staleDoc,
-    documents,
-    projectId: 'proj-1',
-  })
-  assert.deepEqual(pinnedBrowser.scope, { projectId: 'proj-1', documentId: 'web-2' })
-  assert.equal(pinnedBrowser.kind, 'browser')
-  assert.equal(pinnedBrowser.document?.title, 'Maldivian Software')
+test('project chat persists across files while each turn targets the visible editor, including Browser', async () => {
+  const { resolveChatScope } = chatScopeMod
+  const { chatThreads, scopeKey } = chatThreadsMod
+  const projectId = 'test-project'
+  const doc = { id: 'doc', projectId, kind: 'note' }
+  const web = { id: 'web', projectId }
+  const resolve = (browserModeActive, editorDocument, activeBrowserFile) =>
+    resolveChatScope({ projectId, browserModeActive, editorDocument, activeBrowserFile })
+  const start = resolve(false, doc, web).scope
+  await chatThreads.loadScope(start)
+  assert.equal(chatThreads.activeThread(start)?.id, 'legacy', 'document threads remain accessible')
+  for (const [turn, kind, id] of [
+    [resolve(true, doc, web), 'browser', 'web'],
+    [resolve(true, doc, null), 'vault', ''],
+    [resolve(false, { ...doc, id: 'deck', kind: 'presentation' }), 'presentation', 'deck'],
+    [resolve(false, { ...doc, id: 'grid', kind: 'spreadsheet' }), 'spreadsheet', 'grid'],
+    [resolve(false, doc), 'document', 'doc'],
+    [resolve(false, { ...doc, projectId: 'old' }), 'vault', ''],
+    [resolve(true, doc, { ...web, projectId: 'old' }), 'vault', ''],
+  ]) {
+    assert.equal(turn.kind, kind)
+    assert.deepEqual(turn.scope, { projectId, documentId: id })
+    assert.equal(scopeKey(turn.scope), scopeKey(start))
+    assert.equal(chatThreads.activeThread(turn.scope)?.id, 'legacy')
+  }
+  assert.equal(chatThreads.activeThread({ ...start, projectId: 'another-project' }), undefined)
+  chatThreads.newChat(start)
+  await chatThreads.updateSettings(start, { skills: ['chosen'] })
+  assert.deepEqual(chatThreads.settings(resolve(true, doc, web).scope).skills, ['chosen'])
+  const created = await chatThreads.ensureThread(resolve(true, doc, web).scope, { harness: 'codex', model: '', effort: '' })
+  assert.equal(created.documentId, '')
+  assert.equal(created.projectId, projectId)
+  assert.equal(chatThreads.activeThread(start)?.id, created.id)
+  assert.deepEqual(chatThreads.threadsFor(start).map(item => item.id).sort(), ['legacy', 'project-thread'])
+  chatThreads.setActive(chatThreads.threads.legacy)
+  assert.equal(chatThreads.activeThread(resolve(true, doc, web).scope)?.id, 'legacy')
 })
 
-test('BottomChat and ChatHistory SSR-render Globe scope pill, browser copy, and vault fallback when Browser mode is active', () => {
+test('Chat header and history identify the project in Docs, Browser and empty Browser mode', () => {
   const prevList = pluginsStore.list
   const prevMode = workspaceModeStore.current
   const prevFolder = studioStore.folder
   const prevDocs = studioStore.documents
   const prevDraft = editorStore.draft
   const prevBrowserFile = browserStore.activeFile
-  const prevChatScope = presenceStore.chatScope
 
   const unregisterTab = workspaceModeStore.registerTab({
     id: browserFeatureMod.BROWSER_TAB_MODE,
@@ -200,7 +145,6 @@ test('BottomChat and ChatHistory SSR-render Globe scope pill, browser copy, and 
     }
     studioStore.documents = [staleDoc, browserDoc]
     editorStore.draft = { document: staleDoc, clean: staleDoc, dirty: false }
-    presenceStore.chatScope = null
 
     // Switch into Browser mode with Fauzaan open while staleDoc remains in editor.draft underneath.
     workspaceModeStore.set(browserFeatureMod.BROWSER_TAB_MODE)
@@ -216,37 +160,24 @@ test('BottomChat and ChatHistory SSR-render Globe scope pill, browser copy, and 
       annotations: [],
     }
 
-    const html = render(BottomChat, {
-      props: { open: true, onclose: () => {}, onsetup: () => {} },
-    }).body
-    assert.ok(html.includes('data-scope-kind="browser"'), 'scope pill marks browser kind')
-    assert.ok(html.includes('title="Browser: Fauzaan"'), 'scope pill tooltip uses Browser prefix + active browser title')
-    assert.match(html, /<bdi\b[^>]*\bdir="auto"[^>]*>Fauzaan<\/bdi>/, 'scope pill displays active browser title with dir=auto')
-    assert.ok(html.includes('Ask about this browser trail'), 'empty state uses browser trail copy')
-    assert.ok(!html.includes('މަސައްކަތުގެ ރިޕޯޓު 6'), 'stale DOC title must never leak into Browser chat header')
-
-    // ChatHistory modal for browser scope shows "This browser" filter segment.
-    const historyHtml = render(ChatHistory, {
-      props: {
-        scope: { projectId: 'proj-1', documentId: 'web-fauzaan' },
-        scopeKind: 'browser',
-        activeThreadId: '',
-        onclose: () => {},
-        onopen: () => {},
-        onnew: () => {},
-      },
-    }).body
-    assert.ok(historyHtml.includes('This browser'), 'ChatHistory uses "This browser" filter for kind: browser scope')
-    assert.ok(!historyHtml.includes('>This document<'), 'ChatHistory does not label browser scope as "This document"')
-
-    // Empty Browser mode (no activeFile) falls back to vault scope and never leaks stale DOC.
+    const renderChat = () => render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } }).body
+    const checkHeader = html => {
+      assert.match(html, /data-scope-kind="project"/)
+      assert.match(html, /<bdi[^>]*dir="auto"[^>]*>edzet_docs<\/bdi>/)
+      assert.match(html, /Ask about this project/)
+      assert.ok(!html.includes(staleDoc.title) && !html.includes(browserDoc.title))
+    }
+    checkHeader(renderChat())
     browserStore.activeFile = null
-    const emptyBrowserHtml = render(BottomChat, {
-      props: { open: true, onclose: () => {}, onsetup: () => {} },
+    checkHeader(renderChat())
+    workspaceModeStore.set('documents')
+    checkHeader(renderChat())
+    workspaceModeStore.set(browserFeatureMod.BROWSER_TAB_MODE)
+    const historyHtml = render(ChatHistory, {
+      props: { projectId: 'proj-1', activeThreadId: '', onclose() {}, onopen() {}, onnew() {} },
     }).body
-    assert.ok(emptyBrowserHtml.includes('data-scope-kind="vault"'), 'empty Browser mode falls back to vault scope')
-    assert.ok(emptyBrowserHtml.includes('title="Vault: edzet_docs"'), 'vault scope tooltip names folder')
-    assert.ok(!emptyBrowserHtml.includes('މަސައްކަތުގެ ރިޕޯޓު 6'), 'stale DOC title must not leak in empty Browser mode')
+    assert.match(historyHtml, /Search chats/)
+    assert.doesNotMatch(historyHtml, /This browser|This document|All in folder/)
 
     // resolveScopeKind for a folder chat in Browser mode returns 'browser', not hidden core mode.
     assert.equal(chatThreadsMod.resolveScopeKind({ projectId: 'proj-1', documentId: '' }), 'browser')
@@ -258,6 +189,5 @@ test('BottomChat and ChatHistory SSR-render Globe scope pill, browser copy, and 
     studioStore.documents = prevDocs
     editorStore.draft = prevDraft
     browserStore.activeFile = prevBrowserFile
-    presenceStore.chatScope = prevChatScope
   }
 })

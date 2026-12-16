@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, Globe, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, Presentation, RotateCcw, Sheet, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -24,9 +24,8 @@
   import { chatThreads, isLocalThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
-  import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { chatScopeCopy, chatScopeTooltip, resolveChatScope } from './chatScope'
+  import { resolveChatScope } from './chatScope'
   import { providerById, providers, type HarnessId } from './providers'
   import ChatHistory from './ChatHistory.svelte'
   import ScheduledFollowup from './ScheduledFollowup.svelte'
@@ -54,11 +53,9 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, onopendocument, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
+  let { open, onclose, onsetup, reservedWidth = 0, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
-    /** Opens the target document (Docs, Slides, Sheets, or Browser) when selecting a thread from Chat history. */
-    onopendocument?: (documentId: string | null) => void | Promise<void>
     /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
     reservedWidth?: number; overlay?: boolean
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
@@ -91,21 +88,15 @@
   const compactComposer = $derived(composerWidth < 490)
   /** Provider sessions of chats that have no folder to be stored in. */
   const localSessions = new Map<string, string>()
-  // While the app follows a chat run to an item it created or changed, chat
-  // stays on the run's own conversation until the user opens something else.
-  const pinned = $derived(presence.chatScope)
+  // The project owns the conversation. Only the context of the next turn follows the canvas.
   const resolvedScope = $derived(resolveChatScope({
-    pinned,
     browserModeActive: browserFeature.enabled && browserFeature.workspaceTabOpen,
     activeBrowserFile: browserStore.activeFile,
     editorDocument: studio.document,
-    documents: studio.documents,
     projectId: studio.projectId,
   }))
-  const scopeDocument = $derived(resolvedScope.document)
   const scope: Scope = $derived(resolvedScope.scope)
   const scopeKind = $derived(resolvedScope.kind)
-  const scopeCopy = $derived(chatScopeCopy(scopeKind))
   const key = $derived(scopeKey(scope))
   const conversation = $derived(conversations[key])
   const scopeState = $derived(chatThreads.scopes[key])
@@ -135,12 +126,9 @@
     const task = chatThreads.inspected
     return task && task.parentThreadId === threadId ? task : undefined
   })
-  const scopeLabel = $derived(scopeDocument
-    ? scopeDocument.title.trim() || 'Untitled'
-    : studio.folder?.name || studio.project?.name || '')
-  const scopeTooltip = $derived(scopeLabel ? chatScopeTooltip(scopeKind, scopeLabel) : '')
-  const placeholder = $derived(scopeCopy.placeholder)
-  const busy = $derived(!!runId || !!conversation?.pending || !!conversation?.staging)
+  const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
+  const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
+  const busy = $derived(!!scopeState?.loading || !!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   const hasVoice = $derived(plugins.voiceProviders.length > 0)
   const chatVoiceActive = $derived(voice.active && voice.activeTargetKind === 'chat')
@@ -212,18 +200,24 @@
   })
 
   $effect(() => {
+    void activeDocId
+    runCheckpoints = new Map()
+    checkpointError = ''
+  })
+
+  $effect(() => {
     const docId = activeDocId
     const ids = assistantRunIds
     const live = runId
     const bump = checkpointRefresh
     void [live, bump]
+    const seq = ++checkpointSeq
     if (!docId || !ids.length) {
       untrack(() => {
         if (runCheckpoints.size) runCheckpoints = new Map()
       })
       return
     }
-    const seq = ++checkpointSeq
     void writing.ListRunRevisions(docId, ids).then(list => {
       if (seq !== checkpointSeq) return
       runCheckpoints = indexRunCheckpoints(list ?? [])
@@ -248,7 +242,7 @@
   }
 
   async function revertTurn(checkpoint: RunCheckpoint) {
-    if (revertingRunId || editor.locked || studio.switching) return
+    if (checkpoint.documentId !== activeDocId || revertingRunId || editor.locked || studio.switching) return
     revertingRunId = checkpoint.runId
     checkpointError = ''
     try {
@@ -267,12 +261,11 @@
 
   $effect(() => {
     const currentKey = key
-    const target = { projectId: scope.projectId, documentId: scope.documentId }
     if (!conversations[currentKey]) conversations[currentKey] = { text: '', files: [] }
-    // Reads the scope's threads (importing chats an earlier version kept in localStorage first).
+    // Only a project change resets the inspector and scroll position.
     untrack(() => {
       chatThreads.closeInspector()
-      void chatThreads.loadScope(target)
+      void chatThreads.loadScope(scope)
     })
     follow = true
     dragging = false
@@ -391,20 +384,18 @@
     chatThreads.newChat(scope)
     conversation.text = ''
     conversation.files = []
+    conversation.contexts = []
     conversation.error = ''
     follow = true
     void focusComposer()
   }
 
-  /** Opens a chat from the history. A chat of another document opens that document with it. */
-  async function openThread(next: Thread) {
+  /** Switching conversations leaves the open file alone. */
+  function openThread(next: Thread) {
     historyOpen = false
+    if (next.projectId !== scope.projectId) return
     chatThreads.setActive(next)
     follow = true
-    if (next.projectId === scope.projectId && next.documentId !== scope.documentId) {
-      if (onopendocument) await onopendocument(next.documentId || null)
-      else await studio.selectDocument(next.documentId || null)
-    }
     void focusComposer()
   }
 
@@ -585,6 +576,8 @@
     const draft = conversation
     const storageKey = key
     const target = scope
+    const isBrowserScope = scopeKind === 'browser' && !!target.documentId
+    const stillCurrent = () => key === storageKey && target.documentId === scope.documentId && !studio.switching
     if (!draft || busy || studio.switching) return
     if (!draft.text.trim() && !draft.files.length && !draft.contexts?.length) return
     draft.pending = true
@@ -596,13 +589,13 @@
         if (key === storageKey && open) onsetup()
         return
       }
-      const isBrowserScope = scopeKind === 'browser' && !!target.documentId
+      if (!stillCurrent()) return
       if (isBrowserScope) {
         if (browserStore.activeFile?.id === target.documentId) {
           await browserStore.flushActiveFileSave()
         }
-        if (key !== storageKey) return
-      } else if (target.documentId && (key !== storageKey || !await editor.flush() || key !== storageKey)) {
+        if (!stillCurrent()) return
+      } else if (target.documentId && !await editor.flush()) {
         draft.error = editor.error || 'Save the document before starting a chat turn.'
         return
       }
@@ -610,12 +603,13 @@
       if (!target.documentId) {
         if (browserFeature.enabled && browserFeature.workspaceTabOpen && browserStore.activeFile) {
           await browserStore.flushActiveFileSave()
-          if (key !== storageKey) return
+          if (!stillCurrent()) return
         } else if (editor.draft) {
           await editor.flush()
-          if (key !== storageKey) return
+          if (!stillCurrent()) return
         }
       }
+      if (!stillCurrent()) return
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])
       const message = contexts.length
@@ -627,6 +621,7 @@
       const chosen = chatThreads.settings(target)
       // The first message of a new chat creates its stored draft.
       const stored = await chatThreads.ensureThread(target, { harness, model, effort })
+      if (!stillCurrent() || stored.id !== chatThreads.activeThread(target)?.id) return
       const local = isLocalThread(stored.id)
       const thread = { messages: chatThreads.messages[stored.id]?.items ?? [] }
       const id = await assistant.startChat({
@@ -750,12 +745,8 @@
     <div class="heading">
       <h2>Chat</h2>
       {#if scopeLabel}
-        <span class="scope" data-scope-kind={scopeKind} title={scopeTooltip}>
-          {#if scopeKind === 'browser'}<Globe size={12} strokeWidth={1.9} aria-hidden="true" />
-          {:else if scopeKind === 'presentation'}<Presentation size={12} strokeWidth={1.9} aria-hidden="true" />
-          {:else if scopeKind === 'spreadsheet'}<Sheet size={12} strokeWidth={1.9} aria-hidden="true" />
-          {:else if scopeKind === 'document'}<FileText size={12} strokeWidth={1.9} aria-hidden="true" />
-          {:else}<Folder size={12} strokeWidth={1.9} aria-hidden="true" />{/if}
+        <span class="scope" data-scope-kind="project" title={'Project: ' + scopeLabel}>
+          <Folder size={12} strokeWidth={1.9} aria-hidden="true" />
           <bdi dir="auto">{scopeLabel}</bdi>
         </span>
       {/if}
@@ -786,8 +777,8 @@
         {:else}
           <div class="empty">
             <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
-            <p>{scopeCopy.emptyTitle}</p>
-            <span>{scopeCopy.emptyHint}</span>
+            <p>{scope.projectId ? 'Ask about this project' : 'Ask a question'}</p>
+            {#if scope.projectId}<span>The open file is included as context for each message.</span>{/if}
           </div>
         {/if}
       {/if}
@@ -952,7 +943,7 @@
               onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
           {:else}
             <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-              disabled={conversation.staging || conversation.pending || studio.switching || !ready}>
+              disabled={busy || studio.switching || !ready}>
               <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           {/if}
@@ -965,8 +956,8 @@
 </section>
 
 {#if historyOpen}
-  <ChatHistory {scope} {scopeKind} activeThreadId={threadId} onclose={() => { historyOpen = false }}
-    onopen={next => void openThread(next)} onnew={newChat} />
+  <ChatHistory projectId={scope.projectId} activeThreadId={threadId} onclose={() => { historyOpen = false }}
+    onopen={openThread} onnew={newChat} />
 {/if}
 
 {#if optionsOpen}

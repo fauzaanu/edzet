@@ -130,8 +130,8 @@ func (c *Chats) GetThread(ctx context.Context, id string) (chat.Thread, error) {
 	return c.store().GetChatThread(ctx, id)
 }
 
-// ListThreads pages the chats of one scope: a document, or the folder itself
-// when DocumentID is empty. AllDocuments lists the whole project.
+// ListThreads pages a project's conversations with AllDocuments. Callers
+// can also filter by the most recent document or an empty folder context.
 func (c *Chats) ListThreads(ctx context.Context, req chat.ListThreadsRequest) (chat.ThreadPage, error) {
 	if req.ProjectID == "" {
 		return chat.ThreadPage{}, invalid("projectId is required")

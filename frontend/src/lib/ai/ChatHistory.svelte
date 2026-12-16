@@ -6,14 +6,13 @@
   import Modal from '../components/Modal.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { browserStore } from '../stores/browser.svelte'
-  import { chatThreads, modelLabel, type ChatScope } from '../stores/chatThreads.svelte'
+  import { chatThreads, modelLabel } from '../stores/chatThreads.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { chatScopeCopy, chatScopeKind, chatScopeTooltip, type ChatScopeKind } from './chatScope'
+  import { chatScopeKind, type ChatScopeKind } from './chatScope'
 
-  /** The chats of the open document or folder: search, switch, rename, archive and delete. */
-  let { scope, scopeKind, activeThreadId, onclose, onopen, onnew }: {
-    scope: ChatScope
-    scopeKind?: ChatScopeKind
+  /** The chats of the current project: search, switch, rename, archive and delete. */
+  let { projectId, activeThreadId, onclose, onopen, onnew }: {
+    projectId: string
     activeThreadId: string
     onclose: () => void
     onopen: (thread: Thread) => void
@@ -22,7 +21,6 @@
 
   const PAGE = 30
   let query = $state('')
-  let everywhere = $state(false)
   let archived = $state(false)
   let items = $state<Thread[]>([])
   let nextCursor = $state('')
@@ -37,26 +35,16 @@
   let deleting = $state(false)
   let request = 0
 
-  const effectiveScopeKind = $derived.by<ChatScopeKind>(() => {
-    if (scopeKind) return scopeKind
-    if (!scope.documentId) return 'vault'
-    const listed = studio.documents.find(item => item.id === scope.documentId)
-    if (listed) return chatScopeKind(listed.kind)
-    if (browserStore.activeFile?.id === scope.documentId) return 'browser'
-    return 'document'
-  })
-  const hereLabel = $derived(chatScopeCopy(effectiveScopeKind).historyHere)
-
   function listRequest(cursor: string) {
     return {
-      projectId: scope.projectId, documentId: scope.documentId, allDocuments: everywhere, query: query.trim(),
+      projectId, documentId: '', allDocuments: true, query: query.trim(),
       includeSubagents: false, includeArchived: archived, cursor, limit: PAGE,
     }
   }
 
   async function load() {
     const token = ++request
-    if (!scope.projectId) {
+    if (!projectId) {
       items = []
       nextCursor = ''
       loading = false
@@ -96,7 +84,7 @@
   // Typing waits a moment; a filter change or a stored change reads at once.
   let typed = ''
   $effect(() => {
-    void [scope.projectId, scope.documentId, everywhere, archived, chatThreads.revision]
+    void [projectId, archived, chatThreads.revision]
     const text = query
     if (text === typed) {
       void load()
@@ -108,7 +96,6 @@
   })
 
   function documentLabel(thread: Thread) {
-    if (!thread.documentId) return 'Folder chat'
     const listed = studio.documents.find(item => item.id === thread.documentId)
     if (listed) return listed.title.trim() || 'Untitled'
     if (browserStore.activeFile?.id === thread.documentId) {
@@ -232,11 +219,6 @@
         <Search size={14} strokeWidth={1.9} aria-hidden="true" />
         <input type="search" bind:value={query} dir="auto" placeholder="Search chats" aria-label="Search chats" autocomplete="off" spellcheck="false" />
       </label>
-      <div class="segments" role="group" aria-label="Which chats to list">
-        <button type="button" class="ghost sm" aria-pressed={!everywhere} onclick={() => { everywhere = false }}>{hereLabel}</button>
-        <button type="button" class="ghost sm" aria-pressed={everywhere} title="Chats of every document in this folder"
-          onclick={() => { everywhere = true }}>All in folder</button>
-      </div>
       <button type="button" class="ghost sm" aria-pressed={archived} title="Also list archived chats" onclick={() => { archived = !archived }}>
         <Archive size={13} strokeWidth={1.9} aria-hidden="true" /> Show archived
       </button>
@@ -267,9 +249,9 @@
                     <span class="provider" aria-hidden="true"><ProviderIcon provider={thread.harness} size={13} /></span>
                     <span class="model" dir="auto">{modelLabel(thread.harness, thread.model)}</span>
                   {/if}
-                  {#if everywhere}
+                  {#if thread.documentId}
                     {@const kind = documentKind(thread)}
-                    <span class="where" data-kind={kind} title={kind === 'vault' ? 'Folder chat' : chatScopeTooltip(kind, documentLabel(thread))}>
+                    <span class="where" data-kind={kind} title={'Last file: ' + documentLabel(thread)}>
                       {#if kind === 'browser'}<Globe size={11} strokeWidth={1.9} aria-hidden="true" />
                       {:else if kind === 'presentation'}<Presentation size={11} strokeWidth={1.9} aria-hidden="true" />
                       {:else if kind === 'spreadsheet'}<Sheet size={11} strokeWidth={1.9} aria-hidden="true" />
@@ -364,9 +346,7 @@
     font-size: var(--fs-13);
   }
   .search input:focus-visible { outline: none; }
-  .segments { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface); }
   .filters button { gap: 5px; font-size: var(--fs-12); white-space: nowrap; }
-  .segments button[aria-pressed="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
   .new-chat { gap: 5px; color: var(--accent); }
   .filters button.sm { padding-inline: 7px; }
   @media (max-width: 560px) {

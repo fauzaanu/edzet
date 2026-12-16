@@ -316,10 +316,8 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   backdrop-filter: blur(20px) saturate(180%);
   border-block-end: 1px solid var(--line);
 }
-/* AI at work on the open item: the status strip takes a calm emerald wash, an
-   ambient glow and a light sweep along its lower rim. Decorative only; the
-   AI indicator carries the status, and none of it prints. */
-.masthead-glow {
+/* The activity wash stays within the working file. */
+.file-glow {
   position: absolute;
   z-index: -1;
   inset: 0;
@@ -327,29 +325,24 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   background:
     linear-gradient(90deg, transparent, rgb(16 185 129 / 14%) 30%, rgb(45 212 191 / 16%) 50%, rgb(16 185 129 / 14%) 70%, transparent) 0 0 / 200% 100%,
     linear-gradient(light-dark(rgb(16 185 129 / 6%), rgb(16 185 129 / 9%)), light-dark(rgb(16 185 129 / 10%), rgb(16 185 129 / 14%)));
-  box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 28%), rgb(16 185 129 / 36%)), 0 0 18px light-dark(rgb(16 185 129 / 18%), rgb(16 185 129 / 26%));
-  animation: masthead-shimmer 3.2s linear infinite, masthead-breathe 2.6s ease-in-out infinite alternate;
+  animation: file-shimmer 3.2s linear infinite;
 }
-.masthead-glow::after {
+.file-glow::after {
   content: '';
   position: absolute;
   inset-inline: 0;
-  inset-block-end: -1px;
+  inset-block-end: 0;
   block-size: 2px;
   background: linear-gradient(90deg, transparent, #10b981 25%, #2dd4bf 50%, #a3e635 75%, transparent) 0 0 / 200% 100%;
-  animation: masthead-shimmer 2.2s linear infinite;
+  animation: file-shimmer 2.2s linear infinite;
 }
 
-@keyframes masthead-shimmer { from { background-position: 200% 0, 0 0; } to { background-position: 0 0, 0 0; } }
-@keyframes masthead-breathe {
-  from { box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 22%), rgb(16 185 129 / 30%)), 0 0 12px light-dark(rgb(16 185 129 / 12%), rgb(16 185 129 / 18%)); }
-  to { box-shadow: inset 0 0 0 1px light-dark(rgb(16 185 129 / 40%), rgb(16 185 129 / 50%)), 0 0 26px light-dark(rgb(16 185 129 / 26%), rgb(16 185 129 / 34%)); }
-}
+@keyframes file-shimmer { from { background-position: 200% 0, 0 0; } to { background-position: 0 0, 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .masthead-glow, .masthead-glow::after { animation: none; }
+  .file-glow, .file-glow::after { animation: none; }
 }
 @media print {
-  .masthead-glow { display: none; }
+  .file-glow { display: none; }
 }
 .masthead :is(.masthead-group, .masthead-lead) > button {
   min-block-size: var(--h-compact);
@@ -372,6 +365,8 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .masthead-lead { display: flex; align-items: center; gap: 4px; justify-self: start; }
 /* The open file's name sits in the middle column and truncates; it is never hidden. */
 .masthead-title {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -407,7 +402,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
 .save-status svg { flex: none; }
 .save-status.saving svg { animation: save-spin 900ms linear infinite; }
 @keyframes save-spin { to { rotate: 360deg; } }
-.masthead .save-failed {
+.save-failed {
   flex: none;
   gap: 5px;
   min-block-size: 22px;
@@ -418,7 +413,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   font-size: var(--fs-12);
   font-weight: 500;
 }
-.masthead .save-failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+.save-failed:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .masthead-actions { display: flex; align-items: center; gap: 8px; justify-self: end; }
 
 /* ==========================================================================
@@ -750,25 +745,10 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   background: var(--chrome);
   backdrop-filter: none;
 }
-.docked .masthead-lead { display: none; }
-.docked .masthead-title {
-  position: relative;
-  isolation: isolate;
-  min-block-size: 36px;
-  padding: 4px 11px;
-  gap: 6px;
-  justify-content: flex-start;
-  border-block-end: 1px solid var(--line);
-}
-.docked .masthead-title:empty { display: none; }
-.docked .masthead-title .file-title { flex: 1; min-inline-size: 0; }
-.docked .masthead-title .save-text { position: static; inline-size: auto; block-size: auto; clip-path: none; }
-.docked .save-status { color: var(--muted); gap: 3px; }
 .docked .masthead-actions { padding: 5px 7px; --tool-width: 26px; }
 .docked .masthead-group { flex: 1; min-inline-size: 0; flex-wrap: wrap; gap: 2px; }
 .docked .masthead-group > .workspace-more { margin-inline-start: auto; }
 .docked .masthead-group > button:has(svg) { inline-size: var(--tool-width); padding-inline: 0; }
-.docked .masthead-glow { box-shadow: none; animation: masthead-shimmer 3.2s linear infinite; }
 @container masthead (max-width: 224px) {
   .docked .masthead-actions { --tool-width: 24px; padding-inline: 4px; }
   .docked .masthead-group { gap: 1px; }
@@ -778,7 +758,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 }
 @media (prefers-reduced-motion: reduce) {
   button, input, textarea, select, :is(button.switch, .switch)::after { transition: none; }
-  .save-status.saving svg, .docked .masthead-glow { animation: none; }
+  .save-status.saving svg { animation: none; }
 }
 
 /* ==========================================================================

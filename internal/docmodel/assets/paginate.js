@@ -305,23 +305,35 @@
       return this.page.flow.getBoundingClientRect();
     }
 
-    // overflowing reports whether a node (or the whole flow) spills out of the
-    // page flow box, in any column.
+    // With pre-wrap, a line's trailing spaces hang outside the inline
+    // margin and still get range rectangles. A page break cannot fix this.
+    // Only multicolumn layout puts later lines past the inline edge, in
+    // another column across the gutter (on the left for RTL).
+    outsideFlow(r, box) {
+      if (r.width <= 0 && r.height <= 0) return false;
+      if (r.bottom > box.bottom + EPS || r.top < box.top - EPS) return true;
+      const section = this.page.section;
+      return section.columns > 1 &&
+        (r.left >= box.right + section.gap - EPS || r.right <= box.left - section.gap + EPS);
+    }
+
     overflowing(node) {
       const box = this.flowRect();
       const target = node || this.page.flow;
+      // Keep real, oversized block boxes on the scale-to-fit path.
+      if (target.nodeType === 1 && target !== this.page.flow) {
+        for (const r of target.getClientRects()) {
+          if (r.width > box.width + EPS || this.outsideFlow(r, box)) return true;
+        }
+      }
       const range = this.doc.createRange();
       range.selectNodeContents(target);
-      const rects = Array.from(range.getClientRects());
-      if (target.nodeType === 1 && target !== this.page.flow) rects.push(...target.getClientRects());
-      return rects.some((r) => (r.width > 0 || r.height > 0) &&
-        (r.bottom > box.bottom + EPS || r.right > box.right + EPS || r.left < box.left - EPS || r.top < box.top - EPS));
+      return !this.rangeFits(range, box);
     }
 
-    rangeFits(range) {
-      const box = this.flowRect();
+    rangeFits(range, box = this.flowRect()) {
       for (const r of range.getClientRects()) {
-        if (r.bottom > box.bottom + EPS || r.right > box.right + EPS || r.left < box.left - EPS) return false;
+        if (this.outsideFlow(r, box)) return false;
       }
       return true;
     }

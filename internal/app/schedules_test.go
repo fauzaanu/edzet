@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"edzet/internal/ai"
 	"edzet/internal/chat"
+	"edzet/internal/model"
 )
 
 func TestScheduledChatRunsOnceAfterCurrentReply(t *testing.T) {
@@ -89,5 +91,45 @@ func TestScheduleCancellationAndValidation(t *testing.T) {
 	b.end(run)
 	if next, err := b.chats.store().NextSchedule(ctx); err != nil || !next.IsZero() {
 		t.Fatal("stopped chat retained schedule")
+	}
+}
+
+func TestScheduleStaysWithOriginatingFileAcrossProjectTurns(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+	file, err := b.w.CreateDocument(ctx, model.Document{ProjectID: thread.ProjectID, Title: "Original", Kind: model.DocumentNote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := b.driver.hold("follow")
+	defer release()
+	run, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "HOLD:follow",
+		Scope: ai.Scope{ProjectID: thread.ProjectID, DocumentID: file.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "Overlapping turn",
+		Scope: ai.Scope{ProjectID: thread.ProjectID}}); err == nil {
+		t.Fatal("a concurrent turn replaced the live file context")
+	}
+	if _, err := b.ai.Schedule(ctx, thread.ID, run, ScheduleRequest{Task: "Check progress", DelaySeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	b.end(run)
+	next, err := b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: "Different task",
+		Scope: ai.Scope{ProjectID: thread.ProjectID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.end(next)
+	if err := b.ai.runDue(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	b.end(b.wakeRun())
+	runs := b.driver.requests()
+	if len(runs) != 3 || runs[1].Scope.DocumentID != "" || runs[2].Scope.DocumentID != file.ID || runs[2].ThreadID != thread.ID {
+		t.Fatal("scheduled follow-up changed file or thread")
 	}
 }

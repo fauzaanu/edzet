@@ -1,38 +1,31 @@
 <script lang="ts">
-  // The one AI indicator, in the file status strip for documents, presentations and
-  // spreadsheets alike: the working provider's logo in a square frame with an
-  // emerald sweep orbiting it, a short live wave and a spoken activity for the
-  // item. No words beside the logo: the status strip glows while a run holds
-  // the item, and screen readers hear who is doing what. Sharp corners; never printed.
+  // Each working file shows the provider for its oldest live run.
   import ProviderIcon from '../components/ProviderIcon.svelte'
-  import { presence } from '../stores/presence.svelte'
+  import { presence, type PresenceRun } from '../stores/presence.svelte'
   import { providers, type HarnessId } from './providers'
 
-  let { documentId, projectId, noun = 'document' }: { documentId: string | undefined; projectId?: string | null; noun?: string } = $props()
+  let { documentId, run, noun }: { documentId: string; run: PresenceRun; noun: string } = $props()
 
-  // Lit for the whole run: while it holds the open item, works in the open folder or thinks between calls.
-  const runs = $derived(presence.working(documentId, projectId))
   const activity = $derived.by(() => {
     const glow = presence.glow(documentId)
-    const modes = [glow.page, ...glow.blocks.values(), ...(documentId ? presence.items(documentId).map(item => item.mode) : [])]
+    const modes = [glow.page, ...glow.blocks.values(), ...presence.items(documentId).map(item => item.mode)]
     return modes.includes('write') ? 'write' : modes.includes('read') ? 'read' : null
   })
-  const harness = $derived(runs[0]?.harness as HarnessId | undefined)
+  const harness = $derived(run.harness as HarnessId)
   const providerName = $derived(providers.find(provider => provider.id === harness)?.label ?? 'The AI')
   const verb = $derived(activity === 'write' ? 'is writing' : activity === 'read' ? 'is reading' : 'is working on')
-  const spoken = $derived(providerName + ' ' + verb + (documentId ? ' this ' + noun : ' in this folder'))
+  const spoken = $derived(providerName + ' ' + verb + ' this ' + noun)
 </script>
 
-{#if runs.length}
-  <div class="ai-indicator" role="status" aria-label={spoken} lang="en" dir="ltr" data-activity={activity ?? 'work'}
-    title={spoken + '. Editing returns when it finishes or you stop it in the chat.'}>
-    <span class="ai-logo" aria-hidden="true">
-      <span class="ai-logo-mark"><ProviderIcon provider={runs[0].harness as HarnessId} size={13} /></span>
-    </span>
-    <span class="ai-wave" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="sr-only">{spoken}</span>
-  </div>
-{/if}
+<span class="ai-indicator" role="status" aria-label={spoken} lang="en" dir="ltr" data-activity={activity ?? 'work'}
+  title={spoken + '. Editing returns when it finishes or you stop it in the chat.'}>
+  <span class="ai-logo" aria-hidden="true">
+    <span class="ai-logo-mark"><ProviderIcon provider={harness} size={13} /></span>
+  </span>
+  <span class="ai-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+  <span class="sr-only">{spoken}</span>
+</span>
+
 
 <style>
   .ai-indicator {
@@ -40,9 +33,9 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 7px;
-    block-size: 26px;
-    padding-inline: 3px 7px;
+    gap: 4px;
+    block-size: 22px;
+    padding-inline: 0 5px;
     border: 1px solid rgb(16 185 129 / 55%);
     border-radius: 0;
     background: color-mix(in srgb, var(--paper) 88%, var(--ai-emerald));

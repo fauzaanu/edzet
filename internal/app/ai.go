@@ -211,20 +211,26 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if thread.Relation != chat.RelationChat {
 		return "", invalid("a sub-agent thread cannot be continued")
 	}
-	if (request.Scope.ProjectID != "" && request.Scope.ProjectID != thread.ProjectID) ||
-		(request.Scope.DocumentID != "" && request.Scope.DocumentID != thread.DocumentID) {
-		return "", invalid("the chat thread belongs to a different project or document")
+	// A second send racing a wake or a file switch must not retarget a
+	// running turn, its children or its pending schedule.
+	a.mu.Lock()
+	busy := a.active[thread.ID] != ""
+	a.mu.Unlock()
+	if busy {
+		return "", invalid("this chat is already running")
 	}
-	request.Scope = ai.Scope{ProjectID: thread.ProjectID, DocumentID: thread.DocumentID}
-	if origin == "" {
-		// The thread remembers how its last turn ran, for a later wake-up.
-		mode := cmp.Or(strings.TrimSpace(request.SkillMode), ai.SkillModeManual)
-		if thread, err = a.chats.update(ctx, thread.ID, func(t *chat.Thread) error {
-			return applySettings(t, chat.ThreadSettings{SkillMode: &mode, SetSkillNames: true, SkillNames: request.SkillNames,
-				SubagentsOn: request.SubagentsEnabled, Harness: &request.Harness, Model: &request.Model, Effort: &request.Effort})
-		}); err != nil {
-			return "", err
-		}
+	// The conversation belongs to the project. An explicit project with no
+	// document means the folder itself. Older callers and sub-agent wake-ups
+	// omit the scope and continue with the thread's most recent file.
+	if request.Scope.ProjectID != "" && request.Scope.ProjectID != thread.ProjectID {
+		return "", invalid("the chat thread belongs to a different project")
+	}
+	if request.Scope.ProjectID == "" && request.Scope.DocumentID == "" {
+		request.Scope.DocumentID = thread.DocumentID
+	}
+	request.Scope.ProjectID = thread.ProjectID
+	if origin == "" && request.SubagentsEnabled != nil {
+		thread.SubagentsOn = *request.SubagentsEnabled
 	}
 	if len(request.History) == 0 {
 		if request.History, err = a.chats.History(ctx, thread.ID); err != nil {
@@ -246,6 +252,21 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	run, err := a.chatRunFor(ctx, request, turn)
 	if err != nil {
 		return "", err
+	}
+	// chatRunFor verifies the document belongs to this project before any
+	// settings or file pointer are changed. Children inherit this context.
+	if origin == "" || thread.DocumentID != request.Scope.DocumentID {
+		mode := cmp.Or(strings.TrimSpace(request.SkillMode), ai.SkillModeManual)
+		if thread, err = a.chats.update(ctx, thread.ID, func(t *chat.Thread) error {
+			t.DocumentID = request.Scope.DocumentID
+			if origin != "" {
+				return nil
+			}
+			return applySettings(t, chat.ThreadSettings{SkillMode: &mode, SetSkillNames: true, SkillNames: request.SkillNames,
+				SubagentsOn: request.SubagentsEnabled, Harness: &request.Harness, Model: &request.Model, Effort: &request.Effort})
+		}); err != nil {
+			return "", err
+		}
 	}
 	a.mu.Lock()
 	id, err := a.runner.Start(run)

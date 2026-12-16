@@ -48,14 +48,15 @@ Rules for local AI CLI harnesses, AI provider plugins, Agent Skills, Chat persis
 
 ## Chat persistence (`internal/chat`)
 
-- Persist chats in SQLite (`internal/chat`, `chat_*` tables, schema 12) as threads per folder or document scope: every message, each harness's `SessionID`, and the thread's settings (skills, sub-agents, harness, model, and effort).
+- Persist chats in SQLite (`internal/chat`, `chat_*` tables, schema 16) as threads per project: every message, each harness's `SessionID`, and the thread's settings (skills, sub-agents, harness, model, and effort).
+- Use `allDocuments` for project history, including older file chats. The thread's document ID is the latest turn's context. Sending a message captures the open file or an empty folder context. Changing files alone never switches chats. Validate project membership before updating a thread.
 - There is no message cap in storage; a turn still sends only the latest 50 messages as its prompt window, and the chat loads messages in pages with Load earlier.
-- Chats an earlier version kept in `localStorage` (`edzet.chat.v1.*`) are imported once per storage key and the keys are never deleted. Only per-device conveniences stay in `localStorage` (sidebar width, the last open thread per scope, model picks).
+- Chats an earlier version kept in `localStorage` (`edzet.chat.v1.*`) are imported once per storage key and the keys are never deleted. Only per-device conveniences stay in `localStorage` (sidebar width, the last open thread per project, model picks).
 
 ## Scheduled follow-ups
 
 - A stored top-level chat can use `edzet_schedule_task` independently of the sub-agent toggle. Provide a task and either `delaySeconds` or an RFC3339 `runAt` with time zone, up to 30 days ahead. Each chat can have one pending task. After ten consecutive scheduled turns, another user message is required.
-- Pending tasks survive restart. Only the desktop runs them, once providers have loaded and the thread is idle. The continuation uses the thread’s folder, document, current settings, session and recent history. It emits a wake event and saves the assistant reply with origin `scheduled`.
+- Pending tasks survive restart. Only the desktop runs them, once providers have loaded and the thread is idle. The continuation uses the thread’s folder, the document captured when scheduled, current settings, session and recent history. It emits a wake event and saves the assistant reply with origin `scheduled`.
 - Chat shows the task, local time and Cancel. Stopping the chat, archiving it or deleting it cancels pending work. A task is claimed before starting the provider so a crash cannot replay an action automatically. If the provider cannot start, Chat reports the failure.
 
 ## Sub-agents

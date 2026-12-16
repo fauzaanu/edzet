@@ -151,12 +151,12 @@ func (a *AI) resumeSchedule(ctx context.Context, id string, now time.Time) error
 	}
 	// Claim once before invoking the provider. A cancelled or replaced task
 	// must never run, including after a restart.
-	ok, err := a.chats.store().RemoveSchedule(ctx, id, t.Schedule.ID)
+	documentID, ok, err := a.chats.store().ClaimSchedule(ctx, id, t.Schedule.ID)
 	if err != nil || !ok {
 		return err
 	}
 	if _, err = a.workspace.SidebarFolder(ctx, t.ProjectID); err == nil {
-		_, err = a.startThreadTurn(ctx, ChatRequest{ThreadID: id, Harness: t.Harness, Model: t.Model, Effort: t.Effort, SkillNames: t.SkillNames, SkillMode: t.SkillMode,
+		_, err = a.startThreadTurn(ctx, ChatRequest{ThreadID: id, Scope: ai.Scope{ProjectID: t.ProjectID, DocumentID: documentID}, Harness: t.Harness, Model: t.Model, Effort: t.Effort, SkillNames: t.SkillNames, SkillMode: t.SkillMode,
 			Message: "Scheduled follow-up to this chat. Check the current state, respect later user instructions, and finish the requested work. If still waiting, schedule another check only if needed.\n" + t.Schedule.Task}, chat.OriginScheduled)
 	}
 	if err != nil {

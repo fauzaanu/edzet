@@ -92,9 +92,9 @@ Default workspace data location is `~/Library/Application Support/Edzet/`, with 
 | `settings` | `key PK, value_json, version, updated_at`. Allowlisted non-secret keys: `fontFamily`, `uiFontFamily`, `customFonts`, `fontSize`, `lineHeight`, `phoneticTyping` (read compatibility), `theme`, `defaultHarness`, `autoCheckUpdates`. |
 | `ai_usage` | Local run log per harness, kept for compatibility. Not shown in the UI: quota left comes from the CLIs. |
 | `vault_entries` | Tracks vault file/folder paths, keys and content hashes for conflict-safe synchronization. |
-| `chat_threads` | One chat per row (schema 12): project, optional document, title, skills mode and names, sub-agents on or off, harness, model, effort, archive time. A sub-agent's thread points at its parent and root thread and is one level deep. |
+| `chat_threads` | One chat per row (schema 12): project, most recent document context, title, skills mode and names, sub-agents on or off, harness, model, effort, archive time. A sub-agent's thread points at its parent and root thread and is one level deep. |
 | `chat_messages` | Every message of a thread in order (`seq`): role, text, harness, model, effort, run ID, status, origin (`wake` for a completion wake-up), error, attachment refs and redacted activity JSON. No cap; a turn sends the latest 50 as history. |
-| `chat_schedules` | One pending follow-up per thread (schema 15), with a unique cancellation ID, UTC due time and task. Archive or deletion cancels it. |
+| `chat_schedules` | One pending follow-up per thread (schema 15), with a unique cancellation ID, UTC due time, task and originating document (schema 16). Archive or deletion cancels it. |
 | `chat_thread_sessions` | The provider session of a thread per harness. |
 | `chat_subagents` | One sub-agent task per row: parent and child thread, parent and child run, role, mode, title, task, target harness, model and effort, status, result, error, who cancelled it and whether the result was delivered to the parent. |
 | `chat_imports` | The localStorage keys (`edzet.chat.v1.*`) already imported, so an import runs once per key. |

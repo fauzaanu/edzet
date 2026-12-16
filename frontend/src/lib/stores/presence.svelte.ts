@@ -72,8 +72,6 @@ class Presence {
   focusing = $state<Record<string, Focus>>({})
   /** The latest item a live chat run created or changed elsewhere, until the app handles it. */
   request = $state<FollowRequest | null>(null)
-  /** While the app follows a run to another item, chat stays on the run's own scope. */
-  chatScope = $state<PresenceRun['scope'] | null>(null)
   private creating: { key: string; runId: string; created: { kind: ItemKind; title?: string } }[] = []
   /** run:document pairs already followed (or the run's own scope), so each is followed once. */
   private followed = new Set<string>()
@@ -211,15 +209,17 @@ class Presence {
       && (run.scope.documentId === documentId || run.written.includes(documentId)))
   }
 
-  /**
-   * Live runs the top bar shows: chat runs holding the open item, inline runs on
-   * it, and chat runs working in the open folder (a workspace chat, or one whose
-   * item the user left). Empty only once every such run has ended.
-   */
-  working(documentId: string | undefined, projectId: string | null | undefined): PresenceRun[] {
-    return Object.values(this.runs).filter(run => run.live && (
-      (!!documentId && (run.scope.documentId === documentId || run.written.includes(documentId)))
-      || (run.kind === 'chat' && !!projectId && run.scope.projectId === projectId)))
+  /** File cards follow the scope captured at send time and each file the run
+   * writes. Switching the open editor never transfers a live run to another file. */
+  workingFiles(projectId: string | null | undefined) {
+    const files = new Map<string, PresenceRun>()
+    for (const run of Object.values(this.runs)) {
+      if (!run.live || (run.scope.projectId && run.scope.projectId !== projectId)) continue
+      for (const id of [run.scope.documentId, ...run.written]) {
+        if (id && run.startedAt < (files.get(id)?.startedAt ?? Infinity)) files.set(id, run)
+      }
+    }
+    return files
   }
 
   glow(documentId: string | undefined): Glow {

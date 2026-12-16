@@ -426,3 +426,56 @@ func TestCreateThreadDefaultSkillsForKind(t *testing.T) {
 		t.Fatalf("disabled skill was preselected: %v", *afterDisable.SkillNames)
 	}
 }
+
+func TestProjectChatFollowsEachTurnWithoutLosingHistory(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	project := b.folder.Workspace.ID
+	makeFile := func(project, title string) model.Document {
+		t.Helper()
+		doc, err := b.w.store.CreateDocument(ctx, model.Document{ProjectID: project, Title: title, Kind: model.DocumentNote})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	first := makeFile(project, "Initial proposal")
+	second := makeFile(project, "Updated draft")
+	outside := makeFile(createProject(t, b.w, "Other").ID, "Unrelated")
+	// Simulate an existing chat created before project-wide selection.
+	thread, err := b.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: project, DocumentID: first.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(document, message string) (string, error) {
+		return b.ai.StartChat(ctx, ChatRequest{ThreadID: thread.ID, Harness: "fake", Message: message,
+			Scope: ai.Scope{ProjectID: project, DocumentID: document}})
+	}
+	b.end(b.send(thread.ID, "First question"))
+	run, err := send(second.ID, "Continue here")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.end(run)
+	runs := b.driver.requests()
+	if len(runs) != 2 || runs[0].Scope.DocumentID != first.ID || runs[1].Scope.DocumentID != second.ID ||
+		runs[1].ThreadID != thread.ID || runs[1].SessionID != "sess-fake" || len(runs[1].History) != 2 ||
+		!strings.Contains(runs[1].Prompt, second.Title) || strings.Contains(runs[1].Prompt, first.Title) {
+		t.Fatal("file switch lost the thread, history or current file context")
+	}
+	if _, err := send(outside.ID, "Cross project"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("accepted a document from another project: %v", err)
+	}
+	page, err := b.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: project, AllDocuments: true})
+	if err != nil || len(page.Items) != 1 || page.Items[0].DocumentID != second.ID || page.Items[0].MessageCount != 4 {
+		t.Fatalf("project history changed after invalid request: %+v, %v", page, err)
+	}
+	run, err = send("", "Now work across the folder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.end(run)
+	if last := b.driver.requests()[2]; last.Scope.DocumentID != "" || last.Scope.ProjectID != project || len(last.History) != 4 {
+		t.Fatal("explicit project scope retained a stale document")
+	}
+}

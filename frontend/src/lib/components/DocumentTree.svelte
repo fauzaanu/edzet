@@ -83,11 +83,14 @@
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
+  import AIIndicator from '../ai/AIIndicator.svelte'
+  import FileSaveStatus from './FileSaveStatus.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onmode, onimport, onexported, footer, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, onexported, footer, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+    onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
     footer: Snippet
@@ -136,16 +139,7 @@
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const pinnedFiles = $derived(studio.documents.filter(item => pins.has(item.id)))
-  const running = $derived.by(() => {
-    const runs = new Map<string, number>()
-    for (const run of Object.values(presence.runs)) {
-      if (!run.live || (run.scope.projectId && run.scope.projectId !== studio.projectId)) continue
-      for (const id of [run.scope.documentId, ...run.written]) {
-        if (id) runs.set(id, Math.min(runs.get(id) ?? Infinity, run.startedAt))
-      }
-    }
-    return runs
-  })
+  const running = $derived(presence.workingFiles(studio.projectId))
   const workingFiles = $derived(studio.documents.filter(item => running.has(item.id) && !pins.has(item.id)))
   const childDocuments = (parent: string | null) => studio.documents.filter(item => item.folderId === parent && !pins.has(item.id) && !running.has(item.id))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
@@ -391,6 +385,10 @@
     browserFeature.workspaceTabOpen ? browserStore.activeFile?.id : editor.draft?.document.id,
   )
 
+  const activeFile = $derived(studio.documents.find(item => item.id === activeDocumentId))
+  const activeListed = $derived(needle
+    ? titleResults.some(item => item.id === activeDocumentId) || textResults.some(hit => hit.item.id === activeDocumentId)
+    : !collapsed && renaming?.row.id !== activeDocumentId)
   const currentFiles = $derived(studio.documents.filter(item => item.id === activeDocumentId && !pins.has(item.id) && !running.has(item.id)))
   const focused = $derived(view.focus && !renaming && (currentFiles.length + pinnedFiles.length + workingFiles.length > 0))
 
@@ -790,18 +788,38 @@
   {/if}
 {/snippet}
 
+{#snippet fileDetails(document: Document, active: boolean)}
+  {@const Icon = icons[kindBadge(document.kind)]}
+  {@const age = elapsed(now, Date.parse(document.updatedAt))}
+  {@const working = running.get(document.id)}
+  <div class="file-info">
+    {#if working}
+      <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
+      <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
+    {:else}
+      {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
+      {#if (focused || pins.has(document.id)) && document.folderId}<bdi dir="auto">{folderName(document.folderId)}</bdi>{/if}
+      {#if !active && age}
+        <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
+      {/if}
+    {/if}
+    {#if active}
+      <FileSaveStatus browser={isBrowserKind(document.kind)} sheet={document.kind === 'spreadsheet'} {onreview} />
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet documents(items: Document[], depth: number)}
   {#each items as document (document.id)}
-    {@const Icon = icons[kindBadge(document.kind)]}
-    {@const working = running.get(document.id)}
-    {@const age = elapsed(now, Date.parse(document.updatedAt))}
+    {@const working = running.has(document.id)}
     {@const title = titleOf(document)}
     {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-    <li class="ft-row file-card" class:live={!!working} class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
+    <li class="ft-row file-card" class:live={working} class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
+        {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
         <button class="ft-item" type="button" data-document={document.id} title={title + ' · ' + kindTitle(document)}
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
@@ -810,16 +828,8 @@
             <bdi class="ft-label" dir="auto">{title}</bdi>
             {@render badges(documentBadges(document))}
           </span>
-          <span class="file-info">
-            {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
-            {#if (focused || working || pins.has(document.id)) && document.folderId}<bdi dir="auto">{folderName(document.folderId)}</bdi>{/if}
-            {#if working}
-              <span class="working">Working {elapsed(now, working)}</span>
-            {:else if age}
-              <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
-            {/if}
-          </span>
         </button>
+        {@render fileDetails(document, active)}
         <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
       {/if}
     </li>
@@ -985,8 +995,10 @@
   {@const title = titleOf(document)}
   {@const folder = folderName(document.folderId)}
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-  <li class="ft-row result" class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
+  {@const working = running.has(document.id)}
+  <li class="ft-row result" class:live={working} class:file-card={working || active} class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
+    {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
     <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
       aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
       <span class="result-text">
@@ -996,8 +1008,9 @@
         </span>
         {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
       </span>
-      {@render kind(document)}
+      {#if !active && !working}{@render kind(document)}{/if}
     </button>
+    {#if active || working}{@render fileDetails(document, active)}{/if}
   </li>
 {/snippet}
 
@@ -1062,6 +1075,10 @@
       </Popover>
     </div>
   </div>
+
+  {#if !viewActive && activeFile && (settled || !activeListed)}
+    <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} {onreview} errorsOnly />
+  {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
@@ -1231,6 +1248,7 @@
 
   /* Keep file tools accessible on short windows. */
   .tree-scroll {
+    container-type: inline-size;
     flex: 1 1 auto;
     min-block-size: 76px;
     overflow: auto;
@@ -1384,29 +1402,39 @@
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .pin-rule { margin: 7px 10px; border-block-start: 1px solid var(--line); }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
-  .settled span, .file-info time, .working { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+  .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
-  .file-card .ft-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; }
   .card-body .file-card { margin-block: 2px; margin-inline-start: calc(var(--depth) * 12px); }
+  .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
+  .file-card.live { --row-bg: transparent; }
+  .file-card.live:hover { --row-bg: var(--hover); }
+  .file-card .ft-item { min-block-size: 0; padding: 0; }
+  /* Stretch the title's hit target over the complete card. The retry and menu
+     controls are separate buttons above it, never nested in the file button. */
+  .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
   .file-name { font-size: 14px; line-height: 21px; }
-  .file-info :is(span, bdi):not(.working) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  @container (max-width: 215px) {
-    .live .file-info > span:not(.working) { display: none; }
-  }
+  .file-info > :is(span, bdi) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-info:empty { display: none; }
   .file-info :global(svg) { flex: none; }
+  .file-info :global(.save-status), .file-info :global(.save-failed) { margin-inline-start: auto; gap: 3px; }
+  .file-info :global(.save-status) { color: var(--muted); }
+  .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
   .file-info bdi { border-inline-start: 1px solid var(--line); padding-inline-start: 5px; }
-  .working { color: var(--accent); display: flex; align-items: center; gap: 5px; }
-  .working::before { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; }
+  .working { color: light-dark(#066344, #91efd0); font-variant-numeric: tabular-nums; }
   .file-card .ft-actions { inset-block: 4px auto; }
+  .file-card.live .ft-actions { background: transparent; }
   .file-card:is(:hover, :focus-within, .menu-open) .file-name { padding-inline-end: 22px; }
-  .compact .file-card .ft-item { padding-block: 4px; gap: 0; }
+  .compact .file-card { padding-block: 4px; gap: 0; }
   .compact .file-name { font-size: var(--fs-13); }
-  .compact .file-card:not(.live) .ft-item { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
-  .compact .file-info > :not(svg, .working) { display: none; }
-  .compact .file-card:not(.live):is(:hover, :focus-within, .menu-open) .file-info { visibility: hidden; }
+  .compact .file-card:not(.live, .current) { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+  .compact .file-card:not(.live, .current) .file-info > :not(svg) { display: none; }
+  .compact .file-card:not(.live, .current):is(:hover, :focus-within, .menu-open) .file-info { visibility: hidden; }
   .compact .file-card .ft-actions { inset-block-start: 2px; }
+  @container (max-width: 215px) {
+    .current .working { font-size: 0; }
+    .current .working time { font-size: var(--fs-12); }
+  }
 
   .ft-rename {
     flex: 1;

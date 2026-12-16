@@ -3,7 +3,7 @@
   import { onMount, tick, untrack, type Component } from 'svelte'
   import { ArrowLeftToLine, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
-  import { presence, type FollowRequest, type PresenceRun } from './lib/stores/presence.svelte'
+  import { presence, type FollowRequest } from './lib/stores/presence.svelte'
   import { followAction, itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { shouldOverlayChat } from './lib/ai/chatLayout'
@@ -193,10 +193,6 @@
       return
     }
     studioView = null
-    if (presence.chatScope && docId !== followedTo) {
-      presence.chatScope = null
-      followedTo = null
-    }
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
     if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
     const opened = await browserStore.openBrowserFile(docId)
@@ -206,40 +202,10 @@
     }
   }
 
-  async function openChatDocument(documentId: string | null) {
-    studioView = null
-    if (presence.chatScope && documentId !== followedTo) {
-      presence.chatScope = null
-      followedTo = null
-    }
-    if (!documentId) {
-      if (browserFeature.enabled && browserFeature.workspaceTabOpen) {
-        browserStore.clearActiveFile()
-      } else {
-        await studio.selectDocument(null)
-      }
-      return
-    }
-    const listed = studio.documents.find(item => item.id === documentId)
-    if (listed && isBrowserKind(listed.kind) && browserFeature.enabled) {
-      await openBrowserFile(documentId)
-      return
-    }
-    await studio.selectDocument(documentId)
-    const targetKind = listed?.kind ?? editor.draft?.document.kind
-    if (targetKind && !kindInMode(targetKind, workspaceMode.current)) {
-      workspaceMode.set(modeForKind(targetKind))
-    }
-  }
-
   async function createBrowserFileInVault(folderId: string | null = null, initialUrl?: string) {
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
     studioView = null
-    if (presence.chatScope) {
-      presence.chatScope = null
-      followedTo = null
-    }
     const siblings = studio.documents.filter(item => item.folderId === folderId)
     const taken = new Set(siblings.map(item => item.title))
     let title = 'Untitled browser'
@@ -388,8 +354,7 @@
 
   // Follow a live chat run to an item it created or changed elsewhere: open it
   // when nothing would be lost, otherwise offer it. The run keeps going.
-  let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; scope?: PresenceRun['scope'] } | null>(null)
-  let followedTo: string | null = null
+  let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
     const request = presence.request
@@ -399,39 +364,31 @@
   async function follow(request: FollowRequest) {
     presence.settle(request.key)
     const listed = studio.documents.find(item => item.id === request.documentId)
-    const scope = presence.runs[request.runId]?.scope
+    const projectId = presence.runs[request.runId]?.scope.projectId
+    if (!projectId || projectId !== studio.projectId) return
     const action = followAction({ targetId: request.documentId, openId: editor.draft?.document.id, dirty: editor.dirty, lockedOpen: aiLocked })
     if (action === 'none') return
     if (action === 'offer' || studio.switching || !!studioView && !!editor.draft) {
       followOffer = { documentId: request.documentId, title: listed?.title ?? '', kind: request.created ?? itemKind(listed?.kind),
-        created: !!request.created, scope }
+        created: !!request.created, projectId }
       return
     }
-    await openFollowed(request.documentId, scope)
+    await openFollowed(request.documentId, projectId)
   }
 
-  async function openFollowed(documentId: string, scope?: PresenceRun['scope']) {
+  async function openFollowed(documentId: string, projectId: string) {
     followOffer = null
+    if (projectId !== studio.projectId) return
     studioView = null
-    // Chat stays on the run's conversation while the view follows it.
-    if (scope && Object.values(presence.runs).some(run => run.scope === scope)) presence.chatScope = scope
-    followedTo = documentId
     await studio.selectDocument(documentId)
-    if (editor.draft?.document.id !== documentId && followedTo === documentId) {
-      followedTo = null
-      presence.chatScope = null
-    }
   }
 
-  // Opening anything else (or the run's own item) returns chat to the open item, and leaves a studio view.
+  // Opening another file leaves a studio view.
   $effect(() => {
     const id = openDocument
     untrack(() => {
       if (leavesStudioView(lastOpenId, id)) studioView = null
       if (id) lastOpenId = id
-      if (!presence.chatScope || id === followedTo) return
-      presence.chatScope = null
-      followedTo = null
     })
   })
 
@@ -1027,10 +984,10 @@
     {/if}
     <PluginToasts />
     <VoiceBar />
-    {#if followOffer && followToast.component}
+    {#if followOffer && followOffer.projectId === studio.projectId && followToast.component}
       {@const offer = followOffer}
       <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
-        onopen={() => void openFollowed(offer.documentId, offer.scope)} onclose={() => { followOffer = null }} />
+        onopen={() => void openFollowed(offer.documentId, offer.projectId)} onclose={() => { followOffer = null }} />
     {/if}
     {#if plugins.activePublish}
       {@const job = plugins.activePublish}
@@ -1198,7 +1155,7 @@
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
       bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
-        onclose={toggleChat} onsetup={openSetup} onopendocument={openChatDocument}
+        onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
@@ -1229,7 +1186,7 @@
       onopen={value => { panel = value }} onexported={file => { exported = file }} />
   {/snippet}
   {#snippet projectFiles()}
-    <DocumentTree onmode={changeMode} viewActive={!!studioView} onselectitem={() => { studioView = null }}
+    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
       footer={workspaceTools} onimport={() => void importDocuments()} onexported={file => { exported = file }} />

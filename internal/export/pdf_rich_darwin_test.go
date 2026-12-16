@@ -63,3 +63,26 @@ func TestNativeRichPDF(t *testing.T) {
 		}
 	}
 }
+
+// Each paragraph wraps at a preserved space just outside the inline margin.
+// WebKit includes that hanging space in Range.getClientRects(). All twelve
+// lines fit on a single page even though the text rectangles look too wide.
+func TestRichPDFHangingSpacesDoNotBreakPages(t *testing.T) {
+	d := Document{
+		Title: "Wrapped lines", Language: "en", Dialect: 2,
+		Typography: Typography{English: "Courier New"},
+		Source:     strings.Repeat(strings.Repeat("loop ", 18)+"done.\n\n", 6),
+		Layout: map[string]any{
+			"dialect":  2,
+			"defaults": map[string]any{"size": "12pt"},
+			"page":     map[string]any{"size": "A4", "margins": map[string]any{"start": "23mm", "end": "23mm"}},
+		},
+	}
+	data, _, err := RenderWithWarnings(t.Context(), d, model.ExportHTMLPDF, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages := len(regexp.MustCompile(`/Type\s*/Page\b`).FindAll(data, -1)); pages != 1 {
+		t.Fatalf("six two-line paragraphs should fit on one page, got %d", pages)
+	}
+}

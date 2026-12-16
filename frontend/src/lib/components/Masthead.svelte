@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Check, CircleAlert, Ellipsis, FileDown, Files, FileCog, Globe, History, LoaderCircle, Gauge, Settings, PanelLeftOpen, PencilLine, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Settings, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
-  import { sheetStatus } from '../stores/sheetStatus.svelte'
+  import FileSaveStatus from './FileSaveStatus.svelte'
   import { presence } from '../stores/presence.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
@@ -54,31 +54,13 @@
   const active = $derived(textOpen && !studioOpen)
   // A deck has history and an outline too; a spreadsheet keeps its own tools.
   const documentShown = $derived((textOpen || deck) && !studioOpen)
-  // Keep the open file and save status visible while the file list scrolls.
+  // History is available for the file in the editor.
   const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
-  // While a run holds the open item or works in the open folder the status strip glows emerald beside the indicator's logo,
-  // from start to done, failure, cancel, Stop or lost connection, even on a blank canvas or after following a created item.
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
+  const docked = $derived(layout.visible('files'))
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
-  const aiActive = $derived(!studioOpen && presence.working(aiDocument, studio.projectId).length > 0)
+  const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
-  // One save state for the bar: the editor's, or the grid's own for a spreadsheet.
-  const save = $derived(sheet
-    ? { conflict: sheetStatus.conflict, error: sheetStatus.error, saving: sheetStatus.saving, dirty: sheetStatus.dirty }
-    : { conflict: editor.conflict, error: editor.error, saving: editor.saving, dirty: editor.dirty })
-  const saveFailed = $derived(save.conflict || !!save.error)
-  const saveLabel = $derived(saveFailed ? t('notSaved')
-    : save.saving ? t('saving') : save.dirty ? t('unsaved') : t('saved'))
-  const saveProblem = $derived(save.conflict ? (sheet ? 'This spreadsheet changed elsewhere. Choose a version below.' : t('resolveConflict'))
-    : save.error || t('saveError'))
-
-  /** A failed save opens the conflict review, or retries when nothing conflicts. */
-  function resolveSave() {
-    if (sheet) {
-      if (!sheetStatus.conflict) sheetStatus.retry?.()
-    } else if (editor.conflict) onreview()
-    else void editor.flush()
-  }
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
   async function showFiles() {
@@ -212,7 +194,6 @@
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
   const showBrowserToggle = $derived(browserFeature.enabled && !browserFeature.workspaceTabOpen)
-  const docked = $derived(layout.visible('files'))
 
   /** ⌘P / Ctrl+P prints the open document, as the Export popover advertises. */
   function printShortcut(event: KeyboardEvent) {
@@ -225,56 +206,31 @@
 
 <svelte:window onkeydown={printShortcut} />
 
-<header class="masthead" class:docked class:ai-active={aiActive}>
-  <div class="masthead-lead">
-    {#if !docked}
-      <!-- The one reopen control; while the sidebar is open its own header holds the collapse button. -->
+<header class="masthead" class:docked>
+  {#if !docked}
+    <div class="masthead-lead">
       <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
         aria-expanded="false" onclick={() => void showFiles()}>
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </button>
-    {/if}
-  </div>
-  <div class="masthead-title" role="group" aria-label="Open file">
-    {#if aiActive}<span class="masthead-glow" aria-hidden="true"></span>{/if}
-    {#if studioOpen}
-      <bdi class="file-title">{studioViewTitle}</bdi>
-    {:else if page}
-      <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
-      {#if browserFeature.workspaceTabOpen && browserStore.activeFile}
-        <span class="save-status" class:pending={browserStore.fileSaving} class:saving={browserStore.fileSaving}
-          title={browserStore.fileSaving ? t('saving') : t('saved')} role="status">
-          {#if browserStore.fileSaving}
-            <LoaderCircle size={13} strokeWidth={2} aria-hidden="true" />
-          {:else}
-            <Check size={13} strokeWidth={2.25} aria-hidden="true" />
-          {/if}
-          <span class="save-text">{browserStore.fileSaving ? t('saving') : t('saved')}</span>
-        </span>
+    </div>
+    <div class="masthead-title" role="group" aria-label="Open file">
+      {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
+      {#if studioOpen}
+        <bdi class="file-title">{studioViewTitle}</bdi>
+      {:else if page}
+        <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
+      {:else if titleShown}
+        <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
       {/if}
-    {:else if titleShown}
-      <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
-      {#if saveFailed}
-        <button type="button" class="save-failed" title={saveProblem} aria-label={saveLabel + ' · ' + saveProblem}
-          onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{saveLabel}</span></button>
-      {:else}
-        <span class="save-status" class:pending={save.saving || save.dirty} class:saving={save.saving} title={saveLabel}
-          role="status">
-          {#if save.saving}
-            <LoaderCircle size={13} strokeWidth={2} aria-hidden="true" />
-          {:else if save.dirty}
-            <PencilLine size={13} strokeWidth={1.75} aria-hidden="true" />
-          {:else}
-            <Check size={13} strokeWidth={2.25} aria-hidden="true" />
-          {/if}
-          <span class="save-text">{saveLabel}</span>
-        </span>
+      {#if browserActive || titleShown}
+        <FileSaveStatus browser={browserActive} {sheet} {onreview} />
       {/if}
-    {/if}
-    {#if aiActive}
-      <AIIndicator documentId={aiDocument} projectId={studio.projectId} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
-    {/if}
-  </div>
+      {#if working && aiDocument}
+        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
+      {/if}
+    </div>
+  {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>

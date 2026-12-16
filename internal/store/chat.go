@@ -156,7 +156,7 @@ func (s *Store) ListChatThreads(ctx context.Context, req chat.ListThreadsRequest
 	return page, nil
 }
 
-// UpdateChatThread saves a thread's title, settings and archive state.
+// UpdateChatThread saves the latest file context, title, settings and archive state.
 func (s *Store) UpdateChatThread(ctx context.Context, t chat.Thread) (chat.Thread, error) {
 	skills, err := skillNamesValue(t.SkillNames)
 	if err != nil {
@@ -167,9 +167,9 @@ func (s *Store) UpdateChatThread(ctx context.Context, t chat.Thread) (chat.Threa
 		archived = t.ArchivedAt
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE chat_threads SET title = ?, skill_mode = ?, skill_names = ?, subagents_enabled = ?,
+		result, err := tx.ExecContext(ctx, `UPDATE chat_threads SET document_id = ?, title = ?, skill_mode = ?, skill_names = ?, subagents_enabled = ?,
 			harness = ?, model = ?, effort = ?, archived_at = ?, updated_at = ? WHERE id = ?`,
-			t.Title, chat.SkillMode(t.SkillMode), skills, t.SubagentsOn, t.Harness, t.Model, t.Effort, archived, timestamp(), t.ID)
+			t.DocumentID, t.Title, chat.SkillMode(t.SkillMode), skills, t.SubagentsOn, t.Harness, t.Model, t.Effort, archived, timestamp(), t.ID)
 		return oneRow(result, err, "chat thread not found")
 	})
 	if err != nil {

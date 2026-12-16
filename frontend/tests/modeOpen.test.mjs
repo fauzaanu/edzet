@@ -122,7 +122,7 @@ test('file cards show full types and search results use short badges', () => {
   // A fixed trailing column that reads left to right beside a Dhivehi or English title, hidden under the hover actions.
   const rule = tree.match(/\.kind-badge \{[^}]*\}/)[0]
   for (const part of ['flex: none;', 'margin-inline-start: auto;', 'direction: ltr;', 'color: var(--muted);']) assert.ok(rule.includes(part), part)
-  assert.match(tree, /\.file-info time, \.working \{ margin-inline-start: auto;/)
+  assert.match(tree, /\.file-info > time \{ margin-inline-start: auto;/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
   assert.doesNotMatch(rule, /border-radius: 50%|background: var\(--(success|danger|warning)/, 'a text badge, never a coloured dot')
 })
@@ -205,27 +205,27 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   assert.doesNotMatch(read('../src/lib/i18n.svelte.ts'), /folders:|stylesAndRegisters|documentRegister|startScreen|showWorkspace/)
 })
 
-test('one square AI indicator with the provider logo lives in the file status strip', () => {
+test('each working file owns its glow and provider indicator, with a fallback when the dock is hidden', () => {
   const indicator = read('../src/lib/ai/AIIndicator.svelte')
   const masthead = read('../src/lib/components/Masthead.svelte')
-  assert.match(masthead, /\{#if aiActive\}\s*<AIIndicator documentId=\{aiDocument\} projectId=\{studio\.projectId\}/)
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+  assert.match(tree, /<AIIndicator run=\{working\} documentId=\{document.id\}/)
+  assert.match(masthead, /\{#if !docked\}[^]*<div class="masthead-title"[^]*<AIIndicator documentId=\{aiDocument\}/)
   for (const path of ['../src/App.svelte', '../src/lib/presentations/PresentationWorkspace.svelte', '../src/lib/spreadsheets/SpreadsheetView.svelte']) {
     assert.doesNotMatch(read(path), /ai-lock|AIWorkBanner|AIIndicator/, path + ' draws no indicator of its own')
   }
   // No "AI working" words: the provider logo with its orbit and wave, spoken labels for screen readers.
   assert.doesNotMatch(indicator + masthead, /AI working/)
   assert.doesNotMatch(indicator, /class="ai-label"/)
-  assert.match(indicator, /<ProviderIcon provider=\{runs\[0\]\.harness as HarnessId\}/)
+  assert.match(indicator, /<ProviderIcon provider=\{harness\}/)
   assert.match(indicator, /role="status" aria-label=\{spoken\}/)
   assert.match(indicator, /<span class="ai-wave" aria-hidden="true">/)
   assert.match(indicator, /@media \(prefers-reduced-motion: reduce\) \{[^]*?animation: none;/)
-  // The status strip glows while a run holds the open item; never printed, still under reduced motion.
-  assert.match(masthead, /const aiActive = \$derived\(!studioOpen && presence\.working\(aiDocument, studio\.projectId\)\.length > 0\)/)
-  assert.match(indicator, /const runs = \$derived\(presence\.working\(documentId, projectId\)\)/)
-  assert.match(masthead, /<div class="masthead-title" role="group" aria-label="Open file">\s*\{#if aiActive\}<span class="masthead-glow" aria-hidden="true"><\/span>\{\/if\}/)
+  assert.match(tree, /\{#if working\}<span class="file-glow" aria-hidden="true"><\/span>\{\/if\}/)
+  assert.match(tree, /\{#if active\}\s*<FileSaveStatus/)
   const css = read('../src/app.css')
-  assert.match(css, /@media print \{\s*\.masthead-glow \{ display: none; \}/)
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.masthead-glow, \.masthead-glow::after \{ animation: none; \}/)
+  assert.match(css, /@media print \{\s*\.file-glow \{ display: none; \}/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.file-glow, \.file-glow::after \{ animation: none; \}/)
   assert.equal(indicator.match(/border-radius: 0;/g).length, 1, 'the indicator is square')
   assert.doesNotMatch(indicator, /border-radius: (?!0;)/)
   assert.match(indicator, /@media print \{ \.ai-indicator \{ display: none; \} \}/)
