@@ -501,9 +501,11 @@ h1 em,
   height: min(1100px, 130vw + 400px);
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 24%, #fff 5%, transparent 53%),
-    radial-gradient(ellipse at 0 48%, #bcf8db, transparent 51%),
-    radial-gradient(ellipse at 100% 46%, #acedea, transparent 48%);
+  background: radial-gradient(ellipse at 50% 23%, #fff 10%, transparent 54%),
+    radial-gradient(ellipse 32% 19% at 16% 43%, #ccffe8, transparent),
+    radial-gradient(ellipse 29% 20% at 86% 39%, #c5fff6, transparent),
+    radial-gradient(ellipse at 0 46%, #5cefb0, transparent 53%),
+    radial-gradient(ellipse at 100% 43%, #51ded7, transparent 51%);
   mask-image: linear-gradient(black 64%, transparent);
 }
 .tide svg {
@@ -523,14 +525,18 @@ h1 em,
 .hero h1 { font-size: clamp(2.35rem, 7.1vw, 6.7rem); }
 .hero .lead { max-width: 36em; }
 .hero .cta { grid-template-columns: auto; }
-.hero .dl-btn { min-width: auto; }
+.hero .dl-btn {
+  min-width: auto;
+  box-shadow: inset 0 1px 0 #ffffff40, 0 8px 20px -7px #00885380, 0 5px 40px #32eea56b;
+}
 .review { position: relative; margin: 42px auto 0; max-width: 1130px; text-align: center; }
 .review a {
   display: grid;
   padding: clamp(4px, .7vw, 11px);
   border: 1px solid white;
   background: #ffffff75;
-  box-shadow: 0 24px 65px -25px #00554055, 0 0 0 1px #004d3322;
+  box-shadow: 0 24px 65px -25px #00554055, 0 0 0 1px #004d3322,
+    -22px 0 80px -24px #26efa675, 22px 0 80px -24px #29d9ce75;
   border-radius: clamp(10px, 2vw, 20px);
 }
 .review a::after { content: ""; position: absolute; inset: 0; }
