@@ -57,7 +57,7 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Timer, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
@@ -145,6 +145,7 @@
   const running = $derived(presence.workingFiles(studio.projectId))
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
+  const shortKinds = { doc: 'Doc', ppt: 'Slides', sheet: 'Sheet', web: 'Web' }
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
   const summaryTypes = [
@@ -841,12 +842,25 @@
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
+    {#snippet saveStatus()}
+      {#if active}
+        <FileSaveStatus browser={badge === 'web'} sheet={badge === 'sheet'} {onreview} />
+      {/if}
+    {/snippet}
     <div class="file-info file-head">
       <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}><Icon size={13} strokeWidth={1.85} aria-hidden="true" /></span>
       <span class="type-name" title={kindTitle(document)}>{kindTitle(document)}</span>
+      {#if working}
+        <span class="short-kind" aria-hidden="true">{shortKinds[badge]}</span>
+        <span class="working" title="Working">
+          <Timer size={13} aria-hidden="true" /><span>Working</span>
+          <time>{elapsed(now, working.startedAt)}</time>
+        </span>
+      {/if}
       {#if age}
         <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
       {/if}
+      {#if !metric && !folder}{@render saveStatus()}{/if}
     </div>
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
@@ -870,20 +884,11 @@
             <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
           </span>
         {/if}
+        {@render saveStatus()}
       </div>
     {/if}
     {#if working}
       <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
-    {/if}
-    {#if working || active}
-      <div class="file-info file-state">
-        {#if working}
-          <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
-        {/if}
-        {#if active}
-          <FileSaveStatus browser={badge === 'web'} sheet={badge === 'sheet'} {onreview} />
-        {/if}
-      </div>
     {/if}
   </li>
 {/snippet}
@@ -1465,20 +1470,17 @@
   .ft-row.file-card { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
   .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
   .ft-row.file-card:hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
-  /* Radix Slate 1/5 for the surface, 10/11 for the selection outline.
-     A live file keeps its green rim over the same rounded inset. */
+  /* Material Orange 50 / Brown 900. Keep the green rim exclusive to live work. */
   .ft-row.file-card.current {
-    --row-bg: light-dark(#fcfcfd, #2e3135);
-    --selection: light-dark(#80838d, #b0b4ba);
-    box-shadow: inset 0 0 0 1px var(--selection);
+    --row-bg: light-dark(#fff3e0, #3e2723);
+    --file-ink: light-dark(#3e2723, #fff3e0);
+    --file-meta: light-dark(#6d4c41, #d7ccc8);
+    --file-mark: light-dark(#bf360c, #ffcc80);
   }
-  .ft-row.current.live {
-    --selection: light-dark(#066344, #91efd0);
-    --ai-rim: var(--selection);
-  }
-  .ft-row.current:has(.ft-item:focus-visible) {
-    box-shadow: inset 0 0 0 1px var(--selection), inset 0 0 0 3px var(--muted);
-  }
+  .ft-row.file-card.current:hover { --row-bg: light-dark(color-mix(in srgb, #fff3e0 60%, #ffe0b2), #4e342e); }
+  .ft-row.current:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--file-mark); }
+  .current .file-info, .current .folder-badge { color: var(--file-meta); }
+  .file-card.current .type-icon { background: var(--file-mark); color: light-dark(white, #3e2723); }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
   .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
   /* Stretch the title's hit target over the complete card. The retry and menu
@@ -1486,7 +1488,7 @@
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
   .file-name { font-size: 14px; line-height: 21px; font-weight: 500; }
-  .current .file-name { color: light-dark(#1c2024, #edeef0); font-weight: 700; }
+  .current .file-name { color: var(--file-ink); font-weight: 700; }
   .file-head { line-height: 19px; gap: 6px; }
   .type-icon {
     display: grid;
@@ -1499,17 +1501,43 @@
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
   .type-icon[data-kind="ppt"] { color: light-dark(#a14820, #f8b58e); }
-  .type-icon[data-kind="sheet"] { color: light-dark(#216844, #8ad8b1); }
+  .type-icon[data-kind="sheet"] { color: light-dark(#635446, #d7ccc8); }
   .type-icon[data-kind="web"] { color: light-dark(#18657a, #8ed7e5); }
   .type-name { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .file-state { flex-wrap: wrap; gap: 2px 6px; }
   .file-context > span:first-child { white-space: nowrap; }
   .file-info :global(svg) { flex: none; }
-  .file-info :global(.save-status), .file-info :global(.save-failed) { margin-inline-start: auto; gap: 3px; }
-  .file-info :global(.save-status) { color: var(--muted); }
-  .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
-
-  .working { color: light-dark(#066344, #91efd0); font-variant-numeric: tabular-nums; }
+  .file-info :global(.save-status), .file-info :global(.save-failed) { gap: 3px; }
+  .file-context :global(.save-status), .file-context :global(.save-failed) { margin-inline-start: auto; }
+  .file-info :global(.save-status) { color: var(--file-meta); }
+  .file-info :global(.save-failed) {
+    position: relative;
+    z-index: 1;
+    margin-block: -2px;
+    padding: 0 4px;
+    color: light-dark(#b71c1c, #ffcdd2);
+  }
+  .working {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 3px;
+    margin-inline-start: auto;
+    color: light-dark(#066344, #91efd0);
+    font-variant-numeric: tabular-nums;
+  }
+  .working + time { margin-inline-start: 2px; }
+  .short-kind, .working :global(svg) { display: none; }
+  /* Keep the accessible labels in compact icon presentations. */
+  .live .file-head :global(.save-text) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  @container (max-width: 215px) {
+    .short-kind { display: block; }
+    .live .type-name { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); }
+  }
+  @container (max-width: 255px) {
+    .file-head { gap: 4px; }
+    .working :global(svg) { display: block; }
+    .working span, .file-info :global(.save-text) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
   .file-card .ft-actions {
     position: absolute;
     inset-block: 29px auto;
@@ -1539,7 +1567,8 @@
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
-  /* Result titles wrap instead of truncating, so the highlighted match stays visible. */
+  /* Search titles wrap. Keep their line breaks stable on hover and selection. */
+  .file-card.result .file-name { padding-inline-end: 22px; font-weight: 600; }
   .result .ft-label {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -1554,7 +1583,6 @@
     gap: 3px;
     min-inline-size: 0;
     max-inline-size: 100%;
-    margin-inline-start: auto;
     padding: 0 5px;
     border-radius: 5px;
     background: var(--hover);
