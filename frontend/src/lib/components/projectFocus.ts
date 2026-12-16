@@ -80,3 +80,33 @@ export function tabIcons(tabs: readonly { documentId?: string; projectId?: strin
   }
   return icons
 }
+
+const folderTones = [
+  ['#c6b6ff', '#46318c'], ['#a4e3d8', '#165c58'], ['#b2d7ff', '#285381'],
+  ['#ffcba8', '#803f20'], ['#f6bedb', '#80305c'], ['#c7e7ac', '#345b24'],
+] as const
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+export function projectBadge(path: string, name: string) {
+  let hash = 2166136261
+  for (const char of path) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619) >>> 0
+  const [tone, label] = folderTones[hash % folderTones.length]
+  // Keep vowel marks attached to Thaana letters and avoid splitting emoji.
+  const words: string[] = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) ?? []
+  const first = (word: string) => graphemes.segment(word).containing(0)?.segment ?? ''
+  const initials = words.length > 1 ? first(words[0]) + first(words[1])
+    : first(words[0] ?? name.trim())
+  return { tone, label, initials: initials.toUpperCase() }
+}
+
+export function projectAge(now: number, last: number | undefined) {
+  if (!last) return ''
+  const age = elapsed(now, last)
+  if (!age) return ''
+  if (age === 'now') return 'Just now'
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  if (last < +midnight && last >= midnight.setDate(midnight.getDate() - 1)) return 'Yesterday'
+  return age + ' ago'
+}

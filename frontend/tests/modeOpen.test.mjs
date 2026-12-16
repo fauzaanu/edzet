@@ -219,7 +219,7 @@ test('each working file has a steady rim and announces its provider even with th
   assert.match(indicator, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.file-glow::after \{ animation: halo/)
   assert.match(indicator, /@media print \{ \.file-glow \{ display: none; \} \}/)
   assert.doesNotMatch(tree + masthead, /<span class="file-glow"/)
-  assert.match(tree, /Working<\/span>\s*<time>\{elapsed\(now, working.startedAt\)\}/)
+  assert.match(tree, /Working<\/span>\s*<time>\{elapsed\(saveClock, working.startedAt\)\}/)
   assert.match(tree, /<ProviderIcon provider=\{working.harness\}/)
   // No Stop in the top bar: runs stop from the chat composer or the inline slip.
   assert.doesNotMatch(indicator, /<button|ai-stop|Stop<|assistant\.stop|lucide/)

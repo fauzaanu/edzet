@@ -57,14 +57,14 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Download, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Clock, CircleAlert, Download, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { projects, projectFiles, elapsed, savedAge, tabIcons, loadFocus, saveFocus } from './projectFocus'
+  import { projects, projectBadge, projectAge, projectFiles, elapsed, savedAge, tabIcons, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
@@ -149,6 +149,14 @@
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const running = $derived(presence.workingFiles(studio.projectId))
+  const projectStarts = $derived.by(() => {
+    const starts = new Map<string, number>()
+    for (const run of Object.values(presence.runs)) {
+      const id = run.scope.projectId
+      if (id && run.live && run.startedAt < (starts.get(id) ?? Infinity)) starts.set(id, run.startedAt)
+    }
+    return starts
+  })
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
   let review = $state.raw<{ file: Document; checks: boolean }>()
@@ -804,9 +812,14 @@
     void studio.openFolder(card.path)
   }
 
-  /** Ignore a stale menu selection during a project switch. */
+  /** Only create after the chosen project opened successfully. */
   async function inCard(card: FolderCard, action: () => unknown) {
-    if (studio.switching || card.missing || card.path !== path) return
+    if (studio.switching || card.missing || busy) return
+    if (card.path !== path) await studio.openFolder(card.path)
+    if (studio.switching || card.path !== path || !studio.project) return
+    collapsed = false
+    await tick()
+    if (studio.switching || card.path !== path) return
     await action()
   }
 
@@ -916,7 +929,7 @@
           {#if working}
             <span class="working" title={'Working · ' + working.harness}>
               <ProviderIcon provider={working.harness} size={13} /><span>Working</span>
-              <time>{elapsed(now, working.startedAt)}</time>
+              <time>{elapsed(saveClock, working.startedAt)}</time>
             </span>
           {:else}
             {#if chats}<span title="Linked chats"><MessageSquare size={14} />{chats}</span>{/if}
@@ -1028,6 +1041,9 @@
     {#each visible as card (card.path)}
       {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
+      {@const badge = projectBadge(card.path, name)}
+      {@const started = projectStarts.get(card.projectId ?? '')}
+      {@const age = projectAge(now, focus[card.path]?.last)}
       {@const count = countOf(card)}
       {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
       {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
@@ -1052,26 +1068,35 @@
               if (card.active) collapsed = !collapsed
               else switchTo(card)
             }}>
-            <bdi class="card-name" dir="auto">{name}</bdi>
-            {#if card.missing}
-              <span class="project-summary">{t('folderMissing')}</span>
-            {:else if view.summary && details.length}
-              <span class="project-summary" class:many={details.length > 3} aria-hidden="true">
-                {#each details as { key, Icon, value, title } (key)}
-                  <span class:secondary={key === 'presentations' || key === 'spreadsheets'} {title}><Icon size={16} strokeWidth={1.65} />{value}</span>
-                {/each}
-              </span>
-            {/if}
+            <span class="monogram" aria-hidden="true" style:color={badge.tone}>
+              <svg viewBox="0 0 48 48">
+                <path fill="currentColor" d="M1 11Q1 5 8 5H18Q21 5 24 9L26 10H40Q47 10 47 17V36Q47 44 39 44H9Q1 44 1 36Z" />
+                <rect x="5" y="13" width="38" height="22" rx="4" fill="white" opacity=".9" />
+                <rect y="16" width="48" height="29" rx="7" fill="currentColor" />
+                <rect y="16" width="48" height="29" rx="7" fill="white" opacity=".29" />
+              </svg>
+              <b dir="auto" style:color={badge.label}>{badge.initials}</b>
+            </span>
+            <span>
+              <bdi class="card-name" dir="auto">{name}</bdi>
+              {#if card.missing}
+                <span class="project-summary">{t('folderMissing')}</span>
+              {:else if view.summary && details.length}
+                <span class="project-summary" aria-hidden="true">
+                  {#each details as { key, Icon, value, title } (key)}
+                    <span class:chats={key === 'chats'} {title}><Icon size={15} strokeWidth={1.65} />{value}</span>
+                  {/each}
+                </span>
+              {/if}
+            </span>
           </button>
-          <div class="card-actions">
-            {#if focus[card.path]?.pinned}
-              <button class="ft-action" type="button" aria-label={'Unpin ' + name} title="Unpin project"
-                onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
-            {:else if !card.active && focus[card.path]?.last}
-              <small class="project-age">{elapsed(now, focus[card.path].last)}</small>
-            {/if}
-            {@render moreButton(name, event => cardMenu(event, card))}
-            {#if expanded && studio.project}
+          <div class="card-side">
+            <div class="card-actions">
+              {#if focus[card.path]?.pinned}
+                <button class="ft-action unpin" type="button" aria-label={'Unpin ' + name} title="Unpin project"
+                  onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
+              {/if}
+              {@render moreButton(name, event => cardMenu(event, card))}
               <Popover label={'New file in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                 disabled={studio.switching || card.missing || busy}
                 onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
@@ -1131,6 +1156,11 @@
                   {/if}
                 {/snippet}
               </Popover>
+            </div>
+            {#if started}
+              <span class="project-age live" title="Working"><span class="working-label">Working</span>{elapsed(saveClock, started)}</span>
+            {:else if age}
+              <span class="project-age" title="Last opened"><Clock size={13} strokeWidth={1.65} />{age}</span>
             {/if}
           </div>
         </div>
@@ -1280,11 +1310,10 @@
 {/if}
 
 <style>
-  .document-tree.compact { --folder-height: 26px; --file-height: 24px; }
+  .document-tree.compact { --file-height: 24px; }
   .document-tree {
     --file-surface: light-dark(var(--paper), color-mix(in srgb, var(--paper) 89%, var(--ink)));
     --file-muted: color-mix(in srgb, var(--ink) 66%, var(--paper));
-    --folder-height: 32px;
     --file-height: 29px;
     display: flex;
     flex-direction: column;
@@ -1292,7 +1321,7 @@
     min-block-size: 0;
   }
 
-  /* Add folder lives in the dock header. New file belongs to the expanded project. */
+  /* Add folder lives in the dock header. Each New menu targets its own project. */
   .ft-header { flex: none; padding: 9px 8px 6px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
@@ -1301,13 +1330,14 @@
   .ft-toolbar .ft-menu-row :global(svg) { color: var(--accent); }
   .card-head :global(.card-new) {
     min-block-size: 26px;
-    gap: 4px;
+    gap: 3px;
+    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
     font-weight: 550;
-    padding: 0 9px;
+    padding: 0 7px;
     border-radius: 8px;
     background: var(--file-surface);
     color: var(--ink);
-    font-size: var(--fs-12);
+    font-size: 13px;
   }
   .card-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) {
     background: var(--pressed);
@@ -1393,7 +1423,7 @@
     min-block-size: 76px;
     overflow: auto;
     padding-block-end: 12px;
-    scroll-padding-block: var(--folder-height) 12px;
+    scroll-padding-block: 77px 12px;
     margin-block-end: 6px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
@@ -1404,90 +1434,127 @@
 
   .cards { list-style: none; margin: 0; padding: 0 6px; }
   .card {
-    --project-bg: light-dark(var(--surface), var(--paper));
+    --project-bg: color-mix(in srgb, var(--ink) 3.5%, var(--paper));
     background: var(--project-bg);
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    margin-block-end: 6px;
+    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+    border-radius: 17px;
+    margin-block-end: 11px;
   }
-  .card.active {
-    --project-bg: color-mix(in srgb, var(--ink) 4%, var(--paper));
-    border-color: transparent;
-  }
+  .card:has(.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
     background: var(--project-bg);
-    border-radius: 15px;
-    padding: 10px 14px;
+    border-radius: 16px;
+    padding: 13px 14px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    min-block-size: var(--folder-height);
+    align-items: center;
+    gap: 9px;
+    min-block-size: 75px;
   }
-  .card-head:hover, .card.menu-open .card-head { background: color-mix(in srgb, var(--ink) 4%, var(--project-bg)); }
   .card-head .card-title {
-    background: transparent;
-    color: var(--ink);
-    border-radius: inherit;
-    grid-area: 1 / 1;
-    display: flex;
-    justify-content: start;
-    align-items: center;
-    min-block-size: var(--folder-height);
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
     gap: 13px;
-    padding: 0 0 0 5px;
-    font-size: 15px;
-    font-weight: 500;
+    padding: 0;
+    color: var(--ink);
+    border-radius: 7px;
   }
-  button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--muted); }
-  .card-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--folder-height); }
-  .card-actions {
-    grid-area: 1 / 2;
-    position: relative;
-    display: flex;
-    align-items: center;
-    align-self: start;
-    min-block-size: var(--folder-height);
-    padding-inline: 3px 5px;
-    gap: 5px;
+  button.card-title:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+  .monogram { display: grid; place-items: center; position: relative; height: 49px; transition: transform .2s; }
+  .monogram svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; }
+  .monogram b { margin-top: 8px; z-index: 1; font-size: 14px; }
+  .card-title:hover .monogram { transform: translateY(-2px); }
+  .card-title[aria-expanded=true] .monogram { transform: rotate(-5deg); }
+  @media (prefers-reduced-motion: reduce) { .monogram { transition: none; } }
+  .card-name {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 18px;
+    line-height: 25px;
+    font-weight: 610;
+    letter-spacing: -.45px;
+    text-align: left;
   }
+  .card-name:dir(rtl) { letter-spacing: normal; }
   .project-summary {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    min-inline-size: 0;
-    flex: none;
-    overflow: hidden;
-    gap: 10px;
-    color: var(--file-muted);
-    font-size: 12px;
+    gap: 3px 14px;
+    margin-top: 6px;
+    color: color-mix(in srgb, var(--ink) 72%, var(--paper));
+    font-size: 13px;
+    line-height: 18px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
-  .project-summary > span { display: inline-flex; align-items: center; gap: 5px; }
+  .project-summary > span { display: inline-flex; align-items: center; gap: 4px; }
+  .project-summary > span + .chats {
+    border-left: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
+    padding-left: 12px;
+  }
+  .card-side { display: grid; justify-items: end; gap: 4px; }
+  .card-actions { display: flex; align-items: center; gap: 5px; }
+  .card-head .card-actions .unpin {
+    position: absolute;
+    left: 7px;
+    top: 5px;
+    inline-size: 19px;
+    min-block-size: 19px;
+    border-radius: 50%;
+    background: var(--file-surface);
+  }
+  .project-age {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: color-mix(in srgb, var(--ink) 63%, var(--paper));
+    padding-right: 4px;
+    font-size: 12px;
+    line-height: 19px;
+  }
+  .project-age.live { color: light-dark(#007054, #86eaca); }
+  .project-age.live::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #18bd88;
+    box-shadow: 0 0 0 3px #19c88019;
+    margin-right: 3px;
+  }
   @container (max-width: 392px) {
     .new-label { display: none; }
-    .card-head { padding: 6px; }
-    .card-head .card-title { gap: 7px; }
-    .project-summary { gap: 5px; font-size: 11px; }
-    .project-summary :global(svg) { inline-size: 13px; }
-    .project-summary > span { gap: 3px; }
+    .card-head { padding: 12px 11px; gap: 5px; min-block-size: 71px; }
+    .card-head .card-title { grid-template-columns: 39px minmax(0, 1fr); gap: 9px; }
+    .monogram { height: 44px; }
+    .card-name { font-size: 17px; }
+    .project-summary { column-gap: 9px; line-height: 16px; }
+    .project-summary > span + .chats { padding-left: 8px; }
+    .card-actions { gap: 2px; }
     .card-head :global(.card-new) { padding-inline: 5px; }
+    .project-age { font-size: 11px; }
   }
   @container (max-width: 330px) {
-    .project-summary { gap: 4px; }
+    .project-summary { column-gap: 5px; font-size: 11px; }
+    .project-summary > span { gap: 2px; }
+    .project-summary :global(svg) { width: 13px; }
+    .project-summary > span + .chats { padding-left: 4px; }
+  }
+  @container (max-width: 270px) {
+    .card-head { padding-inline: 7px; }
+    .card-head .card-title { grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
+    .monogram b { font-size: 12px; }
+    .project-age { padding-right: 0; }
+    .project-age .working-label { display: none; }
+    .project-summary { column-gap: 3px; font-size: 10px; }
     .project-summary > span { gap: 1px; }
-    .card-head { padding-inline: 1px; }
-    .card-actions { gap: 0; }
-    .card-head .card-actions .ft-action, .card-head :global(.card-new) { inline-size: 21px; padding: 0; }
-  }
-  @container (max-width: 285px) {
-    .project-summary.many > .secondary { display: none; }
-  }
-  @container (max-width: 230px) {
-    .card-head .card-title { gap: 4px; padding-inline-start: 7px; }
-    .project-summary { font-size: 10px; gap: 3px; }
-    .project-summary :global(svg) { inline-size: 11px; }
+    .project-summary :global(svg) { width: 11px; }
   }
   .card-body { padding: 0 9px 9px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
@@ -1559,11 +1626,9 @@
 
   }
 
-  .project-age { margin-inline-end: 3px; }
-  .pin-label, .project-age, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
+  .pin-label, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
-  .card.active .card-title { font-weight: 600; }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .group-gap { block-size: 7px; }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }

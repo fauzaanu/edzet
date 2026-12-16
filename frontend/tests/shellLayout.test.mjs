@@ -80,11 +80,12 @@ test('the Files view shows project counts by default and restores only valid pre
   }
 })
 
-test('only expanded projects show a labeled New file menu, with missing folders always marked', () => {
+test('all projects show a labeled New file menu, with missing folders always marked', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('<div class="card-body">'))
+  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
   assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if view.summary/)
-  assert.match(head, /\{#if expanded && studio.project\}\s*<Popover label=\{'New file in '/)
+  assert.doesNotMatch(head, /#if expanded/)
+  assert.match(head, /<Popover label=\{'New file in '/)
   assert.match(head, /moreButton\(name,[^]*triggerClass="ghost card-new"[^]*<Plus /)
 })
 

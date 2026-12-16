@@ -70,3 +70,20 @@ test('tab icons respect both bindings and discard unsafe or signed addresses', a
       'https://user@example.org/icon', data].map(faviconUrl => ({ ...tab, faviconUrl })), tab,
   ], 'p', 'file'), [data, tab.faviconUrl])
 })
+
+test('folder initials keep graphemes intact and colors follow the path across renames', async () => {
+  const { projectBadge } = await import('../src/lib/components/projectFocus.ts')
+  const badge = name => projectBadge('/notes', name)
+  assert.equal(badge('Social studies').initials, 'SS')
+  assert.equal(badge('ދިވެހި ލިޔުން').initials, 'ދިލި')
+  assert.equal(badge('ދިވެހި + English').initials, 'ދިE')
+  assert.equal(badge('🌴').initials, '🌴')
+  assert.equal(badge('One').tone, badge('Renamed project').tone)
+})
+
+test('project activity distinguishes yesterday from missing and recent visits', async () => {
+  const { projectAge } = await import('../src/lib/components/projectFocus.ts')
+  const noon = +new Date(2026, 11, 16, 12)
+  assert.deepEqual([undefined, 0, noon, noon - 26 * 60000, noon - day, noon - day * 3].map(last => projectAge(noon, last)),
+    ['', '', 'Just now', '26m ago', 'Yesterday', '3d ago'])
+})
