@@ -1323,7 +1323,7 @@
     margin-block-end: 6px;
   }
   .card.active {
-    --project-bg: color-mix(in srgb, var(--ink) 7%, var(--chrome));
+    --project-bg: light-dark(#f0f0f3, #212225); /* Radix Slate 3 */
     border-color: color-mix(in srgb, var(--ink) 20%, transparent);
   }
   .card-head {
@@ -1399,7 +1399,6 @@
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
   .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-  .ft-row.current:not(.live) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 32%, transparent); }
   .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
   .ft-item {
     flex: 1;
@@ -1466,7 +1465,20 @@
   .ft-row.file-card { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
   .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
   .ft-row.file-card:hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
-  .ft-row.current, .ft-row.current:hover { --row-bg: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
+  /* Radix Slate 1/5 for the surface, 10/11 for the selection outline.
+     A live file keeps its green rim over the same rounded inset. */
+  .ft-row.file-card.current {
+    --row-bg: light-dark(#fcfcfd, #2e3135);
+    --selection: light-dark(#80838d, #b0b4ba);
+    box-shadow: inset 0 0 0 1px var(--selection);
+  }
+  .ft-row.current.live {
+    --selection: light-dark(#066344, #91efd0);
+    --ai-rim: var(--selection);
+  }
+  .ft-row.current:has(.ft-item:focus-visible) {
+    box-shadow: inset 0 0 0 1px var(--selection), inset 0 0 0 3px var(--muted);
+  }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
   .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
   /* Stretch the title's hit target over the complete card. The retry and menu
@@ -1474,7 +1486,7 @@
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
   .file-name { font-size: 14px; line-height: 21px; font-weight: 500; }
-  .current .file-name { font-weight: 600; }
+  .current .file-name { color: light-dark(#1c2024, #edeef0); font-weight: 700; }
   .file-head { line-height: 19px; gap: 6px; }
   .type-icon {
     display: grid;
