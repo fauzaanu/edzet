@@ -159,17 +159,6 @@ main {
   }
 }
 
-@keyframes glow-breathe {
-  from {
-    opacity: 0.6;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1.05);
-  }
-}
-
 /* Frosted glass, shared by frames, buttons, medallions and strips. */
 .btn,
 pre,
@@ -501,36 +490,34 @@ h1 em,
   height: min(1100px, 130vw + 400px);
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 23%, #fff 10%, transparent 54%),
-    radial-gradient(ellipse 32% 19% at 16% 43%, #ccffe8, transparent),
-    radial-gradient(ellipse 29% 20% at 86% 39%, #c5fff6, transparent),
-    radial-gradient(ellipse at 0 46%, #5cefb0, transparent 53%),
-    radial-gradient(ellipse at 100% 43%, #51ded7, transparent 51%);
+  background: radial-gradient(ellipse 74% 46% at 50% 22%, white 20%, transparent),
+    linear-gradient(115deg, #d5ffe7, #effff9 49%, #c5f9eb);
   mask-image: linear-gradient(black 64%, transparent);
 }
-.tide svg {
-  width: 104%;
-  height: 580px;
-  margin: 140px -2% 0;
-  stroke: #06847538;
-  fill: none;
-  stroke-width: .8;
-  mask-image: linear-gradient(90deg, black, transparent 38% 62%, black);
+
+/* Keep the brightest color beyond the edges and drift only the gradient layers. */
+.tide::before,
+.tide::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 70%;
+  height: 88%;
 }
-.tide svg path { vector-effect: non-scaling-stroke; }
+.tide::before {
+  left: -12%;
+  background: radial-gradient(ellipse 86% 41% at 8% 59%, #4ceda2, #8afac18c 45%, transparent 100%);
+}
+.tide::after {
+  right: -12%;
+  background: radial-gradient(ellipse 86% 44% at 92% 54%, #27e2a8, #56f3ce99 45%, transparent 100%);
+}
 @media (prefers-reduced-motion: no-preference) {
-  .tide::before {
-    content: "";
-    position: absolute;
-    inset: 12% -15% 22%;
-    background: radial-gradient(ellipse 21% 40% at 19% 42%, #25ef9f59, transparent),
-      radial-gradient(ellipse 21% 42% at 81% 52%, #16dcd966, transparent);
-    animation: tide-light 17s linear infinite paused;
-  }
-  .tide.rolling::before { animation-play-state: running; }
-  @keyframes tide-light {
-    from { transform: rotate(0turn) translateX(min(8vw, 110px)) rotate(0turn); }
-    to { transform: rotate(1turn) translateX(min(8vw, 110px)) rotate(-1turn); }
+  .tide::before { animation: mint-drift 9s ease-in-out -4s infinite alternate; }
+  .tide::after { animation: mint-drift 12s ease-in-out -3s infinite alternate-reverse; }
+  @keyframes mint-drift {
+    from { transform: translate(-6%, -12%); }
+    to { transform: translate(6%, 14%); }
   }
 }
 .hero { position: relative; padding-top: clamp(36px, 4vw, 66px); }
@@ -577,7 +564,6 @@ h1 em,
   .hero .dl-btn { padding: 13px 22px; font-size: .92rem; }
   .review { margin-top: 26px; }
   .review figcaption { font-size: .9rem; margin-top: 16px; }
-  .tide svg { height: 380px; }
 }
 
 :lang(dv) {
