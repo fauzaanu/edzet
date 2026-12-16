@@ -345,14 +345,38 @@ func (*windowsLoader) SetChildViewBounds(host uintptr, b browser.ViewportRect) e
 	}
 	return clipHost(host, b)
 }
-func (*windowsLoader) SetChildViewVisible(host uintptr, v bool) error { showHost(host, v); return nil }
-func showHost(host uintptr, v bool) {
-	if v {
-		procShowWindow.Call(host, 4)
-	} else {
-		procShowWindow.Call(host, 0)
+func (*windowsLoader) SetChildViewVisible(host uintptr, v bool) error {
+	if !v {
+		procShowWindow.Call(host, w32.SW_HIDE)
+		return nil
 	}
+	return revealHost(host)
 }
+
+// Wails embeds its own full-client WebView2 under the same parent. Showing
+// a child alone can leave it behind that sibling. Raise only the selected
+// host, without activating the window or disturbing its clipping region.
+func revealHost(host uintptr) error {
+	const flags = w32.SWP_NOACTIVATE | w32.SWP_NOMOVE | w32.SWP_NOSIZE | w32.SWP_SHOWWINDOW
+	ok, _, err := procSetWindowPos.Call(host, uintptr(w32.HWND_TOP), 0, 0, 0, 0, flags)
+	if ok == 0 {
+		return fmt.Errorf("show browser viewport: %w", err)
+	}
+	return nil
+}
+
+// Cached controller visibility says nothing about the current sibling order.
+// Check the child's own style since its parent may be hidden or minimized.
+func (t *windowsTab) ensureForeground() error {
+	if t.visibilityKnown && t.shown {
+		h := w32.HWND(t.host)
+		if w32.GetWindow(h, w32.GW_HWNDPREV) != 0 || w32.GetWindowLong(h, w32.GWL_STYLE)&w32.WS_VISIBLE == 0 {
+			return revealHost(t.host)
+		}
+	}
+	return nil
+}
+
 func pixels(b browser.ViewportRect) windows.Rect {
 	scale := b.DeviceScaleFactor
 	if scale <= 0 {
@@ -362,7 +386,7 @@ func pixels(b browser.ViewportRect) windows.Rect {
 	return windows.Rect{Left: px(b.X), Top: px(b.Y), Right: px(b.X + b.Width), Bottom: px(b.Y + b.Height)}
 }
 func positionHost(host uintptr, r windows.Rect) error {
-	const flags = 0x10 | 0x04 // SWP_NOACTIVATE | SWP_NOZORDER
+	const flags = w32.SWP_NOACTIVATE | w32.SWP_NOZORDER
 	ok, _, err := procSetWindowPos.Call(host, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), flags)
 	if ok == 0 {
 		return err
@@ -377,7 +401,7 @@ func (t *windowsTab) resize(b browser.ViewportRect) error {
 	move, size, clip := true, true, true
 	if last := t.lastBounds; last != nil {
 		if *last == b {
-			return nil
+			return t.ensureForeground()
 		}
 		prev := pixels(*last)
 		move = prev != r
@@ -407,7 +431,7 @@ func (t *windowsTab) resize(b browser.ViewportRect) error {
 		}
 	}
 	t.lastBounds = &b
-	return nil
+	return t.ensureForeground()
 }
 
 func (t *windowsTab) setControllerBounds(r windows.Rect) error {
@@ -425,17 +449,19 @@ func (t *windowsTab) setControllerBounds(r windows.Rect) error {
 }
 func (t *windowsTab) visible(v bool) error {
 	if t.visibilityKnown && t.shown == v {
-		return nil
+		return t.ensureForeground()
 	}
 	t.visibilityKnown = false
 	if !v {
-		showHost(t.host, false)
+		procShowWindow.Call(t.host, w32.SW_HIDE)
 	}
 	if err := winCall(t.controller.Vtbl.PutIsVisible, address(t.controller), winBool(v)); err != nil {
 		return err
 	}
 	if v {
-		showHost(t.host, true)
+		if err := revealHost(t.host); err != nil {
+			return err
+		}
 	}
 	t.visibilityKnown, t.shown = true, v
 	return nil
