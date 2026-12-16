@@ -5,7 +5,7 @@ import { writing } from '../api/writing'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { dispatchVaultDeltas } from '../plugins/hooks'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
-import { isBrowserKind } from '../modeOpen'
+import { BROWSER_WORKSPACE_MODE, isBrowserKind, modeForDocumentKind, projectFile, rememberOpened } from '../modeOpen'
 import { editor } from './editor.svelte'
 import { kindInMode, modeForKind, workspaceMode } from './mode.svelte'
 import { presence } from './presence.svelte'
@@ -117,6 +117,7 @@ class Workspace {
       if (request !== this.refreshId) return false
       this.inFlight = null
       // Compared before the folder is replaced: a newly opened folder has no earlier list.
+      const switched = this.folder && this.folder.path !== folder.path
       const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
       if (scope.shell) {
         this.folder = folder
@@ -127,6 +128,13 @@ class Workspace {
       if (tree) {
         this.folders = tree.folders
         this.documents = tree.documents
+        if (switched) {
+          const browser = workspaceMode.tabs.some(tab => tab.id === BROWSER_WORKSPACE_MODE)
+          const file = projectFile(folder.path, tree.documents, browser)
+          const mode = modeForDocumentKind(file?.kind)
+          if (file) rememberOpened(folder.path, mode, file.id)
+          workspaceMode.set(mode)
+        }
         this.announce(previous, tree.documents)
       }
       if (scope.library) this.templates = templates ?? []

@@ -10,6 +10,7 @@ import { editor } from './editor.svelte'
 export type { PresenceMode } from '../ai/presence'
 
 export interface PresenceRun {
+  startedAt: number
   id: string
   kind: 'chat' | 'inline'
   harness: string
@@ -78,7 +79,7 @@ class Presence {
   private followed = new Set<string>()
 
   start(id: string, kind: PresenceRun['kind'], harness: string, scope: PresenceRun['scope']) {
-    this.runs[id] = { id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
+    this.runs[id] = { startedAt: Date.now(), id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
     if (scope.documentId) this.followed.add(id + ':' + scope.documentId)
   }
 

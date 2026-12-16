@@ -26,8 +26,8 @@ test('sidebars run full height and the top bar spans only the centre column', ()
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
   assert.match(app, /<div class="canvas-stage">\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
-  // Sidebar tops line up with the top bar: the Files lead row and the chat header are 44px.
-  assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-lead \{[^}]*min-block-size: 44px;/)
+  // Both dock headers align with the canvas.
+  assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: 44px;/)
   assert.match(read('../src/lib/ai/BottomChat.svelte'), /grid-template-rows: 44px minmax\(0, 1fr\) auto;/)
   // The Files toggle, its shortcut and the Chat toggle stay in place.
   const masthead = read('../src/lib/components/Masthead.svelte')
@@ -36,14 +36,10 @@ test('sidebars run full height and the top bar spans only the centre column', ()
   assert.match(app, /if \(!event\.repeat\) void toggleFiles\(\)/)
 })
 
-test('the mode switch fills the top of the Files sidebar without clipping', () => {
-  const modes = read('../src/lib/components/ModeSwitch.svelte')
-  assert.match(modes, /class="mode-switch" class:fill class:compact role="radiogroup"/)
-  assert.match(modes, /\.mode-switch\.fill \.core-modes button \{ flex: 1 1 auto;/)
-  assert.match(modes, /@container core-modes \(max-width: 190px\) \{\s*\.mode-switch\.fill \.mode-label \{ display: none; \}/)
-  assert.match(modes, /\.mode-switch\.compact \.mode-label \{ display: none; \}/)
-  const dock = read('../src/lib/components/DockPanel.svelte')
-  assert.match(dock, /\{#if lead\}<div class="dock-lead">\{@render lead\(\)\}<\/div>\{\/if\}\s*<div class="dock-header"/)
+test('the project header can collapse its files without switching folders', () => {
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+  assert.match(tree, /aria-expanded=\{!collapsed\} onclick=\{\(\) => \{ collapsed = !collapsed \}\}/)
+  assert.match(tree, /card.active && studio.project && !collapsed/)
 })
 
 test('chat opens by default beside the workspace on desktop widths', () => {
@@ -56,12 +52,12 @@ test('chat opens by default beside the workspace on desktop widths', () => {
 })
 
 test('the Files view hides counts by default and restores only valid preferences', () => {
-  const defaults = { compact: false, counts: false, types: true }
+  const defaults = { focus: false, compact: false, counts: false, types: true }
   const data = new Map()
   globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }
   try {
     assert.deepEqual(loadFileView(), defaults)
-    const changed = { compact: true, counts: true, types: false }
+    const changed = { focus: true, compact: true, counts: true, types: false }
     saveFileView(changed)
     assert.deepEqual(loadFileView(), changed)
     data.set('edzet.files-view', '{"compact":true,"counts":"false","types":42}')
@@ -78,7 +74,7 @@ test('the Files view hides counts by default and restores only valid preferences
 
 test('optional file counts and More share one slot so the folder plus stays put', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project}'))
+  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project && !collapsed}'))
   assert.match(head, /class="card-slot">\s*\{#if card.missing \|\| view.counts\}/)
   assert.ok(head.lastIndexOf('</Popover>') > head.indexOf('card-slot'))
   assert.match(tree, /\.card-slot > \* \{ grid-area: 1 \/ 1; \}/)

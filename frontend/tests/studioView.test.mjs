@@ -36,8 +36,6 @@ test('no mode tab or file row is highlighted while a studio view shows', () => {
   assert.equal(itemCurrent(false, 'a', 'b'), false)
   assert.equal(itemCurrent(false, undefined, 'a'), false)
   assert.equal(itemCurrent(true, 'a', 'a'), false)
-  const modes = read('../src/lib/components/ModeSwitch.svelte')
-  assert.doesNotMatch(modes, /workspaceMode\.current === (mode|tab)\.id/)
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.doesNotMatch(tree, /const active = editor\.draft\?\.document\.id === document\.id/)
 })

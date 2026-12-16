@@ -20,7 +20,7 @@
 
 <!-- The Files dock header: the title, Add folder for the cards below, and the sidebar's own collapse button. -->
 <div class="cards-heading">
-  <span class="cards-title">{t('files')}</span>
+  <span class="cards-title">Projects</span>
   <Popover label={t('addFolder')} title={t('addFolder')} triggerClass="ghost icon add-folder-trigger" width="16rem" disabled={studio.switching}>
     {#snippet trigger()}<FolderPlus size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
     {#snippet children(close)}

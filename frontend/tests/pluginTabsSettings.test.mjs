@@ -70,13 +70,10 @@ test('Docs, Slides and Sheets cannot be removed, replaced or reordered', () => {
   }
   assert.equal(workspaceMode.pluginTabs.length, 0)
 
-  // The switcher draws the core modes first and unconditionally; plugin tabs follow, the overflow in one menu.
-  const bar = read('../src/lib/components/ModeSwitch.svelte')
-  const core = bar.indexOf('{#each workspaceModes as mode (mode.id)}'), extra = bar.indexOf('{#each shownTabs as tab (tab.id)}')
-  assert.ok(core > 0 && extra > core && bar.indexOf('{#if moreTabs.length}') > extra)
-  assert.doesNotMatch(bar.slice(core, extra), /\{#if/, 'no condition can hide a core mode')
-  assert.match(bar, /pluginTabs\.length > inlinePluginTabs \? pluginTabs\.slice\(0, inlinePluginTabs - 1\) : pluginTabs/)
-  assert.equal(modes.inlinePluginTabs, 3)
+  // Plugin views remain reachable from Files view. Browser opens from its own files.
+  const menu = read('../src/lib/components/DocumentTree.svelte')
+  assert.match(menu, /workspaceMode.tabs.filter\(tab => tab.id !== BROWSER_WORKSPACE_MODE\)/)
+  assert.match(menu, /onmode\(tab.id\)/)
 
   // The Files sidebar lists documents, presentations and spreadsheets only.
   for (const kind of ['kanban-board', 'kanban-card', 'whisper-model', 'dataset']) {

@@ -10,7 +10,7 @@ import { hooks } from '../plugins/core.svelte'
 export { CORE_MODES, isCoreMode, isPluginMode, kindInMode, modeForKind }
 export type { CoreWorkspaceMode, PluginWorkspaceMode, WorkspaceMode }
 
-/** One of Edzet's own modes in the masthead switcher. Each module adds one entry here and its kind in modeOpen.ts. */
+/** One of Edzet's own modes for file routing. Each module adds one entry here and its kind in modeOpen.ts. */
 export interface ModeEntry {
   id: CoreWorkspaceMode
   /** The short tab label. */
@@ -22,10 +22,7 @@ export interface ModeEntry {
   icon: Component<{ size?: number; strokeWidth?: number }>
 }
 
-/**
- * Docs, Slides and Sheets, pinned at the far left of the top bar. The list is
- * frozen: no plugin can remove, hide, reorder or rename them.
- */
+/** Built-in editor modes for routing files and creating new items. */
 export const workspaceModes: readonly ModeEntry[] = Object.freeze([
   Object.freeze({ id: 'documents', label: 'Docs', name: 'Documents', icon: FileText } as ModeEntry),
   Object.freeze({ id: 'presentations', label: 'Slides', name: 'Presentations', kind: 'presentation', icon: Presentation } as ModeEntry),
@@ -42,14 +39,11 @@ export interface PluginTabEntry {
   title: string
   /** A Lucide icon name. */
   icon: string
-  /** True for a tab in the top bar; false for a page, which has no slot and is not restored. */
+  /** True for a tab in the workspace menu; false for a page, which has no slot and is not restored. */
   slot: boolean
   /** Open this tab at startup when the user has never picked a mode. */
   openOnLoad: boolean
 }
-
-/** Plugin tabs shown beside the core modes before the rest move into the More menu. */
-export const inlinePluginTabs = 3
 
 const storageKey = 'edzet.workspace-mode'
 /** How long after launch a tab that registers may still be restored, in milliseconds. */
@@ -96,7 +90,7 @@ export class WorkspaceModeStore {
     return isPluginMode(current) ? this.pluginTabs.find(tab => tab.id === current) ?? null : null
   }
 
-  /** The plugin tabs with a slot in the top bar. */
+  /** The plugin tabs available in the workspace menu. */
   get tabs(): PluginTabEntry[] { return this.pluginTabs.filter(tab => tab.slot) }
 
   private known(mode: unknown): mode is WorkspaceMode {

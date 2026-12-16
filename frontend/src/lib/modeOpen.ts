@@ -102,7 +102,7 @@ export function pickForMode(documents: readonly Listed[], mode: WorkspaceMode, l
 const storageKey = 'edzet.last-opened'
 const maxVaults = 40
 type Store = Pick<Storage, 'getItem' | 'setItem'>
-type Saved = Record<string, Partial<Record<WorkspaceMode, string>>>
+type Saved = Record<string, Partial<Record<WorkspaceMode, string>> & { last?: string }>
 
 function load(storage: Store | undefined): Saved {
   try {
@@ -123,11 +123,23 @@ export function lastOpened(vault: string, mode: WorkspaceMode, storage: Store | 
   return typeof id === 'string' && id ? id : null
 }
 
+/** Pick from this project only, even if the previous project was in another editor. */
+export function projectFile(vault: string, documents: readonly Listed[], browser: boolean, storage: Store | undefined = browserStorage()) {
+  const last = load(storage)[vault]?.last
+  let newest: Listed | undefined
+  for (const file of documents) {
+    if (!browser && isBrowserKind(file.kind)) continue
+    if (file.id === last) return file
+    if (!newest || (Date.parse(file.updatedAt ?? '') || 0) > (Date.parse(newest.updatedAt ?? '') || 0)) newest = file
+  }
+  return newest
+}
+
 /** Remembers the document opened in a mode of a vault. The most recent vaults are kept. */
 export function rememberOpened(vault: string, mode: WorkspaceMode, id: string, storage: Store | undefined = browserStorage()) {
   if (!vault || !id) return
   const saved = load(storage)
-  const entry = { ...saved[vault], [mode]: id }
+  const entry = { ...saved[vault], [mode]: id, last: id }
   delete saved[vault]
   saved[vault] = entry
   const keys = Object.keys(saved)

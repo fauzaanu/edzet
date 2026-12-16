@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   BROWSER_WORKSPACE_MODE, isBrowserKind, kindBadge, kindInMode, kindName, lastOpened,
-  modeForDocumentKind, modeForKind, newItemLabels, pickForMode, rememberOpened,
+  modeForDocumentKind, modeForKind, newItemLabels, pickForMode, projectFile, rememberOpened,
 } from '../src/lib/modeOpen.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -93,7 +93,19 @@ test('the last opened item is kept per folder and mode', () => {
   assert.doesNotThrow(() => rememberOpened('/vault', 'documents', 'a', undefined))
 })
 
-test('file rows carry doc, ppt and sheet badges', () => {
+test('project switches restore the exact file across types, falling back locally after deletion', () => {
+  const storage = memory()
+  const files = [{ id: 'doc', kind: 'note', updatedAt: '2026-01-01' }, { id: 'slides', kind: 'presentation', updatedAt: '2026-02-01' }, { id: 'web', kind: 'browser', updatedAt: '2026-03-01' }]
+  rememberOpened('/work', 'documents', 'doc', storage)
+  rememberOpened('/other', 'presentations', 'slides', storage)
+  assert.equal(projectFile('/work', files, true, storage).id, 'doc')
+  assert.equal(projectFile('/other', files, true, storage).id, 'slides')
+  assert.equal(projectFile('/work', files.slice(1), true, storage).id, 'web')
+  assert.equal(projectFile('/work', files.slice(1), false, storage).id, 'slides')
+  assert.equal(projectFile('/empty', [], true, storage), undefined)
+})
+
+test('file cards show full types and search results use short badges', () => {
   assert.equal(kindBadge('presentation'), 'ppt')
   assert.equal(kindBadge('spreadsheet'), 'sheet')
   assert.equal(kindBadge('browser'), 'web')
@@ -105,12 +117,12 @@ test('file rows carry doc, ppt and sheet badges', () => {
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /<span class="kind-badge" data-kind=\{kindBadge\(document\.kind\)\}[^>]*>\{kindBadge\(document\.kind\)\}<\/span>/)
-  // Tree rows and search results both render it.
-  assert.equal(tree.match(/\{@render kind\(document\)\}/g).length, 2)
+  assert.match(tree, /<span>\{kindTitle\(document\)\}<\/span>/)
+  assert.equal(tree.match(/\{@render kind\(document\)\}/g).length, 1)
   // A fixed trailing column that reads left to right beside a Dhivehi or English title, hidden under the hover actions.
   const rule = tree.match(/\.kind-badge \{[^}]*\}/)[0]
   for (const part of ['flex: none;', 'margin-inline-start: auto;', 'direction: ltr;', 'color: var(--muted);']) assert.ok(rule.includes(part), part)
-  assert.match(tree, /\.ft-row:is\(:hover, \.menu-open, :focus-within\) \.kind-badge \{ visibility: hidden; \}/)
+  assert.match(tree, /\.file-info time, \.working \{ margin-inline-start: auto;/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
   assert.doesNotMatch(rule, /border-radius: 50%|background: var\(--(success|danger|warning)/, 'a text badge, never a coloured dot')
 })
@@ -157,18 +169,11 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet' })
 })
 
-test('the mode switch leads the Files sidebar and the top bar centres the file name in every mode', () => {
+test('files determine the editor without a global mode switch', () => {
   const masthead = read('../src/lib/components/Masthead.svelte')
   const css = read('../src/app.css')
-  const modes = read('../src/lib/components/ModeSwitch.svelte') + read('../src/lib/stores/mode.svelte.ts')
-  // The Files sidebar leads with the mode switch; the top bar shows the reopen button and a compact switch only while Files is collapsed.
-  assert.match(masthead, /<div class="masthead-lead">\s*\{#if !layout\.visible\('files'\)\}[^]*?id="files-toggle"[^]*?<ModeSwitch onchange=\{onmode\} compact inactive=\{studioOpen\} \/>\s*\{\/if\}\s*<\/div>/)
-  assert.equal(masthead.match(/<ModeSwitch /g).length, 1, 'no full mode bar in the top bar')
-  assert.match(read('../src/App.svelte'), /\{#snippet modeLead\(\)\}<ModeSwitch onchange=\{changeMode\} fill inactive=\{!!studioView\} \/>\{\/snippet\}/)
-  assert.match(read('../src/App.svelte'), /lead=\{item\.id === 'files' \? modeLead : undefined\}/)
+  assert.doesNotMatch(masthead + read('../src/App.svelte'), /ModeSwitch|modeLead/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
-  assert.match(modes, /label: 'Docs'[^]*label: 'Slides'[^]*label: 'Sheets'/)
-  assert.match(modes, /title=\{mode\.name\} aria-label=\{mode\.name\}/)
   // Three balanced columns, the title for documents, presentations and spreadsheets, and no folder name.
   assert.match(css, /grid-template-columns: minmax\(max-content, 1fr\) minmax\(72px, auto\) minmax\(min-content, 1fr\);/)
   assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet\) && !studioOpen/)
@@ -191,7 +196,7 @@ test('the Files sidebar owns its collapse button and a shortcut', () => {
   const heading = read('../src/lib/components/FolderCardsHeading.svelte')
   const app = read('../src/App.svelte')
   const dock = read('../src/lib/components/DockPanel.svelte')
-  assert.match(heading, /<span class="cards-title">\{t\('files'\)\}<\/span>/)
+  assert.match(heading, /<span class="cards-title">Projects<\/span>/)
   assert.match(heading, /<button id="files-collapse"[^>]*aria-label="Hide files" title="Hide files \(⌘\\ \/ Ctrl\+\\\)"/)
   assert.match(heading, /document\.getElementById\('files-toggle'\)\?\.focus/)
   assert.match(read('../src/lib/components/DocumentTree.svelte'), /<ul class="cards" aria-label=\{t\('files'\)\}>/)

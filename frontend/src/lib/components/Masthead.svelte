@@ -19,9 +19,7 @@
   import { hooks } from '../plugins/core.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
-  import ModeSwitch from './ModeSwitch.svelte'
   import type { StudioViewId } from '../studioView'
-  import type { WorkspaceMode } from '../stores/mode.svelte'
   import Popover from './Popover.svelte'
   import UpdateButton from '../updater/UpdateButton.svelte'
   import { updates } from '../updater/updates.svelte'
@@ -31,7 +29,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', onmode, studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
+  let { onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, chatOpen, ontogglechat, ontogglebrowser, onexported }: {
     onopen: (panel: Panel) => void
     onreview: () => void
     onmailmerge?: () => void
@@ -43,7 +41,6 @@
     sheet?: boolean
     /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
     page?: string
-    onmode: (mode: WorkspaceMode) => void
     /** The studio view (Plugins, Benchmark) filling the canvas, and the title it shows here in place of the file name. */
     studioView: StudioViewId | null
     studioViewTitle: string
@@ -234,8 +231,7 @@
 
 <header class="masthead" class:ai-active={aiActive}>
   {#if aiActive}<span class="masthead-glow" aria-hidden="true"></span>{/if}
-  <!-- Three columns over the centre canvas only: the Files reopen control, the file name centred, tools at the right.
-       The mode switch leads the Files sidebar; while Files is collapsed a compact copy follows the reopen button. -->
+  <!-- Three columns over the centre canvas only: the Files reopen control, the file name centred, tools at the right. -->
   <div class="masthead-lead">
     {#if !layout.visible('files')}
       <!-- The one reopen control; while the sidebar is open its own header holds the collapse button. -->
@@ -243,7 +239,6 @@
         aria-expanded="false" onclick={() => void showFiles()}>
         <PanelLeftOpen size={16} strokeWidth={1.75} />
       </button>
-      <ModeSwitch onchange={onmode} compact inactive={studioOpen} />
     {/if}
   </div>
   <div class="masthead-title" role="group" aria-label="Open file">

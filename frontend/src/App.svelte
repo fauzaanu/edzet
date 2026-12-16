@@ -12,7 +12,6 @@
   import DockPanel from './lib/components/DockPanel.svelte'
   import DocumentTree from './lib/components/DocumentTree.svelte'
   import FolderCardsHeading from './lib/components/FolderCardsHeading.svelte'
-  import ModeSwitch from './lib/components/ModeSwitch.svelte'
   import { exportPlatform } from './lib/api/exports'
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
@@ -581,7 +580,7 @@
   // Remember what is open per folder and mode, for the next launch or switch.
   $effect(() => {
     const open = editor.draft?.document
-    if (!open || !vaultPath || open.projectId !== studio.projectId) return
+    if (!open || !vaultPath || open.projectId !== studio.projectId || !kindInMode(open.kind, workspaceMode.current)) return
     const id = open.id, kind = open.kind
     untrack(() => {
       triedOpen = ''
@@ -1062,7 +1061,7 @@
               <Masthead {chatOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
                 ontogglechat={toggleChat} ontogglebrowser={toggleBrowserSidePane}
                 active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
-                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage} onmode={changeMode}
+                deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
                 onreview={() => { panel = 'conflict' }}
                 onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet) panel = 'mailmerge' }}
                 onopen={value => { panel = value }} onexported={file => { exported = file }} />
@@ -1181,9 +1180,9 @@
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
             <div class="dock-slot">
               <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
-                heading={item.id === 'files' ? vaultHeading : undefined} lead={item.id === 'files' ? modeLead : undefined} ondrag={startDrag} ondragend={endDrag}>
+                heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
-                  <DocumentTree viewActive={!!studioView} benchmarkOpen={studioView === 'benchmark'} onselectitem={() => { studioView = null }}
+                  <DocumentTree onmode={changeMode} viewActive={!!studioView} benchmarkOpen={studioView === 'benchmark'} onselectitem={() => { studioView = null }}
                     onselectbrowser={id => void openBrowserFile(id)}
                     oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
                     onopenbenchmark={() => toggleStudio('benchmark')} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
@@ -1238,9 +1237,6 @@
     {/if}
   {/snippet}
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
-  <!-- Docs, Slides, Sheets and plugin tabs lead the Files sidebar; the top bar shows them only while Files is collapsed. -->
-  {#snippet modeLead()}<ModeSwitch onchange={changeMode} fill inactive={!!studioView} />{/snippet}
-
   <ContextMenu />
 
   <PluginModalHost />

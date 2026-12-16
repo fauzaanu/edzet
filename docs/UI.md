@@ -32,7 +32,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 - Keep the writing canvas dominant and use a compact single-row masthead. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
 - There is no Home screen. The workspace opens directly into Docs, Slides, or Sheets, reopening the item last opened per folder and mode, or showing a minimal blank canvas (`modeOpen.ts`, `EmptyCanvas.svelte`).
-- The Files sidebar and the Chat sidebar run the full window height; the top bar spans only the centre column. Keep the mode tabs at the top of the Files sidebar and the active file name centred in the top bar in every mode, with no folder or vault name there. The Files sidebar collapse button lives in the Files header; while collapsed, a single reopen button and a compact icon-only mode switch show in the top bar (`Cmd/Ctrl+\` toggles).
+- Projects and Chat run the full window height. The top bar spans the centre column and centres the active file name. Selecting a file opens its editor. Keep file-type switches out of the dock and top bar. The sidebar header owns collapse, with a single reopen button in the top bar while collapsed (Cmd/Ctrl+\).
 - Settings → Appearance stores the interface accent as `accentColor` in `#RRGGBB` format. Use `--accent` for foregrounds and `--accent-solid` with `--on-accent` for filled controls. Use the theme tokens for selections and focus rings so custom colors follow both themes.
 - Mark the active Files mode with an underline and the active right sidebar panel with a straight rule on its inner edge.
 - **Never use coloured dots as status indicators**, green dots least of all. Show state with text, dimming, or a proper meaningful icon: `ProviderIcon.svelte` brand logos for AI providers and a fitting `@lucide/svelte` icon per plugin. Drop an indicator that repeats a control already showing the state, such as an enabled toggle.
@@ -45,10 +45,10 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - Edit rich documents in the hybrid editor: blocks render in place on `PageSheet`, with `FormatPopover` for block and selection formatting, the `PageStyles` dialog for page setup, type, styles, headers, and numbering, `TableEditor` for tables, and a read-only `PagePreview` of the exact pages.
 - `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
 
-## Files sidebar (folder tree & quota footer)
+## Projects sidebar (files and quota footer)
 
-- List opened folders as flat rows in the order added. Expand only the active folder, with an indented list of files and a further indent for files in subfolders. Keep names `dir="auto"` and file type labels on the trailing edge.
-- Files view beside Search files controls compact rows, file counts (off by default) and file type labels. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
+- Show the current project first, then pinned projects and those used within seven days. Settled holds older and manually settled folders. Opening a settled project restores it. Only the current project expands. Keep pinned files and live work above the remaining file cards without duplicates. Show file type and edit age or live working time on the second line, and keep names `dir="auto"`.
+- Files view beside Search files can limit the list to pinned, current and working files. It also controls compact rows, file counts (off by default) and file type labels. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
 - Switching folders saves unsaved edits and keeps chat turns alive. Each folder has a `+` to create or import in that folder (switching to it first). Keep it visible on the active folder and reveal it on hover or focus elsewhere. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
 - Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
 

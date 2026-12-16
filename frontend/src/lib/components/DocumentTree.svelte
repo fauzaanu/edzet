@@ -57,12 +57,15 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Gauge, Globe, Hash, LayoutTemplate, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
+  import { presence } from '../stores/presence.svelte'
+  import { projects, elapsed, loadFocus, saveFocus } from './projectFocus'
+  import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
@@ -76,7 +79,7 @@
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
-  import { tick } from 'svelte'
+  import { tick, untrack, onMount } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import Modal from './Modal.svelte'
   import Popover from './Popover.svelte'
@@ -84,7 +87,8 @@
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onimport, onexported, onopenbenchmark, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false, benchmarkOpen = false }: {
+  let { onmode, onimport, onexported, onopenbenchmark, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false, benchmarkOpen = false }: {
+    onmode: (mode: WorkspaceMode) => void
     onimport: () => void
     /** Toggles the Benchmark studio view. */
     onopenbenchmark?: () => void
@@ -125,7 +129,61 @@
   let searchRequest = 0
   const titleOf = (item: Document) => item.title || t('untitled')
   const folderName = (id: string | null) => id ? studio.folders.find(folder => folder.id === id)?.name ?? '' : ''
-  const childDocuments = (parent: string | null) => studio.documents.filter(item => item.folderId === parent)
+  const focus = $state(loadFocus())
+  let now = $state(Date.now())
+  let settled = $state(false)
+  let collapsed = $state(false)
+  const path = $derived(studio.folder?.path ?? '')
+  const groups = $derived(projects(studio.cards, focus, now))
+  const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
+  const pins = $derived(new Set(focus[path]?.files ?? []))
+  const pinnedFiles = $derived(studio.documents.filter(item => pins.has(item.id)))
+  const running = $derived.by(() => {
+    const runs = new Map<string, number>()
+    for (const run of Object.values(presence.runs)) {
+      if (!run.live || (run.scope.projectId && run.scope.projectId !== studio.projectId)) continue
+      for (const id of [run.scope.documentId, ...run.written]) {
+        if (id) runs.set(id, Math.min(runs.get(id) ?? Infinity, run.startedAt))
+      }
+    }
+    return runs
+  })
+  const workingFiles = $derived(studio.documents.filter(item => running.has(item.id) && !pins.has(item.id)))
+  const childDocuments = (parent: string | null) => studio.documents.filter(item => item.folderId === parent && !pins.has(item.id) && !running.has(item.id))
+  const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
+  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
+
+  onMount(() => {
+    const timer = setInterval(() => { now = Date.now() }, 30000)
+    return () => clearInterval(timer)
+  })
+
+  function update(project: string, patch: Partial<typeof focus[string]>) {
+    focus[project] = { ...(focus[project] ?? { pinned: false, files: [], last: 0 }), ...patch }
+    saveFocus(focus)
+  }
+
+  $effect(() => {
+    if (!path) return
+    untrack(() => {
+      update(path, { last: Date.now() })
+      collapsed = settled = false
+      query = ''
+      treeRoot?.scrollTo(0, 0)
+    })
+  })
+
+  function toggleSettled() {
+    settled = !settled
+    query = ''
+    treeRoot?.scrollTo(0, 0)
+  }
+
+  function pinFile(id: string) {
+    const files = [...pins]
+    update(path, { files: pins.has(id) ? files.filter(file => file !== id) : [...files, id] })
+  }
+
 
   /** Search results are flat: title matches first, then documents that match only in their text. */
   const titleResults = $derived(needle ? studio.documents.filter(item => matches(titleOf(item))) : [])
@@ -144,7 +202,7 @@
     const projectId = studio.projectId
     void studio.documents
     const request = ++searchRequest
-    if (text.length < 2 || !projectId) {
+    if (settled || text.length < 2 || !projectId) {
       contentHits = new Map()
       return
     }
@@ -222,6 +280,7 @@
   async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
     const projectId = studio.projectId
     if (!projectId) return
+    collapsed = false
     query = ''
     const result: { item?: NonNullable<typeof renaming> } = {}
     await run(async () => {
@@ -286,6 +345,7 @@
   async function createOfKind(info: DocumentKindInfo, parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
+    collapsed = false
     query = ''
     const result: { row?: Document } = {}
     await run(async () => {
@@ -333,9 +393,13 @@
     browserFeature.workspaceTabOpen ? browserStore.activeFile?.id : editor.draft?.document.id,
   )
 
+  const currentFiles = $derived(studio.documents.filter(item => item.id === activeDocumentId && !pins.has(item.id) && !running.has(item.id)))
+  const focused = $derived(view.focus && !renaming && (currentFiles.length + pinnedFiles.length + workingFiles.length > 0))
+
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
+    collapsed = false
     const listed = studio.documents.find(item => item.id === id)
     if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
       await onselectbrowser(id)
@@ -587,6 +651,7 @@
     const item: Target = { type: 'document', row: document }
     openMenu(event, document.id, [
       { label: 'Open', icon: FileText, shortcut: '↩', disabled: studio.switching, run: () => select(document.id) },
+      { label: pins.has(document.id) ? 'Unpin file' : 'Pin file', icon: pins.has(document.id) ? PinOff : Pin, run: () => pinFile(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Duplicate', icon: Copy, shortcut: modKey('D'), disabled: busy, run: () => duplicate(document) },
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
@@ -653,16 +718,24 @@
       await studio.openFolder(card.path)
       if (!studio.cards.find(item => item.path === card.path)?.active) return
     }
+    collapsed = false
     await action()
   }
 
   function cardMenu(event: MouseEvent, card: FolderCard) {
     const only = studio.cards.length < 2
+    const pinned = focus[card.path]?.pinned
+    const pin: MenuEntry = { label: pinned ? 'Unpin project' : 'Pin project', icon: pinned ? PinOff : Pin,
+      disabled: card.missing, run: () => update(card.path, { pinned: !pinned, last: Date.now() }) }
+    const archive: MenuEntry = settled
+      ? { label: 'Restore project', icon: ArchiveRestore, run: () => update(card.path, { last: Date.now() }) }
+      : { label: 'Settle project', icon: Archive, run: () => update(card.path, { last: 0, pinned: false }) }
     const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: only || studio.switching,
       run: () => studio.removeCard(card.path) }
     if (!card.active) {
       openMenu(event, 'card:' + card.path, [
         { label: t('switchFolder'), icon: FolderOpen, disabled: studio.switching || card.missing, run: () => switchTo(card) },
+        pin, archive,
         'divider',
         removal,
       ])
@@ -676,6 +749,7 @@
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
       'divider',
+      pin,
       removal,
     ])
   }
@@ -718,11 +792,14 @@
   {/if}
 {/snippet}
 
-{#snippet documents(parent: string | null, depth: number)}
-  {#each childDocuments(parent) as document (document.id)}
+{#snippet documents(items: Document[], depth: number)}
+  {#each items as document (document.id)}
+    {@const Icon = icons[kindBadge(document.kind)]}
+    {@const working = running.get(document.id)}
+    {@const age = elapsed(now, Date.parse(document.updatedAt))}
     {@const title = titleOf(document)}
     {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-    <li class="ft-row" class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
+    <li class="ft-row file-card" class:live={!!working} class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
@@ -731,9 +808,19 @@
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <bdi class="ft-label" dir="auto">{title}</bdi>
-          {@render badges(documentBadges(document))}
-          {@render kind(document)}
+          <span class="file-name">
+            <bdi class="ft-label" dir="auto">{title}</bdi>
+            {@render badges(documentBadges(document))}
+          </span>
+          <span class="file-info">
+            {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
+            {#if (focused || working || pins.has(document.id)) && document.folderId}<bdi dir="auto">{folderName(document.folderId)}</bdi>{/if}
+            {#if working}
+              <span class="working">Working {elapsed(now, working)}</span>
+            {:else if age}
+              <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
+            {/if}
+          </span>
         </button>
         <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
       {/if}
@@ -743,37 +830,52 @@
 
 {#snippet tree()}
   <ul class="ft-branch" role="presentation">
-    {#each studio.folders as folder (folder.id)}
-      <li data-import-folder={folder.id}>
-        <div class="ft-row folder" class:menu-open={menuTarget === folder.id} style:--depth={0}
-          oncontextmenu={event => folderMenu(event, folder)} role="presentation">
-          {#if renaming?.row.id === folder.id}
-            {@render inlineRename(folder.name)}
-          {:else}
-            <button class="ft-item" type="button" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
-              onclick={event => folderMenu(event, folder)}
-              ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
-              <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
-              <bdi class="ft-label" dir="auto">{folder.name}</bdi>
-              {@render badges(folderBadges(folder))}
-            </button>
-            <span class="ft-actions">
-              <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
-                onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
-              {@render moreButton(folder.name, event => folderMenu(event, folder))}
-            </span>
-          {/if}
-        </div>
-        <ul class="ft-branch" role="presentation">{@render documents(folder.id, 1)}</ul>
-      </li>
-    {/each}
-    {@render documents(null, 0)}
+    {#if pinnedFiles.length}
+      <li class="pin-label"><Pin size={12} />Pinned</li>
+      {@render documents(pinnedFiles, 0)}
+      <li class="pin-rule"></li>
+    {/if}
+    {@render documents(workingFiles, 0)}
+    {#if focused}
+      {@render documents(currentFiles, 0)}
+      <li><button class="show-all" type="button" onclick={() => { view.focus = false; saveFileView(view) }}>
+        <ChevronDown size={14} />Show all files
+      </button></li>
+    {:else}
+      {@render documents(childDocuments(null), 0)}
+      {#each studio.folders as folder (folder.id)}
+        <li data-import-folder={folder.id}>
+          <div class="ft-row folder" class:menu-open={menuTarget === folder.id} style:--depth={0}
+            oncontextmenu={event => folderMenu(event, folder)} role="presentation">
+            {#if renaming?.row.id === folder.id}
+              {@render inlineRename(folder.name)}
+            {:else}
+              <button class="ft-item" type="button" data-folder={folder.id} title={folder.name} aria-haspopup="menu"
+                onclick={event => folderMenu(event, folder)}
+                ondblclick={() => void beginRename({ type: 'folder', row: folder })}>
+                <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
+                <bdi class="ft-label" dir="auto">{folder.name}</bdi>
+                {@render badges(folderBadges(folder))}
+              </button>
+              <span class="ft-actions">
+                <button class="ft-action" type="button" disabled={busy} title={t('documentInFolder')} aria-label={t('documentInFolder') + ' · ' + folder.name}
+                  onclick={() => void createInTree(modeItem, folder.id)}><Plus size={15} strokeWidth={1.75} /></button>
+                {@render moreButton(folder.name, event => folderMenu(event, folder))}
+              </span>
+            {/if}
+          </div>
+          <ul class="ft-branch" role="presentation">{@render documents(childDocuments(folder.id), 1)}</ul>
+        </li>
+      {/each}
+    {/if}
+
   </ul>
 {/snippet}
 
 {#snippet cards()}
   <ul class="cards" aria-label={t('files')}>
-    {#each studio.cards as card (card.path)}
+    {#each visible as card, index (card.path)}
+      {#if !settled && index === 1 && !collapsed}<li class="other-projects">Other projects</li>{/if}
       {@const name = nameOf(card)}
       {@const count = countOf(card)}
       <li class="card" class:active={card.active} class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
@@ -784,10 +886,11 @@
         }}>
         <div class="card-head">
           {#if card.active}
-            <span class="card-title" title={card.path + ' · ' + countLabel(count)} aria-current="location">
-              <FolderOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+            <button class="card-title" type="button" title={card.path + ' · ' + countLabel(count)} aria-current="location"
+              aria-expanded={!collapsed} onclick={() => { collapsed = !collapsed }}>
+              {#if collapsed}<ChevronRight size={15} />{:else}<ChevronDown size={15} />{/if}
               <bdi class="card-name" dir="auto">{name}</bdi>
-            </span>
+            </button>
           {:else}
             <button class="ft-item card-title" type="button" title={card.path} disabled={studio.switching || card.missing}
               aria-label={name + ' · ' + (card.missing ? t('folderMissing') : countLabel(count)) + ' · ' + t('switchFolder')}
@@ -795,6 +898,12 @@
               <FolderIcon size={16} strokeWidth={1.75} aria-hidden="true" />
               <bdi class="card-name" dir="auto">{name}</bdi>
             </button>
+          {/if}
+          {#if focus[card.path]?.pinned}
+            <button class="ft-action" type="button" aria-label={'Unpin ' + name} title="Unpin project"
+              onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
+          {:else if !card.active && focus[card.path]?.last}
+            <small class="project-age">{elapsed(now, focus[card.path].last)}</small>
           {/if}
           <!-- The optional count and More actions share a slot so + never moves. -->
           <span class="card-slot">
@@ -863,7 +972,7 @@
             {/snippet}
           </Popover>
         </div>
-        {#if card.active && studio.project}
+        {#if card.active && studio.project && !collapsed}
           <div class="card-body">
             {@render tree()}
             {#if !studio.documents.length && !studio.folders.length}<p class="ft-empty">No documents yet</p>{/if}
@@ -920,7 +1029,7 @@
     <div class="ft-toolbar">
       <label class="ft-search">
         <Search size={14} strokeWidth={1.75} aria-hidden="true" />
-        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder="Search files" aria-label="Search file names and text"
+        <input bind:this={filterInput} bind:value={query} type="search" dir="auto" placeholder={settled ? 'Search settled projects' : 'Search files'} aria-label={settled ? 'Search settled projects' : 'Search file names and text'}
           autocomplete="off" spellcheck="false"
           onkeydown={event => {
             if (event.isComposing) return
@@ -934,8 +1043,15 @@
       </label>
       <Popover label="Files view" triggerClass="ghost sm icon view-options" width="12rem">
         {#snippet trigger()}<SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />{/snippet}
-        {#snippet children()}
+        {#snippet children(close)}
           <div class="ft-menu">
+            {#each tabs as tab (tab.id)}
+              {@const TabIcon = resolvePluginIcon(tab.icon)}
+              <button class="ft-menu-row" type="button" title={tab.title} onclick={() => { close(); onmode(tab.id) }}>
+                <span dir="auto">{tab.label}</span><TabIcon size={15} />
+              </button>
+            {/each}
+            {#if tabs.length}<hr />{/if}
             {#each options as option (option)}
               <button class="ft-menu-row" type="button" aria-pressed={view[option]}
                 onclick={() => { view[option] = !view[option]; saveFileView(view) }}>
@@ -952,10 +1068,19 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
     {#if studio.project}
-      {#if needle}{@render results()}{:else}{@render cards()}{/if}
+      {#if settled}
+        <p class="result-group">Settled projects</p>
+        {@render cards()}
+        {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
+      {:else if needle}{@render results()}{:else}{@render cards()}{/if}
     {/if}
     {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
+  {#if settled || groups.settled.length}
+    <button type="button" class="settled" aria-pressed={settled} onclick={toggleSettled}>
+      {#if settled}<ArchiveRestore size={15} />Back to projects{:else}<Archive size={15} />Settled <span>{groups.settled.length}</span><ChevronRight size={14} />{/if}
+    </button>
+  {/if}
   {#if onopenbenchmark}
     <div class="ft-footer">
       <button id="benchmark-toggle" type="button" class="ghost sm ft-bench" aria-pressed={benchmarkOpen} title={t('benchmarkOpenTitle')} onclick={() => onopenbenchmark?.()}>
@@ -1021,7 +1146,7 @@
   }
 
   /* One compact search row; Add folder lives in the dock header and New on each folder card. */
-  .ft-header { flex: none; padding: 0 8px 8px; }
+  .ft-header { flex: none; padding: 9px 8px 6px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
   .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
@@ -1123,7 +1248,7 @@
     min-block-size: 160px;
     overflow: auto;
     padding-block-end: 12px;
-    scroll-padding-block: 4px 12px;
+    scroll-padding-block: var(--folder-height) 12px;
     margin-block-end: 6px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
@@ -1141,6 +1266,7 @@
   }
   .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: var(--hover); }
   .card-head .card-title {
+    background: transparent; color: var(--ink); border-radius: 0;
     flex: 1;
     min-inline-size: 0;
     display: flex;
@@ -1154,7 +1280,7 @@
   }
   button.card-title:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
   .card-title :global(svg) { color: var(--muted); }
-  .card.active .card-title { font-weight: 600; }
+
   .card.active .card-title :global(svg) { color: var(--accent); }
   .card-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-slot { display: grid; place-items: center; min-inline-size: 24px; }
@@ -1175,7 +1301,7 @@
   @media (hover: none) {
     .card-slot { display: flex; }
   }
-  .card-body { margin: 0 0 4px 15px; border-inline-start: 1px solid var(--line); }
+  .card-body { margin-block: 2px 8px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
   .card-body .ft-empty { padding-inline: 14px; }
 
@@ -1258,8 +1384,42 @@
       visibility: hidden;
     }
     .ft-row:is(:hover, .menu-open, :focus-within) .ft-actions { visibility: visible; }
-    .card-body .ft-row:is(:hover, .menu-open, :focus-within) .kind-badge { visibility: hidden; }
+
   }
+
+  .project-age { margin-inline-start: 7px; }
+  .pin-label, .project-age, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
+  .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
+  .show-all:hover { background: var(--hover); color: var(--ink); }
+  .other-projects { margin: 12px 8px 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: var(--fs-12); color: var(--muted); }
+  .card.active .card-head { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); }
+  .card.active .card-title { font-size: 14px; font-weight: 600; }
+  .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
+  .pin-rule { margin: 7px 10px; border-block-start: 1px solid var(--line); }
+  .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
+  .settled span, .file-info time, .working { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+  .settled:hover { background: var(--hover); color: var(--ink); }
+  .file-card .ft-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; }
+  .card-body .file-card { margin-block: 2px; margin-inline-start: calc(var(--depth) * 12px); }
+  .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
+  .file-name { font-size: 14px; line-height: 21px; }
+  .file-info :is(span, bdi):not(.working) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @container (max-width: 215px) {
+    .live .file-info > span:not(.working) { display: none; }
+  }
+  .file-info:empty { display: none; }
+  .file-info :global(svg) { flex: none; }
+  .file-info bdi { border-inline-start: 1px solid var(--line); padding-inline-start: 5px; }
+  .working { color: var(--accent); display: flex; align-items: center; gap: 5px; }
+  .working::before { content: ''; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; }
+  .file-card .ft-actions { inset-block: 4px auto; }
+  .file-card:is(:hover, :focus-within, .menu-open) .file-name { padding-inline-end: 22px; }
+  .compact .file-card .ft-item { padding-block: 4px; gap: 0; }
+  .compact .file-name { font-size: var(--fs-13); }
+  .compact .file-card:not(.live) .ft-item { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+  .compact .file-info > :not(svg, .working) { display: none; }
+  .compact .file-card:not(.live):is(:hover, :focus-within, .menu-open) .file-info { visibility: hidden; }
+  .compact .file-card .ft-actions { inset-block-start: 2px; }
 
   .ft-rename {
     flex: 1;
