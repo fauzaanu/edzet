@@ -64,7 +64,7 @@
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { projects, elapsed, loadFocus, saveFocus } from './projectFocus'
+  import { projects, projectFiles, elapsed, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels } from '../modeOpen'
@@ -129,19 +129,19 @@
   let contentHits = $state.raw<Map<string, string>>(new Map())
   let searchRequest = 0
   const titleOf = (item: Document) => item.title || t('untitled')
-  const folderName = (id: string | null) => id ? studio.folders.find(folder => folder.id === id)?.name ?? '' : ''
+  const folderNames = $derived(new Map(studio.folders.map(folder => [folder.id, folder.name])))
+  const folderName = (id: string | null) => id ? folderNames.get(id) ?? '' : ''
   const focus = $state(loadFocus())
   let now = $state(Date.now())
   let settled = $state(false)
   let collapsed = $state(false)
+  let managingFolders = $state(false)
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
-  const pinnedFiles = $derived(studio.documents.filter(item => pins.has(item.id)))
   const running = $derived(presence.workingFiles(studio.projectId))
-  const workingFiles = $derived(studio.documents.filter(item => running.has(item.id) && !pins.has(item.id)))
-  const childDocuments = (parent: string | null) => studio.documents.filter(item => item.folderId === parent && !pins.has(item.id) && !running.has(item.id))
+  const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
@@ -159,7 +159,7 @@
     if (!path) return
     untrack(() => {
       update(path, { last: Date.now() })
-      collapsed = settled = false
+      managingFolders = collapsed = settled = false
       query = ''
       treeRoot?.scrollTo(0, 0)
     })
@@ -357,6 +357,8 @@
 
   async function beginRename(item: NonNullable<typeof renaming>) {
     if (busy) return
+    managingFolders = item.type === 'folder'
+    query = ''
     renaming = item
     error = ''
     await tick()
@@ -389,12 +391,13 @@
   const activeListed = $derived(needle
     ? titleResults.some(item => item.id === activeDocumentId) || textResults.some(hit => hit.item.id === activeDocumentId)
     : !collapsed && renaming?.row.id !== activeDocumentId)
-  const currentFiles = $derived(studio.documents.filter(item => item.id === activeDocumentId && !pins.has(item.id) && !running.has(item.id)))
-  const focused = $derived(view.focus && !renaming && (currentFiles.length + pinnedFiles.length + workingFiles.length > 0))
+  const currentFiles = $derived(files.remaining.filter(item => item.id === activeDocumentId))
+  const focused = $derived(view.focus && !renaming && (currentFiles.length + files.pinned.length + files.working.length > 0))
 
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
+    managingFolders = false
     collapsed = false
     const listed = studio.documents.find(item => item.id === id)
     if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
@@ -718,6 +721,13 @@
     await action()
   }
 
+  async function showFolders() {
+    collapsed = false
+    managingFolders = true
+    await tick()
+    treeRoot?.querySelector<HTMLElement>('[data-folder]')?.focus()
+  }
+
   function cardMenu(event: MouseEvent, card: FolderCard) {
     const only = studio.cards.length < 2
     const pinned = focus[card.path]?.pinned
@@ -742,6 +752,7 @@
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
       ...subtypeRows(null, ready),
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
+      { label: 'Manage folders', icon: FolderOpen, disabled: !ready || !studio.folders.length, run: showFolders },
       { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
       'divider',
@@ -798,7 +809,6 @@
       <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
     {:else}
       {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
-      {#if (focused || pins.has(document.id)) && document.folderId}<bdi dir="auto">{folderName(document.folderId)}</bdi>{/if}
       {#if !active && age}
         <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
       {/if}
@@ -809,24 +819,34 @@
   </div>
 {/snippet}
 
-{#snippet documents(items: Document[], depth: number)}
+{#snippet folderBadge(name: string)}
+  {#if name}
+    <span class="folder-badge" title={name}>
+      <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{name}</bdi>
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet documents(items: Document[])}
   {#each items as document (document.id)}
     {@const working = running.has(document.id)}
     {@const title = titleOf(document)}
+    {@const folder = folderName(document.folderId)}
     {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-    <li class="ft-row file-card" class:live={working} class:current={active} class:menu-open={menuTarget === document.id} style:--depth={depth}
+    <li class="ft-row file-card" class:live={working} class:current={active} class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
       oncontextmenu={event => documentMenu(event, document)}>
       {#if renaming?.row.id === document.id}
         {@render inlineRename(document.title)}
       {:else}
         {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
-        <button class="ft-item" type="button" data-document={document.id} title={title + ' · ' + kindTitle(document)}
+        <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
           aria-current={active ? 'page' : undefined}
           onclick={() => void select(document.id)}
           ondblclick={() => void beginRename({ type: 'document', row: document })}>
           <span class="file-name">
             <bdi class="ft-label" dir="auto">{title}</bdi>
             {@render badges(documentBadges(document))}
+            {@render folderBadge(folder)}
           </span>
         </button>
         {@render fileDetails(document, active)}
@@ -838,22 +858,14 @@
 
 {#snippet tree()}
   <ul class="ft-branch" role="presentation">
-    {#if pinnedFiles.length}
-      <li class="pin-label"><Pin size={12} />Pinned</li>
-      {@render documents(pinnedFiles, 0)}
-      <li class="pin-rule"></li>
-    {/if}
-    {@render documents(workingFiles, 0)}
-    {#if focused}
-      {@render documents(currentFiles, 0)}
-      <li><button class="show-all" type="button" onclick={() => { view.focus = false; saveFileView(view) }}>
-        <ChevronDown size={14} />Show all files
-      </button></li>
-    {:else}
-      {@render documents(childDocuments(null), 0)}
+    {#if managingFolders && studio.folders.length}
+      <li class="folder-tools">
+        Folders
+        <button class="ft-action" type="button" aria-label="Close folders" onclick={() => { managingFolders = false }}><X size={14} /></button>
+      </li>
       {#each studio.folders as folder (folder.id)}
         <li data-import-folder={folder.id}>
-          <div class="ft-row folder" class:menu-open={menuTarget === folder.id} style:--depth={0}
+          <div class="ft-row folder" class:menu-open={menuTarget === folder.id}
             oncontextmenu={event => folderMenu(event, folder)} role="presentation">
             {#if renaming?.row.id === folder.id}
               {@render inlineRename(folder.name)}
@@ -872,9 +884,23 @@
               </span>
             {/if}
           </div>
-          <ul class="ft-branch" role="presentation">{@render documents(childDocuments(folder.id), 1)}</ul>
         </li>
       {/each}
+      <li class="pin-rule"></li>
+    {/if}
+    {#if files.pinned.length}
+      <li class="pin-label"><Pin size={12} />Pinned</li>
+      {@render documents(files.pinned)}
+      <li class="pin-rule"></li>
+    {/if}
+    {@render documents(files.working)}
+    {#if focused}
+      {@render documents(currentFiles)}
+      <li><button class="show-all" type="button" onclick={() => { view.focus = false; saveFileView(view) }}>
+        <ChevronDown size={14} />Show all files
+      </button></li>
+    {:else}
+      {@render documents(files.remaining)}
     {/if}
 
   </ul>
@@ -983,7 +1009,7 @@
         {#if card.active && studio.project && !collapsed}
           <div class="card-body">
             {@render tree()}
-            {#if !studio.documents.length && !studio.folders.length}<p class="ft-empty">No documents yet</p>{/if}
+            {#if !studio.documents.length}<p class="ft-empty">No documents yet</p>{/if}
           </div>
         {/if}
       </li>
@@ -996,7 +1022,7 @@
   {@const folder = folderName(document.folderId)}
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
   {@const working = running.has(document.id)}
-  <li class="ft-row result" class:live={working} class:file-card={working || active} class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
+  <li class="ft-row result" data-import-folder={document.folderId} class:live={working} class:file-card={working || active} class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
     oncontextmenu={event => documentMenu(event, document)}>
     {#if working}<span class="file-glow" aria-hidden="true"></span>{/if}
     <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
@@ -1004,7 +1030,7 @@
       <span class="result-text">
         <span class="result-head">
           <bdi class="ft-label" dir="auto">{#if snippet}{title}{:else}{@render marked(title)}{/if}</bdi>
-          {#if folder}<bdi class="result-folder" dir="auto">{folder}</bdi>{/if}
+          {@render folderBadge(folder)}
         </span>
         {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
       </span>
@@ -1263,7 +1289,15 @@
   .ft-branch { position: relative; list-style: none; margin: 0; padding: 0; }
 
   .cards { list-style: none; margin: 0; padding: 0 6px; }
+  .card {
+    --project-bg: light-dark(var(--surface), var(--paper));
+    background: var(--project-bg);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    margin-block-end: 6px;
+  }
   .card-head {
+    border-radius: 13px;
     display: flex;
     align-items: center;
     min-block-size: var(--folder-height);
@@ -1271,7 +1305,7 @@
   }
   .card-head:hover, .card.menu-open .card-head, .card-head:focus-within { background: var(--hover); }
   .card-head .card-title {
-    background: transparent; color: var(--ink); border-radius: 0;
+    background: transparent; color: var(--ink); border-radius: inherit;
     flex: 1;
     min-inline-size: 0;
     display: flex;
@@ -1306,7 +1340,7 @@
   @media (hover: none) {
     .card-slot { display: flex; }
   }
-  .card-body { margin-block: 2px 8px; container-type: inline-size; }
+  .card-body { padding: 0 5px 5px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
   .card-body .ft-empty { padding-inline: 14px; }
 
@@ -1317,13 +1351,13 @@
     align-items: center;
     min-block-size: var(--file-height);
     margin: 0 6px;
-    border-radius: 0;
+    border-radius: 9px;
     color: var(--ink);
     background: var(--row-bg);
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
   .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--focus-ring); }
-  .ft-row.current { --row-bg: var(--selection); box-shadow: inset 2px 0 var(--accent); }
+  .ft-row.current { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
   .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus-ring); }
   .ft-item {
     flex: 1;
@@ -1332,7 +1366,7 @@
     justify-content: flex-start;
     gap: 4px;
     padding-block: 0;
-    padding-inline: calc(14px + var(--depth, 0) * 16px) 10px;
+    padding-inline: 10px 10px;
     border: 0;
     border-radius: inherit;
     background: transparent;
@@ -1361,7 +1395,8 @@
   .current .kind-badge { color: var(--accent); }
   .result .kind-badge { align-self: start; }
   @media print { .kind-badge { display: none; } }
-  /* Subfolders are quiet labels; their files sit slightly indented below. */
+  .folder-tools { display: flex; align-items: center; justify-content: space-between; padding-inline: 10px 3px; color: var(--muted); font-size: var(--fs-12); }
+  .ft-row.folder:is(:hover, :focus-within, .menu-open) .ft-item { padding-inline-end: 48px; }
   .ft-row.folder .ft-item { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .current .ft-item { font-weight: 500; }
 
@@ -1384,7 +1419,8 @@
       inset-inline-end: 0;
       padding-inline-start: 20px;
       /* Match the row tint over the card, fading only at the label edge. */
-      background: linear-gradient(var(--row-bg), var(--row-bg)), var(--chrome);
+      background: linear-gradient(var(--row-bg), var(--row-bg)), var(--project-bg);
+      border-radius: inherit;
       mask-image: linear-gradient(to right, transparent, black 16px);
       visibility: hidden;
     }
@@ -1397,33 +1433,34 @@
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
   .other-projects { margin: 12px 8px 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line); font-size: var(--fs-12); color: var(--muted); }
-  .card.active .card-head { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); }
+  .card.active .card-head { position: sticky; inset-block-start: 0; z-index: 1; background: var(--project-bg); }
   .card.active .card-title { font-size: 14px; font-weight: 600; }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
   .pin-rule { margin: 7px 10px; border-block-start: 1px solid var(--line); }
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
   .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
-  .card-body .file-card { margin-block: 2px; margin-inline-start: calc(var(--depth) * 12px); }
+  .ft-row:is(.file-card, .result) { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
+  .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
+  .ft-row.current, .ft-row.current:hover { --row-bg: var(--selection); }
+  .file-card .file-glow { border-radius: inherit; overflow: hidden; }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
-  .file-card.live { --row-bg: transparent; }
-  .file-card.live:hover { --row-bg: var(--hover); }
+  .file-card.live, .file-card.live:hover { --row-bg: transparent; }
   .file-card .ft-item { min-block-size: 0; padding: 0; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
-  .file-name { font-size: 14px; line-height: 21px; }
-  .file-info > :is(span, bdi) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-name { flex: 1; font-size: 14px; line-height: 21px; }
+  .file-info > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-info:empty { display: none; }
   .file-info :global(svg) { flex: none; }
   .file-info :global(.save-status), .file-info :global(.save-failed) { margin-inline-start: auto; gap: 3px; }
   .file-info :global(.save-status) { color: var(--muted); }
   .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
-  .file-info bdi { border-inline-start: 1px solid var(--line); padding-inline-start: 5px; }
+
   .working { color: light-dark(#066344, #91efd0); font-variant-numeric: tabular-nums; }
-  .file-card .ft-actions { inset-block: 4px auto; }
-  .file-card.live .ft-actions { background: transparent; }
+  .file-card .ft-actions { inset-block: 4px auto; background: transparent; padding-inline-start: 0; }
   .file-card:is(:hover, :focus-within, .menu-open) .file-name { padding-inline-end: 22px; }
   .compact .file-card { padding-block: 4px; gap: 0; }
   .compact .file-name { font-size: var(--fs-13); }
@@ -1440,10 +1477,10 @@
     flex: 1;
     min-inline-size: 0;
     min-block-size: var(--file-height);
-    margin-inline-start: calc(5px + var(--depth, 0) * 16px);
+    margin-inline-start: 5px;
     padding: 0 8px;
     border: 1px solid var(--focus-ring);
-    border-radius: 0;
+    border-radius: 6px;
     background: var(--paper);
     font-size: var(--fs-13);
   }
@@ -1463,7 +1500,23 @@
   }
   .result-text { display: grid; gap: 2px; min-inline-size: 0; flex: 1; }
   .result-head { display: flex; align-items: baseline; gap: 6px; min-inline-size: 0; }
-  .result-folder { flex: none; max-inline-size: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: var(--fs-12); }
+  .folder-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    max-inline-size: 42%;
+    margin-inline-start: auto;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: var(--hover);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 18px;
+  }
+  .folder-badge :global(svg) { flex: none; }
+  .folder-badge bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result-snippet {
     display: -webkit-box;
     overflow: hidden;

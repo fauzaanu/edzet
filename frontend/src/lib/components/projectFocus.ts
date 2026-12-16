@@ -40,3 +40,14 @@ export function elapsed(now: number, start: number) {
   if (minutes < 1440) return Math.floor(minutes / 60) + 'h'
   return Math.floor(minutes / 1440) + 'd'
 }
+
+// Folder membership is metadata. Preserve workspace order within each group.
+export function projectFiles<T extends { id: string }>(files: T[], pins: ReadonlySet<string>, running: ReadonlyMap<string, unknown>) {
+  const pinned: T[] = [], working: T[] = [], remaining: T[] = []
+  for (const file of files) {
+    if (pins.has(file.id)) pinned.push(file)
+    else if (running.has(file.id)) working.push(file)
+    else remaining.push(file)
+  }
+  return { pinned, working, remaining }
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { elapsed, projects, loadFocus, saveFocus } from '../src/lib/components/projectFocus.ts'
+import { elapsed, projectFiles, projects, loadFocus, saveFocus } from '../src/lib/components/projectFocus.ts'
 
 const now = 1700000000000, day = 86400000
 const cards = ['old', 'pin', 'new', 'current', 'unknown'].map(path => ({ path, active: path === 'current' }))
@@ -28,4 +28,16 @@ test('pins persist by project and corrupt state is ignored', () => {
 })
 test('display elapsed minutes, hours and days only for known times', () => {
   assert.deepEqual([0, 60000, 3600000, day, NaN].map(age => elapsed(now, now - age)), ['now', '1m', '1h', '1d', ''])
+})
+
+test('flat project cards keep folder metadata and workspace order without duplicating pinned work', () => {
+  const files = [
+    { id: 'draft', folderId: 'ideas' }, { id: 'budget', folderId: null },
+    { id: 'launch', folderId: 'plans' }, { id: 'notes', folderId: 'ideas' },
+    { id: 'web', folderId: 'research' },
+  ]
+  const groups = projectFiles(files, new Set(['launch']), new Map([['launch', {}], ['web', {}]]))
+  assert.deepEqual(groups.pinned, [files[2]])
+  assert.deepEqual(groups.working, [files[4]])
+  assert.deepEqual(groups.remaining, [files[0], files[1], files[3]])
 })
