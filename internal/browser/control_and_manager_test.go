@@ -1129,3 +1129,34 @@ func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
 	visibility(true)
 	check(true)
 }
+
+func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
+	be := newMockBackend()
+	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be, InstallerOptions: &InstallerOptions{GOOS: "windows", GOARCH: "amd64"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	dir, err := mgr.profiles.SessionDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "in-use")
+	if err := os.WriteFile(marker, []byte("open"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mgr.backendReady = true
+	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil || be.clearedCount != 1 {
+		t.Fatalf("live clear: marker=%v, native clears=%d", err, be.clearedCount)
+	}
+	mgr.backendReady = false
+	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("closed profile not removed: %v", err)
+	}
+}

@@ -325,13 +325,18 @@ func (m *Manager) UninstallEngine(ctx context.Context, deleteProfiles bool) erro
 // ClearBrowsingData wipes cookies, cache, and site data for the single
 // persistent browser session while preserving settings.json.
 func (m *Manager) ClearBrowsingData(ctx context.Context) error {
-	if m.backend != nil && m.isBackendReady() {
+	active := m.backend != nil && m.isBackendReady()
+	if active {
 		if err := m.backend.ClearBrowsingData(ctx); err != nil {
 			return err
 		}
 	}
-	if err := m.profiles.ClearBrowsingData(); err != nil {
-		return err
+	// WebView2 already cleared the active profile through its native API.
+	// Never remove a directory while the WebView2 browser process owns it.
+	if !active || !m.installer.Manifest().SystemManaged {
+		if err := m.profiles.ClearBrowsingData(); err != nil {
+			return err
+		}
 	}
 	m.installer.InvalidateDiskUsageCache()
 	m.emitChanged(ChangedEvent{Operation: "browsing_data_cleared"})
