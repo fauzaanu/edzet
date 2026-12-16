@@ -360,6 +360,12 @@ func runDesktop() error {
 		}
 		_ = browserManager.SetPluginEnabled(context.Background(), pluginManager.IsEnabled(plugins.Browser))
 		loopback.SetBrowser(browserManager)
+		assistant.SetBrowserAccess(func() ai.BrowserAccess {
+			if !pluginManager.BrowserEnabled() || !bm.GetSettings().AllowAIAccess {
+				return ai.BrowserDisabled
+			}
+			return ai.BrowserInteractive
+		})
 		go func(mgr *browser.Manager) {
 			defer close(browserSyncDone)
 			for {

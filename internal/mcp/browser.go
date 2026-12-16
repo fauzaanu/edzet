@@ -547,20 +547,24 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	cat.gate(plugins.Browser,
-		"edzet_browser_status",
-		"edzet_browser_snapshot",
-		"edzet_browser_open",
-		"edzet_browser_navigate",
-		"edzet_browser_act",
-		"edzet_browser_wait_for",
-		"edzet_browser_evaluate",
-		"edzet_browser_resize",
-		"edzet_browser_set_appearance",
-		"edzet_browser_dialog",
-		"edzet_browser_close",
-		"edzet_browser_download",
-		"edzet_browser_list_annotations",
-		"edzet_browser_add_annotation",
-	)
+	cat.gate(plugins.Browser, browserToolNames...)
+}
+
+// The embedded browser is a core desktop capability. Keep the default
+// direct catalog and the plugin gate in sync.
+var browserToolNames = []string{
+	"edzet_browser_status",
+	"edzet_browser_snapshot",
+	"edzet_browser_open",
+	"edzet_browser_navigate",
+	"edzet_browser_act",
+	"edzet_browser_wait_for",
+	"edzet_browser_evaluate",
+	"edzet_browser_resize",
+	"edzet_browser_set_appearance",
+	"edzet_browser_dialog",
+	"edzet_browser_close",
+	"edzet_browser_download",
+	"edzet_browser_list_annotations",
+	"edzet_browser_add_annotation",
 }

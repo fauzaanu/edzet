@@ -18,6 +18,16 @@ type SkillSummary struct {
 	Body string
 }
 
+// BrowserAccess describes the desktop browser capabilities for this turn.
+type BrowserAccess int
+
+const (
+	BrowserUnavailable BrowserAccess = iota
+	BrowserDisabled
+	BrowserReadOnly
+	BrowserInteractive
+)
+
 // WritingContext carries the scoped document and enabled Level-1 skills into AI prompts.
 type WritingContext struct {
 	Skills []SkillSummary
@@ -31,7 +41,8 @@ type WritingContext struct {
 	// Folder is the Edzet folder the chat works in, when the user has one.
 	Folder *ActiveFolder
 	// HTMLDesign reports whether the HTML Design tools exist.
-	HTMLDesign bool
+	HTMLDesign    bool
+	BrowserAccess BrowserAccess
 	// Delegation reports that the run lists the sub-agent tools.
 	Delegation bool
 	Scheduling bool
@@ -169,6 +180,14 @@ func toolsLine(c WritingContext) string {
 	}
 	line := "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
 		", slides, sheets) directly, without searching. Only for extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
+	switch c.BrowserAccess {
+	case BrowserInteractive:
+		line += "For browser requests and signed-in sites, use Edzet Browser directly. Start with edzet_browser_status, then reuse tabs or call edzet_browser_open for each new tab. Target each tabId with edzet_browser_navigate, edzet_browser_snapshot, edzet_browser_act and edzet_browser_wait_for. If blocked, report why. Never substitute web search, shell commands or an external browser unless explicitly requested.\n"
+	case BrowserReadOnly:
+		line += "Edzet Browser is read-only. Use edzet_browser_status and edzet_browser_snapshot directly to inspect existing tabs. Report if interaction is needed.\n"
+	case BrowserDisabled:
+		line += "Edzet Browser access is disabled. If asked to browse, report this instead of switching to a different tool.\n"
+	}
 	if c.Scheduling {
 		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
 	}

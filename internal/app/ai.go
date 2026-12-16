@@ -94,8 +94,9 @@ type ApplyInlineRequest struct {
 }
 
 type AI struct {
-	workspace *Workspace
-	runner    *ai.Runner
+	workspace     *Workspace
+	runner        *ai.Runner
+	browserAccess func() ai.BrowserAccess
 	// skills lists currently enabled Level-1 skill summaries for prompt injection.
 	skills func() []ai.SkillSummary
 	// readSkill returns a skill's instructions for Manual mode chats.
@@ -137,6 +138,9 @@ func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 		subagents.onSettled = a.wake
 	}
 }
+
+// SetBrowserAccess supplies the current desktop browser permissions for each chat turn.
+func (a *AI) SetBrowserAccess(access func() ai.BrowserAccess) { a.browserAccess = access }
 
 // SetSkills supplies the currently enabled Level-1 skills injected into AI prompts.
 func (a *AI) SetSkills(list func() []ai.SkillSummary) { a.skills = list }
@@ -392,9 +396,13 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
+	readOnly := role == "research" || role == "review"
+	if readOnly && writing.BrowserAccess == ai.BrowserInteractive {
+		writing.BrowserAccess = ai.BrowserReadOnly
+	}
 	run := ai.Request{Scope: scope, Harness: harness.ID, SkillMode: ai.SkillModeManual,
 		PromptSummary: summarizePrompt(task),
-		ReadOnly:      role == "research" || role == "review", Prompt: ai.SubagentPrompt(writing, scope, role, task)}
+		ReadOnly:      readOnly, Prompt: ai.SubagentPrompt(writing, scope, role, task)}
 	if role == "image" {
 		if folderErr != nil {
 			return ai.Request{}, chat.Refuse(model.ErrValidation, chat.ReasonProviderUnavailable, "an image sub-agent needs the chat's folder open in Edzet")
@@ -782,6 +790,9 @@ func (w *Workspace) applyInline(ctx context.Context, reviewed inlineReviewTarget
 
 func (a *AI) writingContext(ctx context.Context, scope ai.Scope, skillNames *[]string) (ai.WritingContext, error) {
 	var c ai.WritingContext
+	if a.browserAccess != nil {
+		c.BrowserAccess = a.browserAccess()
+	}
 	if scope.DocumentID != "" {
 		doc, err := a.workspace.GetDocument(ctx, scope.DocumentID)
 		if err != nil {

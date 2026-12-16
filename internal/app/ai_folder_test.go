@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"edzet/internal/ai"
+	"edzet/internal/chat"
+	"edzet/internal/model"
 )
 
 // A chat in a blank folder knows the folder and runs inside it, with or without
@@ -54,5 +56,33 @@ func TestChatRunWorksInTheFolderOnScreen(t *testing.T) {
 	removed := run(ai.Scope{ProjectID: first.Workspace.ID})
 	if removed.Dir != "" || strings.Contains(removed.Prompt, "Working directory") {
 		t.Fatalf("run in a removed folder: dir=%q\n%s", removed.Dir, removed.Prompt)
+	}
+}
+
+func TestBrowserGuidanceFollowsChatPermissions(t *testing.T) {
+	ctx := t.Context()
+	w, folder, _ := spreadsheetWorkspace(t)
+	a := &AI{workspace: w}
+	access := ai.BrowserInteractive
+	a.SetBrowserAccess(func() ai.BrowserAccess { return access })
+	project := folder.Workspace.ID
+	doc := must[model.Document](t)(w.CreateDocument(ctx, model.Document{ProjectID: project, Kind: model.DocumentNote, Title: "Poetry"}))
+	for _, id := range []string{"", doc.ID} {
+		request := ChatRequest{Scope: ai.Scope{ProjectID: project, DocumentID: id}, Harness: "codex", Message: "Use multiple browsers"}
+		run := must[ai.Request](t)(a.chatRunFor(ctx, request, threadTurn{threadID: "chat"}))
+		for _, want := range []string{"Edzet Browser", "signed-in sites", "edzet_browser_status", "edzet_browser_open", "tabId", "edzet_browser_snapshot", "edzet_browser_act", "Never substitute web search"} {
+			if !strings.Contains(run.Prompt, want) {
+				t.Errorf("chat document=%q lacks %q", id, want)
+			}
+		}
+	}
+	child := must[ai.Request](t)(a.childRun(ctx, chat.Thread{ProjectID: project}, "research", "inspect tabs", ai.Harness{ID: "codex"}))
+	if !child.ReadOnly || !strings.Contains(child.Prompt, "edzet_browser_snapshot") || strings.Contains(child.Prompt, "edzet_browser_open") {
+		t.Fatal("research child should only be guided to browser reads")
+	}
+	access = ai.BrowserDisabled
+	run := must[ai.Request](t)(a.chatRun(ctx, ChatRequest{Message: "browse"}))
+	if strings.Contains(run.Prompt, "edzet_browser_") || !strings.Contains(run.Prompt, "Browser access is disabled") {
+		t.Fatal("disabled browser should explain the limitation without suggesting tools")
 	}
 }

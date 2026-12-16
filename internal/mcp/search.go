@@ -222,7 +222,7 @@ func directory(all []discoveredTool) searchToolsResult {
 // coreTools are the everyday tools Search Mode lists directly, next to the two
 // meta-tools. A name the catalog lacks (read-only runs, no attachments, a run
 // in Manual skills mode, a run that may not start sub-agents) is not listed.
-var coreTools = []string{
+var coreTools = slices.Concat([]string{
 	"edzet_get_mcp_context",
 	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",
 	"edzet_update_document_layout", "edzet_edit_document_blocks",
@@ -235,7 +235,7 @@ var coreTools = []string{
 	"edzet_read_skill", "edzet_read_skill_file",
 	"edzet_schedule_task",
 	capabilitiesToolName, delegateToolName, taskStatusToolName,
-}
+}, browserToolNames)
 
 // registerCoreTools adds the core tools. A core tool of a plugin is listed only
 // while that plugin is on, checked on every tools/list because a stdio server

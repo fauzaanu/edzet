@@ -857,3 +857,38 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 		t.Fatalf("expected %q when AI disabled, got %q", browser.ErrAIDisabled, code)
 	}
 }
+
+func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
+	loop, pm, _ := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual, ProjectID: "project"})
+	session := func(readOnly bool) *sdk.ClientSession {
+		access, revoke := loop.Grant(ctx, readOnly, nil, nil)
+		t.Cleanup(revoke)
+		return overHTTP(t, access.URL, access.Token)
+	}
+	writable, readOnly := session(false), session(true)
+	assertListed := func(s *sdk.ClientSession, enabled, readonly bool) {
+		t.Helper()
+		tools := catalog(t, s)
+		for _, name := range allBrowserToolNames {
+			read := name == "edzet_browser_status" || name == "edzet_browser_snapshot" || name == "edzet_browser_list_annotations"
+			if _, listed := tools[name]; listed != (enabled && (!readonly || read)) {
+				t.Errorf("%s directly listed=%v for enabled=%v readOnly=%v", name, listed, enabled, readonly)
+			}
+		}
+	}
+	assertListed(writable, true, false)
+	assertListed(readOnly, true, true)
+	var tab browser.TabState
+	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.org"}`), &tab); err != nil || tab.ID == "" {
+		t.Fatalf("direct browser open: tab=%+v err=%v", tab, err)
+	}
+	successful(t, readOnly, "browser_snapshot", `{"tabId":"`+tab.ID+`"}`)
+	for _, enabled := range []bool{false, true} {
+		if _, err := pm.SetEnabled(plugins.Browser, enabled); err != nil {
+			t.Fatal(err)
+		}
+		assertListed(writable, enabled, false)
+		assertListed(readOnly, enabled, true)
+	}
+}
