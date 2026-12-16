@@ -5,7 +5,6 @@
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
   import { Events } from '@wailsio/runtime'
-  import ToolAction from './lib/ai/ToolAction.svelte'
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { shouldOverlayChat } from './lib/ai/chatLayout'
@@ -371,7 +370,6 @@
 
   // Subscribe independently of the chat view, including owner-transport calls.
   onMount(() => Events.On('workspace:tool', event => presence.follow(event.data, studio.projectId)))
-  const toolAction = $derived(presence.action(studio.projectId))
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
@@ -1149,7 +1147,6 @@
                     <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
                   {/if}
                     </main>
-                    {#if toolAction && !pluginTab && !studioView}<ToolAction label={toolAction.label} status={toolAction.status} />{/if}
                     <!-- Docs always has its status strip. Slides and Sheets get one only for plugin items that ask for them. -->
                     {#if editor.draft && !pluginTab && !studioView}
                       <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'}
@@ -1171,7 +1168,6 @@
                   <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
                     onopen={() => void openFollowed(offer.documentId, offer.projectId)} onclose={() => { followOffer = null }} />
                 {/if}
-                {#if toolAction && (pluginTab || studioView)}<ToolAction label={toolAction.label} status={toolAction.status} />{/if}
               </div>
             </div>
           {:else}

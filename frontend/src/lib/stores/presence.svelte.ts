@@ -3,7 +3,7 @@
 // The assistant store feeds it run starts, MCP tool activity and run ends; the
 // editor and the page render it as an emerald glow.
 import { AFTERGLOW_MS, MIN_VISIBLE_MS, callTarget, changedBlocks, refBlocks, matchingBlocks, type ItemRef, type PresenceMode } from '../ai/presence'
-import { actionLabel, type LiveAction } from '../ai/liveAction'
+import type { LiveAction } from '../ai/liveAction'
 import { isOrchestrationTool } from '../ai/toolActivity'
 import { markdownBlocks, markdownReferences, richContext } from '../markdown'
 import { editor } from './editor.svelte'
@@ -52,8 +52,6 @@ export interface FollowRequest {
 interface Action {
   key: string
   projectId: string
-  label: string
-  status: LiveAction['status']
   until: number
   documentId?: string
   focus?: Focus
@@ -82,11 +80,6 @@ class Presence {
   private actions = $state<Action[]>([])
   private latestTarget = ''
 
-  action(projectId: string | null) {
-    const actions = this.actions.filter(action => action.projectId === projectId).reverse()
-    return actions.find(action => action.status === 'Running') ?? actions[0]
-  }
-
   // Only the desktop dispatch stream drives navigation. Chat history, run
   // recovery and a late completion must never take the view back in time.
   follow(event: LiveAction, projectId: string | null) {
@@ -100,7 +93,7 @@ class Presence {
     if (event.status === 'Running') {
       const target = callTarget(event.toolName, event.arguments ?? '')
       const id = target.documents.at(-1)?.id
-      this.actions.push({ key, projectId, label: actionLabel(event.toolName), status: event.status, until: Infinity,
+      this.actions.push({ key, projectId, until: Infinity,
         documentId: id, focus: target.item && { key, runId: event.runId ?? '', item: target.item } })
       if (isBrowser) {
         // The browser activation event owns the actual tab and native view.
@@ -122,7 +115,6 @@ class Presence {
     } else {
       const action = this.actions.find(action => action.key === key)
       if (!action) return
-      action.status = event.status
       action.until = Date.now() + MIN_VISIBLE_MS
       const id = event.scope.documentId
       if (id && event.status === 'Done' && action.projectId === projectId) {
