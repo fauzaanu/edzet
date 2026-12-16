@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define EDZET_CHROME_VALUES (18 * 5)
+
 typedef struct {
     const char *runtime_dir;
     const char *framework_dir;
@@ -24,7 +26,7 @@ typedef struct {
     double y;
     double width;
     double height;
-    double chrome[10];
+    double chrome[EDZET_CHROME_VALUES];
     int visible;
 } edzet_cef_bridge_tab_params_t;
 

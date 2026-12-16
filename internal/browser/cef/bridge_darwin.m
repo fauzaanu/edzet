@@ -106,7 +106,7 @@ typedef struct edzet_tab_slot_s {
     cef_browser_t *browser;               // retained CEF browser ref
     cef_jsdialog_callback_t *js_callback; // retained pending JS dialog callback
     uintptr_t view_handle;                // unowned NSView* from get_window_handle()
-    double chrome[10];
+    double chrome[EDZET_CHROME_VALUES];
     double x;
     double y;
     double width;
@@ -485,7 +485,7 @@ static void edzet_sync_tab_geometry_on_main(NSString *tabID) {
     uintptr_t vh = 0;
     cef_browser_t *br = NULL;
     double x = 0, y = 0, w = 0, ht = 0;
-    double chrome[10] = {0};
+    double chrome[EDZET_CHROME_VALUES] = {0};
     int vis = 0;
     int closing = 0;
 

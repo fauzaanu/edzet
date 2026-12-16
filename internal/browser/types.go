@@ -133,16 +133,19 @@ const (
 	NavStatusError   NavStatus = "error"
 )
 
+// One control strip, up to sixteen page cards and one flyout.
+const MaxChromeRects = 18
+
 // ViewportRect specifies the bounds (in logical DIP coordinates) and optional
 // device pixel ratio of a browser child view or element.
 type ViewportRect struct {
-	// App-owned rail and flyout in viewport-local CSS pixels (x, y, width, height, radius).
-	Chrome            [2][5]float64 `json:"-"`
-	X                 float64       `json:"x"`
-	Y                 float64       `json:"y"`
-	Width             float64       `json:"width"`
-	Height            float64       `json:"height"`
-	DeviceScaleFactor float64       `json:"deviceScaleFactor,omitempty"`
+	// Non-overlapping app controls in viewport-local CSS pixels (x, y, width, height, radius).
+	Chrome            [MaxChromeRects][5]float64 `json:"-"`
+	X                 float64                    `json:"x"`
+	Y                 float64                    `json:"y"`
+	Width             float64                    `json:"width"`
+	Height            float64                    `json:"height"`
+	DeviceScaleFactor float64                    `json:"deviceScaleFactor,omitempty"`
 }
 
 // ViewportSetting configures responsive or emulated viewport dimensions.

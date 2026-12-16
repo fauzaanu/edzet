@@ -56,9 +56,9 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 ## Browser controls
 
-- Keep the Pages toggle, navigation and address field on the main row. Float the movable favicon tree and its search or tools flyout over the full page. Indent at forks, search across folded branches and preserve the user’s collapse choice when agents change tabs. Keep Notes and contextual bars in flow.
+- Keep the Pages toggle, navigation and address field on the main row. Float individual page cards with favicons and titles over the full page. Indent children, leave extra space between roots, search across folded branches and preserve the user’s collapse choice when agents change tabs. Keep Notes and contextual bars in flow.
 - In the Browser workspace, aim for 680px of page width with Chat beside it. Temporarily fold Projects when space runs short and keep Chat accessible from the rail in overlay mode. Keep Pages in the toolbar by default below 800px of page width or at window widths up to 1100px. Restore wider layout preferences when space returns.
-- Keep browser controls in the trusted app. Send the two non-overlapping rounded rectangles with viewport bounds for native clipping and hit testing. Never expose Wails bindings to page content.
+- Keep browser controls in the trusted app. Send a separate non-overlapping rounded rectangle for the handle, each visible card (up to 16) and any flyout with viewport bounds for native clipping and hit testing. Never expose Wails bindings to page content.
 - Settings, Plugins and Benchmark have direct buttons in the Projects footer. Connect via MCP is in More tools. When Projects is hidden the same tools move above the canvas.
 
 ## Right sidebar, Chat, and Sub-agents UI

@@ -20,6 +20,9 @@ import (
 	"edzet/internal/model"
 )
 
+// The C bridge copies the entire fixed-size geometry buffer.
+var _ [C.EDZET_CHROME_VALUES]float64 = [browser.MaxChromeRects * 5]float64{}
+
 // Compile-time check that darwinLoader implements LiveBridge.
 var _ LiveBridge = darwinLoader{}
 

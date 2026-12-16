@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import {
-    Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Globe, GripHorizontal,
-    LocateFixed, Minus, Plus, Search, X,
+    Check, ChevronDown, ChevronRight, ChevronUp, Ellipsis, FilePlus2, Globe, GripHorizontal,
+    LocateFixed, Plus, Search, X,
   } from '@lucide/svelte'
   import type { BrowserStore } from '../stores/browser.svelte'
   import { formatTrailTitleAndSite, type TrailNode } from './trail'
@@ -22,7 +22,6 @@
   const rows = $derived(store.visibleTrailItems)
   const hidden = $derived(active && !rows.some(row => row.node.id === active?.id))
   let failed = $state.raw(new Set<string>())
-  let frame: HTMLDivElement
   let rail: HTMLDivElement
   let flyout = $state<HTMLDivElement>()
   let width = $state(0)
@@ -31,15 +30,21 @@
   let flyHeight = $state(0)
   let position = $state({ x: 0, y: 12, bottom: false })
   let mode = $state<'tools' | 'search' | null>(null)
-  let preview = $state('')
-  let anchor = $state(0)
+  let offset = $state(0)
+  // Keep whole cards in view. Each occupies one native cutout, with two
+  // additional slots reserved for the handle and the optional flyout.
+  const capacity = $derived(height ? Math.max(1, Math.min(16, Math.floor((height - 42) / 52))) : 16)
+  const last = $derived(Math.max(0, rows.length - capacity))
+  const start = $derived(Math.min(last, offset))
+  const visible = $derived(rows.slice(start, start + capacity))
+  const step = $derived(width < 400 ? 10 : 14)
+  const indent = $derived(Math.min(4, Math.max(0, ...visible.map(r => r.depth))) * step)
   let saved = $state('')
-  let timer: ReturnType<typeof setTimeout>
   let opener: HTMLButtonElement | undefined
   let drag: { id: number; x: number; y: number; moved: boolean } | undefined
   let ignoreClick = false
 
-  const railWidth = $derived(expanded ? 72 : 40)
+  const railWidth = $derived(expanded ? Math.min(Math.max(0, width - 16), (width < 480 ? 226 : 238) + indent) : 40)
   const rangeX = $derived(Math.max(0, width - railWidth - 16))
   const rangeY = $derived(Math.max(0, height - railHeight - 16))
   const left = $derived(8 + Math.round(position.x * rangeX))
@@ -47,12 +52,11 @@
   const top = $derived(8 + (position.bottom ? rangeY : Math.min(rangeY, Math.round(position.y))))
   const right = $derived(left + railWidth)
   const opensRight = $derived(width - right >= left)
-  const space = $derived((opensRight ? width - right : left) - 8)
+  const space = $derived((opensRight ? width - right : left) - 16)
   const replace = $derived(!!mode && space < 188)
-  const flyWidth = $derived(replace ? width - 16 : Math.min(space, mode ? 282 : 228))
-  const flyLeft = $derived(replace ? 8 : opensRight ? right : left - flyWidth)
-  const flyTop = $derived(Math.max(8, Math.min(height - flyHeight - 8, top + anchor - 30)))
-  const item = $derived(preview ? rows.find(r => r.node.id === preview) : undefined)
+  const flyWidth = $derived(replace ? width - 16 : Math.min(space, 282))
+  const flyLeft = $derived(replace ? 8 : opensRight ? right + 8 : left - flyWidth - 8)
+  const flyTop = $derived(Math.max(8, Math.min(height - flyHeight - 8, top)))
 
   $effect(() => {
     try {
@@ -63,20 +67,38 @@
     } catch { /* Storage is optional. */ }
   })
   $effect(() => {
-    if (!expanded) { mode = null; preview = '' }
+    if (!expanded) mode = null
   })
   $effect(() => {
-    // Position-only changes do not trigger ResizeObserver.
-    void [left, top, railHeight, expanded, flyout, flyTop, flyLeft, flyWidth, flyHeight]
+    // Moving or folding a branch can change cutouts without resizing the group.
+    void [left, top, railHeight, railWidth, expanded, visible, step, hidden, flyout, flyTop, flyLeft, flyWidth, flyHeight]
     onchange()
   })
-  $effect(() => {
-    if (expanded && railHeight && activeId) {
-      rail.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
-    }
-  })
-  onDestroy(() => clearTimeout(timer))
+  onDestroy(() => { if (rail) onchange() })
 
+  function show(index: number) {
+    if (index < 0) return
+    if (index < start) offset = index
+    else if (index >= start + capacity) offset = index - capacity + 1
+  }
+  $effect(() => {
+    const selected = rows.findIndex(row => row.node.id === activeId)
+    if (expanded && capacity) untrack(() => show(selected))
+  })
+  function scrollByRows(delta: number) {
+    offset = Math.max(0, Math.min(last, start + delta))
+  }
+  let wheelDistance = 0
+  function wheel(e: WheelEvent) {
+    if (!last || e.ctrlKey || !e.deltaY) return
+    const delta = e.deltaY * (e.deltaMode === 0 ? 1 : 40)
+    if (Math.sign(delta) !== Math.sign(wheelDistance)) wheelDistance = 0
+    wheelDistance += delta
+    if (Math.abs(wheelDistance) >= 40) {
+      scrollByRows(Math.sign(wheelDistance))
+      wheelDistance = 0
+    }
+  }
   function clamp(n: number) { return Math.max(0, Math.min(1, n)) }
   function persist() {
     try { localStorage.setItem(key, JSON.stringify(position)) } catch { /* Private storage. */ }
@@ -134,44 +156,25 @@
   }
   function dismiss(restore = true) {
     mode = null
-    preview = ''
-    if (restore) void tick().then(() => {
-      opener?.focus({ preventScroll: true })
-      // Returning focus from an action must not reopen the dismissed card.
-      preview = ''
-    })
-  }
-  function locate(button: HTMLButtonElement) {
-    opener = button
-    anchor = button.getBoundingClientRect().top - rail.getBoundingClientRect().top
+    if (restore) void tick().then(() => opener?.focus({ preventScroll: true }))
   }
   async function open(next: 'tools' | 'search', button: HTMLButtonElement) {
     if (mode === next) return dismiss()
-    locate(button)
-    preview = ''
+    opener = button
     mode = next
     await tick()
     flyout?.querySelector<HTMLElement>(next === 'search' ? 'input' : '.tools button:not(:disabled)')?.focus()
   }
-  function inspect(id: string, button: HTMLButtonElement) {
-    if (mode || drag) return
-    clearTimeout(timer)
-    if (preview === id) return
-    locate(button)
-    preview = id
-    saved = ''
+  async function focusPage(index: number) {
+    if (!rows[index]) return
+    show(index)
+    await tick()
+    rail.querySelectorAll<HTMLButtonElement>('[data-trail-node]')[index - start]?.focus()
   }
-  function leave() {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      if (!frame.querySelector('.bubble:focus-visible, .flyout:focus-within')) preview = ''
-    }, 180)
-  }
-  function pages() { return rail.querySelectorAll<HTMLButtonElement>('[data-trail-node]') }
   async function reveal() {
     if (active) store.expandAncestorsOf(active.id)
     await tick()
-    rail.querySelector<HTMLButtonElement>('[aria-current="page"]')?.focus()
+    await focusPage(rows.findIndex(row => row.node.id === activeId))
   }
   function navigate(e: KeyboardEvent, index: number) {
     if (e.altKey || e.metaKey || e.ctrlKey) return
@@ -189,14 +192,15 @@
         else if (!expand) index = rows.findIndex(r => r.node.id === row.node.parentId)
         break
       }
-      case 'F2':
-        inspect(row.node.id, pages()[index])
-        void tick().then(() => flyout?.querySelector('button')?.focus())
+      case 'F2': {
+        const button = e.currentTarget as HTMLElement
+        button.parentElement?.querySelector<HTMLButtonElement>('.actions button')?.focus()
         break
+      }
       default: return
     }
     e.preventDefault()
-    if (e.key !== 'F2') pages()[index]?.focus()
+    if (e.key !== 'F2') void focusPage(index)
   }
 </script>
 
@@ -211,144 +215,130 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="bubble-layer" role="group" aria-label="Pages" dir="ltr" bind:this={frame}
+<div class="bubble-layer" role="group" aria-label="Pages" dir="ltr"
   bind:clientWidth={width} bind:clientHeight={height}
   onkeydown={e => {
-    if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && (mode || preview)) {
-      e.preventDefault()
-      dismiss()
-    }
-  }}
-  onfocusout={leave} onpointerleave={leave}>
-  <div class="rail" class:dot={!expanded} bind:this={rail} bind:offsetHeight={railHeight}
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
+    if (mode) dismiss()
+    else (e.target as HTMLElement).closest('.card')?.querySelector<HTMLButtonElement>('[data-trail-node]')?.focus()
+  }}>
+  <div class="rail" bind:this={rail} bind:offsetHeight={railHeight}
     style:left="{left}px" style:top="{top}px" style:width="{railWidth}px"
-    style:visibility={replace ? 'hidden' : 'visible'} data-browser-cutout={replace ? undefined : 20}>
-    <button class="ghost grip" onpointerdown={begin} onpointermove={move} onlostpointercapture={finish}
-      onkeydown={reposition} onclick={toggle} aria-expanded={expanded}
-      aria-label={expanded ? 'Move or collapse pages' : 'Expand pages'}
-      title={expanded ? 'Drag or use arrows to move · Click to collapse' : 'Expand pages · Drag to move'}>
-      {#if expanded}<GripHorizontal size={17} />{:else}{@render favicon(active)}{/if}
-    </button>
-    {#if expanded}
-      <div class="pair">
+    style:visibility={replace ? 'hidden' : 'visible'}
+    onwheel={wheel}>
+    <div class="controls" class:dot={!expanded} data-browser-cutout={replace ? undefined : expanded ? 15 : 20}>
+      <button class="ghost grip" onpointerdown={begin} onpointermove={move} onlostpointercapture={finish}
+        onkeydown={reposition} onclick={toggle} aria-expanded={expanded}
+        aria-label={expanded ? 'Move or collapse pages' : 'Expand pages'}
+        title={expanded ? 'Drag or use arrows to move · Click to collapse' : 'Expand pages · Drag to move'}>
+        {#if expanded}<GripHorizontal size={17} />{:else}{@render favicon(active)}{/if}
+      </button>
+      {#if expanded}
         <button class="ghost" aria-label="Search pages" title="Search pages" aria-expanded={mode === 'search'}
           onclick={e => open('search', e.currentTarget)}><Search size={15}/></button>
         <button class="ghost" aria-label="New branch" title="New branch (Cmd/Ctrl+T)"
           onclick={() => void store.addNewTrailBranch()}><Plus size={17}/></button>
-      </div>
-      <div class="tree" data-browser-trail-panel onscroll={() => {
-        if (opener?.matches(':focus-visible')) locate(opener)
-        else preview = ''
-      }}>
-        {#each rows as row, i (row.node.id)}
-          {@const info = formatTrailTitleAndSite(row.node.title, row.node.url)}
-          <button class="ghost bubble" class:root={row.depth === 0} data-trail-node={row.node.id}
-            style:margin-left="{Math.min(4,row.depth)*6 + 3}px"
-            title={space <= 92 ? [info.title, info.site].join(' · ') : undefined}
-            aria-label={[info.title, info.site].filter(Boolean).join(' · ')}
-            aria-current={row.node.id === active?.id ? 'page' : undefined}
-            aria-expanded={row.children.length ? !store.isTrailNodeCollapsed(row.node.id) : undefined}
-            onpointermove={e => inspect(row.node.id, e.currentTarget)} onpointerleave={leave}
-            aria-keyshortcuts="F2" onfocus={e => inspect(row.node.id, e.currentTarget)} onkeydown={e => navigate(e,i)}
-            onclick={() => { mode = null; void store.switchTrailNode(row.node.id) }}>
-            {@render favicon(row.node)}
-            {#if row.children.length}
-              <span>{#if store.isTrailNodeCollapsed(row.node.id)}<ChevronRight size={11}/>{:else}<ChevronDown size={11}/>{/if}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
-      <div class="pair">
         {#if hidden}
           <button class="ghost" title="Reveal active tab" aria-label="Reveal active tab" onclick={reveal}><LocateFixed size={15}/></button>
-        {:else}
-          <button class="ghost" title="Collapse pages" aria-label="Collapse pages" onclick={toggle}><Minus size={15}/></button>
+        {/if}
+        {#if last}
+          <button class="ghost" title="Previous pages" aria-label="Previous pages" disabled={!start} onclick={() => scrollByRows(-capacity)}><ChevronUp size={15}/></button>
+          <button class="ghost" title="Next pages" aria-label="Next pages" disabled={start === last} onclick={() => scrollByRows(capacity)}><ChevronDown size={15}/></button>
         {/if}
         <button class="ghost" title="Browser tools" aria-label="Browser tools" aria-expanded={mode === 'tools'}
           onclick={e => open('tools', e.currentTarget)}><Ellipsis size={17}/></button>
+      {/if}
+    </div>
+    {#if expanded}
+      <div class="tree" data-browser-trail-panel>
+        {#each visible as row, i (row.node.id)}
+          {@const node = row.node}
+          {@const info = formatTrailTitleAndSite(node.title, node.url)}
+          {@const label = [info.title, info.site].filter(Boolean).join(' · ')}
+          {@const folded = store.isTrailNodeCollapsed(node.id)}
+          <div class="card" class:root={!row.depth} class:active={node.id === activeId}
+            data-browser-cutout={replace ? undefined : 13}
+            style:margin-left="{Math.min(4, row.depth)*step}px" style:width="calc(100% - {indent}px)">
+            <button class="ghost page" data-trail-node={node.id} title={label} aria-label={label}
+              aria-current={node.id === activeId ? 'page' : undefined}
+              aria-expanded={row.children.length ? !folded : undefined}
+              aria-keyshortcuts="F2" onkeydown={e => navigate(e, start + i)}
+              onclick={() => { mode = null; void store.switchTrailNode(node.id) }}>
+              {@render favicon(node)}
+              <span dir="auto">{info.title}</span>
+            </button>
+            <div class="actions">
+              <button class="ghost" title="Save page as standalone browser file" aria-label="Save page"
+                onclick={async () => { if (await store.extractTrailNode(node.id)) saved = node.id }}>
+                {#if saved === node.id}<Check size={14}/>{:else}<FilePlus2 size={14}/>{/if}
+              </button>
+              <button class="ghost" title="Close page" aria-label="Close page"
+                onclick={() => void store.closeTrailNode(node.id)}><X size={14}/></button>
+            </div>
+            {#if row.children.length}
+              <button class="ghost fold" aria-expanded={!folded} title={folded ? 'Expand branch' : 'Fold branch'}
+                aria-label={folded ? 'Expand branch' : 'Fold branch'} onclick={() => store.toggleTrailNodeCollapsed(node.id)}>
+                {#if folded}<ChevronRight size={14}/>{:else}<ChevronDown size={14}/>{/if}
+              </button>
+            {/if}
+          </div>
+        {/each}
       </div>
     {/if}
   </div>
-  {#if expanded && (mode || (item && space > 92))}
+  {#if expanded && mode}
     <div class="flyout" bind:this={flyout} bind:offsetHeight={flyHeight} data-browser-cutout="14"
-      style:left="{flyLeft}px" style:top="{flyTop}px" style:width="{flyWidth}px"
-      onpointerenter={() => clearTimeout(timer)} onpointerleave={leave} role="group" aria-label="Page options">
-      {#if mode}
-        <div class="heading">{mode === 'tools' ? 'Browser tools' : 'Search pages'}
-          <button class="ghost" aria-label="Close" onclick={() => dismiss()}><X size={14}/></button>
-        </div>
-        <BrowserSidebar {mode} {store} {compact} {onswitchsurface} ondismiss={() => dismiss()} />
-      {:else if item}
-        {@const node = item.node}
-        {@const info = formatTrailTitleAndSite(node.title, node.url)}
-        <div class="details">
-          <strong dir="auto">{info.title}</strong>
-          <small dir="auto">{info.site}</small>
-          <div class="actions">
-            {#if item.children.length}
-              <button class="ghost" aria-expanded={!store.isTrailNodeCollapsed(node.id)}
-                onclick={() => store.toggleTrailNodeCollapsed(node.id)}>
-                {store.isTrailNodeCollapsed(node.id) ? 'Expand' : 'Fold'} {item.children.length}
-              </button>
-            {/if}
-            <button class="ghost" title="Save page as standalone browser file" aria-label="Save page"
-              onclick={async () => { if (await store.extractTrailNode(node.id)) saved = node.id }}>
-              {#if saved === node.id}<Check size={14}/>{:else}<FilePlus2 size={14}/>{/if}
-            </button>
-            <button class="ghost" title="Close page" aria-label="Close page"
-              onclick={() => void store.closeTrailNode(node.id)}><X size={14}/></button>
-          </div>
-        </div>
-      {/if}
+      style:left="{flyLeft}px" style:top="{flyTop}px" style:width="{flyWidth}px" role="group" aria-label="Page options">
+      <div class="heading">{mode === 'tools' ? 'Browser tools' : 'Search pages'}
+        <button class="ghost" aria-label="Close" onclick={() => dismiss()}><X size={14}/></button>
+      </div>
+      <BrowserSidebar {mode} {store} {compact} {onswitchsurface} ondismiss={() => dismiss()} />
     </div>
   {/if}
 </div>
 
 <style>
-  .bubble-layer { position:absolute; inset:0; pointer-events:none; z-index:2; }
-  .rail, .flyout {
-    position:absolute; pointer-events:auto; display:flex; flex-direction:column;
+  .bubble-layer { position:absolute; inset:0; pointer-events:none; z-index:2; color:var(--ink); }
+  .rail, .flyout { position:absolute; display:flex; flex-direction:column; }
+  .controls, .card, .flyout {
+    display:flex; pointer-events:auto; background:var(--paper);
+    box-shadow:inset 0 0 0 1px var(--line);
+  }
+  .controls, .card { align-items:center; }
+  .controls { align-self:flex-start; max-width:100%; height:30px; padding:2px 4px; border-radius:15px; }
+  .controls.dot { width:40px; height:40px; border-radius:50%; padding:0; }
+  .rail button.ghost, .heading button.ghost {
+    min-block-size:0; min-width:0; width:27px; height:26px; padding:0;
+    border-radius:50%; color:var(--muted);
+  }
+  .controls button.grip { cursor:grab; touch-action:none; width:32px; }
+  .controls button.grip:active { cursor:grabbing; }
+  .dot button.grip { width:40px; height:40px; }
+  .controls button[aria-expanded=true]:not(.grip) { background:var(--pill); }
+  .tree { margin-top:8px; }
+  .card { height:40px; border-radius:13px; padding:0 6px 0 0; }
+  .card + .card { margin-top:3px; }
+  .card + .card.root { margin-top:12px; }
+  .card.active, .controls.dot { box-shadow:inset 0 0 0 1.5px var(--accent); }
+  .card button.page {
+    flex:1; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
+    border-radius:13px; color:var(--ink); font-size:var(--fs-13); font-weight:500;
+    background:transparent;
+  }
+  .card.active button.page { font-weight:600; }
+  .card:hover { background:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
+  .page span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rail img { flex:none; border-radius:4px; }
+  .actions { display:flex; width:0; opacity:0; pointer-events:none; }
+  .card:is(:hover,:focus-within) .actions { width:auto; opacity:1; pointer-events:auto; }
+  .actions button, .card button.fold { flex:none; }
+  .rail button:focus-visible, .heading button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
+  .flyout {
     max-height:calc(100% - 16px); overflow:auto; overscroll-behavior:contain;
-    background:var(--chrome); color:var(--ink); border-radius:20px;
-    box-shadow:inset 0 0 0 1px var(--line), 0 3px 14px #0002;
-    scrollbar-width:none; padding:4px;
+    background:var(--chrome); border-radius:14px; padding:1px;
   }
-  .rail { align-items:center; }
-  .rail.dot { height:40px; padding:0; }
-  .rail button.ghost, .flyout button.ghost {
-    flex:none; min-block-size:0; padding:0; width:29px; height:28px;
-    border-radius:50%; font-size:var(--fs-11); color:var(--ink);
+  .heading {
+    display:flex; align-items:center; flex:none; justify-content:space-between;
+    padding:3px 6px 0 12px; font-size:var(--fs-12); font-weight:600;
   }
-  .rail button.grip { width:44px; height:20px; color:var(--muted); cursor:grab; touch-action:none; }
-  .rail button.grip:active { cursor:grabbing; }
-  .rail.dot button.grip { width:40px; height:40px; }
-  .pair, .actions, .heading { display:flex; align-items:center; flex:none; justify-content:space-between; }
-  .pair { width:60px; }
-  .pair button[aria-expanded=true] { background:var(--pill); }
-  .tree {
-    width:100%; min-height:43px; overflow:auto; scrollbar-width:none; overscroll-behavior:contain;
-    padding:4px 0; margin:3px 0; border-block:1px solid var(--line);
-  }
-  .tree button.bubble {
-    display:flex; position:relative; width:34px; height:34px; background:var(--paper);
-    box-shadow:inset 0 0 0 1px var(--line), 0 1px 2px #0001;
-  }
-  .bubble + .bubble { margin-top:4px; }
-  .bubble + .bubble.root { margin-top:11px; }
-  .bubble span {
-    position:absolute; bottom:0; right:-2px; background:var(--surface);
-    border-radius:50%; display:flex; padding:1px; box-shadow:0 0 0 1px var(--line);
-  }
-  .rail img { border-radius:4px; }
-  .tree button[aria-current=page], .rail.dot {
-    box-shadow:inset 0 0 0 1.6px light-dark(#218461,#60c69b);
-  }
-  .rail button:focus-visible, .flyout button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
-  .flyout { border-radius:14px; padding:1px; }
-  .heading { padding:3px 6px 0 12px; font-size:var(--fs-12); font-weight:600; }
-  .details { padding:9px 11px 5px; font-size:var(--fs-13); }
-  .details strong, .details small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .details small { color:var(--muted); margin-top:3px; }
-  .actions { margin-top:5px; justify-content:flex-end; flex-wrap:wrap; }
-  .actions button[aria-expanded] { margin-right:auto; width:auto; padding:0 6px; border-radius:10px; }
 </style>

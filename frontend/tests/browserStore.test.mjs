@@ -1535,6 +1535,8 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.match(workspaceHtml, /aria-label="Search pages"/)
   assert.match(workspaceHtml, /aria-label="Browser tools"/)
   assert.match(workspaceHtml, /Move or collapse pages/)
+  assert.equal(workspaceHtml.match(/data-browser-cutout=/g)?.length, 3, 'handle and two separate page cutouts')
+  assert.match(workspaceHtml, /<span[^>]*dir="auto"[^>]*>Sub Article<\/span>/, 'child title is visible without hover')
   assert.doesNotMatch(workspaceHtml, /Dock to side pane|docked-left/)
   const tools = render(BrowserSidebar, { props: { store, mode: 'tools' } }).body
   assert.match(tools, /Pin a note/)

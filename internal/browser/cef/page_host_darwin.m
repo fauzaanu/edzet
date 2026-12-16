@@ -13,7 +13,7 @@
     CGMutablePathRef path = CGPathCreateMutable();
     CGPathAddRect(path, NULL, self.bounds);
     BOOL clipped = NO;
-    for (int i = 0; i < 10; i += 5) {
+    for (int i = 0; i < EDZET_CHROME_VALUES; i += 5) {
         CGRect rect = CGRectMake(chrome[i], NSHeight(self.bounds) - chrome[i+1] - chrome[i+3],
                                  chrome[i+2], chrome[i+3]);
         if (!CGRectIntersectsRect(rect, self.bounds)) continue;

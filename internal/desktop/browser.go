@@ -139,12 +139,12 @@ type BrowserSettingsPatch struct {
 
 // BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
 type BrowserViewportRect struct {
-	Chrome [2][5]float64 `json:"chrome,omitempty"`
-	X      float64       `json:"x"`
-	Y      float64       `json:"y"`
-	Width  float64       `json:"width"`
-	Height float64       `json:"height"`
-	DPR    float64       `json:"dpr"`
+	Chrome [browser.MaxChromeRects][5]float64 `json:"chrome,omitempty"`
+	X      float64                            `json:"x"`
+	Y      float64                            `json:"y"`
+	Width  float64                            `json:"width"`
+	Height float64                            `json:"height"`
+	DPR    float64                            `json:"dpr"`
 }
 
 // BrowserFindOptions matches BrowserFindOptions in frontend/src/lib/api/browser.ts.
