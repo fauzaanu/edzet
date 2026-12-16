@@ -87,6 +87,7 @@
   import AIIndicator from '../ai/AIIndicator.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
+  import { fileMetric } from './fileMetrics'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
@@ -430,7 +431,7 @@
   const activeFile = $derived(studio.documents.find(item => item.id === activeDocumentId))
   const activeListed = $derived(needle
     ? titleResults.some(item => item.id === activeDocumentId) || textResults.some(hit => hit.item.id === activeDocumentId)
-    : !collapsed && renaming?.row.id !== activeDocumentId)
+    : !collapsed)
   const currentFiles = $derived(files.remaining.filter(item => item.id === activeDocumentId))
   const focused = $derived(view.focus && !renaming && (currentFiles.length + files.pinned.length + files.working.length > 0))
 
@@ -826,68 +827,70 @@
   {/each}
 {/snippet}
 
-<!-- The kind of a file, as a trailing text micro-badge. The row's title already names it. -->
-{#snippet kind(document: Document)}
-  {#if view.types}
-    <span class="kind-badge" data-kind={kindBadge(document.kind)} title={kindTitle(document)} aria-hidden="true">{kindBadge(document.kind)}</span>
-  {/if}
-{/snippet}
-
-{#snippet fileDetails(document: Document, active: boolean)}
-  {@const Icon = icons[kindBadge(document.kind)]}
-  {@const age = elapsed(now, Date.parse(document.updatedAt))}
+{#snippet fileCard(document: Document, search = false, snippet?: string)}
+  {@const title = titleOf(document)}
+  {@const folder = folderName(document.folderId)}
+  {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
   {@const working = running.get(document.id)}
-  {#if working}
-    <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
-  {/if}
-  <div class="file-info">
-    {#if working}
-      <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
-    {:else}
-      {#if view.types}<Icon size={13} strokeWidth={1.75} aria-hidden="true" /><span>{kindTitle(document)}</span>{/if}
-      {#if !active && age}
+  {@const badge = kindBadge(document.kind)}
+  {@const Icon = icons[badge]}
+  {@const age = elapsed(now, Date.parse(document.updatedAt))}
+  {@const body = active && badge === 'doc' && editor.draft?.document.id === document.id ? editor.draft.document.body : document.body}
+  {@const pages = badge === 'web' && browserStore.activeFile?.id === document.id ? browserStore.activeFile.nodes.length : undefined}
+  {@const metric = view.details ? fileMetric(document.kind, body ?? '', pages) : ''}
+  <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
+    class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
+    oncontextmenu={event => documentMenu(event, document)}>
+    <div class="file-info file-head">
+      <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}><Icon size={13} strokeWidth={1.85} aria-hidden="true" /></span>
+      <span class="type-name" title={kindTitle(document)}>{kindTitle(document)}</span>
+      {#if age}
         <time datetime={document.updatedAt} title={'Edited ' + new Date(document.updatedAt).toLocaleString()}>{age}</time>
       {/if}
+    </div>
+    {#if renaming?.row.id === document.id}
+      {@render inlineRename(document.title)}
+    {:else}
+      <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+        aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
+        ondblclick={() => void beginRename({ type: 'document', row: document })}>
+        <span class="file-name">
+          <bdi class="ft-label" dir="auto">{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
+          {@render badges(documentBadges(document))}
+        </span>
+        {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
+      </button>
+      <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
     {/if}
-    {#if active}
-      <FileSaveStatus browser={isBrowserKind(document.kind)} sheet={document.kind === 'spreadsheet'} {onreview} />
+    {#if metric || folder}
+      <div class="file-info file-context">
+        {#if metric}<span>{metric}</span>{/if}
+        {#if folder}
+          <span class="folder-badge" title={folder}>
+            <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
+          </span>
+        {/if}
+      </div>
     {/if}
-  </div>
-{/snippet}
-
-{#snippet folderBadge(name: string)}
-  {#if name}
-    <span class="folder-badge" title={name}>
-      <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{name}</bdi>
-    </span>
-  {/if}
+    {#if working}
+      <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
+    {/if}
+    {#if working || active}
+      <div class="file-info file-state">
+        {#if working}
+          <span class="working">Working <time>{elapsed(now, working.startedAt)}</time></span>
+        {/if}
+        {#if active}
+          <FileSaveStatus browser={badge === 'web'} sheet={badge === 'sheet'} {onreview} />
+        {/if}
+      </div>
+    {/if}
+  </li>
 {/snippet}
 
 {#snippet documents(items: Document[])}
   {#each items as document (document.id)}
-    {@const working = running.has(document.id)}
-    {@const title = titleOf(document)}
-    {@const folder = folderName(document.folderId)}
-    {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-    <li class="ft-row file-card" class:live={working} class:current={active} class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
-      oncontextmenu={event => documentMenu(event, document)}>
-      {#if renaming?.row.id === document.id}
-        {@render inlineRename(document.title)}
-      {:else}
-        <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
-          aria-current={active ? 'page' : undefined}
-          onclick={() => void select(document.id)}
-          ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <span class="file-name">
-            <bdi class="ft-label" dir="auto">{title}</bdi>
-            {@render badges(documentBadges(document))}
-            {@render folderBadge(folder)}
-          </span>
-        </button>
-        {@render fileDetails(document, active)}
-        <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
-      {/if}
-    </li>
+    {@render fileCard(document)}
   {/each}
 {/snippet}
 
@@ -1063,40 +1066,18 @@
   </ul>
 {/snippet}
 
-{#snippet result(document: Document, snippet: string | undefined)}
-  {@const title = titleOf(document)}
-  {@const folder = folderName(document.folderId)}
-  {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
-  {@const working = running.has(document.id)}
-  <li class="ft-row result" data-import-folder={document.folderId} class:live={working} class:file-card={working || active} class:current={active} class:menu-open={menuTarget === document.id} class:two-line={!!snippet}
-    oncontextmenu={event => documentMenu(event, document)}>
-    <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
-      aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}>
-      <span class="result-text">
-        <span class="result-head">
-          <bdi class="ft-label" dir="auto">{#if snippet}{title}{:else}{@render marked(title)}{/if}</bdi>
-          {@render folderBadge(folder)}
-        </span>
-        {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
-      </span>
-      {#if !active && !working}{@render kind(document)}{/if}
-    </button>
-    {#if active || working}{@render fileDetails(document, active)}{/if}
-  </li>
-{/snippet}
-
 {#snippet results()}
   <p class="result-count" role="status">{resultCount === 1 ? '1 result' : resultCount + ' results'}</p>
   {#if titleResults.length}
     <p class="result-group" id="ft-group-titles">Titles</p>
     <ul class="ft-branch" aria-labelledby="ft-group-titles">
-      {#each titleResults as document (document.id)}{@render result(document, undefined)}{/each}
+      {#each titleResults as document (document.id)}{@render fileCard(document, true)}{/each}
     </ul>
   {/if}
   {#if textResults.length}
     <p class="result-group" id="ft-group-text">In text</p>
     <ul class="ft-branch" aria-labelledby="ft-group-text">
-      {#each textResults as hit (hit.item.id)}{@render result(hit.item, hit.snippet)}{/each}
+      {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet)}{/each}
     </ul>
   {/if}
   {#if !resultCount}
@@ -1436,26 +1417,9 @@
     font-weight: 400;
     text-align: start;
   }
-  .result .ft-item { padding-inline-start: 8px; }
   .ft-item:hover:not(:disabled) { background: transparent; }
   .ft-item:focus-visible { outline: none; }
   .ft-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* The file's kind: a tonal micro-badge on the trailing edge, so it
-     lines up down the edge whichever way a Dhivehi or English title runs. */
-  .kind-badge {
-    flex: none;
-    margin-inline-start: auto;
-    direction: ltr;
-    unicode-bidi: isolate;
-    padding-inline: 3px;
-    color: var(--muted);
-    font: 500 10px/16px var(--ui-font);
-    letter-spacing: .04em;
-    text-transform: uppercase;
-  }
-  .current .kind-badge { color: var(--ink); }
-  .result .kind-badge { align-self: start; }
-  @media print { .kind-badge { display: none; } }
   .folder-tools { display: flex; align-items: center; justify-content: space-between; padding-inline: 10px 3px; color: var(--muted); font-size: var(--fs-12); }
   .ft-row.folder:is(:hover, :focus-within, .menu-open) .ft-item { padding-inline-end: 48px; }
   .ft-row.folder .ft-item { gap: 6px; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
@@ -1499,38 +1463,54 @@
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
   .settled span, .file-info > time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
-  .ft-row:is(.file-card, .result) { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
+  .ft-row.file-card { --row-bg: light-dark(var(--paper), var(--surface)); margin-block-start: 4px; }
   .card-body .file-card { --row-bg: light-dark(var(--paper), var(--chrome)); }
-  .ft-row:is(.file-card, .result):hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
+  .ft-row.file-card:hover { --row-bg: light-dark(var(--chrome), var(--pill)); }
   .ft-row.current, .ft-row.current:hover { --row-bg: color-mix(in srgb, var(--ink) 12%, var(--paper)); }
   .ft-row.file-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding: 8px 11px; isolation: isolate; }
-  .file-card .ft-item { min-block-size: 0; padding: 0; }
+  .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
   /* Stretch the title's hit target over the complete card. The retry and menu
      controls are separate buttons above it, never nested in the file button. */
   .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
   .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
-  .file-name { flex: 1; font-size: 14px; line-height: 21px; }
-  .file-info > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .file-info:empty { display: none; }
+  .file-name { font-size: 14px; line-height: 21px; font-weight: 500; }
+  .current .file-name { font-weight: 600; }
+  .file-head { line-height: 19px; gap: 6px; }
+  .type-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    inline-size: 19px;
+    block-size: 19px;
+    border-radius: 5px;
+    color: light-dark(#5955a3, #c3bffa);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .type-icon[data-kind="ppt"] { color: light-dark(#a14820, #f8b58e); }
+  .type-icon[data-kind="sheet"] { color: light-dark(#216844, #8ad8b1); }
+  .type-icon[data-kind="web"] { color: light-dark(#18657a, #8ed7e5); }
+  .type-name { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-state { flex-wrap: wrap; gap: 2px 6px; }
+  .file-context > span:first-child { white-space: nowrap; }
   .file-info :global(svg) { flex: none; }
   .file-info :global(.save-status), .file-info :global(.save-failed) { margin-inline-start: auto; gap: 3px; }
   .file-info :global(.save-status) { color: var(--muted); }
   .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
 
   .working { color: light-dark(#066344, #91efd0); font-variant-numeric: tabular-nums; }
-  .file-card .ft-actions { inset-block: 4px auto; background: transparent; padding-inline-start: 0; }
+  .file-card .ft-actions {
+    position: absolute;
+    inset-block: 29px auto;
+    inset-inline-end: 3px;
+    background: transparent;
+    mask-image: none;
+    padding-inline-start: 0;
+  }
   .file-card:is(:hover, :focus-within, .menu-open) .file-name { padding-inline-end: 22px; }
+  @media (hover: none) { .file-card .file-name { padding-inline-end: 22px; } }
   .compact .file-card { padding-block: 4px; gap: 0; }
   .compact .file-name { font-size: var(--fs-13); }
-  .compact .file-card:not(.live, .current) { grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
-  .compact .file-card:not(.live, .current) .file-info > :not(svg) { display: none; }
-  .compact .file-card:not(.live, .current):is(:hover, :focus-within, .menu-open) .file-info { visibility: hidden; }
-  .compact .file-card .ft-actions { inset-block-start: 2px; }
-  /* Reserve the retry button and elapsed time at the minimum dock width. */
-  @container (max-width: 205px) {
-    .file-info:has(:global(.save-failed)) .working { font-size: 0; }
-    .file-info:has(:global(.save-failed)) .working time { font-size: var(--fs-12); }
-  }
+  .compact .file-card .ft-actions { inset-block-start: 22px; }
 
   .ft-rename {
     flex: 1;
@@ -1547,7 +1527,6 @@
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
-  .result .ft-item { align-items: start; gap: 8px; padding-block: 5px; }
   /* Result titles wrap instead of truncating, so the highlighted match stays visible. */
   .result .ft-label {
     display: -webkit-box;
@@ -1557,14 +1536,12 @@
     white-space: normal;
     line-height: 1.35;
   }
-  .result-text { display: grid; gap: 2px; min-inline-size: 0; flex: 1; }
-  .result-head { display: flex; align-items: baseline; gap: 6px; min-inline-size: 0; }
   .folder-badge {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    flex: none;
-    max-inline-size: 42%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
     margin-inline-start: auto;
     padding: 0 5px;
     border-radius: 5px;

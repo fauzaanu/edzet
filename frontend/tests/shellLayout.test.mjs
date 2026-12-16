@@ -60,15 +60,15 @@ test('chat opens by default beside the workspace on desktop widths', () => {
 })
 
 test('the Files view shows project counts by default and restores only valid preferences', () => {
-  const defaults = { focus: false, compact: false, summary: true, types: true }
+  const defaults = { focus: false, compact: false, summary: true, details: true }
   const data = new Map()
   globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }
   try {
     assert.deepEqual(loadFileView(), defaults)
-    const changed = { focus: true, compact: true, summary: false, types: false }
+    const changed = { focus: true, compact: true, summary: false, details: false }
     saveFileView(changed)
     assert.deepEqual(loadFileView(), changed)
-    data.set('edzet.files-view', '{"compact":true,"summary":"false","types":42}')
+    data.set('edzet.files-view', '{"compact":true,"summary":"false","types":false,"details":42}')
     assert.deepEqual(loadFileView(), { ...defaults, compact: true })
     data.set('edzet.files-view', '{')
     assert.deepEqual(loadFileView(), defaults)

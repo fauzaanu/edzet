@@ -25,10 +25,14 @@ export function readableText(markdown: string): string {
     .replace(/[*_~`=]+/g, '')
 }
 
+export function wordsInText(text: string): number {
+  return text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0
+}
+
 /** Counts what is in a Markdown body. Thaana marks stay part of their word. */
 export function measureDocument(markdown: unknown): DocumentStats {
   const text = readableText(typeof markdown === 'string' ? markdown : '')
-  const words = text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0
+  const words = wordsInText(text)
   const sentences = (text.match(/[^.!?؟\n]+(?:[.!?؟]+|$)/gm) ?? []).filter(part => /[\p{L}\p{N}]/u.test(part)).length
   return {
     words,

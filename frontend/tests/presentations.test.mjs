@@ -360,3 +360,14 @@ test('slide images bust the media cache only when a media version is set', () =>
   assert.match(render.renderSlide(d, slide, { media: 'static', mediaVersion: 3 }), /photo\.png\?v=3"/)
   assert.doesNotMatch(render.printDocument(d, 'Deck', { mode: 'slides' }), /\?v=/)
 })
+
+test('file metrics count stored slides, cells by sheet, browser pages and readable words', async () => {
+  const { fileMetric } = await server.ssrLoadModule('/src/lib/components/fileMetrics.ts')
+  assert.equal(fileMetric('presentation', golden), deck.parse(golden).slides.length + ' slides')
+  assert.equal(fileMetric('presentation', '# Heading\n<!-- notes\n---\n-->\n---\n# Next'), '2 slides')
+  assert.equal(fileMetric('spreadsheet', '## Income\nA1\t## text\n## Expenses\nB4\t22'), '2 sheets')
+  assert.equal(fileMetric('browser', '## Trail\n- [n1] [Sample](https://example.org)\n## Annotations'), '1 page')
+  assert.equal(fileMetric('browser', '', 3), '3 pages')
+  assert.equal(fileMetric('note', '## ދިވެހި [poem](https://example.org)'), '2 words')
+  assert.equal(fileMetric('note', ''), '0 words')
+})

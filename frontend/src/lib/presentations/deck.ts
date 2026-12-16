@@ -894,9 +894,23 @@ export function parse(body: string): Deck {
   const { settings, slides } = splitBody(body)
   const deck: Deck = { settings, slides: [] }
   normalize(deck)
+  forEachSlide(slides, lines => deck.slides.push(parseSlide(lines)))
+  normalize(deck)
+  return deck
+}
+
+/** Counts slides without deserializing masters, media or elements for each file card. */
+export function countSlides(body: string) {
+  const slides = isDeckBody(body) ? body.replace(/^[^\n]*/, '') : body
+  let count = 0
+  forEachSlide(slides, () => count++)
+  return count
+}
+
+function forEachSlide(slides: string, visit: (lines: string[]) => void) {
   let chunk: string[] = []
   const flush = () => {
-    if (chunk.join('').trim()) deck.slides.push(parseSlide(chunk))
+    if (chunk.join('').trim()) visit(chunk)
     chunk = []
   }
   let inNotes = false
@@ -911,8 +925,6 @@ export function parse(body: string): Deck {
     chunk.push(line)
   }
   flush()
-  normalize(deck)
-  return deck
 }
 
 /** Writes a deck in the stored body format. serialize(parse(x)) === x for bodies it wrote. */

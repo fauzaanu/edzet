@@ -105,7 +105,7 @@ test('project switches restore the exact file across types, falling back locally
   assert.equal(projectFile('/empty', [], true, storage), undefined)
 })
 
-test('file cards show full types and search results use short badges', () => {
+test('file cards keep their full type and edit age separate from live work in projects and search', () => {
   assert.equal(kindBadge('presentation'), 'ppt')
   assert.equal(kindBadge('spreadsheet'), 'sheet')
   assert.equal(kindBadge('browser'), 'web')
@@ -116,15 +116,13 @@ test('file cards show full types and search results use short badges', () => {
   )
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  assert.match(tree, /<span class="kind-badge" data-kind=\{kindBadge\(document\.kind\)\}[^>]*>\{kindBadge\(document\.kind\)\}<\/span>/)
-  assert.match(tree, /<span>\{kindTitle\(document\)\}<\/span>/)
-  assert.equal(tree.match(/\{@render kind\(document\)\}/g).length, 1)
-  // A fixed trailing column that reads left to right beside a Dhivehi or English title, hidden under the hover actions.
-  const rule = tree.match(/\.kind-badge \{[^}]*\}/)[0]
-  for (const part of ['flex: none;', 'margin-inline-start: auto;', 'direction: ltr;', 'color: var(--muted);']) assert.ok(rule.includes(part), part)
-  assert.match(tree, /\.file-info > time \{ margin-inline-start: auto;/)
+  const head = tree.slice(tree.indexOf('<div class="file-info file-head">'), tree.indexOf('{#if renaming?.row.id === document.id}'))
+  assert.match(head, /<Icon /)
+  assert.match(head, />\{kindTitle\(document\)\}<\/span>/)
+  assert.match(head, /datetime=\{document.updatedAt\}/)
+  assert.doesNotMatch(head, /working|view.types|view.compact|active/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
-  assert.doesNotMatch(rule, /border-radius: 50%|background: var\(--(success|danger|warning)/, 'a text badge, never a coloured dot')
+  assert.match(tree, /@render fileCard\(hit.item, true, hit.snippet\)/)
 })
 
 test('the New file menu offers every kind and creates exactly what it names', () => {
