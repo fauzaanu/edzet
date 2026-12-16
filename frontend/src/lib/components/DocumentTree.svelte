@@ -57,7 +57,7 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, ListChecks, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Download, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
@@ -92,7 +92,7 @@
   import { exportPPTX } from '../api/presentations'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
-  import { fileMetric } from './fileMetrics'
+  import { fileLanguage, fileMetric } from './fileMetrics'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
@@ -152,7 +152,20 @@
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
   let review = $state.raw<{ file: Document; checks: boolean }>()
-  const shortKinds = { doc: 'Doc', ppt: 'Slides', sheet: 'Sheet', web: 'Web' }
+  let linkedChats = $state.raw<{ project: string; counts: Record<string, number | undefined> }>()
+  // Reuse checks the user already ran, only for the same saved revision.
+  let checked = $state<Record<string, { version: number; count: number }>>({})
+
+  $effect(() => {
+    const project = studio.projectId
+    void chatRevision
+    if (!project) return
+    let current = true
+    void workspace.FileChatCounts(project).then(rows => {
+      if (current) linkedChats = { project, counts: rows ?? {} }
+    }).catch(() => { /* Shortcuts still open the full linked chat list. */ })
+    return () => { current = false }
+  })
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
   const summaryTypes = [
@@ -881,65 +894,75 @@
   {@const body = active && badge === 'doc' && editor.draft?.document.id === document.id ? editor.draft.document.body : document.body}
   {@const pages = badge === 'web' && browserStore.activeFile?.id === document.id ? browserStore.activeFile.nodes.length : undefined}
   {@const metric = view.details ? fileMetric(document.kind, body ?? '', pages) : ''}
+  {@const language = fileLanguage(badge === 'web' ? '' : body ?? '', document.title)}
+  {@const chats = linkedChats?.project === document.projectId ? linkedChats.counts[document.id] : 0}
+  {@const issues = checked[document.id]?.version === document.version ? checked[document.id]?.count : 0}
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
-      <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
-        aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
-        ondblclick={() => void beginRename({ type: 'document', row: document })}>
-        <span class="file-name">
-          <bdi class="ft-label" dir="auto">{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
-          {@render badges(documentBadges(document))}
+      <div class="title-line">
+        <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+          aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
+          ondblclick={() => void beginRename({ type: 'document', row: document })}>
+          <span class="file-name">
+            <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(title) ? 'dv' : undefined}>{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
+            {@render badges(documentBadges(document))}
+          </span>
+        </button>
+        <span class="indicators">
+          {#if working}
+            <span class="working" title={'Working · ' + working.harness}>
+              <ProviderIcon provider={working.harness} size={13} /><span>Working</span>
+              <time>{elapsed(now, working.startedAt)}</time>
+            </span>
+          {:else}
+            {#if chats}<span title="Linked chats"><MessageSquare size={14} />{chats}</span>{/if}
+            {#if issues}<span title="Checks"><CircleAlert size={14} />{issues}</span>{/if}
+            {#if favicons.length}
+              <span class="favicons">{#each favicons as icon}
+                <img alt="" width="13" height="13" src={icon} referrerpolicy="no-referrer" onerror={event => event.currentTarget.setAttribute('hidden', '')} />
+              {/each}</span>
+            {/if}
+          {/if}
         </span>
-        {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
-      </button>
-      <span class="ft-actions">{@render moreButton(title, event => documentMenu(event, document))}</span>
+        <span class="quick">
+          <button class="ft-action" title="Linked chats" aria-label={'Linked chats · ' + title} aria-haspopup="dialog"
+            onclick={() => review = { file: document, checks: false }}><MessageSquare size={16} /></button>
+          {#if badge === 'ppt' || badge === 'doc'}
+            <button class="ft-action" title={badge === 'ppt' ? 'Design checks' : 'Document checks'} aria-label={'Checks · ' + title} aria-haspopup="dialog"
+              onclick={() => review = { file: document, checks: true }}><CircleAlert size={16} /></button>
+          {/if}
+          <button class="ft-action" title="Export" aria-label={'Export · ' + title} aria-haspopup="menu"
+            onclick={event => openMenu(event, document.id, exportOptions(document))}><Download size={16} /></button>
+          {#if !working}
+            <button class="ft-action" title="Delete" aria-label={'Delete · ' + title} aria-haspopup="dialog" disabled={busy}
+              onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={16} /></button>
+          {/if}
+          {@render moreButton(title, event => documentMenu(event, document))}
+        </span>
+      </div>
     {/if}
     <div class="file-info file-context">
       <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
-        <Icon size={12} strokeWidth={1.85} aria-hidden="true" />
-        <span class="type-name">{kindTitle(document)}</span><span class="short-kind">{shortKinds[badge]}</span>
+        <Icon size={16} strokeWidth={1.65} aria-hidden="true" />
+        <span class="sr-only">{kindTitle(document)}</span>
       </span>
       {#if metric}<span class="metric">{metric}</span>{/if}
+      {#if language}<span class="language" title={language === 'dv' ? 'Dhivehi' : 'English'}>{language.toUpperCase()}</span>{/if}
       {#if folder}
         <span class="folder-badge" title={folder}>
           <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
         </span>
       {/if}
-      {#if working}
-        <span class="working" title={'Working · ' + working.harness}>
-          <ProviderIcon provider={working.harness} size={13} /><span>Working</span>
-          <time>{elapsed(now, working.startedAt)}</time>
-        </span>
-      {:else if favicons.length}
-        <span class="favicons">{#each favicons as icon}
-          <img alt="" width="13" height="13" src={icon} referrerpolicy="no-referrer" onerror={event => event.currentTarget.setAttribute('hidden', '')} />
-        {/each}</span>
-      {/if}
-    </div>
-    <div class="file-info status-line">
       <FileSaveStatus fileId={document.id} browser={badge === 'web'} sheet={badge === 'sheet'} {onreview}
         {savedAt} age={savedAge(saveClock, savedAt)} />
-      <span class="quick">
-        <button class="ft-action" title="Linked chats" aria-label={'Linked chats · ' + title} aria-haspopup="dialog"
-          onclick={() => review = { file: document, checks: false }}><MessageSquare size={13} /></button>
-        {#if badge === 'ppt' || badge === 'doc'}
-          <button class="ft-action" title={badge === 'ppt' ? 'Design checks' : 'Document checks'} aria-label={'Checks · ' + title} aria-haspopup="dialog"
-            onclick={() => review = { file: document, checks: true }}><ListChecks size={14} /></button>
-        {/if}
-        <button class="ft-action" title="Export" aria-label={'Export · ' + title} aria-haspopup="menu"
-          onclick={event => openMenu(event, document.id, exportOptions(document))}><FileDown size={13} /></button>
-        {#if !working}
-          <button class="ft-action" title="Delete" aria-label={'Delete · ' + title} aria-haspopup="dialog" disabled={busy}
-            onclick={() => open('delete', { type: 'document', row: document })}><Trash2 size={13} /></button>
-        {/if}
-      </span>
     </div>
+    {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
     {#if working}
-      <AIIndicator run={working} documentId={document.id} noun={kindName(document.kind).toLowerCase()} />
+      <AIIndicator run={working} documentId={document.id} inner noun={kindName(document.kind).toLowerCase()} />
     {/if}
   </li>
 {/snippet}
@@ -1035,7 +1058,7 @@
             {:else if view.summary && details.length}
               <span class="project-summary" class:many={details.length > 3} aria-hidden="true">
                 {#each details as { key, Icon, value, title } (key)}
-                  <span class:secondary={key === 'presentations' || key === 'spreadsheets'} {title}><Icon size={13} strokeWidth={1.75} />{value}</span>
+                  <span class:secondary={key === 'presentations' || key === 'spreadsheets'} {title}><Icon size={16} strokeWidth={1.65} />{value}</span>
                 {/each}
               </span>
             {/if}
@@ -1052,7 +1075,7 @@
               <Popover label={'New file in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                 disabled={studio.switching || card.missing || busy}
                 onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-                {#snippet trigger()}<Plus size={14} />{/snippet}
+                {#snippet trigger()}<Plus size={14} /><span class="new-label">New</span>{/snippet}
                 {#snippet children(close)}
                   {#if starterCardId === card.path}
                     <StarterDeckPopover
@@ -1209,7 +1232,8 @@
 </div>
 
 {#if review && review.file.projectId === studio.projectId}
-  <FileReview file={review.file} checks={review.checks} onclose={() => review = undefined} />
+  <FileReview file={review.file} checks={review.checks}
+    oncount={(file, count) => checked[file.id] = { version: file.version, count }} onclose={() => review = undefined} />
 {/if}
 
 {#if action}
@@ -1258,6 +1282,8 @@
 <style>
   .document-tree.compact { --folder-height: 26px; --file-height: 24px; }
   .document-tree {
+    --file-surface: light-dark(var(--paper), color-mix(in srgb, var(--paper) 89%, var(--ink)));
+    --file-muted: color-mix(in srgb, var(--ink) 66%, var(--paper));
     --folder-height: 32px;
     --file-height: 29px;
     display: flex;
@@ -1274,10 +1300,12 @@
   .ft-toolbar .ft-menu-row { justify-content: space-between; }
   .ft-toolbar .ft-menu-row :global(svg) { color: var(--accent); }
   .card-head :global(.card-new) {
-    min-block-size: 23px;
-    padding: 0 7px;
+    min-block-size: 26px;
+    gap: 4px;
+    font-weight: 550;
+    padding: 0 9px;
     border-radius: 8px;
-    background: light-dark(var(--paper), var(--hover));
+    background: var(--file-surface);
     color: var(--ink);
     font-size: var(--fs-12);
   }
@@ -1379,19 +1407,20 @@
     --project-bg: light-dark(var(--surface), var(--paper));
     background: var(--project-bg);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: 16px;
     margin-block-end: 6px;
   }
   .card.active {
-    --project-bg: light-dark(color-mix(in srgb, var(--paper) 96%, var(--ink)), var(--paper));
-    border-color: var(--line);
+    --project-bg: color-mix(in srgb, var(--ink) 4%, var(--paper));
+    border-color: transparent;
   }
   .card-head {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
     background: var(--project-bg);
-    border-radius: 13px;
+    border-radius: 15px;
+    padding: 10px 14px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     min-block-size: var(--folder-height);
@@ -1406,9 +1435,9 @@
     justify-content: start;
     align-items: center;
     min-block-size: var(--folder-height);
-    gap: 7px;
-    padding: 0 0 0 10px;
-    font-size: 14px;
+    gap: 13px;
+    padding: 0 0 0 5px;
+    font-size: 15px;
     font-weight: 500;
   }
   button.card-title:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--muted); }
@@ -1421,34 +1450,46 @@
     align-self: start;
     min-block-size: var(--folder-height);
     padding-inline: 3px 5px;
+    gap: 5px;
   }
-  .card-actions :global(.ft-action) { inline-size: 24px; min-block-size: 24px; }
   .project-summary {
     display: flex;
     align-items: center;
     min-inline-size: 0;
     flex: none;
     overflow: hidden;
-    gap: 6px;
-    color: var(--muted);
-    font-size: 11px;
+    gap: 10px;
+    color: var(--file-muted);
+    font-size: 12px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
-  .project-summary > span { display: inline-flex; align-items: center; gap: 2px; }
-  .project-summary :global(svg) { inline-size: 12px; }
-  @container (max-width: 270px) {
+  .project-summary > span { display: inline-flex; align-items: center; gap: 5px; }
+  @container (max-width: 392px) {
+    .new-label { display: none; }
+    .card-head { padding: 6px; }
+    .card-head .card-title { gap: 7px; }
+    .project-summary { gap: 5px; font-size: 11px; }
+    .project-summary :global(svg) { inline-size: 13px; }
+    .project-summary > span { gap: 3px; }
+    .card-head :global(.card-new) { padding-inline: 5px; }
+  }
+  @container (max-width: 330px) {
     .project-summary { gap: 4px; }
-    .project-summary.many > .secondary { display: none; }
     .project-summary > span { gap: 1px; }
-    .card-actions :global(.ft-action), .card-head :global(.card-new) { inline-size: 21px; padding: 0; }
+    .card-head { padding-inline: 1px; }
+    .card-actions { gap: 0; }
+    .card-head .card-actions .ft-action, .card-head :global(.card-new) { inline-size: 21px; padding: 0; }
+  }
+  @container (max-width: 285px) {
+    .project-summary.many > .secondary { display: none; }
   }
   @container (max-width: 230px) {
     .card-head .card-title { gap: 4px; padding-inline-start: 7px; }
     .project-summary { font-size: 10px; gap: 3px; }
     .project-summary :global(svg) { inline-size: 11px; }
   }
-  .card-body { padding: 0 5px 5px; container-type: inline-size; }
+  .card-body { padding: 0 9px 9px; container-type: inline-size; }
   .card-body .ft-row { margin-inline: 0; }
   .card-body .ft-empty { padding-inline: 14px; }
 
@@ -1528,91 +1569,97 @@
   .settled { flex: none; padding: 0 15px; min-block-size: 38px; gap: 8px; justify-content: start; background: transparent; font-size: var(--fs-13); }
   .settled span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
-  /* Files inherit the transparent row and shared hover tint. */
-  .ft-row.file-card.current {
-    --row-bg: light-dark(var(--paper), color-mix(in srgb, var(--project-bg, var(--paper)) 91%, var(--ink)));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent);
+  .ft-row.file-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    isolation: isolate;
+    transition: background .2s;
   }
-  .ft-row.current:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
-  .ft-row.file-card { margin-block-start: 3px; border-radius: 7px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 6px 9px; isolation: isolate; }
-  .file-card .ft-item { min-block-size: 0; padding: 0; display: flex; flex-direction: column; align-items: stretch; }
-  /* Stretch the title's hit target over the complete card. The retry and menu
-     controls are separate buttons above it, never nested in the file button. */
-  .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
-  .file-name, .file-info { display: flex; align-items: center; min-inline-size: 0; gap: 5px; line-height: 18px; }
-  .file-name { padding-inline-end: 22px; font-size: 14px; line-height: 21px; font-weight: 500; }
-  .file-name { color: color-mix(in srgb, var(--ink) 76%, var(--muted)); }
-  .current .file-name { color: var(--ink); font-weight: 600; }
-  .type-icon {
-    display: inline-flex;
+  .file-card + .file-card { margin-block-start: 7px; }
+  .file-card:not(.current, .live, :hover, :focus-within, .menu-open) +
+  .file-card:not(.current, .live, :hover, :focus-within, .menu-open)::before {
+    content: '';
+    position: absolute;
+    inset: -4px 12px auto;
+    block-size: 1px;
+    background: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .file-card:is(:hover, .menu-open) { --row-bg: color-mix(in srgb, var(--file-surface) 60%, transparent); }
+  .ft-row.file-card.current {
+    --row-bg: var(--file-surface);
+    box-shadow: 0 1px 4px #0000000a, 0 0 0 1px #88888816;
+  }
+  .ft-row.file-card.live { box-shadow: none; }
+  .ft-row.file-card:has(.ft-item:focus-visible) { box-shadow: none; outline: 2px solid var(--muted); outline-offset: 1px; }
+  .title-line, .file-name, .file-info, .indicators, .indicators > span, .quick {
+    display: flex;
     align-items: center;
     min-inline-size: 0;
-    gap: 3px;
-    padding-inline: 4px;
-    font-size: 11px;
-    font-weight: 500;
-    border-radius: 4px;
-    color: light-dark(#5955a3, #c3bffa);
-    background: color-mix(in srgb, currentColor 12%, transparent);
   }
+  .title-line { gap: 8px; block-size: 31px; }
+  .file-card .ft-item { min-block-size: 0; padding: 0; }
+  /* Stretch the file's hit target beneath the independent action buttons. */
+  .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
+  .file-name { gap: 5px; font-size: 18px; line-height: 31px; font-weight: 480; letter-spacing: -.35px; }
+  .file-name [lang="dv"] { font-size: 19px; letter-spacing: normal; }
+  .current .file-name { font-weight: 620; }
+  .file-info, .indicators { font-size: 12px; color: var(--file-muted); white-space: nowrap; }
+  .file-info { gap: 9px; block-size: 21px; }
+  .type-icon { display: flex; color: light-dark(#6654bf, #bbadff); }
   .type-icon[data-kind="ppt"] { color: light-dark(#a14820, #f8b58e); }
   .type-icon[data-kind="sheet"] { color: light-dark(#635446, #d7ccc8); }
-  .type-icon[data-kind="web"] { color: light-dark(#18657a, #8ed7e5); }
-  .type-name { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .metric { white-space: nowrap; }
-  .status-line :global(time) { font-variant-numeric: tabular-nums; }
-  .file-info :global(svg) { flex: none; }
-  .status-line { block-size: 21px; gap: 0; }
-  .file-info :global(.save-status), .file-info :global(.save-failed) { gap: 3px; font-size: 11px; }
-  .file-info :global(.save-status:not(.error)) { color: var(--muted); }
-  .quick, .favicons { display: flex; align-items: center; margin-inline-start: auto; }
-  .favicons { gap: 3px; overflow: hidden; }
-  .quick { position: relative; margin-inline-end: -4px; }
-  .quick .ft-action { min-block-size: 21px; color: var(--muted); }
-  @media (hover: hover) {
-    .file-card:not(:hover, :focus-within, .menu-open) .quick { visibility: hidden; }
+  .type-icon[data-kind="web"] { color: light-dark(#08768e, #6ad9ec); }
+  .language {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .55px;
+    line-height: 15px;
+    border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+    padding-inline: 5px;
+    border-radius: 5px;
   }
-  .file-info :global(.save-failed) {
-    position: relative;
-    z-index: 1;
-    margin-block: -2px;
-    padding: 0 4px;
-    color: light-dark(#b71c1c, #ffcdd2);
-  }
-  .working {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    gap: 3px;
+  .metric { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  .file-info > :global(time), .file-info :global(.save-status), .file-info :global(.save-failed) {
     margin-inline-start: auto;
-    color: light-dark(#066344, #91efd0);
     font-variant-numeric: tabular-nums;
   }
-  .short-kind { display: none; }
-  @container (max-width: 260px) {
+  .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
+  .indicators { flex: none; gap: 10px; }
+  .indicators > span { gap: 5px; }
+  .working { font-weight: 550; color: light-dark(#006849, #83f5cb); font-variant-numeric: tabular-nums; }
+  .quick { position: relative; display: none; }
+  .quick .ft-action, .card-actions .ft-action {
+    inline-size: 26px;
+    min-block-size: 26px;
+    color: color-mix(in srgb, var(--ink) 82%, var(--paper));
+    border-radius: 7px;
+  }
+  .quick :global(svg) { stroke-width: 1.95; }
+  .quick .ft-action:is(:hover, :focus-visible) { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .quick .ft-action[title="Delete"]:is(:hover, :focus-visible) { color: light-dark(#bc3030, #ff9999); }
+  .file-card:is(:hover, :focus-within, .menu-open) .quick { display: flex; }
+  .file-card:is(:hover, :focus-within, .menu-open) .indicators { display: none; }
+  @container (max-width: 360px) {
+    .ft-row.file-card { padding-inline: 10px; }
+    .file-name { font-size: 17px; }
+    .quick .ft-action { inline-size: 21px; }
+    .title-line { gap: 4px; }
     .working span { display: none; }
-    .file-context:has(.folder-badge, .working) .type-name { display: none; }
-    .file-context:has(.folder-badge, .working) .short-kind { display: inline; }
+  }
+  @container (max-width: 260px) {
     .file-info { font-size: 11px; gap: 4px; }
-  }
-  @container (max-width: 205px) {
+    .file-info .folder-badge { max-inline-size: 28%; }
     .ft-row.file-card { padding-inline: 6px; }
-    .file-context:has(.favicons) .type-name { display: none; }
-    .file-context:has(.favicons) .short-kind { display: inline; }
-    .quick .ft-action { inline-size: 19px; }
-    .status-line { gap: 0; }
-  }
-  .file-card .ft-actions {
-    position: absolute;
-    inset-block: 6px auto;
-    inset-inline-end: 3px;
-    background: transparent;
-    mask-image: none;
-    padding-inline-start: 0;
+    .file-info:has(:global(.save-status, .save-failed)) .language { display: none; }
+    .indicators:has(.favicons) > span:not(.favicons) { display: none; }
   }
   .compact .file-card { padding-block: 4px; gap: 0; }
-  .compact .file-name { font-size: var(--fs-13); }
-  .compact .file-card .ft-actions { inset-block-start: 4px; }
+  .compact .title-line { block-size: 26px; }
+  .compact .file-name { font-size: 14px; line-height: 26px; }
+  .compact .file-name [lang="dv"] { font-size: 16px; }
 
   .ft-rename {
     flex: 1;
@@ -1629,16 +1676,6 @@
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
-  /* Search titles wrap. Keep their line breaks stable on hover and selection. */
-  .file-card.result .file-name { font-weight: 600; }
-  .result .ft-label {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    white-space: normal;
-    line-height: 1.35;
-  }
   .folder-badge {
     display: inline-flex;
     align-items: center;

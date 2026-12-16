@@ -362,7 +362,7 @@ test('slide images bust the media cache only when a media version is set', () =>
 })
 
 test('file metrics count stored slides, cells by sheet, browser pages and readable words', async () => {
-  const { fileMetric } = await server.ssrLoadModule('/src/lib/components/fileMetrics.ts')
+  const { fileMetric, fileLanguage } = await server.ssrLoadModule('/src/lib/components/fileMetrics.ts')
   assert.equal(fileMetric('presentation', golden), deck.parse(golden).slides.length + ' slides')
   assert.equal(fileMetric('presentation', '# Heading\n<!-- notes\n---\n-->\n---\n# Next'), '2 slides')
   assert.equal(fileMetric('spreadsheet', '## Income\nA1\t## text\n## Expenses\nB4\t22'), '2 sheets')
@@ -370,4 +370,9 @@ test('file metrics count stored slides, cells by sheet, browser pages and readab
   assert.equal(fileMetric('browser', '', 3), '3 pages')
   assert.equal(fileMetric('note', '## ދިވެހި [poem](https://example.org)'), '2 words')
   assert.equal(fileMetric('note', ''), '0 words')
+  assert.equal(fileLanguage('<!-- layout data --> [ދިވެހި](https://example.org)', 'English title'), 'dv')
+  assert.equal(fileLanguage('Travel notes', 'ދިވެހި'), 'en')
+  assert.equal(fileLanguage('', 'ދިވެހި'), 'dv')
+  assert.equal(fileLanguage('123', ''), undefined)
+  assert.equal(fileLanguage('日本語', ''), undefined)
 })

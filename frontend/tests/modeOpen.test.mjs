@@ -117,7 +117,7 @@ test('file cards put the title above type, content and saved time in projects an
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const row = tree.slice(tree.indexOf('{#snippet fileCard('), tree.indexOf('{#snippet documents('))
-  assert.match(row, /class="file-name"[^]*class="type-icon"[^]*<Icon [^]*class="type-name">\{kindTitle\(document\)\}[^]*class="metric"/)
+  assert.match(row, /class="file-name"[^]*class="type-icon"[^]*<Icon [^]*class="sr-only">\{kindTitle\(document\)\}[^]*class="metric"[^]*class="language"/)
   assert.match(row, /<FileSaveStatus fileId=\{document.id\}[^]*age=\{savedAge\(saveClock, savedAt\)\}/)
   assert.doesNotMatch(row, /\{#if active\}\s*<FileSaveStatus/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)

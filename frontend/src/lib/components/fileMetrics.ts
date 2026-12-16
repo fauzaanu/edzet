@@ -19,3 +19,21 @@ export function fileMetric(kind: string, body: string, livePages?: number) {
   }
   return amount(wordsInText(readableText(body)), 'word')
 }
+
+// Sample visible text only. A direction setting alone doesn't identify a language.
+export function fileLanguage(body: string, title: string) {
+  const sample = readableText(body.slice(0, 4096).replace(/<!--[\s\S]*?(?:-->|$)|https?:\/\/\S+/g, ''))
+  return dominantScript(sample) ?? dominantScript(title)
+}
+
+function dominantScript(text: string) {
+  let thaana = 0, latin = 0, other = 0
+  for (const char of text) {
+    if (!/\p{L}/u.test(char)) continue
+    if (/\p{Script=Thaana}/u.test(char)) thaana++
+    else if (/\p{Script=Latin}/u.test(char)) latin++
+    else other++
+  }
+  if (thaana > other && thaana >= latin) return 'dv'
+  if (latin > other && latin > thaana) return 'en'
+}

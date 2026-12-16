@@ -43,3 +43,26 @@ func TestProjectCountsMatchVisibleFilesAndChatHistory(t *testing.T) {
 		t.Fatalf("after deletion = %+v, %v", got, err)
 	}
 }
+
+func TestFileChatCounts(t *testing.T) {
+	s, project := chatFixture(t)
+	ctx := t.Context()
+	other, err := s.CreateProject(ctx, model.Project{Name: "Other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := newThread(t, s, chat.Thread{ProjectID: project.ID, DocumentID: "file"})
+	newThread(t, s, chat.Thread{ProjectID: project.ID, DocumentID: "file"})
+	newThread(t, s, chat.Thread{ProjectID: project.ID, DocumentID: "file", ParentThreadID: root.ID})
+	newThread(t, s, chat.Thread{ProjectID: other.ID, DocumentID: "file"})
+	newThread(t, s, chat.Thread{ProjectID: project.ID})
+	archived := newThread(t, s, chat.Thread{ProjectID: project.ID, DocumentID: "hidden"})
+	archived.ArchivedAt = ArchiveTimestamp()
+	if _, err := s.UpdateChatThread(ctx, archived); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.FileChatCounts(ctx, project.ID)
+	if err != nil || len(got) != 1 || got["file"] != 2 {
+		t.Fatalf("counts = %+v, %v", got, err)
+	}
+}

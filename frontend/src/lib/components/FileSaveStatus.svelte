@@ -43,6 +43,11 @@
 {:else if failed}
   <button type="button" class="save-failed" title={problem} aria-label={label + ' · ' + problem}
     onclick={resolveSave}><CircleAlert size={13} strokeWidth={2} /><span class="save-text">{label}</span></button>
+{:else if fileId && !save.dirty && !save.saving}
+  {#if savedAt && age}
+    {@const stamp = new Date(savedAt).toLocaleString()}
+    <time datetime={savedAt} title={label + ' · ' + stamp} aria-label={label + ' · ' + stamp}>{age}</time>
+  {/if}
 {:else if !errorsOnly}
   <span class="save-status" class:pending={save.saving || save.dirty} class:saving={save.saving} title={label} role={fileId ? undefined : 'status'}>
     {#if save.saving}
@@ -53,8 +58,5 @@
       <Check size={13} strokeWidth={2.25} aria-hidden="true" />
     {/if}
     <span class="save-text">{label}</span>
-    {#if !save.dirty && !save.saving && savedAt && age}
-      <time datetime={savedAt} title={new Date(savedAt).toLocaleString()}>{age}</time>
-    {/if}
   </span>
 {/if}

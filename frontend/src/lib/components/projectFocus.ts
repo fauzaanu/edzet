@@ -58,8 +58,8 @@ export function savedAge(now: number, timestamp: string) {
   const start = Date.parse(timestamp)
   if (!Number.isFinite(start) || start > now) return ''
   const seconds = Math.floor((now - start) / 1000)
-  if (seconds < 60) return seconds ? seconds + 's ago' : 'now'
-  return elapsed(now, start) + ' ago'
+  if (seconds < 60) return seconds ? seconds + 's' : 'now'
+  return elapsed(now, start)
 }
 
 // Never synthesize a remote lookup from a page URL or expose signed URLs.

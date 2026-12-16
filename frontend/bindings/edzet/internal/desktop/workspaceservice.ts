@@ -32,6 +32,10 @@ export function DeleteMedia(path: string, force: boolean): $CancellablePromise<v
     return $Call.ByID(85627391, path, force);
 }
 
+export function FileChatCounts(projectID: string): $CancellablePromise<{ [_ in string]?: number } | null> {
+    return $Call.ByID(1018040498, projectID);
+}
+
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(1269022810, id);
 }

@@ -266,6 +266,10 @@ func (w *Workspace) ListRecentFolders(ctx context.Context) ([]string, error) {
 	return readVaultSetting[[]string](ctx, w.store, recentVaultsKey)
 }
 
+func (w *Workspace) FileChatCounts(ctx context.Context, projectID string) (map[string]int, error) {
+	return w.store.FileChatCounts(ctx, projectID)
+}
+
 func (w *Workspace) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {
 	return w.store.ProjectCounts(ctx, ids)
 }

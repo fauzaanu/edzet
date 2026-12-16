@@ -7,7 +7,7 @@
   import type { Document } from '../api/workspace'
   import Modal from './Modal.svelte'
 
-  let { file, checks, onclose }: { file: Document; checks: boolean; onclose: () => void } = $props()
+  let { file, checks, oncount, onclose }: { file: Document; checks: boolean; oncount: (file: Document, count: number) => void; onclose: () => void } = $props()
   let threads = $state.raw<Thread[]>([])
   let messages = $state.raw<Message[]>([])
   let thread = $state.raw<Thread>()
@@ -38,6 +38,7 @@
           findings = (report.warnings ?? []).map(item =>
             (item.line ? 'Line ' + item.line + ' · ' : '') + item.message)
         }
+        oncount(file, findings.length)
       } else if (next) {
         const page = await chat.ListMessages(next.id, cursor, 40)
         messages = [...messages, ...(page.items ?? [])]

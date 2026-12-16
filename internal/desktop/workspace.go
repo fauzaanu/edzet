@@ -135,6 +135,13 @@ func (s *WorkspaceService) ListRecentFolders(ctx context.Context) ([]string, err
 	return s.workspace.ListRecentFolders(ctx)
 }
 
+func (s *WorkspaceService) FileChatCounts(ctx context.Context, projectID string) (map[string]int, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.FileChatCounts(ctx, projectID)
+}
+
 // ProjectCounts loads all visible sidebar summaries in one call.
 func (s *WorkspaceService) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {
 	if err := s.check(ctx); err != nil {

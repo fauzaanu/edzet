@@ -28,6 +28,27 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 	return list(ctx, s.reader(), scanProject, "SELECT "+projectColumns+" FROM projects WHERE deleted_at IS NULL ORDER BY name, id")
 }
 
+// FileChatCounts applies the linked chat dialog's filters in one project-wide query.
+func (s *Store) FileChatCounts(ctx context.Context, projectID string) (map[string]int, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT document_id, COUNT(*) FROM chat_threads
+ WHERE project_id = ? AND document_id <> '' AND relation = 'chat' AND archived_at IS NULL
+ GROUP BY document_id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		counts[id] = n
+	}
+	return counts, rows.Err()
+}
+
 // ProjectCounts uses the same visibility rules as the file tree and chat history.
 // Count chats separately so a project with N files and M chats never produces N*M rows.
 func (s *Store) ProjectCounts(ctx context.Context, ids []string) (map[string]model.ProjectCounts, error) {

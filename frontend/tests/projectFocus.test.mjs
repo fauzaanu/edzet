@@ -56,7 +56,7 @@ test('flat project cards keep folder metadata and workspace order without duplic
 test('saved time uses the persisted timestamp, including seconds and unknown times', async () => {
   const { savedAge } = await import('../src/lib/components/projectFocus.ts')
   assert.deepEqual([0, 3000, 61000, day, -1000].map(ms => savedAge(now, new Date(now - ms).toISOString())),
-    ['now', '3s ago', '1m ago', '1d ago', ''])
+    ['now', '3s', '1m', '1d', ''])
   assert.equal(savedAge(now, ''), '')
 })
 
