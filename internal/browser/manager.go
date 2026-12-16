@@ -1049,21 +1049,29 @@ func (m *Manager) EnsureAIAccess() error {
 	return m.control.EnsureAIAccess()
 }
 
-func (m *Manager) AgentNavigate(ctx context.Context, tabID, rawURL string) (TabState, error) {
+// SelectAgentTab follows a page operation when it starts. Reuse normal tab
+// activation so a hidden viewport stays hidden and an operation completing
+// later cannot take the view back from the user or another tool.
+func (m *Manager) SelectAgentTab(ctx context.Context, tabID string) error {
 	if err := m.EnsureAIAccess(); err != nil {
-		return TabState{}, err
+		return err
 	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if tabID != "" && m.ActiveTabID() == tabID {
+		return nil
+	}
+	_, err := m.SetActiveTab(ctx, tabID)
+	return err
+}
+
+func (m *Manager) AgentNavigate(ctx context.Context, tabID, rawURL string) (TabState, error) {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return TabState{}, err
 	}
 	return m.Navigate(ctx, tabID, rawURL)
 }
 
 func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts SnapshotOptions) (SnapshotResult, error) {
-	if err := m.EnsureAIAccess(); err != nil {
-		return SnapshotResult{}, err
-	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return SnapshotResult{}, err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1097,11 +1105,11 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 	if strings.EqualFold(strings.TrimSpace(req.Action), "upload") {
 		return ActionResult{}, NewError(model.ErrUnauthorized, "file uploads must be performed directly by the user in the browser")
 	}
-	if _, err := m.GetTab(tabID); err != nil {
-		return ActionResult{}, err
-	}
 	if req.Epoch != 0 && req.Epoch != m.control.CurrentEpoch(tabID) {
 		return ActionResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
+	}
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
+		return ActionResult{}, err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
 		return ActionResult{}, err
@@ -1124,10 +1132,7 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 }
 
 func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitRequest) error {
-	if err := m.EnsureAIAccess(); err != nil {
-		return err
-	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1140,10 +1145,7 @@ func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitReques
 }
 
 func (m *Manager) AgentEvaluate(ctx context.Context, tabID string, req EvalRequest) (EvalResult, error) {
-	if err := m.EnsureAIAccess(); err != nil {
-		return EvalResult{}, err
-	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return EvalResult{}, err
 	}
 	if err := m.ensureBackendInitialized(ctx); err != nil {
@@ -1180,10 +1182,7 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 }
 
 func (m *Manager) AgentHandleDialog(ctx context.Context, tabID string, accept bool, promptText string) error {
-	if err := m.EnsureAIAccess(); err != nil {
-		return err
-	}
-	if _, err := m.GetTab(tabID); err != nil {
+	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
 	return m.HandleDialog(ctx, tabID, accept, promptText)

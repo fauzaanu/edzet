@@ -859,7 +859,7 @@ func TestBrowserMCPDownloadEndToEnd(t *testing.T) {
 }
 
 func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
-	loop, pm, _ := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
+	loop, pm, mgr := setupBrowserMCPTest(t, newMCPStubBrowserBackend())
 	ctx := ai.WithGrantOptions(t.Context(), ai.GrantOptions{SkillMode: ai.SkillModeManual, ProjectID: "project"})
 	session := func(readOnly bool) *sdk.ClientSession {
 		access, revoke := loop.Grant(ctx, readOnly, nil, nil)
@@ -883,7 +883,18 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.org"}`), &tab); err != nil || tab.ID == "" {
 		t.Fatalf("direct browser open: tab=%+v err=%v", tab, err)
 	}
+	var other browser.TabState
+	if err := json.Unmarshal(successful(t, writable, "browser_open", `{"url":"https://example.com","background":true}`), &other); err != nil || other.ID == "" || mgr.ActiveTabID() != tab.ID {
+		t.Fatalf("background open: tab=%+v err=%v", other, err)
+	}
+	successful(t, writable, "browser_evaluate", `{"tabId":"`+other.ID+`","expression":"document.title"}`)
+	if mgr.ActiveTabID() != other.ID {
+		t.Fatal("browser did not follow evaluation")
+	}
 	successful(t, readOnly, "browser_snapshot", `{"tabId":"`+tab.ID+`"}`)
+	if mgr.ActiveTabID() != tab.ID {
+		t.Fatal("browser did not follow snapshot")
+	}
 	for _, enabled := range []bool{false, true} {
 		if _, err := pm.SetEnabled(plugins.Browser, enabled); err != nil {
 			t.Fatal(err)

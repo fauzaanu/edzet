@@ -685,6 +685,7 @@ export class BrowserStore {
   }
 
   private applyTabs(tabs: readonly BrowserTab[], activeTabId: string | null): void {
+    const previousId = this.activeTabId
     const sanitizedTabs = tabs.map(tab => this.sanitizeIncomingTab(tab))
     this.tabs = sanitizedTabs
     const liveIds = new Set(sanitizedTabs.map(t => t.id))
@@ -721,6 +722,16 @@ export class BrowserStore {
       if (active && isRecordableTrailUrl(active.url)) {
         this.ignoredPreexistingTabs.delete(active.id)
         this.reconcileTrailWithTab(active)
+        // A native tab switch can reuse an already-loaded page without any
+        // navigation event. Select its exact node, even for duplicate URLs.
+        const nodeId = this.tabToNode.get(active.id)
+        if (active.id !== previousId && nodeId && nodeId !== this.activeTrailNode?.id) {
+          const doc = this.trailDocument
+          if (doc && findTrailNode(doc, nodeId)) {
+            this.applyTrailDocument(activateTrailNode(doc, nodeId), { scheduleSave: true })
+            void this.syncActiveAnnotations(active.id)
+          }
+        }
       }
       for (const tab of this.tabs) {
         if (tab.id === active?.id) continue

@@ -1093,7 +1093,7 @@ test('background & inactive tabs record Trail nodes (3-step repro, 18 parallel o
   assert.equal(fgNode.url, 'https://example.com')
   assert.equal(fgNode.active, true)
 
-  // Step 3: edzet_browser_navigate on inactive background tab 't-bg-1' -> child node under bgNode1, activeNode unchanged!
+  // Step 3: a page redirect on inactive background tab 't-bg-1' -> child node under bgNode1, activeNode unchanged!
   bridge.emitTabUpdate(
     makeTab('t-bg-1', {
       url: 'https://example.org',
@@ -1120,6 +1120,23 @@ test('background & inactive tabs record Trail nodes (3-step repro, 18 parallel o
   )
   assert.equal(store.activeFile?.nodes.length, 4, 'same-URL update on inactive tab deduplicates in place')
   assert.equal(store.activeFile?.nodes.find(n => n.id === bgChildNode.id)?.title, 'Example Org — Loaded')
+
+  // Native tool activation selects the exact live page even when URLs match.
+  bridge.calls.length = 0
+  function selectNative(id) {
+    bridge.emitTabs(store.tabs.map(tab => ({ ...tab, active: tab.id === id })), id)
+  }
+  selectNative('t-start')
+  assert.equal(store.activeTrailNode?.id, 'n1')
+  selectNative('t-bg-1')
+  assert.equal(store.activeTrailNode?.id, bgChildNode.id)
+  assert.equal(store.activeTab?.url, 'https://example.org/')
+  selectNative('t-fg-2')
+  assert.equal(store.activeTrailNode?.id, fgNode.id)
+  assert.equal(store.activeFile?.nodes.length, 4)
+  assert.equal(bridge.calls.some(c => c[0] === 'activateTab' || c[0] === 'navigate'), false)
+  await store.flushActiveFileSave()
+  assert.equal(bridge.files.get('doc-bg-1').meta.activeNode, fgNode.id)
 
   // Clicking the background tab's Trail node activates that live tab cleanly (no reload/navigate).
   bridge.calls.length = 0

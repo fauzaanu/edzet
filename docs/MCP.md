@@ -205,7 +205,7 @@ Targeting rules:
 
 ## Browser tools
 
-All 14 browser tools are listed directly in desktop Search Mode while the bundled `browser` plugin is enabled, subject to the run’s permissions. They remain discoverable under the `browser` category.
+All 14 browser tools are listed directly in desktop Search Mode while the bundled `browser` plugin is enabled, subject to the run’s permissions. They remain discoverable under the `browser` category. The browser follows the tab targeted by each page operation, including snapshots and evaluations. Set `background: true` on `edzet_browser_open` to leave the current page selected until a tool targets the new tab.
 
 - **Read-only (also allowed in read-only AI runs):** `edzet_browser_status`, `edzet_browser_list_annotations`, `edzet_browser_snapshot` (snapshots remain allowed even while a human holds control of the tab).
 - **Interactive / mutating (hidden in read-only AI runs; rejected with `human_control` while a human owns the tab or `ai_disabled` when AI browser access is turned off):** `edzet_browser_open`, `edzet_browser_navigate`, `edzet_browser_act`, `edzet_browser_wait_for`, `edzet_browser_evaluate`, `edzet_browser_resize`, `edzet_browser_set_appearance`, `edzet_browser_dialog`, `edzet_browser_close`, `edzet_browser_download`.

@@ -589,7 +589,7 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *t
 		t.Fatalf("AgentEvaluate failed: %v", err)
 	}
 
-	// 2. Background tab open, navigate, and tab events ALWAYS emit changed events without stealing activeTabID.
+	// 2. A background open stays inactive until an agent targets the tab.
 	evMu.Lock()
 	events = nil
 	evMu.Unlock()
@@ -625,6 +625,74 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *t
 	if !sawBgOpen || !sawBgUpdate {
 		t.Fatalf("expected tab_opened and tab_updated for background tab, open=%v update=%v", sawBgOpen, sawBgUpdate)
 	}
+}
+
+func TestAgentFollowsTargetTab(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	var activated []string
+	mgr, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: be, OnChanged: func(ev ChangedEvent) {
+		if ev.Operation == "tab_activated" {
+			activated = append(activated, ev.TabID)
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	open := func(bg bool) string {
+		tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://example.org", Background: bg, FromAgent: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tab.ID
+	}
+	a, b := open(false), open(true)
+	check := func(id string, visible bool, count int) {
+		t.Helper()
+		be.mu.Lock()
+		defer be.mu.Unlock()
+		if mgr.ActiveTabID() != id || be.visibleCalls[a] != (visible && id == a) || be.visibleCalls[b] != (visible && id == b) || len(activated) != count || (count > 0 && activated[count-1] != id) {
+			t.Fatalf("expected %s visible=%t, got active=%s, visibility=%v, events=%v", id, visible, mgr.ActiveTabID(), be.visibleCalls, activated)
+		}
+	}
+	check(a, true, 0)
+	if _, err := mgr.AgentAct(ctx, b, ActionRequest{Action: "click", Epoch: 99}); err == nil {
+		t.Fatal("stale action succeeded")
+	}
+	check(a, true, 0)
+	if _, err := mgr.AgentEvaluate(ctx, b, EvalRequest{Expression: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	check(b, true, 1)
+	if err := mgr.AgentWaitFor(ctx, b, WaitRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	check(b, true, 1)
+	if _, err := mgr.AgentSnapshot(ctx, a, SnapshotOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(a, true, 2)
+	if err := mgr.SetViewportVisible(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.AgentNavigate(ctx, b, "https://example.org/page"); err != nil {
+		t.Fatal(err)
+	}
+	check(b, false, 3)
+	if err := mgr.SetViewportVisible(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	check(b, true, 3)
+	if _, err := mgr.AgentAct(ctx, a, ActionRequest{Action: "click"}); err != nil {
+		t.Fatal(err)
+	}
+	check(a, true, 4)
+	mgr.control.SetAIAccessChecker(func() bool { return false })
+	if _, err := mgr.AgentEvaluate(ctx, b, EvalRequest{}); err == nil {
+		t.Fatal("disabled access succeeded")
+	}
+	check(a, true, 4)
 }
 
 type blockingOpenBackend struct {

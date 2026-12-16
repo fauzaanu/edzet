@@ -388,7 +388,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.TabState{}, err
 		}
-		if err := mgr.EnsureAIAccess(); err != nil {
+		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
 			return browser.TabState{}, err
 		}
 		if err := mgr.SetViewport(ctx, tabID, browser.ViewportSetting{
@@ -408,7 +408,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		if err != nil {
 			return browser.TabState{}, err
 		}
-		if err := mgr.EnsureAIAccess(); err != nil {
+		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
 			return browser.TabState{}, err
 		}
 		if err := mgr.SetAppearance(ctx, tabID, browser.Appearance(strings.ToLower(strings.TrimSpace(in.Appearance)))); err != nil {
