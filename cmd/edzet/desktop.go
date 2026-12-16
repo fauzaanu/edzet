@@ -308,9 +308,7 @@ func runDesktop() error {
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
 		AppDataDir: dir,
 		Backend:    cefBackend,
-		CDP: browser.NewCDPBridge(func(tabID string) (string, error) {
-			return cefBackend.DevToolsEndpoint(context.Background(), tabID)
-		}),
+		CDP:        cefBackend.CDPProvider(),
 		ParentWindowHandleProvider: func() uintptr {
 			if window == nil {
 				return 0

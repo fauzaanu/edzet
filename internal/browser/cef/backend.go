@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"edzet/internal/browser"
+	"edzet/internal/browser/cdp"
 	"edzet/internal/model"
 )
 
@@ -254,8 +255,13 @@ func (b *Backend) SetDevToolsEndpoint(tabID, endpoint string) error {
 	return nil
 }
 
-// Init dynamically loads the on-demand CEF runtime library. If the runtime
-// archive has not been installed yet, it returns browser.ErrEngineNotInstalled.
+// A system browser engine supplies its own in-process DevTools channel.
+// It requires neither an installed CEF archive nor a remote debugging port.
+type systemWebView interface {
+	dialCDP(ctx context.Context, tabID string) (cdp.Transport, error)
+}
+
+// Init loads the installed runtime or the platform's system webview.
 func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -268,15 +274,19 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 	}
 	b.mu.Unlock()
 
-	if cfg.FrameworkPath == "" {
-		err := browser.NewError(browser.ErrEngineNotInstalled, "Edzet Browser runtime is not installed")
-		b.recordLoadError(err)
-		return err
-	}
-	if _, statErr := os.Stat(cfg.FrameworkPath); statErr != nil {
-		err := browser.NewError(browser.ErrEngineNotInstalled, "Edzet Browser runtime is not installed")
-		b.recordLoadError(err)
-		return err
+	_, system := b.loader.(systemWebView)
+	if system {
+		if b.goos != "windows" || cfg.FrameworkPath != "WebView2" {
+			err := browser.NewError(browser.ErrEngineNotInstalled, "Edzet Browser requires the Windows WebView2 runtime")
+			b.recordLoadError(err)
+			return err
+		}
+	} else {
+		if _, statErr := os.Stat(cfg.FrameworkPath); statErr != nil {
+			err := browser.NewError(browser.ErrEngineNotInstalled, "Edzet Browser runtime is not installed")
+			b.recordLoadError(err)
+			return err
+		}
 	}
 
 	if !b.skipAppProtocolHook {
@@ -304,11 +314,13 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 		remoteDebugPort int
 	)
 	if bridge, ok := b.loader.(LiveBridge); ok {
-		port, portErr := pickLoopbackPort()
-		if portErr != nil {
-			_ = b.loader.UnloadRuntime(handle)
-			b.recordLoadError(portErr)
-			return portErr
+		if !system {
+			remoteDebugPort, err = pickLoopbackPort()
+			if err != nil {
+				_ = b.loader.UnloadRuntime(handle)
+				b.recordLoadError(err)
+				return err
+			}
 		}
 		rootCache := strings.TrimSpace(cfg.ProfilesRoot)
 		if rootCache != "" {
@@ -333,7 +345,7 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 			HelperPath:      cfg.HelperPath,
 			RootCachePath:   rootCache,
 			UserAgent:       userAgent,
-			RemoteDebugPort: port,
+			RemoteDebugPort: remoteDebugPort,
 		}
 		if initErr := bridge.InitCEF(handle, initCfg, b.buildLiveCallbacks()); initErr != nil {
 			_ = b.loader.UnloadRuntime(handle)
@@ -341,7 +353,6 @@ func (b *Backend) Init(ctx context.Context, cfg browser.BackendConfig) error {
 			return initErr
 		}
 		liveBridge = bridge
-		remoteDebugPort = port
 	} else if handle == nil || !handle.Initialized {
 		if handle != nil {
 			_ = b.loader.UnloadRuntime(handle)
@@ -966,6 +977,18 @@ func (b *Backend) FindInPage(_ context.Context, tabID, query string, forward, ma
 	return browser.FindResult{Final: true}, nil
 }
 
+// CDPProvider selects a transport once for this backend. System webviews
+// use the opaque tab ID as their endpoint, never a network address.
+func (b *Backend) CDPProvider() browser.CDPProvider {
+	resolve := func(tabID string) (string, error) {
+		return b.DevToolsEndpoint(context.Background(), tabID)
+	}
+	if system, ok := b.loader.(systemWebView); ok {
+		return browser.NewCDPBridgeWithTransport(resolve, system.dialCDP)
+	}
+	return browser.NewCDPBridge(resolve)
+}
+
 func (b *Backend) DevToolsEndpoint(ctx context.Context, tabID string) (string, error) {
 	if err := b.requireLoaded(); err != nil {
 		return "", err
@@ -975,6 +998,10 @@ func (b *Backend) DevToolsEndpoint(ctx context.Context, tabID string) (string, e
 	if !ok {
 		b.mu.RUnlock()
 		return "", browser.NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
+	}
+	if _, system := b.loader.(systemWebView); system {
+		b.mu.RUnlock()
+		return tabID, nil
 	}
 	endpoint := tab.devToolsEndpoint
 	port := b.remoteDebugPort

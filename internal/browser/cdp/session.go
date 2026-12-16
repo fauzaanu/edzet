@@ -546,23 +546,44 @@ func (s *PageSession) ownsSession(sessionID string) bool {
 	return ok
 }
 
+// Native event receivers must subscribe explicitly, unlike WebSockets.
+// Keep their subscriptions and the session's handlers in one place.
+var pageEvents = []struct {
+	name   string
+	handle func(*PageSession, string, json.RawMessage)
+}{
+	{"Target.attachedToTarget", (*PageSession).handleTargetAttached},
+	{"Target.detachedFromTarget", (*PageSession).handleTargetDetached},
+	{"Page.frameNavigated", (*PageSession).handleFrameNavigated},
+	{"Page.navigatedWithinDocument", (*PageSession).handleNavigatedWithinDocument},
+	{"Page.frameDetached", (*PageSession).handleFrameDetached},
+	{"Runtime.consoleAPICalled", (*PageSession).handleConsoleAPICalled},
+	{"Log.entryAdded", (*PageSession).handleLogEntryAdded},
+	{"Network.requestWillBeSent", (*PageSession).handleRequestWillBeSent},
+	{"Network.loadingFailed", (*PageSession).handleLoadingFailed},
+	{"Network.responseReceived", (*PageSession).handleResponseReceived},
+	{"Page.javascriptDialogOpening", (*PageSession).handleDialogOpening},
+	{"Page.javascriptDialogClosed", (*PageSession).handleDialogClosed},
+	{"Fetch.authRequired", (*PageSession).handleAuthRequired},
+	{"Network.authRequired", (*PageSession).handleAuthRequired},
+	{"Runtime.bindingCalled", (*PageSession).handleBindingCalled},
+}
+
+// PageEventNames includes the two temporary waiters used by Navigate.
+func PageEventNames() []string {
+	names := []string{"Page.loadEventFired", "Page.domContentLoadedEventFired"}
+	for _, ev := range pageEvents {
+		names = append(names, ev.name)
+	}
+	return names
+}
+
 func (s *PageSession) subscribeEvents() {
-	subs := []func(){
-		s.client.OnEvent("Target.attachedToTarget", s.handleTargetAttached),
-		s.client.OnEvent("Target.detachedFromTarget", s.handleTargetDetached),
-		s.client.OnEvent("Page.frameNavigated", s.handleFrameNavigated),
-		s.client.OnEvent("Page.navigatedWithinDocument", s.handleNavigatedWithinDocument),
-		s.client.OnEvent("Page.frameDetached", s.handleFrameDetached),
-		s.client.OnEvent("Runtime.consoleAPICalled", s.handleConsoleAPICalled),
-		s.client.OnEvent("Log.entryAdded", s.handleLogEntryAdded),
-		s.client.OnEvent("Network.requestWillBeSent", s.handleRequestWillBeSent),
-		s.client.OnEvent("Network.loadingFailed", s.handleLoadingFailed),
-		s.client.OnEvent("Network.responseReceived", s.handleResponseReceived),
-		s.client.OnEvent("Page.javascriptDialogOpening", s.handleDialogOpening),
-		s.client.OnEvent("Page.javascriptDialogClosed", s.handleDialogClosed),
-		s.client.OnEvent("Fetch.authRequired", s.handleAuthRequired),
-		s.client.OnEvent("Network.authRequired", s.handleAuthRequired),
-		s.client.OnEvent("Runtime.bindingCalled", s.handleBindingCalled),
+	subs := make([]func(), 0, len(pageEvents))
+	for _, ev := range pageEvents {
+		subs = append(subs, s.client.OnEvent(ev.name, func(id string, params json.RawMessage) {
+			ev.handle(s, id, params)
+		}))
 	}
 	s.mu.Lock()
 	s.unsubs = append(s.unsubs, subs...)
