@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>An open-source desktop studio for Dhivehi and English.</strong><br>
-  Write documents, build slides and work with spreadsheets offline or with AI.
+  Write documents, build slides and analyze spreadsheets in one workspace.
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ From one project chat, ask Edzet to compare sources in the browser, put the figu
 
 [Download Edzet](https://edzet.com/#download) for macOS 15+ (Apple Silicon), Windows 10 or 11 (WebView2) or Linux (GTK 3 and WebKit2GTK 4.1). Windows and Linux builds support x64 and ARM64. **Keep backups of important files.**
 
-**Work offline.** Open a folder or use `~/Documents/Edzet`. Documents are Markdown files with the `.edzet` extension. You can edit without an AI account and export to PDF, DOCX or HTML.
+**Start a project.** Open a folder or use `~/Documents/Edzet`. Edzet saves documents as Markdown files with the `.edzet` extension. Export to PDF, DOCX or HTML.
 
 **Connect AI.** Install and sign in to Codex, Claude Code or Antigravity, or add an API key to the bundled OpenRouter plugin. Your [provider](https://edzet.com/#providers) may receive prompts and project content and charge for usage. Edzet collects no telemetry. Connected tools have their own settings.
 
