@@ -5,26 +5,28 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Edzet — The open, generative studio for Dhivehi</title>
-  <meta name="description" content="Edzet is an AI-first document studio for creating documents, presentations and spreadsheets in Dhivehi and other languages.">
+  <meta name="description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://edzet.com/">
   <meta property="og:title" content="Edzet — The open, generative studio for Dhivehi">
-  <meta property="og:description" content="Edzet is an AI-first document studio for creating documents, presentations and spreadsheets in Dhivehi and other languages.">
+  <meta property="og:description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
   <meta property="og:image" content="https://edzet.com/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Edzet: The open, generative studio for Dhivehi.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Edzet — The open, generative studio for Dhivehi">
-  <meta name="twitter:description" content="Edzet is an AI-first document studio for creating documents, presentations and spreadsheets in Dhivehi and other languages.">
+  <meta name="twitter:description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
   <meta name="twitter:image" content="https://edzet.com/og.png">
   <link rel="icon" type="image/png" href="/img/edzet-icon.png">
   <link rel="apple-touch-icon" href="/img/edzet-icon.png">
   <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/instrument-serif-latin-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <script src="/landing.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <div class="tide" aria-hidden="true">
     <svg viewBox="0 0 1440 600" preserveAspectRatio="none"></svg>
   </div>
@@ -52,7 +54,7 @@
       </nav>
     </div>
   </header>
-  <main>
+  <main id="main">
     <div class="wrap hero">
       <div class="hero-head">
         <h1>The open, <em>generative</em> studio for Dhivehi.</h1>
@@ -70,260 +72,198 @@
         <figcaption>Study Decisions ↓</figcaption>
       </figure>
       <p class="demo-note demo-note-center">Content shown in these screenshots is fictional and used only for demonstrative purposes.</p>
-
-      <section id="workspace" aria-labelledby="workspace-title">
-        <h2 id="workspace-title">What can you do with <em>Edzet?</em></h2>
-        <div class="workspace-controls" hidden>
-          <button type="button" aria-label="Previous use case" class="workspace-prev">
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>
-          </button>
-          <div class="workspace-shell">
-            <div class="workspace-rail" role="group" aria-label="Choose a use case"></div>
-          </div>
-          <button type="button" aria-label="Next use case" class="workspace-next">
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
-          </button>
-          <div class="workspace-progress" aria-hidden="true"><span></span></div>
-        </div>
-
-        <figure class="workspace-story">
-          <a class="workspace-stage" href="/img/story-01.webp">
-            <img class="story-img" src="/img/story-01.webp" width="1440" height="900" loading="eager"
-                 alt="A Dhivehi solar microgrid report beside three research tasks in Edzet Chat.">
-          </a>
-          <figcaption aria-atomic="true">
-            <div class="story-meta">
-              <span class="story-category">Research · Bilingual</span>
-              <span class="story-count">01 / 25</span>
-            </div>
-            <h3>Deep Research</h3>
-            <p>Edzet combines three agents’ research on solar microgrid costs into a Dhivehi report with numbered citations.</p>
-          </figcaption>
-        </figure>
-        <p class="demo-note">Content shown in these screenshots is fictional and used only for demonstrative purposes.</p>
-
-        <!-- Each full-size link becomes a pill when the carousel is available. -->
-        <ol class="workspace-list">
-          <li><a href="/img/story-01.webp">Deep Research</a></li>
-          <li><a href="/img/story-18.webp" data-category="Literature · Dhivehi"
-                 data-alt="A sunset dhoni illustration and right-to-left Thaana text on the opening slide."
-                 data-caption="From one prompt, Edzet illustrates ދޮންހިޔަލަ އާއި އަލިފުޅު and lays out the slides right to left."><bdi lang="dv" dir="rtl">ދޮންހިޔަލަ</bdi> Slides</a></li>
-          <li><a href="/img/story-12.webp" data-category="Business · English"
-                 data-alt="The TaxInvoices sheet flags a missing TIN in row 8 beside the output tax summary."
-                 data-caption="Edzet splits sales into TaxInvoices and OtherTransactions, calculates 8% GST and flags a missing TIN.">MIRA 205 GST</a></li>
-          <li><a href="/img/story-17.webp" data-category="Poetry · Dhivehi"
-                 data-alt="Green and red marks show suggested word changes in a Dhivehi stanza."
-                 data-caption="Inline AI suggests changes to the rhythm of a Dhivehi poem, one word at a time.">Raivaru &amp; Lhen</a></li>
-          <li><a href="/img/story-02.webp" data-category="Explainers · Bilingual"
-                 data-alt="A side-by-side comparison and worked example in a Dhivehi banking guide."
-                 data-caption="Edzet turns bank terms into a visual guide comparing Murabaha and conventional loans in plain Dhivehi.">Plain Explainers</a></li>
-          <li><a href="/img/story-22.webp" data-category="Students · English"
-                 data-alt="Three research tasks alongside an essay about climate resilience and the blue economy."
-                 data-caption="Three agents research climate finance in parallel and combine their findings in a cited university essay.">Student Research</a></li>
-          <li><a href="/img/story-07.webp" data-category="Public Office · Dhivehi"
-                 data-alt="An emerald highlight marks the paragraph being edited in a formal council letter."
-                 data-caption="Edzet drafts a council letter in the އެންމެ މާތް register and highlights each passage as it edits.">Official Letters</a></li>
-          <li><a href="/img/story-19.webp" data-category="Heritage · Dhivehi"
-                 data-alt="An illustrated sailing vessel above a historical timeline in the Dhivehi publication."
-                 data-caption="Edzet uses HTML Design to tell the story of ބޮޑުތަކުރުފާނު with an illustrated ship and a timeline."><bdi lang="dv" dir="rtl">ކަޅުއޮއްފުންމި</bdi></a></li>
-          <li><a href="/img/story-03.webp" data-category="Explainers · English"
-                 data-alt="A network diagram connects a device in Malé to a DNS resolver and an edge server."
-                 data-caption="Edzet draws an SVG diagram to show how subsea cables, DNS and CDNs affect internet speed in the Maldives.">SVG Explainers</a></li>
-          <li><a href="/img/story-08.webp" data-category="Public Office · Dhivehi"
-                 data-alt="Dhivehi meeting minutes with an attendance table and recorded votes."
-                 data-caption="Edzet turns rough notes into a formal ޔައުމިއްޔާ with attendance, votes and assigned follow-up tasks.">Meeting Minutes</a></li>
-          <li><a href="/img/story-14.webp" data-category="Business · English"
-                 data-alt="A supplier directory with contact details, verification status and parallel searches in Chat."
-                 data-caption="Agents check supplier listings across Malé, Hulhumalé and Addu and record verified contacts in a spreadsheet.">Supplier Search</a></li>
-          <li><a href="/img/story-16.webp" data-category="Corporate · Bilingual"
-                 data-alt="Word-level edits in a mobile banking notice above its English version."
-                 data-caption="Inline AI replaces literal English phrasing in a Dhivehi banking notice with wording customers would use.">Tone &amp; Calques</a></li>
-          <li><a href="/img/story-15.webp" data-category="Business · English"
-                 data-alt="A ferry booking pitch with a revenue chart, speaker notes and a linked financial model."
-                 data-caption="Edzet builds a ten-slide investor deck with custom artwork, speaker notes and a matching revenue model.">Pitch Decks</a></li>
-          <li><a href="/img/story-20.webp" data-category="Media · Dhivehi"
-                 data-alt="Dhivehi Review cards next to a long-form feature article."
-                 data-caption="Dhivehi Review flags awkward phrases in a feature story so an editor can weigh each suggestion in context.">Journalism Review</a></li>
-          <li><a href="/img/story-04.webp" data-category="Research · English"
-                 data-alt="Espresso machine suppliers ranked by price, warranty and a weighted score."
-                 data-caption="Agents research espresso machine distributors and build a spreadsheet that ranks offers with weighted formulas.">Vendor Matrix</a></li>
-          <li><a href="/img/story-09.webp" data-category="Public Office · Bilingual"
-                 data-alt="A print layout for a harbour closure notice with a companion English file."
-                 data-caption="Edzet lays out a Dhivehi އިޢުލާން for print and writes an English version for visiting captains.">Public Circulars</a></li>
-          <li><a href="/img/story-23.webp" data-category="Students · Bilingual"
-                 data-alt="Demand curves and bilingual definitions in a microeconomics study guide."
-                 data-caption="Edzet turns lecture notes into diagrams, Dhivehi explanations and a flashcard sheet that tracks scores.">Exam Revision</a></li>
-          <li><a href="/img/story-10.webp" data-category="Public Office · English"
-                 data-alt="A laptop procurement sheet ranks four quotes and highlights the recommended bid."
-                 data-caption="Edzet scores four PDF quotes on price (60%) and technical merit (40%), then drafts a committee memo.">Bid Evaluation</a></li>
-          <li><a href="/img/story-13.webp" data-category="Tourism · English"
-                 data-alt="An illustrated island welcome guide beside the guesthouse pricing workbook in Files."
-                 data-caption="Edzet pairs a printable welcome guide with a room rate calculator that includes 17% TGST in USD and MVR.">Guesthouse Ops</a></li>
-          <li><a href="/img/story-05.webp" data-category="Research · Bilingual"
-                 data-alt="A Dhivehi policy brief with a table of claims to verify against online sources."
-                 data-caption="Edzet checks claims from a 25-page policy PDF against web sources and flags open questions in Dhivehi.">PDF Fact-Check</a></li>
-          <li><a href="/img/story-11.webp" data-category="Office Ops · English"
-                 data-alt="A colour-coded monthly rota with weekly totals and a handover procedure in Files."
-                 data-caption="Edzet rotates shifts, adds formulas to flag weeks over 48 hours and writes a handover procedure.">Shift Rosters</a></li>
-          <li><a href="/img/story-21.webp" data-category="Public Speaking · Dhivehi"
-                 data-alt="A formal Dhivehi speech with timestamps and an emerald highlight on the current passage."
-                 data-caption="Edzet marks pauses in a ceremonial ޚިޠާބު and prepares backdrop slides for the stage.">Keynote Speech</a></li>
-          <li><a href="/img/story-06.webp" data-category="Research · Bilingual"
-                 data-alt="A Dhivehi family briefing with university costs converted to rufiyaa."
-                 data-caption="Agents compare overseas degrees in MVR and write a Dhivehi summary for the student’s parents.">Study Decisions</a></li>
-          <li><a href="/img/story-24.webp" data-category="Teaching · Bilingual"
-                 data-alt="A bilingual coral reef workshop guide with a timed agenda and an illustrated reef."
-                 data-caption="Edzet turns a coral reef workshop outline into a bilingual facilitator’s guide and eight slides.">Workshop Kits</a></li>
-          <li><a href="/img/story-25.webp" data-category="Archives · Bilingual"
-                 data-alt="A scanned 1994 island bulletin, its editable transcript and the Best Dhivehi model selection."
-                 data-caption="Edzet’s “Best Dhivehi” model transcribes a scanned island bulletin and adds an English summary.">Thaana OCR</a></li>
-        </ol>
-      </section>
-
-      <section id="mcp" aria-labelledby="mcp-heading">
-        <h2 id="mcp-heading">Two ways to use <em>MCP</em></h2>
-        <div>
-          <h3>Chat inside Edzet</h3>
-          <p>Open <strong>Chat</strong> and choose Codex, Claude Code or Antigravity. Edzet runs the CLI you’ve signed in to and shows its work alongside your document.</p>
-          <p>Edzet automatically gives the CLI access to tools for that run over a local HTTP connection (loopback MCP). No manual MCP setup is needed.</p>
-          <a href="#providers">Explore AI providers ↓</a>
-        </div>
-        <div>
-          <h3>Chat in your AI client</h3>
-          <p>Stay in your existing conversation and ask your client to create, edit or export Edzet files. The client starts Edzet’s MCP server over standard input and output (stdio).</p>
-          <p>In Edzet, open <strong>MCP</strong>, choose <strong>Check connection</strong>, then select your client and paste the <strong>Setup prompt</strong> into its chat.</p>
-          <a href="https://github.com/fauzaanu/edzet/blob/main/docs/MCP.md">Set up your client ↗</a>
-        </div>
-      </section>
-
-      <div class="hero-flow" role="group" aria-label="AI providers that run inside Edzet">
-        <div class="medals">
-          <a class="medal" href="#providers" title="Claude Code" aria-label="Claude Code"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-claude"/></svg><span>Claude</span></a>
-          <a class="medal" href="#providers" title="Codex" aria-label="Codex"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-codex"/></svg><span>Codex</span></a>
-          <a class="medal" href="#providers" title="Antigravity" aria-label="Antigravity"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-antigravity"/></svg><span>Antigravity</span></a>
-          <a class="medal" href="#providers" title="OpenRouter" aria-label="OpenRouter"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-openrouter"/></svg><span>OpenRouter</span></a>
-        </div>
-        <svg class="wires" viewBox="0 0 640 76" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-          <defs>
-            <linearGradient id="wire-light" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="76">
-              <stop offset="0" stop-color="#087450"/>
-              <stop offset="0.55" stop-color="#18d680"/>
-              <stop offset="1" stop-color="#7bf046"/>
-            </linearGradient>
-          </defs>
-          <g class="wire-base">
-            <path d="M80 0C80 46 320 28 320 76"/>
-            <path d="M240 0C240 40 320 34 320 76"/>
-            <path d="M400 0C400 40 320 34 320 76"/>
-            <path d="M560 0C560 46 320 28 320 76"/>
-          </g>
-          <g class="wire-pulse">
-            <path pathLength="100" d="M80 0C80 46 320 28 320 76"/>
-            <path pathLength="100" d="M240 0C240 40 320 34 320 76"/>
-            <path pathLength="100" d="M400 0C400 40 320 34 320 76"/>
-            <path pathLength="100" d="M560 0C560 46 320 28 320 76"/>
-          </g>
-        </svg>
-      </div>
     </div>
 
-    <section id="providers" aria-labelledby="providers-title">
+    <section class="wrap workflow" aria-label="Working in Edzet">
+      <div id="browser">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
+        <h2>Browse the sources</h2>
+        <p>Ask your agent to compare sources in separate Edzet Browser tabs. Follow the active tab, pin notes and revisit earlier pages in the trail.</p>
+        <details>
+          <summary>Try a reef research prompt</summary>
+          <div class="prompt">
+            <p lang="dv" dir="rtl">ފަރުތައް ރައްކާތެރިކުރަން އަހަރެމެންނަށް ކުރެވޭނެ ތިން ކަމެއް ބްރައުޒަރުން ހޯދާދީ. އެ ކަންތައްތައް ދިވެހިން ލިޔެ، މައުލޫމާތު ހޯދި ސަފްހާގެ ލިންކު ހިމަނާދީ.</p>
+            <button hidden type="button" class="copy" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></svg>
+              <span>Copy prompt</span>
+            </button>
+          </div>
+        </details>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V5q0-2 2-2h14q2 0 2 2v11q0 2-2 2H8l-5 4zM8 8h8m-8 5h5"/></svg>
+        <h2>Keep one project chat</h2>
+        <p>Move between research, drafts and slides without starting over. Watch the workspace follow the file your agent is reading or editing.</p>
+      </div>
+      <div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7l-5-5v5h5M9 12h6m-6 5h4"/></svg>
+        <h2>Edit and export</h2>
+        <p>Mix right-to-left Thaana and English on the same page. Review edits, restore earlier versions and export your finished work.</p>
+      </div>
+    </section>
+
+    <section id="workspace" class="wrap" aria-labelledby="workspace-title">
+      <div class="story-head">
+        <h2 id="workspace-title">Edzet in practice</h2>
+        <nav aria-label="Jump to an example">
+          <a href="#students">Students ↓</a>
+          <a href="#teachers">Teachers ↓</a>
+          <a href="#business">Business owners ↓</a>
+          <a href="#researchers">Researchers ↓</a>
+        </nav>
+      </div>
+      <p class="note">These walkthroughs use sample files. Copy a prompt to try it with your own AI provider.</p>
+
+      <article id="students" class="story" aria-labelledby="students-title">
+        <div class="story-copy">
+          <h3 id="students-title">For students</h3>
+          <p class="topic" lang="dv" dir="rtl">ވާރޭ ވެހެނީ ކިހިނެއް؟</p>
+          <p>Trace a drop of water from the sea to a cloud and back. Use the outline to write your own explanation.</p>
+          <div class="prompt">
+            <p lang="dv" dir="rtl">ފެނުގެ ދައުރު ކުރިއަށްދާ ގޮތް ތިން ފިޔަވަހުން ވިސްނައިދީ. އަހަރެންގެ ރަށުގެ މޫދުން މިސާލެއް ނަގާދީ.</p>
+            <button hidden type="button" class="copy" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></svg>
+              <span>Copy prompt</span>
+            </button>
+          </div>
+        </div>
+        <figure class="demo">
+          <a class="watch" href="/demos/students.mp4" aria-label="Play example — Where does rain come from?">
+            <span class="crop"><img src="/demos/students.webp" loading="lazy" width="1152" height="720" alt="Where does rain come from?"></span>
+            <span class="play"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2 Q3 1 4 1.5 L14 7.2 Q15 8 14 8.8 L4 14.5 Q3 15 3 14Z"/></svg>Play example</span>
+          </a>
+          <figcaption><span lang="dv" dir="rtl">އަވީގެ ހޫނުކަމުން މޫދުގެ ފެން ބާފަށް ވެއެވެ. މި ބާފަ ފިނިވުމުން ކުދިކުދި ފެންތިކި އުފެދެއެވެ.</span>Study outline · <a href="https://groundwater.org/hydrologic-cycle/">Groundwater Foundation ↗</a></figcaption>
+        </figure>
+      </article>
+
+      <article id="teachers" class="story" aria-labelledby="teachers-title">
+        <div class="story-copy">
+          <h3 id="teachers-title">For teachers</h3>
+          <p class="topic" lang="dv" dir="rtl">ގަހުގެ ބައިތައް</p>
+          <p>Use one set of notes to make a worksheet and three slides for a class discussion.</p>
+          <div class="prompt">
+            <p lang="dv" dir="rtl">ގަހުގެ މޫއާއި ކަނޑާއި ފަތުގެ މަސައްކަތް ކިޔައިދޭނެ ތިން ސްލައިޑެއް ހަދާދީ. ދަރިވަރުންނަށް ޖަވާބު ލިޔެވޭނޭހެން ޖާގަ ހުރި ވޯކްޝީޓެއްވެސް ހަދާދީ.</p>
+            <button hidden type="button" class="copy" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></svg>
+              <span>Copy prompt</span>
+            </button>
+          </div>
+        </div>
+        <figure class="demo">
+          <a class="watch" href="/demos/teachers.mp4" aria-label="Play example — What does each part of a plant do?">
+            <span class="crop"><img src="/demos/teachers.webp" loading="lazy" width="1152" height="720" alt="What does each part of a plant do?"></span>
+            <span class="play"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2 Q3 1 4 1.5 L14 7.2 Q15 8 14 8.8 L4 14.5 Q3 15 3 14Z"/></svg>Play example</span>
+          </a>
+          <figcaption><span lang="dv" dir="rtl">ގަހަށް ބިމުން ފެން ލިބެނީ ގަހުގެ ކޮން ބައެއްގެ ޒަރީއާއިންނެވެ؟</span>Printable worksheet and three slides</figcaption>
+        </figure>
+      </article>
+
+      <article id="business" class="story" aria-labelledby="business-title">
+        <div class="story-copy">
+          <h3 id="business-title">For business owners</h3>
+          <p class="topic" lang="dv" dir="rtl">ދަޢުވަތު ކާޑު ޗާޕުކުރުން</p>
+          <p>Set a price per invitation and a fixed design fee. Check the total in a spreadsheet before sending the quote.</p>
+          <div class="prompt">
+            <p lang="dv" dir="rtl">ކާޑަކަށް 8 ރުފިޔާގެ ރޭޓުން 50 ކާޑު ޗާޕުކުރަން ކޯޓޭޝަނެއް ހަދާދީ. ޑިޒައިން ފީއަށް 250 ރުފިޔާ އިތުރުކޮށް ޖުމްލަ އަގު ޝީޓެއްގައި ހިސާބުކޮށްދީ.</p>
+            <button hidden type="button" class="copy" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></svg>
+              <span>Copy prompt</span>
+            </button>
+          </div>
+        </div>
+        <figure class="demo">
+          <a class="watch" href="/demos/business.mp4" aria-label="Play example — How much for 50 invitations?">
+            <span class="crop"><img src="/demos/business.webp" loading="lazy" width="1152" height="720" alt="How much for 50 invitations?"></span>
+            <span class="play"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2 Q3 1 4 1.5 L14 7.2 Q15 8 14 8.8 L4 14.5 Q3 15 3 14Z"/></svg>Play example</span>
+          </a>
+          <figcaption><span lang="dv" dir="rtl">ޗާޕުގެ އަގު 400 ރުފިޔާ. ޑިޒައިން ފީ 250 ރުފިޔާ. ޖުމްލަ 650 ރުފިޔާ.</span>Quotation and costing sheet</figcaption>
+        </figure>
+      </article>
+
+      <article id="researchers" class="story" aria-labelledby="researchers-title">
+        <div class="story-copy">
+          <h3 id="researchers-title">For researchers</h3>
+          <p class="topic" lang="dv" dir="rtl">ވާރޭފެނާއި ބިމުފެން</p>
+          <p>Compare two sources and keep the original link next to each finding.</p>
+          <div class="prompt">
+            <p lang="dv" dir="rtl">ވާރޭފެން ބިމުތެރެއަށް ވަދެ ބިމުފެނާއި އެއްވާގޮތް ދެ މަސްދަރަކުން ހޯދާދީ. ދެ މަސްދަރުން ލިބުނު މައުލޫމާތު ތާވަލެއްގައި އަޅާކިޔާފައި ލިންކުތައް ހިމަނާދީ.</p>
+            <button hidden type="button" class="copy" aria-live="polite">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></svg>
+              <span>Copy prompt</span>
+            </button>
+          </div>
+        </div>
+        <figure class="demo">
+          <a class="watch" href="/demos/researchers.mp4" aria-label="Play example — How does rain reach groundwater?">
+            <span class="crop"><img src="/demos/researchers.webp" loading="lazy" width="1152" height="720" alt="How does rain reach groundwater?"></span>
+            <span class="play"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2 Q3 1 4 1.5 L14 7.2 Q15 8 14 8.8 L4 14.5 Q3 15 3 14Z"/></svg>Play example</span>
+          </a>
+          <figcaption><span lang="dv" dir="rtl">ވެހޭ ވާރޭގެ ބައެއް ފެން ބިމުތެރެއަށް ފޭބި، ބިމުފެނާއި އެއްވެއެވެ.</span>Source comparison · <a href="https://groundwater.org/what-is-groundwater/">Groundwater Foundation ↗</a> · <a href="https://www.epa.gov/soakuptherain/soak-rain-whats-problem">EPA ↗</a></figcaption>
+        </figure>
+      </article>
+    </section>
+
+    <section id="features" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 id="providers-title">Bring your own subscription.</h2>
-        <p class="section-intro">Edzet never resells tokens or adds a per-seat AI bill. Plug in the coding CLI you already pay for, or any OpenRouter model.</p>
+        <h2 id="features-title">Inside the workspace</h2>
+        <div class="tools">
+          <article>
+            <h3>Scheduled tasks</h3>
+            <p>Ask the agent to check a source later or follow up on unfinished work. The task keeps the project conversation and original file together.</p>
+          </article>
+          <article>
+            <h3>Voice and reading</h3>
+            <p>Dictate into a document or a chat. Use Read aloud to listen to a draft while you edit. Language support depends on your voice provider.</p>
+          </article>
+          <article>
+            <h3>Local files</h3>
+            <p>Keep projects on your computer and write offline. Choose when to use an online AI provider and which material to share with it.</p>
+          </article>
+          <article id="plugins">
+            <h3>Plugins</h3>
+            <p>Extend the editor with page design, voice tools and AI providers. Review permissions before enabling each plugin.</p>
+            <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGINS.md">Plugin guide ↗</a>
+            <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGIN_SECURITY.md">Permissions ↗</a>
+          </article>
+          <article id="mcp">
+            <h3>Connect via MCP</h3>
+            <p>Use the built-in chat or connect your existing AI client to read, edit and export files through Edzet’s tools.</p>
+            <a href="https://github.com/fauzaanu/edzet/blob/main/docs/MCP.md">Set up a client ↗</a>
+          </article>
+          <article>
+            <h3>Dhivehi benchmarks</h3>
+            <p>Compare how models handle translation, Thaana transcription and writing before choosing one for your project.</p>
+            <a href="#benchmarks">Compare models ↓</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="providers" class="wrap" aria-labelledby="providers-title">
+      <h2 id="providers-title">Choose your AI provider</h2>
+      <p class="section-intro">Sign in through an installed CLI or use an OpenRouter API key. Your provider’s terms and usage charges apply.</p>
         <div class="strip strip-4">
           <a class="strip-cell" href="https://claude.com/pricing" rel="noopener" title="Claude pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-claude"/></svg>
-            <span class="strip-text"><strong>Claude Code</strong><span>$20/mo · claude login</span></span>
+            <span class="strip-text"><strong>Claude Code</strong><span>Claude CLI</span></span>
           </a>
           <a class="strip-cell" href="https://developers.openai.com/codex/pricing" rel="noopener" title="Codex pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-codex"/></svg>
-            <span class="strip-text"><strong>Codex</strong><span>$20/mo · codex login</span></span>
+            <span class="strip-text"><strong>Codex</strong><span>Codex CLI</span></span>
           </a>
           <a class="strip-cell" href="https://antigravity.google/pricing" rel="noopener" title="Antigravity pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-antigravity"/></svg>
-            <span class="strip-text"><strong>Antigravity</strong><span>Free or ~$20/mo · Google sign-in</span></span>
+            <span class="strip-text"><strong>Antigravity</strong><span>Google sign-in</span></span>
           </a>
           <a class="strip-cell" href="https://openrouter.ai/pricing" rel="noopener" title="OpenRouter pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-openrouter"/></svg>
-            <span class="strip-text"><strong>OpenRouter</strong><span>Pay as you go · Your API key</span></span>
+            <span class="strip-text"><strong>OpenRouter</strong><span>API key</span></span>
           </a>
         </div>
-        <div class="checks">
-          <p><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>No keys resold, no Edzet markup</p>
-          <p><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>Web search &amp; image generation built in</p>
-          <p><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 4.8"/></svg>Files stay locally on your computer</p>
-        </div>
-      </div>
     </section>
 
-    <section id="plugins" aria-labelledby="plugins-title">
-      <div class="wrap">
-        <h2 id="plugins-title">Extend Edzet with <em>plugins</em></h2>
-        <p class="section-intro">Build almost anything on top of Edzet — from page design and slide themes to Read Aloud and new AI providers. Install plugins from GitHub or a local folder, or ask AI to build one for you right inside Chat.</p>
-        <div class="plugin-grid">
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M3 9h18M9 9v11m4-6h5m-5 3h3"/></svg>
-              <span>Workspace</span>
-            </div>
-            <h3>Make Edzet yours</h3>
-            <p>Add new tabs, side panels, custom views, themes, export formats and shortcuts across your documents, slides and spreadsheets.</p>
-          </article>
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-6 4zM7 7l3 3-3 3m6 0h4"/></svg>
-              <span>AI Tools</span>
-            </div>
-            <h3>Give Chat new tools</h3>
-            <p>Plugins can add real tool calls, slash commands and inline actions so your AI assistant can perform specialized work directly inside Chat.</p>
-          </article>
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>
-              <span>Connections</span>
-            </div>
-            <h3>Connect other apps &amp; MCPs</h3>
-            <p>Sign in safely through your browser to connect external services, team tools or other MCP servers straight into your Edzet workspace.</p>
-          </article>
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 10 5.5L12 13 2 7.5zM2 12l10 5.5L22 12M2 16.5 12 22l10-5.5"/></svg>
-              <span>AI Providers</span>
-            </div>
-            <h3>Plug in any AI provider</h3>
-            <p>Add new AI services and models right into Edzet’s model picker — with live replies, tool use and image generation, just like OpenRouter.</p>
-          </article>
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/></svg>
-              <span>Private Storage</span>
-            </div>
-            <h3>Dedicated storage &amp; keychain</h3>
-            <p>Every plugin gets its own separate space for files and settings. Logins and API keys stay locked in your computer’s keychain and out of chats and logs.</p>
-          </article>
-          <article>
-            <div class="plugin-capability">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3.5 5.5v6C3.5 16 7 20 12 22c5-2 8.5-6 8.5-10.5v-6zM8 12l2.7 2.7 5.6-5.6"/></svg>
-              <span>Permissions</span>
-            </div>
-            <h3>Clear permissions, safe by default</h3>
-            <p>New plugins start turned off and list every permission before you enable them. They cannot run terminal commands on your computer, and you can switch any plugin off in one click.</p>
-          </article>
-        </div>
-        <div class="plugin-docs">
-          <p>Everything you need to build or review a plugin is open and documented.</p>
-          <div>
-            <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGINS.md">Plugin guide ↗</a>
-            <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGIN_SECURITY.md">Security details ↗</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="benchmarks" aria-labelledby="benchmarks-title">
-      <div class="wrap">
-        <h2 id="benchmarks-title">Dhivehi benchmarks</h2>
+    <details class="wrap" id="benchmarks">
+      <summary>View Dhivehi benchmarks</summary>
         <div class="bm-tabs" role="tablist" aria-label="Benchmark" hidden>
           <div class="bm-card">
             <button type="button" class="bm-card-btn" role="tab" id="bm-tab-fenvaru" aria-controls="bm-panel-fenvaru" aria-selected="true">
@@ -432,20 +372,14 @@
             </div>
             <p class="bm-swipe">Swipe the table sideways for every column.</p>
           </div>
-      </div>
-    </section>
+    </details>
 
     <section id="download" aria-labelledby="download-title">
       <div class="wrap">
         <div class="closing">
-          <h2 id="download-title">Open automation for <em>everyday</em> work</h2>
-          <p class="lead">Automate and scale your everyday work across multiple AI model providers at the lowest usage cost, on an open, transparent platform you can modify in every way.</p>
-          <div class="closing-btns">
-            <a class="btn primary dl-btn" id="dl-main" data-dl href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">Download for macOS</a>
-            <a class="btn" href="#platforms">All platforms</a>
-          </div>
+          <h2 id="download-title">Download <em>Edzet</em></h2>
+          <p class="lead">Choose the installer for your computer.</p>
         </div>
-
         <div class="strip strip-3" id="platforms" role="group" aria-label="All platforms">
           <div class="strip-cell dl-os" data-os="macos">
             <h3>macOS <span class="dl-you">Your system</span></h3>
@@ -482,53 +416,34 @@
       </div>
     </section>
 
-    <section id="faq" aria-labelledby="faq-title">
-      <div class="wrap">
-        <h2 id="faq-title">Answers on subscriptions, privacy and terms.</h2>
-        <div class="faq-grid">
-          <article class="faq">
-            <h3>Is it allowed to use my Antigravity subscription through Edzet?</h3>
-            <p>Yes. Google's terms explicitly allow running the unmodified Antigravity tool through another app with your own login. Google may review your sessions unless you turn that off in Antigravity's settings.</p>
-            <p class="faq-src"><a href="https://antigravity.google/terms" rel="noopener">Antigravity Additional Terms</a></p>
-          </article>
-          <article class="faq">
-            <h3>Is it allowed to use my ChatGPT subscription for Codex through Edzet?</h3>
-            <p>Yes. OpenAI supports integrating Codex into other apps, and Edzet runs your own installed Codex tool with your own ChatGPT login. Edzet never touches your credentials or resells access.</p>
-            <p class="faq-src"><a href="https://developers.openai.com/codex/app-server" rel="noopener">Codex app-server</a> <a href="https://developers.openai.com/codex/auth" rel="noopener">Codex authentication</a></p>
-          </article>
-          <article class="faq">
-            <h3>Is it allowed to use my Claude subscription for Claude Code through Edzet?</h3>
-            <p>Yes. Anthropic allows you to sign in to the unmodified Claude Code tool with your own Claude subscription, and Edzet runs the copy you installed. Edzet never sees your login, routes other people's usage or pays for usage on your behalf.</p>
-            <p class="faq-src"><a href="https://code.claude.com/docs/en/legal-and-compliance" rel="noopener">Claude Code legal and compliance</a></p>
-          </article>
-          <article class="faq">
-            <h3>Is OpenRouter allowed?</h3>
-            <p>Yes. You connect directly with your own API key, and OpenRouter supports third-party apps connecting to your account. Each model you choose remains subject to its provider's terms.</p>
-            <p class="faq-src"><a href="https://openrouter.ai/terms" rel="noopener">OpenRouter terms</a></p>
-          </article>
-          <article class="faq">
-            <h3>Does Edzet see my logins or API keys?</h3>
-            <p>No. Each CLI signs in through its own flow. Your OpenRouter key stays on your computer and out of logs.</p>
-          </article>
-          <article class="faq">
-            <h3>Does Edzet collect telemetry?</h3>
-            <p>No. Nothing reaches us; Edzet only contacts GitHub for updates and plugins, and OpenRouter if you add a key. Connected CLIs keep their own settings, including any telemetry they send to their providers.</p>
-          </article>
-          <article class="faq">
-            <h3>Can my organisation use Edzet for confidential documents?</h3>
-            <p>Yes. Edzet stores everything locally. Only your chosen AI provider receives content, so check their data terms (e.g. business plans with no training on your data).</p>
-          </article>
-          <article class="faq">
-            <h3>Is Edzet free?</h3>
-            <p>Yes. Edzet is free and open source under the GNU AGPL-3.0.</p>
-            <p class="faq-src"><a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE" rel="noopener">LICENSE</a></p>
-          </article>
-        </div>
-        <p class="faq-note">Provider terms change. Check the linked pages for the current wording.</p>
-      </div>
+    <section id="faq" class="wrap" aria-labelledby="faq-title">
+      <h2 id="faq-title">Common questions</h2>
+      <details>
+        <summary>Can I write in both Dhivehi and English?</summary>
+        <p>Yes. Edzet detects text direction as you write. You can also set it manually and choose your own installed fonts for Thaana and English.</p>
+      </details>
+      <details>
+        <summary>Do I need an AI subscription?</summary>
+        <p>You can edit local files without AI. For AI assistance, connect a supported account or API key. Check your provider’s terms for details.</p>
+        <p><a href="https://developers.openai.com/codex/auth">Codex sign-in</a> · <a href="https://developers.openai.com/codex/app-server">Codex app server</a> · <a href="https://code.claude.com/docs/en/legal-and-compliance">Claude Code</a> · <a href="https://antigravity.google/terms">Antigravity</a> · <a href="https://openrouter.ai/terms">OpenRouter</a></p>
+      </details>
+      <details>
+        <summary>What leaves my computer?</summary>
+        <p>Edzet stores your files locally. AI requests can send prompts and relevant project content to the provider you choose. Browsing, updates and connected plugins also use the network.</p>
+      </details>
+      <details>
+        <summary>Is Edzet free?</summary>
+        <p>Yes. Edzet is free and open source under the <a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE">GNU AGPL-3.0</a>.</p>
+      </details>
     </section>
   </main>
-
+  <dialog aria-labelledby="clip-title">
+    <div class="player-head">
+      <h2 id="clip-title"></h2>
+      <form method="dialog"><button type="submit" aria-label="Close video" autofocus>×</button></form>
+    </div>
+    <video controls playsinline preload="none" aria-labelledby="clip-title"></video>
+  </dialog>
   <footer>
     <div class="wrap">
       <span class="mark"><img src="/img/edzet-icon.png" width="22" height="22" alt="" loading="lazy">Edzet · Alpha</span>
@@ -540,280 +455,5 @@
       </div>
     </div>
   </footer>
-  <script>(function(){var d=document,b="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-",P={macos:["macOS","Apple Silicon","macos-arm64.dmg"],windows:["Windows","x64","windows-amd64-setup.exe","ARM64","windows-arm64-setup.exe"],linux:["Linux","x64","linux-amd64.deb","ARM64","linux-arm64.deb"]},u=navigator.userAgent,o=/Mac/.test(u)&&!/iPhone|iPad/.test(u)?"macos":/Win/.test(u)?"windows":/Linux/.test(u)&&!/Android/.test(u)?"linux":"";if(!o)return;d.querySelectorAll('.dl-os[data-os="'+o+'"]').forEach(function(e){e.classList.add("is-you")});
-  function set(i){var p=P[o],f=p[i+1];d.querySelectorAll("[data-dl]").forEach(function(h){h.href=b+f;h.title="Download Edzet-"+f;h.textContent="Download for "+p[0]});d.querySelectorAll("[data-dl-meta]").forEach(function(m){m.textContent=p[i]+" · "+f.slice(f.lastIndexOf("."))})}
-  set(1);var n=navigator.userAgentData;if(o!="macos"&&n&&n.getHighEntropyValues)n.getHighEntropyValues(["architecture"]).then(function(v){if(v.architecture=="arm")set(3)},function(){})})();</script>
-  <script>(function(){var l=document.querySelector(".bm-tabs");if(!l)return;var t=[].slice.call(l.querySelectorAll('[role="tab"]'));
-  function pick(k,f){t.forEach(function(b,j){var on=j==k;b.setAttribute("aria-selected",on?"true":"false");b.tabIndex=on?0:-1;document.getElementById(b.getAttribute("aria-controls")).hidden=!on});if(f)t[k].focus()}
-  t.forEach(function(b,k){b.addEventListener("click",function(){pick(k)})});
-  l.addEventListener("keydown",function(e){if(e.altKey||e.ctrlKey||e.metaKey)return;var i=t.indexOf(e.target.closest('[role="tab"]')),m=t.length,k=e.key;if(i<0)return;var j=k=="ArrowRight"?(i+1)%m:k=="ArrowLeft"?(i+m-1)%m:k=="Home"?0:k=="End"?m-1:null;if(j===null)return;e.preventDefault();pick(j,true)});
-  l.hidden=false;pick(0)})();</script>
-  <script type="module">
-    const workspace = document.querySelector('#workspace')
-    const controls = workspace.querySelector('.workspace-controls')
-    const rail = controls.querySelector('.workspace-rail')
-    const stage = workspace.querySelector('.workspace-stage')
-    const caption = workspace.querySelector('figcaption')
-    const category = caption.querySelector('.story-category')
-    const count = caption.querySelector('.story-count')
-    const title = caption.querySelector('h3')
-    const description = caption.querySelector('p')
-    const list = workspace.querySelector('.workspace-list')
-    const stories = Array.from(list.querySelectorAll('a'), (link, index) => {
-      const pill = document.createElement('button')
-      pill.type = 'button'
-      pill.append(...link.childNodes)
-      pill.addEventListener('click', () => select(index))
-      rail.append(pill)
-      return { pill, src: link.href, ...link.dataset }
-    })
-    Object.assign(stories[0], {
-      category: category.textContent, caption: description.textContent, alt: stage.firstElementChild.alt
-    })
-
-    const total = stories.length
-    const wrap = index => (index + total) % total
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-    let current = 0
-    let pendingImage
-    let workspacePlaying = false
-
-    function watchPlayback(element, threshold, update) {
-      let visible = false
-      let hovering = false
-      function sync() {
-        const focused = element.matches(':focus-within')
-        update(visible && !document.hidden && !reducedMotion.matches && !hovering && !focused, focused)
-      }
-      element.addEventListener('pointerenter', event => {
-        hovering = event.pointerType !== 'touch'
-        sync()
-      })
-      element.addEventListener('pointerleave', () => {
-        hovering = false
-        sync()
-      })
-      element.addEventListener('focusin', sync)
-      element.addEventListener('focusout', () => queueMicrotask(sync))
-      document.addEventListener('visibilitychange', sync)
-      reducedMotion.addEventListener('change', sync)
-      new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting && entry.intersectionRatio >= threshold
-        sync()
-      }, { threshold }).observe(element)
-    }
-
-    // Only fade the outgoing layer. The decoded image underneath stays opaque.
-    function showImage(container, image, duration) {
-      const previous = container.firstElementChild
-      container.replaceChildren(image)
-      if (reducedMotion.matches || previous.src === image.src || !image.naturalWidth) return
-      previous.alt = ''
-      container.append(previous)
-      const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { duration, fill: 'forwards' })
-      fade.onfinish = () => previous.remove()
-    }
-
-    const hero = document.querySelector('.review')
-    const link = hero.querySelector('a')
-    const label = hero.querySelector('figcaption')
-    const opening = link.firstElementChild
-    // Lead with Study Decisions, then slides, a spreadsheet and deep research.
-    const lead = stories.find(story => story.src === opening.src)
-    const [research, slides, sheet, ...rest] = stories.filter(story => story !== lead)
-    const reel = [lead, slides, sheet, research, ...rest]
-    let frame = 0
-    let timer
-    let nextImage
-
-    function showFrame(index, image) {
-      frame = index
-      const story = reel[frame]
-      image.alt = story.alt
-      showImage(link, image, 300)
-      label.replaceChildren(...story.pill.cloneNode(true).childNodes, ' ↓')
-      link.setAttribute('aria-label', 'View use case: ' + story.pill.textContent)
-    }
-
-    function queueFrame(index) {
-      const image = new Image(1440, 900)
-      image.fetchPriority = 'low'
-      image.src = reel[index].src
-      nextImage = image
-      timer = setTimeout(async () => {
-        try {
-          await image.decode()
-        } catch {
-          // Keep the current frame if a download fails and try the following story.
-          if (nextImage === image) queueFrame(wrap(index + 1))
-          return
-        }
-        if (nextImage !== image) return
-        showFrame(index, image)
-        queueFrame(wrap(index + 1))
-      }, 2300)
-    }
-
-    watchPlayback(hero, 0, playing => {
-      if (!playing) {
-        clearTimeout(timer)
-        nextImage = null
-        if (reducedMotion.matches && frame !== 0) showFrame(0, opening.cloneNode())
-      } else if (!nextImage) {
-        queueFrame(wrap(frame + 1))
-      }
-    })
-    link.addEventListener('click', () => select(stories.indexOf(reel[frame])))
-
-    // Keep one accessible button per story. Move distant pills across the seam
-    // without shifting the visible ones, even when scrolling the rail by hand.
-    function arrange(index) {
-      const anchor = stories[index].pill
-      const before = anchor.offsetLeft
-      const middle = Math.floor(total / 2)
-      stories.forEach(({ pill }, i) => {
-        pill.style.order = wrap(i - index + middle) - middle
-      })
-      rail.scrollLeft += anchor.offsetLeft - before
-    }
-
-    function center(smooth = false) {
-      const { pill } = stories[current]
-      rail.scrollTo({
-        left: pill.offsetLeft + (pill.offsetWidth - rail.clientWidth) / 2,
-        behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant'
-      })
-    }
-
-    rail.addEventListener('scroll', () => {
-      if (rail.scrollLeft < 100 || rail.scrollLeft + rail.clientWidth > rail.scrollWidth - 100) {
-        const midpoint = rail.scrollLeft + rail.clientWidth / 2
-        const index = stories.findIndex(({ pill }) =>
-          pill.offsetLeft <= midpoint && pill.offsetLeft + pill.offsetWidth + 4 > midpoint)
-        if (index >= 0) arrange(index)
-      }
-    })
-
-    // The progress animation is the clock, so pauses preserve the time remaining.
-    const progress = controls.querySelector('.workspace-progress span').animate(
-      [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
-      { duration: 6000, fill: 'both' }
-    )
-    function updatePlayback() {
-      if (pendingImage || !workspacePlaying) {
-        progress.pause()
-      } else {
-        progress.play()
-      }
-    }
-
-    function preloadNeighbors() {
-      for (const step of [-1, 1]) {
-        const image = new Image()
-        image.fetchPriority = 'low'
-        image.src = stories[wrap(current + step)].src
-      }
-    }
-
-    function highlight(index, smooth) {
-      current = wrap(index)
-      stories.forEach(({ pill }, i) => {
-        pill.tabIndex = i === current ? 0 : -1
-        pill.setAttribute('aria-pressed', i === current)
-      })
-      arrange(current)
-      center(smooth)
-    }
-
-    async function select(index) {
-      highlight(index, true)
-      progress.currentTime = 0
-
-      // Keep the previous screenshot visible until the latest selection is decoded.
-      const story = stories[current]
-      const image = new Image(1440, 900)
-      image.className = 'story-img'
-      image.alt = story.alt
-      image.src = story.src
-      pendingImage = image
-      updatePlayback()
-      try {
-        await image.decode()
-      } catch {
-        // Leave the image's descriptive alt text available if the request fails.
-      }
-      if (pendingImage !== image) return
-      pendingImage = null
-      stage.href = story.src
-      showImage(stage, image, 240)
-      category.textContent = story.category
-      count.textContent = String(current + 1).padStart(2, '0') + ' / ' + total
-      title.replaceChildren(...story.pill.cloneNode(true).childNodes)
-      description.replaceChildren(...story.caption.split(/([\u0780-\u07bf]+(?: [\u0780-\u07bf]+)*)/).map((text, i) => {
-        if (i % 2 === 0) return text
-        const phrase = document.createElement('bdi')
-        phrase.lang = 'dv'
-        phrase.dir = 'rtl'
-        phrase.textContent = text
-        return phrase
-      }))
-      updatePlayback()
-      preloadNeighbors()
-    }
-
-    progress.onfinish = () => select(current + 1)
-    controls.querySelector('.workspace-prev').addEventListener('click', () => select(current - 1))
-    controls.querySelector('.workspace-next').addEventListener('click', () => select(current + 1))
-    workspace.addEventListener('keydown', event => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return
-      const next = {
-        ArrowRight: current + 1,
-        ArrowLeft: current - 1,
-        Home: 0,
-        End: total - 1
-      }[event.key]
-      if (next === undefined) return
-      event.preventDefault()
-      select(next)
-      if (rail.contains(event.target)) stories[current].pill.focus({ preventScroll: true })
-    })
-
-    let start
-    stage.addEventListener('touchstart', event => {
-      start = event.touches.length === 1 ? event.touches[0] : null
-    }, { passive: true })
-    stage.addEventListener('touchend', event => {
-      if (!start) return
-      const dx = event.changedTouches[0].clientX - start.clientX
-      const dy = event.changedTouches[0].clientY - start.clientY
-      if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-        if (event.cancelable) event.preventDefault()
-        select(current - Math.sign(dx))
-      }
-    })
-
-    watchPlayback(workspace, 0.2, (playing, focused) => {
-      workspacePlaying = playing
-      caption.setAttribute('aria-live', focused ? 'polite' : 'off')
-      updatePlayback()
-    })
-
-    list.remove()
-    controls.hidden = false
-    workspace.setAttribute('aria-roledescription', 'carousel')
-    new ResizeObserver(() => center()).observe(rail)
-    document.fonts.ready.then(() => center())
-    highlight(0, false)
-    updatePlayback()
-    preloadNeighbors()
-  </script>
-  <script>
-    const waves = document.querySelector('.tide svg')
-    for (let i = 0; i < 44; i++) {
-      const curve = document.createElementNS(waves.namespaceURI, 'path')
-      curve.setAttribute('d', `M0 ${70+i*7} C320 ${570-i*8} 435 ${180+i*9} 745 410 S1170 ${-180+i*14} 1440 ${235-i*4}`)
-      waves.append(curve)
-    }
-  </script>
 </body>
 </html>
