@@ -900,7 +900,7 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   detach()
 })
 
-test('visibility drain queue serializes rapid hide/show transitions, captures backdrop preview, and forces bounds resync', async () => {
+test('visibility drain queue serializes rapid hide/show transitions, captures backdrop preview, and remeasures without replaying stale bounds', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '156.0.0' },
     tabs: [makeTab('t1')],
@@ -955,10 +955,7 @@ test('visibility drain queue serializes rapid hide/show transitions, captures ba
   visResolvers.shift()() // finish show
   for (let i = 0; i < 6; i++) await Promise.resolve()
 
-  assert.ok(
-    bridge.calls.filter(c => c[0] === 'syncBounds').length > syncCountBeforeShow,
-    'forces syncBounds after restoring viewport visibility',
-  )
+  assert.equal(bridge.calls.filter(c => c[0] === 'syncBounds').length, syncCountBeforeShow)
   assert.ok(store.boundsSyncTick > tickBefore, 'bumps boundsSyncTick to re-measure DOM on restore')
   assert.equal(store.viewportBackdropUrl, '', 'clears backdrop preview after native view restores')
 
@@ -1394,7 +1391,7 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   assert.deepEqual(visibilityCalls(), [true, false, true])
 
   const syncCalls = bridge.calls.filter(call => call[0] === 'syncBounds')
-  assert.ok(syncCalls.length >= 2, 're-syncs viewport bounds when overlay closes')
+  assert.equal(syncCalls.length, 1, 'only mount sends bounds for a stationary viewport')
 })
 
 test('teardownForPluginDisable unsubscribes events, hides viewport, and preserves overlayCount', async () => {
@@ -2206,4 +2203,61 @@ test('a failed Trail save stays on its own file until a successful retry', async
   bridge.saveBrowserFile = save
   await store.saveActiveFileNow()
   assert.equal(store.fileErrors.study, undefined)
+})
+
+test('reselecting the live page and resizing keep one viewport with no reload or visibility writes', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1')], activeTabId: 't1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.ensureFile()
+  store.setSurfaceMode('workspace')
+  const rect = { x: 250, y: 50, width: 900, height: 600, dpr: 2, chrome: [[8, 20, 200, 42, 13]] }
+  const detach = store.attachViewport(rect)
+  await new Promise(resolve => setImmediate(resolve))
+  bridge.calls.length = 0
+  const node = store.activeTrailNode
+  assert.ok(node)
+  for (let i = 0; i < 20; i++) {
+    await store.switchTrailNode(node.id)
+    store.requestBoundsSync()
+    await store.syncBounds(structuredClone(rect))
+  }
+  const writes = () => bridge.calls.filter(([name]) =>
+    ['syncBounds', 'setViewportVisible', 'activateTab', 'openTab', 'closeTab', 'reload', 'navigate'].includes(name))
+  assert.deepEqual(writes(), [])
+  for (let i = 1; i <= 20; i++) {
+    const next = { ...rect, width: rect.width + i }
+    await Promise.all([store.syncBounds(next), store.syncBounds(rect), store.syncBounds(next)])
+  }
+  assert.deepEqual(writes().map(([name, bounds]) => [name, bounds.width]),
+    Array.from({ length: 20 }, (_, i) => ['syncBounds', 901 + i]))
+  assert.equal(store.activeTabId, 't1')
+  assert.equal(store.viewportVisible, true)
+  detach()
+})
+
+test('an overlay never displays a preview from a different tab or a previous URL', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1'), makeTab('t2')], activeTabId: 't1',
+  })
+  bridge.captureViewportPreview = async () => 'data:image/jpeg;base64,preview'
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.ensureFile()
+  store.setSurfaceMode('workspace')
+  const detach = store.attachViewport()
+  const release = store.pushOverlay()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(store.viewportBackdropUrl)
+  await store.activateTab('t2')
+  assert.equal(store.viewportBackdropUrl, '')
+  await store.activateTab('t1')
+  await store.navigate('https://example.org/changed')
+  assert.equal(store.viewportBackdropUrl, '')
+  release()
+  detach()
 })

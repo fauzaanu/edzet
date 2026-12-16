@@ -101,6 +101,24 @@ func TestWebView2HiddenPageAndConfinement(t *testing.T) {
 			}
 		}
 	}
+	// Verify that repeated measurements and changing cutouts keep this exact
+	// document alive, even with a hidden parent and fractional pixel scaling.
+	if _, err := provider.Evaluate(ctx, "", tab, browser.EvalRequest{Expression: "window.edzetTest = 42"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		rect := browser.ViewportRect{Width: 480 + float64(i), Height: 360, DeviceScaleFactor: 1.5}
+		for _, x := range []float64{8, 8, 90} {
+			rect.Chrome[0] = [5]float64{x, 12, 60, 30, 15}
+			if err := backend.SetBounds(ctx, tab, rect); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	state, err := provider.Evaluate(ctx, "", tab, browser.EvalRequest{Expression: "String(window.edzetTest)"})
+	if err != nil || state.Value != "42" {
+		t.Fatalf("lost live page across resizes: %v, %v", state.Value, err)
+	}
 	if hits.Load() != 0 {
 		t.Fatal("a blocked loopback request reached the server")
 	}

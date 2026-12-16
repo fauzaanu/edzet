@@ -215,6 +215,7 @@ export class BrowserStore {
   private pendingVisibility: boolean | null = null
   private visibilitySyncPromise: Promise<void> | null = null
   private lastSyncedBounds: BrowserViewportRect | null = null
+  private lastSyncedTabId: string | null = null
   private pendingBounds: BrowserViewportRect | null = null
   private boundsSyncPromise: Promise<void> | null = null
   private viewportMountSeq = 0
@@ -225,7 +226,7 @@ export class BrowserStore {
   // and publish the resulting count for rendering.
   private overlayDepth = 0
   private overlayCaptureSeq = 0
-  private tabPreviewCache = new Map<string, string>()
+  private tabPreviewCache = new Map<string, { url: string; image: string }>()
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null
   saveDirty = $state(false)
@@ -282,7 +283,13 @@ export class BrowserStore {
   private nodeFavicons = $state.raw<Record<string, CachedNodeFavicon>>({})
   private urlFavicons = $state.raw<Record<string, string>>({})
   activeToolbarBar = $state<BrowserToolbarBar>(null)
-  viewportBackdropUrl = $state('')
+  private backdrop = $state.raw<{ tabId: string; url: string; image: string } | null>(null)
+
+  get viewportBackdropUrl(): string {
+    const tab = this.activeTab
+    const frame = this.backdrop
+    return frame && tab && frame.tabId === tab.id && frame.url === tab.url ? frame.image : ''
+  }
 
   surfaceMode = $state<BrowserSurfaceMode>('hidden')
   sidePaneOpen = $state(false)
@@ -2008,7 +2015,7 @@ export class BrowserStore {
       this.tabNavState.clear()
       this.ignoredPreexistingTabs.clear()
       this.tabPreviewCache.clear()
-      this.viewportBackdropUrl = ''
+      this.backdrop = null
       this.findOpen = false
       this.findQuery = ''
       this.findMatches = 0
@@ -2042,6 +2049,9 @@ export class BrowserStore {
       await this.api.clearBrowsingData()
       this.nodeFavicons = {}
       this.urlFavicons = {}
+      this.tabPreviewCache.clear()
+      this.backdrop = null
+      this.overlayCaptureSeq++
       await this.refreshStatus()
       return true
     } catch (cause) {
@@ -2078,7 +2088,7 @@ export class BrowserStore {
       this.upsertTab({ ...tab, active: tab.active ?? activate })
       await this.syncViewportVisibility()
       if (activate && this.lastBounds && this.installed && this.viewportMounted) {
-        await this.syncBounds(this.lastBounds, { force: true })
+        await this.syncBounds(this.lastBounds)
       }
       return tab
     } catch (cause) {
@@ -2119,7 +2129,7 @@ export class BrowserStore {
       }
       await this.syncViewportVisibility()
       if (this.lastBounds && this.installed && this.viewportMounted) {
-        await this.syncBounds(this.lastBounds, { force: true })
+        await this.syncBounds(this.lastBounds)
       }
       this.requestBoundsSync()
       void this.refreshAdBlockStatus(tabId)
@@ -2479,10 +2489,8 @@ export class BrowserStore {
       this.overlayCount = ++this.overlayDepth
       if (this.overlayDepth === 1) {
         const tab = this.activeTab
-        const cached = tab ? (this.tabPreviewCache.get(tab.id) ?? '') : ''
-        if (cached) {
-          this.viewportBackdropUrl = cached
-        }
+        const cached = tab && this.tabPreviewCache.get(tab.id)
+        this.backdrop = tab && cached?.url === tab.url ? { tabId: tab.id, ...cached } : null
         const canCapture =
           this.installed &&
           this.viewportMounted &&
@@ -2491,7 +2499,7 @@ export class BrowserStore {
           typeof this.api.captureViewportPreview === 'function'
         if (canCapture && tab) {
           const seq = ++this.overlayCaptureSeq
-          void this.captureOverlayPreview(tab.id, seq)
+          void this.captureOverlayPreview(tab.id, tab.url, seq)
         }
         // Chromium is a native sibling above the webview. Never wait for
         // a screenshot before removing it from the dialog's hit area.
@@ -2520,7 +2528,7 @@ export class BrowserStore {
     })
   }
 
-  private async captureOverlayPreview(tabId: string, seq: number): Promise<void> {
+  private async captureOverlayPreview(tabId: string, url: string, seq: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | null = null
     try {
       const preview = await Promise.race<string>([
@@ -2529,9 +2537,10 @@ export class BrowserStore {
           timer = setTimeout(() => resolve(''), OVERLAY_PREVIEW_TIMEOUT_MS)
         }),
       ])
-      if (seq === this.overlayCaptureSeq && this.overlaySuppressed && this.activeTabId === tabId && preview) {
-        this.cacheTabPreview(tabId, preview)
-        this.viewportBackdropUrl = preview
+      const tab = this.activeTab
+      if (seq === this.overlayCaptureSeq && this.overlaySuppressed && tab?.id === tabId && tab.url === url && preview) {
+        this.cacheTabPreview(tabId, url, preview)
+        this.backdrop = { tabId, url, image: preview }
       }
     } catch {
       // Keep the cached backdrop when capture is unavailable.
@@ -2542,12 +2551,12 @@ export class BrowserStore {
     }
   }
 
-  private cacheTabPreview(tabId: string, dataUrl: string): void {
+  private cacheTabPreview(tabId: string, url: string, dataUrl: string): void {
     if (!tabId || !dataUrl) return
     if (this.tabPreviewCache.has(tabId)) {
       this.tabPreviewCache.delete(tabId)
     }
-    this.tabPreviewCache.set(tabId, dataUrl)
+    this.tabPreviewCache.set(tabId, { url, image: dataUrl })
     while (this.tabPreviewCache.size > MAX_PREVIEW_CACHE_ENTRIES) {
       const oldest = this.tabPreviewCache.keys().next().value
       if (oldest === undefined) break
@@ -2593,15 +2602,15 @@ export class BrowserStore {
     const normalized = normalizeViewportRect(rect)
     const force = Boolean(options.force)
     if (
-      !force &&
-      sameViewportRect(this.lastBounds, normalized) &&
-      sameViewportRect(this.lastSyncedBounds, normalized) &&
-      !this.pendingBounds
+      !force && !this.boundsSyncPromise &&
+      this.lastSyncedTabId === this.activeTabId &&
+      sameViewportRect(this.lastSyncedBounds, normalized)
     ) {
       return
     }
     this.lastBounds = normalized
     if (!this.installed || !this.viewportMounted) return
+    if (force) this.lastSyncedBounds = null
     this.pendingBounds = normalized
     if (!this.boundsSyncPromise) {
       this.boundsSyncPromise = this.drainBoundsSync()
@@ -2618,8 +2627,12 @@ export class BrowserStore {
         }
         const next = this.pendingBounds
         this.pendingBounds = null
+        const tabId = this.activeTabId
+        // A drag can return to the in-flight rectangle before IPC completes.
+        if (tabId === this.lastSyncedTabId && sameViewportRect(this.lastSyncedBounds, next)) continue
         try {
           await this.api.syncBounds(next)
+          this.lastSyncedTabId = tabId
           this.lastSyncedBounds = next
         } catch {
           // Clear synced cache so the next resize or retry re-applies cleanly.
@@ -2642,7 +2655,7 @@ export class BrowserStore {
       !this.visibilitySyncPromise
     ) {
       if (want) {
-        this.viewportBackdropUrl = ''
+        this.backdrop = null
       }
       return
     }
@@ -2660,7 +2673,7 @@ export class BrowserStore {
         this.pendingVisibility = null
         if (this.lastVisibilitySent === want) {
           if (want) {
-            this.viewportBackdropUrl = ''
+            this.backdrop = null
           }
           continue
         }
@@ -2668,11 +2681,10 @@ export class BrowserStore {
           await this.api.setViewportVisible(want)
           this.lastVisibilitySent = want
           if (want && this.pendingVisibility === null) {
-            if (this.lastBounds && this.installed && this.viewportMounted) {
-              void this.syncBounds(this.lastBounds, { force: true })
-            }
+            // BrowserService restores its saved bounds before showing the tab.
+            // Measure again for layout changes while the overlay was open.
             this.requestBoundsSync()
-            this.viewportBackdropUrl = ''
+            this.backdrop = null
           }
         } catch {
           // Reset cache so the next state change retries cleanly.
@@ -2816,7 +2828,7 @@ export class BrowserStore {
     this.nodeFavicons = {}
     this.urlFavicons = {}
     this.activeToolbarBar = null
-    this.viewportBackdropUrl = ''
+    this.backdrop = null
     this.tabPreviewCache.clear()
     this.tabToNode.clear()
     this.tabNavState.clear()

@@ -57,14 +57,17 @@ type apartment struct {
 	tabs    map[string]*windowsTab
 }
 type windowsTab struct {
-	id         string
-	host       uintptr
-	controller *wv.Object[wv.Controller]
-	view       *wv.ICoreWebView2
-	extra      *wv.Object[wv.View22]
-	dialog     *wv.Object[wv.Dialog]
-	deferral   *wv.Object[wv.Deferral]
-	loading    bool
+	id              string
+	host            uintptr
+	controller      *wv.Object[wv.Controller]
+	view            *wv.ICoreWebView2
+	extra           *wv.Object[wv.View22]
+	dialog          *wv.Object[wv.Dialog]
+	deferral        *wv.Object[wv.Deferral]
+	loading         bool
+	lastBounds      *browser.ViewportRect
+	shown           bool
+	visibilityKnown bool
 }
 
 var _ LiveBridge = (*windowsLoader)(nil)
@@ -337,7 +340,10 @@ func (*windowsLoader) CreateChildView(parent uintptr, _ browser.ViewportRect) (u
 }
 func (*windowsLoader) DestroyChildView(host uintptr) error { procDestroyWindow.Call(host); return nil }
 func (*windowsLoader) SetChildViewBounds(host uintptr, b browser.ViewportRect) error {
-	return moveHost(host, b)
+	if err := positionHost(host, pixels(b)); err != nil {
+		return err
+	}
+	return clipHost(host, b)
 }
 func (*windowsLoader) SetChildViewVisible(host uintptr, v bool) error { showHost(host, v); return nil }
 func showHost(host uintptr, v bool) {
@@ -355,19 +361,56 @@ func pixels(b browser.ViewportRect) windows.Rect {
 	px := func(d float64) int32 { return int32(math.Round(d * scale)) }
 	return windows.Rect{Left: px(b.X), Top: px(b.Y), Right: px(b.X + b.Width), Bottom: px(b.Y + b.Height)}
 }
-func moveHost(host uintptr, b browser.ViewportRect) error {
-	r := pixels(b)
-	ok, _, err := procSetWindowPos.Call(host, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), 0x10)
+func positionHost(host uintptr, r windows.Rect) error {
+	const flags = 0x10 | 0x04 // SWP_NOACTIVATE | SWP_NOZORDER
+	ok, _, err := procSetWindowPos.Call(host, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), flags)
 	if ok == 0 {
 		return err
 	}
-	return clipHost(host, b)
+	return nil
 }
+
+// The STA owns this cache. A moved cutout only changes the HWND region.
+// A moved host can change its pixel size at fractional display scales.
 func (t *windowsTab) resize(b browser.ViewportRect) error {
-	if err := moveHost(t.host, b); err != nil {
-		return err
-	}
 	r := pixels(b)
+	move, size, clip := true, true, true
+	if last := t.lastBounds; last != nil {
+		if *last == b {
+			return nil
+		}
+		prev := pixels(*last)
+		move = prev != r
+		size = prev.Right-prev.Left != r.Right-r.Left || prev.Bottom-prev.Top != r.Bottom-r.Top
+		clip = size || last.Chrome != b.Chrome || last.DeviceScaleFactor != b.DeviceScaleFactor
+	}
+	// If any native call fails, the next update must repair partial changes.
+	t.lastBounds = nil
+	if move {
+		if err := positionHost(t.host, r); err != nil {
+			return err
+		}
+	}
+	if clip {
+		if err := clipHost(t.host, b); err != nil {
+			return err
+		}
+	}
+	if size {
+		if err := t.setControllerBounds(r); err != nil {
+			return err
+		}
+	}
+	if move {
+		if err := winCall(t.controller.Vtbl.NotifyParentWindowPositionChanged, address(t.controller)); err != nil {
+			return err
+		}
+	}
+	t.lastBounds = &b
+	return nil
+}
+
+func (t *windowsTab) setControllerBounds(r windows.Rect) error {
 	bounds := windows.Rect{Right: r.Right - r.Left, Bottom: r.Bottom - r.Top}
 	// A RECT is passed indirectly on Windows x64 but in two integer
 	// registers on ARM64, as specified by the platform calling conventions.
@@ -378,12 +421,13 @@ func (t *windowsTab) resize(b browser.ViewportRect) error {
 	} else {
 		err = winCall(t.controller.Vtbl.PutBounds, address(t.controller), uintptr(unsafe.Pointer(&bounds)))
 	}
-	if err != nil {
-		return err
-	}
-	return winCall(t.controller.Vtbl.NotifyParentWindowPositionChanged, address(t.controller))
+	return err
 }
 func (t *windowsTab) visible(v bool) error {
+	if t.visibilityKnown && t.shown == v {
+		return nil
+	}
+	t.visibilityKnown = false
 	if !v {
 		showHost(t.host, false)
 	}
@@ -393,6 +437,7 @@ func (t *windowsTab) visible(v bool) error {
 	if v {
 		showHost(t.host, true)
 	}
+	t.visibilityKnown, t.shown = true, v
 	return nil
 }
 func (l *windowsLoader) SetBoundsLiveTab(id string, b browser.ViewportRect) error {

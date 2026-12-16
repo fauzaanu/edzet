@@ -211,6 +211,7 @@ type BrowserService struct {
 	workspace *app.Workspace
 
 	mu         sync.RWMutex
+	boundsMu   sync.Mutex
 	lastBounds *browser.ViewportRect
 	verifiedAt string
 }
@@ -415,11 +416,7 @@ func (s *BrowserService) CloseTab(ctx context.Context, tabID string) error {
 	if err := mgr.CloseTab(ctx, tabID); err != nil {
 		return err
 	}
-	if nextActive := mgr.ActiveTabID(); nextActive != "" {
-		if bounds := s.currentBounds(); bounds != nil {
-			_ = mgr.SetBounds(ctx, nextActive, *bounds)
-		}
-	}
+	_ = s.applyActiveBounds(ctx, mgr)
 	return nil
 }
 
@@ -435,12 +432,7 @@ func (s *BrowserService) ActivateTab(ctx context.Context, tabID string) error {
 	if _, err := mgr.SetActiveTab(ctx, tabID); err != nil {
 		return err
 	}
-	if bounds := s.currentBounds(); bounds != nil {
-		if err := mgr.SetBounds(ctx, tabID, *bounds); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.applyActiveBounds(ctx, mgr)
 }
 
 // Navigate resolves address-bar input (URL or search query) and navigates tabID.
@@ -619,15 +611,22 @@ func (s *BrowserService) SyncBounds(ctx context.Context, rect BrowserViewportRec
 		Chrome:            rect.Chrome,
 	}
 	s.mu.Lock()
-	b := bounds
-	s.lastBounds = &b
+	s.lastBounds = &bounds
 	s.mu.Unlock()
+	return s.applyActiveBounds(ctx, mgr)
+}
 
+// Visibility and resize use separate Wails calls. Read the latest geometry
+// inside the write lock so an overlay restore cannot undo a newer resize.
+func (s *BrowserService) applyActiveBounds(ctx context.Context, mgr *browser.Manager) error {
+	s.boundsMu.Lock()
+	defer s.boundsMu.Unlock()
 	activeID := mgr.ActiveTabID()
-	if activeID == "" {
+	bounds := s.currentBounds()
+	if activeID == "" || bounds == nil {
 		return nil
 	}
-	return mgr.SetBounds(ctx, activeID, bounds)
+	return mgr.SetBounds(ctx, activeID, *bounds)
 }
 
 // SetViewportVisible controls the native browser view across tab changes.
@@ -639,11 +638,9 @@ func (s *BrowserService) SetViewportVisible(ctx context.Context, visible bool) e
 	if err != nil {
 		return err
 	}
-	if activeID := mgr.ActiveTabID(); visible && activeID != "" {
-		if bounds := s.currentBounds(); bounds != nil {
-			if err := mgr.SetBounds(ctx, activeID, *bounds); err != nil {
-				return err
-			}
+	if visible {
+		if err := s.applyActiveBounds(ctx, mgr); err != nil {
+			return err
 		}
 	}
 	return mgr.SetViewportVisible(ctx, visible)

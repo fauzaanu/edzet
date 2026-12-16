@@ -30,7 +30,6 @@
   let container: HTMLDivElement | undefined
   let nativeAnchor = $state<HTMLDivElement | undefined>()
   let rafId: number | null = null
-  let pendingForce = false
 
   const activeTab = $derived(store.activeTab)
   const activePreset = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? 'responsive')
@@ -39,7 +38,7 @@
       ? (PRESET_METRICS[activePreset] ?? null)
       : null,
   )
-  const backdropUrl = $derived(store.overlaySuppressed ? store.viewportBackdropUrl : '')
+  const backdropUrl = $derived(store.viewportBackdropUrl)
 
   function measure(): BrowserViewportRect | null {
     const target = nativeAnchor ?? container
@@ -59,25 +58,17 @@
     }
   }
 
-  function pushBounds(force = false) {
+  function pushBounds() {
     const rect = measure()
-    if (rect) void store.syncBounds(rect, { force })
+    if (rect) void store.syncBounds(rect)
   }
 
-  function schedulePushBounds(force = false) {
-    pendingForce = pendingForce || force
-    if (typeof requestAnimationFrame === 'undefined') {
-      const shouldForce = pendingForce
-      pendingForce = false
-      pushBounds(shouldForce)
-      return
-    }
+  function schedulePushBounds() {
+    if (typeof requestAnimationFrame === 'undefined') return pushBounds()
     if (rafId !== null) return
     rafId = requestAnimationFrame(() => {
       rafId = null
-      const shouldForce = pendingForce
-      pendingForce = false
-      pushBounds(shouldForce)
+      pushBounds()
     })
   }
 
@@ -86,7 +77,7 @@
     const detach = store.attachViewport(initial ?? undefined)
 
     const observer = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => schedulePushBounds(false))
+      ? new ResizeObserver(schedulePushBounds)
       : null
     if (observer && container) {
       const targets = new Set<Element>([container])
@@ -100,10 +91,8 @@
       for (const el of targets) observer.observe(el)
     }
 
-    const onWindowResize = () => schedulePushBounds(true)
-    const onWindowScroll = () => schedulePushBounds(false)
-    window.addEventListener('resize', onWindowResize)
-    window.addEventListener('scroll', onWindowScroll, true)
+    window.addEventListener('resize', schedulePushBounds)
+    window.addEventListener('scroll', schedulePushBounds, true)
 
     return () => {
       if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
@@ -111,8 +100,8 @@
         rafId = null
       }
       observer?.disconnect()
-      window.removeEventListener('resize', onWindowResize)
-      window.removeEventListener('scroll', onWindowScroll, true)
+      window.removeEventListener('resize', schedulePushBounds)
+      window.removeEventListener('scroll', schedulePushBounds, true)
       detach()
     }
   })
@@ -121,41 +110,17 @@
   $effect(() => {
     const anchor = nativeAnchor
     if (!anchor || typeof ResizeObserver === 'undefined') return
-    const anchorObserver = new ResizeObserver(() => schedulePushBounds(false))
+    const anchorObserver = new ResizeObserver(schedulePushBounds)
     anchorObserver.observe(anchor)
     return () => anchorObserver.disconnect()
   })
 
   // Re-measure after CSS layout settles whenever pane/tab/preset/panel/bar state changes.
-  let prevTabId: string | null = null
-  let prevPreset: BrowserViewportPreset | null = null
-  let prevTick = 0
-  let prevVisible = false
-  let prevLayoutKey = ''
   $effect(() => {
-    void store.sidePaneWidth
-    void store.trailPanelWidth
-    void store.commentsPanelWidth
-    void store.surfaceMode
-    const layoutKey = `${store.findOpen ? 1 : 0}:${store.workspaceTrailOpen ? 1 : 0}:${store.sidePaneTrailOpen ? 1 : 0}:${store.commentsPanelOpen ? 1 : 0}:${store.activeToolbarBar ?? ''}`
-    const visible = store.viewportVisible
-    const tabId = store.activeTabId
-    const preset = activePreset
-    const tick = store.boundsSyncTick
-    void nativeAnchor
-
-    const shouldForce =
-      tabId !== prevTabId ||
-      preset !== prevPreset ||
-      tick !== prevTick ||
-      layoutKey !== prevLayoutKey ||
-      (visible && !prevVisible)
-    prevTabId = tabId
-    prevPreset = preset
-    prevTick = tick
-    prevVisible = visible
-    prevLayoutKey = layoutKey
-    schedulePushBounds(shouldForce)
+    void [store.sidePaneWidth, store.trailPanelWidth, store.commentsPanelWidth, store.surfaceMode,
+      store.findOpen, store.workspaceTrailOpen, store.sidePaneTrailOpen, store.commentsPanelOpen,
+      store.activeToolbarBar, store.viewportVisible, store.activeTabId, activePreset, store.boundsSyncTick, nativeAnchor]
+    schedulePushBounds()
   })
 </script>
 
@@ -245,7 +210,7 @@
   {/if}
   {#if compact || !store.narrowWorkspace || store.workspaceTrailOpen}
     {#key store.activeFile?.id}
-      <BrowserBubbles {store} {compact} {onswitchsurface} onchange={() => schedulePushBounds()} />
+      <BrowserBubbles {store} {compact} {onswitchsurface} onchange={schedulePushBounds} />
     {/key}
   {/if}
 </div>
