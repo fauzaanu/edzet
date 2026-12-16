@@ -16,7 +16,7 @@ let BrowserSetup
 let BrowserWorkspace
 let BrowserSidePane
 let BrowserSettings
-let BrowserTrailPopover
+let BrowserSidebar
 let BrowserAnnotationsPopover
 let BrowserAdBlockBar
 let BrowserViewBar
@@ -41,7 +41,7 @@ before(async () => {
   BrowserWorkspace = (await load('/src/lib/browser/BrowserWorkspace.svelte')).default
   BrowserSidePane = (await load('/src/lib/browser/BrowserSidePane.svelte')).default
   BrowserSettings = (await load('/src/lib/browser/BrowserSettings.svelte')).default
-  BrowserTrailPopover = (await load('/src/lib/browser/BrowserTrailPopover.svelte')).default
+  BrowserSidebar = (await load('/src/lib/browser/BrowserSidebar.svelte')).default
   BrowserAnnotationsPopover = (await load('/src/lib/browser/BrowserAnnotationsPopover.svelte')).default
   BrowserAdBlockBar = (await load('/src/lib/browser/BrowserAdBlockBar.svelte')).default
   BrowserViewBar = (await load('/src/lib/browser/BrowserViewBar.svelte')).default
@@ -803,11 +803,6 @@ test('inline docked panels and toolbar bars NEVER suppress or pause native viewp
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
 
-  store.toggleToolbarBar('tools')
-  assert.equal(store.activeToolbarBar, 'tools')
-  assert.equal(store.overlaySuppressed, false)
-  assert.equal(store.viewportVisible, true)
-
   store.toggleToolbarBar('adblock')
   assert.equal(store.activeToolbarBar, 'adblock')
   assert.equal(store.overlaySuppressed, false)
@@ -1456,21 +1451,27 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   store.openFind()
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
-  assert.ok(workspaceHtml.includes('aria-label="Browser tools"'))
-  assert.ok(!workspaceHtml.includes('Ad blocker'))
-  assert.ok(!workspaceHtml.includes('Dock to side pane'))
-  store.toggleToolbarBar('tools')
-  const toolsHtml = render(BrowserWorkspace, { props: { store } }).body
-  assert.ok(toolsHtml.includes('Ad blocker'))
-  assert.ok(toolsHtml.includes('Dock to side pane'))
-  assert.ok(toolsHtml.includes('Zoom, appearance, and viewport'))
+  const toolbar = workspaceHtml.split('class="browser-stage')[0]
+  assert.match(toolbar, /aria-label="Browser sidebar"/)
+  assert.match(toolbar, /aria-label="Address or search"/)
+  assert.doesNotMatch(toolbar, /Browser tools|Pin a note|Ad blocker|Dock to side pane/)
+  assert.match(workspaceHtml, /aria-label="Search pages"/)
+  assert.match(workspaceHtml, /aria-label="Browser tools"/)
+  assert.match(workspaceHtml, /Pin a note/)
+  assert.match(workspaceHtml, /Ad blocker/)
+  assert.match(workspaceHtml, /Dock to side pane/)
+  assert.match(workspaceHtml, /Zoom, appearance, and viewport/)
+  store.toggleTrailPanel('workspace')
+  const closedHtml = render(BrowserWorkspace, { props: { store } }).body
+  assert.doesNotMatch(closedHtml, /Browser tools|data-browser-trail-panel/)
+  assert.match(closedHtml, /aria-label="Browser sidebar"/)
+  store.toggleTrailPanel('workspace')
+  store.toggleTrailPanel('side-pane')
   const paneToolsHtml = render(BrowserSidePane, { props: { store } }).body
-  assert.ok(paneToolsHtml.includes('Ad blocker'))
-  assert.ok(!paneToolsHtml.includes('Dock to side pane'))
-  store.toggleToolbarBar('tools')
-  assert.equal(store.activeToolbarBar, null)
+  assert.match(paneToolsHtml, /Ad blocker/)
+  assert.doesNotMatch(paneToolsHtml, /Dock to side pane/)
+  store.toggleTrailPanel('side-pane')
 
-  assert.ok(workspaceHtml.includes('Trails'))
   assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders docked Trails sidebar open by default')
   assert.ok(!workspaceHtml.includes('AI driving'), 'AI driving indicator is fully removed')
   assert.ok(!workspaceHtml.includes('Take Control'), 'Take Control button is fully removed')
@@ -1480,8 +1481,8 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!workspaceHtml.includes('Incognito'))
   assert.ok(!/[▸▼▶▾]/.test(workspaceHtml))
 
-  const trailHtml = render(BrowserTrailPopover, { props: { store } }).body
-  assert.ok(trailHtml.includes('Trails'))
+  const trailHtml = render(BrowserSidebar, { props: { store } }).body
+  assert.ok(trailHtml.includes('Search pages'))
   assert.ok(trailHtml.includes('New branch'))
   assert.ok(trailHtml.includes('ދިވެހި ޞަފްޙާ'))
   assert.ok(trailHtml.includes('Sub Article'))
@@ -1815,7 +1816,7 @@ test('Trail favicons stay strictly isolated across cross-origin navigations, nod
   assert.equal(store.trailNodeFavicon(reusedNode), '', 'reused node ID must NEVER inherit closed node favicon')
 
   // Verify SSR output renders each Trail row with its own distinct favicon src.
-  const html = render(BrowserTrailPopover, { props: { store, docked: true } }).body
+  const html = render(BrowserSidebar, { props: { store } }).body
   for (const site of sites.slice(0, 5)) {
     assert.ok(html.includes(`src="${site.fav}"`), `SSR includes favicon for ${site.url}`)
   }

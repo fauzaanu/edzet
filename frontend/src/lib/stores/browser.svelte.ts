@@ -52,7 +52,7 @@ import {
 } from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
-export type BrowserToolbarBar = 'tools' | 'adblock' | 'view' | null
+export type BrowserToolbarBar = 'adblock' | 'view' | null
 
 const OVERLAY_PREVIEW_TIMEOUT_MS = 120
 const MAX_PREVIEW_CACHE_ENTRIES = 8

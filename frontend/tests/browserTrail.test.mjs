@@ -25,6 +25,7 @@ import {
   findTrailNode,
   flattenTrailTree,
   formatTrailTitleAndSite,
+  trailPageRows,
   healAnnotationSelector,
   joinStoredBrowserDocument,
   navigateFromNode,
@@ -483,4 +484,30 @@ test('formatTrailTitleAndSite splits clean titles and site names for single-line
       site: 'example.org',
     },
   )
+})
+
+test('sidebar compresses linear visits, keeps fork context and searches collapsed branches', () => {
+  const doc = createEmptyBrowserDocument()
+  doc.nodes = Array.from({ length: 20 }, (_, i) => ({
+    id: String(i), parentId: i ? String(i - 1) : '', title: 'Visit ' + i,
+    url: 'https://edzet.com/visit/' + i, active: i === 19,
+  }))
+  doc.nodes.push({ id: 'other', parentId: '1', title: 'Other', url: 'https://edzet.com/archive', active: false })
+  const tree = buildTrailTree(doc)
+  const all = flattenTrailTree(tree)
+  const visible = flattenTrailTree(tree, new Set(['1']))
+  assert.equal(trailPageRows(visible, '').length, 2)
+  const rows = trailPageRows(all, '')
+  assert.equal(rows[0].site, 'edzet.com')
+  assert.equal(rows[1].site, '')
+  assert.equal(rows[1].fork, true)
+  assert.equal(rows[2].branch, true)
+  assert.equal(rows[19].indent, 1)
+  assert.equal(rows.at(-1).parentTitle, 'Visit 1')
+  const results = trailPageRows(all, ' VISIT 19 ')
+  assert.equal(results.length, 1)
+  assert.equal(results[0].indent, 0)
+  assert.equal(results[0].site, 'edzet.com')
+  assert.equal(trailPageRows(all, 'ARCHIVE')[0].title, 'Other')
+  assert.deepEqual(trailPageRows(all, 'missing'), [])
 })

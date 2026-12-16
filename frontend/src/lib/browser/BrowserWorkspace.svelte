@@ -14,7 +14,7 @@
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
-  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
+  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
@@ -29,6 +29,18 @@
   } = $props()
 
   let toolbar = $state<{ focusAddressBar?: () => void }>()
+  let width = $state(0)
+  const stacked = $derived(width > 0 && width <= 625)
+  const sidebarOpen = $derived(store.workspaceTrailOpen && !(stacked && store.commentsPanelOpen))
+
+  function toggleSidebar() {
+    if (stacked && store.commentsPanelOpen) {
+      store.closeCommentsPanel()
+      if (store.workspaceTrailOpen) return
+    }
+    store.toggleTrailPanel('workspace')
+  }
+
   let quickUrl = $state('')
   let creating = $state(false)
 
@@ -167,6 +179,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   class="browser-workspace"
+  bind:clientWidth={width}
   aria-label="Browser workspace"
   data-browser-surface="workspace"
   onkeydown={handleKeydown}
@@ -220,8 +233,8 @@
     <BrowserToolbar
       bind:this={toolbar}
       {store}
-      surface="workspace"
-      onswitchsurface={onswitchtosidepane}
+      {sidebarOpen}
+      ontoggle={toggleSidebar}
     />
     {#if store.activeToolbarBar === 'adblock'}
       <BrowserAdBlockBar {store} />
@@ -231,23 +244,25 @@
     {#if store.findOpen}
       <BrowserFindBar {store} />
     {/if}
-    <div class="browser-stage" class:resizing={draggingPanel !== null}>
-      {#if store.workspaceTrailOpen}
+    <div class="browser-stage" class:stacked class:resizing={draggingPanel !== null}>
+      {#if sidebarOpen}
         <aside
           bind:this={trailAsideEl}
           class="docked-panel docked-left"
           class:dragging={draggingPanel === 'trail'}
           style:--trail-panel-width={`${store.trailPanelWidth}px`}
-          aria-label="Browser trails"
+          aria-label="Pages and browser tools"
         >
-          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel('workspace')} />
+          {#key store.activeFile?.id}
+            <BrowserSidebar {store} onswitchsurface={onswitchtosidepane} />
+          {/key}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <div
             class="panel-resize-handle handle-end"
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize trails panel"
+            aria-label="Resize browser sidebar"
             aria-valuemin={MIN_TRAIL_PANEL_WIDTH}
             aria-valuemax={MAX_TRAIL_PANEL_WIDTH}
             aria-valuenow={store.trailPanelWidth}
@@ -319,6 +334,7 @@
   .docked-panel {
     position: relative;
     flex: none;
+    max-inline-size: 55%;
     min-block-size: 0;
     block-size: 100%;
     display: flex;
@@ -337,6 +353,24 @@
     inline-size: var(--comments-panel-width, 320px);
     border-inline-start: 1px solid var(--line);
   }
+
+  .browser-stage:has(.docked-left):has(.docked-right) .docked-panel {
+    max-inline-size: 37%;
+  }
+
+  /* Keep a usable native viewport even when the workspace sits between two panes. */
+  .browser-stage.stacked {
+    flex-direction: column;
+  }
+  .stacked .docked-panel {
+    order: -1;
+    inline-size: 100%;
+    max-inline-size: none;
+    block-size: 46%;
+    border-inline: 0;
+    border-block-end: 1px solid var(--line);
+  }
+  .stacked .panel-resize-handle { display: none; }
 
   .panel-resize-handle {
     position: absolute;

@@ -2,45 +2,25 @@
   import {
     ArrowLeft,
     ArrowRight,
-    Ellipsis,
-    GitBranch,
     Globe,
     Lock,
-    Maximize2,
-    MessageSquare,
-    MessageSquarePlus,
-    PanelRight,
+    PanelLeft,
     RotateCw,
-    Search,
-    Shield,
-    ShieldOff,
-    SlidersHorizontal,
     X,
   } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
   let {
     store = browserStore,
-    surface = 'workspace',
+    sidebarOpen,
+    ontoggle,
     compact = false,
-    showSurfaceSwitch = true,
-    onswitchsurface,
   }: {
     store?: BrowserStore
-    surface?: 'workspace' | 'side-pane'
+    sidebarOpen: boolean
+    ontoggle: () => void
     compact?: boolean
-    showSurfaceSwitch?: boolean
-    onswitchsurface?: () => void
   } = $props()
-
-  const toolsId = $props.id()
-  let toolsButton: HTMLButtonElement | undefined
-  const toolsOpen = $derived(store.activeToolbarBar === 'tools')
-
-  function dismissTools() {
-    store.closeToolbarBar()
-    toolsButton?.focus({ preventScroll: true })
-  }
 
   let addressEl: HTMLInputElement | undefined
   let editingAddress = $state(false)
@@ -55,24 +35,8 @@
     return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '')
   })
 
-  const hasFile = $derived(Boolean(store.activeFile))
-  const trailOpen = $derived(surface === 'side-pane' ? store.sidePaneTrailOpen : store.workspaceTrailOpen)
-  const trailCount = $derived(hasFile ? store.flatTrailItems.length : store.tabs.length)
-  const noteCount = $derived(store.activeNodeAnnotations.length)
-  const totalNoteCount = $derived(store.allAnnotations.length)
-  const unanchoredCount = $derived(store.unanchoredCount)
-  const pinActive = $derived(store.pinModeActive)
-
-  const adBlockEnabled = $derived(store.settings.adBlockEnabled && store.adBlockStatus.enabled)
-  const adBlockPaused = $derived(store.effectiveAdBlockPaused)
-  const blockedCount = $derived(store.effectiveBlockedCount)
-  const adBlockActive = $derived(adBlockEnabled && !adBlockPaused)
-
-  const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
-
   function selectAddress() {
     if (!addressEl) return
-    if (toolsOpen) store.closeToolbarBar()
     addressDraft = activeUrl
     editingAddress = true
     // Select the complete URL, including the scheme hidden while unfocused.
@@ -92,25 +56,20 @@
     addressEl?.blur()
     if (target) void store.navigate(target)
   }
-
-  function handlePinToggle() {
-    if (pinActive) void store.cancelPinMode()
-    else void store.startPinMode()
-  }
-
-  function switchSurface() {
-    dismissTools()
-    if (onswitchsurface) {
-      onswitchsurface()
-      return
-    }
-    if (surface === 'workspace') store.openSidePane()
-    else store.popToWorkspaceTab()
-  }
 </script>
 
 <div class="browser-toolbar-wrap" class:compact>
   <div class="browser-toolbar" role="toolbar" aria-label="Browser navigation">
+    <button
+      type="button"
+      class="ghost sm icon sidebar-toggle"
+      aria-expanded={sidebarOpen}
+      aria-label="Browser sidebar"
+      title={sidebarOpen ? 'Hide browser sidebar' : 'Show pages and browser tools'}
+      onclick={ontoggle}
+    >
+      <PanelLeft size={16} strokeWidth={1.75} />
+    </button>
     <div class="nav-group">
       <button
         type="button"
@@ -158,19 +117,6 @@
       {/if}
     </div>
 
-    <button
-      type="button"
-      class="ghost sm trail-trigger"
-      aria-pressed={trailOpen}
-      aria-expanded={trailOpen}
-      aria-label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
-      title={hasFile ? `Toggle trails panel (${trailCount})` : `Toggle tabs panel (${trailCount})`}
-      onclick={() => store.toggleTrailPanel(surface)}
-    >
-      <GitBranch size={13} strokeWidth={1.8} />
-      <span>{hasFile ? 'Trail' : 'Tabs'}</span>
-    </button>
-
     <form class="address-form" onsubmit={submitAddress}>
       <span class="origin-icon" class:secure={isSecure} aria-hidden="true" title={isSecure ? 'HTTPS connection' : 'Page address'}>
         {#if isSecure}
@@ -204,125 +150,12 @@
       />
     </form>
 
-    <button
-      type="button"
-      class="ghost sm pin-btn"
-      disabled={!activeTab}
-      aria-pressed={pinActive}
-      aria-label={pinActive ? 'Cancel pin mode' : 'Pin note to page element'}
-      title={pinActive ? 'Click any element to pin a note (Esc to cancel)' : 'Pin a note to any page element (Cmd/Ctrl+Shift+M)'}
-      onclick={handlePinToggle}
-    >
-      <MessageSquarePlus size={15} strokeWidth={1.75} />
-      <span>{pinActive ? 'Cancel' : 'Pin'}</span>
-    </button>
-
-    <button
-      type="button"
-      bind:this={toolsButton}
-      class="ghost sm icon tools-button"
-      aria-label="Browser tools"
-      title="Browser tools"
-      aria-controls={toolsOpen ? toolsId : undefined}
-      aria-expanded={toolsOpen}
-      onclick={() => store.toggleToolbarBar('tools')}
-    >
-      <Ellipsis size={16} />
-    </button>
+    {#if store.pinModeActive && !sidebarOpen}
+      <button class="ghost sm icon" title="Cancel pin mode (Esc)" aria-label="Cancel pin mode" onclick={() => void store.cancelPinMode()}>
+        <X size={14} />
+      </button>
+    {/if}
   </div>
-
-  <!-- Keep tools in flow so the native browser surface stays visible and interactive. -->
-  {#if toolsOpen}
-    <div
-      id={toolsId}
-      tabindex="-1"
-      class="tools"
-      role="toolbar"
-      aria-label="Browser tools"
-      onkeydown={event => {
-        if (event.key === 'Escape' && !event.isComposing) {
-          event.preventDefault()
-          dismissTools()
-        }
-      }}
-    >
-      <button
-        type="button"
-        class="ghost sm"
-        aria-pressed={store.commentsPanelOpen}
-        title={`${noteCount} on this page, ${totalNoteCount} in trail, ${unanchoredCount} unanchored`}
-        onclick={() => {
-          dismissTools()
-          store.toggleCommentsPanel()
-        }}
-      >
-        <MessageSquare size={14} strokeWidth={1.75} />
-        Notes
-        {#if totalNoteCount > 0}<span>{totalNoteCount}</span>{/if}
-      </button>
-      <button
-        type="button"
-        class="ghost sm"
-        disabled={!activeTab}
-        aria-pressed={store.findOpen}
-        aria-label="Find in page"
-        title="Find in page (Cmd/Ctrl+F)"
-        onclick={() => {
-          dismissTools()
-          if (store.findOpen) void store.closeFind()
-          else store.openFind()
-        }}
-      >
-        <Search size={14} strokeWidth={1.75} />
-        Find
-      </button>
-      <button
-        type="button"
-        class="ghost sm"
-        title="Zoom, appearance, and viewport"
-        onclick={() => {
-          toolsButton?.focus({ preventScroll: true })
-          store.toggleToolbarBar('view')
-        }}
-      >
-        <SlidersHorizontal size={14} strokeWidth={1.75} />
-        View <span>{zoomPercent}%</span>
-      </button>
-      <button
-        type="button"
-        class="ghost sm"
-        title={adBlockActive ? `${blockedCount} blocked on this page` : 'Ad blocker paused or off'}
-        onclick={() => {
-          toolsButton?.focus({ preventScroll: true })
-          store.toggleToolbarBar('adblock')
-        }}
-      >
-        {#if adBlockActive}
-          <Shield size={14} strokeWidth={1.75} />
-        {:else}
-          <ShieldOff size={14} strokeWidth={1.75} />
-        {/if}
-        Ad blocker
-        <span>{adBlockActive ? blockedCount : adBlockEnabled ? 'Paused' : 'Off'}</span>
-      </button>
-      {#if showSurfaceSwitch}
-        <button
-          type="button"
-          class="ghost sm"
-          title={surface === 'workspace' ? 'Dock to side pane' : 'Open in full tab'}
-          onclick={switchSurface}
-        >
-          {#if surface === 'workspace'}
-            <PanelRight size={14} strokeWidth={1.75} />
-            Dock
-          {:else}
-            <Maximize2 size={14} strokeWidth={1.75} />
-            Full tab
-          {/if}
-        </button>
-      {/if}
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -335,8 +168,7 @@
   }
 
   .browser-toolbar,
-  .nav-group,
-  .tools {
+  .nav-group {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -344,29 +176,12 @@
   .browser-toolbar {
     padding: 6px 8px;
   }
-  .browser-toolbar button,
-  .tools button {
-    flex: none;
-    gap: 5px;
-    font-size: var(--fs-12);
-    border-radius: var(--r-chip);
+  .sidebar-toggle {
+    margin-inline-end: 4px;
   }
-  .browser-toolbar button:not(.icon),
-  .tools button {
-    padding-inline: 7px;
-  }
-  .tools-button[aria-expanded='true'] {
+  .sidebar-toggle[aria-expanded='true'] {
     color: var(--accent);
     background: var(--selection);
-  }
-  .tools {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding: 0 8px 5px;
-  }
-  .tools span {
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
   }
 
   .address-form {
@@ -430,26 +245,8 @@
       inline-size: 26px;
       padding-inline: 0;
     }
-    .browser-toolbar button span {
-      display: none;
-    }
     .nav-group {
       gap: 0;
-    }
-    .tools {
-      padding-inline: 4px;
-      justify-content: flex-start;
-    }
-    .tools button.sm {
-      padding-inline: 5px;
-      gap: 3px;
-    }
-  }
-  @container (max-width: 365px) {
-    .compact .tools button.sm {
-      flex: 1 1 45%;
-      justify-content: flex-start;
-      gap: 6px;
     }
   }
 </style>

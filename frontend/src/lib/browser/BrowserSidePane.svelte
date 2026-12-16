@@ -12,7 +12,7 @@
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
-  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
+  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
@@ -155,10 +155,9 @@
       <BrowserToolbar
         bind:this={toolbar}
         {store}
-        surface="side-pane"
+        sidebarOpen={store.sidePaneTrailOpen}
+        ontoggle={() => store.toggleTrailPanel('side-pane')}
         compact
-        showSurfaceSwitch={false}
-        onswitchsurface={popToTab}
       />
       {#if store.activeToolbarBar === 'adblock'}
         <BrowserAdBlockBar {store} compact />
@@ -169,8 +168,10 @@
         <BrowserFindBar {store} />
       {/if}
       {#if store.sidePaneTrailOpen}
-        <section class="inline-drawer" aria-label="Browser trails">
-          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel('side-pane')} />
+        <section class="inline-drawer sidebar-drawer" aria-label="Pages and browser tools">
+          {#key store.activeFile?.id}
+            <BrowserSidebar {store} compact />
+          {/key}
         </section>
       {:else if store.commentsPanelOpen}
         <section class="inline-drawer" aria-label="Page notes">
@@ -244,6 +245,8 @@
     align-items: center;
     gap: 2px;
   }
+
+  .inline-drawer.sidebar-drawer { flex-basis: 46%; }
 
   .inline-drawer {
     flex: 0 1 auto;

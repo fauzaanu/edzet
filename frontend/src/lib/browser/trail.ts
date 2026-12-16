@@ -1493,3 +1493,29 @@ export function formatTrailTitleAndSite(title: string, url: string): { title: st
   const site = fallbackSite && fallbackSite.toLowerCase() !== rawTitle.toLowerCase() ? fallbackSite : ''
   return { title: rawTitle, site }
 }
+
+/** Use the complete tree when filtering so collapsed pages remain discoverable.
+ * A long sequence of visits only adds indentation at actual forks. */
+export function trailPageRows(items: readonly TrailTreeItem[], query: string) {
+  const filter = query.trim().toLowerCase()
+  const parents = new Map<string, { indent: number; site: string; title: string; fork: boolean }>()
+  return items.flatMap(({ node, children, annotationCount, unanchoredCount }) => {
+    const parent = parents.get(node.parentId)
+    const { title, site } = formatTrailTitleAndSite(node.title, node.url)
+    const indent = parent ? Math.min(3, parent.indent + Number(parent.fork)) : 0
+    parents.set(node.id, { indent, site, title, fork: children.length > 1 })
+    if (filter && ![node.title, node.url].some(value => value.toLowerCase().includes(filter))) return []
+    return [{
+      node,
+      title,
+      site: !filter && parent?.site === site ? '' : site,
+      parentTitle: parent?.title ?? '',
+      indent: filter ? 0 : indent,
+      branch: !filter && Boolean(parent?.fork),
+      fork: !filter && children.length > 1,
+      expandable: !filter && children.length > 0,
+      annotationCount,
+      unanchoredCount,
+    }]
+  })
+}

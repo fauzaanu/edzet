@@ -48,13 +48,14 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 ## Projects sidebar (files and quota footer)
 
 - Show the current project first, then pinned projects and those used within seven days. Settled holds older and manually settled folders. Opening a settled project restores it. Only the current project expands. Keep pinned files and live work above the remaining file cards without duplicates. Show file type and edit age or live working time on the second line, and keep names `dir="auto"`.
+- Keep files in a flat list inside rounded project cards. Show each file’s subfolder as a badge. Manage folders in the active project menu lists empty folders and folder actions.
 - Files view beside Search files can limit the list to pinned, current and working files. It also controls compact rows, file counts (off by default) and file type labels. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
 - Switching folders saves unsaved edits and keeps chat turns alive. Each folder has a `+` to create or import in that folder (switching to it first). Keep it visible on the active folder and reveal it on hover or focus elsewhere. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
 - Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
 
 ## Browser controls
 
-- Keep navigation, Trail or Tabs, the address field, Pin and Browser tools on the main row. Place Notes, Find, View, Ad blocker and the surface switch in the expandable tools row. Keep the row in flow so the native page resizes with it.
+- Keep one browser sidebar toggle, navigation and the address field on the main row. The sidebar holds searchable pages or tabs, note pinning, Notes, Find, View, Ad blocker and docking. Indent at forks and search across collapsed branches. Keep panels and contextual bars in flow so the native page resizes with them.
 - Settings, Plugins and Benchmark have direct buttons in the Projects footer. Connect via MCP is in More tools. When Projects is hidden the same tools move above the canvas.
 
 ## Right sidebar, Chat, and Sub-agents UI
