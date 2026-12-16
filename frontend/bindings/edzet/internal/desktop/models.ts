@@ -186,6 +186,7 @@ export interface BrowserTab {
  * BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserTabList {
+    "revision": number;
     "agentDocumentId"?: string;
     "agentBackground"?: boolean;
     "agentProjectId"?: string;

@@ -251,6 +251,8 @@ export class BrowserStore {
   activeFile = $state.raw<BrowserFileDTO | null>(null)
   agentProjectId = $state('')
   private preparing: Promise<BrowserFileDTO | null> | null = null
+  private tabRevision = 0
+
   private pendingEvents: Array<() => void> | null = null
   fileLoading = $state(false)
   fileSaving = $state(false)
@@ -588,6 +590,15 @@ export class BrowserStore {
     return true
   }
 
+  // A delayed hydration or tab list must not undo a newer native selection.
+  // Same-revision agent calls still need to reveal an already selected page.
+  private acceptTabRevision(revision?: number): boolean {
+    if (revision === undefined) return true
+    if (revision < this.tabRevision) return false
+    this.tabRevision = revision
+    return true
+  }
+
   private receiveEvent(event: () => void): void {
     if (this.pendingEvents) this.pendingEvents.push(event)
     else event()
@@ -601,8 +612,9 @@ export class BrowserStore {
       this.api.onProgress(progress => this.applyProgress(progress)),
       this.api.onTabsChange(list => this.receiveEvent(() => {
         const project = list.agentProjectId
+        if (project && this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) return
+        if (!this.acceptTabRevision(list.revision)) return
         if (project) {
-          if (this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) return
           const id = list.agentDocumentId
           if (!id || !list.tabs.some(t => t.documentId === id && t.projectId === project)) return
           if (!list.agentBackground) {
@@ -1961,7 +1973,9 @@ export class BrowserStore {
   async refreshTabs(): Promise<void> {
     try {
       const result = await this.api.listTabs()
-      this.applyTabs(result.tabs ?? [], result.activeTabId ?? null)
+      this.receiveEvent(() => {
+        if (this.acceptTabRevision(result.revision)) this.applyTabs(result.tabs ?? [], result.activeTabId ?? null)
+      })
     } catch (cause) {
       this.error = errorMessage(cause)
     }

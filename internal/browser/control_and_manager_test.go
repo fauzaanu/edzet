@@ -1184,3 +1184,47 @@ func TestOpenTabRequiresWorkspaceResolver(t *testing.T) {
 		t.Fatal("opened without a file resolver")
 	}
 }
+
+func TestConcurrentAgentOpensPublishEachSelectionBeforeNextOpen(t *testing.T) {
+	backend := newMockBackend()
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	mgr, err := NewManager(ManagerOptions{
+		AppDataDir: t.TempDir(), ResolveFile: testBrowserFile, Backend: backend,
+		OnChanged: func(ev ChangedEvent) {
+			if ev.Operation == "tab_opened" {
+				once.Do(func() { close(started); <-release })
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	results := make(chan TabState, 2)
+	open := func(url string) {
+		tab, err := mgr.OpenTab(t.Context(), OpenTabOptions{URL: url, FromAgent: true})
+		if err != nil {
+			t.Error(err)
+		}
+		results <- tab
+	}
+	go open("https://www.britannica.com/")
+	select {
+	case <-started:
+	case <-results:
+		t.Fatal("first selection was never published")
+	}
+	go open("https://orias.berkeley.edu/")
+	if mgr.agentOpenMu.TryLock() {
+		mgr.agentOpenMu.Unlock()
+		t.Error("released agent open before delivering selection")
+	}
+	close(release)
+	<-results
+	<-results
+	tabs, active, revision := mgr.TabSnapshot()
+	if len(tabs) != 2 || tabs[1].URL != "https://orias.berkeley.edu/" || tabs[1].ID != active || revision != 2 {
+		t.Fatalf("out of order opens: %+v", tabs)
+	}
+}

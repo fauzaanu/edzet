@@ -2082,3 +2082,46 @@ test('a project switch during file preparation cancels navigation and rejects st
   assert.ok(!bridge.calls.some(([name]) => name === 'openTab'))
   stop()
 })
+
+test('research follows each same-file open despite delayed Google events and hydration', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    files: [makeBrowserFile('research', { nodes: [], meta: { activeNode: '' } })],
+  })
+  let reveals = 0
+  const store = new BrowserStore(bridge, {
+    currentProject: () => 'proj-1',
+    onAgentPage() { reveals++; return true },
+  })
+  const stop = store.start()
+  await store.hydrate()
+  const tabs = ['www.google.com', 'www.britannica.com', 'orias.berkeley.edu'].map((host, i) =>
+    makeTab(host, { url: 'https://' + host, title: host, documentId: 'research', projectId: 'proj-1', active: true }))
+  const snapshot = i => ({
+    tabs: tabs.slice(0, i + 1).map((tab, j) => ({ ...tab, active: j === i, parentTabId: tabs[j - 1]?.id })),
+    activeTabId: tabs[i].id, agentDocumentId: 'research', agentProjectId: 'proj-1', revision: i + 1,
+  })
+  const emit = i => { for (const fn of bridge.listeners.tabs) fn(snapshot(i)) }
+  emit(0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.activeTrailNode.url, tabs[0].url)
+  let release
+  bridge.listTabs = () => new Promise(resolve => { release = resolve })
+  const pending = store.refreshTabs()
+  for (const i of [1, 2]) {
+    emit(i)
+    bridge.emitTabUpdate({ ...tabs[0], title: 'Google Search' })
+    emit(0)
+    assert.equal(store.activeTab.id, tabs[i].id)
+    assert.equal(store.activeTrailNode.url, tabs[i].url)
+  }
+  release(snapshot(0))
+  await pending
+  assert.equal(reveals, 3)
+  assert.equal(store.activeTab.id, tabs[2].id)
+  await store.flushActiveFileSave()
+  const saved = bridge.files.get('research')
+  assert.equal(saved.nodes.find(n => n.id === saved.meta.activeNode).url, tabs[2].url)
+  assert.deepEqual(saved.nodes.map(n => n.url), tabs.map(t => t.url))
+  stop()
+})

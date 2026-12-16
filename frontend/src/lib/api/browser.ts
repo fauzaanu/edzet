@@ -118,6 +118,7 @@ export interface BrowserTab {
 }
 
 export interface BrowserTabList {
+  revision?: number
   agentProjectId?: string
   agentDocumentId?: string
   agentBackground?: boolean
@@ -508,6 +509,7 @@ export function createWailsBrowserBridge(): BrowserBridge {
     clearBrowsingData: () => BrowserServiceBindings.ClearBrowsingData(),
     listTabs: () =>
       BrowserServiceBindings.ListTabs().then(list => ({
+        revision: list.revision,
         tabs: (list.tabs ?? []) as BrowserTab[],
         activeTabId: list.activeTabId ?? null,
       })),

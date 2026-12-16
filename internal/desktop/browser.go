@@ -103,6 +103,7 @@ type BrowserTab struct {
 
 // BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
 type BrowserTabList struct {
+	Revision        uint64       `json:"revision"`
 	AgentDocumentID string       `json:"agentDocumentId,omitempty"`
 	AgentBackground bool         `json:"agentBackground,omitempty"`
 	AgentProjectID  string       `json:"agentProjectId,omitempty"`
@@ -1041,16 +1042,17 @@ func (s *BrowserService) buildStatus(mgr *browser.Manager) BrowserEngineStatus {
 }
 
 func (s *BrowserService) buildTabList(mgr *browser.Manager) BrowserTabList {
-	rawTabs := mgr.ListTabs()
+	rawTabs, id, revision := mgr.TabSnapshot()
 	tabs := make([]BrowserTab, 0, len(rawTabs))
 	for _, t := range rawTabs {
 		tabs = append(tabs, s.mapTab(t))
 	}
 	var active *string
-	if id := mgr.ActiveTabID(); id != "" {
+	if id != "" {
 		active = &id
 	}
 	return BrowserTabList{
+		Revision:    revision,
 		Tabs:        tabs,
 		ActiveTabID: active,
 	}

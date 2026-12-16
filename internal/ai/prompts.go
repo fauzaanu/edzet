@@ -207,7 +207,7 @@ Call edzet_browser_status first, before any provider or harness search, external
 		return first + "Edzet Browser is read-only. Inspect relevant current-project tabs with edzet_browser_snapshot (pass tabs[].id as tabId). Cite sources inspected. Report if interaction is needed.\n" + fallback
 	}
 	return first + `With access and a ready or running engine, use Edzet so the user can follow live and revisit sources in the project's saved browser file and Trails. A closed browser, no tabs or no file is normal. Reuse a relevant tab matching projectId and documentId (browser file), or call edzet_browser_open with a source or search engine URL in url. It binds to the open project's selected or most recently updated browser file, creating one if needed.
-Pass the tab's id as tabId on subsequent calls. Use edzet_browser_navigate for URLs, edzet_browser_snapshot to inspect pages and edzet_browser_act with fresh refs to submit searches and follow links. Use edzet_browser_wait_for as needed. Open and inspect actual sources beyond snippets, cite visited URLs and preserve Trails.
+Open each research source in the foreground, one at a time. Omit background unless the user explicitly requests background tabs. Pass the tab's id as tabId on subsequent calls. Use edzet_browser_navigate for URLs, edzet_browser_snapshot to inspect pages and edzet_browser_act with fresh refs to submit searches and follow links. Use edzet_browser_wait_for as needed. Open and inspect actual sources beyond snippets, cite visited URLs and preserve Trails.
 ` + fallback
 }
 

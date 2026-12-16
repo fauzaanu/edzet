@@ -50,7 +50,7 @@ type browserOpenInput struct {
 	URL            string `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
 	ProfileID      string `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 	ProfileIDSnake string `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
-	Background     bool   `json:"background,omitempty" jsonschema:"Open the tab in the background without activating it"`
+	Background     bool   `json:"background,omitempty" jsonschema:"Default false. Set true only if the user explicitly requests a background tab"`
 }
 
 type browserNavigateInput struct {
@@ -296,7 +296,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
-	tool(cat, category, "browser_open", "Open a source or search engine URL in Edzet Browser (http://, https://, or about:blank). Automatically reuse the selected or latest browser file in the open project or create one for saved Trails. Pass the returned id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
+	tool(cat, category, "browser_open", "Open and show each source or search engine URL in Edzet Browser (http://, https://, or about:blank). Omit background for normal research, including multiple sources. Automatically reuse the selected or latest browser file in the open project or create one for saved Trails. Pass the returned id as tabId. Requires installed engine and AI access.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserOpenInput) (browser.TabState, error) {
 		return mgr.OpenTab(ctx, browser.OpenTabOptions{
 			URL:        in.URL,
 			Background: in.Background,

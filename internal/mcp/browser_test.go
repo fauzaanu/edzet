@@ -1026,3 +1026,62 @@ func TestBrowserDispatchRequiresDurableFile(t *testing.T) {
 		t.Fatal("backend advanced or replaced deleted file")
 	}
 }
+
+type researchBackend struct {
+	*mcpStubBrowserBackend
+	onTabEvent func(browser.TabEvent)
+}
+
+func (b *researchBackend) Init(_ context.Context, cfg browser.BackendConfig) error {
+	b.onTabEvent = cfg.OnTabEvent
+	return nil
+}
+
+func (b *researchBackend) SetVisible(_ context.Context, id string, visible bool) error {
+	tab := b.tabs[id]
+	tab.Visible = visible
+	b.tabs[id] = tab
+	return nil
+}
+
+func TestBrowserResearchOpensFollowEachSource(t *testing.T) {
+	backend := &researchBackend{mcpStubBrowserBackend: newMCPStubBrowserBackend()}
+	pages := make(chan string, 8)
+	loop, _, mgr := setupBrowserMCPWithEvents(t, backend, func(ev browser.ChangedEvent) {
+		if ev.AgentProjectID != "" {
+			pages <- ev.TabID
+		}
+	})
+	session := overHTTP(t, loop.URL, loop.Token)
+	var first, last browser.TabState
+	for i, url := range []string{"https://www.google.com/search?q=history", "https://www.britannica.com/", "https://orias.berkeley.edu/"} {
+		args := `{"url":"` + url + `"}`
+		name := "browser_open"
+		if i == 1 {
+			name, args = "call_tool", viaCallTool("edzet_browser_open", args)
+		}
+		var tab browser.TabState
+		if err := json.Unmarshal(successful(t, session, name, args), &tab); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = tab
+		} else if tab.ParentTabID != last.ID {
+			t.Fatal("missing opener")
+		}
+		if tab.DocumentID == "" || tab.DocumentID != first.DocumentID || !tab.Active || tab.URL != url || len(pages) != 1 || <-pages != tab.ID {
+			t.Fatalf("missing foreground page: %+v", tab)
+		}
+		backend.onTabEvent(browser.TabEvent{Kind: browser.TabEventStatus, TabID: first.ID, Title: "Google Search", Status: browser.NavStatusLoaded})
+		tabs, active, revision := mgr.TabSnapshot()
+		if len(tabs) != i+1 || active != tab.ID || revision <= uint64(i) || len(pages) != 0 {
+			t.Fatalf("unexpected selection after delayed event: %s", active)
+		}
+		for _, live := range tabs {
+			if live.Active != (live.ID == tab.ID) || backend.tabs[live.ID].Visible != live.Active {
+				t.Fatalf("native visibility mismatch: %+v", live)
+			}
+		}
+		last = tab
+	}
+}

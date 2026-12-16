@@ -74,6 +74,7 @@ type Manager struct {
 	downloadDirProvider        func() string
 	onDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 
+	agentOpenMu  sync.Mutex
 	initMu       sync.Mutex
 	visibilityMu sync.Mutex
 
@@ -90,6 +91,7 @@ type Manager struct {
 	closed         bool
 	tabs           map[string]*TabState
 	tabOrder       []string
+	tabRevision    uint64
 	activeTabID    string
 	viewportHidden bool
 	lastBounds     *ViewportRect
@@ -471,6 +473,13 @@ func (m *Manager) ToggleAdBlockSite(ctx context.Context, rawURLOrHost string) (A
 // Tab lifecycle & navigation.
 
 func (m *Manager) ListTabs() []TabState {
+	tabs, _, _ := m.TabSnapshot()
+	return tabs
+}
+
+// TabSnapshot reads the list and selection at the same revision. Desktop
+// events and async ListTabs replies can reach the workspace out of order.
+func (m *Manager) TabSnapshot() ([]TabState, string, uint64) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -480,7 +489,7 @@ func (m *Manager) ListTabs() []TabState {
 			out = append(out, m.copyTabLocked(tab))
 		}
 	}
-	return out
+	return out, m.activeTabID, m.tabRevision
 }
 
 func (m *Manager) GetTab(tabID string) (TabState, error) {
@@ -536,6 +545,15 @@ func (m *Manager) checkTabFile(ctx context.Context, tabID string) error {
 // OpenTab opens a new browser tab. When opts.FromAgent is true, global AI
 // browser access is enforced automatically.
 func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, error) {
+	// Keep concurrent research opens in order through native creation,
+	// visibility and delivery of each selection. Page loading remains async.
+	if opts.FromAgent {
+		m.agentOpenMu.Lock()
+		defer m.agentOpenMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return TabState{}, err
+		}
+	}
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
 	}
@@ -669,6 +687,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		b := *opts.Bounds
 		m.lastBounds = &b
 	}
+	m.tabRevision++
 	m.tabs[tabID] = tab
 	m.tabOrder = append(m.tabOrder, tabID)
 	result := m.copyTabLocked(tab)
@@ -705,6 +724,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 		m.mu.Unlock()
 		return NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
+	m.tabRevision++
 	delete(m.tabs, tabID)
 	m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == tabID })
 
@@ -771,6 +791,7 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 		m.mu.Unlock()
 		return TabState{}, NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
+	m.tabRevision++
 	prevID := m.activeTabID
 	if prevID != "" && prevID != tabID {
 		if prev, exists := m.tabs[prevID]; exists {
@@ -1497,6 +1518,7 @@ func (m *Manager) teardownRuntime(ctx context.Context) error {
 
 	m.mu.Lock()
 	tabIDs := slices.Clone(m.tabOrder)
+	m.tabRevision++
 	m.tabs = make(map[string]*TabState)
 	m.tabOrder = nil
 	m.activeTabID = ""
@@ -1754,6 +1776,7 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 			m.mu.Unlock()
 			return
 		}
+		m.tabRevision++
 		delete(m.tabs, ev.TabID)
 		m.tabOrder = slices.DeleteFunc(m.tabOrder, func(id string) bool { return id == ev.TabID })
 		var nextActiveID string

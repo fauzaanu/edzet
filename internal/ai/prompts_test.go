@@ -58,6 +58,9 @@ func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
 		if user != message || !strings.Contains(system, "built-in web search") || !strings.Contains(system, "never claim it was saved") || strings.Contains(system, "Never substitute web search") {
 			t.Errorf("access %d: fallback missing or misplaced: %s", access, system)
 		}
+		if access == BrowserInteractive && !strings.Contains(system, "Omit background unless the user explicitly requests background tabs") {
+			t.Error("missing foreground research guidance")
+		}
 		if access == BrowserUnavailable || access == BrowserDisabled {
 			if strings.Contains(system, "edzet_browser_") {
 				t.Errorf("access %d advertises unavailable tools", access)
