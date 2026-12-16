@@ -15,10 +15,11 @@
   import { formatElapsed, voice } from '../voice/voiceController.svelte'
 
   /** Docs shows the counts and the direction. Slides and Sheets show plugin items only, and nothing without any. */
-  let { mode = 'documents', toolsOpen = false, ontoggletools, formatting, actions }: {
+  let { mode = 'documents', toolsOpen = false, ontoggletools, exportMenu, formatting, actions }: {
     mode?: StudioMode
     toolsOpen?: boolean
     ontoggletools?: () => void
+    exportMenu?: Snippet
     formatting?: Snippet
     actions?: Snippet
   } = $props()
@@ -75,11 +76,11 @@
 {#snippet statusItem(item: StatusItemEntry)}
   {@const Icon = item.icon ? resolvePluginIcon(item.icon) : null}
   {#if item.onClick}
-    <button type="button" class="status-item" title={item.tooltip || item.text} onclick={() => plugins.runStatusItem(item)}>
+    <button type="button" class="status-item" aria-label={item.text} title={item.tooltip || item.text} onclick={() => plugins.runStatusItem(item)}>
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
     </button>
   {:else}
-    <span class="status-item" title={item.tooltip || item.text}>
+    <span class="status-item" class:plugin-stats={item.replacesCoreSlot === 'document-stats'} title={item.tooltip || item.text}>
       {#if Icon}<Icon size={12} strokeWidth={1.75} aria-hidden="true" />{/if}<span dir="auto">{item.text}</span>
     </span>
   {/if}
@@ -92,7 +93,7 @@
     <div class="document-actions">{@render actions?.()}</div>
   </div>
 {/if}
-<footer class="studio-status">
+<footer class="studio-status" class:docs>
   {#if docs && ontoggletools}
     <button type="button" class="tools-toggle ghost" aria-label="Document tools" aria-expanded={toolsOpen}
       aria-controls={toolsOpen ? 'document-tools' : undefined} title={toolsOpen ? 'Hide document tools' : 'Show document tools'}
@@ -159,10 +160,34 @@
     </div>
     {/if}
   </div>
+  {#if docs}{@render exportMenu?.()}{/if}
 </footer>
 {/if}
 
 <style>
+  /* Reserve both document actions. Extra plugin controls scroll between them. */
+  .studio-status.docs :is(.counts, .status-slot.left) { flex: 1 1 0; }
+  .studio-status.docs .status-slot.right { flex: none; }
+  .studio-status.docs .status-meta {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .studio-status :global(button.export-trigger) {
+    flex: none;
+    gap: 4px;
+    min-block-size: 23px;
+    padding: 0 8px;
+    border-radius: var(--r-chip);
+    color: var(--ink);
+    background: var(--pill);
+    box-shadow: inset 0 0 0 1px var(--field-line);
+    font-size: var(--fs-12);
+    font-weight: 600;
+  }
+  .studio-status :global(button.export-trigger:is(:hover:enabled, [aria-expanded="true"])) {
+    background: var(--pressed);
+  }
   .tools-toggle {
     flex: none;
     gap: 5px;
@@ -220,27 +245,41 @@
     #document-tools :global(.document-formats > button:nth-child(7)),
     #document-tools :global(.document-formats > button:last-child) { margin-inline-start: 0; }
   }
-  @container status (max-width: 760px) {
+  @container status (max-width: 840px) {
     .tools-toggle ~ .counts .reading-time { display: none; }
   }
-  @container status (max-width: 650px) {
+  @container status (max-width: 730px) {
     .tools-toggle ~ .counts .characters { display: none; }
   }
-  @container status (max-width: 540px) {
+  @container status (max-width: 620px) {
     .tools-toggle .full-label { display: none; }
     .tools-toggle .short-label { display: inline; }
     .tools-toggle :global(svg:first-child) { display: none; }
   }
-  @container status (max-width: 420px) {
-    .tools-toggle ~ .counts { display: none; }
+  @container status (max-width: 500px) {
+    .tools-toggle ~ .counts,
+    .studio-status.docs .plugin-stats,
+    .studio-status.docs .status-slot:has(> .plugin-stats:only-child),
+    .studio-status.docs button.status-item:has(:global(svg)) span,
+    .docs .status-meta .voice-trigger span { display: none; }
   }
-  @container status (max-width: 300px) {
-    .tools-toggle ~ .status-meta .voice-trigger span { display: none; }
+  @container status (max-width: 380px) {
     .tools-toggle .short-label { display: none; }
     .tools-toggle :global(svg:first-child) { display: block; }
   }
+  @container status (max-width: 350px) {
+    .studio-status :global(button.export-trigger svg) { display: none; }
+    .studio-status :global(button.export-trigger) { padding-inline: 5px; }
+    .direction-pill .direction-option { min-inline-size: 28px; padding-inline: 3px; }
+    .tools-toggle { gap: 1px; padding-inline: 2px; margin-inline-end: -6px; }
+    .tools-toggle :global(svg:last-child) { display: none; }
+    .docs .voice-trigger { padding-inline: 3px; }
+    .studio-status.docs .status-meta { gap: 2px; }
+    .studio-status.docs button.status-item { padding-inline: 2px; }
+    .studio-status :global(button.export-trigger) { margin-inline-start: -6px; }
+  }
   @media print {
-    #document-tools, .tools-toggle { display: none; }
+    #document-tools, .tools-toggle, .studio-status :global(.export-trigger) { display: none; }
   }
 
   .voice-split {

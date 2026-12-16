@@ -1126,7 +1126,7 @@
                     {#if editor.draft && !pluginTab && !studioView}
                       <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'documents'}
                         {toolsOpen} ontoggletools={canShowTools ? toggleDocumentTools : undefined}
-                        formatting={livePreview?.formattingControls()} actions={masthead?.documentControls()} />
+                        exportMenu={masthead?.documentExport()} formatting={livePreview?.formattingControls()} actions={masthead?.documentControls()} />
                     {/if}
                   </div>
                   {#if showBrowserSidePane && browserSidePaneView.component}

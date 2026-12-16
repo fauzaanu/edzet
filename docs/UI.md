@@ -42,7 +42,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 
 ## Hybrid rich document editor
 
-- Keep Document tools in the document status strip, collapsed by default. Remember its visibility locally. When expanded, show formatting, undo, redo, page setup, preview, export and history there, including when Projects is hidden. Keep the selection bubble for plugin actions and for formatting when the strip is collapsed.
+- Keep Document tools in the document status strip, collapsed by default. Remember its visibility locally. Keep Export visible in the status strip whether Document tools is collapsed or expanded, including when Projects is hidden. When expanded, show formatting, undo, redo, page setup, preview and history. Keep the selection bubble for plugin actions and for formatting when the strip is collapsed.
 - Edit rich documents in the hybrid editor: blocks render in place on `PageSheet`, with `FormatPopover` for block and selection formatting, the `PageStyles` dialog for page setup, type, styles, headers, and numbering, `TableEditor` for tables, and a read-only `PagePreview` of the exact pages.
 - `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
 

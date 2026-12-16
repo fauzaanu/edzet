@@ -205,14 +205,15 @@
     event.preventDefault()
     if (!event.repeat && active) void runExport(() => {})
   }
-  // The same controls render either in the workspace menus or on the open document strip.
+  // Export stays in the status bar independently of the expandable document strip.
+  export function documentExport() { return exportMenu }
   export function documentControls() { return documentStrip }
 </script>
 
-{#snippet fileMenus()}
+{#snippet exportMenu()}
   {#if active}
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass="ghost labelled export-trigger" disabled={studio.switching} width="16rem">
-      {#snippet trigger()}<FileDown size={15} strokeWidth={1.75} /><span class="action-label">{t('export')}</span>{/snippet}
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass="export-trigger" disabled={studio.switching} width="16rem">
+      {#snippet trigger()}<FileDown size={14} strokeWidth={1.75} />{t('export')}{/snippet}
       {#snippet children(close)}
         <ExportOptions onexport={format => void runExport(close, format)}
           onpluginexport={format => void runExport(close, undefined, format)}
@@ -221,6 +222,9 @@
       {/snippet}
     </Popover>
   {/if}
+{/snippet}
+
+{#snippet historyMenu()}
   {#if titleShown}
     {#key studio.document?.id}
       <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching || writingLocked} width="23.5rem">
@@ -245,7 +249,7 @@
 
 {#snippet documentStrip()}
   {@render editingCommands(() => {}, true)}
-  {@render fileMenus()}
+  {@render historyMenu()}
 {/snippet}
 
 <svelte:window onkeydown={printShortcut} />
@@ -326,7 +330,7 @@
           <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
         </button>
       {/if}
-      {#if !toolsOpen}{@render fileMenus()}{/if}
+      {#if !toolsOpen}{@render historyMenu()}{/if}
       <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="15rem">
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
         {#snippet children(close)}
