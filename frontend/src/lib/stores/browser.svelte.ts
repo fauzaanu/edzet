@@ -50,6 +50,10 @@ import {
 } from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
+export type BrowserToolbarBar = 'adblock' | 'view' | null
+
+const OVERLAY_PREVIEW_TIMEOUT_MS = 120
+const MAX_PREVIEW_CACHE_ENTRIES = 8
 
 export const MIN_SIDE_PANE_WIDTH = 320
 export const MAX_SIDE_PANE_WIDTH = 960
@@ -112,12 +116,16 @@ export class BrowserStore {
   private listeners: Unsubscribe[] = []
   private started = false
   private lastVisibilitySent: boolean | null = null
+  private pendingVisibility: boolean | null = null
+  private visibilitySyncPromise: Promise<void> | null = null
   private lastSyncedBounds: BrowserViewportRect | null = null
   private pendingBounds: BrowserViewportRect | null = null
   private boundsSyncPromise: Promise<void> | null = null
   private viewportMountSeq = 0
   private viewportTokens = new Set<number>()
   private viewportMountCount = $state(0)
+  private overlayCaptureSeq = 0
+  private tabPreviewCache = new Map<string, string>()
 
   private saveTimer: ReturnType<typeof setTimeout> | null = null
   private saveDirty = false
@@ -144,7 +152,10 @@ export class BrowserStore {
 
   pinModeActive = $state(false)
   repinAnnotationId = $state<string | null>(null)
-  toolbarPopoverOpen = $state(false)
+  commentsPanelOpen = $state(false)
+  trailPanelOpen = $state(false)
+  activeToolbarBar = $state<BrowserToolbarBar>(null)
+  viewportBackdropUrl = $state('')
 
   surfaceMode = $state<BrowserSurfaceMode>('hidden')
   sidePaneOpen = $state(false)
@@ -265,7 +276,7 @@ export class BrowserStore {
   }
 
   get overlaySuppressed(): boolean {
-    return this.overlayCount > 0 || this.toolbarPopoverOpen
+    return this.overlayCount > 0
   }
 
   get viewportMounted(): boolean {
@@ -395,6 +406,10 @@ export class BrowserStore {
       this.tabs = [...this.tabs, tab]
       if (!this.activeTabId) this.activeTabId = tab.id
     } else {
+      const prev = this.tabs[index]
+      if (prev && prev.url !== tab.url) {
+        this.tabPreviewCache.delete(tab.id)
+      }
       const next = [...this.tabs]
       next[index] = tab
       this.tabs = next
@@ -1205,6 +1220,8 @@ export class BrowserStore {
       const next = await this.api.uninstallEngine({ deleteSessionData })
       this.tabs = []
       this.activeTabId = null
+      this.tabPreviewCache.clear()
+      this.viewportBackdropUrl = ''
       this.findOpen = false
       this.findQuery = ''
       this.findMatches = 0
@@ -1276,6 +1293,7 @@ export class BrowserStore {
   async closeTab(tabId: string): Promise<void> {
     try {
       await this.api.closeTab(tabId)
+      this.tabPreviewCache.delete(tabId)
       const index = this.tabs.findIndex(tab => tab.id === tabId)
       if (index === -1) {
         await this.syncViewportVisibility()
@@ -1589,17 +1607,58 @@ export class BrowserStore {
     this.hostHooks.onOpenSettings?.()
   }
 
-  // ---- Native viewport bounds & overlay suppression ----
+  // ---- Inline docked panels & toolbar option bars (never pause CEF) ----
 
-  setToolbarPopoverOpen(open: boolean): void {
-    if (this.toolbarPopoverOpen === open) return
-    this.toolbarPopoverOpen = open
-    void this.syncViewportVisibility()
+  toggleCommentsPanel(): void {
+    const next = !this.commentsPanelOpen
+    this.commentsPanelOpen = next
+    if (next && this.surfaceMode === 'side-pane') {
+      this.trailPanelOpen = false
+    }
+    this.requestBoundsSync()
   }
+
+  closeCommentsPanel(): void {
+    if (!this.commentsPanelOpen) return
+    this.commentsPanelOpen = false
+    this.requestBoundsSync()
+  }
+
+  toggleTrailPanel(): void {
+    const next = !this.trailPanelOpen
+    this.trailPanelOpen = next
+    if (next && this.surfaceMode === 'side-pane') {
+      this.commentsPanelOpen = false
+    }
+    this.requestBoundsSync()
+  }
+
+  closeTrailPanel(): void {
+    if (!this.trailPanelOpen) return
+    this.trailPanelOpen = false
+    this.requestBoundsSync()
+  }
+
+  toggleToolbarBar(bar: 'adblock' | 'view'): void {
+    const next: BrowserToolbarBar = this.activeToolbarBar === bar ? null : bar
+    this.activeToolbarBar = next
+    if (next === 'adblock') {
+      void this.refreshAdBlockStatus()
+    }
+    this.requestBoundsSync()
+  }
+
+  closeToolbarBar(): void {
+    if (this.activeToolbarBar === null) return
+    this.activeToolbarBar = null
+    this.requestBoundsSync()
+  }
+
+  // ---- Native viewport bounds & overlay suppression ----
 
   /**
    * Increments the active Edzet overlay counter and hides the native Chromium
-   * subview while any modal, popover, or command palette is open over it.
+   * subview while any global modal, popover, or command palette is open over it.
    * Returns an idempotent disposer that calls `popOverlay()`.
    */
   pushOverlay(): Unsubscribe {
@@ -1607,7 +1666,23 @@ export class BrowserStore {
       const wasSuppressed = this.overlaySuppressed
       this.overlayCount += 1
       if (!wasSuppressed) {
-        void this.syncViewportVisibility(false)
+        const tab = this.activeTab
+        const cached = tab ? (this.tabPreviewCache.get(tab.id) ?? '') : ''
+        if (cached) {
+          this.viewportBackdropUrl = cached
+        }
+        const canCapture =
+          this.installed &&
+          this.viewportMounted &&
+          this.surfaceMode !== 'hidden' &&
+          Boolean(tab && !tab.crashed) &&
+          typeof this.api.captureViewportPreview === 'function'
+        if (canCapture && tab) {
+          const seq = ++this.overlayCaptureSeq
+          void this.capturePreviewAndHide(tab.id, seq)
+        } else {
+          void this.syncViewportVisibility(false)
+        }
       }
       let released = false
       return () => {
@@ -1623,9 +1698,48 @@ export class BrowserStore {
       if (this.overlayCount <= 0) return
       this.overlayCount -= 1
       if (!this.overlaySuppressed) {
+        this.overlayCaptureSeq += 1
         void this.syncViewportVisibility()
       }
     })
+  }
+
+  private async capturePreviewAndHide(tabId: string, seq: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const preview = await Promise.race<string>([
+        this.api.captureViewportPreview!(tabId).catch(() => ''),
+        new Promise<string>(resolve => {
+          timer = setTimeout(() => resolve(''), OVERLAY_PREVIEW_TIMEOUT_MS)
+        }),
+      ])
+      if (seq === this.overlayCaptureSeq && this.overlaySuppressed && preview) {
+        this.cacheTabPreview(tabId, preview)
+        this.viewportBackdropUrl = preview
+      }
+    } catch {
+      // Best-effort preview capture; fall through to hiding native view.
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer)
+      }
+    }
+    if (seq === this.overlayCaptureSeq && this.overlaySuppressed) {
+      await this.syncViewportVisibility(false)
+    }
+  }
+
+  private cacheTabPreview(tabId: string, dataUrl: string): void {
+    if (!tabId || !dataUrl) return
+    if (this.tabPreviewCache.has(tabId)) {
+      this.tabPreviewCache.delete(tabId)
+    }
+    this.tabPreviewCache.set(tabId, dataUrl)
+    while (this.tabPreviewCache.size > MAX_PREVIEW_CACHE_ENTRIES) {
+      const oldest = this.tabPreviewCache.keys().next().value
+      if (oldest === undefined) break
+      this.tabPreviewCache.delete(oldest)
+    }
   }
 
   requestBoundsSync(): void {
@@ -1709,16 +1823,54 @@ export class BrowserStore {
 
   private async syncViewportVisibility(force?: boolean): Promise<void> {
     const want = force !== undefined ? force : this.viewportVisible
-    if (this.lastVisibilitySent === want) return
-    this.lastVisibilitySent = want
-    try {
-      await this.api.setViewportVisible(want)
-      if (want && this.lastBounds && this.installed) {
-        await this.syncBounds(this.lastBounds, { force: true })
+    if (
+      this.lastVisibilitySent === want &&
+      this.pendingVisibility === null &&
+      !this.visibilitySyncPromise
+    ) {
+      if (want) {
+        this.viewportBackdropUrl = ''
       }
-    } catch {
-      // Reset cache so the next state change retries.
-      this.lastVisibilitySent = null
+      return
+    }
+    this.pendingVisibility = want
+    if (!this.visibilitySyncPromise) {
+      this.visibilitySyncPromise = this.drainVisibilitySync()
+    }
+    await this.visibilitySyncPromise
+  }
+
+  private async drainVisibilitySync(): Promise<void> {
+    try {
+      while (this.pendingVisibility !== null) {
+        const want = this.pendingVisibility
+        this.pendingVisibility = null
+        if (this.lastVisibilitySent === want) {
+          if (want) {
+            this.viewportBackdropUrl = ''
+          }
+          continue
+        }
+        try {
+          await this.api.setViewportVisible(want)
+          this.lastVisibilitySent = want
+          if (want && this.pendingVisibility === null) {
+            if (this.lastBounds && this.installed && this.viewportMounted) {
+              void this.syncBounds(this.lastBounds, { force: true })
+            }
+            this.requestBoundsSync()
+            this.viewportBackdropUrl = ''
+          }
+        } catch {
+          // Reset cache so the next state change retries cleanly.
+          this.lastVisibilitySent = null
+        }
+      }
+    } finally {
+      this.visibilitySyncPromise = null
+      if (this.pendingVisibility !== null) {
+        this.visibilitySyncPromise = this.drainVisibilitySync()
+      }
     }
   }
 
@@ -1738,6 +1890,11 @@ export class BrowserStore {
       if (this.findOpen) {
         event.preventDefault()
         void this.closeFind()
+        return true
+      }
+      if (this.activeToolbarBar !== null) {
+        event.preventDefault()
+        this.closeToolbarBar()
         return true
       }
       if (this.activeTab?.loading) {
@@ -1838,7 +1995,12 @@ export class BrowserStore {
     this.findActiveOrdinal = 0
     this.pinModeActive = false
     this.repinAnnotationId = null
-    this.toolbarPopoverOpen = false
+    this.commentsPanelOpen = false
+    this.trailPanelOpen = false
+    this.activeToolbarBar = null
+    this.viewportBackdropUrl = ''
+    this.tabPreviewCache.clear()
+    this.overlayCaptureSeq += 1
     this.activeFile = null
     this.programmaticNav = null
     this.pendingFocusAnnotationId = null
@@ -1847,6 +2009,7 @@ export class BrowserStore {
     this.lastBounds = null
     this.lastSyncedBounds = null
     this.pendingBounds = null
+    this.pendingVisibility = null
     this.lastVisibilitySent = null
     try {
       await this.api.setViewportVisible(false)

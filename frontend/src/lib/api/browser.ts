@@ -257,6 +257,7 @@ export interface BrowserBridge {
   stopFindInPage(tabId: string): Promise<void>
   syncBounds(rect: BrowserViewportRect): Promise<void>
   setViewportVisible(visible: boolean): Promise<void>
+  captureViewportPreview?(tabId?: string): Promise<string>
   takeControl(tabId: string): Promise<BrowserTab>
   handBack(tabId: string): Promise<BrowserTab>
   getAdBlockStatus(tabId?: string): Promise<BrowserAdBlockStatus>
@@ -524,6 +525,7 @@ export function createWailsBrowserBridge(): BrowserBridge {
     stopFindInPage: tabId => BrowserServiceBindings.StopFindInPage(tabId),
     syncBounds: rect => BrowserServiceBindings.SyncBounds(rect),
     setViewportVisible: visible => BrowserServiceBindings.SetViewportVisible(visible),
+    captureViewportPreview: (tabId = '') => BrowserServiceBindings.CaptureViewportPreview(tabId),
     takeControl: tabId => BrowserServiceBindings.TakeControl(tabId) as Promise<BrowserTab>,
     handBack: tabId => BrowserServiceBindings.HandBack(tabId) as Promise<BrowserTab>,
     getAdBlockStatus: (tabId = '') =>
@@ -612,6 +614,7 @@ export const browserApi: BrowserBridge = {
   stopFindInPage: tabId => activeBridge.stopFindInPage(tabId),
   syncBounds: rect => activeBridge.syncBounds(rect),
   setViewportVisible: visible => activeBridge.setViewportVisible(visible),
+  captureViewportPreview: tabId => activeBridge.captureViewportPreview?.(tabId) ?? Promise.resolve(''),
   takeControl: tabId => activeBridge.takeControl(tabId),
   handBack: tabId => activeBridge.handBack(tabId),
   getAdBlockStatus: tabId => activeBridge.getAdBlockStatus(tabId),

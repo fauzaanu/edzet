@@ -144,6 +144,28 @@ func (s *PageSession) SyncCosmeticCSS(ctx context.Context, css string) error {
 	return s.evalOverlayCommand(ctx, expr)
 }
 
+// CaptureViewportPreview grabs a fast viewport-only JPEG preview data URL via
+// CDP Page.captureScreenshot so Edzet can show the live page frame behind
+// global desktop modals without pausing or blanking the viewport.
+func (s *PageSession) CaptureViewportPreview(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var shotResp struct {
+		Data string `json:"data"`
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Page.captureScreenshot", map[string]any{
+		"format":  "jpeg",
+		"quality": 75,
+	}, &shotResp); err != nil {
+		return "", fmt.Errorf("cdp: Page.captureScreenshot preview: %w", err)
+	}
+	if shotResp.Data == "" {
+		return "", nil
+	}
+	return "data:image/jpeg;base64," + shotResp.Data, nil
+}
+
 func (s *PageSession) evalOverlayCommand(ctx context.Context, expr string) error {
 	if ctx == nil {
 		ctx = context.Background()

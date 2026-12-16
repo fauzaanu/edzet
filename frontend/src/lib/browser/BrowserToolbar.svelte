@@ -3,7 +3,6 @@
     ArrowLeft,
     ArrowRight,
     Bot,
-    ChevronDown,
     GitBranch,
     Globe,
     Hand,
@@ -11,33 +10,15 @@
     Maximize2,
     MessageSquare,
     MessageSquarePlus,
-    Monitor,
-    Moon,
     PanelRight,
     RotateCw,
     Search,
-    Settings,
     Shield,
     ShieldOff,
     SlidersHorizontal,
-    Smartphone,
-    Sun,
-    Tablet,
     X,
-    ZoomIn,
-    ZoomOut,
   } from '@lucide/svelte'
-  import {
-    MAX_BROWSER_ZOOM,
-    MIN_BROWSER_ZOOM,
-    type BrowserAppearance,
-    type BrowserViewportPreset,
-  } from '../api/browser'
-  import Popover from '../components/Popover.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
-  import BrowserAdBlockPopover from './BrowserAdBlockPopover.svelte'
-  import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
-  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
 
   let {
     store = browserStore,
@@ -56,7 +37,6 @@
   let addressEl: HTMLInputElement | undefined
   let editingAddress = $state(false)
   let addressDraft = $state('')
-  let openPopoverCount = 0
 
   const activeTab = $derived(store.activeTab)
   const activeUrl = $derived(activeTab?.url ?? store.activeTrailNode?.url ?? '')
@@ -80,44 +60,14 @@
   const adBlockActive = $derived(adBlockEnabled && !adBlockPaused)
 
   const zoomPercent = $derived(Math.round((activeTab?.zoomFactor ?? store.settings.defaultZoom ?? 1) * 100))
-  const activeAppearance = $derived<BrowserAppearance>(activeTab?.appearance ?? store.settings.defaultAppearance ?? 'system')
-  const activeViewport = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? store.settings.defaultViewportPreset ?? 'responsive')
   const aiDriving = $derived(store.aiDrivingActiveTab)
   const canHandBack = $derived(store.canHandBackActiveTab)
-
-  const appearanceChoices: readonly { id: BrowserAppearance; label: string }[] = [
-    { id: 'system', label: 'System' },
-    { id: 'light', label: 'Light' },
-    { id: 'dark', label: 'Dark' },
-  ]
-
-  const viewportChoices: readonly { id: BrowserViewportPreset; label: string }[] = [
-    { id: 'desktop', label: 'Desktop' },
-    { id: 'tablet', label: 'Tablet' },
-    { id: 'mobile', label: 'Mobile' },
-    { id: 'responsive', label: 'Responsive' },
-  ]
 
   export function focusAddressBar() {
     addressDraft = activeUrl
     editingAddress = true
     addressEl?.focus({ preventScroll: true })
     addressEl?.select()
-  }
-
-  function holdOverlay(_node: HTMLElement) {
-    const release = store.pushOverlay()
-    return { destroy: release }
-  }
-
-  function onPopoverOpen() {
-    openPopoverCount += 1
-    store.setToolbarPopoverOpen(true)
-  }
-
-  function onPopoverClose() {
-    openPopoverCount = Math.max(0, openPopoverCount - 1)
-    if (openPopoverCount === 0) store.setToolbarPopoverOpen(false)
   }
 
   function submitAddress(event: SubmitEvent) {
@@ -192,28 +142,21 @@
       {/if}
     </div>
 
-    <Popover
-      label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
-      title={hasFile ? `Switch pages in trail (${trailCount})` : `Open tabs (${trailCount})`}
-      triggerClass={compact ? 'ghost sm trail-trigger compact-trigger' : 'ghost sm trail-trigger'}
-      width="25rem"
-      onopen={onPopoverOpen}
-      onclose={onPopoverClose}
+    <button
+      type="button"
+      class={compact ? 'ghost sm trail-trigger compact-trigger' : 'ghost sm trail-trigger'}
+      aria-pressed={store.trailPanelOpen}
+      aria-expanded={store.trailPanelOpen}
+      aria-label={hasFile ? `Trail (${trailCount})` : `Tabs (${trailCount})`}
+      title={hasFile ? `Toggle trail panel (${trailCount})` : `Toggle tabs panel (${trailCount})`}
+      onclick={() => store.toggleTrailPanel()}
     >
-      {#snippet trigger()}
-        <GitBranch size={13} strokeWidth={1.8} />
-        {#if !compact}
-          <span class="trigger-text">{hasFile ? 'Trail' : 'Tabs'}</span>
-        {/if}
-        <span class="trigger-count">{trailCount}</span>
-        <ChevronDown size={12} strokeWidth={1.9} />
-      {/snippet}
-      {#snippet children(close)}
-        <div use:holdOverlay>
-          <BrowserTrailPopover {store} onclose={close} />
-        </div>
-      {/snippet}
-    </Popover>
+      <GitBranch size={13} strokeWidth={1.8} />
+      {#if !compact}
+        <span class="trigger-text">{hasFile ? 'Trail' : 'Tabs'}</span>
+      {/if}
+      <span class="trigger-count">{trailCount}</span>
+    </button>
 
     <form class="address-form" onsubmit={submitAddress}>
       <span class="origin-icon" class:secure={isSecure} aria-hidden="true" title={isSecure ? 'HTTPS connection' : 'Page address'}>
@@ -297,177 +240,60 @@
           {/if}
         </button>
 
-        <Popover
-          label={unanchoredCount > 0 ? `Notes (${noteCount}, ${unanchoredCount} unanchored)` : `Notes (${noteCount})`}
+        <button
+          type="button"
+          class={compact ? 'ghost sm notes-trigger compact-trigger' : 'ghost sm notes-trigger'}
+          aria-pressed={store.commentsPanelOpen}
+          aria-expanded={store.commentsPanelOpen}
+          aria-label={unanchoredCount > 0 ? `Notes (${noteCount}, ${unanchoredCount} unanchored)` : `Notes (${noteCount})`}
           title={unanchoredCount > 0
-            ? `${noteCount} notes on this page · ${unanchoredCount} unanchored`
-            : `${noteCount} notes on this page (${totalNoteCount} in trail)`}
-          triggerClass={compact ? 'ghost sm notes-trigger compact-trigger' : 'ghost sm notes-trigger'}
-          width="24.5rem"
-          onopen={onPopoverOpen}
-          onclose={onPopoverClose}
+            ? `Toggle notes panel (${noteCount} on this page · ${unanchoredCount} unanchored)`
+            : `Toggle notes panel (${noteCount} on this page, ${totalNoteCount} in trail)`}
+          onclick={() => store.toggleCommentsPanel()}
         >
-          {#snippet trigger()}
-            <MessageSquare size={13} strokeWidth={1.75} />
-            {#if noteCount > 0 || totalNoteCount > 0}
-              <span class="trigger-count">{noteCount}</span>
-            {/if}
-            {#if !compact && unanchoredCount > 0}
-              <span class="unanchored-tag">· {unanchoredCount} unanchored</span>
-            {/if}
-            <ChevronDown size={11} strokeWidth={1.9} />
-          {/snippet}
-          {#snippet children(close)}
-            <div use:holdOverlay>
-              <BrowserAnnotationsPopover {store} onclose={close} />
-            </div>
-          {/snippet}
-        </Popover>
+          <MessageSquare size={13} strokeWidth={1.75} />
+          {#if noteCount > 0 || totalNoteCount > 0}
+            <span class="trigger-count">{noteCount}</span>
+          {/if}
+          {#if !compact && unanchoredCount > 0}
+            <span class="unanchored-tag">· {unanchoredCount} unanchored</span>
+          {/if}
+        </button>
       </div>
 
-      <Popover
-        label={adBlockActive ? `Ad blocker active (${blockedCount} blocked)` : 'Ad blocker paused or off'}
+      <button
+        type="button"
+        class={blockedCount > 0 && adBlockActive ? 'ghost sm shield-trigger has-count' : 'ghost sm icon shield-trigger'}
+        aria-pressed={store.activeToolbarBar === 'adblock'}
+        aria-expanded={store.activeToolbarBar === 'adblock'}
+        aria-label={adBlockActive ? `Ad blocker active (${blockedCount} blocked)` : 'Ad blocker paused or off'}
         title={adBlockActive ? `Ad Blocker: ${blockedCount} blocked on this page` : 'Ad Blocker'}
-        triggerClass={blockedCount > 0 && adBlockActive ? 'ghost sm shield-trigger has-count' : 'ghost sm icon shield-trigger'}
-        width="17rem"
-        onopen={() => {
-          onPopoverOpen()
-          void store.refreshAdBlockStatus()
-        }}
-        onclose={onPopoverClose}
+        onclick={() => store.toggleToolbarBar('adblock')}
       >
-        {#snippet trigger()}
-          {#if adBlockActive}
-            <Shield size={14} strokeWidth={1.75} />
-            {#if blockedCount > 0}
-              <span class="trigger-count">{blockedCount}</span>
-            {/if}
-          {:else}
-            <ShieldOff size={14} strokeWidth={1.75} />
+        {#if adBlockActive}
+          <Shield size={14} strokeWidth={1.75} />
+          {#if blockedCount > 0}
+            <span class="trigger-count">{blockedCount}</span>
           {/if}
-        {/snippet}
-        {#snippet children(close)}
-          <div use:holdOverlay>
-            <BrowserAdBlockPopover {store} onclose={close} />
-          </div>
-        {/snippet}
-      </Popover>
+        {:else}
+          <ShieldOff size={14} strokeWidth={1.75} />
+        {/if}
+      </button>
 
-      <Popover
-        label="Zoom, appearance, and viewport"
+      <button
+        type="button"
+        class={zoomPercent !== 100 && !compact ? 'ghost sm zoom-trigger' : 'ghost sm icon tool-btn'}
+        aria-pressed={store.activeToolbarBar === 'view'}
+        aria-expanded={store.activeToolbarBar === 'view'}
+        aria-label="Zoom, appearance, and viewport"
         title={`View options (${zoomPercent}%)`}
-        triggerClass={zoomPercent !== 100 && !compact ? 'ghost sm zoom-trigger' : 'ghost sm icon'}
-        width="17rem"
-        onopen={onPopoverOpen}
-        onclose={onPopoverClose}
+        onclick={() => store.toggleToolbarBar('view')}
       >
-        {#snippet trigger()}
-          <SlidersHorizontal size={14} strokeWidth={1.75} />
-          {#if zoomPercent !== 100 && !compact}
-            <span class="zoom-readout">{zoomPercent}%</span>
-          {/if}
-        {/snippet}
-        {#snippet children(close)}
-          <div class="menu" use:holdOverlay>
-            <div class="menu-section">
-              <div class="menu-heading">Zoom</div>
-              <div class="zoom-row">
-                <button
-                  type="button"
-                  class="sm icon"
-                  disabled={!activeTab || (activeTab.zoomFactor ?? 1) <= MIN_BROWSER_ZOOM}
-                  aria-label="Zoom out"
-                  title="Zoom out (Cmd/Ctrl+-)"
-                  onclick={() => void store.zoomOut()}
-                >
-                  <ZoomOut size={14} strokeWidth={1.75} />
-                </button>
-                <button
-                  type="button"
-                  class="ghost sm zoom-reset"
-                  disabled={!activeTab}
-                  title="Reset zoom (Cmd/Ctrl+0)"
-                  onclick={() => void store.resetZoom()}
-                >{zoomPercent}%</button>
-                <button
-                  type="button"
-                  class="sm icon"
-                  disabled={!activeTab || (activeTab.zoomFactor ?? 1) >= MAX_BROWSER_ZOOM}
-                  aria-label="Zoom in"
-                  title="Zoom in (Cmd/Ctrl++)"
-                  onclick={() => void store.zoomIn()}
-                >
-                  <ZoomIn size={14} strokeWidth={1.75} />
-                </button>
-              </div>
-            </div>
-
-            <div class="menu-section">
-              <div class="menu-heading">Appearance</div>
-              <div class="segment-row" role="group" aria-label="Page appearance">
-                {#each appearanceChoices as choice (choice.id)}
-                  <button
-                    type="button"
-                    class="ghost sm segment"
-                    disabled={!activeTab}
-                    aria-pressed={activeAppearance === choice.id}
-                    onclick={() => void store.setAppearance(choice.id)}
-                  >
-                    {#if choice.id === 'light'}
-                      <Sun size={13} strokeWidth={1.75} />
-                    {:else if choice.id === 'dark'}
-                      <Moon size={13} strokeWidth={1.75} />
-                    {:else}
-                      <Monitor size={13} strokeWidth={1.75} />
-                    {/if}
-                    <span>{choice.label}</span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="menu-section">
-              <div class="menu-heading">Viewport</div>
-              <div class="viewport-grid" role="group" aria-label="Viewport preset">
-                {#each viewportChoices as preset (preset.id)}
-                  <button
-                    type="button"
-                    class="ghost sm menu-item"
-                    disabled={!activeTab}
-                    aria-pressed={activeViewport === preset.id}
-                    onclick={() => void store.setViewport(preset.id)}
-                  >
-                    {#if preset.id === 'desktop'}
-                      <Monitor size={13} strokeWidth={1.75} />
-                    {:else if preset.id === 'tablet'}
-                      <Tablet size={13} strokeWidth={1.75} />
-                    {:else if preset.id === 'mobile'}
-                      <Smartphone size={13} strokeWidth={1.75} />
-                    {:else}
-                      <Maximize2 size={13} strokeWidth={1.75} />
-                    {/if}
-                    <span class="menu-item-label">{preset.label}</span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            <div class="menu-footer">
-              <button
-                type="button"
-                class="ghost sm menu-item settings-item"
-                onclick={() => {
-                  close()
-                  store.openSettings()
-                }}
-              >
-                <Settings size={13} strokeWidth={1.75} />
-                <span class="menu-item-label">Browser settings</span>
-              </button>
-            </div>
-          </div>
-        {/snippet}
-      </Popover>
+        <SlidersHorizontal size={14} strokeWidth={1.75} />
+        {#if zoomPercent !== 100 && !compact}
+          <span class="zoom-readout">{zoomPercent}%</span>
+        {/if}
+      </button>
 
       <button
         type="button"
@@ -574,29 +400,36 @@
     gap: 1px;
   }
 
-  .compact :global(.nav-btn),
-  .compact :global(.tool-btn),
-  .compact :global(.pin-btn),
-  .compact :global(.shield-trigger:not(.has-count)) {
+  .compact .nav-btn,
+  .compact .tool-btn,
+  .compact .pin-btn,
+  .compact .shield-trigger:not(.has-count) {
     inline-size: 24px;
     min-block-size: 26px;
   }
 
-  :global(button.trail-trigger) {
+  .trail-trigger {
     flex: none;
     min-block-size: 28px;
     padding: 2px 8px;
-    gap: 4px;
+    gap: 5px;
     border-radius: var(--r-control);
     background: var(--surface);
     color: var(--ink);
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  :global(button.trail-trigger:hover:not(:disabled)) {
+  .trail-trigger:hover:not(:disabled) {
     background: var(--hover);
   }
-  :global(button.trail-trigger.compact-trigger) {
+  .trail-trigger[aria-pressed='true'] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+  .trail-trigger[aria-pressed='true'] .trigger-count {
+    color: var(--accent);
+  }
+  .trail-trigger.compact-trigger {
     min-block-size: 26px;
     padding: 2px 6px;
     gap: 3px;
@@ -669,6 +502,7 @@
     flex: none;
     display: inline-flex;
     align-items: center;
+    gap: 1px;
     border-radius: var(--r-control);
     background: transparent;
   }
@@ -685,17 +519,28 @@
     padding: 0;
   }
 
-  :global(button.notes-trigger) {
+  .notes-trigger {
     flex: none;
     min-block-size: 28px;
     padding: 2px 6px;
     gap: 4px;
     font-size: var(--fs-12);
   }
-  :global(button.notes-trigger.compact-trigger) {
+  .notes-trigger.compact-trigger {
     min-block-size: 26px;
-    padding: 2px 4px;
-    gap: 2px;
+    padding: 2px 5px;
+    gap: 3px;
+  }
+  .notes-trigger[aria-pressed='true'],
+  .shield-trigger[aria-pressed='true'],
+  .zoom-trigger[aria-pressed='true'],
+  .tool-btn[aria-pressed='true'] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+  .notes-trigger[aria-pressed='true'] .trigger-count,
+  .shield-trigger[aria-pressed='true'] .trigger-count {
+    color: var(--accent);
   }
 
   .unanchored-tag {
@@ -705,12 +550,12 @@
     white-space: nowrap;
   }
 
-  :global(button.shield-trigger.has-count) {
+  .shield-trigger.has-count {
     min-block-size: 28px;
     padding: 2px 6px;
     gap: 3px;
   }
-  .compact :global(button.shield-trigger.has-count) {
+  .compact .shield-trigger.has-count {
     min-block-size: 26px;
     padding: 2px 5px;
   }
@@ -747,83 +592,11 @@
     color: var(--muted);
   }
 
-  :global(button.zoom-trigger) {
+  .zoom-trigger {
     padding-inline: 7px;
   }
   .zoom-readout {
     font-size: var(--fs-12);
     font-variant-numeric: tabular-nums;
-  }
-
-  .menu {
-    display: grid;
-    gap: 10px;
-    padding: 6px;
-  }
-  .menu-section {
-    display: grid;
-    gap: 6px;
-  }
-  .menu-heading {
-    padding-inline: 4px;
-    font-size: var(--fs-11);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--quiet);
-  }
-  .menu-footer {
-    padding-block-start: 6px;
-    border-block-start: 1px solid var(--line);
-  }
-  .menu-item {
-    flex: none;
-    inline-size: 100%;
-    justify-content: flex-start;
-    padding-inline: 8px;
-  }
-  .settings-item {
-    color: var(--muted);
-  }
-  .settings-item:hover:not(:disabled) {
-    color: var(--ink);
-  }
-  .menu-item-label {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    text-align: start;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .zoom-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .zoom-reset {
-    flex: 1 1 auto;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .segment-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-    align-content: start;
-    grid-auto-rows: max-content;
-  }
-  .segment {
-    padding-inline: 6px;
-    font-size: var(--fs-12);
-  }
-
-  .viewport-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-    align-content: start;
-    grid-auto-rows: max-content;
   }
 </style>

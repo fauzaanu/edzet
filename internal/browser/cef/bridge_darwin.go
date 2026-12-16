@@ -4,7 +4,7 @@ package cef
 
 /*
 #cgo darwin CFLAGS: -fobjc-arc -I${SRCDIR}/cefheaders
-#cgo darwin LDFLAGS: -framework Cocoa -framework Foundation
+#cgo darwin LDFLAGS: -framework Cocoa -framework Foundation -framework QuartzCore
 #include "bridge_darwin.h"
 #include "loader_darwin.h"
 #include <stdlib.h>

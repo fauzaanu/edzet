@@ -2,9 +2,13 @@
   import { ArrowRight, Globe, Plus } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
+  import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
+  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
+  import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
   let {
@@ -121,10 +125,27 @@
       surface="workspace"
       onswitchsurface={onswitchtosidepane}
     />
+    {#if store.activeToolbarBar === 'adblock'}
+      <BrowserAdBlockBar {store} />
+    {:else if store.activeToolbarBar === 'view'}
+      <BrowserViewBar {store} />
+    {/if}
     {#if store.findOpen}
       <BrowserFindBar {store} />
     {/if}
-    <BrowserViewport {store} />
+    <div class="browser-stage">
+      {#if store.trailPanelOpen}
+        <aside class="docked-panel docked-left" aria-label="Browser trail">
+          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel()} />
+        </aside>
+      {/if}
+      <BrowserViewport {store} />
+      {#if store.commentsPanelOpen}
+        <aside class="docked-panel docked-right" aria-label="Page notes">
+          <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
+        </aside>
+      {/if}
+    </div>
   {/if}
 </section>
 
@@ -138,6 +159,35 @@
     flex-direction: column;
     background: var(--paper);
     overflow: hidden;
+  }
+
+  .browser-stage {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: row;
+    overflow: hidden;
+  }
+
+  .docked-panel {
+    flex: none;
+    min-block-size: 0;
+    block-size: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    overflow: hidden;
+  }
+
+  .docked-left {
+    inline-size: 272px;
+    border-inline-end: 1px solid var(--line);
+  }
+
+  .docked-right {
+    inline-size: 320px;
+    border-inline-start: 1px solid var(--line);
   }
 
   .browser-empty {

@@ -535,6 +535,20 @@ func (b *CDPBridge) SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css st
 	return nil
 }
 
+// CaptureViewportPreview captures a fast JPEG data URL preview of tabID's
+// current viewport via CDP Page.captureScreenshot.
+func (b *CDPBridge) CaptureViewportPreview(ctx context.Context, endpoint, tabID string) (string, error) {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return "", err
+	}
+	dataURL, err := sess.CaptureViewportPreview(ctx)
+	if err != nil {
+		return "", mapCDPError(err)
+	}
+	return dataURL, nil
+}
+
 // InvalidateRefs advances the tab's CDP RefStore generation so previously
 // captured aria-refs are rejected on subsequent actions.
 func (b *CDPBridge) InvalidateRefs(tabID string, _ uint64) {

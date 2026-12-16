@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Globe, Layers, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
+  import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
   import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
@@ -20,10 +20,11 @@
   const activeTab = $derived(store.activeTab)
   const activePreset = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? 'responsive')
   const emulatedPreset = $derived(
-    activeTab && !activeTab.crashed && !store.overlaySuppressed && activePreset !== 'responsive'
+    activeTab && !activeTab.crashed && activePreset !== 'responsive'
       ? (PRESET_METRICS[activePreset] ?? null)
       : null,
   )
+  const backdropUrl = $derived(store.overlaySuppressed ? store.viewportBackdropUrl : '')
 
   function measure(): BrowserViewportRect | null {
     const target = nativeAnchor ?? container
@@ -105,15 +106,16 @@
     return () => anchorObserver.disconnect()
   })
 
-  // Re-measure after CSS layout settles whenever pane/tab/preset/find-bar state changes.
+  // Re-measure after CSS layout settles whenever pane/tab/preset/panel/bar state changes.
   let prevTabId: string | null = null
   let prevPreset: BrowserViewportPreset | null = null
   let prevTick = 0
   let prevVisible = false
+  let prevLayoutKey = ''
   $effect(() => {
     void store.sidePaneWidth
     void store.surfaceMode
-    void store.findOpen
+    const layoutKey = `${store.findOpen ? 1 : 0}:${store.trailPanelOpen ? 1 : 0}:${store.commentsPanelOpen ? 1 : 0}:${store.activeToolbarBar ?? ''}`
     const visible = store.viewportVisible
     const tabId = store.activeTabId
     const preset = activePreset
@@ -124,11 +126,13 @@
       tabId !== prevTabId ||
       preset !== prevPreset ||
       tick !== prevTick ||
+      layoutKey !== prevLayoutKey ||
       (visible && !prevVisible)
     prevTabId = tabId
     prevPreset = preset
     prevTick = tick
     prevVisible = visible
+    prevLayoutKey = layoutKey
     schedulePushBounds(shouldForce)
   })
 </script>
@@ -155,15 +159,6 @@
             <RotateCw size={14} strokeWidth={1.75} />Reload Tab
           </button>
         </div>
-      </div>
-    </div>
-  {:else if store.overlaySuppressed}
-    <div class="viewport-notice paused" role="status" aria-live="polite">
-      <div class="notice-card compact">
-        <span class="notice-icon muted" aria-hidden="true">
-          <Layers size={18} strokeWidth={1.75} />
-        </span>
-        <p>Browser view paused while an Edzet menu or dialog is open.</p>
       </div>
     </div>
   {:else if !activeTab}
@@ -210,12 +205,20 @@
         style:--preset-height={`${emulatedPreset.height}px`}
       >
         <!-- Native Chromium subview is positioned over this inner anchor via syncBounds. -->
-        <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true"></div>
+        <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true">
+          {#if backdropUrl}
+            <img class="viewport-backdrop" src={backdropUrl} alt="" aria-hidden="true" />
+          {/if}
+        </div>
       </div>
     </div>
   {:else}
     <!-- Native Chromium subview is positioned over this anchor container via syncBounds. -->
-    <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true"></div>
+    <div bind:this={nativeAnchor} class="native-placeholder" aria-hidden="true">
+      {#if backdropUrl}
+        <img class="viewport-backdrop" src={backdropUrl} alt="" aria-hidden="true" />
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -295,9 +298,23 @@
   }
 
   .native-placeholder {
+    position: relative;
     flex: 1 1 auto;
     min-block-size: 0;
     min-inline-size: 0;
+    overflow: hidden;
+  }
+
+  .viewport-backdrop {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    object-position: top left;
+    pointer-events: none;
+    user-select: none;
+    display: block;
   }
 
   .viewport-notice {
@@ -306,9 +323,6 @@
     place-items: center;
     padding: 20px;
     background: var(--frame);
-  }
-  .viewport-notice.paused {
-    background: color-mix(in srgb, var(--chrome) 88%, var(--frame));
   }
 
   .notice-card {

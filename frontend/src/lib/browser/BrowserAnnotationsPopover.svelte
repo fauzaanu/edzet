@@ -8,15 +8,18 @@
     StickyNote,
     Trash2,
     TriangleAlert,
+    X,
   } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
   import type { AnnotationColor, BrowserAnnotation } from './trail'
 
   let {
     store = browserStore,
+    docked = true,
     onclose,
   }: {
     store?: BrowserStore
+    docked?: boolean
     onclose?: () => void
   } = $props()
 
@@ -28,6 +31,7 @@
   const unanchoredNotes = $derived(scopedAnnotations.filter(ann => Boolean(ann.unanchored)))
   const regularNotes = $derived(scopedAnnotations.filter(ann => !ann.unanchored))
   const pinsVisible = $derived(store.pinsVisible)
+  const pinActive = $derived(store.pinModeActive)
   const nodeTitles = $derived.by(() => {
     const map = new Map<string, string>()
     for (const node of store.activeFile?.nodes ?? []) {
@@ -54,22 +58,49 @@
   }
 
   async function handleRepin(annId: string) {
-    onclose?.()
     await store.startPinMode(annId)
   }
 
   async function handleFocus(annId: string) {
-    onclose?.()
     await store.focusAnnotation(annId)
   }
 
   async function handleStartPin() {
-    onclose?.()
-    await store.startPinMode()
+    if (pinActive) await store.cancelPinMode()
+    else await store.startPinMode()
   }
 </script>
 
-<div class="ann-popover" data-browser-annotations-popover>
+<div class="ann-panel" class:docked data-browser-annotations-panel>
+  <div class="ann-top">
+    <span class="ann-heading">Notes</span>
+    <div class="ann-top-actions">
+      {#if store.activeTab && store.activeFile}
+        <button
+          type="button"
+          class={pinActive ? 'primary sm top-btn' : 'ghost sm top-btn'}
+          aria-pressed={pinActive}
+          title={pinActive ? 'Click any element on the live page to pin (Esc to cancel)' : 'Pin a note to any element on the live page'}
+          onclick={() => void handleStartPin()}
+        >
+          <MessageSquarePlus size={13} strokeWidth={1.85} />
+          <span>{pinActive ? 'Cancel pin' : 'Pin note'}</span>
+        </button>
+      {/if}
+      {#if onclose}
+        <button
+          type="button"
+          class="ghost sm icon close-btn"
+          aria-label="Close notes panel"
+          title="Close notes panel"
+          onclick={onclose}
+        >
+          <X size={13} strokeWidth={1.85} />
+        </button>
+      {/if}
+    </div>
+  </div>
+
   <div class="ann-header">
     <div class="scope-switch" role="group" aria-label="Annotation scope">
       <button
@@ -130,7 +161,7 @@
                 <button
                   type="button"
                   class="primary sm action-chip"
-                  title="Pick a new element on the page for this note"
+                  title="Pick a new element on the live page for this note"
                   onclick={() => void handleRepin(ann.id)}
                 >
                   <MapPin size={12} strokeWidth={1.9} />
@@ -175,7 +206,7 @@
                 <button
                   type="button"
                   class="ghost ann-jump"
-                  title={ann.pageLevel ? 'Open page note' : 'Jump to pinned element on page'}
+                  title={ann.pageLevel ? 'Open page note' : 'Scroll live page to pinned element'}
                   onclick={() => void handleFocus(ann.id)}
                 >
                   <span class="ann-meta">
@@ -216,7 +247,7 @@
       <div class="ann-empty">
         <p>
           {scope === 'page'
-            ? 'No notes on this page yet. Pin a note to any element or highlight text to comment.'
+            ? 'No notes on this page yet. Pin a note to any element or highlight text on the live page.'
             : 'No notes saved in this browser trail yet.'}
         </p>
         {#if store.activeTab && store.activeFile}
@@ -235,12 +266,54 @@
 </div>
 
 <style>
-  .ann-popover {
+  .ann-panel {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 4px;
-    min-inline-size: 0;
+    background: var(--paper);
+  }
+
+  .ann-top {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 8px 6px 10px;
+    background: var(--chrome);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .ann-heading {
+    font-size: var(--fs-11);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--quiet);
+  }
+
+  .ann-top-actions {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .top-btn {
+    min-block-size: 24px;
+    padding: 2px 8px;
+    font-size: var(--fs-12);
+    gap: 4px;
+  }
+
+  .close-btn {
+    flex: none;
+    inline-size: 24px;
+    min-block-size: 24px;
+    color: var(--muted);
   }
 
   .ann-header {
@@ -249,7 +322,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding-block-end: 6px;
+    padding: 7px 10px;
     border-block-end: 1px solid var(--line);
   }
 
@@ -277,19 +350,24 @@
 
   .quiet-btn {
     min-block-size: 26px;
-    padding: 2px 8px;
+    padding: 2px 7px;
     font-size: var(--fs-12);
     color: var(--muted);
     gap: 5px;
   }
 
   .ann-scroll {
-    max-block-size: 480px;
+    flex: 1 1 auto;
+    min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding: 8px 10px 10px;
+  }
+  .ann-panel:not(.docked) .ann-scroll {
+    max-block-size: 480px;
   }
 
   .unanchored-section,
@@ -325,7 +403,7 @@
 
   .section-label {
     flex: none;
-    padding-inline: 4px;
+    padding-inline: 2px;
     font-size: var(--fs-11);
     font-weight: 600;
     text-transform: uppercase;

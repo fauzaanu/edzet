@@ -8,6 +8,7 @@
 #import "loader_darwin.h"
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
 #import <math.h>
@@ -303,6 +304,31 @@ static NSRect edzet_compute_view_frame(NSView *parent, double x, double y, doubl
     return NSMakeRect(x, flippedY, width, height);
 }
 
+static void edzet_mark_subtree_needs_display(NSView *view) {
+    if (view == nil) {
+        return;
+    }
+    [view setNeedsLayout:YES];
+    [view setNeedsDisplay:YES];
+    if ([view layer] != nil) {
+        [[view layer] setNeedsDisplay];
+    }
+    for (NSView *subview in [view subviews]) {
+        edzet_mark_subtree_needs_display(subview);
+    }
+}
+
+static NSComparisonResult edzet_bring_view_to_front_cmp(NSView *a, NSView *b, void *ctx) {
+    NSView *target = (__bridge NSView *)ctx;
+    if (a == target && b != target) {
+        return NSOrderedDescending;
+    }
+    if (b == target && a != target) {
+        return NSOrderedAscending;
+    }
+    return NSOrderedSame;
+}
+
 static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
                                               cef_browser_t *browser,
                                               double x,
@@ -318,42 +344,126 @@ static void edzet_apply_view_geometry_on_main(uintptr_t view_handle,
         return;
     }
     NSView *parent = [view superview];
-    NSRect targetFrame = edzet_compute_view_frame(parent, x, y, width, height);
+    if (parent == nil) {
+        return;
+    }
+
+    BOOL wasHidden = [view isHidden];
+    BOOL hasValidSize = (width > 0 && height > 0);
+    NSRect existingFrame = [view frame];
+    NSRect targetFrame = hasValidSize
+                             ? edzet_compute_view_frame(parent, x, y, width, height)
+                             : existingFrame;
+
+    if (visible == 0) {
+        [view setAutoresizesSubviews:YES];
+        [view setAutoresizingMask:NSViewNotSizable];
+        if (hasValidSize && !NSEqualRects(existingFrame, targetFrame)) {
+            [view setFrame:targetFrame];
+        }
+        [view setHidden:YES];
+        edzet_cef_schedule_message_pump_work(0);
+        return;
+    }
+
+    // Bring CEF child view above sibling views (such as Wails's WKWebView) in
+    // place without detaching it from its superview.
+    if ([[parent subviews] lastObject] != view) {
+        [parent sortSubviewsUsingFunction:edzet_bring_view_to_front_cmp
+                                  context:(__bridge void *)view];
+    }
+
+    // Unhide BEFORE applying frame/layout so AppKit and RenderWidgetHostViewCocoa
+    // process geometry updates and composite a live GPU surface immediately.
+    [view setHidden:NO];
     [view setAutoresizesSubviews:YES];
     [view setAutoresizingMask:NSViewNotSizable];
-    [view setFrame:targetFrame];
 
-    // Ensure full-bleed Chromium subviews (e.g. WebContentsViewCocoa) track
-    // CefBrowserHostView's exact bounds even across hidden/zero-size transitions.
+    if (targetFrame.size.width > 0 && targetFrame.size.height > 0) {
+        if (wasHidden && NSEqualRects([view frame], targetFrame) &&
+            targetFrame.size.width >= 2.0 && targetFrame.size.height >= 2.0) {
+            // When returning from hidden -> visible at the exact same rect,
+            // AppKit treats setFrame: as a no-op and Chromium's macOS
+            // compositor may retain a blank/dropped CALayerHost surface. A
+            // synchronous 1pt nudge inside a single disabled-actions
+            // CATransaction forces RenderWidgetHostViewCocoa to allocate a
+            // fresh LocalSurfaceId and immediately repaint without any visual
+            // jump.
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            NSRect nudgeFrame = NSMakeRect(targetFrame.origin.x,
+                                           targetFrame.origin.y,
+                                           targetFrame.size.width - 1.0,
+                                           targetFrame.size.height);
+            [view setFrame:nudgeFrame];
+            [view setFrame:targetFrame];
+            [CATransaction commit];
+        } else {
+            [view setFrame:targetFrame];
+        }
+    }
+
+    // Ensure full-bleed Chromium subviews (WebContentsViewCocoa /
+    // RenderWidgetHostViewCocoa) are visible and track CefBrowserHostView's
+    // exact bounds across hidden/zero-size transitions.
     NSRect contentBounds = [view bounds];
     if (contentBounds.size.width > 0 && contentBounds.size.height > 0) {
         NSAutoresizingMaskOptions fullBleed = NSViewWidthSizable | NSViewHeightSizable;
         for (NSView *subview in [view subviews]) {
+            if (wasHidden && [subview isHidden]) {
+                [subview setHidden:NO];
+            }
             if (([subview autoresizingMask] & fullBleed) == fullBleed &&
-                !NSEqualRects([subview frame], contentBounds)) {
+                (wasHidden || !NSEqualRects([subview frame], contentBounds))) {
                 [subview setFrame:contentBounds];
             }
         }
     }
 
-    [view setHidden:(visible == 0 ? YES : NO)];
-    [view setNeedsLayout:YES];
+    edzet_mark_subtree_needs_display(view);
     [view layoutSubtreeIfNeeded];
-    [view setNeedsDisplay:YES];
 
     if (browser != NULL && browser->get_host != NULL) {
         cef_browser_host_t *host = browser->get_host(browser);
         if (host != NULL) {
+            if (wasHidden && host->was_hidden != NULL) {
+                host->was_hidden(host, 0);
+            }
             if (host->notify_move_or_resize_started != NULL) {
                 host->notify_move_or_resize_started(host);
             }
             if (host->notify_screen_info_changed != NULL) {
                 host->notify_screen_info_changed(host);
             }
+            if (wasHidden && host->invalidate != NULL) {
+                host->invalidate(host, PET_VIEW);
+            }
             edzet_release_cef_obj(host);
         }
     }
+
+    NSWindow *win = [view window];
+    if (win != nil) {
+        [win displayIfNeeded];
+    }
     edzet_cef_schedule_message_pump_work(0);
+
+    if (wasHidden) {
+        // Pump one extra frame tick after unhiding so Chromium's external
+        // message pump drains the GPU surface swap and presents cleanly.
+        edzet_cef_schedule_message_pump_work(16);
+        __weak NSView *weakView = view;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 24 * NSEC_PER_MSEC),
+                       dispatch_get_main_queue(), ^{
+                           NSView *v = weakView;
+                           if (v == nil || [v isHidden] || [v superview] == nil) {
+                               return;
+                           }
+                           edzet_mark_subtree_needs_display(v);
+                           [[v window] displayIfNeeded];
+                           edzet_cef_schedule_message_pump_work(0);
+                       });
+    }
 }
 
 static void edzet_sync_tab_geometry_on_main(NSString *tabID) {

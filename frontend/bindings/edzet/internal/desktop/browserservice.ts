@@ -41,6 +41,16 @@ export function CancelPinMode(tabID: string): $CancellablePromise<void> {
 }
 
 /**
+ * CaptureViewportPreview captures a fast best-effort JPEG preview data URL of
+ * tabID (or the active tab when tabID is empty) for rendering behind global
+ * Edzet modals while the native Chromium child view is temporarily hidden.
+ * Never returns an error to the UI on timeout or unavailable CDP.
+ */
+export function CaptureViewportPreview(tabID: string): $CancellablePromise<string> {
+    return $Call.ByID(2150547519, tabID);
+}
+
+/**
  * ClearBrowsingData wipes cookies, cache, and site storage for the default
  * persistent browser session.
  */

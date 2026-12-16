@@ -312,7 +312,7 @@ test('overlay z-order suppression hides native Chromium on modal/popover open an
   assert.equal(store.overlayCount, 0)
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
-  await Promise.resolve()
+  for (let i = 0; i < 6; i++) await Promise.resolve()
   assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible').at(-1)?.[1], true)
 })
 
@@ -549,6 +549,14 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
   assert.match(picker, /browserStore\.pushOverlay\(\)/)
   assert.doesNotMatch(browserSettingsSrc, /pushOverlay\(/, 'BrowserSettings relies on Modal.svelte for overlay ref-counting')
 
+  const browserToolbarSrc = read('../src/lib/browser/BrowserToolbar.svelte')
+  assert.doesNotMatch(browserToolbarSrc, /<Popover\b/, 'BrowserToolbar must not use floating Popovers that pause CEF')
+  assert.doesNotMatch(browserToolbarSrc, /pushOverlay\(/, 'BrowserToolbar must never suppress CEF view')
+  assert.doesNotMatch(browserToolbarSrc, /setToolbarPopoverOpen/, 'BrowserToolbar must not use toolbarPopoverOpen')
+
+  const browserViewportSrc = read('../src/lib/browser/BrowserViewport.svelte')
+  assert.doesNotMatch(browserViewportSrc, /Browser view paused/, 'BrowserViewport must never render a paused notice card')
+
   // Confirm zero disclosure chevrons and zero circular status dots across browser UI files.
   const browserFiles = [
     '../src/lib/browser/BrowserSetup.svelte',
@@ -558,7 +566,8 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
     '../src/lib/browser/BrowserToolbar.svelte',
     '../src/lib/browser/BrowserTrailPopover.svelte',
     '../src/lib/browser/BrowserAnnotationsPopover.svelte',
-    '../src/lib/browser/BrowserAdBlockPopover.svelte',
+    '../src/lib/browser/BrowserAdBlockBar.svelte',
+    '../src/lib/browser/BrowserViewBar.svelte',
     '../src/lib/browser/BrowserFindBar.svelte',
     '../src/lib/browser/BrowserViewport.svelte',
   ]

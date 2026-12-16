@@ -5,9 +5,11 @@
 
   let {
     store = browserStore,
+    docked = true,
     onclose,
   }: {
     store?: BrowserStore
+    docked?: boolean
     onclose?: () => void
   } = $props()
 
@@ -24,12 +26,12 @@
     } else {
       await store.openTab({ activate: true })
     }
-    onclose?.()
+    if (!docked) onclose?.()
   }
 
   async function handleSelectNode(nodeId: string) {
     await store.switchTrailNode(nodeId)
-    onclose?.()
+    if (!docked) onclose?.()
   }
 
   async function handleExtractNode(event: MouseEvent, nodeId: string) {
@@ -51,7 +53,7 @@
 
   async function handleSelectTab(tabId: string) {
     await store.activateTab(tabId)
-    onclose?.()
+    if (!docked) onclose?.()
   }
 
   async function handleCloseTab(event: MouseEvent, tabId: string) {
@@ -60,18 +62,31 @@
   }
 </script>
 
-<div class="trail-popover" data-browser-trail-popover>
+<div class="trail-panel" class:docked data-browser-trail-panel>
   <div class="trail-header">
     <span class="trail-heading">{hasFile ? 'Trail' : 'Tabs'}</span>
-    <button
-      type="button"
-      class="primary sm new-branch-btn"
-      title={hasFile ? 'Open a new parallel branch in this trail' : 'Open a new browser tab'}
-      onclick={() => void handleNewBranch()}
-    >
-      <Plus size={13} strokeWidth={2} />
-      <span>{hasFile ? 'New branch' : 'New tab'}</span>
-    </button>
+    <div class="trail-header-actions">
+      <button
+        type="button"
+        class="primary sm new-branch-btn"
+        title={hasFile ? 'Open a new parallel branch in this trail' : 'Open a new browser tab'}
+        onclick={() => void handleNewBranch()}
+      >
+        <Plus size={13} strokeWidth={2} />
+        <span>{hasFile ? 'New branch' : 'New tab'}</span>
+      </button>
+      {#if onclose}
+        <button
+          type="button"
+          class="ghost sm icon panel-close-btn"
+          aria-label="Close trail panel"
+          title="Close trail panel"
+          onclick={onclose}
+        >
+          <X size={13} strokeWidth={1.85} />
+        </button>
+      {/if}
+    </div>
   </div>
 
   <div class="trail-scroll">
@@ -208,12 +223,14 @@
 </div>
 
 <style>
-  .trail-popover {
+  .trail-panel {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 4px;
-    min-inline-size: 0;
+    background: var(--paper);
   }
 
   .trail-header {
@@ -221,8 +238,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 2px 4px 4px;
+    gap: 6px;
+    padding: 7px 8px 6px 10px;
+    background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
 
@@ -234,17 +252,36 @@
     color: var(--quiet);
   }
 
+  .trail-header-actions {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .new-branch-btn {
-    min-block-size: 26px;
-    padding: 2px 9px;
+    min-block-size: 24px;
+    padding: 2px 8px;
     font-size: var(--fs-12);
     gap: 4px;
   }
 
+  .panel-close-btn {
+    flex: none;
+    inline-size: 24px;
+    min-block-size: 24px;
+    color: var(--muted);
+  }
+
   .trail-scroll {
-    max-block-size: 320px;
+    flex: 1 1 auto;
+    min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding: 6px;
+  }
+  .trail-panel:not(.docked) .trail-scroll {
+    max-block-size: 320px;
   }
 
   .trail-list {

@@ -644,6 +644,27 @@ func (s *BrowserService) SetViewportVisible(ctx context.Context, visible bool) e
 	return mgr.SetVisible(ctx, activeID, visible)
 }
 
+// CaptureViewportPreview captures a fast best-effort JPEG preview data URL of
+// tabID (or the active tab when tabID is empty) for rendering behind global
+// Edzet modals while the native Chromium child view is temporarily hidden.
+// Never returns an error to the UI on timeout or unavailable CDP.
+func (s *BrowserService) CaptureViewportPreview(ctx context.Context, tabID string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return "", nil
+	}
+	captureCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	dataURL, capErr := mgr.CaptureViewportPreview(captureCtx, tabID)
+	if capErr != nil {
+		return "", nil
+	}
+	return dataURL, nil
+}
+
 // TakeControl transfers tab ownership to the human user and invalidates AI refs.
 func (s *BrowserService) TakeControl(ctx context.Context, tabID string) (BrowserTab, error) {
 	if err := s.check(ctx); err != nil {

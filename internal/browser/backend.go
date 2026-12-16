@@ -127,6 +127,7 @@ type CDPProvider interface {
 	FocusAnnotation(ctx context.Context, endpoint, tabID, annotationID string) error
 	SetPinsVisible(ctx context.Context, endpoint, tabID string, visible bool) error
 	SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css string) error
+	CaptureViewportPreview(ctx context.Context, endpoint, tabID string) (string, error)
 	InvalidateRefs(tabID string, epoch uint64)
 	CloseTab(tabID string) error
 	Close() error

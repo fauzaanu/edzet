@@ -7,9 +7,13 @@
     MIN_SIDE_PANE_WIDTH,
     type BrowserStore,
   } from '../stores/browser.svelte'
+  import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
+  import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
+  import BrowserTrailPopover from './BrowserTrailPopover.svelte'
+  import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
 
   let { store = browserStore, onpoptotab, onclose }: {
@@ -156,8 +160,22 @@
         showSurfaceSwitch={false}
         onswitchsurface={popToTab}
       />
+      {#if store.activeToolbarBar === 'adblock'}
+        <BrowserAdBlockBar {store} compact />
+      {:else if store.activeToolbarBar === 'view'}
+        <BrowserViewBar {store} compact />
+      {/if}
       {#if store.findOpen}
         <BrowserFindBar {store} />
+      {/if}
+      {#if store.trailPanelOpen}
+        <section class="inline-drawer" aria-label="Browser trail">
+          <BrowserTrailPopover {store} docked onclose={() => store.closeTrailPanel()} />
+        </section>
+      {:else if store.commentsPanelOpen}
+        <section class="inline-drawer" aria-label="Page notes">
+          <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
+        </section>
       {/if}
       <BrowserViewport {store} />
     {/if}
@@ -225,6 +243,17 @@
     display: flex;
     align-items: center;
     gap: 2px;
+  }
+
+  .inline-drawer {
+    flex: 0 1 auto;
+    max-block-size: 46%;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    border-block-end: 1px solid var(--line);
+    overflow: hidden;
   }
 
   @media print {

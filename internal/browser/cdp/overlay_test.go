@@ -163,3 +163,31 @@ func TestPageSessionBindingCalledDeliversAnnotationEvents(t *testing.T) {
 		t.Fatal("timed out waiting for ready overlay event")
 	}
 }
+
+func TestPageSessionCaptureViewportPreview(t *testing.T) {
+	ctx := context.Background()
+	srv := newMockCDPServer()
+	srv.Handle("Page.captureScreenshot", func(_ context.Context, call recordedCall) (any, *ProtocolError) {
+		var p struct {
+			Format  string `json:"format"`
+			Quality int    `json:"quality"`
+		}
+		_ = json.Unmarshal(call.Params, &p)
+		if p.Format != "jpeg" || p.Quality != 75 {
+			t.Errorf("unexpected captureScreenshot params: %+v", p)
+		}
+		return map[string]any{"data": "/9j/4AAQSkZJRg=="}, nil
+	})
+	client := srv.attachChannel(t)
+	sess := NewPageSession(client, "")
+	defer sess.Close()
+
+	dataURL, err := sess.CaptureViewportPreview(ctx)
+	if err != nil {
+		t.Fatalf("CaptureViewportPreview: %v", err)
+	}
+	want := "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
+	if dataURL != want {
+		t.Fatalf("CaptureViewportPreview = %q, want %q", dataURL, want)
+	}
+}

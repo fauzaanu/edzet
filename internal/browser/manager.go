@@ -1403,6 +1403,33 @@ func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error 
 	return nil
 }
 
+// CaptureViewportPreview returns a best-effort JPEG data URL snapshot of
+// tabID's live viewport (or the active tab when tabID is empty). Returns ""
+// without error when CDP is unavailable or the tab has no endpoint yet.
+func (m *Manager) CaptureViewportPreview(ctx context.Context, tabID string) (string, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return "", err
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = m.ActiveTabID()
+	}
+	if targetID == "" {
+		return "", nil
+	}
+	if _, err := m.GetTab(targetID); err != nil {
+		return "", nil
+	}
+	if err := m.ensureBackendInitialized(ctx); err != nil {
+		return "", nil
+	}
+	cdp, endpoint := m.resolveCDP(ctx, targetID)
+	if cdp == nil || endpoint == "" {
+		return "", nil
+	}
+	return cdp.CaptureViewportPreview(ctx, endpoint, targetID)
+}
+
 // Close cancels any active download, closes all open tabs, shuts down the
 // backend and CDP provider, and marks the Manager closed.
 func (m *Manager) Close() error {

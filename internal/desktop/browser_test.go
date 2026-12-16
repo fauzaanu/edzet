@@ -125,7 +125,7 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"GetStatus", "InstallEngine", "CancelInstall", "VerifyEngine", "UpdateEngine", "UninstallEngine",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
-		"SyncBounds", "SetViewportVisible", "TakeControl", "HandBack",
+		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "TakeControl", "HandBack",
 		"ClearBrowsingData",
 		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",

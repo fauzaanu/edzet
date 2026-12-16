@@ -18,7 +18,9 @@ let BrowserSidePane
 let BrowserSettings
 let BrowserTrailPopover
 let BrowserAnnotationsPopover
-let BrowserAdBlockPopover
+let BrowserAdBlockBar
+let BrowserViewBar
+let BrowserViewport
 
 before(async () => {
   server = await createServer({
@@ -41,7 +43,9 @@ before(async () => {
   BrowserSettings = (await load('/src/lib/browser/BrowserSettings.svelte')).default
   BrowserTrailPopover = (await load('/src/lib/browser/BrowserTrailPopover.svelte')).default
   BrowserAnnotationsPopover = (await load('/src/lib/browser/BrowserAnnotationsPopover.svelte')).default
-  BrowserAdBlockPopover = (await load('/src/lib/browser/BrowserAdBlockPopover.svelte')).default
+  BrowserAdBlockBar = (await load('/src/lib/browser/BrowserAdBlockBar.svelte')).default
+  BrowserViewBar = (await load('/src/lib/browser/BrowserViewBar.svelte')).default
+  BrowserViewport = (await load('/src/lib/browser/BrowserViewport.svelte')).default
 })
 
 after(async () => {
@@ -696,7 +700,7 @@ test('Ad Blocker actions toggle global state, site allowlist, and quiet view pin
   assert.ok(bridge.calls.some(c => c[0] === 'setPinsVisible' && c[2] === false))
 })
 
-test('toolbarPopoverOpen suppresses native viewport visibility cleanly', async () => {
+test('inline docked panels and toolbar bars NEVER suppress or pause native viewport', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '156.0.0' },
     tabs: [makeTab('t1')],
@@ -708,16 +712,118 @@ test('toolbarPopoverOpen suppresses native viewport visibility cleanly', async (
   const detach = store.attachViewport({ x: 240, y: 80, width: 900, height: 640, dpr: 2 })
   await Promise.resolve()
   assert.equal(store.viewportVisible, true)
+  bridge.calls.length = 0
 
-  store.setToolbarPopoverOpen(true)
-  await Promise.resolve()
-  assert.equal(store.overlaySuppressed, true)
-  assert.equal(store.viewportVisible, false)
-
-  store.setToolbarPopoverOpen(false)
-  await Promise.resolve()
+  store.toggleCommentsPanel()
+  assert.equal(store.commentsPanelOpen, true)
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
+
+  store.toggleTrailPanel()
+  assert.equal(store.trailPanelOpen, true)
+  assert.equal(store.commentsPanelOpen, true, 'workspace allows left Trail and right Notes panels simultaneously')
+  assert.equal(store.overlaySuppressed, false)
+  assert.equal(store.viewportVisible, true)
+
+  store.toggleToolbarBar('adblock')
+  assert.equal(store.activeToolbarBar, 'adblock')
+  assert.equal(store.overlaySuppressed, false)
+  assert.equal(store.viewportVisible, true)
+
+  store.toggleToolbarBar('view')
+  assert.equal(store.activeToolbarBar, 'view')
+  assert.equal(store.overlaySuppressed, false)
+  assert.equal(store.viewportVisible, true)
+
+  // Escape closes active toolbar bar cleanly.
+  const escHandled = store.handleKeydown({
+    key: 'Escape', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+    isComposing: false, defaultPrevented: false, keyCode: 27, preventDefault() {},
+  })
+  assert.equal(escHandled, true)
+  assert.equal(store.activeToolbarBar, null)
+
+  // Zero setViewportVisible(false) calls were ever triggered by toolbar controls.
+  assert.equal(
+    bridge.calls.filter(c => c[0] === 'setViewportVisible' && c[1] === false).length,
+    0,
+  )
+
+  // In narrow side-pane mode, Trail and Comments drawers are mutually exclusive.
+  store.setSurfaceMode('side-pane')
+  store.closeTrailPanel()
+  store.closeCommentsPanel()
+  store.toggleCommentsPanel()
+  assert.equal(store.commentsPanelOpen, true)
+  assert.equal(store.trailPanelOpen, false)
+  store.toggleTrailPanel()
+  assert.equal(store.trailPanelOpen, true)
+  assert.equal(store.commentsPanelOpen, false)
+
+  detach()
+})
+
+test('visibility drain queue serializes rapid hide/show transitions, captures backdrop preview, and forces bounds resync', async () => {
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '156.0.0' },
+    tabs: [makeTab('t1')],
+    activeTabId: 't1',
+  })
+
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  store.setSurfaceMode('workspace')
+
+  const visResolvers = []
+  const visOrder = []
+  bridge.setViewportVisible = visible => {
+    bridge.calls.push(['setViewportVisible', visible])
+    visOrder.push(visible)
+    return new Promise(resolve => { visResolvers.push(resolve) })
+  }
+  bridge.captureViewportPreview = async tabId => {
+    bridge.calls.push(['captureViewportPreview', tabId])
+    return 'data:image/jpeg;base64,/9j/previewFrame'
+  }
+
+  const detach = store.attachViewport({ x: 240, y: 80, width: 900, height: 640, dpr: 2 })
+  assert.deepEqual(visOrder, [true])
+  visResolvers.shift()()
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+
+  const tickBefore = store.boundsSyncTick
+  const release = store.pushOverlay()
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+
+  assert.equal(store.overlaySuppressed, true)
+  assert.equal(store.viewportBackdropUrl, 'data:image/jpeg;base64,/9j/previewFrame')
+  assert.deepEqual(visOrder, [true, false])
+
+  // BrowserViewport keeps native-placeholder mounted and renders backdrop image, never "paused" notice.
+  const backdropHtml = render(BrowserViewport, { props: { store } }).body
+  assert.ok(backdropHtml.includes('native-placeholder'))
+  assert.ok(backdropHtml.includes('viewport-backdrop'))
+  assert.ok(!backdropHtml.includes('Browser view paused'))
+
+  // Release overlay WHILE setViewportVisible(false) is still in flight -> must serialize, never race!
+  release()
+  assert.deepEqual(visOrder, [true, false], 'must wait for in-flight hide before sending show')
+
+  visResolvers.shift()() // finish hide
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+  assert.deepEqual(visOrder, [true, false, true], 'sends show strictly after hide completes')
+
+  const syncCountBeforeShow = bridge.calls.filter(c => c[0] === 'syncBounds').length
+  visResolvers.shift()() // finish show
+  for (let i = 0; i < 6; i++) await Promise.resolve()
+
+  assert.ok(
+    bridge.calls.filter(c => c[0] === 'syncBounds').length > syncCountBeforeShow,
+    'forces syncBounds after restoring viewport visibility',
+  )
+  assert.ok(store.boundsSyncTick > tickBefore, 'bumps boundsSyncTick to re-measure DOM on restore')
+  assert.equal(store.viewportBackdropUrl, '', 'clears backdrop preview after native view restores')
+
   detach()
 })
 
@@ -901,7 +1007,7 @@ test('pushOverlay / popOverlay ref-counts overlays and hides/restores native vie
   assert.deepEqual(visibilityCalls(), [true, false])
 
   releaseB()
-  await Promise.resolve()
+  for (let i = 0; i < 6; i++) await Promise.resolve()
   assert.equal(store.overlayCount, 0)
   assert.equal(store.overlaySuppressed, false)
   assert.equal(store.viewportVisible, true)
@@ -1067,11 +1173,18 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(annHtml.includes('Hide pins'))
   assert.ok(!/[▸▼▶▾]/.test(annHtml))
 
-  const adBlockHtml = render(BrowserAdBlockPopover, { props: { store } }).body
+  const adBlockHtml = render(BrowserAdBlockBar, { props: { store } }).body
   assert.ok(adBlockHtml.includes('Pause on edzet.com'))
-  assert.ok(adBlockHtml.includes('Blocked here'))
-  assert.ok(adBlockHtml.includes('Browser settings'))
+  assert.ok(adBlockHtml.includes('blocked'))
+  assert.ok(adBlockHtml.includes('Settings'))
   assert.ok(!/[▸▼▶▾]/.test(adBlockHtml))
+
+  const viewBarHtml = render(BrowserViewBar, { props: { store } }).body
+  assert.ok(viewBarHtml.includes('Zoom'))
+  assert.ok(viewBarHtml.includes('Appearance'))
+  assert.ok(viewBarHtml.includes('Viewport'))
+  assert.ok(viewBarHtml.includes('Responsive'))
+  assert.ok(!/[▸▼▶▾]/.test(viewBarHtml))
 
   const sidePaneHtml = render(BrowserSidePane, { props: { store } }).body
   assert.ok(sidePaneHtml.includes('data-browser-surface="side-pane"'))
