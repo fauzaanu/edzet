@@ -535,16 +535,33 @@ func TestFolderCardsKeepOrderCountsAndRemoval(t *testing.T) {
 	if !cards[0].Active || cards[1].Path != opened.Path {
 		t.Fatalf("switch reordered cards: %+v", cards)
 	}
-	if err := w.RemoveFolderCard(ctx, cards[0].Path); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("removing the active card = %v", err)
-	}
-	check(t, w.RemoveFolderCard(ctx, opened.Path))
-	if _, err := os.Stat(opened.Path); err != nil {
-		t.Fatalf("removing a card touched the folder: %v", err)
-	}
+	firstPath := cards[0].Path
+	check(t, w.RemoveFolderCard(ctx, firstPath))
 	cards = require[[]model.FolderCard](t)(w.ListFolderCards(ctx))
-	if len(cards) != 1 || !cards[0].Active {
-		t.Fatalf("after removal = %+v", cards)
+	if len(cards) != 1 || cards[0].Active || cards[0].Path != opened.Path || w.OpenVaultPath() != "" {
+		t.Fatalf("removal activated another folder: %+v", cards)
+	}
+	t.Setenv("EDZET_VAULT_DIR", "")
+	restart := func() {
+		t.Helper()
+		w = app.NewWorkspace(db, nil)
+		check(t, w.InitVault(ctx))
+		if w.OpenVaultPath() != "" {
+			t.Fatalf("restart opened %q", w.OpenVaultPath())
+		}
+	}
+	restart()
+	require[model.OpenFolder](t)(w.OpenFolder(ctx, opened.Path))
+	check(t, w.RemoveFolderCard(ctx, opened.Path))
+	restart()
+	if cards := require[[]model.FolderCard](t)(w.ListFolderCards(ctx)); len(cards) != 0 {
+		t.Fatalf("expected empty sidebar, got %+v", cards)
+	}
+	if _, err := os.Stat(filepath.Join(firstPath, "One.fuse")); err != nil {
+		t.Fatalf("removing a card touched its files: %v", err)
+	}
+	if again := require[model.OpenFolder](t)(w.OpenFolder(ctx, opened.Path)); again.Workspace.ID != opened.Workspace.ID {
+		t.Fatal("reopening the removed folder lost its identity")
 	}
 	if _, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: "openVaults", Value: []byte(`[]`)}}); err == nil {
 		t.Fatal("generic settings may not edit the card list")

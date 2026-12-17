@@ -95,7 +95,7 @@ test('merged version maps keep the highest version of each entity', () => {
 
 const ids = {}
 for (const [file, names] of Object.entries({
-  workspaceservice: ['GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  workspaceservice: ['RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
 })) {
@@ -412,4 +412,44 @@ test('selecting the already-loaded DOC, PPT, or SHEET after switching to Browser
     backend.documents = prevDocs
     workspaceMode.set('documents')
   }
+})
+
+test('removing the active project clears the editor and never opens an inactive card', async t => {
+  const original = { ...reply }
+  const { browserStore } = await server.ssrLoadModule('/src/lib/stores/browser.svelte.ts')
+  t.after(async () => {
+    delete reply.RemoveFolderCard
+    Object.assign(reply, original)
+    await studio.refresh()
+  })
+  const inactive = { path: '/older', name: 'older', active: false, missing: false }
+  reply.ListFolderCards = () => [...original.ListFolderCards(), inactive]
+  reply.RemoveFolderCard = path => {
+    assert.equal(path, '/vault')
+    reply.GetOpenFolder = () => ({ path: '', workspace: { id: '' } })
+    reply.ListFolderCards = () => [inactive]
+  }
+  await studio.refresh()
+  await editor.open('r1')
+  backend.calls.length = 0
+  browserStore.activeFile = { id: 'web', projectId: 'p' }
+  browserStore.fileErrors.web = 'Save failed'
+  await studio.removeCard('/vault')
+  assert.equal(count('RemoveFolderCard'), 0)
+  assert.equal(studio.error, 'Save failed')
+  assert.equal(studio.switching, false)
+  delete browserStore.fileErrors.web
+  await studio.removeCard('/vault')
+  assert.equal(browserStore.activeFile, null)
+  assert.equal(count('RemoveFolderCard'), 1)
+  assert.equal(count('OpenFolder'), 0)
+  assert.equal(count('ListProjectDocuments'), 0)
+  assert.equal(studio.folder, undefined)
+  assert.equal(editor.draft, null)
+  assert.deepEqual(studio.documents, [])
+  assert.deepEqual(studio.cards.map(card => card.path), ['/older'])
+  reply.ListFolderCards = () => []
+  await studio.refresh()
+  assert.deepEqual(studio.cards, [])
+  assert.equal(studio.error, '')
 })

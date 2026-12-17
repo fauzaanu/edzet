@@ -6,6 +6,7 @@ import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { dispatchVaultDeltas } from '../plugins/hooks'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
 import { BROWSER_WORKSPACE_MODE, isBrowserKind, modeForDocumentKind, projectFile, rememberOpened } from '../modeOpen'
+import { browserStore } from './browser.svelte'
 import { editor } from './editor.svelte'
 import { kindInMode, modeForKind, workspaceMode } from './mode.svelte'
 import { settings } from './settings.svelte'
@@ -105,6 +106,21 @@ class Workspace {
       let recent: string[] | null = null, cards: FolderCard[] | null = null
       if (scope.shell || !folder) {
         [folder, recent, cards] = await Promise.all([workspace.GetOpenFolder(), workspace.ListRecentFolders(), workspace.ListFolderCards()])
+      }
+      if (!folder.path) {
+        if (request !== this.refreshId) return false
+        this.inFlight = null
+        this.folder = undefined
+        this.cards = cards ?? []
+        this.recentFolders = recent ?? []
+        this.documents = []
+        this.folders = []
+        this.templates = []
+        this.error = ''
+        const closed = this.openVault
+        this.openVault = null
+        if (closed) void hooks.doAction('vault:close', closed)
+        return true
       }
       const projectId = folder.workspace.id
       const [tree, templates] = await Promise.all([
@@ -220,24 +236,36 @@ class Workspace {
     }
   }
 
-  /**
-   * Takes a folder card off the sidebar without touching its files. Removing the
-   * active card first switches to the next available card.
-   */
+  /** Close the active project without implicitly opening a settled folder. */
   async removeCard(path: string) {
     if (this.switching) return
-    if (path === this.folder?.path) {
-      const index = this.cards.findIndex(card => card.path === path)
-      const next = [...this.cards.slice(index + 1), ...this.cards.slice(0, index).reverse()].find(card => !card.missing)
-      if (!next) return
-      await this.openFolder(next.path)
-      if (this.folder?.path === path) return
-    }
+    const closing = path === this.folder?.path
+    this.switching = true
     try {
+      if (closing) {
+        if (!await editor.flush()) return
+        const browser = browserStore.activeFile
+        if (browser) {
+          await browserStore.flushActiveFileSave()
+          const error = browserStore.fileErrors[browser.id]
+          if (error) {
+            this.error = error
+            return
+          }
+        }
+      }
       await workspace.RemoveFolderCard(path)
+      if (closing) {
+        await editor.open(null)
+        browserStore.clearActiveFile()
+        workspaceMode.set('documents')
+        this.importError = ''
+      }
       await this.refresh()
     } catch (cause) {
       this.error = errorMessage(cause)
+    } finally {
+      this.switching = false
     }
   }
 

@@ -218,9 +218,9 @@
   }
 
   $effect(() => {
-    if (!path) return
+    const current = path
     untrack(() => {
-      update(path, { last: Date.now() })
+      if (current) update(current, { last: Date.now() })
       managingFolders = collapsed = settled = false
       query = ''
       void tick().then(revealProject)
@@ -844,14 +844,13 @@
   }
 
   function cardMenu(event: MouseEvent, card: FolderCard) {
-    const only = studio.cards.length < 2
     const pinned = focus[card.path]?.pinned
     const pin: MenuEntry = { label: pinned ? 'Unpin project' : 'Pin project', icon: pinned ? PinOff : Pin,
       disabled: card.missing, run: () => update(card.path, { pinned: !pinned, last: Date.now() }) }
     const archive: MenuEntry = settled
       ? { label: 'Restore project', icon: ArchiveRestore, run: () => update(card.path, { last: Date.now() }) }
       : { label: 'Settle project', icon: Archive, run: () => update(card.path, { last: 0, pinned: false }) }
-    const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: only || studio.switching,
+    const removal: MenuEntry = { label: t('removeFromSidebar'), icon: FolderMinus, disabled: studio.switching,
       run: () => studio.removeCard(card.path) }
     if (!card.active) {
       openMenu(event, 'card:' + card.path, [
@@ -1256,7 +1255,7 @@
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
-    {#if studio.project}
+    {#if studio.cards.length || settled}
       {#if settled}
         <p class="result-group">Settled projects</p>
         {@render cards()}
