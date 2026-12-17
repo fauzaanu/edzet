@@ -4,9 +4,10 @@
 #
 #   frontend        AGENTS.md/GEMINI.md and plugin-types drift checks, npm ci,
 #                   svelte-check, node tests, vite build
+#   matrix          select Go test runners from the changed paths
 #   lint            actionlint on the workflows, shellcheck on the build scripts
 #   test            headless Go tests of ./internal/... for the host platform,
-#                   with the race detector and a shuffled order on Linux
+#                   with the race detector and shuffled order on nightly Linux runs
 #   stress          nightly: the timing-sensitive packages, raced, ten times
 #   macos           Apple Silicon app bundle, .zip and .dmg
 #   linux           the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
@@ -29,13 +30,15 @@ gotest() {
 }
 
 case "$job" in
+matrix)
+    python3 build/ci/platforms.py
+    ;;
 lint)
+    python3 -B build/ci/platforms_test.py
     go run "github.com/rhysd/actionlint/cmd/actionlint@$actionlint_version"
     shellcheck build/ci/*.sh build/icons/*.sh build/linux/*.sh build/macos/*.sh build/windows/*.sh .githooks/pre-push
     ;;
 test)
-    # ./internal/... needs neither the built frontend nor GTK, so this starts
-    # at once, beside the frontend job.
     case "$(uname -s)" in
         Darwin)
             # These tests drive native WebKit and PDFKit sessions that need a
@@ -43,9 +46,11 @@ test)
             gotest -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./internal/...
             ;;
         Linux)
-            # The race detector and a shuffled order surface timing and
-            # ordering assumptions before a release does.
-            gotest -race -shuffle=on ./internal/...
+            if [ "${GITHUB_EVENT_NAME:-}" = schedule ]; then
+                gotest -race -shuffle=on ./internal/...
+            else
+                gotest ./internal/...
+            fi
             ;;
         *)
             CGO_ENABLED=0 gotest ./internal/...
@@ -168,7 +173,7 @@ release)
     gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
 *)
-    echo "usage: $0 lint|test|stress|frontend|macos|linux|windows|release" >&2
+    echo "usage: $0 matrix|lint|test|stress|frontend|macos|linux|windows|release" >&2
     exit 2
     ;;
 esac
