@@ -330,6 +330,15 @@ func CSS(r *Resolved) string {
 		full := copyProps(normal)
 		mergeProps(full, s.Chain)
 		class := ".ez-style-" + name
+		// A semantic element uses its default style only when it has no
+		// explicit named style. Keep the original HTML and plugin hooks.
+		selector := builtin.StyleSelectors[name]
+		if selector != "" && (r.Doc.Layout.Styles[name] != nil || (name == "TableHeader" && r.Doc.Layout.Styles["TableText"] != nil)) {
+			class = ":is(" + class + "," + selector + `:where(:not([class*="ez-style-"])))`
+			if name == "Code" {
+				out.WriteString(".ez-code > code{font-family:inherit}\n")
+			}
+		}
 		d := append(fontDeclarations(s.Chain, full), declarations(s.Chain)...)
 		if len(d) > 0 {
 			out.WriteString(class + "{" + strings.Join(d, ";") + "}\n")

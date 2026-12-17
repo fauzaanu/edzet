@@ -1,7 +1,7 @@
 import { attrListEnd, parseAttrList, findSpec, Validation } from './attrs'
-import type { Layout, Band, Slot } from './layout'
+import { withAutomaticProfile, type Layout, type Band, type Slot } from './layout'
 import { mergeTokenEnd, parseMergeToken } from './merge'
-import { Numberer, resolveDirs } from './numbering'
+import { detectDirection, Numberer, resolveDirs } from './numbering'
 import { schema } from './schema'
 import { canonicalValue, trimSpace, fields } from './values'
 import { Warn, type AttrItem, type Block, type BlockKind, type Footnote, type Inline, type Props, type Warning, type Anchor } from './types'
@@ -77,8 +77,15 @@ function newBlock(kind: BlockKind, init: Partial<Block> = {}): Block {
   return { kind, ref: '', lines: [0, 0], dir: '', start: 0, end: 0, contentStart: 0, contentEnd: 0, attrKind: '', attrStart: 0, attrEnd: 0, ...init }
 }
 
+/** Automatic profiles follow an explicit direction, then the first strong letter. */
+export function profileFor(direction: string, body: string): 'english' | 'dhivehi' {
+  const dir = direction.toLowerCase()
+  return (dir === 'rtl' || (dir !== 'ltr' && detectDirection(body) === 'rtl')) ? 'dhivehi' : 'english'
+}
+
 /** Parses a document body. It never fails: problems become warnings. */
 export function parse(body: string, layout: Layout, opts: ParseOptions = {}): Document {
+  if (!layout.profile) layout = withAutomaticProfile(layout, profileFor(opts.direction ?? '', body))
   let dialect = layout.dialect
   if (opts.dialect) dialect = opts.dialect
   if (dialect !== 2) dialect = 1

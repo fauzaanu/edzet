@@ -72,7 +72,7 @@ func TestWritingFormats(t *testing.T) {
 				t.Fatalf("invalid %s: %v", part.Name, err)
 			}
 		}
-		if part.Name == "word/styles.xml" && !bytes.Contains(data, []byte(`w:cs="MV Faseyha"`)) {
+		if part.Name == "word/styles.xml" && !bytes.Contains(data, []byte(`w:cs="Faruma"`)) {
 			t.Errorf("DOCX styles miss the default Dhivehi font")
 		}
 		if part.Name == "word/document.xml" {
@@ -359,7 +359,7 @@ func TestExplicitDocumentDirectionExports(t *testing.T) {
 func TestTypographyExports(t *testing.T) {
 	// Automatic defaults.
 	auto := Typography{}
-	wantAuto := `system-ui, -apple-system, "Segoe UI", "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif`
+	wantAuto := `"Source Serif 4", system-ui, -apple-system, "Segoe UI", "Faruma", "MV Faseyha", "Noto Sans Thaana", sans-serif`
 	if got := auto.Stack(); got != wantAuto {
 		t.Fatalf("auto.Stack() = %q, want %q", got, wantAuto)
 	}
@@ -398,8 +398,8 @@ func TestTypographyExports(t *testing.T) {
 	}
 	// The writing fonts are the document defaults; code runs switch the Latin
 	// slot. Word output takes font names through the one shared font-family
-	// rule, which refuses "&", so only the Dhivehi font survives here.
-	requireMarkup(t, readWordPart(t, archive, "word/styles.xml"), []string{`<w:rFonts w:cs="A_Waheed"/>`}, []string{"Inter &amp; Serif"})
+	// rule, which refuses "&", so the document profile supplies the Latin fallback.
+	requireMarkup(t, readWordPart(t, archive, "word/styles.xml"), []string{`<w:rFonts w:ascii="Source Serif 4" w:hAnsi="Source Serif 4" w:eastAsia="Source Serif 4" w:cs="A_Waheed"/>`}, []string{"Inter &amp; Serif"})
 	d.Typography.English = "Inter Serif"
 	docx, err = Render(t.Context(), d, model.ExportDOCX)
 	if err != nil {

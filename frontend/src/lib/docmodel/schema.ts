@@ -37,7 +37,23 @@ export interface SchemaFile {
   css: { inheritable: string[] }
 }
 
+export interface StyleProfile {
+  id: string
+  name: string
+  defaults: Record<string, unknown>
+  styles: Record<string, Record<string, unknown>>
+}
+
+export type ProfileID = 'english' | 'dhivehi'
+
+/** A detached snapshot suitable for editing and saving in edzet_layout. */
+export function builtinProfile(id: ProfileID): StyleProfile {
+  return structuredClone(builtin().profiles[id])
+}
+
 export interface BuiltinFile {
+  styleSelectors: Record<string, string>
+  profiles: Record<ProfileID, StyleProfile>
   styles: Record<string, Record<string, unknown>>
   styleOrder: string[]
   pageSizes: Record<string, { width: string; height: string }>

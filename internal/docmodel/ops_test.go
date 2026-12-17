@@ -156,7 +156,7 @@ func TestUpgradeKeepsText(t *testing.T) {
 func TestReport(t *testing.T) {
 	body := "# One\n\n{size=14pt color=red}\nA\n\n{size=14pt color=red}\nB\n\n{size=14pt color=red}\nC\n\n## Two\n\n[x]{font=\"Missing Font\"}\n"
 	doc := Parse(body, d2, Options{})
-	r := Report(doc, ResolveBase{}, map[string]FontCoverage{"Georgia": {}})
+	r := Report(doc, ResolveBase{}, map[string]FontCoverage{"Source Serif 4": {Latin: true}, "Faruma": {Thaana: true}})
 	if len(r.Outline) != 2 || r.Outline[1].Text != "Two" {
 		t.Errorf("outline %+v", r.Outline)
 	}

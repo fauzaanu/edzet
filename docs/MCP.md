@@ -219,3 +219,14 @@ Research and review agents keep document read access. With interactive browser p
 
 - **Core (listed directly in Search Mode):** `edzet_create_presentation`, `edzet_get_presentation`, `edzet_set_slide`, `edzet_add_slide`, `edzet_update_presentation_theme`, `edzet_list_deck_designs`, `edzet_check_presentation`.
 - **Searchable (via `edzet_search_tools` / `edzet_call_tool` or `--full`):** `edzet_list_presentations`, `edzet_get_slide`, `edzet_delete_slide`, `edzet_reorder_slides`, `edzet_set_slide_notes`, `edzet_set_presentation_sections`, `edzet_save_deck_design`, `edzet_render_slide`, `edzet_export_presentation`.
+
+## Adjust the desktop interface
+
+With the Edzet window running, search for `appearance` or `screenshot` through `edzet_search_tools`. The same tools are available directly in full mode.
+
+1. Call `edzet_get_appearance` with `{"query":"document width"}`. Each control includes its ID, current value, default and, where relevant, numeric bounds and unit. Use `offset` and `limit` to page through results. Use IDs returned by the running version.
+2. Call `edzet_update_appearance` with `{"values":{"document-width":920,"document-gutter":18,"files-width":280}}`. Up to 100 changes are validated together. The workspace opens Appearance and reveals the first control. Pass `"background":true` on a read, update or reset to leave the current view in place.
+3. An image-capable MCP client can call `edzet_screenshot_ui` with `{}` for the current view or `{"workspace":true}` to close Appearance first. The tool returns a PNG directly, including visible documents and chats. It renders Edzet's web interface and excludes credential fields, embedded browser pages and other applications. Use a vision-capable model to inspect the image.
+4. Call `edzet_reset_appearance` with `{"keys":["document-width","document-gutter"]}` to undo specific overrides. Use `{"all":true}` only when the user wants to restore all appearance defaults, including theme and fonts.
+
+Appearance settings apply across folders on this device. Reading width and outer spacing do not change page setup or export dimensions.

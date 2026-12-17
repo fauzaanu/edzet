@@ -1,6 +1,6 @@
 /**
- * Writing and interface font stacks built from installed system fonts only.
- * Edzet ships no font files; an empty choice means "Automatic".
+ * Writing and interface font stacks for installed and bundled fonts.
+ * An empty choice means "Automatic".
  */
 
 /** System Thaana families tried, in order, when the Dhivehi font is Automatic. */

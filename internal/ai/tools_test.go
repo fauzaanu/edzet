@@ -2,10 +2,13 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const toolTestToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -285,4 +288,22 @@ func TestUnknownNativeToolIsToolActivity(t *testing.T) {
 		tools.call(context.Background(), name, "{}", redact, r.emit)
 	}
 	sameRows(t, r.tools(), "tool web_search Failed", "mcp edzet_missing Failed")
+}
+
+func TestProviderToolContentSeparatesImagesFromText(t *testing.T) {
+	jpeg := &sdk.ImageContent{MIMEType: "image/jpeg", Data: []byte{255, 216, 255, 224}}
+	png := &sdk.ImageContent{MIMEType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}
+	out := &sdk.CallToolResult{Content: []sdk.Content{jpeg, png}, StructuredContent: map[string]string{"base64PNG": base64.StdEncoding.EncodeToString(png.Data)}}
+	ok, text, images := providerToolContent(out)
+	if !ok || text != "Done." || len(images) != 2 || images[0] != "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(jpeg.Data) || images[1] != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png.Data) {
+		t.Fatal("image content mixed with structured text")
+	}
+	out.Content = append(out.Content, &sdk.TextContent{Text: "Page 1"})
+	if _, text, images := providerToolContent(out); text != "Page 1" || len(images) != 2 {
+		t.Fatal("missing mixed image/text result")
+	}
+	out.Content = []sdk.Content{&sdk.ImageContent{MIMEType: "image/jpeg", Data: png.Data}}
+	if _, text, images := providerToolContent(out); len(images) > 0 || !strings.Contains(text, "omitted") {
+		t.Fatal("image with mismatched MIME type was sent")
+	}
 }

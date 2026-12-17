@@ -144,3 +144,95 @@ test('compact browser panels can be reopened without rewriting dock preferences'
   assert.equal(layout.visible('files'), true)
   assert.equal(layout.rightOpen, true)
 })
+
+test('Appearance owns expanded dock sizes across resize, collapse and reset', async () => {
+  const { appearance } = await server.ssrLoadModule('/src/lib/appearance/index.svelte.ts')
+  const width = id => layout.active.find(panel => panel.id === id).width
+  appearance.set('files-width', 332)
+  assert.equal(width('files'), 332)
+  layout.close('files')
+  layout.open('files')
+  assert.equal(width('files'), 332)
+  layout.resize('files', 299, false)
+  assert.equal(width('files'), 299)
+  assert.equal(appearance.value('files-width'), 332)
+  layout.persist()
+  assert.equal(appearance.value('files-width'), 299)
+  layout.resize('files', 2000)
+  assert.equal(appearance.value('files-width'), 480)
+  layout.resize('files', 50)
+  assert.equal(appearance.value('files-width'), 200)
+  appearance.reset('files-width')
+  assert.equal(width('files'), 244)
+  layout.register('plugin:demo:panel', 'left')
+  layout.resize('plugin:demo:panel', 360)
+  assert.equal(width('plugin:demo:panel'), 360)
+  assert.equal(width('files'), 244)
+  layout.unregister('plugin:demo:panel')
+})
+
+test('previous sidebar preferences import built-in dimensions and dormant plugin dock widths', async () => {
+  const { legacyLayoutValues, pluginWidthId } = await server.ssrLoadModule('/src/lib/appearance/layout.ts')
+  const original = globalThis.localStorage
+  const data = {
+    'edzet.workspace-layout': JSON.stringify({ version: 1, active: [
+      { id: 'files', width: 275 }, { id: 'outline', width: 224 },
+      { id: 'plugin:demo:panel', width: 398 }, { id: 'dictionary', width: 351 },
+    ] }),
+    'edzet.chat.width': '445',
+    'edzet.browser.side-pane-width': '500',
+    'edzet.browser.comments-width': 'invalid',
+  }
+  try {
+    globalThis.localStorage = { getItem: key => data[key] ?? null }
+    assert.deepEqual(legacyLayoutValues(), {
+      'files-width': 275, 'dictionary-width': 351, 'chat-width': 445, 'browser-width': 500,
+      [pluginWidthId('plugin:demo:panel')]: 398,
+    })
+  } finally {
+    globalThis.localStorage = original
+  }
+})
+
+test('individual plugin dock widths follow registration, docking, resize and reset', async () => {
+  const { appearance } = await server.ssrLoadModule('/src/lib/appearance/index.svelte.ts')
+  const { pluginWidthId } = await server.ssrLoadModule('/src/lib/appearance/layout.ts')
+  const a = 'plugin:a-b:tools'
+  const b = 'plugin:a:b-tools'
+  const first = pluginWidthId(a)
+  const second = pluginWidthId(b)
+  const width = id => layout.active.find(panel => panel.id === id).width
+  const present = id => appearance.controls.some(control => control.id === id)
+  assert.notEqual(first, second)
+  assert.notEqual(first, pluginWidthId('plugin:a_b:tools'))
+  const longest = pluginWidthId('plugin:' + 'x'.repeat(64) + ':' + 'y'.repeat(64))
+  assert.match(longest, /^plugin-dock-[a-z0-9-]+-width$/)
+  assert.ok(longest.length <= 160)
+  layout.register(a, 'left')
+  layout.register(b, 'right')
+  assert.ok(present(first))
+  assert.ok(!present(second))
+  layout.move(b, 'left')
+  appearance.set(first, 315)
+  layout.resize(b, 366)
+  assert.equal(width(a), 315)
+  assert.equal(width(b), 366)
+  assert.equal(appearance.value(second), 366)
+  layout.move(a, 'right')
+  assert.ok(!present(first))
+  layout.move(a, 'left')
+  assert.equal(width(a), 315)
+  layout.unregister(a)
+  assert.ok(!present(first))
+  layout.register(a)
+  assert.equal(width(a), 315)
+  appearance.reset(first)
+  assert.equal(width(a), 264)
+  assert.equal(width(b), 366)
+  layout.unregister(b)
+  appearance.reset()
+  layout.register(b)
+  assert.equal(width(b), 264)
+  layout.unregister(a)
+  layout.unregister(b)
+})

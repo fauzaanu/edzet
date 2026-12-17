@@ -215,3 +215,24 @@ func TestStripPageRules(t *testing.T) {
 		t.Fatalf("err=%v warnings=%v", err, warnings)
 	}
 }
+
+func TestProfileExportFonts(t *testing.T) {
+	d := Document{Dialect: 2, Source: "# ސުރުޚީ\n\nދިވެހި English", ExplicitDirection: "rtl"}
+	for _, mode := range []htmlMode{modeFlow, modePagedInjected, modePagedScript} {
+		html, _, err := richHTML(d, "", mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, term := range []string{"font-src data:", "data:font/ttf;base64,", "data:font/otf;base64,", "data:font/woff2;base64,", `font-family:"Source Serif 4", "MV Waheed"`, `font-family:"Source Serif 4", "Faruma"`} {
+			if !strings.Contains(string(html), term) {
+				t.Errorf("mode %d missing %s", mode, term)
+			}
+		}
+	}
+	data, err := DOCX(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := unpackDOCX(t, data)
+	requireAll(t, "profile styles", pkg["word/styles.xml"], `w:cs="MV Waheed"`, `w:cs="Faruma"`, `w:ascii="Source Serif 4"`)
+}

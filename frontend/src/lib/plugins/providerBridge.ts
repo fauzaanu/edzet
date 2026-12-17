@@ -67,7 +67,7 @@ export interface RegisteredProvider {
 
 export interface ProviderBackend {
   stream(callId: string, kind: 'text' | 'thinking' | 'heartbeat', text: string): Promise<void>
-  callTool(callId: string, name: string, argsJSON: string): Promise<{ ok: boolean; text: string }>
+  callTool(callId: string, name: string, argsJSON: string): Promise<{ ok: boolean; text: string; images?: string[] | null }>
   resolve(callId: string, resultJSON: string, failure: string): Promise<void>
 }
 
@@ -364,7 +364,11 @@ export class ProviderCalls {
         await this.flush(call)
         if (!open()) throw new Error('This run has ended.')
         const answer = await this.until(call.controller.signal, this.backend.callTool(call.callId, name, encoded))
-        return { ok: answer?.ok === true, text: typeof answer?.text === 'string' ? answer.text : '' }
+        const images = answer?.images?.filter(url => /^data:image\/(png|jpeg);base64,/.test(url))
+        return {
+          ok: answer?.ok === true, text: typeof answer?.text === 'string' ? answer.text : '',
+          ...(images?.length ? { images } : {}),
+        }
       },
     })
   }

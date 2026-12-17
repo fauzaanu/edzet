@@ -2,7 +2,7 @@
 // internal/docmodel. Parse, resolve the style cascade, and render HTML/CSS
 // identically to Go; see internal/docmodel/testdata for the shared goldens.
 export * from './types'
-export { schema, builtin, presets, preset, builtinStyles } from './schema'
+export { schema, builtin, presets, preset, builtinStyles, builtinProfile, type StyleProfile, type ProfileID } from './schema'
 export { documentCSS, temmlVersion } from './assets'
 export { parseAttrList, formatAttrList, attrListEnd } from './attrs'
 export {
@@ -23,6 +23,7 @@ export {
 export {
   LayoutKey,
   defaultLayout,
+  withAutomaticProfile,
   parseLayout,
   parseLayoutJSON,
   dialectOf,
@@ -41,7 +42,7 @@ export {
   type Notes,
   type Note,
 } from './layout'
-export { parse, plainText, blockRef, blockSegments, type Document, type ParseOptions } from './parse'
+export { parse, profileFor, plainText, blockRef, blockSegments, type Document, type ParseOptions } from './parse'
 export { formatNumber, detectDirection, isStrongRTL, isThaana, eachInlines } from './numbering'
 export { resolve, blockProps, runProps, type Resolved, type ResolvedStyle, type ResolveBase, type FontCoverage } from './resolve'
 export { layoutCSS, styleAttr, fontStack, declarations } from './css'

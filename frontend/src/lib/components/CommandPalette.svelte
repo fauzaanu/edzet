@@ -8,9 +8,10 @@
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
-  let { open, onclose, onopenbenchmark, onopendictionary, onvoicedictate, onvoicestop, onvoicepicker }: {
+  let { open, onclose, onopenappearance, onopenbenchmark, onopendictionary, onvoicedictate, onvoicestop, onvoicepicker }: {
     open: boolean
     onclose: () => void
+    onopenappearance?: () => void
     onopenbenchmark?: () => void
     onopendictionary?: () => void
     onvoicedictate?: () => void
@@ -21,6 +22,8 @@
   /** Edzet's own commands, listed before plugin commands. */
   type CoreCommand = { key: string; name: string; description: string; keywords: string; chord: string; defer?: boolean; run: () => void }
   const core = $derived<CoreCommand[]>([
+    ...(onopenappearance ? [{ key: 'core:appearance', name: 'Appearance',
+      description: 'Adjust colors, fonts, icons and spacing', keywords: 'theme size width layout settings', chord: '', run: onopenappearance }] : []),
     ...(onopenbenchmark ? [{ key: 'core:benchmark', name: 'Dhivehi Benchmark',
       description: 'Compare AI models on Dhivehi tasks (dv-bench)', keywords: 'benchmark dv-bench', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',

@@ -254,7 +254,11 @@ func (r *resolver) flatten(name string) *ResolvedStyle {
 // Resolve applies the style cascade to a parsed document.
 func Resolve(d *Document, base ResolveBase) *Resolved {
 	load()
-	r := &resolver{layout: &d.Layout, base: base}
+	layout := d.Layout
+	if layout.automaticProfile {
+		layout = applyProfile(&validation{}, layout, layout.Profile, base)
+	}
+	r := &resolver{layout: &layout, base: base}
 	r.buildStyles()
 	res := &Resolved{Doc: d, Normal: r.normal, Styles: r.styles, StyleOrder: r.order, Blocks: map[string]Props{}, base: base}
 	var walk func(blocks []*Block, inherited Props, table Props)

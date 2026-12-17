@@ -16,9 +16,9 @@ import { writing } from '../api/writing'
 import { dialectOf, parse, parseLayout, renderHTML, resolve } from '../docmodel'
 import { exportCSS } from '../htmlDesign/feature.svelte'
 import { renderMarkdown } from '../markdown'
-import { hooks } from '../plugins/core.svelte'
+import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { applyExportBefore } from '../plugins/hooks'
-import { plugins } from '../plugins/runtime.svelte'
+import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
 import { sanitizeHeadHTML, sanitizePluginHTML } from '../plugins/sanitize'
 import { editor } from '../stores/editor.svelte'
 
@@ -174,17 +174,23 @@ function send(prepared: PreparedExport) {
 }
 
 /**
- * Exports a document in a built-in format. Unsaved edits of the open document
+ * Exports a document in a built-in or plugin format. Unsaved edits of the open document
  * are saved first, and the export always reads the saved document, so the
  * file matches what Go has on disk whichever menu started it.
  */
-export async function exportDocumentUnified(target: { id: string }, format: ExportFormat): Promise<ExportOutcome> {
-  let source: Source
+export async function exportDocumentUnified(target: { id: string }, format: ExportFormat | ExportFormatEntry): Promise<ExportOutcome> {
+  let source: Document
   if (editor.draft?.document.id === target.id) {
     if (!await editor.flush()) return { status: 'unsaved' }
     source = editor.draft?.document.id === target.id ? editor.draft.document : await writing.GetDocument(target.id)
   } else {
     source = await writing.GetDocument(target.id)
+  }
+  if (typeof format !== 'string') {
+    const file = await plugins.runExportFormat(format, pluginDocument(source))
+    if (!file) return { status: 'dismissed' }
+    void hooks.doAction('export:after', { documentId: target.id, format: format.key, ...file })
+    return { status: 'saved', ...file }
   }
   const prepared = await prepareExport(source, format)
   if (!prepared) return { status: 'cancelled' }

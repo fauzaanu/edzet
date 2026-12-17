@@ -2229,8 +2229,7 @@ class PluginRuntime {
    * through the native save dialog. Resolves to null if nothing was saved.
    * The caller fires export:after.
    */
-  async runExportFormat(entry: ExportFormatEntry) {
-    let document = activeDocument()
+  async runExportFormat(entry: ExportFormatEntry, document = activeDocument()) {
     if (!document) return null
     let output: ExportOutput
     try {

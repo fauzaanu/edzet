@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { appearance } from '../appearance/index.svelte'
   import type { Snippet } from 'svelte'
   import type { Layout } from '../docmodel/layout'
   import { borderCSS, canonicalLength, parseBorder, parseColor, parseLengthText } from '../docmodel/values'
 
-  interface BandSlots { start?: string; center?: string; end?: string; rule?: boolean }
+  interface BandSlots { style?: string; start?: string; center?: string; end?: string; rule?: boolean }
   interface WatermarkView { text?: string; color?: string; opacity?: number; angle?: number; size?: string }
 
   let { layout = null, hasPageSetup, direction, title = '', headerSlots = null, footerSlots = null, watermark = null, onOpenSetup, children }: {
@@ -24,8 +25,10 @@
   let available = $state(0)
   const page = $derived(hasPageSetup ? layout?.page ?? null : null)
   const pageWidth = $derived(px(page?.width) || 794)
-  // Narrow windows shrink the sheet and its margins together; text keeps its size.
-  const scale = $derived(available > 0 ? Math.min(1, available / pageWidth) : 1)
+  // Keep the physical size by default. A wider reading preference can also
+  // expand the on-screen paper, leaving the document's page setup intact.
+  const preferred = $derived(appearance.modified('document-width') ? appearance.value('document-width') : pageWidth)
+  const scale = $derived(available > 0 ? Math.min(preferred, available) / pageWidth : 1)
   const side = (twips: number | undefined) => `${Math.round(px(twips) * scale * 100) / 100}px`
 
   const frame = $derived.by(() => {
@@ -65,7 +68,7 @@
     title={kind === 'header' ? 'Edit header' : 'Edit footer'}
     onclick={() => onOpenSetup?.('header')}>
     {#if filled(slots)}
-      <span class="slots" dir={direction}>
+      <span class="slots" dir={direction} style={slots?.style}>
         <span class="slot start" dir="auto">{preview(slots?.start)}</span>
         <span class="slot center" dir="auto">{preview(slots?.center)}</span>
         <span class="slot end" dir="auto">{preview(slots?.end)}</span>

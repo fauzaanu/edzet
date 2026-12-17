@@ -23,12 +23,14 @@ func (t Typography) Stack() string {
 	var parts []string
 	if name := strings.TrimSpace(t.English); name != "" {
 		parts = append(parts, quoteCSSFont(name))
+	} else {
+		parts = append(parts, `"Source Serif 4"`)
 	}
 	parts = append(parts, "system-ui", "-apple-system", `"Segoe UI"`)
 	if name := strings.TrimSpace(t.Dhivehi); name != "" {
 		parts = append(parts, quoteCSSFont(name))
 	} else {
-		parts = append(parts, `"MV Faseyha"`, `"Faruma"`, `"Noto Sans Thaana"`)
+		parts = append(parts, `"Faruma"`, `"MV Faseyha"`, `"Noto Sans Thaana"`)
 	}
 	parts = append(parts, "sans-serif")
 	return strings.Join(parts, ", ")

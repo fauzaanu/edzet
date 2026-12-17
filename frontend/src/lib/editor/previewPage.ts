@@ -7,6 +7,7 @@ import { renderHTML } from '../docmodel/html'
 import type { Layout } from '../docmodel/layout'
 import { escapeHTML } from '../docmodel/safety'
 import { borderCSS, parseBorder } from '../docmodel/values'
+import { withFallback } from './documentType'
 import type { RichDocument } from '../markdown'
 
 const pt = (twips: number) => twips / 20 + 'pt'
@@ -87,7 +88,7 @@ export function previewDocument(parsed: RichDocument, options: { title: string; 
   const config = JSON.stringify(pageConfig(doc.layout, doc.direction, absolute))
   const script = (source: string) => '<script>' + source.replace(/<\/script/gi, '<\\/script') + '</' + 'script>'
   return '<!doctype html><html dir="' + (doc.direction ?? 'auto') + '"><head><meta charset="utf-8">' +
-    style(documentCSS) + style(layoutCSS(resolved)) + style(pagedCSS(doc.layout.page)) + (options.css ? style(options.css) : '') +
+    style(documentCSS) + style(withFallback(layoutCSS(resolved))) + style(pagedCSS(doc.layout.page)) + (options.css ? style(options.css) : '') +
     style('@media screen { body { background: #8a8a8a; padding: 16px 0; } .ez-page { margin-inline: auto; box-shadow: 0 1px 6px #0006; cursor: text; } }') +
     '</head><body><template id="ez-pages" data-config="' + escapeHTML(config) + '" data-auto="true">' +
     bandTemplates(parsed, options.title, options.date) + '</template>' + body + script(paginateJS) + script(clickScript) + '</body></html>'

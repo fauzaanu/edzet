@@ -263,7 +263,13 @@ export function layoutCSS(r: Resolved): string {
     const s = r.styles[name]
     if (!s || name === 'Normal' || !s.chain || Object.keys(s.chain).length === 0) continue
     const full: Props = { ...normal, ...s.chain }
-    const cls = '.ez-style-' + name
+    let cls = '.ez-style-' + name
+    const selector = builtin().styleSelectors[name]
+    const styles = r.doc.layout.styles
+    if (typeof selector === 'string' && (styles?.[name] || (name === 'TableHeader' && styles?.TableText))) {
+      cls = ':is(' + cls + ',' + selector + ':where(:not([class*="ez-style-"])))'
+      if (name === 'Code') out += '.ez-code > code{font-family:inherit}\n'
+    }
     const d = [...fontDeclarations(s.chain, full), ...declarations(s.chain)]
     if (d.length) out += cls + '{' + d.join(';') + '}\n'
     const t = thaanaDeclarations(s.chain, full)

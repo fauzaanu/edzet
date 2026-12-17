@@ -62,13 +62,14 @@ type Loopback struct {
 	skills    *skills.Manager
 	// subagents is the sub-agent runtime behind the delegation tools. See
 	// SetSubagents.
-	subagents *app.Subagents
-	scheduler *app.AI
-	chats     *app.Chats
-	dhivehi   *dhivehi.Manager
-	browser   *browser.Manager
-	root      *modeHandlers
-	follow    func(ai.Event)
+	subagents  *app.Subagents
+	scheduler  *app.AI
+	chats      *app.Chats
+	dhivehi    *dhivehi.Manager
+	browser    *browser.Manager
+	appearance *AppearanceBridge
+	root       *modeHandlers
+	follow     func(ai.Event)
 	// rootCatalog serves the owner token. rootPluginRev tracks
 	// plugins.ToolsRevision() so any plugin enable/disable/reload/remove/tool
 	// sync rebuilds the root servers for both search and full modes.
@@ -98,21 +99,37 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 	return &modeHandlers{search: httpHandler(searchServer), cat: cat, observe: observe}
 }
 
+func (l *Loopback) desktopCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
+	cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi, l.browser)
+	cat.runtimeMode = RuntimeDesktop
+	if l.appearance != nil {
+		registerAppearanceTools(cat, l.appearance)
+	}
+	return cat
+}
+
+// SetAppearance installs the desktop bridge before any run is granted.
+func (l *Loopback) SetAppearance(bridge *AppearanceBridge) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.appearance = bridge
+	l.rootCatalog = l.desktopCatalog(false, nil)
+	l.root = l.ownerHandlers()
+	l.readOnlyOnce = sync.Once{}
+	l.readOnlyCatalog = nil
+}
+
 // runCatalog returns the catalog of one AI run. Only a run with attachments
 // needs its own, for edzet_read_attachment.
 func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
 	if len(files) != 0 {
-		cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi, l.browser)
-		cat.runtimeMode = RuntimeDesktop
-		return cat
+		return l.desktopCatalog(readOnly, files)
 	}
 	if !readOnly {
 		return l.rootCatalog
 	}
 	l.readOnlyOnce.Do(func() {
-		cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, true, l.subagents, l.dhivehi, l.browser)
-		cat.runtimeMode = RuntimeDesktop
-		l.readOnlyCatalog = cat
+		l.readOnlyCatalog = l.desktopCatalog(true, nil)
 	})
 	return l.readOnlyCatalog
 }
@@ -123,8 +140,7 @@ func (l *Loopback) SetDhivehi(mgr *dhivehi.Manager) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.dhivehi = mgr
-	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, l.subagents, mgr, l.browser)
-	l.rootCatalog.runtimeMode = RuntimeDesktop
+	l.rootCatalog = l.desktopCatalog(false, nil)
 	l.root = l.ownerHandlers()
 	l.readOnlyOnce = sync.Once{}
 	l.readOnlyCatalog = nil
@@ -136,8 +152,7 @@ func (l *Loopback) SetBrowser(mgr *browser.Manager) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.browser = mgr
-	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, l.subagents, l.dhivehi, mgr)
-	l.rootCatalog.runtimeMode = RuntimeDesktop
+	l.rootCatalog = l.desktopCatalog(false, nil)
 	l.root = l.ownerHandlers()
 	l.readOnlyOnce = sync.Once{}
 	l.readOnlyCatalog = nil
@@ -151,8 +166,7 @@ func (l *Loopback) SetSubagents(subagents *app.Subagents) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.subagents = subagents
-	l.rootCatalog = buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, nil, false, subagents, l.dhivehi, l.browser)
-	l.rootCatalog.runtimeMode = RuntimeDesktop
+	l.rootCatalog = l.desktopCatalog(false, nil)
 	l.root = l.ownerHandlers()
 }
 

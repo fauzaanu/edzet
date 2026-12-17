@@ -10,6 +10,7 @@
   import { listenRemoteNavigation } from './lib/remoteNavigation'
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
+  import { appearance } from './lib/appearance/index.svelte'
   import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
@@ -31,6 +32,7 @@
   import { contextMenu } from './lib/stores/contextMenu.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
+  import AppearanceRequests from './lib/appearance/AppearanceRequests.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
@@ -44,6 +46,7 @@
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import SourceEditor from './lib/editor/SourceEditor.svelte'
   import PagePreview from './lib/editor/PagePreview.svelte'
+  import { documentFontCSS } from './lib/documentFonts'
   import PageStyles from './lib/modals/PageStyles.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
@@ -57,9 +60,8 @@
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
-  import { leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
+  import { connectAppearance, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
 
-  const RAIL_WIDTH = 40
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function railLabel(id: PanelId) {
@@ -83,7 +85,7 @@
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
   const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
-  // One full-canvas utility view (Plugins, Benchmark) at a time, shown in the main content area.
+  // One full-canvas utility view (Plugins, Benchmark, Appearance) at a time, shown in the main content area.
   let studioView = $state<StudioViewId | null>(null)
   const toggleStudio = (id: StudioViewId) => { studioView = toggleStudioView(studioView, id) }
   let paletteOpen = $state(false)
@@ -125,7 +127,7 @@
   }))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
-  const railWidth = RAIL_WIDTH
+  const railWidth = $derived(appearance.value('rail-width'))
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
   const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0) + railWidth)
@@ -519,7 +521,37 @@
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
-  const studioComponents = { plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
+  const appearanceView = lazy(() => import('./lib/components/AppearanceView.svelte'))
+  let appearancePanel = $state<{ reveal(control: string): Promise<void> }>()
+  let previousView: StudioViewId | null = null
+  function showAppearance() {
+    if (studioView !== 'appearance') previousView = studioView
+    studioView = 'appearance'
+  }
+  function hideAppearance() {
+    if (studioView === 'appearance') studioView = previousView
+  }
+  onMount(() => {
+    const fonts = document.createElement('style')
+    fonts.textContent = documentFontCSS
+    document.head.append(fonts)
+    return () => fonts.remove()
+  })
+
+  onMount(() => connectAppearance({
+    async open(control) {
+      await appearanceView.load()
+      showAppearance()
+      await tick()
+      if (control) await appearancePanel?.reveal(control)
+    },
+    async close() {
+      hideAppearance()
+      await tick()
+    },
+  }))
+
+  const studioComponents = { appearance: appearanceView, plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
   const followToast = lazy(() => import('./lib/ai/FollowToast.svelte'))
   // Toasts load on first use, so the writing shell starts without them.
   const exportToast = lazy(() => import('./lib/components/ExportToast.svelte'))
@@ -1108,6 +1140,7 @@
         <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
       </div>
     {/if}
+    <AppearanceRequests />
     <PluginToasts />
     <VoiceBar />
     {#if plugins.activePublish}
@@ -1147,6 +1180,8 @@
                       {#if pluginsView.component}
                         <pluginsView.component onclose={() => { studioView = null }} onbuild={() => void buildPlugin()} />
                       {/if}
+                    {:else if studioView === 'appearance'}
+                      {#if appearanceView.component}<appearanceView.component bind:this={appearancePanel} onclose={hideAppearance} />{/if}
                     {:else if studioView === 'benchmark'}
                       {#if benchmarkView.component}<benchmarkView.component onclose={() => { studioView = null }} />{/if}
                     {/if}
@@ -1286,7 +1321,7 @@
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
       bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
-        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
+        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth : dockWidth} overlay={chatOverlay}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
@@ -1310,6 +1345,7 @@
 
   {#snippet workspaceTools()}
     <Masthead onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+      ontoggleappearance={() => studioView === 'appearance' ? hideAppearance() : showAppearance()}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
       deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
@@ -1346,6 +1382,7 @@
 
   <PluginModalHost />
   <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }}
+    onopenappearance={showAppearance}
     onopenbenchmark={() => toggleStudio('benchmark')}
     onopendictionary={() => layout.open('dictionary')}
     onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
@@ -1353,7 +1390,7 @@
     onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
 
   {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
-    <PageStyles open initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
+    <PageStyles open direction={editor.draft.document.direction} body={editor.draft.document.body} initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
       onPatchLayout={patch => { editor.patchLayout(patch) }} onApplyPreset={name => { editor.applyPreset(name) }}
       onClose={() => { editor.pageSetup = null }} />
   {/if}
@@ -1362,7 +1399,7 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} onopenappearance={() => { close(); showAppearance() }} />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
@@ -1403,7 +1440,7 @@
     align-items: center;
     overflow-y: auto;
     scrollbar-width: none;
-    inline-size: 40px;
+    inline-size: var(--appearance-rail-width, 40px);
     block-size: 100%;
     padding-block: calc((var(--h-workspace-header) - var(--h-primary)) / 2);
     background: var(--chrome);

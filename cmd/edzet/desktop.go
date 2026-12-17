@@ -62,6 +62,7 @@ func (a phoneAssistant) StartChat(ctx context.Context, request app.ChatRequest) 
 var appIcon []byte
 
 func init() {
+	application.RegisterEvent[mcp.AppearanceNotice](mcp.AppearanceEvent)
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
 	application.RegisterEvent[ai.Event](ai.RunEvent)
 	application.RegisterEvent[ai.Event](mcp.FollowEvent)
@@ -244,6 +245,12 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	appearance := mcp.NewAppearanceBridge(func(notice mcp.AppearanceNotice) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(mcp.AppearanceEvent, notice)
+		}
+	})
+	loopback.SetAppearance(appearance)
 	loopback.SetFollow(func(event ai.Event) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(mcp.FollowEvent, event)
@@ -495,7 +502,7 @@ func runDesktop() error {
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
 			application.NewService(desktop.NewRemoteService(coreGate, phone)),
-			application.NewService(desktop.NewWorkspaceService(coreGate, domain, func() (string, error) {
+			application.NewService(desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
 			}, func(kind, pattern string) (string, error) {

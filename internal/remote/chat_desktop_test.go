@@ -63,13 +63,13 @@ func (d *desktopDriver) Call(ctx context.Context, _, _ string, op string, payloa
 	if strings.TrimSpace(request.Prompt) == "Fail this turn" {
 		return nil, errors.New("Test provider unavailable")
 	}
-	if ok, _ := sink.CallTool(ctx, "edzet_update_document", encode(map[string]any{"id": d.target, "version": 1, "body": "The reef survey is complete."})); !ok {
+	if ok, _, _ := sink.CallTool(ctx, "edzet_update_document", encode(map[string]any{"id": d.target, "version": 1, "body": "The reef survey is complete."})); !ok {
 		return nil, errors.New("update failed")
 	}
 	if err := d.pause(ctx, "edited"); err != nil {
 		return nil, err
 	}
-	if ok, _ := sink.CallTool(ctx, "edzet_get_document", encode(map[string]any{"id": d.other})); !ok {
+	if ok, _, _ := sink.CallTool(ctx, "edzet_get_document", encode(map[string]any{"id": d.other})); !ok {
 		return nil, errors.New("read failed")
 	}
 	sink.Text("I updated the survey")

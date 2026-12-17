@@ -1,8 +1,8 @@
 import { findSpec, isPlainObject, sortStrings, Validation } from './attrs'
-import { builtin } from './schema'
-import { canonicalLength, canonicalValue, parseBool, parseBorder, parseColor, parseLengthText, runeLength, trimSpace, validName, valueText, borderString } from './values'
+import { builtin, type ProfileID, type StyleProfile } from './schema'
+import { canonicalLength, canonicalValue, parseBool, parseBorder, parseColor, parseLengthText, runeLength, safeFontFamily, trimSpace, validName, valueText, borderString } from './values'
 import { safeImagePath } from './safety'
-import { styleCycleWarnings } from './resolve'
+import { styleCycleWarnings, type ResolveBase } from './resolve'
 import { Warn, type Block, type Inline, type Props, type Warning } from './types'
 
 export const LayoutKey = 'edzet_layout'
@@ -84,6 +84,8 @@ export interface Note {
 
 /** Typed view of edzet_layout. Unknown keys stay in the stored JSON. */
 export interface Layout {
+  profile?: ProfileID | StyleProfile
+  automaticProfile?: boolean
   dialect: number
   page: Page
   defaults?: Props
@@ -141,7 +143,7 @@ export function parseLayout(raw: unknown): { layout: Layout; warnings: Warning[]
   let root: Raw | null = isPlainObject(raw) ? raw : null
   if (raw !== null && raw !== undefined && root === null) v.add(Warn.BadValue, 'edzet_layout must be a mapping')
   if (root === null) root = {}
-  const known = new Set(['dialect', 'page', 'defaults', 'styles', 'headers', 'footers', 'watermark', 'numbering', 'notes', 'comments'])
+  const known = new Set(['dialect', 'profile', 'page', 'defaults', 'styles', 'headers', 'footers', 'watermark', 'numbering', 'notes', 'comments'])
   for (const key of sortStrings(Object.keys(root))) if (!known.has(key)) v.add(Warn.UnknownLayoutKey, 'unknown key edzet_layout.' + key)
   const d = root.dialect
   if (d !== undefined && d !== null) {
@@ -163,7 +165,60 @@ export function parseLayout(raw: unknown): { layout: Layout; warnings: Warning[]
   layout.notes = parseNotes(v, root.notes)
   const comments = parseComments(v, root.comments)
   if (comments) layout.comments = comments
-  return { layout, warnings: v.warnings }
+  return { layout: applyProfile(layout, root.profile, v), warnings: v.warnings }
+}
+
+/** Delay an inferred profile until the resolver has the user’s writing preferences. */
+export function withAutomaticProfile(layout: Layout, id: ProfileID): Layout {
+  return layout.profile ? layout : { ...layout, profile: id, automaticProfile: true }
+}
+
+/** Overlay document formatting without writing inferred values into the raw file. */
+export function applyProfile(layout: Layout, raw: unknown, v = new Validation(), settings?: ResolveBase): Layout {
+  if (raw == null) return layout
+  let profile: StyleProfile
+  if (raw === 'english' || raw === 'dhivehi') {
+    profile = builtin().profiles[raw]
+  } else if (isPlainObject(raw) && typeof raw.id === 'string' && validName(raw.id)
+    && isPlainObject(raw.defaults) && isPlainObject(raw.styles)
+    && typeof raw.name === 'string' && raw.name.trim() && runeLength(raw.name) <= 128) {
+    unknownKeys(v, raw, 'profile', 'id', 'name', 'defaults', 'styles')
+    profile = { id: raw.id, name: raw.name, defaults: raw.defaults, styles: raw.styles as StyleProfile['styles'] }
+  } else {
+    v.add(Warn.BadValue, 'profile must be english, dhivehi or a snapshot with id, name, defaults and styles')
+    return layout
+  }
+  const defaults = parseDefaults(v, profile.defaults)
+  const styles = parseStyles(v, profile.styles) ?? {}
+  if (settings && defaults) {
+    // Leave customized app preferences to the ordinary cascade, below
+    // explicit document formatting but above an automatic profile.
+    if (safeFontFamily(settings.englishFont ?? '')) delete defaults.enFont
+    if (safeFontFamily(settings.dhivehiFont ?? '')) {
+      delete defaults.dvFont
+      for (const style of Object.values(styles)) if (style.props) delete style.props.dvFont
+    }
+    const lh = settings.lineHeight ?? 0
+    if (lh >= 0.5 && lh <= 5 && lh !== 1.85) delete defaults.lineHeight
+  }
+  // Profile Normal contributes to the base, beneath explicit document defaults.
+  const base = overlay(defaults, styles.Normal?.props)
+  if (styles.Normal) delete styles.Normal.props
+  for (const [name, style] of Object.entries(layout.styles ?? {})) {
+    const old = styles[name]
+    styles[name] = old ? { ...old, ...style, props: overlay(old.props, style.props) } : style
+  }
+  return { ...layout, profile: typeof raw === 'string' ? raw as ProfileID : profile,
+    defaults: overlay(base, layout.defaults), styles }
+}
+
+function overlay(base?: Props | null, overrides?: Props): Props {
+  const result = { ...base }
+  if (overrides?.font) {
+    delete result.dvFont
+    delete result.enFont
+  }
+  return Object.assign(result, overrides)
 }
 
 function asMap(v: Validation, raw: unknown, path: string): Raw | null {
@@ -588,6 +643,8 @@ export function mergePatch(target: unknown, patch: unknown): unknown {
   const out: Raw = isPlainObject(target) ? { ...target } : {}
   for (const [k, v] of Object.entries(patch)) {
     if (v === null) delete out[k]
+    // A named profile is an entire snapshot. Replacing it clears old custom styles.
+    else if (k === 'profile' && isPlainObject(v) && Object.hasOwn(v, 'id')) out[k] = mergePatch({}, v)
     else out[k] = mergePatch(out[k], v)
   }
   return out

@@ -283,9 +283,11 @@ type schemaFile struct {
 }
 
 type builtinFile struct {
-	Styles     map[string]map[string]any `json:"styles"`
-	StyleOrder []string                  `json:"styleOrder"`
-	PageSizes  map[string]struct {
+	StyleSelectors map[string]string         `json:"styleSelectors"`
+	Profiles       map[string]map[string]any `json:"profiles"`
+	Styles         map[string]map[string]any `json:"styles"`
+	StyleOrder     []string                  `json:"styleOrder"`
+	PageSizes      map[string]struct {
 		Width  string `json:"width"`
 		Height string `json:"height"`
 	} `json:"pageSizes"`

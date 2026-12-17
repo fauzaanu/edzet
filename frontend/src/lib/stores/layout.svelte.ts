@@ -1,3 +1,7 @@
+import { appearance } from '../appearance/index.svelte'
+import { minPanelWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
+export { minPanelWidth, maxPanelWidth }
+
 export const panelIds = ['files', 'outline', 'dictionary'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
@@ -7,8 +11,6 @@ export type DockSide = 'left' | 'right'
 type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
 
 export const panelLabels = { files: 'files', outline: 'outlinePanel', dictionary: 'dhivehiDictionary' } as const
-export const minPanelWidth = 200
-export const maxPanelWidth = 480
 
 const defaults: readonly Dock[] = [
   { id: 'files', side: 'left', width: 244, visible: true },
@@ -23,6 +25,10 @@ function savedComfortable() {
 }
 
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
+
+function widthId(id: PanelId) {
+  return isPluginPanel(id) ? pluginWidthId(id) : id + '-width'
+}
 
 function clampWidth(width: number) {
   return Math.round(Math.min(maxPanelWidth, Math.max(minPanelWidth, width)))
@@ -57,6 +63,7 @@ export type RightView = 'chat' | PanelId
 class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
   private panels = $state.raw<readonly Dock[]>([])
+  private drag = $state.raw<{ id: PanelId; width: number }>()
   /** Whether the one full-height right sidebar is open. */
   rightRequested = $state(true)
   // Temporary browser layout choices never change the saved dock configuration.
@@ -103,12 +110,23 @@ class WorkspaceLayout {
   }
 
   get active() {
-    return this.panels
+    // Right-docked panels share the Chat sidebar. Only left docks size independently.
+    const preferred = (panel: Dock) => {
+      if (panel.side === 'right') return panel.width
+      return this.drag?.id === panel.id ? this.drag.width : appearance.value(widthId(panel.id))
+    }
+    if (this.panels.every(panel => panel.width === preferred(panel))) return this.panels
+    return this.panels.map(panel => ({ ...panel, width: preferred(panel) }))
   }
 
   persist() {
+    // Pointer movement previews the width. Save it once on release.
+    if (this.drag) {
+      appearance.set(widthId(this.drag.id), this.drag.width)
+      this.drag = undefined
+    }
     try {
-      localStorage.setItem(key, JSON.stringify({ version: 1, active: [...this.panels, ...this.parked.values()] }))
+      localStorage.setItem(key, JSON.stringify({ version: 1, active: [...this.active, ...this.parked.values()] }))
     } catch {
       // Panel changes remain usable for this session.
     }
@@ -158,7 +176,10 @@ class WorkspaceLayout {
     if (this.panels.some(panel => panel.id === id)) return
     const saved = this.parked.get(id)
     this.parked.delete(id)
-    this.panels = [...this.panels, saved ?? { id, side, width: 264, visible }]
+    const control = pluginWidthControl(id)
+    const dock = saved ?? { id, side, width: control.defaultValue, visible }
+    if (dock.side === 'left') appearance.register(control)
+    this.panels = [...this.panels, dock]
   }
 
   /** Removes a plugin panel from the workspace and keeps its placement for next time. */
@@ -167,6 +188,8 @@ class WorkspaceLayout {
     if (!dock) return
     this.parked.set(id, dock)
     this.panels = this.panels.filter(panel => panel.id !== id)
+    if (this.drag?.id === id) this.drag = undefined
+    if (dock.side === 'left') appearance.unregister(pluginWidthId(id))
     // The sidebar falls back to Chat instead of showing an empty view.
     if (this.rightActive === id) this.rightActive = 'chat'
   }
@@ -204,8 +227,8 @@ class WorkspaceLayout {
   }
 
   resize(id: PanelId, width: number, persist = true) {
-    if (!Number.isFinite(width)) return
-    this.panels = this.panels.map(panel => panel.id === id ? { ...panel, width: clampWidth(width) } : panel)
+    if (!Number.isFinite(width) || !this.panels.some(panel => panel.id === id && panel.side === 'left')) return
+    this.drag = { id, width: clampWidth(width) }
     if (persist) this.persist()
   }
 
@@ -215,7 +238,10 @@ class WorkspaceLayout {
     const next = this.panels.filter(panel => panel.id !== id)
     const index = target ? next.findIndex(panel => panel.id === target && panel.side === side) : -1
     next.splice(index < 0 ? (side === 'left' ? 0 : next.length) : index + Number(after), 0, { ...panel, side })
+    if (this.drag?.id === id) this.drag = undefined
+    if (isPluginPanel(id) && panel.side !== side && side === 'left') appearance.register(pluginWidthControl(id))
     this.panels = next
+    if (isPluginPanel(id) && panel.side !== side && side === 'right') appearance.unregister(pluginWidthId(id))
     if (side === 'left' && this.rightActive === id) this.rightActive = 'chat'
     this.persist()
   }

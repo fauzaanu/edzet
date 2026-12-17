@@ -943,8 +943,8 @@ export interface AIProviderRunContext {
   signal: AbortSignal
   emitText(delta: string): void
   emitThinking(delta: string): void
-  /** Calls an Edzet tool inside this run, under the run's own grant. */
-  callTool(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }>
+  /** Calls an Edzet tool. Images such as screenshots are PNG or JPEG data URLs. */
+  callTool(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; images?: string[] }>
   /** Keeps the silence watchdog alive during a long upstream wait. */
   heartbeat(): void
 }

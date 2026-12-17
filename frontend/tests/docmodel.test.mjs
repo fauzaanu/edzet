@@ -124,3 +124,51 @@ test('plain Markdown keeps text and drops layout', () => {
   const doc = dm.parse('{align=center}\n[Hi]{bold=true} there\tnow {page}\n', layout)
   assert.equal(dm.plainMarkdown(doc), '**Hi** there now \n')
 })
+
+test('automatic profiles follow the document without mutating a shared layout', () => {
+  const layout = dm.defaultLayout()
+  const doc = dm.parse('# ފޮތް', layout)
+  const r = dm.resolve(doc)
+  assert.equal(doc.layout.profile, 'dhivehi')
+  assert.equal(r.normal.dvFont, 'Faruma')
+  assert.equal(r.blocks[doc.blocks[0].ref].dvFont, 'MV Waheed')
+  assert.equal(dm.parse('English', layout).layout.profile, 'english')
+  assert.equal(layout.profile, undefined)
+  const custom = dm.builtinProfile('english')
+  custom.defaults.enFont = 'Georgia'
+  assert.equal(dm.builtinProfile('english').defaults.enFont, 'Source Serif 4')
+})
+
+test('document and block properties override snapshots, replacement leaves no old styles', () => {
+  const profile = { id: 'copy', name: 'Copy', defaults: { lineHeight: 1.4 }, styles: {
+    Normal: { lineHeight: 1.6 }, Heading1: { color: 'red', size: '19pt' }, Lead: { italic: true },
+  } }
+  const source = { dialect: 2, profile, defaults: { lineHeight: 1.8 }, styles: { Heading1: { color: 'green' } } }
+  const doc = dm.parse('# Heading\n\n{color=blue}\n# Override', dm.parseLayout(source).layout)
+  const r = dm.resolve(doc)
+  assert.equal(r.normal.lineHeight, 1.8)
+  assert.equal(r.blocks[doc.blocks[0].ref].color, '#008000')
+  assert.equal(r.blocks[doc.blocks[1].ref].color, '#0000ff')
+  assert.equal(r.styles.Lead.own.italic, true)
+  const other = { id: 'plain', name: 'Plain', defaults: {}, styles: {} }
+  assert.deepEqual(dm.patchLayout(source, { profile: other }), { ...source, profile: other })
+  for (const invalid of ['missing', {}, { ...profile, defaults: { size: '-1pt' } }]) {
+    assert.throws(() => dm.patchLayout(source, { profile: invalid }), dm.LayoutProblems)
+  }
+})
+
+test('automatic profile respects writing preferences below explicit document formatting', () => {
+  const base = { englishFont: 'Georgia', dhivehiFont: 'MV Faseyha', lineHeight: 2 }
+  const render = raw => dm.resolve(dm.parse('# ފޮތް', dm.parseLayout(raw).layout), base)
+  const automatic = render({})
+  assert.equal(automatic.normal.enFont, 'Georgia')
+  assert.equal(automatic.normal.lineHeight, 2)
+  assert.equal(automatic.blocks[automatic.doc.blocks[0].ref].dvFont, 'MV Faseyha')
+  const explicit = render({ profile: 'dhivehi' })
+  assert.equal(explicit.normal.enFont, 'Source Serif 4')
+  assert.equal(explicit.normal.lineHeight, 1.85)
+  assert.equal(explicit.blocks[explicit.doc.blocks[0].ref].dvFont, 'MV Waheed')
+  const formatted = render({ defaults: { enFont: 'Helvetica', lineHeight: 1.4 } })
+  assert.equal(formatted.normal.enFont, 'Helvetica')
+  assert.equal(formatted.normal.lineHeight, 1.4)
+})

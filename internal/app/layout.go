@@ -35,6 +35,7 @@ type DocumentBlocks struct {
 	Blocks   []docmodel.BlockSummary `json:"blocks"`
 	Warnings []docmodel.Warning      `json:"warnings,omitempty"`
 	Changes  []docmodel.Change       `json:"changes,omitempty"`
+	Profile  any                     `json:"profile"`
 	Layout   map[string]any          `json:"layout,omitempty"`
 	Styles   []string                `json:"styles,omitempty"`
 }
@@ -310,7 +311,7 @@ func (w *Workspace) GetDocumentBlocks(ctx context.Context, id string, from, limi
 	return DocumentBlocks{
 		DocumentID: document.ID, Version: document.Version, Dialect: 2, Upgraded: upgrade,
 		Total: len(all), From: start, Blocks: append([]docmodel.BlockSummary{}, all[start:end]...),
-		Warnings: append(layoutWarnings, doc.Warnings...), Changes: changes, Layout: layoutMap(layout), Styles: styles,
+		Warnings: append(layoutWarnings, doc.Warnings...), Changes: changes, Profile: doc.Layout.Profile, Layout: layoutMap(layout), Styles: styles,
 	}, nil
 }
 

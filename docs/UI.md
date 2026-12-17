@@ -26,7 +26,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - Keep the desktop UI chrome English-only and left to right (`lang="en"`, `dir="ltr"`).
 - Use `dir="auto"` for document content, titles, chat paragraphs, and user-entered metadata so Dhivehi/Thaana (`RTL`), English (`LTR`), and mixed-script paragraphs flow naturally. Keep code blocks LTR.
 - Preserve native typing, IME composition, selection, clipboard, and punctuation handling.
-- Do not package or bundle Dhivehi fonts inside the application; use fonts installed on the user's system. Provide searchable system-font dropdown pickers in Settings for Dhivehi (`dhivehiFontFamily`), English (`englishFontFamily`), and interface (`uiFontFamily`) fonts alongside font size and line-height, falling back cleanly to system defaults when set to Automatic.
+- Document profiles include Faruma for Thaana text, MV Waheed for Dhivehi headings and Source Serif 4 for English. List these alongside installed fonts. Provide searchable system-font dropdown pickers in Settings for Dhivehi (`dhivehiFontFamily`), English (`englishFontFamily`), and interface (`uiFontFamily`) fonts alongside font size and line-height, falling back cleanly to system defaults when set to Automatic.
 
 ## Layout, chrome, and controls
 

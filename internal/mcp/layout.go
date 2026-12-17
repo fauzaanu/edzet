@@ -104,7 +104,7 @@ func filterFonts(installed []model.SystemFont, script, query string, limit int) 
 // registerLayoutTools adds the rich document tools: page layout, block edits
 // and the references that go with them.
 func registerLayoutTools(cat *toolCatalog, w *app.Workspace) {
-	tool(cat, "documents", "update_document_layout", "Change a document's page layout, fonts, named styles, headers, footers, watermark or numbering with a JSON merge patch (null deletes a key). Syntax: call edzet_get_document_syntax (topic page) through edzet_call_tool.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "documents", "update_document_layout", "Change a document's page layout, style profile (english, dhivehi or a custom snapshot), fonts, named styles, headers, footers, watermark or numbering with a JSON merge patch (null deletes a key). Syntax: call edzet_get_document_syntax (topic page) through edzet_call_tool.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		model.VersionedID
 		Patch map[string]any `json:"patch" jsonschema:"Merge patch over edzet_layout, such as {\"page\":{\"size\":\"A5\"},\"styles\":{\"Lead\":{\"size\":\"13pt\"}}}"`
 	}) (editResult, error) {

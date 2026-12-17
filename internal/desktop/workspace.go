@@ -17,12 +17,28 @@ import (
 type WorkspaceService struct {
 	core
 	workspace  *app.Workspace
+	appearance *mcp.AppearanceBridge
 	pickFolder func() (string, error)
 	pickFile   func(kind, pattern string) (string, error)
 }
 
-func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
-	return &WorkspaceService{core: core{gate}, workspace: workspace, pickFolder: pickFolder, pickFile: pickFile}
+func NewWorkspaceService(gate *CoreGate, workspace *app.Workspace, appearance *mcp.AppearanceBridge, pickFolder func() (string, error), pickFile func(kind, pattern string) (string, error)) *WorkspaceService {
+	return &WorkspaceService{core: core{gate}, workspace: workspace, appearance: appearance, pickFolder: pickFolder, pickFile: pickFile}
+}
+
+// TakeAppearanceRequest claims a single desktop request by its event ID.
+func (s *WorkspaceService) TakeAppearanceRequest(ctx context.Context, callID string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.appearance.Take(callID)
+}
+
+func (s *WorkspaceService) ResolveAppearance(ctx context.Context, callID, resultJSON, failure string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.appearance.Resolve(callID, resultJSON, failure)
 }
 
 func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {

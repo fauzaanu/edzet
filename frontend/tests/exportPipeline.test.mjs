@@ -182,6 +182,32 @@ test('export:before can cancel, and a document no plugin touches goes to Go unto
   assert.equal(sent[0][2], '')
 })
 
+test('document menus share both PDF renderers and respect HTML Design availability', async () => {
+  const { documentFormats } = await h.load('/src/lib/export/formats.ts')
+  await shaped()
+  assert.deepEqual(documentFormats().map(item => item.id), ['markdown', 'docx', 'html', 'html_pdf', 'pdf'])
+  await h.use(manifest('shaper'))
+  assert.deepEqual(documentFormats().map(item => item.id), ['markdown', 'docx', 'html', 'pdf'])
+  for (const path of ['components/DocumentTree', 'popovers/ExportOptions']) {
+    const menu = read('../src/lib/' + path + '.svelte')
+    assert.match(menu, /documentFormats\(\)/)
+    assert.match(menu, /plugins\.exportFormats/)
+  }
+})
+
+test('plugin export uses the selected file even when another document is open', async () => {
+  await shaped()
+  assert.equal(await h.editor.open('d1'), true)
+  h.backend.documents.set('d2', documentRecord('d2', { title: 'Other', body: 'Selected' }))
+  const format = h.plugins.exportFormats.find(entry => entry.key === 'shaper:export:txt')
+  const outcome = await pipeline.exportDocumentUnified({ id: 'd2' }, format)
+  assert.equal(outcome.status, 'saved')
+  assert.deepEqual(sent, [['SaveCustomExport', 'Other (final).txt', 'Other (final)|Selected\nAdded by export:before.']])
+  assert.deepEqual(after_.map(info => [info.documentId, info.format]), [['d2', format.key]])
+  assert.equal(h.editor.draft.document.id, 'd1')
+  assert.equal(await h.editor.open(null), true)
+})
+
 test('a plugin export format runs export:before as a filter (F10)', async () => {
   const runtime = read('../src/lib/plugins/runtime.svelte.ts')
   assert.doesNotMatch(runtime, /doAction\('export:before'/)

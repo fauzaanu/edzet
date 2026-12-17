@@ -259,7 +259,7 @@ func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
 	// reads change no document. Dhivehi lookup/check, browser status/snapshot,
 	// and inspect_* are pure reads.
-	return name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
+	return name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "browser_status" || name == "browser_snapshot" || name == "browser_list_annotations" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")

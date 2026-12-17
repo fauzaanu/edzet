@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { FileCode, FileOutput, FileSpreadsheet, FileText, FileType, Printer } from '@lucide/svelte'
+  import { FileOutput, FileSpreadsheet, Printer } from '@lucide/svelte'
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
-  import { designPDFFormat, htmlDesign } from '../htmlDesign/feature.svelte'
+  import { documentFormats } from '../export/formats'
 
   let { onexport, onpluginexport, onmailmerge, showMailMerge }: {
     onexport: (format?: ExportFormat) => void
@@ -13,15 +13,7 @@
     showMailMerge?: boolean
   } = $props()
   const mailMergeShown = $derived(Boolean(onmailmerge) && (showMailMerge ?? Boolean(onmailmerge)))
-  const plain = [
-    { id: ExportFormat.ExportMarkdown, badge: 'markdown', name: 'markdownExport', extension: 'MD', icon: FileText },
-    { id: ExportFormat.ExportDOCX, badge: 'word', name: 'wordExport', extension: 'DOCX', icon: FileType },
-    { id: ExportFormat.ExportHTML, badge: 'html', name: 'htmlExport', extension: 'HTML', icon: FileCode },
-  ] as const
-  const markdownPDF = { id: ExportFormat.ExportPDF, badge: 'pdf', name: 'markdownPDFExport', extension: 'PDF', icon: FileText,
-    detail: 'Plain Markdown layout' } as const
-  // The designed PDF belongs to the HTML Design plugin.
-  const formats = $derived(htmlDesign.enabled ? [...plain, designPDFFormat, markdownPDF] : [...plain, markdownPDF])
+  const formats = $derived(documentFormats())
   const printKey = /mac|iphone|ipad/i.test(globalThis.navigator?.platform ?? '') ? '⌘P' : 'Ctrl+P'
 
   /** `PDF (HTML Design)` reads as `PDF` once the second line explains the variant. */

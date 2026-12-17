@@ -57,10 +57,11 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
+  import { documentFormats } from '../export/formats'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
@@ -73,7 +74,7 @@
   import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
-  import { plugins, type ContextMenuEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
+  import { plugins, type ContextMenuEntry, type ExportFormatEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onChatChanged } from '../api/chat'
@@ -656,7 +657,7 @@
   }
 
   /** Exports a row through the pipeline the top bar's Export menu uses, so plugins shape both alike. */
-  async function exportFrom(document: Document, format: ExportFormat) {
+  async function exportFrom(document: Document, format: ExportFormat | ExportFormatEntry) {
     error = ''
     try {
       const outcome = await exportDocumentUnified(document, format)
@@ -745,15 +746,19 @@
   function exportOptions(document: Document): MenuItem[] {
     const badge = kindBadge(document.kind)
     if (badge === 'sheet') return [{ label: 'Excel', icon: Sheet, run: () => exportOffice(document) }]
+    if (badge === 'doc') return [
+      ...documentFormats().map(format => ({
+        label: t(format.name), icon: format.icon, run: () => exportFrom(document, format.id),
+      })),
+      ...plugins.exportFormats.map(format => ({
+        label: format.label, icon: FileOutput, run: () => exportFrom(document, format),
+      })),
+    ]
     const options: MenuItem[] = [
       { label: 'Markdown', icon: Hash, run: () => exportFrom(document, ExportFormat.ExportMarkdown) },
       { label: 'HTML', icon: FileCode, run: () => exportFrom(document, ExportFormat.ExportHTML) },
     ]
     if (badge === 'ppt') options.unshift({ label: 'PowerPoint', icon: Presentation, run: () => exportOffice(document) })
-    if (badge === 'doc') options.push(
-      { label: 'Word', icon: FileType, run: () => exportFrom(document, ExportFormat.ExportDOCX) },
-      { label: 'PDF', icon: FileText, run: () => exportFrom(document, ExportFormat.ExportPDF) },
-    )
     return options
   }
 

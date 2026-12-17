@@ -283,3 +283,20 @@ func TestBatchUpdatesDocumentLayout(t *testing.T) {
 		t.Fatalf("index not remapped: %s", text)
 	}
 }
+
+func TestDocumentStyleProfileTools(t *testing.T) {
+	loop, _, _, _, _ := hybridLoopback(t)
+	s := overHTTP(t, loop.URL, loop.Token)
+	doc := newDoc(t, s, `{"title":"Profile","body":"# ފޮތް","direction":"rtl"}`)
+	blocks := dispatched[app.DocumentBlocks](t, s, "get_document_blocks", `{"id":"`+doc.ID+`"}`)
+	if blocks.Profile != "dhivehi" || blocks.Layout["profile"] != nil {
+		t.Fatalf("automatic profile: %+v", blocks)
+	}
+	profile := `{"id":"custom","name":"Custom","defaults":{"size":"14pt"},"styles":{"Lead":{"italic":true}}}`
+	successful(t, s, "update_document_layout", `{`+versioned(doc.ID, doc.Version)+`,"patch":{"profile":`+profile+`}}`)
+	got := getDoc(t, s, doc.ID)
+	if got.Layout["profile"].(map[string]any)["id"] != "custom" || got.Body != doc.Body {
+		t.Fatalf("profile did not persist: %+v", got)
+	}
+	wantError(t, call(t, s, "update_document_layout", `{`+versioned(doc.ID, got.Version)+`,"patch":{"profile":"unknown"}}`), model.ErrValidation)
+}
