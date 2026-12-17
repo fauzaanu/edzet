@@ -80,6 +80,7 @@
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import { sidebarChecks } from '../remoteSidebar'
   import { tick, untrack, onMount, type Snippet } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
@@ -200,6 +201,7 @@
     return () => { current = false }
   })
 
+  onMount(() => sidebarChecks(() => checked))
   onMount(() => {
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++

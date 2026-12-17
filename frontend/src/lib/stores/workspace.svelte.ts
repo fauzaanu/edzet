@@ -289,12 +289,12 @@ class Workspace {
     }
   }
 
-  async selectDocument(id: string | null) {
+  async selectDocument(id: string | null, accept?: (document: Document) => boolean) {
     if (this.switching) return
     this.switching = true
     try {
       // editor.open reads the document itself; the sidebar has not changed.
-      const opened = await editor.open(id)
+      const opened = await editor.open(id, accept)
       const activeDoc = editor.draft?.document
       if (id && activeDoc && (opened || editor.conflict)) {
         const kind = activeDoc.kind

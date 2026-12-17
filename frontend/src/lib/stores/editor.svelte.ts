@@ -104,12 +104,14 @@ class Editor {
     this.error = ''
   }
 
-  async open(id: string | null) {
+  async open(id: string | null, accept?: (document: Document) => boolean) {
     if ((this.draft?.document.id ?? null) === id) return true
     if (!await this.flush()) return false
     if (id && hooks.hasAction('document:beforeOpen')) await this.beforeOpen(id)
     const draft = id ? await readDraft(id) : null
     if (!await this.flush()) return false
+    // A remote request can expire or lose its project during either save or the read.
+    if (accept && (!draft || !accept(draft.document))) return false
     const previous = this.draft?.document
     this.load(draft)
     this.revisions = []

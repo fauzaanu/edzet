@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Settings, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
+  import { phone } from '../stores/phone.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { layout } from '../stores/layout.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
@@ -29,9 +30,10 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsOpen = false, onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
+  let { toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
     toolsOpen?: boolean
     onopen: (panel: Panel) => void
+    onphone: () => void
     onreview: () => void
     onmailmerge?: () => void
     /** A text document is open: export, print and HTML design apply to it. */
@@ -282,6 +284,12 @@
     <div class="masthead-group">
       <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
         <Settings size={16} strokeWidth={1.75} />
+      </button>
+      <button type="button" class="icon ghost" title={phone.label} aria-label={phone.label} aria-pressed={phone.active}
+        aria-haspopup="dialog" disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
+        {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
+        {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
+        {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
       </button>
       <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>

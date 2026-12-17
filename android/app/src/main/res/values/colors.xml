@@ -1,0 +1,14 @@
+<resources>
+    <color name="canvas">#F6F8FA</color>
+    <color name="paper">#FFFFFF</color>
+    <color name="ink">#192235</color>
+    <color name="muted">#56647A</color>
+    <color name="accent">#006B5F</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="tint">#C3F2E7</color>
+    <color name="on_tint">#004C42</color>
+    <color name="container">#E8EDF3</color>
+    <color name="line">#D7DFE6</color>
+    <color name="danger">#B3261E</color>
+    <bool name="light_chrome">true</bool>
+</resources>

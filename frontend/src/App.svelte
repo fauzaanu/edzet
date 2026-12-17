@@ -5,6 +5,9 @@
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
   import { Events } from '@wailsio/runtime'
+  import { listenRemoteModelPreferences } from './lib/remoteModelPreferences'
+  import { listenRemoteSidebar } from './lib/remoteSidebar'
+  import { listenRemoteNavigation } from './lib/remoteNavigation'
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
@@ -48,6 +51,7 @@
   import { editor } from './lib/stores/editor.svelte'
   import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
+  import { phone } from './lib/stores/phone.svelte'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
@@ -87,7 +91,7 @@
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
-  let settingsInitialSection = $state<'browser' | undefined>(undefined)
+  let settingsInitialSection = $state<'browser' | 'phone' | undefined>(undefined)
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -252,6 +256,12 @@
     studioView = null
     if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
     browserStore.openSidePane()
+  }
+
+  function openPhone() {
+    settingsInitialSection = 'phone'
+    panel = 'settings'
+    if (studio.projectId && !phone.active) phone.connect()
   }
 
   function openBrowserSettings() {
@@ -433,6 +443,52 @@
     else await studio.selectDocument(documentId)
   }
 
+  // Restore the phone indicator even when Settings hasn't been opened.
+  onMount(() => phone.watch())
+  onMount(listenRemoteSidebar)
+  onMount(listenRemoteModelPreferences)
+  onMount(() => listenRemoteNavigation({
+    browser: async (id, canReveal) => {
+      const ready = () => browserFeature.enabled && browserFeature.workspaceTab && browserStore.installed && !browserStore.fileLoading
+      if (!ready()) return false
+      await browserWorkspaceView.load()
+      if (!await canReveal() || !ready()) return false
+      const opened = await browserStore.openBrowserFile(id)
+      const selected = () => ready() && browserStore.activeFile?.id === id && !browserStore.error
+      if (!opened || !selected() || !await canReveal() || !selected()) return false
+      studioView = null
+      followOffer = null
+      workspaceMode.set(BROWSER_TAB_MODE)
+      await tick()
+      if (!browserWorkspace || !hostWorkspaceTab || !selected()) return false
+      if (vaultPath) {
+        triedBrowserOpen = ''
+        rememberOpened(vaultPath, BROWSER_WORKSPACE_MODE, id)
+      }
+      return true
+    },
+    // A tap can arrive before the next pairing status poll. Only a confirmed
+    // connection dismisses the QR pane. Other dialogs still block navigation.
+    finishPairing: async () => {
+      if (panel !== 'settings' || phone.state !== 'waiting') return
+      await phone.refresh()
+      await tick()
+    },
+    // A nested editor dialog or a slide show also owns the workspace.
+    blocked: () => hasTopOverlay || !!document.querySelector('dialog[open], [aria-modal="true"]'),
+    reveal: async () => {
+      studioView = null
+      followOffer = null
+      editor.pagesView = false
+      if (hostView || replacing) plugins.openDocumentView(null)
+      if (isPresentation) await deckView.load()
+      if (isSpreadsheet) await spreadsheetView.load()
+      await tick()
+      return !isSpreadsheet || !!await sheetWorkspace?.ready()
+    },
+    visible: () => !studioView && !pluginTab && !hostView && !replacing && !editor.pagesView,
+  }))
+
   // Opening another file leaves a studio view.
   $effect(() => {
     const id = openDocument
@@ -465,6 +521,7 @@
   })
   const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
   const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
+  let sheetWorkspace = $state<{ ready(): Promise<boolean> }>()
   $effect(() => {
     if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
   })
@@ -1128,7 +1185,7 @@
                       <div class="item-stage" class:split={itemView?.mode === 'split'}>
                         <div class="item-host" hidden={itemView?.mode === 'replace'}>
                           {#if spreadsheetView.component}
-                            <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
+                            <spreadsheetView.component bind:this={sheetWorkspace} documentId={document.id} title={document.title} version={document.version}
                               locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
                           {/if}
                         </div>
@@ -1239,7 +1296,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
       deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} page={mastheadPage}
@@ -1292,7 +1349,7 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}

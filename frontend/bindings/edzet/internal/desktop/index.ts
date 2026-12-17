@@ -11,6 +11,7 @@ import * as LibraryService from "./libraryservice.js";
 import * as PluginHostService from "./pluginhostservice.js";
 import * as PluginService from "./pluginservice.js";
 import * as PresentationService from "./presentationservice.js";
+import * as RemoteService from "./remoteservice.js";
 import * as SkillsService from "./skillsservice.js";
 import * as SpreadsheetService from "./spreadsheetservice.js";
 import * as UpdateService from "./updateservice.js";
@@ -27,6 +28,7 @@ export {
     PluginHostService,
     PluginService,
     PresentationService,
+    RemoteService,
     SkillsService,
     SpreadsheetService,
     UpdateService,

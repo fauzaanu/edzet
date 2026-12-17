@@ -1,0 +1,13 @@
+<!-- Edzet mark from build/icons/edzet.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp" android:height="32dp" android:viewportWidth="824" android:viewportHeight="824">
+    <path android:fillColor="#102121" android:pathData="M186 0H638Q824 0 824 186V638Q824 824 638 824H186Q0 824 0 638V186Q0 0 186 0Z" />
+    <path android:strokeLineCap="round" android:strokeWidth="94"
+        android:pathData="M452 148H300a104 104 0 0 0-104 104v320a104 104 0 0 0 104 104h224a104 104 0 0 0 104-104V324">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:startX="202" android:startY="142" android:endX="622" android:endY="682"
+                android:startColor="#E6FF7A" android:centerColor="#4DFFA6" android:endColor="#14DCC8" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#F3FFB0" android:pathData="M548 176a52 52 0 1 0 104 0a52 52 0 1 0 -104 0" />
+</vector>

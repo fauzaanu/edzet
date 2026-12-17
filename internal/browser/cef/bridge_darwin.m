@@ -2204,6 +2204,74 @@ void edzet_cef_bridge_clear_profile(const char *profile_id) {
     }
 }
 
+// The retained CEF browser is the authority for the target. Remote viewing
+// never enumerates DevTools endpoints, other tabs or desktop windows.
+extern void edzetPageReply(int id, void *bytes, size_t length);
+extern int edzetPagePending(int id);
+typedef struct {
+    cef_dev_tools_message_observer_t observer;
+    _Atomic int ref_count;
+    int request_id;
+} edzet_page_observer_t;
+EDZET_IMPL_REFCOUNT(edzet_page_observer_t, observer)
+
+static void CEF_CALLBACK edzet_page_result(cef_dev_tools_message_observer_t *self,
+        cef_browser_t *browser, int request_id, int success, const void *result, size_t size) {
+    if (((edzet_page_observer_t *)self)->request_id == request_id) {
+        if (success && !size) {
+            edzetPageReply(request_id, (void *)"{}", 2);
+        } else {
+            edzetPageReply(request_id, success ? (void *)result : NULL, size);
+        }
+    }
+    edzet_release_cef_obj(browser);
+}
+
+// Registrations belong to the CEF UI thread, including on timeout or exit.
+static NSMutableDictionary<NSNumber *, NSValue *> *edzet_page_registrations;
+
+void edzet_page_finish(int request_id) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSValue *entry = edzet_page_registrations[@(request_id)];
+        [edzet_page_registrations removeObjectForKey:@(request_id)];
+        edzet_release_cef_obj(entry.pointerValue);
+    });
+}
+
+void edzet_page_request(const char *tab, int request_id, const char *json) {
+    NSString *target = [NSString stringWithUTF8String:tab];
+    NSData *message = [NSData dataWithBytes:json length:strlen(json)];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!edzetPagePending(request_id)) return;
+        pthread_mutex_lock(&g_bridge_lock);
+        edzet_tab_slot_t *slot = edzet_find_tab_locked(target.UTF8String);
+        cef_browser_t *br = g_bridge_ready && slot && slot->visible && !slot->closing ?
+            slot->browser : NULL;
+        if (br) br->base.add_ref(&br->base);
+        pthread_mutex_unlock(&g_bridge_lock);
+        cef_browser_host_t *host = br ? br->get_host(br) : NULL;
+        int sent = 0;
+        if (host) {
+            edzet_page_observer_t *observer = calloc(1, sizeof(*observer));
+            if (observer) {
+                edzet_page_observer_t_init_base(observer);
+                observer->request_id = request_id;
+                observer->observer.on_dev_tools_method_result = edzet_page_result;
+                // CEF consumes the observer reference.
+                void *registration = host->add_dev_tools_message_observer(host, &observer->observer);
+                if (registration) {
+                    if (!edzet_page_registrations) edzet_page_registrations = [NSMutableDictionary new];
+                    edzet_page_registrations[@(request_id)] = [NSValue valueWithPointer:registration];
+                    sent = host->send_dev_tools_message(host, message.bytes, message.length);
+                }
+            }
+        }
+        edzet_release_cef_obj(host);
+        edzet_release_cef_obj(br);
+        if (!sent) edzetPageReply(request_id, NULL, 0);
+    });
+}
+
 void edzet_cef_bridge_shutdown(void) {
     pthread_mutex_lock(&g_bridge_lock);
     int was_ready = g_bridge_ready;
@@ -2218,6 +2286,11 @@ void edzet_cef_bridge_shutdown(void) {
     edzet_cef_set_shutting_down(1);
 
     dispatch_block_t shutdown_block = ^{
+        for (NSNumber *key in edzet_page_registrations) {
+            edzetPageReply(key.intValue, NULL, 0);
+            edzet_release_cef_obj(edzet_page_registrations[key].pointerValue);
+        }
+        edzet_page_registrations = nil;
         edzet_stop_fallback_pump_timer();
 
         // Request force-close on every remaining live browser.

@@ -1,0 +1,449 @@
+package com.edzet.remote
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.ListView
+import android.view.inspector.WindowInspector
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.tabs.TabLayout
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import java.io.File
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+// Optional end-to-end test. Supply a synthetic invitation PNG or fixture
+// key in private app storage through stdin, never as a runner argument.
+class DesktopTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private lateinit var scenario: ActivityScenario<MainActivity>
+
+    @Test fun openFromAnotherView() {
+        val keyFile = File(context.filesDir, "fixture.key")
+        val code = File(context.filesDir, "fixture.png")
+        assumeTrue(code.exists() || keyFile.exists())
+        val integrated = code.exists()
+        val payload = try {
+            if (code.exists()) decode(code) else "edzet-remote-v1\nws://127.0.0.1:8787\n${keyFile.readText().trim()}"
+        } finally {
+            if (code.exists()) check(code.delete())
+            if (keyFile.exists()) check(keyFile.delete())
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            scenario = it
+            waitFor("Scan QR code")
+            capture("pairing")
+            connect("invalid")
+            waitFor("This code isn’t valid")
+            capture("invalid")
+            // The listener must still be live when rejecting the wrong key.
+            val wrong = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 9 })
+            connect(payload.substringBeforeLast('\n') + "\n" + wrong)
+            waitFor("Couldn’t reach")
+            capture("unverified")
+            connect(payload)
+            waitFor("Island journal")
+            if (integrated) waitForActive("Island journal")
+            capture("files")
+            if (integrated) chat(false)
+            tap("More · Field notes")
+            choose("Refresh", "project-menu")
+            waitFor("Island journal")
+            if (integrated) {
+                tap("Files view")
+                choose("Compact rows", "view-menu")
+                capture("compact")
+                tap("Files view")
+                choose("Compact rows", "compact-menu")
+                query("Research trail")
+                select("Research trail")
+                waitFor("Live")
+                browserGesture(false)
+                waitFor("Live")
+                capture("browser-saved")
+                browserGesture(true)
+                waitFor("Live")
+                capture("browser-scroll")
+                tap("Trail")
+                waitFor("Lagoon study")
+                capture("trail")
+                tap("Chat")
+                waitFor("OpenRouter · Gemini Survey · Medium")
+                capture("browser-chat")
+                back()
+                waitFor("Lagoon study")
+                capture("browser-back")
+                back()
+            }
+            query("reef")
+            waitFor("Reef briefing")
+            if (integrated) waitFor("In text")
+            capture("search")
+            query("no matching title")
+            waitFor("No matches for")
+            capture("noresults")
+            query("")
+            select("Travel budget")
+            waitFor("200")
+            capture("sheet")
+            if (integrated) {
+                selectSheet(1)
+                waitFor("ޖުމްލަ")
+                capture("sheet-rtl")
+                selectSheet(0)
+                waitFor("Ferry")
+                capture("sheet-return")
+            }
+            back()
+            select("Reef briefing")
+            waitFor("Document, 2 pages")
+            capture("slides")
+            back()
+            select("Island journal")
+            waitFor("Document, 1 pages")
+            capture("english")
+            if (integrated) {
+                tap("Preview mode")
+                choose("HTML", "preview-menu")
+                waitUntil("HTML loaded") { it is WebView && it.progress == 100 && it.contentHeight > 0 }
+                Thread.sleep(250)
+                captureWindow("html")
+                tap("Preview mode")
+                choose("Markdown", "preview-html")
+                waitFor("The tide turned")
+                capture("markdown")
+                tap("Preview mode")
+                choose("HTML", "preview-markdown")
+                waitUntil("HTML reopened") { it is WebView && it.progress == 100 && it.contentHeight > 0 }
+                Thread.sleep(250)
+                captureWindow("html-reopened")
+            }
+            back()
+            select("ދިވެހި ނޯޓު")
+            waitFor("Document, 2 pages")
+            tap("Refresh", "loading")
+            waitFor("Document, 2 pages")
+            capture("thaana")
+            doubleTap()
+            capture("zoom")
+            doubleTap()
+            Thread.sleep(300)
+            scenario.onActivity { activity ->
+                val reader = activity.views().filterIsInstance<PageReader>().single()
+                val t = android.os.SystemClock.uptimeMillis()
+                for ((i, y) in listOf(.9f, .5f, .1f, .1f).withIndex()) {
+                    val event = MotionEvent.obtain(t, t + i * 300L, listOf(0, 2, 2, 1)[i],
+                        reader.width / 2f, reader.height * y, 0)
+                    reader.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+            }
+            capture("second")
+            tap("Open on desktop", "opening")
+            waitFor("Opened on desktop")
+            capture("opened")
+
+            // A fresh activity must reauthenticate with the stored, rotated
+            // key. It must never replay the last navigation on reconnect.
+            scenario.recreate()
+            if (integrated) {
+                waitFor("Document, 2 pages")
+                capture("restored-note")
+                back()
+            }
+            waitFor("Island journal")
+            if (integrated) waitForActive("ދިވެހި ނޯޓު")
+            capture("resumed")
+            if (integrated) chat(true)
+            tap("Connection")
+            waitFor("Forget desktop")
+            capture("connection")
+            tap("Forget desktop")
+            waitFor("Forget this desktop?")
+            capture("confirm")
+            tap("Cancel")
+            waitFor("Forget desktop")
+            tap("Forget desktop")
+            tap("Forget")
+            waitFor("Scan QR code")
+            scenario.recreate()
+            waitFor("Scan QR code")
+        }
+    }
+
+    private fun browserGesture(scroll: Boolean) {
+        if (!scroll) capture("browser")
+        scenario.onActivity { activity ->
+            val panel = activity.views().filterIsInstance<BrowserPanel>().single()
+            val page = panel.descendants().single { it.javaClass.simpleName == "BrowserPage" }
+            val t = android.os.SystemClock.uptimeMillis()
+            val points = if (scroll) listOf(.85f, .15f, .15f) else listOf(.5f, .5f)
+            points.forEachIndexed { i, y ->
+                val action = when (i) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    points.lastIndex -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val event = MotionEvent.obtain(t, t + i * 70L, action, page.width / 2f, page.height * y, 0)
+                check(page.dispatchTouchEvent(event))
+                event.recycle()
+            }
+        }
+    }
+
+    // Dialog roots are separate from the activity. Wait for the requested
+    // catalog page to arrive, including rows beyond the second cursor.
+    private fun models(description: String, action: (List<View>) -> Boolean) {
+        repeat(100) {
+            Thread.sleep(100)
+            var done = false
+            scenario.onActivity { activity ->
+                val root = WindowInspector.getGlobalWindowViews().lastOrNull { it !== activity.window.decorView && it.isShown }
+                if (root != null) done = action(root.descendants())
+            }
+            if (done) return
+        }
+        captureWindow("models-timeout")
+        error("Timed out waiting for $description")
+    }
+
+    private fun filter(title: String, state: String) {
+        models(title) { views ->
+            val chip = views.filterIsInstance<TextView>().firstOrNull { it.isClickable && it.text.toString() == title }
+                ?: return@models false
+            chip.requestRectangleOnScreen(Rect(0, 0, chip.width, chip.height), true)
+            chip.performClick()
+        }
+        Thread.sleep(320)
+        captureWindow(state)
+    }
+
+    private fun chat(reconnected: Boolean) {
+        val state = if (reconnected) "reconnect" else "chat"
+        tap("Chat", "$state-loading")
+        waitFor("OpenRouter · Gemini Survey · Medium")
+        capture(state)
+        scenario.onActivity { activity ->
+            val picker = activity.views().filterIsInstance<TextView>().single { it.isClickable && it.text.startsWith("OpenRouter") }
+            check(picker.isEnabled && picker.performClick())
+        }
+        models("full catalog") { views -> views.filterIsInstance<ListView>().any { it.count >= 300 } }
+        models("desktop picks on first open") { views ->
+            val list = views.filterIsInstance<ListView>().single()
+            list.firstVisiblePosition == 0 && list.getChildAt(0)?.descendants()?.filterIsInstance<TextView>()
+                ?.any { it.text.toString() == "Best Dhivehi" } == true
+        }
+        Thread.sleep(250)
+        captureWindow("$state-models")
+        if (!reconnected) {
+            filter("Picks", "picks")
+            models("desktop pick") { views ->
+                views.filterIsInstance<ListView>().single().getChildAt(0)?.descendants()
+                    ?.filterIsInstance<TextView>()?.any { it.text.toString() == "Gemini Survey" } == true
+            }
+            filter("Pinned", "desktop-pinned")
+            models("desktop pin") { views -> views.filterIsInstance<TextView>().any { it.text.contains("reef/report-xhigh") } }
+            filter("Dhivehi", "dhivehi")
+            filter("Coast", "setup")
+        }
+        filter("OpenRouter", "$state-openrouter")
+        val id = if (reconnected) "reef/report-xhigh" else "google/gemini-survey-299:free"
+        models("Search models") { views ->
+            val search = views.filterIsInstance<EditText>().single { it.hint == "Search models" }
+            search.setText(id)
+            true
+        }
+        models(id) { views -> views.filterIsInstance<TextView>().any { it !is EditText && it.text.contains(id) } }
+        Thread.sleep(200)
+        captureWindow("$state-search")
+        if (!reconnected) {
+            models("pin") { views -> views.firstOrNull { it.contentDescription == "Pin Gemini Survey" }?.performClick() == true }
+            filter("Pinned", "pinned")
+        }
+        models("exact model") { views ->
+            val list = views.filterIsInstance<ListView>().single()
+            list.count == 1 && list.performItemClick(list.getChildAt(0), 0, list.getItemIdAtPosition(0))
+        }
+        choose(if (reconnected) "Extra" else "High", "$state-thinking")
+        waitFor(if (reconnected) "Reef Report Extra" else "Gemini Survey · High")
+        capture("$state-selected")
+        query(if (reconnected) "Verify the reef" else "Summarize the survey")
+        if (reconnected) {
+            scenario.recreate()
+            waitFor("Reef Report Extra")
+            waitUntil("restored draft") { it is EditText && it.text.toString() == "Verify the reef" }
+            waitUntil("ready to send") { it is TextView && it.text == "Send" && it.isEnabled }
+            capture("restored-draft")
+        }
+        tap("Send")
+        waitFor(if (reconnected) "Reef report verified" else "Clear water")
+        capture("$state-reply")
+        back()
+        waitFor("Island journal")
+        capture("$state-back")
+    }
+
+    private fun MainActivity.views() = window.decorView.descendants()
+
+    private fun View.descendants(): List<View> =
+        listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).descendants() } else emptyList()
+
+    private fun decode(code: File): String {
+        val bitmap = BitmapFactory.decodeFile(code.path)
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        bitmap.recycle()
+        val source = RGBLuminanceSource(w, h, pixels)
+        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+    }
+
+    private fun connect(payload: String) {
+        scenario.onActivity { activity ->
+            activity.scanned(payload)
+            if (payload != "invalid") activity.captureFrame("connecting")
+        }
+    }
+
+    private fun doubleTap() {
+        scenario.onActivity { activity ->
+            val reader = activity.views().filterIsInstance<PageReader>().single()
+            val t = android.os.SystemClock.uptimeMillis()
+            for (i in 0..3) {
+                val event = MotionEvent.obtain(t + i / 2 * 100, t + i * 50, i % 2,
+                    reader.width / 2f, reader.height / 3f, 0)
+                reader.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+    }
+
+    private fun back() {
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        Thread.sleep(180)
+    }
+
+    private fun query(value: String) {
+        scenario.onActivity { activity -> activity.views().filterIsInstance<EditText>().single().setText(value) }
+        Thread.sleep(160)
+    }
+
+    private fun tap(title: String, state: String? = null) {
+        scenario.onActivity { activity ->
+            val target = activity.views().firstOrNull {
+                it.isClickable && (it.contentDescription == title || it is TextView && it.text.toString() == title)
+            } ?: error("Missing action $title")
+            check(target.performClick())
+            if (state != null) activity.captureFrame(state)
+        }
+    }
+
+    private fun selectSheet(index: Int) {
+        scenario.onActivity { activity ->
+            val tabs = activity.views().filterIsInstance<TabLayout>().single()
+            checkNotNull(tabs.getTabAt(index)).select()
+            check(tabs.selectedTabPosition == index)
+        }
+    }
+
+    private fun waitForActive(title: String) = waitUntil("desktop selection $title") { view ->
+        view is TextView && view.text.toString() == title &&
+            generateSequence<View>(view) { it.parent as? View }.any { it.isSelected }
+    }
+
+    private fun select(title: String) {
+        waitFor(title)
+        scenario.onActivity { activity ->
+            val label = activity.views().filterIsInstance<TextView>().first { it !is EditText && it.text.toString() == title }
+            val row = generateSequence<View>(label) { it.parent as? View }.first { it.isClickable }
+            check(row.performClick())
+        }
+    }
+
+    // Menus and dialogs live in a separate window from the activity.
+    private fun choose(title: String, state: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // Read screen coordinates only after the popup entrance animation.
+        Thread.sleep(400)
+        repeat(50) {
+            Thread.sleep(100)
+            val item = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(title)
+                ?.firstOrNull { it.packageName == context.packageName && it.text?.toString() == title }
+            if (item != null) {
+                captureWindow(state)
+                val bounds = Rect().also(item::getBoundsInScreen)
+                val now = android.os.SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(), action,
+                        bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    check(automation.injectInputEvent(event, true))
+                    event.recycle()
+                }
+                Thread.sleep(400)
+                return
+            }
+        }
+        error("Timed out waiting for $title")
+    }
+
+    private fun captureWindow(name: String) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        for (i in 1..30) {
+            if (automation.rootInActiveWindow?.packageName == context.packageName) break
+            Thread.sleep(100)
+        }
+        check(automation.rootInActiveWindow?.packageName == context.packageName)
+        val screenshot = checkNotNull(automation.takeScreenshot())
+        File(context.filesDir, "$name.png").outputStream().use {
+            screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        screenshot.recycle()
+    }
+
+    private fun waitFor(text: String) = waitUntil(text) {
+        it.contentDescription?.contains(text) == true || it is TextView && it !is EditText && it.text.contains(text)
+    }
+
+    private fun waitUntil(text: String, matches: (View) -> Boolean) {
+        repeat(250) {
+            Thread.sleep(100)
+            var found = false
+            scenario.onActivity { activity -> found = activity.views().any(matches) }
+            if (found) return
+        }
+        capture("timeout")
+        error("Timed out waiting for $text")
+    }
+
+    private fun capture(name: String) {
+        Thread.sleep(220)
+        scenario.onActivity { it.captureFrame(name) }
+    }
+
+    // Capture only the synthetic workspace, keeping camera frames out of test artifacts.
+    private fun MainActivity.captureFrame(name: String) {
+        check(window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE == 0)
+        val decor = window.decorView
+        check(views().none { it is com.journeyapps.barcodescanner.BarcodeView })
+        fun exact(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+        decor.measure(exact(decor.width), exact(decor.height))
+        decor.layout(0, 0, decor.width, decor.height)
+        val bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        decor.draw(Canvas(bitmap))
+        File(filesDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+}

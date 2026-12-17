@@ -1,0 +1,6 @@
+<network-security-config>
+    <!-- Android's domain policy cannot express private IPv4 ranges.
+         Invitation.parse permits WS only for local addresses and explicit
+         ports. Remote disables redirects. All document data uses AES-GCM. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

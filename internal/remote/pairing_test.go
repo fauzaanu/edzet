@@ -1,0 +1,182 @@
+package remote
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net"
+	"os"
+	"testing"
+	"time"
+
+	"edzet/internal/app"
+	"edzet/internal/remote/transport/transporttest"
+	"edzet/internal/store"
+)
+
+func TestResumeAcrossRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	credentials := NewPairingStore(dir)
+	listen := func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }
+	navigate := func(context.Context, string, string) error { t.Error("unexpected navigation"); return nil }
+	start := func() (*app.Workspace, *Manager, func()) {
+		db, err := store.Open(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := app.NewWorkspace(db, nil)
+		m := NewManager(w, navigate, false, listen, credentials)
+		return w, m, func() { m.Close(); db.Close() }
+	}
+	w, m, shutdown := start()
+	defer func() { shutdown() }()
+	folder := openFolder(t, w)
+	if m.Start(ctx, "").State != "waiting" {
+		t.Fatal("missing invitation")
+	}
+	m.mu.Lock()
+	initial := m.current.pairing
+	m.mu.Unlock()
+	dial := func(key [32]byte) *transporttest.Phone {
+		t.Helper()
+		for ctx.Err() == nil {
+			phone, err := transporttest.Dial(ctx, initial.Endpoint, key)
+			if err == nil {
+				return phone
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("phone could not connect")
+		return nil
+	}
+	list := func(phone *transporttest.Phone) string {
+		t.Helper()
+		reply, err := phone.Request(ctx, []byte(`{"op":"list"}`))
+		var result struct {
+			OK                   bool
+			ProjectID, ResumeKey string
+		}
+		if err != nil || json.Unmarshal(reply, &result) != nil || !result.OK || result.ProjectID != folder.Workspace.ID || m.Status().State != "connected" || m.Status().QR != "" {
+			t.Fatal("invalid project listing")
+		}
+		return result.ResumeKey
+	}
+	disconnect := func(phone *transporttest.Phone) {
+		t.Helper()
+		phone.Close()
+		for m.Status().State == "connected" && ctx.Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		if m.Status().State != "paired" {
+			t.Fatal("disconnect lost pairing")
+		}
+	}
+	phone := dial(initial.Key)
+	raw, err := base64.RawURLEncoding.DecodeString(list(phone))
+	if err != nil || len(raw) != 32 || [32]byte(raw) == initial.Key {
+		t.Fatal("missing or reused resume credential")
+	}
+	key := [32]byte(raw)
+	disconnect(phone)
+	if other, err := transporttest.Dial(ctx, initial.Endpoint, initial.Key); err == nil {
+		other.Close()
+		t.Fatal("used QR still accepted")
+	}
+	phone = dial(key)
+	if list(phone) != "" {
+		t.Fatal("resume credential sent twice")
+	}
+	disconnect(phone)
+	shutdown()
+	w, m, shutdown = start()
+	t.Setenv("EDZET_VAULT_DIR", folder.Path)
+	if err := w.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.Restore(ctx)
+	phone = dial(key)
+	defer phone.Close()
+	if list(phone) != "" {
+		t.Fatal("unexpected bootstrap after restart")
+	}
+	if m.Stop().State != "off" {
+		t.Fatal("unpair failed")
+	}
+	if _, err := phone.Request(ctx, []byte(`{"op":"list"}`)); err == nil {
+		t.Fatal("unpair left connection active")
+	}
+	m.Restore(ctx)
+	if m.Status().State != "off" {
+		t.Fatal("unpaired phone restored")
+	}
+	if _, err := os.Stat(credentials.file); !os.IsNotExist(err) {
+		t.Fatal("unpair left a restore marker")
+	}
+}
+
+func TestRestoreRequiresMatchingProjectAndPath(t *testing.T) {
+	w := workspace(t)
+	other := openFolder(t, w)
+	current := openFolder(t, w)
+	for _, p := range []pairing{
+		{Project: other.Workspace.ID, Path: current.Path},
+		{Project: current.Workspace.ID, Path: other.Path},
+	} {
+		p.Key = [32]byte{1}
+		p.Endpoint = "ws://127.0.0.1:12345"
+		credentials := NewPairingStore(t.TempDir())
+		if err := credentials.save(p); err != nil {
+			t.Fatal(err)
+		}
+		m := NewManager(w, func(context.Context, string, string) error { return nil }, false, nil, credentials)
+		m.Restore(t.Context())
+		if m.Status().State != "off" {
+			t.Error("restored mismatched grant")
+		}
+		m.Close()
+		if saved, err := credentials.load(); err != nil || saved != nil {
+			t.Error("stale pairing retained")
+		}
+	}
+}
+
+func TestFolderOpenedKeepsOnlyCurrentGrant(t *testing.T) {
+	w := workspace(t)
+	f := openFolder(t, w)
+	m := NewManager(w, func(context.Context, string, string) error { return nil }, false, func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }, NewPairingStore(t.TempDir()))
+	defer m.Close()
+	ctx := t.Context()
+	status := m.Start(ctx, "")
+	if _, err := w.OpenFolder(ctx, f.Path); err != nil {
+		t.Fatal(err)
+	}
+	m.FolderOpened(ctx)
+	if status.State != "waiting" || m.Status() != status {
+		t.Fatal("same folder lost grant")
+	}
+	openFolder(t, w)
+	m.FolderOpened(ctx)
+	if m.Status().State != "off" {
+		t.Fatal("grant followed folder change")
+	}
+}
+
+func TestUnreadablePairingRequiresUnpair(t *testing.T) {
+	w := workspace(t)
+	openFolder(t, w)
+	credentials := NewPairingStore(t.TempDir())
+	if err := os.WriteFile(credentials.file, []byte("missing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(w, func(context.Context, string, string) error { return nil }, false, nil, credentials)
+	defer m.Close()
+	m.Restore(t.Context())
+	if status := m.Start(t.Context(), ""); status.State != "disconnected" || status.Error == "" || status.QR != "" {
+		t.Fatal("missing credential did not fail closed")
+	}
+	if m.Stop().State != "off" {
+		t.Fatal("could not clear stale pairing")
+	}
+}

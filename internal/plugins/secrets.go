@@ -73,6 +73,10 @@ func defaultSecretBackend(dir string) SecretBackend {
 	return newFileSecretBackend(dir)
 }
 
+// NewPlatformSecretBackend gives desktop services access to the same OS
+// storage with their own service identifiers, outside the plugin registry.
+func NewPlatformSecretBackend(dir string) SecretBackend { return defaultSecretBackend(dir) }
+
 // SecretStore keeps the secrets of every plugin apart. It records the key
 // names of each plugin, never the values, in plugin-secret-keys.json, so all
 // of a plugin's secrets can be found and deleted.
