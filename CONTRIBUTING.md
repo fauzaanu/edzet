@@ -31,4 +31,4 @@ Include your operating system and version, the steps to reproduce it, what you e
 4. Run `make hooks` once. It adds a quick pre-push check for AI credit lines. GitHub Actions runs the CI jobs on your pull request.
 5. Do not add AI credit lines (such as `Co-Authored-By`) to commits. The hook rejects them. You are responsible for everything you submit, however you wrote it.
 
-CI covers macOS and Linux. Windows is not checked, so say if you tested there.
+CI runs lint, frontend checks and Linux amd64 Go tests on qualifying pull requests. Platform-specific paths add corresponding Go tests. All platforms run nightly. Mention any native builds or installer tests you ran in your pull request.
