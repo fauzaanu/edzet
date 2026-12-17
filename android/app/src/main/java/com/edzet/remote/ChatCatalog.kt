@@ -148,7 +148,7 @@ internal class ChatCatalog(val providers: List<ChatChoice>) {
             else if (next.isEmpty()) {
                 val cli = if (rank == "best") "antigravity" else "claude"
                 val needs = providers.filter { !it.available && (it.id == cli || it.source == "plugin") }
-                if (needs.isNotEmpty()) add(setup(needs.first().copy(label = needs.joinToString { it.label },
+                if (needs.isNotEmpty()) add(setup(needs.first().copy(label = needs.joinToString(" or ") { it.label },
                     reason = ""), title))
             }
         }
@@ -163,25 +163,63 @@ internal class ChatCatalog(val providers: List<ChatChoice>) {
         }
     }
 
+    fun active(settings: ChatSettings) = pages.entries.find { it.key.id == settings.harness }
+        ?.value?.values?.find { it.selected(settings) }
+
     fun search(query: String, filter: ChatFilter, provider: ChatChoice?, pins: Set<String>,
-               saved: Map<String, String> = emptyMap(), unpinned: Set<String> = emptySet()): List<ChatOption> {
-        fun pinned(option: ChatOption) = option.key in pins || (option.model.pinned && option.key !in unpinned)
+               saved: Map<String, String> = emptyMap(), unpinned: Set<String> = emptySet()) =
+        sections(query, filter, provider, pins, saved, unpinned).flatMap { it.options }
+
+    fun sections(query: String, filter: ChatFilter, provider: ChatChoice?, pins: Set<String>,
+                 saved: Map<String, String>, unpinned: Set<String>, current: ChatSettings? = null,
+                 expanded: Set<String> = emptySet()) = buildList {
         val terms = query.trim().split(Regex("""\s+""")).filter(String::isNotEmpty)
-        val results = pages.asSequence().filter { provider == null || it.key == provider }
-            .flatMap { it.value.values.asSequence() }.filter { it.matches(terms) }
-        return when (filter) {
-            ChatFilter.All -> buildList {
-                if (provider == null) {
-                    addAll(picks(saved).filter { it.matches(terms) })
-                    addAll(results.filter(::pinned))
-                }
-                addAll(results)
-                for (item in providers) if (!item.available && (provider == null || provider == item))
-                    setup(item).takeIf { it.matches(terms) }?.let { add(it) }
+        val all = filter == ChatFilter.All && provider == null
+        if (all || filter == ChatFilter.Picks) {
+            val matches = picks(saved).filter { option ->
+                val note = if (option.provider.available) option.provider.label + " " + option.model.label else ""
+                terms.all { (option.pick + " " + note).contains(it, ignoreCase = true) }
             }
-            ChatFilter.Pinned -> results.filter(::pinned).toList()
-            ChatFilter.Dhivehi -> results.filter { it.fit.isNotEmpty() }.toList()
-            ChatFilter.Picks -> picks(saved).filter { it.matches(terms) }
+            if (matches.isNotEmpty()) add(PickerSection("For your writing", matches))
+        }
+        if (filter == ChatFilter.Picks) return@buildList
+        if (filter == ChatFilter.Pinned || (all && terms.isEmpty())) {
+            val matches = pages.values.flatMap { rows ->
+                rows.values.filter { it.pinned(pins, unpinned) && it.matches(terms) }
+            }
+            if (matches.isNotEmpty()) add(PickerSection("Pinned", matches))
+        }
+        if (filter == ChatFilter.Pinned) return@buildList
+        for ((source, rows) in pages) {
+            if (provider != null && source != provider) continue
+            val matches = rows.values.filter {
+                (filter != ChatFilter.Dhivehi || it.fit.isNotEmpty()) && it.matches(terms)
+            }
+            if (matches.isEmpty() && (terms.isNotEmpty() || filter == ChatFilter.Dhivehi)) continue
+            val shown = if (current != null && all && terms.isEmpty() && matches.size > 8 && source.id !in expanded) {
+                val kept = matches.sortedBy {
+                    when {
+                        it.model.id.isEmpty() || it.selected(current) -> 0
+                        it.model.rank.isNotEmpty() -> 1
+                        it.model.dhivehi || it.pinned(pins, unpinned) -> 2
+                        else -> 3
+                    }
+                }.take(6).map { it.key }.toSet()
+                matches.filter { it.key in kept }
+            } else matches
+            add(PickerSection(source.label, shown, source, matches.size - shown.size))
+        }
+        if (filter == ChatFilter.All) for (item in providers) {
+            if (item.available || (provider != null && item != provider)) continue
+            val option = setup(item)
+            if (option.matches(terms)) add(PickerSection(item.label, listOf(option), item))
         }
     }
 }
+
+internal fun ChatOption.pinned(pins: Set<String>, unpinned: Set<String>) =
+    key in pins || (model.pinned && key !in unpinned)
+
+internal data class PickerSection(
+    val title: String, val options: List<ChatOption>, val provider: ChatChoice? = null, val hidden: Int = 0,
+)

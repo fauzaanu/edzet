@@ -56,15 +56,16 @@ internal class BrowserPanel(
     private val main = Handler(Looper.getMainLooper())
     private val input = BrowserInput()
     private val page = BrowserPage(context, ::act)
-    private val status = ui.text("", color = ui.p.muted, lines = 1).apply {
+    private val status = ui.text("", lines = 1).apply {
+        textSize = 13f
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val message = ui.text("").apply {
+    private val message = ui.text("", TypeScale.BodySmall, ui.p.muted).apply {
         gravity = Gravity.CENTER
         textAlignment = TEXT_ALIGNMENT_GRAVITY
         setPadding(ui.dp(20), 0, ui.dp(20), 0)
     }
-    private val retry = ui.button("Try again", R.drawable.ic_refresh) { start() }
+    private val retry = ui.button("Try again", R.drawable.browser_reload, ButtonKind.Secondary) { start() }
     private val notice = ui.column().apply {
         gravity = Gravity.CENTER
         addView(message, FULL, WRAP)
@@ -81,22 +82,31 @@ internal class BrowserPanel(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(ui.p.canvas)
+        setBackgroundColor(ui.p.paper)
         with(ui) {
-            controls.inset(8)
+            controls.inset(4)
             fun control(name: String, kind: String, iconId: Int) {
-                controls.addView(icon(iconId, p.ink, 48, pad = 13).apply {
+                controls.addView(icon(iconId, p.ink, 48, pad = 17).apply {
                     if (kind == "forward") scaleX = -1f
                     contentDescription = name
                     foreground = feedback()
                     setOnClickListener { act(BrowserCommand(kind)) }
                 })
             }
-            control("Go back", "back", R.drawable.ic_back)
-            control("Go forward", "forward", R.drawable.ic_back)
-            controls.fill(status.apply { gravity = Gravity.CENTER; textAlignment = TEXT_ALIGNMENT_GRAVITY })
-            control("Reload page", "reload", R.drawable.ic_refresh)
+            control("Back", "back", R.drawable.ic_back)
+            control("Forward", "forward", R.drawable.ic_back)
+            control("Reload", "reload", R.drawable.browser_reload)
+            // Frames carry no origin or history. Never imply HTTPS or expose an address.
+            controls.fill(row().apply {
+                background = surface(p.container, 8, p.line)
+                minimumHeight = dp(28)
+                inset(8)
+                addView(icon(R.drawable.tree_globe, p.muted, 13))
+                status.setPaddingRelative(dp(5), 0, 0, 0)
+                fill(status)
+            })
             addView(controls, FULL, WRAP)
+            addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
             fill(page)
             fill(notice)
         }
@@ -124,10 +134,20 @@ internal class BrowserPanel(
         page.clear()
     }
 
+    private fun navigation(enabled: Boolean) {
+        for (i in 0 until controls.childCount) {
+            val button = controls.getChildAt(i)
+            if (!button.isClickable) continue
+            button.isEnabled = enabled
+            button.alpha = if (enabled) 1f else .4f
+        }
+    }
+
     private fun loading() {
         message.text = "Opening desktop browser…"
         retry.visibility = GONE
-        controls.visibility = GONE
+        navigation(false)
+        status.text = "Opening…"
         page.visibility = GONE
         notice.visibility = VISIBLE
     }
@@ -144,6 +164,7 @@ internal class BrowserPanel(
         flight = null
         page.clear()
         loading()
+        status.text = "Unavailable"
         message.text = when (code) {
             "no_page" -> "Open a page in this browser on your desktop."
             "stale" -> "The desktop page changed. Reconnect to continue."
@@ -162,7 +183,8 @@ internal class BrowserPanel(
         if (flight?.kind in listOf("tap", "back", "forward", "reload")) return
         if (flight?.kind == "scroll" && command.kind == "tap") return
         input.offer(command)
-        status.text = "Updating…"
+        if (command.kind != "open") status.text = "Updating…"
+        if (input.pending != null && input.pending?.kind != "scroll") navigation(false)
         main.removeCallbacks(pump)
         request()
     }
@@ -205,7 +227,7 @@ internal class BrowserPanel(
                     receivedFrame = true
                     page.show(bitmap, height)
                     notice.visibility = GONE
-                    controls.visibility = VISIBLE
+                    navigation(input.pending == null || input.pending?.kind == "scroll")
                     page.visibility = VISIBLE
                     status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Relay" else "Live"
                     // Budget idle traffic by encoded size, with slower polling on relay.
@@ -250,11 +272,13 @@ private class BrowserPage(context: Context, val action: (BrowserCommand) -> Unit
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             multiTouch = false
-            parent.requestDisallowInterceptTouchEvent(true)
+            parent?.requestDisallowInterceptTouchEvent(true)
         }
         if (event.pointerCount > 1) multiTouch = true
         pinch.onTouchEvent(event)
         gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+            parent?.requestDisallowInterceptTouchEvent(false)
         return true
     }
 

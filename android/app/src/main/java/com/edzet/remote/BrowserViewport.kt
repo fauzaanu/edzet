@@ -10,6 +10,7 @@ internal class BrowserViewport {
     private var fitWidth = 0f
     private var fitHeight = 0f
     private var zoom = 1f
+    private var scrollRemainder = 0f
     var left = 0f
         private set
     var top = 0f
@@ -24,6 +25,7 @@ internal class BrowserViewport {
         fitWidth = imageWidth * ratio
         fitHeight = imageHeight * ratio
         zoom = 1f
+        scrollRemainder = 0f
         position(0f, 0f)
     }
 
@@ -34,6 +36,7 @@ internal class BrowserViewport {
     }
 
     fun scale(factor: Float, x: Float, y: Float) {
+        scrollRemainder = 0f
         val old = zoom
         zoom = (zoom * factor).coerceIn(1f, 6f)
         position(x + (left - x) * zoom / old, y + (top - y) * zoom / old)
@@ -50,7 +53,12 @@ internal class BrowserViewport {
         if (pageHeight <= 0) return 0
         val target = top - dy
         position(left - dx, target)
-        return ((top - target) * cssHeight / pageHeight).roundToInt()
+        // At high zoom, several motion events may add up to a single CSS pixel.
+        if (top == target) return 0
+        val delta = (top - target) * cssHeight / pageHeight + scrollRemainder
+        val pixels = delta.roundToInt()
+        scrollRemainder = delta - pixels
+        return pixels
     }
 }
 

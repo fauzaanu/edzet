@@ -33,6 +33,12 @@ Some media may appear as placeholders. Large previews may be shortened or unavai
 
 Open **Chat** to start a conversation or read, rename, archive and restore project chats. The phone can stop turns it started.
 
+Use the paperclip to choose up to eight images or documents, 8 MiB total. Remove a file with the × beside its name. Files stay in the phone draft until you press **Send**. Sending transfers them to the paired computer for processing by the selected AI provider. Desktop file type checks still apply. An interrupted send keeps the draft. Check the conversation before retrying.
+
+**Chat options** applies to the next message and saves with that conversation when sent. **Manual** sends the selected skills. **Auto** lets the AI read enabled skills on demand. Turn **Sub-agents** off to prevent delegation for the turn. Attachments and options require a desktop version that advertises support.
+
+For dictation, tap the microphone and grant microphone permission. Android 12 or newer and an installed on-device speech recognizer with the appropriate language are required. Tap Stop to finish or × to cancel. Review the transcript before sending. Edzet never sends audio to the computer or falls back to a cloud speech service.
+
 Set up providers on the computer. Sign in to installed CLI providers such as Codex, Claude Code or Antigravity, or enable a provider plugin. For OpenRouter, enter your API key in the bundled plugin’s desktop settings. The phone uses the desktop’s available models and supported thinking levels. Provider credentials stay on the computer.
 
 New chats use the desktop’s saved provider and model when available. Existing chats keep their own selections. The picker reflects desktop favorites and saved thinking levels. Android remembers your pins, model choices and thinking levels locally.

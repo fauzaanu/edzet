@@ -2,7 +2,6 @@ package com.edzet.remote
 
 import android.content.Context
 import android.text.InputType
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -11,7 +10,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.ListView
-import androidx.appcompat.widget.PopupMenu
 import androidx.core.widget.doAfterTextChanged
 
 internal class Library(
@@ -38,6 +36,8 @@ internal class Library(
     private val age = ui.caption("", if (ui.narrow) 11 else 12)
     private val freshness = ui.caption("", 12, p.muted).apply {
         visibility = View.GONE
+        text = "Live status unavailable · Showing saved files"
+        maxLines = 2
         setPadding(dp(10), 0, dp(10), dp(6))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -78,13 +78,18 @@ internal class Library(
         else adapter.notifyDataSetChanged()
     }
 
+    internal fun showSidebar(snapshot: Map<String, SidebarFile>?) {
+        freshness.visibility = if (snapshot == null) View.VISIBLE else View.GONE
+        applySidebar(snapshot.orEmpty())
+        ui.updateAge(age, System.currentTimeMillis(), filter.openedAt)
+    }
+
     private fun pollSidebar() {
         val link = sidebarLink ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (expires != 0L && now >= expires) {
-            applySidebar(emptyMap())
-            freshness.text = "Live status unavailable · Showing saved files"
-            freshness.visibility = View.VISIBLE
+            expires = 0
+            showSidebar(null)
         }
         if (link.busy || !panel.isShown || panel.windowVisibility != View.VISIBLE) return
         if (now >= nextList) {
@@ -96,10 +101,9 @@ internal class Library(
         link.send("sidebar", project, null) { reply ->
             if (!files.isAttachedToWindow || link !== sidebarLink) return@send
             if (reply.optString("error") == "invalid") nextPoll = Long.MAX_VALUE
-            val live = reply.optBoolean("ok") && reply.optString("projectId") == project.id && reply.has("rows")
-            expires = if (live) android.os.SystemClock.elapsedRealtime() + 6000 else 1
-            if (live) freshness.visibility = View.GONE
-            applySidebar(project.sidebar(reply))
+            val live = reply.optBoolean("ok") && reply.optString("projectId") == project.id && reply.optJSONArray("rows") != null
+            expires = if (live) android.os.SystemClock.elapsedRealtime() + 6000 else 0
+            showSidebar(if (live) project.sidebar(reply) else null)
         }
     }
 
@@ -107,8 +111,7 @@ internal class Library(
         override fun run() {
             val now = System.currentTimeMillis()
             pollSidebar()
-            val label = ui.activity(now) ?: projectAge(now, filter.openedAt)
-            if (age.text != label) age.text = label
+            ui.updateAge(age, now, filter.openedAt)
             for (i in 0 until files.childCount) (files.getChildAt(i).tag as? ProjectCard.FileRow)?.tick(now)
             files.postDelayed(this, 1000)
         }
@@ -126,8 +129,20 @@ internal class Library(
             filter.openedAt = System.currentTimeMillis()
         }
         layoutDirection = View.LAYOUT_DIRECTION_LTR
-        inset(6, 9, 12)
-        addView(searchBar(), FULL, WRAP)
+        setBackgroundColor(p.canvas)
+        inset(0, 0, 12)
+        addView(row().apply {
+            setPadding(dp(14), 0, dp(4), 0)
+            fill(ui.caption("Projects", 14, p.ink).apply {
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false)
+                letterSpacing = -.01f
+                isAccessibilityHeading = true
+            })
+            addView(ui.tool(R.drawable.tree_message_square, "Chat", 44) { chat() })
+            addView(ui.tool(R.drawable.ic_monitor, "Connection", 44) { connection() })
+        }, FULL, dp(43))
+        addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+        addView(searchBar(), FULL, dp(43))
         announcement.apply {
             visibility = View.GONE
             maxLines = 4
@@ -140,7 +155,6 @@ internal class Library(
             divider = null
             isSaveEnabled = false
             setItemsCanFocus(true)
-            setPadding(dp(9), 0, dp(9), 0)
             adapter = this@Library.adapter
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) { clock.run() }
@@ -149,26 +163,41 @@ internal class Library(
         }
         panel.addView(header, FULL, WRAP)
         panel.addView(files, FULL, WRAP)
-        addView(panel, FULL, WRAP)
+        addView(panel, android.widget.LinearLayout.LayoutParams(FULL, WRAP).apply {
+            leftMargin = dp(6)
+            rightMargin = dp(6)
+        })
         update(filter.first)
         requestText()
     }
 
     private fun searchBar() = with(ui) {
         row().apply {
-            inset(2, 0, 6)
-            val clear = tool(R.drawable.project_card_x, "Clear search", 32) { search.text.clear() }
+            setPadding(dp(8), dp(3), dp(1), 0)
+            val clear = tool(R.drawable.project_card_x, "Clear search", 32) {
+                search.text.clear()
+                search.requestFocus()
+            }
             clear.visibility = if (filter.query.isEmpty()) View.GONE else View.VISIBLE
             fill(row().apply {
-                inset(9)
-                background = box(p.paper, 9, p.line)
-                addView(icon(R.drawable.ic_search, p.muted, 16))
-                gap(7)
+                val field = this
+                val magnifier = icon(R.drawable.ic_search, p.quiet, 14)
+                fun paintField(focused: Boolean) {
+                    val ring = androidx.core.graphics.ColorUtils.blendARGB(p.fieldLine, p.focusRing, .6f)
+                    val shape = if (focused) box(p.paper, 6, ring) else box(p.hover, 6)
+                    field.background = android.graphics.drawable.InsetDrawable(shape, 0, dp(6), 0, dp(6))
+                    field.setPadding(dp(9), 0, 0, 0)
+                    magnifier.setColorFilter(if (focused) p.muted else p.quiet)
+                }
+                paintField(false)
+                addView(magnifier)
+                gap(6)
                 fill(search.apply {
                     background = null
                     minimumHeight = dp(44)
                     setPadding(0, 0, 0, 0)
-                    textSize = 14f
+                    textSize = 13f
+                    setOnFocusChangeListener { _, focused -> paintField(focused) }
                     setHintTextColor(p.muted)
                     setTextColor(p.ink)
                     hint = "Search files"
@@ -184,7 +213,18 @@ internal class Library(
                         true
                     }
                     setOnKeyListener { _, key, event ->
-                        if (event.action == KeyEvent.ACTION_DOWN && key == KeyEvent.KEYCODE_ESCAPE && text.isNotEmpty()) {
+                        if (event.action != KeyEvent.ACTION_DOWN ||
+                            android.view.inputmethod.BaseInputConnection.getComposingSpanStart(text) >= 0) return@setOnKeyListener false
+                        if (key == KeyEvent.KEYCODE_DPAD_DOWN && rows.isNotEmpty()) {
+                            val index = rows.indexOfFirst { it is ProjectRow.File }
+                            if (index < 0) return@setOnKeyListener false
+                            files.setSelection(index)
+                            files.post {
+                                (files.getChildAt(index - files.firstVisiblePosition)?.tag as? ProjectCard.FileRow)
+                                    ?.focus()
+                            }
+                            true
+                        } else if (key == KeyEvent.KEYCODE_ESCAPE && text.isNotEmpty()) {
                             text.clear()
                             true
                         } else false
@@ -201,9 +241,10 @@ internal class Library(
                 })
                 addView(clear)
             })
-            addView(tool(R.drawable.project_card_sliders_horizontal, "Files view", 44, ::viewMenu))
-            addView(tool(R.drawable.tree_message_square, "Chat", 44) { chat() })
-            addView(tool(R.drawable.ic_monitor, "Connection", 44) { connection() })
+            addView(tool(R.drawable.project_card_sliders_horizontal, "Files view", 44, ::viewMenu).apply {
+                setColorFilter(p.muted)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            })
         }
     }
 
@@ -239,8 +280,11 @@ internal class Library(
         val searching = filter.query.isNotBlank()
         rows = project.copy(activeId = ui.activeId).rows(filter, pins, enabled("focus"), hits, workingIds())
         header.removeAllViews()
-        panel.background = if (searching) null else ui.box(ui.surface, 12, p.line)
-        panel.inset(0, 0, if (searching || filter.collapsed) 0 else 9)
+        panel.background = if (searching) null else ui.box(ui.surface, 17, ui.border)
+        val gutter = if (searching) 0 else dp(10)
+        files.setPadding(gutter, 0, gutter, 0)
+        panel.inset(0, 0, if (searching || filter.collapsed) 0 else 10)
+        ui.updateAge(age, System.currentTimeMillis(), filter.openedAt)
         if (!searching) {
             (age.parent as? ViewGroup)?.removeView(age)
             header.addView(ui.heading(filter.collapsed, enabled("summary"), enabled(projectKey),
@@ -258,30 +302,16 @@ internal class Library(
         update(0)
     }
 
-    private inner class Menu(anchor: View) {
-        private val popup = PopupMenu(ctx, anchor, Gravity.END)
-        fun item(label: String, available: Boolean = true, symbol: Int = 0,
-                 checked: Boolean? = null, click: () -> Unit = {}) {
-            popup.menu.add(label).apply {
-                isEnabled = available
-                if (symbol != 0) {
-                    popup.setForceShowIcon(true)
-                    setIcon(symbol)
-                    icon?.mutate()?.apply { setTint(p.ink); alpha = if (available) 255 else 100 }
-                }
-                if (checked != null) {
-                    isCheckable = true
-                    isChecked = checked
-                }
-                setOnMenuItemClickListener { if (panel.isAttachedToWindow) click(); true }
-            }
-        }
-        fun show() = popup.show()
+    private var visibleMenu: MenusPopup? = null
+
+    private fun menu(anchor: View, style: MenusStyle = MenusStyle.Context, build: MenusPopup.() -> Unit) {
+        visibleMenu?.dismiss()
+        visibleMenu = MenusPopup(anchor, style).apply(build).also { it.show() }
     }
 
-    private fun viewMenu(anchor: View) = Menu(anchor).apply {
+    private fun viewMenu(anchor: View) = menu(anchor, MenusStyle.ViewOptions) {
         options.forEach { (key, label) -> item(label, checked = enabled(key)) { setOption(key, !enabled(key)) } }
-    }.show()
+    }
 
     private val mode get() = project.files.firstOrNull { it.id == ui.activeId }?.fileType ?: ProjectFileType.DOC
     private fun create(kind: String, folder: String = "") {
@@ -289,106 +319,111 @@ internal class Library(
         action("create", folder, kind)
     }
 
-    private fun newMenu(anchor: View) = Menu(anchor).apply {
+    private fun newMenu(anchor: View) = menu(anchor, MenusStyle.New) {
         ProjectFileType.entries.forEach { type ->
-            item(type.label, symbol = type.symbol) { create(type.kind) }
-            if (type == ProjectFileType.PPT) item("From starter", false, type.symbol)
+            item(type.label, if (type == ProjectFileType.DOC) R.drawable.menus_file_plus else type.symbol) { create(type.kind) }
+            if (type == ProjectFileType.PPT) item("From starter", type.symbol, false, subtype = true)
         }
-        item("Folder", symbol = R.drawable.project_card_folder_plus) { create("folder") }
-        item("Import", false, R.drawable.project_card_file_up)
-    }.show()
+        item("Folder", R.drawable.project_card_folder_plus) { create("folder") }
+        divider()
+        item("Import", R.drawable.project_card_file_up, false)
+    }
 
-    private fun projectMenu(anchor: View) = Menu(anchor).apply {
-        item("New ${mode.label.lowercase()}") { create(mode.kind) }
-        item("New folder") { create("folder") }
-        item("Manage folders", project.folders.isNotEmpty()) {
+    private fun projectMenu(anchor: View) = menu(anchor) {
+        val type = mode
+        item("New ${type.label.lowercase()}", R.drawable.menus_file_plus) { create(type.kind) }
+        item("New folder", R.drawable.project_card_folder_plus) { create("folder") }
+        item("Manage folders", R.drawable.project_card_folder_open, project.folders.isNotEmpty()) {
             filter.collapsed = false
             filter.managingFolders = true
             update(0)
         }
-        item("Import…", false)
-        item("Refresh") { refresh() }
-        item(if (enabled(projectKey)) "Unpin project" else "Pin project") { setOption(projectKey, !enabled(projectKey)) }
-        item("Remove from sidebar", false)
-    }.show()
+        item("Import…", R.drawable.project_card_file_up, false)
+        item("Refresh", R.drawable.ic_refresh) { refresh() }
+        divider()
+        val pinned = enabled(projectKey)
+        item(if (pinned) "Unpin project" else "Pin project",
+            if (pinned) R.drawable.menus_pin_off else R.drawable.project_card_pin) { setOption(projectKey, !pinned) }
+        item("Remove from sidebar", R.drawable.menus_folder_minus, false)
+    }
 
-    private fun fileMenu(anchor: View, doc: Document) = Menu(anchor).apply {
-        item("Open") { select(doc) }
-        item(if (doc.id in pins) "Unpin file" else "Pin file") {
+    private fun current(doc: Document): Boolean {
+        if (project.files.find { it.id == doc.id }?.version == doc.version) return true
+        notice("The file changed. Check the latest version and try again.")
+        return false
+    }
+
+    private fun fileMenu(anchor: View, doc: Document) = menu(anchor) {
+        item("Open", R.drawable.tree_file_text, key = "↩") { if (current(doc)) select(doc) }
+        val pinned = doc.id in pins
+        item(if (pinned) "Unpin file" else "Pin file",
+            if (pinned) R.drawable.menus_pin_off else R.drawable.project_card_pin) {
             if (!pins.add(doc.id)) pins.remove(doc.id)
             prefs.edit().putStringSet(pinKey, pins.toSet()).apply()
             update(0)
         }
-        item("Rename") { rename(doc.id, doc.title, false) }
-        item("Duplicate") { action("duplicate", doc.id, "") }
-        val siblings = project.files.filter { it.folderId == doc.folderId }
-        item("Reorder…", siblings.size > 1) {
-            val index = siblings.indexOf(doc)
-            Menu(anchor).apply {
-                item("Move up", index > 0) { action("reorder", doc.id, "-1") }
-                item("Move down", index in 0 until siblings.lastIndex) { action("reorder", doc.id, "1") }
-            }.show()
+        item("Rename", R.drawable.menus_pencil, key = "F2") {
+            if (current(doc)) rename(doc.id, doc.title, false)
         }
-        item("Save as template", false)
-        item("Move to…") { move(doc) }
-        item("Export", false)
-        item("Linked chats") { action("chats", doc.id, "") }
-        if (doc.fileType == ProjectFileType.PPT) item("Design checks", false)
-        if (doc.fileType == ProjectFileType.DOC) item("Document checks", false)
-        item("Delete", false)
-    }.show()
+        item("Duplicate", R.drawable.menus_copy, key = "Ctrl+D") {
+            if (current(doc)) action("duplicate", doc.id, "")
+        }
+        item("Save as template", R.drawable.menus_layout_template, false)
+        item("Move to…", R.drawable.menus_folder_input) { if (current(doc)) move(doc) }
+        divider()
+        item("Export", R.drawable.menus_file_down, false)
+        divider()
+        item("Linked chats", R.drawable.tree_message_square) { action("chats", doc.id, "") }
+        if (doc.fileType == ProjectFileType.PPT) item("Design checks", R.drawable.menus_list_checks, false)
+        if (doc.fileType == ProjectFileType.DOC) item("Document checks", R.drawable.menus_list_checks, false)
+        divider()
+        item("Delete", R.drawable.menus_trash, false, "⌫")
+    }
 
-    private fun folderMenu(anchor: View, folder: ProjectRow.Folder) = Menu(anchor).apply {
-        item("New ${mode.label.lowercase()}") { create(mode.kind, folder.id) }
-        item("Rename") { rename(folder.id, folder.name, true) }
-        item("Reorder…", project.folders.size > 1) {
-            val index = project.folders.keys.indexOf(folder.id)
-            Menu(anchor).apply {
-                item("Move up", index > 0) { action("reorderFolder", folder.id, "-1") }
-                item("Move down", index < project.folders.size - 1) { action("reorderFolder", folder.id, "1") }
-            }.show()
+    private fun folderMenu(anchor: View, folder: ProjectRow.Folder) = menu(anchor) {
+        val type = mode
+        val version = project.folderVersions[folder.id]
+        fun valid(): Boolean {
+            if (version != null && version == project.folderVersions[folder.id]) return true
+            notice("The folder changed. Check the latest version and try again.")
+            return false
         }
-        item("Delete", false)
-    }.show()
-
-    private fun dismissOnExit(dialog: android.app.Dialog) {
-        val listener = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) = dialog.dismiss()
+        item("New ${type.label.lowercase()}", R.drawable.menus_file_plus) {
+            if (valid()) create(type.kind, folder.id)
         }
-        panel.addOnAttachStateChangeListener(listener)
-        dialog.setOnDismissListener { panel.removeOnAttachStateChangeListener(listener) }
+        item("Rename", R.drawable.menus_pencil, key = "F2") {
+            if (valid()) rename(folder.id, folder.name, true)
+        }
+        item("Reorder…", R.drawable.menus_arrow_down, project.folders.size > 1) {
+            if (valid()) MenusDialog(panel, "Manage folder").manage(folder.name,
+                project.folders.keys.indexOf(folder.id), project.folders.size, { direction ->
+                    if (valid()) action("reorderFolder", folder.id, direction)
+                })
+        }
+        divider()
+        item("Delete", R.drawable.menus_trash, false, "⌫")
     }
 
     private fun rename(id: String, old: String, folder: Boolean) {
-        val input = field("Name").apply {
-            isSingleLine = true
-            isSaveEnabled = false
-            setText(old)
-            selectAll()
+        fun version() = if (folder) project.folderVersions[id] else project.files.find { it.id == id }?.version
+        val expected = version()
+        MenusDialog(panel, "Rename").name(old) { name ->
+            if (expected == null || version() != expected) notice("The name may have changed. Check it and try again.")
+            else action(if (folder) "renameFolder" else "rename", id, name)
         }
-        val version = if (folder) project.folderVersions[id] else project.files.find { it.id == id }?.version
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("Rename").setView(fieldPanel(input))
-            .setNegativeButton("Cancel", null).setPositiveButton("Rename") { _, _ ->
-                val name = input.text.toString().trim()
-                val latest = if (folder) project.folderVersions[id] else project.files.find { it.id == id }?.version
-                if (latest != version) notice("The name may have changed. Check it and try again.")
-                else if (name.isNotEmpty() && old != name) action(if (folder) "renameFolder" else "rename", id, name)
-            }.show()
-        dismissOnExit(dialog)
     }
 
     private fun move(doc: Document) {
-        val ids = listOf("") + project.folders.keys
-        val names = (listOf("Project root") + project.folders.values).toTypedArray()
-        val picker = androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("Move to…")
-            .setSingleChoiceItems(names, ids.indexOf(doc.folderId)) { dialog, index ->
-                dialog.dismiss()
-                if (project.files.find { it.id == doc.id }?.version != doc.version) {
-                    notice("The file changed. Check its folder and try again.")
-                } else if (ids[index] != doc.folderId) action("move", doc.id, ids[index])
-            }.setNegativeButton("Cancel", null).show()
-        dismissOnExit(picker)
+        val siblings = project.files.filter { it.folderId == doc.folderId }
+        val versions = project.folderVersions
+        MenusDialog(panel, "Manage document").manage(doc.displayTitle, siblings.indexOf(doc), siblings.size,
+            { direction -> if (current(doc)) action("reorder", doc.id, direction) }, doc, project.folders) { id ->
+            if (current(doc)) {
+                if (id.isNotEmpty() && (id !in project.folders || versions[id] != project.folderVersions[id]))
+                    notice("The folder changed. Check the latest version and try again.")
+                else if (id != doc.folderId) action("move", doc.id, id)
+            }
+        }
     }
 
     private inner class FilesAdapter : BaseAdapter() {
@@ -404,43 +439,64 @@ internal class Library(
                     val doc = entry.doc
                     holder.bind(entry, rows.getOrNull(position - 1) as? ProjectRow.File,
                         enabled("compact"), enabled("details"), filter.query.trim(),
-                        { select(doc) }, { fileMenu(it, doc) }, { action("chats", doc.id, "") })
+                        { select(doc) }, { fileMenu(it, doc) }, { action("chats", doc.id, "") },
+                        groupStart = filter.query.isBlank() && doc.id !in pins &&
+                            (rows.getOrNull(position - 1) as? ProjectRow.File)?.doc?.id in pins)
                     holder.view
                 }
-                is ProjectRow.Label -> caption(entry.value, 12).apply {
-                    maxLines = 3
-                    setPadding(dp(6), dp(8), dp(6), dp(6))
+                is ProjectRow.Label -> {
+                    val group = entry.value == "Titles" || entry.value == "In text"
+                    val count = position == 0 && filter.query.isNotBlank()
+                    caption(entry.value, if (group || count) 12 else 13, p.quiet, group).apply {
+                        maxLines = 3
+                        isAccessibilityHeading = group
+                        if (count) accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                        val pad = dp(if (filter.query.isBlank()) 14 else 8)
+                        setPadding(pad, dp(if (count) 2 else 8), pad, dp(if (group) 4 else if (count) 6 else 8))
+                    }
                 }
-                ProjectRow.Folders -> row().apply {
-                    inset(10)
-                    fill(caption("Folders", 12))
-                    addView(tool(R.drawable.project_card_x, "Close folders") {
+                ProjectRow.Folders -> ProjectCardActions(ctx).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), 0, dp(3), 0)
+                    fill(caption("Folders", 12, p.muted))
+                    val close = tool(R.drawable.project_card_x, "Close folders", 22) {
                         filter.managingFolders = false
                         update(0)
-                    })
+                    }
+                    addView(close)
+                    actions = listOf(close)
                 }
-                is ProjectRow.Folder -> row().apply {
-                    inset(10)
+                is ProjectRow.Folder -> ProjectCardActions(ctx).apply {
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    val lastFolder = rows.getOrNull(position + 1) !is ProjectRow.Folder
+                    val gapAfter = if (lastFolder) 7 else 0
+                    minimumHeight = dp((if (enabled("compact")) 24 else 29) + gapAfter)
+                    setPadding(dp(10), 0, dp(3), dp(gapAfter))
                     addView(icon(R.drawable.project_card_folder_open, p.muted, 14))
                     gap(6)
-                    fill(caption(entry.name, 13))
+                    fill(caption(entry.name, 12, p.muted, true))
+                    foreground = feedback()
                     setOnClickListener { folderMenu(it, entry) }
-                    addView(tool(R.drawable.tree_plus, "New ${mode.label.lowercase()} · ${entry.name}") {
+                    val new = tool(R.drawable.tree_plus, "New ${mode.label.lowercase()} · ${entry.name}", 22) {
                         create(mode.kind, entry.id)
-                    })
-                    addView(tool(R.drawable.tree_ellipsis, "More · ${entry.name}") { folderMenu(it, entry) })
+                    }
+                    val more = tool(R.drawable.tree_ellipsis, "More · ${entry.name}", 22) { folderMenu(it, entry) }
+                    addView(new)
+                    addView(more)
+                    actions = listOf(new, more)
                 }
                 ProjectRow.Pinned -> row().apply {
                     inset(10, 5, 5)
                     addView(icon(R.drawable.project_card_pin, p.muted, 12))
                     gap(5)
-                    addView(caption("Pinned", 12))
+                    addView(caption("Pinned", 12, p.muted))
                 }
                 ProjectRow.ShowAll -> row().apply {
-                    inset(9, 12, 12)
+                    inset(9, 7, 7)
                     addView(icon(R.drawable.project_card_chevron_down, p.muted, 14))
                     gap(6)
-                    addView(caption("Show all files", 12))
+                    addView(caption("Show all files", 12, p.muted))
+                    foreground = feedback()
                     setOnClickListener { setOption("focus", false) }
                 }
             }

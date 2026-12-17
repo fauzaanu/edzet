@@ -121,7 +121,10 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         val message = JSONObject().put("op", op)
         if (op != "list") {
             message.put("projectId", project.id)
-            for ((key, value) in fields) message.put(key, value)
+            for ((key, value) in fields) {
+                if (op == "chatUpload" && key == "offset") message.put(key, value.toInt())
+                else message.put(key, value)
+            }
         }
         if (file != null) message.put("projectId", project.id).put("documentId", file.id)
         if (op == "chunk") message.put("offset", offset)

@@ -99,6 +99,9 @@ func (s *Session) Handle(ctx context.Context, data []byte) []byte {
 		}
 		return s.action(ctx, req)
 	}
+	if req.Op == "chatUpload" && req.Version == 0 {
+		return s.action(ctx, req)
+	}
 	if req.Op != "chunk" && (req.Version != 0 || req.Offset != 0) {
 		return failure("invalid")
 	}

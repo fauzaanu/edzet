@@ -253,7 +253,9 @@ class DesktopTest {
 
     private fun filter(title: String, state: String) {
         models(title) { views ->
-            val chip = views.filterIsInstance<TextView>().firstOrNull { it.isClickable && it.text.toString() == title }
+            val chip = views.firstOrNull {
+                it.isClickable && (it.contentDescription == title || it.contentDescription == "$title models")
+            }
                 ?: return@models false
             chip.requestRectangleOnScreen(Rect(0, 0, chip.width, chip.height), true)
             chip.performClick()
@@ -268,51 +270,66 @@ class DesktopTest {
         waitFor("OpenRouter · Gemini Survey · Medium")
         capture(state)
         scenario.onActivity { activity ->
-            val picker = activity.views().filterIsInstance<TextView>().single { it.isClickable && it.text.startsWith("OpenRouter") }
+            val picker = activity.views().filterIsInstance<ChatModelButton>().single()
             check(picker.isEnabled && picker.performClick())
         }
-        models("full catalog") { views -> views.filterIsInstance<ListView>().any { it.count >= 300 } }
+        // Providers start shortened. The exact ID search below reaches the last catalog page.
         models("desktop picks on first open") { views ->
-            val list = views.filterIsInstance<ListView>().single()
-            list.firstVisiblePosition == 0 && list.getChildAt(0)?.descendants()?.filterIsInstance<TextView>()
-                ?.any { it.text.toString() == "Best Dhivehi" } == true
+            views.filterIsInstance<ListView>().any { it.firstVisiblePosition == 0 } &&
+                views.filterIsInstance<TextView>().any { it.text.toString() == "Best Dhivehi" } &&
+                views.filterIsInstance<TextView>().any { it.text.contains("OpenRouter · Gemini Survey") }
         }
         Thread.sleep(250)
         captureWindow("$state-models")
         if (!reconnected) {
             filter("Picks", "picks")
             models("desktop pick") { views ->
-                views.filterIsInstance<ListView>().single().getChildAt(0)?.descendants()
-                    ?.filterIsInstance<TextView>()?.any { it.text.toString() == "Gemini Survey" } == true
+                views.filterIsInstance<TextView>().any { it.text.contains("OpenRouter · Gemini Survey") }
             }
             filter("Pinned", "desktop-pinned")
-            models("desktop pin") { views -> views.filterIsInstance<TextView>().any { it.text.contains("reef/report-xhigh") } }
+            models("desktop pin") { views -> views.filterIsInstance<TextView>().any { it.text.startsWith("Reef Report") } }
             filter("Dhivehi", "dhivehi")
             filter("Coast", "setup")
         }
         filter("OpenRouter", "$state-openrouter")
         val id = if (reconnected) "reef/report-xhigh" else "google/gemini-survey-299:free"
         models("Search models") { views ->
-            val search = views.filterIsInstance<EditText>().single { it.hint == "Search models" }
+            val search = views.filterIsInstance<EditText>().single { it.hint == "Search models and providers…" }
             search.setText(id)
             true
         }
-        models(id) { views -> views.filterIsInstance<TextView>().any { it !is EditText && it.text.contains(id) } }
+        val label = if (reconnected) "Reef Report" else "Gemini Survey"
+        models(id) { views ->
+            views.filterIsInstance<ListView>().single().descendants().filterIsInstance<TextView>()
+                .any { it.text.toString() == label }
+        }
         Thread.sleep(200)
         captureWindow("$state-search")
         if (!reconnected) {
-            models("pin") { views -> views.firstOrNull { it.contentDescription == "Pin Gemini Survey" }?.performClick() == true }
+            models("pin") { views ->
+                views.any { it.contentDescription == "Unpin Gemini Survey" } ||
+                    views.firstOrNull { it.contentDescription == "Pin Gemini Survey" }?.performClick() == true
+            }
             filter("Pinned", "pinned")
+        }
+        val level = if (reconnected) "Extra" else "High"
+        captureWindow("$state-thinking")
+        models("inline thinking level") { views ->
+            views.firstOrNull { it.contentDescription == "$label, thinking $level" }?.performClick() == true
         }
         models("exact model") { views ->
             val list = views.filterIsInstance<ListView>().single()
-            list.count == 1 && list.performItemClick(list.getChildAt(0), 0, list.getItemIdAtPosition(0))
+            val row = (0 until list.childCount).map { list.getChildAt(it) }.singleOrNull { child ->
+                child.descendants().filterIsInstance<TextView>().any { it.text.toString() == label }
+            } ?: return@models false
+            val index = list.getPositionForView(row)
+            list.performItemClick(row, index, list.getItemIdAtPosition(index))
         }
-        choose(if (reconnected) "Extra" else "High", "$state-thinking")
         waitFor(if (reconnected) "Reef Report Extra" else "Gemini Survey · High")
         capture("$state-selected")
         query(if (reconnected) "Verify the reef" else "Summarize the survey")
         if (reconnected) {
+            verifyComposer()
             scenario.recreate()
             waitFor("Reef Report Extra")
             waitUntil("restored draft") { it is EditText && it.text.toString() == "Verify the reef" }
@@ -328,9 +345,51 @@ class DesktopTest {
         capture("$state-back")
     }
 
+    private fun verifyComposer() {
+        tap("Chat options")
+        models("sub-agents") { views ->
+            val toggle = views.filterIsInstance<android.widget.CompoundButton>().firstOrNull { it.text == "Sub-agents" }
+                ?: return@models false
+            if (toggle.isChecked) toggle.performClick()
+            !toggle.isChecked
+        }
+        models("auto skills") { views -> views.filterIsInstance<TextView>().first { it.text == "Auto" }.performClick() }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        captureWindow("chat-options")
+        models("apply options") { views -> views.filterIsInstance<TextView>().first { it.text == "Apply" }.performClick() }
+        // Intercept only the external DocumentsUI activity. The picker contract,
+        // resolver, draft restoration and encrypted transfer are production code.
+        val resolver = context.contentResolver
+        val name = "edzet-survey-${System.nanoTime()}.html"
+        val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.content.ContentValues().apply {
+                put("_display_name", name)
+                put("mime_type", "text/html")
+                put("is_pending", 1)
+            }))
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val result = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+        val monitor = runner.addMonitor(android.content.IntentFilter(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            addDataType("*/*")
+        }, result, true)
+        try {
+            resolver.openOutputStream(uri)!!.use { it.write(("<p>Coral sample</p>" + " ".repeat(48000)).toByteArray()) }
+            tap("Attach files")
+            waitUntil("attachment") { it.contentDescription == "Remove $name" }
+            capture("chat-attachment")
+            tap("Remove $name")
+            tap("Attach files")
+            waitUntil("reattachment") { it.contentDescription == "Remove $name" }
+        } finally {
+            runner.removeMonitor(monitor)
+            resolver.delete(uri, null, null)
+        }
+    }
+
     private fun historyActions() {
-        fun more(title: String) = models("manage chat") { views ->
-            views.firstOrNull { it.contentDescription == "More · $title" }?.performClick() == true
+        fun action(label: String) = models(label) { views ->
+            views.firstOrNull { it.isEnabled && it.contentDescription == label }?.performClick() == true
         }
         tap("Chat history")
         models("chat search") { views ->
@@ -340,21 +399,25 @@ class DesktopTest {
         }
         Thread.sleep(350)
         captureWindow("history-search")
-        more("Verify the reef")
-        choose("Rename", "chat-options")
+        action("Rename Verify the reef")
         models("chat title") { views ->
             val input = views.filterIsInstance<EditText>().firstOrNull { it.hint == "Chat title" } ?: return@models false
             input.setText("Reef check")
             true
         }
-        choose("Save", "chat-rename")
-        more("Reef check")
-        choose("Archive", "chat-archive")
-        waitFor("Chat about this project")
+        captureWindow("chat-rename")
+        action("Save title")
+        models("clear search") { views ->
+            val search = views.filterIsInstance<EditText>().singleOrNull() ?: return@models false
+            search.text.clear()
+            true
+        }
+        action("Archive Reef check")
+        waitFor("Ask about this project")
         tap("Chat history")
-        choose("Archived", "chat-active")
-        choose("Reef check", "chat-archived")
-        choose("Restore", "chat-restore")
+        choose("Show archived", "chat-active")
+        action("Unarchive Reef check")
+        choose("Reef check", "chat-restored-list")
         waitFor("Reef report verified")
         capture("chat-restored")
     }
@@ -379,8 +442,27 @@ class DesktopTest {
         tap("More · Island journal")
         choose("Move to…", "file-menu")
         if (extended) {
+            fun journalFolder(): String {
+                var folder: String? = null
+                scenario.onActivity { activity ->
+                    val list = activity.views().filterIsInstance<ListView>().single()
+                    folder = (0 until list.count).mapNotNull { list.getItemAtPosition(it) as? ProjectRow.File }
+                        .single { it.doc.title == "Island journal" }.doc.folderId
+                }
+                return checkNotNull(folder)
+            }
+            val original = journalFolder()
+            models("Move starts disabled") { views ->
+                views.filterIsInstance<TextView>().any { it.text.toString() == "Move" && !it.isEnabled }
+            }
             choose("Survey notes", "move")
+            models("Move enabled after destination selection") { views ->
+                views.filterIsInstance<TextView>().any { it.text.toString() == "Move" && it.isEnabled }
+            }
+            check(journalFolder() == original)
+            choose("Move", "move-confirm")
             waitFor("Survey notes")
+            check(journalFolder() != original)
             capture("moved")
         } else choose("Cancel", "move")
         tap("More · Island journal")
@@ -406,9 +488,9 @@ class DesktopTest {
         tap("Send")
         waitFor("Stop")
         capture("working")
-        waitFor("Update document")
+        waitFor("edzet_update_document")
         capture("tool-edit")
-        waitFor("Read document")
+        waitFor("edzet_get_document")
         capture("tool-open")
         waitFor("Saved the survey")
         capture("streaming")
@@ -525,6 +607,19 @@ class DesktopTest {
 
     // Menus and dialogs live in a separate window from the activity.
     private fun choose(title: String, state: String) {
+        if (title in setOf("Slides", "Pages", "HTML", "Markdown")) {
+            // The bottom-anchored popup can move as the navigation insets settle.
+            models(title) { views ->
+                views.filterIsInstance<TextView>().any { it.isShown && it.isClickable && it.text.toString() == title }
+            }
+            captureWindow(state)
+            models(title) { views ->
+                views.filterIsInstance<TextView>().singleOrNull {
+                    it.isShown && it.isClickable && it.text.toString() == title
+                }?.performClick() == true
+            }
+            return
+        }
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         // Read screen coordinates only after the popup entrance animation.
         Thread.sleep(400)

@@ -1,0 +1,5 @@
+<resources>
+    <!-- Retain the shared IDs for callers while using the activity artwork. -->
+    <item type="drawable" name="ic_thinking">@drawable/activity_sparkles</item>
+    <item type="drawable" name="ic_tool">@drawable/activity_wrench</item>
+</resources>

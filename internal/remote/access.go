@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type access struct {
 	mu     sync.Mutex
 	life   context.Context
 	cancel context.CancelFunc
+	upload *chatUpload
 	runs   map[string]string // only turns started by this grant
 }
 
@@ -44,6 +46,10 @@ func (a *access) revoke() {
 	}
 	runs := a.runs
 	a.runs = nil
+	if a.upload != nil {
+		a.upload.timer.Stop()
+		a.upload = nil
+	}
 	a.catalog = nil
 	a.mu.Unlock()
 	if len(runs) != 0 {
@@ -80,6 +86,8 @@ func (m *Manager) ConfigureChat(chats *app.Chats, assistant assistant) {
 
 type command struct {
 	request
+	Options  string  `json:"options,omitempty"`
+	Upload   string  `json:"upload,omitempty"`
 	Version  int     `json:"version"`
 	Offset   int     `json:"offset"`
 	Thread   string  `json:"thread"`
@@ -113,6 +121,7 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 	if life == nil {
 		return denied
 	}
+	peer := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(life, cancel)
@@ -143,10 +152,14 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 			if title == "" {
 				title = "New chat"
 			}
-			items = append(items, map[string]string{"id": t.ID, "title": title, "harness": t.Harness, "model": t.Model, "effort": t.Effort})
+			items = append(items, map[string]string{"id": t.ID, "title": title, "harness": t.Harness, "model": t.Model, "effort": t.Effort, "count": strconv.Itoa(t.MessageCount), "at": cmp.Or(t.LastMessageAt, t.UpdatedAt, t.CreatedAt)})
 		}
 		answer["items"] = items
 		answer["cursor"] = page.NextCursor
+		if _, ok := a.ai.(composerService); ok {
+			answer["skills"] = a.skills()
+			answer["attachmentLimit"] = maxUpload
+		}
 		answer["providers"] = a.chatProviders(ctx, s.projectID)
 	case "newChat":
 		var settings chat.Thread
@@ -162,7 +175,7 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 			return bad
 		}
 		answer["thread"] = t.ID
-	case "messages", "send", "stop":
+	case "messages", "send", "stop", "chatUpload":
 		t, err := a.chats.GetThread(ctx, q.Thread)
 		if err != nil || t.ProjectID != s.projectID || t.Relation != chat.RelationChat || t.ArchivedAt != "" || !s.chatDocument(ctx, q.DocumentID) {
 			return denied
@@ -195,11 +208,16 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 			}
 		}
 		switch q.Op {
+		case "chatUpload":
+			if tracked {
+				return failure("busy")
+			}
+			return a.uploadPart(peer, q)
 		case "send":
 			if tracked {
 				return failure("busy")
 			}
-			return s.send(ctx, life, t, q)
+			return s.send(ctx, life, peer, t, q)
 		case "stop":
 			if !tracked || a.ai.CancelRun(id) != nil {
 				return bad
@@ -209,9 +227,12 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 			if err != nil {
 				return bad
 			}
+			if q.Cursor == "" && !tracked {
+				answer["options"] = a.threadOptions(t)
+			}
 			answer["harness"], answer["model"], answer["effort"] = t.Harness, t.Model, t.Effort
 			messagePage(answer, page, run, tracked, q.Cursor == "")
-			answer["activity"] = chatActivity(s.projectID, t, page, run, q.Cursor == "")
+			projectActivity(answer, s.projectID, t, page, run, q.Cursor == "")
 		}
 	default:
 		return s.sidebarAction(ctx, q)
@@ -222,12 +243,13 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 	return encode(answer)
 }
 
-func (s *Session) send(ctx, life context.Context, t chat.Thread, q command) []byte {
+func (s *Session) send(ctx, life, peer context.Context, t chat.Thread, q command) []byte {
 	a := s.access
 	if q.DocumentID != "" {
 		t.DocumentID = q.DocumentID
 	}
-	if strings.TrimSpace(q.Message) == "" || (q.DocumentID == "" && !s.chatDocument(ctx, t.DocumentID)) || !a.selectChatSettings(ctx, &t, q) {
+	agents, validOptions := a.options(q.Options, &t)
+	if !validOptions || (strings.TrimSpace(q.Message) == "" && q.Upload == "") || (q.DocumentID == "" && !s.chatDocument(ctx, t.DocumentID)) || !a.selectChatSettings(ctx, &t, q) {
 		return failure("denied")
 	}
 	if _, ok := s.active(ctx); !ok {
@@ -248,11 +270,31 @@ func (s *Session) send(ctx, life context.Context, t chat.Thread, q command) []by
 	a.runs[t.ID] = ""
 	a.mu.Unlock()
 
+	files, ok := a.takeFiles(ctx, peer, q)
+	if len(files) > 0 {
+		defer func() {
+			if files != nil {
+				a.ai.(composerService).DiscardRemoteFiles(files)
+			}
+		}()
+	}
+	if _, active := s.active(ctx); !ok || !active || ctx.Err() != nil || life.Err() != nil {
+		a.mu.Lock()
+		if a.life == life {
+			delete(a.runs, t.ID)
+		}
+		a.mu.Unlock()
+		return failure("invalid")
+	}
 	id, err := a.ai.StartChat(ctx, app.ChatRequest{
+		Attachments: files, SubagentsEnabled: agents,
 		Remote: true, ThreadID: t.ID, Scope: ai.Scope{ProjectID: s.projectID, DocumentID: t.DocumentID},
 		Message: q.Message, Harness: t.Harness, Model: t.Model, Effort: t.Effort,
 		SkillMode: t.SkillMode, SkillNames: t.SkillNames,
 	})
+	if id != "" && err == nil {
+		files = nil // runner releases the staged files after terminal delivery
+	}
 	_, active := s.active(ctx)
 	a.mu.Lock()
 	valid := active && life.Err() == nil && ctx.Err() == nil
@@ -308,17 +350,35 @@ func messagePage(answer map[string]any, page chat.MessagePage, run ai.Run, runni
 	// the 64 KiB stream this fits in the 1 MiB transport envelope.
 	const historyBytes = 100 << 10
 	remaining := historyBytes
+	files := map[int][]string{}
 	for _, m := range page.Items {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
-		if remaining < len(m.Text) && remaining < historyBytes {
+		var names []string
+		cost := 0
+		if m.Role == "user" {
+			for _, file := range m.Attachments {
+				if len(names) < ai.MaxChatAttachments && safeFileName(file.Name) {
+					names = append(names, file.Name)
+					cost += len(file.Name) + 4
+				}
+			}
+		}
+		if remaining < len(m.Text)+cost && remaining < historyBytes {
 			page.NextCursor = chat.EncodeCursor(strconv.Itoa(m.Seq + 1))
 			break
 		}
+		if len(names) > 0 {
+			files[len(items)] = names
+			remaining -= cost
+		}
 		text := phoneText(m.Text, remaining)
-		remaining -= len(text)
+		remaining = max(0, remaining-len(text))
 		items = append(items, map[string]string{"role": m.Role, "text": text, "status": m.Status})
+	}
+	if len(files) > 0 {
+		answer["filesByItem"] = files
 	}
 	answer["items"] = items
 	answer["cursor"] = page.NextCursor

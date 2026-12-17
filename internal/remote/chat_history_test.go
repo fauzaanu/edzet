@@ -73,7 +73,7 @@ func TestChatHistoryActions(t *testing.T) {
 	call("chatRename", id, "Archived", false)
 	call("chatArchive", id, "", false)
 	items := call("chatArchived", "", "", true).Items
-	if len(items) != 1 || len(items[0]) != 5 || items[0]["title"] != "ސިޓީ" || items[0]["id"] != id || items[0]["harness"] != "synthetic" {
+	if len(items) != 1 || len(items[0]) != 7 || items[0]["at"] == "" || items[0]["count"] == "" || items[0]["title"] != "ސިޓީ" || items[0]["id"] != id || items[0]["harness"] != "synthetic" {
 		t.Fatal("unexpected archived projection")
 	}
 	call("chatRestore", id, "", true)

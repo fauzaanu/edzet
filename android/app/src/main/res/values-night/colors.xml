@@ -6,12 +6,20 @@
     <color name="accent">#a3c7f6</color>
     <color name="solid">#a3c7f6</color>
     <color name="on_accent">#141518</color>
-    <color name="tint">#333945</color>
+    <color name="tint">#21a3c7f6</color>
     <color name="on_tint">#a3c7f6</color>
     <color name="container">#262930</color>
     <color name="elevated">#2b2e35</color>
-    <color name="line">#34373d</color>
+    <color name="line">#1ae8eeff</color>
     <color name="danger">#f28b82</color>
     <color name="success">#5bb974</color>
+    <color name="quiet">#939cab</color>
+    <color name="bezel">#24e8eeff</color>
+    <color name="field_line">#33e8eeff</color>
+    <color name="hover">#12e8eeff</color>
+    <color name="pressed">#1fe8eeff</color>
+    <color name="focus_ring">#cca3c7f6</color>
+    <color name="pill">#30343c</color>
+    <item name="dialog_dim" type="dimen" format="float">0.44</item>
     <bool name="light_chrome">false</bool>
 </resources>

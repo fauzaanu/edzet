@@ -9,18 +9,11 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.Layout
-import android.text.SpannableStringBuilder
-import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.style.StrikethroughSpan
-import android.text.style.StyleSpan
-import android.text.style.TypefaceSpan
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.FrameLayout
@@ -84,44 +77,18 @@ private class Preview(private val context: Context) {
     fun render(doc: Document, reply: JSONObject): View {
         val body = column()
         when (reply.optString("format")) {
-            "browser" -> {
-                val nodes = reply.getJSONArray("nodes")
-                body.addView(caption("Browser Trail"))
-                if (nodes.length() == 0) body.addView(caption("No pages yet"))
-                for (i in 0 until nodes.length()) {
-                    val node = nodes.getJSONObject(i)
-                    val parent = node.optInt("parent")
-                    val active = node.optBoolean("active")
-                    body.card(column().apply {
-                        setPadding(dp(12), dp(8), dp(12), dp(8))
-                        if (active) setBackgroundColor(palette.tint)
-                        val label = buildString {
-                            append("Page ${i + 1}")
-                            if (parent > 0) append("  ·  From page $parent")
-                            if (active) append("  ·  Active")
-                        }
-                        addView(textView(label, 12, if (active) palette.accent else palette.muted))
-                        addView(textView(node.getString("title"), 15, palette.ink))
-                    })
-                }
-            }
-            "document" -> body.card(document(reply.optJSONArray("blocks") ?: JSONArray()))
+            "browser" -> return browserTrail(context, reply.getJSONArray("nodes"))
+            "document" -> body.card(
+                EdzetMarkdownReader(context, reply.optInt("dialect") == 2)
+                    .document(reply.optJSONArray("blocks") ?: JSONArray())
+            )
             "slides" -> {
                 val slides = reply.optJSONArray("slides") ?: JSONArray()
-                for (i in 0 until slides.length()) {
-                    body.addView(caption("Slide ${i + 1} of ${slides.length()}"))
-                    body.card(Slide(context, slides.getJSONObject(i)))
+                if (slides.length() > 0) {
+                    return SlidePreview(context, slides, reply.optBoolean("truncated"))
                 }
             }
-            "sheets" -> {
-                val sheets = reply.optJSONArray("sheets") ?: JSONArray()
-                for (i in 0 until sheets.length()) {
-                    val sheet = sheets.getJSONObject(i)
-                    body.addView(caption(sheet.getString("name")))
-                    val rows = sheet.optJSONArray("rows") ?: JSONArray()
-                    body.card(grid(rows, addresses = true, rtl = sheet.optBoolean("rtl")))
-                }
-            }
+            "sheets" -> return workbookPreviewView(context, reply).apply { contentDescription = doc.title }
         }
         if (body.childCount == 0) body.addView(caption("No saved content"))
         if (reply.optBoolean("truncated")) body.addView(caption("Showing part of this file"))
@@ -136,124 +103,22 @@ private class Preview(private val context: Context) {
         setPadding(dp(4), dp(4), dp(4), dp(8))
     }
 
-    private fun document(blocks: JSONArray): View {
-        val page = column().apply { setPadding(dp(20), dp(18), dp(20), dp(22)) }
-        if (blocks.length() == 0) page.addView(caption("No saved text"))
-        for (i in 0 until blocks.length()) {
-            val block = blocks.getJSONObject(i)
-            val kind = block.getString("kind")
-            val view = when (kind) {
-                "table" -> grid(block.getJSONArray("rows"), addresses = false, rtl = false)
-                "rule" -> View(context).apply { setBackgroundColor(palette.line) }
-                else -> paragraph(block, kind)
-            }
-            page.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, if (kind == "rule") dp(1) else WRAP_CONTENT).apply {
-                topMargin = if (i == 0) 0 else dp(if (kind == "heading") 20 else 12)
-            })
-        }
-        return page
-    }
 
-    private fun paragraph(block: JSONObject, kind: String): View {
-        val text = SpannableStringBuilder()
-        val runs = block.optJSONArray("runs") ?: JSONArray()
-        for (i in 0 until runs.length()) {
-            val run = runs.getJSONObject(i)
-            val start = text.length
-            text.append(run.getString("text"))
-            fun span(value: Any) = text.setSpan(value, start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (run.style() != Typeface.NORMAL) span(StyleSpan(run.style()))
-            if (run.optBoolean("strike")) span(StrikethroughSpan())
-            if (run.optBoolean("code")) span(TypefaceSpan("monospace"))
-        }
-        val size = when (kind) {
-            "heading" -> when (block.optInt("level")) { 1 -> 26; 2 -> 22; else -> 19 }
-            "code" -> 14
-            else -> 17
-        }
-        return textView(text, size).apply {
-            setLineSpacing(dp(4).toFloat(), 1f)
-            setTextIsSelectable(true)
-            if (kind == "heading") {
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                isAccessibilityHeading = true
-            }
-            when (block.optString("align")) {
-                "center" -> textAlignment = View.TEXT_ALIGNMENT_CENTER
-                "end" -> textAlignment = View.TEXT_ALIGNMENT_TEXT_END
-            }
-            if (kind in listOf("quote", "code", "image")) {
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                setBackgroundColor(if (kind == "quote") palette.tint else palette.container)
-                if (kind == "quote") setTextColor(palette.onTint)
-            }
-        }
-    }
-
-    // Cells contain the desktop evaluator's display values only. A shared
-    // row height and fixed column widths keep wrapped cells aligned.
-    private fun grid(rows: JSONArray, addresses: Boolean, rtl: Boolean): View {
-        val table = column().apply {
-            setBackgroundColor(palette.line)
-            if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-        val first = if (addresses) -1 else 0
-        val cols = (0 until rows.length()).maxOfOrNull { rows.getJSONArray(it).length() } ?: 0
-        if (cols == 0) return caption("No saved cells").apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
-        for (r in first until rows.length()) {
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in first until cols) {
-                val index = r < 0 || c < 0
-                val cell = rows.optJSONArray(r)?.optJSONObject(c) ?: JSONObject()
-                val value = when {
-                    r < 0 && c < 0 -> ""
-                    r < 0 -> ('A' + c).toString()
-                    c < 0 -> (r + 1).toString()
-                    else -> cell.optString("text")
-                }
-                val header = index || r == 0
-                val fill = cell.color("fill", if (header) palette.container else palette.paper)
-                val ink = cell.color("color", if (Color.luminance(fill) < .35f) Color.WHITE else Color.rgb(25, 34, 53))
-                val view = textView(value, if (index) 12 else 14, ink).apply {
-                    setBackgroundColor(fill)
-                    setPadding(dp(8), dp(7), dp(8), dp(7))
-                    minHeight = dp(if (index) 32 else 40)
-                    textAlignment = View.TEXT_ALIGNMENT_GRAVITY
-                    gravity = Gravity.CENTER_VERTICAL or when {
-                        index || cell.optString("align") == "center" -> Gravity.CENTER_HORIZONTAL
-                        cell.optString("align") == "right" || value.toDoubleOrNull() != null -> Gravity.RIGHT
-                        cell.optString("align") == "left" -> Gravity.LEFT
-                        else -> Gravity.START
-                    }
-                    setTypeface(Typeface.DEFAULT, if (header) Typeface.BOLD else cell.style())
-                }
-                row.addView(view, LinearLayout.LayoutParams(dp(if (c < 0) 36 else 112), MATCH_PARENT).apply {
-                    if (c >= 0) weight = 1f
-                    marginEnd = 1
-                })
-            }
-            table.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = 1 })
-        }
-        return HorizontalScrollView(context).apply {
-            isFillViewport = true
-            if (rtl) layoutDirection = View.LAYOUT_DIRECTION_RTL
-            addView(table)
-        }
-    }
 }
 
 // The desktop resolves theme roles, slide masters and slot geometry. Paint at
 // the deck's coordinate scale so a phone never has to interpret slide Markdown.
-private class Slide(context: Context, slide: JSONObject) : View(context) {
-    private val units = slide.getInt("width").coerceIn(960, 1280)
+internal class Slide(slide: JSONObject) {
+    val units = slide.optInt("width", 1280).coerceIn(960, 1280)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val parts = slide.optJSONArray("elements") ?: JSONArray()
     private val layouts = (0 until parts.length()).map { index ->
         val part = parts.getJSONObject(index)
         val text = part.optString("text")
-        val font = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        if (text.isEmpty()) return@map null
+        val font = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             typeface = Typeface.create(Typeface.DEFAULT, part.style())
-            textSize = part.optInt("size").takeIf { it > 0 }?.coerceIn(8, 200)?.toFloat() ?: 32f
+            textSize = part.optInt("size").takeIf { it > 0 }?.coerceIn(8, 200)?.toFloat() ?: 22f
             color = part.color("color", Color.BLACK)
         }
         val align = when (part.optString("align")) {
@@ -261,55 +126,52 @@ private class Slide(context: Context, slide: JSONObject) : View(context) {
             "end" -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_NORMAL
         }
-        val boxWidth = part.optInt("w").coerceIn(1, 2560)
-        // On a narrow phone, a sparse title/content slide has room for
-        // larger type. Keep authored sizes on dense or graphical layouts.
-        if (parts.length() <= 2 && text.isNotEmpty() && text.length <= 140) {
-            val size = font.textSize
-            font.textSize = (size * 1.75f).coerceAtMost(76f).coerceAtLeast(size)
-            val lines = text.lines()
-            if (lines.any { font.measureText(it) > boxWidth } ||
-                lines.size * font.fontSpacing > part.optInt("h")) font.textSize = size
-        }
+        val boxWidth = (part.optInt("w") - .7f * font.textSize).roundToInt().coerceIn(1, 2560)
+        // The simplified payload flattens paragraph styles but keeps hard breaks.
+        val rtl = android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+        val leading = font.textSize * (if (rtl) 1.65f else 1.48f) - font.fontSpacing
         StaticLayout.Builder.obtain(text, 0, text.length, font, boxWidth)
-            .setAlignment(align).setIncludePad(false).build()
+            .setAlignment(align).setIncludePad(false).setLineSpacing(leading, 1f)
+            .setJustificationMode(if (part.optString("align") == "justify")
+                Layout.JUSTIFICATION_MODE_INTER_WORD else Layout.JUSTIFICATION_MODE_NONE)
+            .build()
     }
     private val backgroundPaint = Paint().apply {
         color = slide.color("background", Color.WHITE)
         if (slide.has("endColor")) {
-            shader = LinearGradient(0f, 0f, units.toFloat(), 720f,
+            // CSS 135deg projects the opposite corners onto a diagonal axis.
+            val offset = (units - 720) / 4f
+            shader = LinearGradient(offset, -offset, units - offset, 720f + offset,
                 color, slide.color("endColor", color), Shader.TileMode.CLAMP)
         }
     }
+    val description = layouts.filterNotNull().joinToString("\n") { it.text }.trim()
 
-    init {
-        contentDescription = layouts.joinToString("\n") { it.text }.trim()
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(width, width * 720 / units)
-    }
-
-    override fun onDraw(canvas: Canvas) {
+    fun draw(canvas: Canvas, width: Int) {
         val scale = width.toFloat() / units
+        canvas.save()
         canvas.scale(scale, scale)
         canvas.drawRect(0f, 0f, units.toFloat(), 720f, backgroundPaint)
         layouts.forEachIndexed { index, layout ->
             val part = parts.getJSONObject(index)
-            val w = part.optInt("w").coerceIn(1, 2560).toFloat()
-            val h = part.optInt("h").coerceIn(1, 1440).toFloat()
+            val w = part.optDouble("w", 0.0).toFloat().coerceIn(1f, 2560f)
+            val h = part.optDouble("h", 0.0).toFloat().coerceIn(1f, 1440f)
             canvas.save()
-            canvas.translate(part.optInt("x").toFloat(), part.optInt("y").toFloat())
+            canvas.translate(part.optDouble("x", 0.0).toFloat(), part.optDouble("y", 0.0).toFloat())
             canvas.clipRect(0f, 0f, w, h)
             paint.color = part.color("fill", Color.TRANSPARENT)
             when (part.optString("shape")) {
                 "ellipse" -> canvas.drawOval(0f, 0f, w, h, paint)
-                "roundRect" -> canvas.drawRoundRect(0f, 0f, w, h, 20f, 20f, paint)
+                "roundRect" -> canvas.drawRoundRect(0f, 0f, w, h, 18f, 18f, paint)
                 else -> canvas.drawRect(0f, 0f, w, h, paint)
             }
-            if (layout.text.isNotEmpty()) layout.draw(canvas)
+            if (layout != null) {
+                val size = layout.paint.textSize
+                canvas.translate(.35f * size, .2f * size + layout.spacingAdd / 2)
+                layout.draw(canvas)
+            }
             canvas.restore()
         }
+        canvas.restore()
     }
 }

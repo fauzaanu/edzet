@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Typeface
-import android.text.InputType
 import android.text.TextUtils
 import android.text.SpannableString
 import android.text.Spanned
@@ -12,57 +11,126 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.ListView
 import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.doOnPreDraw
 import androidx.core.widget.doAfterTextChanged
 import org.json.JSONObject
 
-// The weighted button gets the space left by Send, Stop or Stopping….
-internal class ChatModelButton(context: Context) :
-    StudioButton(context, ButtonKind.Quiet) {
-    private var provider = ""
+internal class ChatModelButton(context: Context) : StudioButton(context, ButtonKind.Quiet) {
+    private val ui = StudioUi(context)
+    private val chevron = context.getDrawable(R.drawable.composer_down)!!.mutate()
+    private val small = android.graphics.Paint(paint).apply {
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
+        typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+    }
+    private var choice: ChatChoice? = null
     private var model = ""
     private var effort = ""
+    private var quota = ""
+    private var compact = false
+    private var showQuota = false
 
     init {
-        maxLines = 2
-        val density = resources.displayMetrics.density
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
         textSize = 13f
-        gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-        minHeight = (48 * density).toInt()
-        setCompoundDrawablesWithIntrinsicBounds(null, null,
-            context.getDrawable(R.drawable.ic_down)!!.mutate().apply { setTint(Palette(context).muted) }, null)
-        val side = (6 * density).toInt()
-        setPaddingRelative(side, (4 * density).toInt(), side, (4 * density).toInt())
+        typeface = small.typeface
+        letterSpacing = .016f
+        gravity = android.view.Gravity.LEFT or android.view.Gravity.CENTER_VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        background = ui.composerShell(ui.p.container, ui.p.line)
+        foreground = ui.composerFeedback()
+        chevron.setTint(ui.p.quiet)
     }
 
-    fun selection(source: String, name: String, level: String) {
-        val suffix = if (level.isBlank()) "" else " · $level"
-        if (provider == source && model == name && effort == suffix) return
-        provider = source
+    fun selection(provider: ChatChoice?, name: String, level: String) {
+        if (choice == provider && model == name && effort == level) return
+        choice = provider
         model = name
-        effort = suffix
-        contentDescription = if (source.isBlank()) "Choose provider" else "$source · $name$effort"
-        requestLayout()
+        effort = level
+        quota = provider?.quotaLeft?.takeIf { it in 0..20 }?.let { "$it% left" }.orEmpty()
+        contentDescription = if (provider == null) "Choose provider" else
+            listOf(provider.label, name, level, quota).filter { it.isNotBlank() }.joinToString(" · ")
+        tooltipText = contentDescription
+        refreshLabel()
+    }
+
+    private fun refreshLabel() {
+        val color = if (isEnabled) ui.p.ink else ui.p.quiet
+        setTextColor(color)
+        val provider = choice
+        if (provider == null) {
+            text = "Choose provider"
+            return
+        }
+        val mark = ui.providerIcon(provider.id, source = provider.source, tint = color).drawable
+        // Replace just the provider prefix. TalkBack retains the full selection
+        // while Android handles bidi layout and end ellipsis for the model.
+        val prefix = provider.label + " · "
+        text = SpannableString(prefix + model).apply {
+            setSpan(ComposerMark(mark, ui.dp(14), gap), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private val gap get() = ui.dp(if (compact) 4 else 6)
+
+    override fun setEnabled(enabled: Boolean) {
+        if (enabled == isEnabled) return
+        super.setEnabled(enabled)
+        refreshLabel()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val available = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
-        val full = contentDescription?.toString() ?: "Choose provider"
-        fun fit(value: String, suffix: String = "") =
-            TextUtils.ellipsize(value, paint, available - paint.measureText(suffix),
-                TextUtils.TruncateAt.MIDDLE).toString() + suffix
-        val label = when {
-            provider.isBlank() || paint.measureText(full) <= available -> full
-            paint.measureText(model + effort) <= available -> fit(provider) + "\n" + model + effort
-            else -> fit(provider, effort) + "\n" + fit(model)
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        // Reserve the provider mark and enough model text to identify the
+        // selection. The full quota and effort stay in the accessible label.
+        val effortWidth = if (effort.isEmpty()) 0 else badgeWidth() + ui.dp(11)
+        val narrow = width < maxOf(ui.dp(146), ui.dp(108) + effortWidth)
+        if (narrow != compact) {
+            compact = narrow
+            refreshLabel()
         }
-        if (text.toString() != label) text = label
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        var end = ui.dp(if (compact) 7 else 9) + ui.dp(13) + gap
+        if (!compact) end += effortWidth
+        val quotaWidth = small.measureText(quota).toInt() + gap
+        showQuota = !compact && quota.isNotEmpty() && width - end - quotaWidth >= ui.dp(84)
+        if (showQuota) end += quotaWidth
+        setPadding(ui.dp(if (compact) 7 else 10), 0, end, 0)
+        super.onMeasure(MeasureSpec.makeMeasureSpec(minOf(width, ui.dp(266)), MeasureSpec.AT_MOST), heightMeasureSpec)
+    }
+
+    private fun badgeWidth() = kotlin.math.ceil(small.measureText(effort)).toInt() + ui.dp(12)
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val center = height / 2
+        var x = width - ui.dp(if (compact) 7 else 9) - ui.dp(13)
+        val y = (height - ui.dp(13)) / 2
+        chevron.setBounds(x, y, x + ui.dp(13), y + ui.dp(13))
+        chevron.draw(canvas)
+        if (compact) return
+        val baseline = center - (small.ascent() + small.descent()) / 2
+        if (showQuota) {
+            x -= gap + small.measureText(quota).toInt()
+            small.color = when {
+                (choice?.quotaLeft ?: 100) <= 5 -> ui.p.danger
+                ui.p.dark -> 0xfffdd663.toInt()
+                else -> 0xffb06000.toInt()
+            }
+            canvas.drawText(quota, x.toFloat(), baseline, small)
+        }
+        if (effort.isNotEmpty()) {
+            x -= gap + badgeWidth()
+            small.color = ui.p.ink
+            small.alpha = 15
+            val r = ui.dp(6).toFloat()
+            val h = ui.dp(17) / 2f
+            canvas.drawRoundRect(x.toFloat(), center - h, (x + badgeWidth()).toFloat(), center + h, r, r, small)
+            small.color = ui.p.muted
+            canvas.drawText(effort, x + r, baseline, small)
+        }
     }
 }
 
@@ -71,6 +139,7 @@ internal class ChatSnapshot(
     val projectId: String, val documentId: String?, val active: ChatThread,
     val drafts: Map<String, String>, val selections: Map<String, ChatSettings>,
     val labels: Map<Pair<String, String>, String>,
+    val extras: Map<String, ComposerDraft> = emptyMap(),
 )
 
 internal class ChatScreen(
@@ -104,15 +173,20 @@ internal class ChatScreen(
     private val provider get() = providers.find { it.id == settings.harness }
     private val drafts = mutableMapOf<String, String>()
     private var history = ChatHistory()
-    private val bar = toolbar("New chat", back)
-    private val body = column().apply { inset(16, 8, 16) }
-    private val scroll = ScrollView(ctx).apply { addView(body, FULL, WRAP) }
-    private val activity = column().apply { background = surface(p.container, 9) }
+    private var threadTitle = "New chat"
+    private val bar = HistoryHeader(ctx, project.name, { showHistory() }, { select(null) }, back)
+    private val body = column().apply { inset(0, 16, 24) }
+    private val scroll = TranscriptScroll(ctx, body)
+    private val activity = column()
+    private fun activityView(events: List<ChatActivity>) =
+        ActivityViews(ctx, history.expandedGroups).render(events)
     private val live = text("", TypeScale.BodyLarge).apply {
         visibility = View.GONE
-        setPadding(0, dp(6), 0, 0)
+        textSize = 14.5f
     }
     private val notice = text("", color = p.danger).apply {
+        textSize = 13f
+        setPadding(dp(2), dp(6), dp(2), dp(2))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val retry = button("Retry", R.drawable.ic_refresh, ButtonKind.Secondary) {
@@ -124,61 +198,107 @@ internal class ChatScreen(
             }
         } else loadMessages()
     }
-    private val composer = field("Message").apply {
-        background = null
-        minHeight = dp(52)
-        setPadding(dp(6), dp(5), dp(6), dp(5))
-        textSize = 15f
-        minLines = 2
-        maxLines = 4
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-    }
-    private val picker = ChatModelButton(ctx).apply {
-        setOnClickListener { if (isAttachedToWindow) showPicker() }
-    }
-    private val submit = button("Send", 0) {
-        if (running) {
-            stopping = true
-            controls()
-            if (!pending) stop()
-        } else send()
+    private val composer = composerField()
+    private val extras = mutableMapOf<String, ComposerDraft>()
+    private val draft get() = extras.getOrPut(thread) { ComposerDraft() }
+    private var skills = emptyList<String>()
+    private var supported = false
+    private var defaults: JSONObject? = null
+    private val tools = ComposerTools(ctx, ::attach, ::options, ::dictate, ::cancelVoice)
+    private val voice = Dictation(ctx, tools::voice, ::voiceResult)
+
+    private fun voiceResult(words: String?, problem: String?) {
+        if (!closed) {
+            if (words != null) {
+                val start = minOf(composer.selectionStart, composer.selectionEnd).coerceAtLeast(0)
+                val end = maxOf(composer.selectionStart, composer.selectionEnd).coerceAtLeast(start)
+                val space = if (start > 0 && !composer.text[start - 1].isWhitespace()) " " else ""
+                composer.text.replace(start, end, space + words)
+                composer.setSelection(start + space.length + words.length)
+            }
+            error(problem.orEmpty())
+        }
     }
 
-    fun snapshot() = ChatSnapshot(project.id, file?.id, ChatThread(thread, bar.title.toString(), settings),
-        drafts + (thread to composer.text.toString()), selections.toMap(), modelLabels.toMap())
+    fun cancelVoice() {
+        if (voice.active) {
+            voice.cancel()
+            controls()
+        }
+    }
+
+    private fun dictate() {
+        if (voice.active) return voice.stop()
+        val owner = draft
+        (ctx as? MainActivity)?.microphoneAccess { allowed ->
+            if (closed || draft !== owner || !composer.isAttachedToWindow) return@microphoneAccess
+            if (allowed) voice.start() else error("Allow microphone access to dictate.")
+            controls()
+        }
+    }
+
+    private fun attach() {
+        draft.problem = ""
+        (ctx as? MainActivity)?.pickFiles(draft)
+        tools.display(draft)
+        controls()
+    }
+
+    private fun options() {
+        val panel = optionsPanel(skills, draft.options ?: defaults) {
+            draft.options = it
+            dialog?.dismiss()
+        }
+        show(AlertDialog.Builder(ctx).setView(panel).create())
+        dialog?.window?.apply {
+            setBackgroundDrawable(surface(p.elevated, 14))
+            setLayout(minOf(dp(396), composer.rootView.width - dp(32)), WRAP)
+            setDimAmount(if (p.dark) .44f else .22f)
+        }
+    }
+
+    private fun bindDraft() {
+        draft.changed = {
+            tools.display(draft)
+            controls()
+        }
+        draft.changed?.invoke()
+    }
+
+    private val picker = ChatModelButton(ctx).apply {
+        setOnClickListener { if (isAttachedToWindow && isEnabled) showPicker() }
+    }
+    private val submit = ComposerAction(ctx).apply {
+        setOnClickListener {
+            if (!isAttachedToWindow || !isEnabled) return@setOnClickListener
+            if (running) {
+                stopping = true
+                controls()
+                if (!pending) stop()
+            } else send()
+        }
+    }
+
+    fun snapshot() = ChatSnapshot(project.id, file?.id, ChatThread(thread, threadTitle, settings),
+        drafts + (thread to composer.text.toString()), selections.toMap(), modelLabels.toMap(), extras.toMap())
 
     fun view(resume: ChatSnapshot? = null): View = column().apply {
         setBackgroundColor(p.canvas)
-        bar.subtitle = file?.title ?: project.name
-        bar.action(R.drawable.ic_history, "Chat history") { showHistory() }
-        bar.action(R.drawable.ic_new_chat, "New chat") { select(null) }
-        addView(bar, FULL, WRAP)
+        addView(bar.view, FULL, WRAP)
         fill(scroll)
-        addView(column().apply {
-            inset(10, 4, 8)
-            addView(row().apply { fill(notice); addView(retry) }, FULL, WRAP)
-            addView(card(column().apply {
-                inset(6, 3, 3)
-                addView(composer, FULL, WRAP)
-                addView(row().apply { fill(picker); addView(submit) }, FULL, WRAP)
-            }).apply {
-                elevation = dp(2).toFloat()
-                composer.setOnFocusChangeListener { _, focused ->
-                    background = surface(p.elevated, 12, if (focused) p.accent else p.line)
-                }
-            }, FULL, WRAP)
-        }, FULL, WRAP)
+        addView(composerPanel(composer, notice, retry, picker, submit, tools), FULL, WRAP)
         if (resume != null && resume.projectId == project.id && resume.documentId == file?.id) {
             thread = resume.active.id
-            bar.title = resume.active.label
+            threadTitle = resume.active.label
             settings = resume.active.settings
             selections.putAll(resume.selections)
             modelLabels.putAll(resume.labels)
             drafts.putAll(resume.drafts)
+            extras.putAll(resume.extras)
             composer.setText(drafts.remove(thread).orEmpty())
             composer.setSelection(composer.length())
         }
+        bindDraft()
         composer.doAfterTextChanged { controls() }
         error()
         refreshChoices()
@@ -186,6 +306,8 @@ internal class ChatScreen(
 
     fun close() {
         closed = true
+        voice.cancel()
+        draft.changed = null
         main.removeCallbacksAndMessages(null)
         dialog?.dismiss()
         drafts.clear()
@@ -193,25 +315,19 @@ internal class ChatScreen(
     }
 
     private fun controls() {
-        bar.menu.setGroupEnabled(0, !pending)
-        picker.selection(provider?.label.orEmpty(), modelLabel, effortLabel(settings.effort))
-        picker.isEnabled = ready && !pending && !running
-        val action = when {
-            sending -> "Sending…"
-            stopping -> "Stopping…"
-            running -> "Stop"
-            else -> "Send"
-        }
-        if (submit.text != action || submit.compoundDrawables[0] == null) {
-            submit.text = action
-            val symbol = ctx.getDrawable(if (running) R.drawable.ic_stop else R.drawable.ic_send)!!.mutate()
-            symbol.setBounds(0, 0, dp(16), dp(16))
-            symbol.setTint(submit.currentTextColor)
-            submit.compoundDrawablePadding = dp(4)
-            submit.setCompoundDrawables(symbol, null, null, null)
-        }
-        submit.isEnabled = if (running) !stopping else
-            ready && !pending && !resolving && composer.text.isNotBlank() && provider?.available == true
+        val editable = !pending && !sending && !voice.active && !draft.reading
+        tools.clip.visibility = if (supported) View.VISIBLE else View.GONE
+        tools.settings.visibility = tools.clip.visibility
+        tools.clip.isEnabled = editable && !running && draft.files.size < 8
+        tools.mic.alpha = if (running) .6f else 1f
+        tools.settings.isEnabled = editable && ready && !running
+        tools.lockFiles(sending)
+        tools.mic.isEnabled = !running && !sending && !draft.reading && ready
+        bar.actions(editable, thread.isNotEmpty())
+        picker.selection(provider, modelLabel, effortLabel(settings.effort))
+        picker.isEnabled = ready && editable && !running
+        submit.update(running, sending, stopping,
+            ready && editable && !resolving && (composer.text.isNotBlank() || draft.files.isNotEmpty()) && provider?.available == true)
         notice.visibility = if (notice.text.isEmpty()) View.GONE else View.VISIBLE
         retry.isEnabled = !pending
     }
@@ -246,7 +362,8 @@ internal class ChatScreen(
         pending = true
         controls()
         val contextFile = when (op) {
-            "chatRename", "chatArchive", "chatRestore" -> null
+            "threads" -> if (owner == null) file else null
+            "chatArchived", "chatRename", "chatArchive", "chatRestore" -> null
             else -> file
         }
         remote.send(op, project, contextFile, fields = fields) { reply ->
@@ -264,7 +381,7 @@ internal class ChatScreen(
                 if (!ready && op == "messages") body.removeAllViews()
                 stopping = false
                 sending = false
-                val message = when (reply.optString("error")) {
+                val message = if (op == "chatUpload" || (op == "send" && draft.files.isNotEmpty())) "Couldn’t send files. Check the file types and try again." else when (reply.optString("error")) {
                     "busy" -> "A reply is already in progress."
                     "denied" -> if (op == "threads") "Update Edzet on your desktop to use Chat."
                         else "This chat or model is unavailable on desktop."
@@ -305,6 +422,8 @@ internal class ChatScreen(
     }
 
     private fun updateProviders(reply: JSONObject) {
+        supported = reply.optInt("attachmentLimit") == MAX_FILES_BYTES
+        skills = reply.optJSONArray("skills")?.let { values -> List(values.length()) { values.getString(it) } }.orEmpty()
         val options = reply.getJSONArray("providers")
         providers = List(options.length()) {
             val item = options.getJSONObject(it)
@@ -406,6 +525,7 @@ internal class ChatScreen(
         request("threads", mapOf("cursor" to "")) { reply ->
             updateProviders(reply)
             val models = ChatPicker(ctx, providers, settings, field("Search models"), ::chooseModel)
+            models.trigger = picker
             show(models.sheet)
             var delay = 2500L
             fun active() = !closed && dialog === models.sheet && models.sheet.isShowing
@@ -413,18 +533,25 @@ internal class ChatScreen(
                 if (!active()) return
                 val next = models.catalog.request(models.preferred)
                 if (next == null) {
-                    main.postDelayed({
-                        if (!active()) return@postDelayed
-                        remote.send("threads", project, file, fields = mapOf("cursor" to "")) { update ->
+                    fun refresh(manual: Boolean) {
+                        if (!active() || models.onRefresh == null) return
+                        models.onRefresh = null
+                        if (manual) models.beginRefresh()
+                        remote.send("threads", project, null, fields = mapOf("cursor" to "")) { update ->
                             if (!active()) return@send
-                            if (update.optBoolean("ok")) {
-                                updateProviders(update)
-                                models.refresh(providers, settings)
-                                if (provider?.available == true) error() else controls()
-                            }
+                            val ok = update.optBoolean("ok")
+                            if (ok) updateProviders(update)
+                            models.refresh(providers, settings, force = manual, failed = !ok)
+                            if (ok && provider?.available == true) error() else controls()
                             load()
                         }
-                    }, delay)
+                    }
+                    val retry = Runnable { refresh(false) }
+                    models.onRefresh = {
+                        main.removeCallbacks(retry)
+                        refresh(true)
+                    }
+                    main.postDelayed(retry, delay)
                     delay = (delay * 2).coerceAtMost(30000L)
                     return
                 }
@@ -448,155 +575,65 @@ internal class ChatScreen(
         }
     }
 
-    private fun chooseModel(option: ChatOption) {
-        val model = option.model
-        fun choose(level: String) {
-            settings = option.choice(level)
-            selections[thread] = settings
-            modelLabels[settings.harness to settings.model] = option.displayLabel(level)
-            prefs.edit().putString("effort:${option.key}", level)
-                .putString("model:${settings.harness}", settings.model).apply()
-            dialog?.dismiss()
-            error()
-        }
-        if (model.efforts.isEmpty()) return choose("")
-        val saved = prefs.getString("effort:${option.key}", null)
-        val preferred = option.preferred(settings, saved)
-        show(AlertDialog.Builder(ctx).setTitle("Thinking level")
-            .setSingleChoiceItems(model.efforts.map(::effortLabel).toTypedArray(),
-                model.efforts.indexOf(preferred)) { _, i -> choose(model.efforts[i]) }
-            .setNegativeButton("Cancel", null).create())
+    private fun chooseModel(option: ChatOption, level: String) {
+        settings = option.choice(level)
+        selections[thread] = settings
+        modelLabels[settings.harness to settings.model] = option.displayLabel(level)
+        prefs.edit().putString("effort:${option.key}", level)
+            .putString("model:${settings.harness}", settings.model).apply()
+        error()
     }
 
-    private fun showHistory(archived: Boolean = false) {
-        val choices = linkedMapOf<String, ChatThread>()
-        val search = field("Search loaded chats").apply { setSingleLine() }
-        val list = ListView(ctx).apply { divider = null }
-        val empty = text("Loading chats…", color = p.muted)
-        var cursor = ""
-        lateinit var more: StudioButton
-        fun filter() {
-            val visible = choices.values.filter { it.label.contains(search.text.trim(), ignoreCase = true) }
-            list.adapter = object : ArrayAdapter<ChatThread>(ctx, android.R.layout.simple_list_item_1, visible) {
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                    val choice = visible[position]
-                    return row().apply {
-                        minimumHeight = dp(52)
-                        fill(text(choice.label, TypeScale.BodyLarge, lines = 2))
-                        if (!archived) addView(icon(R.drawable.tree_ellipsis, p.ink, 48, pad = 14).apply {
-                            contentDescription = "More · ${choice.label}"
-                            foreground = feedback()
-                            setOnClickListener {
-                                if (!pending && isAttachedToWindow) manage(choice)
-                            }
-                            isFocusable = false
-                        })
-                    }
+    private fun showHistory() {
+        if (closed || pending) return
+        lateinit var sheet: AlertDialog
+        val panel = HistoryPanel(ctx, thread, running,
+            model = { choice ->
+                val key = choice.settings
+                modelLabels[key.harness to key.model] ?: key.model.ifBlank {
+                    providers.find { it.id == key.harness }?.label ?: key.harness
                 }
-            }
-            empty.text = when {
-                choices.isNotEmpty() -> "No matching chats"
-                archived -> "No archived chats"
-                else -> "No chats yet"
-            }
-            empty.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
-            list.setOnItemClickListener { _, _, index, _ ->
-                if (!pending) {
-                    dialog?.dismiss()
-                    if (archived) restore(visible[index]) else select(visible[index])
+            },
+            close = { sheet.dismiss() },
+            open = { choice ->
+                sheet.dismiss()
+                select(choice)
+            },
+            fetch = { op, cursor, accept ->
+                if (sheet.isShowing) request(op, mapOf("cursor" to cursor), sheet) { reply ->
+                    if (op == "threads") updateProviders(reply)
+                    accept(reply)
                 }
-            }
-        }
-        val sheet = AlertDialog.Builder(ctx).setTitle(if (archived) "Archived chats" else "Chat history")
-            .setNeutralButton(if (archived) "Active" else "Archived") { _, _ -> showHistory(!archived) }
-            .setNegativeButton("Close", null).create()
-        fun load() {
-            more.isEnabled = false
-            sheet.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
-            request(if (archived) "chatArchived" else "threads", mapOf("cursor" to cursor), sheet) { reply ->
-                sheet.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                if (!archived) updateProviders(reply)
-                val items = reply.getJSONArray("items")
-                for (i in 0 until items.length()) {
-                    val item = items.getJSONObject(i)
-                    val id = item.getString("id")
-                    choices[id] = ChatThread(id, item.optString("title").ifBlank { "New chat" },
-                        ChatSettings(item.optString("harness"), item.optString("model"), item.optString("effort")))
-                }
-                cursor = reply.optString("cursor")
-                more.isEnabled = true
-                more.visibility = if (cursor.isBlank()) View.GONE else View.VISIBLE
-                val first = list.firstVisiblePosition
-                filter()
-                list.setSelection(first)
-            }
-        }
-        more = button("Load more", 0, ButtonKind.Secondary) { load() }
-        search.doAfterTextChanged { filter() }
-        sheet.setView(column().apply {
-            inset(20)
-            addView(search, FULL, WRAP)
-            addView(empty, FULL, WRAP)
-            addView(list, android.widget.LinearLayout.LayoutParams(FULL, dp(260), 1f))
-            addView(more, FULL, WRAP)
-        })
-        show(sheet)
-        load()
-    }
-
-    private fun manage(choice: ChatThread) {
-        show(AlertDialog.Builder(ctx).setTitle(choice.label)
-            .setItems(arrayOf("Rename", "Archive")) { _, index ->
-                if (index == 0) rename(choice) else {
-                    request("chatArchive", mapOf("thread" to choice.id)) {
-                        changed()
-                        if (thread == choice.id) select(null) else showHistory()
-                    }
-                }
-            }.create())
-    }
-
-    private fun rename(choice: ChatThread) {
-        val title = field("Chat title").apply {
-            setSingleLine()
-            setText(choice.label)
-            selectAll()
-        }
-        val sheet = AlertDialog.Builder(ctx).setTitle("Rename chat")
-            .setView(fieldPanel(title))
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
-                val name = title.text.toString().trim()
-                request("chatRename", mapOf("thread" to choice.id, "message" to name)) {
-                    if (thread == choice.id) bar.title = name
+            },
+            change = { op, choice, name, accept ->
+                val fields = mutableMapOf("thread" to choice.id)
+                if (name != null) fields["message"] = name
+                // A successful write still applies if Back dismissed the dialog.
+                request(op, fields) {
+                    if (name != null && thread == choice.id) threadTitle = name
                     changed()
-                    showHistory()
+                    if (op == "chatArchive" && thread == choice.id) {
+                        sheet.dismiss()
+                        select(null)
+                    } else if (sheet.isShowing) accept()
+                    else if (running) schedule()
                 }
-            }.create()
+            })
+        sheet = AlertDialog.Builder(ctx).setView(panel.view).create()
         show(sheet)
-        title.doAfterTextChanged {
-            val name = it.toString().trim()
-            sheet.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = validChatTitle(name)
-        }
-    }
-
-    private fun restore(choice: ChatThread) {
-        show(AlertDialog.Builder(ctx).setTitle("Restore chat?").setMessage(choice.label)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Restore") { _, _ ->
-                request("chatRestore", mapOf("thread" to choice.id)) {
-                    changed()
-                    select(choice)
-                }
-            }.create())
+        panel.fit(sheet)
+        panel.load()
     }
 
     private fun select(choice: ChatThread?) {
         if (closed || pending) return
         main.removeCallbacks(poll)
         drafts[thread] = composer.text.toString()
+        draft.changed = null
+        defaults = null
         thread = choice?.id.orEmpty()
-        bar.title = choice?.label ?: "New chat"
+        bindDraft()
+        threadTitle = choice?.label ?: "New chat"
         history = ChatHistory()
         resolvedDefault = null
         activity.removeAllViews()
@@ -615,33 +652,64 @@ internal class ChatScreen(
     }
 
     private fun send() {
-        if (closed || pending || resolving || !ready || provider?.available != true) return
-        val selection = settings.fields()
+        if (closed || pending || resolving || !ready || running || sending || voice.active || draft.reading || (composer.text.isBlank() && draft.files.isEmpty()) || provider?.available != true) return
+        val selection = settings.fields().toMutableMap()
+        val files = draft.files.toList()
+        if (!supported && (files.isNotEmpty() || draft.options != null)) return error("Update Edzet on desktop to send this draft.")
+        draft.options?.let { selection["options"] = it.toString() }
         val message = composer.text.toString().trim()
         val wire = JSONObject().put("op", "send").put("projectId", project.id)
             .put("thread", thread.ifEmpty { "0".repeat(64) }).put("message", message)
         for ((key, value) in selection) wire.put(key, value)
+        if (files.isNotEmpty()) wire.put("upload", "0".repeat(36))
         if (file != null) wire.put("documentId", file.id)
         if (wire.toString().encodeToByteArray().size > 64 * 1024) {
             error("Message too long. Shorten it and send again.")
             return
         }
+        draft.problem = ""
+        tools.display(draft)
         sending = true
-        fun deliver() {
+        fun submitTurn() {
             request("send", selection + mapOf("thread" to thread, "message" to message)) {
                 if (composer.text.toString().trim() == message) composer.text.clear()
                 sending = false
+                draft.files.removeAll(files.toSet())
+                defaults = draft.options ?: defaults
+                draft.options = null
+                tools.display(draft)
                 selections.remove(thread)
                 running = true
                 changed()
                 loadMessages()
             }
         }
+        fun deliver() {
+            if (files.isEmpty()) return submitTurn()
+            request("chatUpload", mapOf("thread" to thread, "value" to files.manifest())) { reply ->
+                val token = reply.getString("upload")
+                selection["upload"] = token
+                fun part(index: Int, start: Int, offset: Int) {
+                    if (index == files.size) return submitTurn()
+                    val data = files[index].bytes
+                    val size = minOf(21 * 1024, data.size - start)
+                    val encoded = android.util.Base64.encodeToString(data, start, size, android.util.Base64.NO_WRAP)
+                    request("chatUpload", mapOf("thread" to thread, "upload" to token,
+                        "offset" to offset.toString(), "value" to encoded)) {
+                        val end = start + size == data.size
+                        part(if (end) index + 1 else index, if (end) 0 else start + size, offset + size)
+                    }
+                }
+                part(0, 0, 0)
+            }
+        }
         if (thread.isNotEmpty()) deliver() else {
-            request("newChat", selection) { reply ->
+            request("newChat", settings.fields()) { reply ->
+                val original = extras.remove("")
                 thread = reply.getString("thread")
+                if (original != null) extras[thread] = original
                 selections.remove("")
-                bar.title = message.lineSequence().first().take(64)
+                threadTitle = message.lineSequence().first().take(64)
                 changed()
                 deliver()
             }
@@ -665,19 +733,21 @@ internal class ChatScreen(
         val cursor = if (earlier) history.cursor else ""
         request("messages", mapOf("thread" to thread, "cursor" to cursor)) { reply ->
             val items = reply.getJSONArray("items")
-            val page = List(items.length()) {
-                val item = items.getJSONObject(it)
-                ChatMessage(item.getString("role"), item.optString("text"), item.optString("status"))
+            val now = android.os.SystemClock.elapsedRealtime()
+            val latest = history.timed(parseActivity(reply.optJSONArray("activity")), now)
+            val previousActivity = reply.optJSONObject("activityByItem")
+            val page = List(items.length()) { index ->
+                val item = items.getJSONObject(index)
+                ChatMessage(item.getString("role"), item.optString("text"), item.optString("status"),
+                    harness = item.optString("harness"), model = item.optString("model"),
+                    createdAt = item.optString("createdAt"),
+                    files = reply.optJSONObject("filesByItem")?.optJSONArray(index.toString())?.let { names ->
+                        List(minOf(8, names.length())) { names.getString(it) }
+                    }.orEmpty(),
+                    activity = history.timed(parseActivity(previousActivity?.optJSONArray(index.toString())), now))
             }.filter { it.role in listOf("assistant", "user", "tool") }
-            val events = reply.optJSONArray("activity")
-            val latest = buildList {
-                if (events != null) for (i in 0 until events.length()) {
-                    val event = events.optJSONObject(i) ?: continue
-                    add(ChatActivity(event.optString("id"), event.optString("title"),
-                        event.optString("status"), event.optString("summary")))
-                }
-            }
             if (!earlier) {
+                reply.optJSONObject("options")?.let { defaults = it }
                 val harness = reply.optString("harness", settings.harness)
                 val previous = settings.takeIf { it.harness == harness }
                 settings = selections[thread] ?: ChatSettings(harness,
@@ -691,49 +761,24 @@ internal class ChatScreen(
             running = reply.optBoolean("running") || (earlier && wasRunning)
             ready = true
             val redraw = history.update(page, reply.optString("cursor"), earlier)
-            val follow = !earlier && !scroll.canScrollVertically(1)
+            val follow = !earlier && scroll.nearBottom()
             val oldHeight = body.height
             val oldY = scroll.scrollY
-            if (history.updateActivity(latest, earlier)) {
-                activity.removeAllViews()
-                for (event in history.activity) {
-                    val failed = event.status in listOf("failed", "error")
-                    val symbol = when {
-                        failed -> R.drawable.ic_error
-                        event.status in listOf("success", "completed", "done") -> R.drawable.ic_check
-                        else -> R.drawable.ic_tool
-                    }
-                    activity.addView(row().apply {
-                        inset(8, 6, 6)
-                        addView(icon(symbol, if (failed) p.danger else p.muted, 16))
-                        fill(column().apply {
-                            inset(8)
-                            label(event.heading, TypeScale.LabelLarge, if (failed) p.danger else p.ink)
-                            if (event.summary.isNotBlank()) label(event.summary, TypeScale.BodySmall, p.muted)
-                        })
-                    }, FULL, WRAP)
+            val stream = reply.optString("stream")
+            if (!earlier) {
+                val waiting = running && stream.isBlank() && latest.isEmpty()
+                val events = if (waiting) listOf(ChatActivity("", "", "running", "", thought = true)) else latest
+                if (history.updateActivity(events, false)) {
+                    activity.removeAllViews()
+                    if (events.isNotEmpty()) activity.addView(activityView(events), FULL, WRAP)
                 }
+                if (live.tag != stream) {
+                    live.tag = stream
+                    live.text = formatted(stream)
+                }
+                live.visibility = if (running && stream.isNotBlank()) View.VISIBLE else View.GONE
             }
             if (redraw || wasRunning != running) render()
-            // As on desktop, Thinking is a waiting state. No private
-            // reasoning or tool arguments are needed on the phone.
-            val stream = reply.optString("stream")
-            val waiting = stream.isBlank()
-            val thinking = waiting && history.activity.none { it.status == "running" }
-            val display = stream.ifBlank { if (thinking) "Thinking…" else "Working…" }
-            if (!earlier && live.tag != (waiting to display)) {
-                live.tag = waiting to display
-                live.text = formatted(display)
-                live.textSize = if (waiting) 13f else 15f
-                live.setTextColor(if (waiting) p.muted else p.ink)
-                val icon = if (thinking) ctx.getDrawable(R.drawable.ic_thinking)!!.mutate().apply {
-                    setTint(p.accent)
-                    setBounds(0, 0, dp(16), dp(16))
-                } else null
-                live.compoundDrawablePadding = dp(6)
-                live.setCompoundDrawables(icon, null, null, null)
-            }
-            live.visibility = if (running) View.VISIBLE else View.GONE
             if (earlier || follow) scroll.doOnPreDraw {
                 if (closed || target !== history) return@doOnPreDraw
                 if (earlier) scroll.scrollTo(0, oldY + body.height - oldHeight)
@@ -748,62 +793,55 @@ internal class ChatScreen(
         }
     }
 
-    private fun formatted(source: String): CharSequence {
-        val reply = chatMarkdown(source)
-        return SpannableString(reply.text).apply {
-            for (range in reply.ranges) {
-                val span = when (range.style) {
-                    ChatStyle.CODE -> TypefaceSpan("monospace")
-                    ChatStyle.BOLD -> StyleSpan(Typeface.BOLD)
-                    ChatStyle.HEADING -> RelativeSizeSpan(1.2f)
-                }
-                setSpan(span, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-    }
+    private fun formatted(source: String): CharSequence = transcriptMarkdown(source)
 
     private fun render() {
         body.removeAllViews()
-        if (history.cursor.isNotEmpty()) body.addView(button("Load earlier", 0,
-            ButtonKind.Secondary) { if (!pending) loadMessages(true) }, FULL, WRAP)
-        if (history.messages.isEmpty() && !running) {
-            body.space(20)
-            body.label(if (file == null) "Chat about this project" else "Chat about this file",
-                TypeScale.TitleLarge)
-            body.space(8)
-            body.label("Start a conversation or open Chat history to continue one.", color = p.muted)
+        val empty = history.messages.isEmpty() && !running && history.cursor.isEmpty()
+        body.gravity = if (empty) android.view.Gravity.CENTER else android.view.Gravity.TOP
+        if (history.cursor.isNotEmpty()) body.addView(transcriptEarlier { if (!pending) loadMessages(true) })
+        if (empty) {
+            body.addView(transcriptEmpty(), FULL, WRAP)
             if (thread.isEmpty() && providers.none { it.available }) error("No providers available on desktop.")
         }
+        // Polling can replace the activity independently of the message list.
+        activity.setOnHierarchyChangeListener(TranscriptActivitySpacing(activity, dp(8)))
+        live.transcriptTypography()
         val settledActivity = !running && history.messages.lastOrNull()?.role == "assistant"
         for ((index, item) in history.messages.withIndex()) {
+            if (body.childCount > 0) body.space(20)
             if (item.role == "user") {
-                val bubble = text(item.text, TypeScale.BodyLarge).apply {
-                    maxWidth = (ctx.resources.displayMetrics.widthPixels * .8f).toInt()
-                    background = surface(p.tint, 14, p.line).apply {
-                        cornerRadii = FloatArray(8) { dp(if (it in 4..5) 4 else 14).toFloat() }
-                    }
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                    setTextIsSelectable(true)
-                }
-                body.addView(bubble, android.widget.LinearLayout.LayoutParams(WRAP, WRAP).apply {
-                    gravity = android.view.Gravity.END
-                })
-            } else {
-                body.label(listOf(item.speaker, item.outcome).filter { it.isNotEmpty() }.joinToString(" · "),
-                    TypeScale.LabelLarge, if (item.status in listOf("failed", "cancelled")) p.danger else p.muted)
-                if (settledActivity && index == history.messages.lastIndex) body.addView(activity, FULL, WRAP)
-                if (item.text.isNotEmpty()) {
-                    body.space(4)
-                    body.label("", TypeScale.BodyLarge).apply {
-                        text = if (item.role == "assistant") formatted(item.text) else item.text
-                        setTextIsSelectable(true)
-                    }
-                }
+                body.addView(if (item.files.isEmpty()) transcriptBubble(item.text) else transcriptFiles(item))
+                continue
             }
-            body.space(12)
+            if (item.role == "assistant") {
+                val source = providers.find { it.id == item.harness }
+                val label = modelLabels[item.harness to item.model] ?: item.model
+                body.addView(transcriptIdentity(item.harness, label, source, item.createdAt))
+            } else body.label(item.speaker, TypeScale.LabelLarge)
+            if (settledActivity && index == history.messages.lastIndex) {
+                body.addView(activity, FULL, WRAP)
+            } else if (item.activity.isNotEmpty()) {
+                body.space(8)
+                body.addView(activityView(item.activity), FULL, WRAP)
+            }
+            if (item.text.isNotEmpty()) {
+                body.space(8)
+                if (item.role == "assistant") body.addView(transcriptReply(item.text), FULL, WRAP)
+                else body.label(item.text).setTextIsSelectable(true)
+            }
+            if (item.outcome.isNotEmpty()) {
+                body.space(8)
+                body.label(item.outcome, TypeScale.BodySmall,
+                    if (item.status == "failed") p.danger else p.muted)
+            }
         }
-        if (running) body.label(modelLabel, TypeScale.LabelLarge, p.muted, 1)
+        if (running) {
+            if (body.childCount > 0) body.space(20)
+            body.addView(transcriptIdentity(settings.harness, modelLabel.takeIf { settings.model.isNotEmpty() }
+                .orEmpty(), provider))
+        }
         if (!settledActivity) body.addView(activity, FULL, WRAP)
-        body.addView(live, FULL, WRAP)
+        body.addView(live, android.widget.LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(8) })
     }
 }

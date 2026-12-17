@@ -278,6 +278,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 		}
 	}
 	a.mu.Lock()
+	run.DiscardAttachments = request.Remote && len(request.Attachments) > 0
 	id, err := a.runner.Start(run)
 	if err == nil {
 		started := make(chan struct{})
@@ -978,4 +979,19 @@ func (w *Workspace) UnboundProject(ctx context.Context, id string) (bool, error)
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (a *AI) DiscardRemoteFiles(files []ai.ChatAttachment) {
+	a.runner.DiscardStaged(files)
+}
+
+// RemoteSkillNames excludes descriptions, paths and instruction bodies.
+func (a *AI) RemoteSkillNames() []string {
+	var names []string
+	if a != nil && a.skills != nil {
+		for _, s := range a.skills() {
+			names = append(names, s.Name)
+		}
+	}
+	return names
 }

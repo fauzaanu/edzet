@@ -299,6 +299,13 @@ func emulatorListener() (net.Listener, error) {
 // message persistence, and encrypted phone requests.
 type androidAssistant struct{ *app.AI }
 
+func (a androidAssistant) StartChat(ctx context.Context, r app.ChatRequest) (string, error) {
+	if r.Message == "Verify the reef" && (r.SubagentsEnabled == nil || *r.SubagentsEnabled || r.SkillMode != "auto" || len(r.Attachments) != 1) {
+		return "", os.ErrInvalid
+	}
+	return a.AI.StartChat(ctx, r)
+}
+
 var androidProviders = []ai.ProviderInfo{
 	{PluginID: "synthetic", ID: "local", HarnessID: "p.synthetic.local", Name: "Synthetic"},
 	{PluginID: "atlas", ID: "local", HarnessID: "p.atlas.local", Name: "Atlas"},
@@ -341,13 +348,16 @@ func (p *androidProvider) Call(_ context.Context, plugin, provider, op string, p
 		models = append(models, ai.Model{ID: "reef/report-low", Label: "Reef Report Low"}, ai.Model{ID: "reef/report-xhigh", Label: "Reef Report Extra"})
 		return json.Marshal(append(models, ai.Model{ID: surveyModel, Label: "Gemini Survey", Efforts: []string{"low", "medium", "high"}}))
 	case "run":
-		var request struct{ Model, Effort, Prompt string }
+		var request struct {
+			Model, Effort, Prompt string
+			Attachments           []struct{ Name, Text string }
+		}
 		data, err := json.Marshal(payload)
 		if err != nil || json.Unmarshal(data, &request) != nil || plugin != "openrouter" || provider != "openrouter" {
 			return nil, os.ErrInvalid
 		}
 		if p.runs.Add(1) == 2 {
-			if request.Model != "reef/report-xhigh" || request.Effort != "" || strings.TrimSpace(request.Prompt) != "Verify the reef" {
+			if len(request.Attachments) != 1 || !strings.Contains(request.Attachments[0].Text, "Coral sample") || request.Model != "reef/report-xhigh" || request.Effort != "" || strings.TrimSpace(request.Prompt) != "Verify the reef" {
 				return nil, os.ErrInvalid
 			}
 			sink.Text("Reef report verified")

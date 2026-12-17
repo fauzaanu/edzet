@@ -24,6 +24,7 @@ import org.json.JSONObject
 // to the saved instance bundle or replay a command on the new connection.
 internal class RemoteDestination : ViewModel() {
     var screen: Screen? = null
+    var picking: ComposerDraft? = null
     class Screen(
         val pairing: ByteArray, val projectId: String, val documentId: String?,
         val mode: String?, val chat: ChatSnapshot?,
@@ -52,6 +53,53 @@ class MainActivity : AppCompatActivity() {
     private var filter = Filter()
     private var library: Library? = null
     private var download: PageDownload? = null
+    private val documents = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val draft = destination.picking ?: return@registerForActivityResult
+        destination.picking = null
+        val remaining = MAX_FILES_BYTES - draft.files.sumOf { it.bytes.size }
+        val slots = 8 - draft.files.size
+        reads.execute {
+            val result = runCatching {
+                require(uris.size <= slots)
+                readDraftFiles(contentResolver, uris, remaining)
+            }
+            main.post {
+                draft.reading = false
+                result.onSuccess { draft.files.addAll(it) }.onFailure {
+                    draft.problem = "Choose up to 8 readable files, 8 MiB total."
+                }
+                draft.changed?.invoke()
+            }
+        }
+    }
+
+    internal fun pickFiles(draft: ComposerDraft) {
+        if (destination.picking != null) return
+        destination.picking = draft
+        draft.reading = true
+        try {
+            documents.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            destination.picking = null
+            draft.reading = false
+            draft.problem = "No file picker is available."
+            draft.changed?.invoke()
+        }
+    }
+
+    private var permissionResult: ((Boolean) -> Unit)? = null
+    private val microphone = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        val result = permissionResult
+        permissionResult = null
+        result?.invoke(it)
+    }
+
+    internal fun microphoneAccess(result: (Boolean) -> Unit) {
+        if (permissionResult != null) return
+        permissionResult = result
+        microphone.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     private var conversation: ChatScreen? = null
     private var selected: Detail? = null
     private var opening = false
@@ -68,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         // Serialize key creation, file changes and reads across activity restarts.
         private val disk = Executors.newSingleThreadExecutor()
+        private val reads = Executors.newSingleThreadExecutor()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        conversation?.cancelVoice()
         if (scanner != null) welcome()
         super.onPause()
     }
@@ -463,7 +513,8 @@ class MainActivity : AppCompatActivity() {
                 list.notice(when (reply.optString("error")) {
                     "conflict" -> {
                         refresh()
-                        "The file changed. Check the latest version and try again."
+                        if (doc == null) "The folder changed. Check the latest version and try again."
+                        else "The file changed. Check the latest version and try again."
                     }
                     "denied", "invalid" -> "Update Edzet on your desktop and check that the project is still open."
                     "blocked" -> "Finish editing on desktop first."
@@ -472,16 +523,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (op != "create") return submit(value)
-        val name = ui.field("Name").apply {
-            isSingleLine = true
-            isSaveEnabled = false
-        }
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("New " + if (value == "note") "document" else value)
-            .setView(ui.fieldPanel(name)).setNegativeButton("Cancel", null)
-            .setPositiveButton("Create") { _, _ -> name.text.toString().trim().takeIf { it.isNotEmpty() }?.let(::submit) }
-            .show()
-        root.getChildAt(0).doOnDetach { dialog.dismiss() }
+        val title = "New " + if (value == "note") "document" else value
+        MenusDialog(root.getChildAt(0), title).name(null, ::submit)
     }
 
     private fun preview(doc: Document, mode: String = when {

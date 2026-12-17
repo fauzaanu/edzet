@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strconv"
 
 	"edzet/internal/chat"
 	"edzet/internal/model"
@@ -134,7 +135,7 @@ func (s *Session) archivedChats(ctx context.Context, q command) []byte {
 			if len(items) == limit {
 				return encode(map[string]any{"ok": true, "items": items, "cursor": cursor})
 			}
-			items = append(items, map[string]string{"id": t.ID, "title": cmp.Or(t.Title, "New chat"), "harness": t.Harness, "model": t.Model, "effort": t.Effort})
+			items = append(items, map[string]string{"id": t.ID, "title": cmp.Or(t.Title, "New chat"), "harness": t.Harness, "model": t.Model, "effort": t.Effort, "count": strconv.Itoa(t.MessageCount), "at": cmp.Or(t.LastMessageAt, t.UpdatedAt, t.CreatedAt)})
 			if len(items) == limit {
 				cursor = chat.EncodeCursor(t.UpdatedAt, t.ID)
 			}

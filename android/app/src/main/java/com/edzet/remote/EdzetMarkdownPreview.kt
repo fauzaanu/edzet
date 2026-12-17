@@ -23,8 +23,8 @@ private fun EdzetMarkdownNode.metadata(): JSONObject {
 
 private fun JSONArray.objects() = (0 until length()).asSequence().map { getJSONObject(it) }
 
-private val runKeys = listOf("bold", "italic", "underline", "strike", "highlight", "code", "color", "bg",
-    "size", "font", "weight", "dir", "sup", "sub", "href", "style")
+private val runKeys = listOf("bold", "italic", "underline", "u", "strike", "highlight", "code", "color", "bg",
+    "size", "font", "enFont", "dvFont", "dvSize", "weight", "dir", "sup", "sub", "href", "style")
 
 internal class EdzetMarkdownPreview(
     private val layout: JSONObject,
@@ -166,7 +166,9 @@ internal class EdzetMarkdownPreview(
             else -> ""
         }
         val props = style(JSONObject().overlay(layout.optJSONObject("defaults")).overlay(inherited), b.attrs, defaultStyle)
-        if (props.has("align")) obj.put("align", props.optString("align"))
+        for (key in listOf("align", "lineHeight", "size", "fill")) {
+            if (props.has(key)) obj.put(key, props.get(key))
+        }
         val runs = JSONArray()
         if (b.kind == "code" || b.kind == "math") obj.put("literal", b.source)
         if (content.isNotEmpty()) {
@@ -278,7 +280,9 @@ internal class EdzetMarkdownPreview(
                 JSONObject().put("text", b.attrs.optString("title", b.data.optString("name"))).put("bold", true)))
         }
         if (label.isNotEmpty()) {
-            val runs = JSONArray().put(JSONObject().put("text", "  ".repeat((depth - 1).coerceAtLeast(0)) + label))
+            val markerText = "  ".repeat((depth - 1).coerceAtLeast(0)) + label
+            if (depth > 0) out.put("marker", label.trimEnd())
+            val runs = JSONArray().put(JSONObject().put("text", markerText))
             out.optJSONArray("runs")?.objects()?.forEach { runs.put(it) }
             out.put("runs", runs)
         }

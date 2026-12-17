@@ -50,7 +50,11 @@ class WorkbookViewTest {
                 }
                 bitmap.recycle()
             }
-            fun find(value: String) = view.tree().filterIsInstance<TextView>().first { it.text.toString() == value }
+            fun find(value: String): TextView {
+                // The formula bar and status readout repeat the active value.
+                val table = view.tree().filterIsInstance<ListView>().first().parent as View
+                return table.tree().filterIsInstance<TextView>().first { it.text.toString() == value }
+            }
             fun assertVisible(value: String) {
                 val cell = find(value)
                 assertTrue("$value has no width", cell.width > 0)

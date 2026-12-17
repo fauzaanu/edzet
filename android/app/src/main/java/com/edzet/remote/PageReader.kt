@@ -14,22 +14,41 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 // Only the worker touches the renderer. Keep one render in flight and
 // prioritize the current viewport again after each page or gesture.
-internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, private val failed: () -> Unit) :
+internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
+                          private val ready: () -> Unit = {}, private val failed: () -> Unit) :
     View(context) {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var pdf: PdfRenderer
+    private val naturalSizes = mutableListOf<Pair<Int, Int>>()
     private val pages = mutableListOf<RectF>()
     private val ink = Paint(Paint.FILTER_BITMAP_FLAG)
     private val cache = object : LruCache<Int, Bitmap>(32 shl 20) {
         override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
     }
-    private val gap = resources.displayMetrics.density * 8
+    private val density = resources.displayMetrics.density
+    private val palette = Palette(context)
+    private val gutter = density * 20
+    private val bottom = density * 8
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.muted
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+            12f, resources.displayMetrics)
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 500, false)
+        textAlign = Paint.Align.CENTER
+        fontFeatureSettings = "tnum"
+    }
+    private val badgeHeight = maxOf(22 * density, label.descent() - label.ascent() + 4 * density)
+    private val gap = 24 * density + badgeHeight
+    private val badge = RectF()
+    private val decoration = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var firstRender = true
     private var zoom = 1f
     private var xOffset = 0f
     private var yOffset = 0f
@@ -37,22 +56,25 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, pr
     private var closed = false
     private val fling = OverScroller(context)
     private val maxX get() = width * (zoom - 1)
-    private val maxY get() = maxOf(0f, (pages.lastOrNull()?.bottom ?: 0f) * zoom + gap - height)
+    private val maxY get() = maxOf(0f, (pages.lastOrNull()?.bottom ?: 0f) * zoom + bottom - height)
 
     init {
+        setBackgroundColor(if (palette.dark) 0xff141518.toInt() else 0xffebedf2.toInt())
         if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
         worker.execute {
             try {
                 pdf = PdfRenderer(descriptor)
                 require(pdf.pageCount in 1..500)
-                val ratios = List(pdf.pageCount) { index ->
+                val sizes = List(pdf.pageCount) { index ->
                     pdf.openPage(index).use { page ->
-                        (page.height.toFloat() / page.width).also { require(it in 0.1f..10f) }
+                        require(page.height.toFloat() / page.width in 0.1f..10f)
+                        page.width to page.height
                     }
                 }
                 post {
                     if (!closed) {
-                        ratios.forEach { pages.add(RectF(0f, 0f, 1f, it)) }
+                        naturalSizes.addAll(sizes)
+                        repeat(sizes.size) { pages.add(RectF()) }
                         layoutPages()
                     }
                 }
@@ -64,11 +86,14 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, pr
     }
 
     private fun layoutPages() {
-        if (width <= gap * 2) return
+        if (width <= gutter * 2) return
         var top = gap
-        for (page in pages) {
-            val height = (width - 2 * gap) * page.height() / page.width()
-            page.set(gap, top, width - gap, top + height)
+        for ((i, page) in pages.withIndex()) {
+            val (w, h) = naturalSizes[i]
+            // PDF points map to CSS pixels at 96/72. Never enlarge a small sheet at rest.
+            val fitted = minOf(width - 2 * gutter, w * density * (96f / 72f))
+            val left = (width - fitted) / 2
+            page.set(left, top, left + fitted, top + fitted * h / w)
             top = page.bottom + gap
         }
         move(xOffset, yOffset)
@@ -77,14 +102,39 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, pr
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = layoutPages()
 
     override fun onDraw(canvas: Canvas) {
-        canvas.translate(-xOffset, -yOffset)
-        canvas.scale(zoom, zoom)
+        if (pages.isEmpty()) {
+            canvas.drawText("Loading preview…", width / 2f, height / 2f, label)
+            return
+        }
         var requested = false
         for ((i, rect) in pages.withIndex()) {
             if (rect.bottom * zoom < yOffset) continue
-            if (rect.top * zoom > yOffset + height) break
+            if ((rect.top - gap) * zoom > yOffset + height) break
+            if (rect.isEmpty) continue
+            val caption = "Page ${i + 1} of ${pages.size}"
+            val half = label.measureText(caption) / 2 + density * 9
+            val y = rect.top * zoom - yOffset - 10 * density
+            badge.set(width / 2f - half, y - badgeHeight, width / 2f + half, y)
+            decoration.color = if (palette.dark) palette.container else palette.canvas
+            decoration.setShadowLayer(density, 0f, 0f, palette.bezel)
+            canvas.drawRoundRect(badge, 6 * density, 6 * density, decoration)
+            canvas.drawText(caption, badge.centerX(), badge.centerY() - (label.ascent() + label.descent()) / 2, label)
+            canvas.save()
+            canvas.translate(-xOffset, -yOffset)
+            canvas.scale(zoom, zoom)
+            decoration.color = Color.WHITE
+            decoration.setShadowLayer(9 * density, 0f, 4 * density, 0x29101828)
+            canvas.drawRect(rect, decoration)
+            decoration.clearShadowLayer()
             val bitmap = cache.get(i)
             if (bitmap != null) canvas.drawBitmap(bitmap, null, rect, ink)
+            else canvas.drawText("Loading preview…", rect.centerX(), rect.centerY(), label)
+            decoration.style = Paint.Style.STROKE
+            decoration.strokeWidth = density / zoom
+            decoration.color = 0x24101828
+            canvas.drawRect(rect, decoration)
+            decoration.style = Paint.Style.FILL
+            canvas.restore()
             val scale = minOf(zoom, sqrt(3_000_000f / (rect.width() * rect.height())))
             val w = (rect.width() * scale).toInt().coerceAtLeast(1)
             val h = (rect.height() * scale).toInt().coerceAtLeast(1)
@@ -112,7 +162,11 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, pr
                 rendering = false
                 if (image == null) return@post failed()
                 cache.put(index, image)
-                contentDescription = "Document, ${pages.size} pages"
+                if (firstRender) {
+                    firstRender = false
+                    contentDescription = "Document, ${pages.size} pages"
+                    ready()
+                }
                 invalidate()
             }
         }
@@ -161,6 +215,27 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor, pr
 
     override fun computeScroll() {
         if (fling.computeScrollOffset()) move(fling.currX.toFloat(), fling.currY.toFloat())
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isScrollable = maxY > 0
+        if (yOffset < maxY) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        if (yOffset > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        if (!firstRender) info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+            AccessibilityNodeInfo.ACTION_CLICK, if (zoom > 1f) "Fit page width" else "Zoom in"))
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+        when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (yOffset < maxY) move(xOffset, yOffset + height * .9f) else return false
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (yOffset > 0) move(xOffset, yOffset - height * .9f) else return false
+            AccessibilityNodeInfo.ACTION_CLICK -> if (!firstRender) scale(if (zoom > 1f) 1f else 2f, width / 2f, height / 2f) else return false
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        fling.forceFinished(true)
+        sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED)
+        return true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

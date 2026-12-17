@@ -33,7 +33,9 @@ internal data class ChatModel(
     }
 }
 
-internal data class ChatActivity(val id: String, val title: String, val status: String, val summary: String) {
+internal data class ChatActivity(val id: String, val title: String, val status: String, val summary: String,
+    val thought: Boolean = false, val seconds: Int? = null,
+) {
     val heading get() = listOf(title.ifBlank { "Activity" }, when (status) {
         "running" -> "Running"
         "queued" -> "Queued"
@@ -44,7 +46,11 @@ internal data class ChatActivity(val id: String, val title: String, val status: 
     }).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-internal data class ChatMessage(val role: String, val text: String, val status: String) {
+internal data class ChatMessage(val role: String, val text: String, val status: String,
+    val harness: String = "", val model: String = "", val createdAt: String = "",
+    val activity: List<ChatActivity> = emptyList(),
+    val files: List<String> = emptyList(),
+) {
     val speaker get() = when (role) {
         "user" -> "You"
         "tool" -> "Tool result"
@@ -63,6 +69,24 @@ internal data class ChatMessage(val role: String, val text: String, val status: 
 internal class ChatHistory {
     var activity: List<ChatActivity> = emptyList()
         private set
+
+    val expandedGroups = mutableSetOf<String>()
+    private val thoughtStarts = mutableMapOf<String, Long>()
+    private val durations = mutableMapOf<String, Int>()
+
+    // Time only phases actually observed on this phone. A stored desktop
+    // measurement takes precedence, including after a page reload.
+    fun timed(events: List<ChatActivity>, now: Long): List<ChatActivity> = events.map { event ->
+        if (!event.thought || event.seconds != null) return@map event
+        if (event.status == "running") {
+            thoughtStarts.putIfAbsent(event.id, now)
+            return@map event
+        }
+        thoughtStarts.remove(event.id)?.let { start ->
+            durations[event.id] = ((now - start + 500) / 1000).toInt().coerceAtLeast(1)
+        }
+        event.copy(seconds = durations[event.id])
+    }
 
     fun updateActivity(events: List<ChatActivity>, earlier: Boolean): Boolean {
         if (earlier || events == activity) return false
