@@ -102,6 +102,7 @@
       {#if toolsOpen}<ChevronDown size={12} />{:else}<ChevronUp size={12} />{/if}
     </button>
   {/if}
+  {#if docs}{@render exportMenu?.()}{/if}
   {#if docs && !pluginCounts}
   <span class="counts" title={countsTitle}>
     <span>{number.format(stats.words)} {t(stats.words === 1 ? 'word' : 'words')}</span>
@@ -160,7 +161,6 @@
     </div>
     {/if}
   </div>
-  {#if docs}{@render exportMenu?.()}{/if}
 </footer>
 {/if}
 
@@ -271,12 +271,11 @@
     .studio-status :global(button.export-trigger svg) { display: none; }
     .studio-status :global(button.export-trigger) { padding-inline: 5px; }
     .direction-pill .direction-option { min-inline-size: 28px; padding-inline: 3px; }
-    .tools-toggle { gap: 1px; padding-inline: 2px; margin-inline-end: -6px; }
+    .tools-toggle { gap: 1px; padding-inline: 2px; }
     .tools-toggle :global(svg:last-child) { display: none; }
     .docs .voice-trigger { padding-inline: 3px; }
     .studio-status.docs .status-meta { gap: 2px; }
     .studio-status.docs button.status-item { padding-inline: 2px; }
-    .studio-status :global(button.export-trigger) { margin-inline-start: -6px; }
   }
   @media print {
     #document-tools, .tools-toggle, .studio-status :global(.export-trigger) { display: none; }

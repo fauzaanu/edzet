@@ -16,7 +16,6 @@
   import { exportDocumentUnified } from '../export/pipeline'
   import { resolvePluginIcon } from '../plugins/icons'
   import { ExportFormat } from '../api/workspace'
-  import { hooks } from '../plugins/core.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import Modal from './Modal.svelte'
   import type { StudioViewId } from '../studioView'
@@ -139,26 +138,17 @@
     if (message) noticeTimer = setTimeout(() => { notice = '' }, failed ? 9000 : 5000)
   }
 
-  /** Finishes an export: shows the saved file and tells plugins about it. */
-  function exported(documentId: string, format: string, file: { path: string; filename: string }) {
-    onexported(file)
-    void hooks.doAction('export:after', { documentId, format, ...file })
-  }
-
-  async function runExport(close: () => void, format?: ExportFormat, custom?: ExportFormatEntry) {
+  async function runExport(close: () => void, format?: ExportFormat | ExportFormatEntry) {
     const id = editor.draft?.document.id
     if (!id || exporting || studio.switching) return
     close()
     exporting = true
     report('')
     try {
-      if (!await editor.flush()) {
+      if (format) {
+        await exportFile(id, format)
+      } else if (!await editor.flush()) {
         report(editor.error || t('resolveBeforeExport'), true)
-      } else if (custom) {
-        const file = await plugins.runExportFormat(custom)
-        if (file) exported(id, custom.key, file)
-      } else if (format) {
-        await runBuiltinExport(id, format)
       } else if (await printDocument(id)) {
         report(t('printed'))
       }
@@ -181,8 +171,8 @@
     onmailmerge?.()
   }
 
-  /** Runs a built-in export through the pipeline the Files sidebar shares. */
-  async function runBuiltinExport(id: string, format: ExportFormat) {
+  /** Runs a file export through the pipeline the Files sidebar shares. */
+  async function exportFile(id: string, format: ExportFormat | ExportFormatEntry) {
     const outcome = await exportDocumentUnified({ id }, format)
     if (outcome.status === 'unsaved') report(editor.error || t('resolveBeforeExport'), true)
     else if (outcome.status === 'cancelled') report('Export cancelled')
@@ -210,13 +200,13 @@
   export function documentControls() { return documentStrip }
 </script>
 
-{#snippet exportMenu()}
+{#snippet exportMenu(compact = false)}
   {#if active}
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass="export-trigger" disabled={studio.switching} width="16rem">
-      {#snippet trigger()}<FileDown size={14} strokeWidth={1.75} />{t('export')}{/snippet}
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost' : 'export-trigger'} disabled={studio.switching} width="16rem">
+      {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{/if}{/snippet}
       {#snippet children(close)}
         <ExportOptions onexport={format => void runExport(close, format)}
-          onpluginexport={format => void runExport(close, undefined, format)}
+          onpluginexport={format => void runExport(close, format)}
           showMailMerge={active && !deck && !sheet && !!onmailmerge}
           onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
       {/snippet}
@@ -280,6 +270,7 @@
   {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
+      {@render exportMenu(true)}
       <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
         <Settings size={16} strokeWidth={1.75} />
       </button>

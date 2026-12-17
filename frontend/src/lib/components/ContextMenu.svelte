@@ -261,6 +261,7 @@
     inset-inline-start: calc(100% - 4px);
     /* Absolute with an auto top sits right under its row; pull it up to align. */
     margin-block-start: calc(-1 * (var(--h-compact) + var(--menu-padding)));
+    inline-size: max-content;
     min-inline-size: 11rem;
   }
   .submenu.flip { inset-inline-start: auto; inset-inline-end: calc(100% - 4px); }
