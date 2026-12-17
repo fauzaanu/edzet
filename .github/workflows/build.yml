@@ -35,41 +35,43 @@ on:
       - "GEMINI.md"
       - ".githooks/**"
       - ".github/workflows/**"
+  schedule:
+    - cron: "17 21 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
     name: Lint
+    outputs:
+      matrix: ${{ steps.tests.outputs.matrix }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Select test platforms
+        id: tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before) || '' }}
+        run: sh build/ci/jobs.sh matrix
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: sh build/ci/jobs.sh lint
 
-  # Starts beside the frontend job: these tests need no built frontend.
   test:
     name: Test (${{ matrix.name }})
+    needs: lint
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: Linux amd64
-            runner: ubuntu-24.04
-          - name: Linux arm64
-            runner: ubuntu-24.04-arm
-          - name: macOS arm64
-            runner: macos-15
-          - name: Windows amd64
-            runner: windows-latest
+      matrix: ${{ fromJSON(needs.lint.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -81,6 +83,7 @@ jobs:
         run: sh build/ci/jobs.sh test
 
   frontend:
+    if: github.event_name != 'schedule'
     name: Frontend
     runs-on: ubuntu-24.04
     steps:
@@ -93,6 +96,7 @@ jobs:
       # Every job's commands live in build/ci/jobs.sh.
       - run: sh build/ci/jobs.sh frontend
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           name: frontend-dist
           path: frontend/dist
@@ -101,6 +105,7 @@ jobs:
 
   macos:
     name: macOS (arm64)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: frontend
     runs-on: macos-15
     steps:
@@ -124,6 +129,7 @@ jobs:
 
   linux:
     name: Linux (${{ matrix.arch }})
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: frontend
     strategy:
       fail-fast: false
@@ -161,6 +167,7 @@ jobs:
 
   windows:
     name: Windows (amd64 & arm64)
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: frontend
     runs-on: windows-latest
     steps:
@@ -187,7 +194,7 @@ jobs:
 
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test, frontend, macos, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
